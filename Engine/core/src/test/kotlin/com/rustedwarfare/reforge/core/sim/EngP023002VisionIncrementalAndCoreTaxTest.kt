@@ -6,6 +6,8 @@ import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
 import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP023002VisionIncrementalAndCoreTaxTest {
 

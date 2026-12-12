@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionLifecycleQueueTest {
     @Test fun a_combat_dead_target_stays_in_the_world_while_each_live_worker_releases_only_its_head_for_the_next_update() {

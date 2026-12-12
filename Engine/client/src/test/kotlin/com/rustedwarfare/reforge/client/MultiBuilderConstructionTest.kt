@@ -4,6 +4,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MultiBuilderConstructionTest {
     @Test fun stopping_one_builder_preserves_the_other_and_a_reclaim_tail_rebuilds_only_on_the_next_update() {

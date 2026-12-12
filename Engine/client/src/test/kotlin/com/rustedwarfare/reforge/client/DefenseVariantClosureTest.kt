@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseVariantClosureTest {
     @Test fun missing_defense_targets_and_mixed_variant_builder_versions_fail_without_fallback_while_the_old_queue_variant_still_loads() {

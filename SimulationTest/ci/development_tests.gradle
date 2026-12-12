@@ -54,6 +54,15 @@ gradle.projectsEvaluated {
             }
         }
     }
+    if (plan.precompiled == true) {
+        gradle.rootProject.allprojects { proj ->
+            proj.tasks.configureEach { t ->
+                if (!(t instanceof Test)) {
+                    t.enabled = false
+                }
+            }
+        }
+    }
     gradle.rootProject.allprojects { p ->
         p.tasks.withType(Test).configureEach { task ->
             def selection = plan.tasks[task.path]
@@ -177,7 +186,7 @@ gradle.taskGraph.whenReady { graph ->
     new File(output, 'effective.json').text = JsonOutput.toJson([tests:rows, testForks:plan.testForks,
         gradleWorkers:expectedWorkers, maxWorkers:gradle.startParameter.maxWorkerCount,
         moduleMaxParallelForks:moduleForks,
-        mode:plan.mode ?: 'test', preparationTasks:plan.preparationTasks ?: [],
+        mode:plan.mode ?: 'test', precompiled:(plan.precompiled == true), preparationTasks:plan.preparationTasks ?: [],
         daemonPid:ProcessHandle.current().pid(), javaHome:System.getProperty('java.home'),
         gradleUserHome:gradle.gradleUserHomeDir.absolutePath])
 }

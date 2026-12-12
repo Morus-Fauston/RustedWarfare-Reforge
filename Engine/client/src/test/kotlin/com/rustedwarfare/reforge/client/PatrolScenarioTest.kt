@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PatrolScenarioTest {
     @Test fun the_fixed_pc_input_really_chases_damages_kills_and_returns_to_its_stored_patrol_point() {

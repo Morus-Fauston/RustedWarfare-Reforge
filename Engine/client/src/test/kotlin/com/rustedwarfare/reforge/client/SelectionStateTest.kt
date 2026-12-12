@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 /** Regressions for the inherited state component; these are not claimed as new TDD red cases. */
 class SelectionStateTest {

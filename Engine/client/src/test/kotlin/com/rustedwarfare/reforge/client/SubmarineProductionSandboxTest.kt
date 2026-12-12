@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SubmarineProductionSandboxTest {
     @Test fun three_formats_build_a_paid_shipyard_then_produce_and_control_a_real_submarine_through_the_owner_menu() {

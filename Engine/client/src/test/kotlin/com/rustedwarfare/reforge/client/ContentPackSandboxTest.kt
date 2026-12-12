@@ -9,6 +9,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ContentPackSandboxTest {
     @Test

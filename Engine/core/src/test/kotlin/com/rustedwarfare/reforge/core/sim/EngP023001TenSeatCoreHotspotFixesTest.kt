@@ -7,6 +7,8 @@ import com.rustedwarfare.reforge.core.knowledge.*
 import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP023001TenSeatCoreHotspotFixesTest {
 

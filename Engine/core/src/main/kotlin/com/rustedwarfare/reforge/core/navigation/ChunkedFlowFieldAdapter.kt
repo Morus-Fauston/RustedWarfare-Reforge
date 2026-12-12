@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -301,7 +301,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                 if (!oldField.completed && distTiles > 0.0 && distTiles <= TRUNK_REUSE_RADIUS_TILES) staleKeys += oldKey
                 if (reusableOld == null && distTiles > 0.0 && distTiles <= TRUNK_REUSE_RADIUS_TILES &&
                     oldField.terrain === terrain && oldField.liveValid && !oldField.goalWasNearestFallback &&
-                    !oldField.anyCongestionActive && !smallYieldsWide &&
+                    !oldField.anyCongestionActive && !oldField.anyModulatorTollActive && !smallYieldsWide &&
                     PlanningSegmentClearance.allows(terrain, oldField.goalWorld, goalWorld, 1.0)
                 ) {
                     reusableOld = oldField
@@ -448,6 +448,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         maxExpansions: Int,
         shadowMaxExpansions: Int = maxExpansions,
         enableGateCongestion: Boolean = true,
+        movementHost: UnitMovementHost? = null,
     ): Int {
         if (fields.isEmpty() || maxExpansions <= 0) return 0
 
@@ -552,6 +553,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
             } else {
                 stepIndex
             }
+        }
+
+        if (flowCostModulator != null && movementHost != null) {
+            dispatchModulatorStepRefresh(stepIndex, spatialIndex, movementHost, fieldList)
         }
 
         var used = 0
@@ -845,7 +850,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
         internal const val HARD_MAX_CACHED_FIELDS: Int = 64
         internal const val INF_COST_F: Float = 1_000_000_000f
         internal const val INF_COST: Int = 1_000_000_000
-        internal const val BASE_STEP_COST: Float = 10.0f
+        internal const val BASE_STEP_COST: Float = FLOW_FIELD_BASE_STEP_COST
         internal const val WIDE_CORRIDOR_YIELD_SURCHARGE: Float = 10.0f
         internal const val MAX_CONGESTION_PENALTY: Int = 110
         internal const val HYSTERESIS_UP_STEP: Int = 20

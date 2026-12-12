@@ -14,6 +14,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ResourceImageBindingTest {
     @Test

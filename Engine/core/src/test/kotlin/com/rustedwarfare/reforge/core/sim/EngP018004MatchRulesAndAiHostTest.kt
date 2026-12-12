@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.ai.NoOpAiController
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP018004MatchRulesAndAiHostTest {
 

@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class BunkerProjectionTest {
     @Test fun raised_body_selection_named_turret_and_feet_share_height_without_changing_ground_coordinates() {

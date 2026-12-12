@@ -8,6 +8,9 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PatrolJsonlPairingTest {
     @Test fun real_session_loss_and_block_discovery_pair_the_complete_committed_log_and_next_return() {

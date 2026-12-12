@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
 
 class CameraProjectionTest {
     @Test fun full_battlefield_projection_covers_the_entire_viewport_and_retains_the_map_center() {

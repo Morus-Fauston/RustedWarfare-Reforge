@@ -13,7 +13,7 @@ import java.security.MessageDigest
  * (`ADR-024 §2.4` / `ENG-P027-007`).
  */
 object ResearchStateHash {
-    const val RESEARCH_ENGINE_VERSION: String = "v0.9.11"
+    const val RESEARCH_ENGINE_VERSION: String = "v0.9.24"
 
     /** Computes a bit-exact canonical SHA-256 fingerprint of an authoritative [Observation]. */
     fun observationSha256(obs: Observation): String {

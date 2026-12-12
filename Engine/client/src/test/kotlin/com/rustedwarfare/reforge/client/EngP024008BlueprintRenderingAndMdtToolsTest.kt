@@ -27,6 +27,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * ENG-P024-008 验收回归套件：

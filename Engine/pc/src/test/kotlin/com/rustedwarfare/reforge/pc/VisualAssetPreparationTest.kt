@@ -10,8 +10,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 
 /** Self-authored tiny images. No original files or private directories are needed. */
 class VisualAssetPreparationTest {
@@ -68,8 +68,8 @@ class VisualAssetPreparationTest {
             val images = visuals.units.getValue("own")
             assertEquals(images.body, images.leg)
             assertEquals(images.body, images.foot)
-            assertEquals(images.leg, visuals.resourcePack.resolve(com.rustedwarfare.reforge.client.ResourceId.parse("reforge:units/own/leg")))
-            assertEquals(images.foot, visuals.resourcePack.resolve(com.rustedwarfare.reforge.client.ResourceId.parse("reforge:units/own/foot")))
+            assertEquals(images.leg, visuals.resourcePack.resolve(com.rustedwarfare.reforge.client.assets.ResourceId.parse("reforge:units/own/leg")))
+            assertEquals(images.foot, visuals.resourcePack.resolve(com.rustedwarfare.reforge.client.assets.ResourceId.parse("reforge:units/own/foot")))
             assertEquals(0xffff0000.toInt(), ImageIO.read(images.leg!!.toFile()).getRGB(0, 0))
             visuals.verifyForPublication()
         }

@@ -11,6 +11,9 @@ import com.rustedwarfare.reforge.client.*
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class PcOriginalResourceExtractionTest {
     companion object {

@@ -11,7 +11,7 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.PixmapIO
 import com.rustedwarfare.reforge.client.*
-import com.rustedwarfare.reforge.core.sim.PathfindingCorridor
+import com.rustedwarfare.reforge.core.sim.benchmarks.PathfindingCorridor
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.SandboxCommand
 import com.rustedwarfare.reforge.core.sim.SandboxCommandReceipt
@@ -26,6 +26,9 @@ import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 /**
  * Real-OpenGL `1920×1080` visual verification for `ENG-P025-003` (`SPEC §2.3`):

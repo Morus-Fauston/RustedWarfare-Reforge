@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.FootprintAnchor
 import com.rustedwarfare.reforge.core.content.BuildingFootprint
 import java.util.Collections
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /** Geometry only: no ground, resource, unit or visibility information. */
 class PlacementFootprint internal constructor(cells: List<Pair<Int, Int>>, val withinMap: Boolean) {

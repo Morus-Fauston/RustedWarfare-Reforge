@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.TurretMount
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class TurretAppearanceTest {
     @Test fun real_resources_keep_static_body_mount_separate_from_private_weapon_state() {

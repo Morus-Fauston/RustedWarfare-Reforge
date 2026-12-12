@@ -3,9 +3,9 @@ package com.rustedwarfare.reforge.pc
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
 import com.badlogic.gdx.utils.JsonWriter.OutputType
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files

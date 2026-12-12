@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.testing
 
-import com.rustedwarfare.reforge.client.ControlledScenario
+import com.rustedwarfare.reforge.client.session.ControlledScenario
 import com.rustedwarfare.reforge.core.sim.AttackAction
 import com.rustedwarfare.reforge.core.sim.BuildAction
 import com.rustedwarfare.reforge.core.sim.InitResult

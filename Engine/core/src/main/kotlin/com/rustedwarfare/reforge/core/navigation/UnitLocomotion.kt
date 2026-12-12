@@ -6,8 +6,8 @@ import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.TransportProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.math.abs
 import kotlin.math.min

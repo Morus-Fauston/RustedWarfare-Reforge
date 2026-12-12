@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SubmarineDepthInputTest {
     @Test fun native_depth_button_requires_an_owned_release_and_cancels_when_selection_or_available_intent_changes() {

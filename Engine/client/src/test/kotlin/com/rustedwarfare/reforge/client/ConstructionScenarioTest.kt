@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionScenarioTest {
     @Test fun real_native_center_defends_then_dies_while_its_produced_builder_can_keep_moving() {

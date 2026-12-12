@@ -2,7 +2,7 @@ package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import java.util.Arrays
 import kotlin.math.PI
 import kotlin.math.abs

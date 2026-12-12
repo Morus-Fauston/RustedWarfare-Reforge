@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ProductionActionViewTest {
     @Test fun production_small_jitter_and_wrong_releases_keep_the_original_button_until_one_valid_release() {

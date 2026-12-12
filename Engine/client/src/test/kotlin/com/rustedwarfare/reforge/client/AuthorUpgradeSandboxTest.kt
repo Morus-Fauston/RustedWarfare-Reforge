@@ -8,6 +8,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AuthorUpgradeSandboxTest {
     private fun load(format: String, sourceRoot: Path? = null, unitId: String = "spfactory"): Scenario {

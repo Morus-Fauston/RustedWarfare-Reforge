@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.overlay.*
 
 /**
  * Client headless contract tests for `UI-P008-008`:

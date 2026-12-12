@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.Gdx
 import java.nio.file.Files
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 /**
  * Out-of-game screen/panel construction, map picker opening, and lobby status/selection helpers
@@ -10,6 +12,12 @@ import java.nio.file.Paths
  */
 internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
     fun buildOutGameScreensAndPanels(created: MutableList<() -> Unit>) {
+        buildPrimaryOutGameScreens(created)
+        buildSandboxLoadingAndSettingsScreens(created)
+        buildLegacyBridgePanels()
+    }
+
+    private fun buildPrimaryOutGameScreens(created: MutableList<() -> Unit>) {
         screen.outGameShell.createEarlyBridgeActors(
             skin = screen.skin,
             stage = screen.stage,
@@ -186,6 +194,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+    }
+
+    private fun buildSandboxLoadingAndSettingsScreens(created: MutableList<() -> Unit>) {
         screen.outGameShell.testAndSandboxScreen = TestAndSandboxScreen(
             skin = screen.skin,
             freeSandboxState = screen.freeSandboxLobbyState,
@@ -246,6 +257,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+        screen.lastObservedTouchControls = screen.effectiveTouchControls
         screen.outGameShell.settingsScreen = SettingsScreen(
             skin = screen.skin,
             appShell = screen.appShell,
@@ -280,6 +292,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
+                val nowTouch = screen.effectiveTouchControls
+                val touchModeFlipped = screen.lastObservedTouchControls != null && screen.lastObservedTouchControls != nowTouch
+                screen.lastObservedTouchControls = nowTouch
                 if (screen.launch.canEdit) {
                     screen.launch.configure(
                         screen.launch.configuration.copy(
@@ -291,7 +306,11 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     )
                     if (screen.outGameShell.bridgeControlsInitialized) screen.outGameShell.cameraJoystickBox.isChecked = updated.touchCameraJoystick
                 }
-                screen.inGameScreen.clearTouchPreviewIfReady()
+                if (touchModeFlipped) {
+                    screen.cleanupInputStateOnControlModeSwitch()
+                } else {
+                    screen.inGameScreen.clearTouchPreviewIfReady()
+                }
                 if (screen.outGameShell.screensInitialized) {
                     screen.mainMenuScreen.syncModalInteractiveState()
                 }
@@ -334,6 +353,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.stage.addActor(it)
             created += { it.close() }
         }
+    }
+
+    private fun buildLegacyBridgePanels() {
         screen.outGameShell.createLateBridgeActors(
             skin = screen.skin,
             stage = screen.stage,

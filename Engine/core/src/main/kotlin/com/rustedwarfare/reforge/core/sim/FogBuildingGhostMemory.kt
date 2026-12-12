@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
 import java.util.Arrays
 import java.util.Collections
 import kotlin.math.abs
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Read-only frozen snapshot of a non-own static building witnessed inside valid vision under
@@ -26,7 +27,7 @@ data class FogBuildingGhost(
 )
 
 /**
- * Reusable per-engine scratch buffers owned by [MatchRuleEngine] so steady-state
+ * Reusable per-engine scratch buffers owned by [FogVisionAndBuildingKnowledgeCommitter] so steady-state
  * [FogBuildingGhostMemory.advance] steps perform zero heap allocations and release all
  * transient [MutableUnit] references before returning.
  */
@@ -298,173 +299,31 @@ internal class FogBuildingGhostMemory private constructor(
                     anchorRows[bi] = MapBounds.cell(pos.y, map.tileHeight, map.heightTiles)
                 }
 
-                fun cellsFor(index: Int): Pair<List<Pair<Int, Int>>, LongArray> {
-                    cachedCells[index]?.let { return it }
-                    val computed = computeCanonicalCells(map, liveBuildings[index], anchorCols[index], anchorRows[index])
-                    cachedCells[index] = computed
-                    return computed
-                }
-
                 var nextByViewer: LinkedHashMap<String, ViewerMemory>? = null
                 val players = input.players
                 for (pi in 0 until players.size) {
                     val viewerId = players[pi].playerId
                     val view = views[viewerId] ?: continue
-                    val prevMem = previous.byViewer[viewerId]
-                    val prevMap = prevMem?.byUnitId
-                    val prevStored = prevMem?.orderedStored
-
-                    var visibleNonOwnCount = 0
-                    var visibleAnyCount = 0
-                    for (bi in 0 until bldCount) {
-                        if (view.contains(anchorCols[bi], anchorRows[bi])) {
-                            visibleAnyCount++
-                            if (liveBuildings[bi].ownerPlayerId != viewerId) {
-                                visibleNonOwnCount++
-                            }
-                        }
-                    }
-                    if (prevStored == null && visibleNonOwnCount == 0) {
-                        continue
-                    }
-
-                    // Zero-allocation steady-state check: iterate primitive array of StoredGhost,
-                    // compare scalars first, and AABB-cull distant visible buildings before any footprint call.
-                    var changed = false
-                    if (prevStored != null) {
-                        for (si in 0 until prevStored.size) {
-                            val stored = prevStored[si]
-                            val gid = stored.ghost.buildingUnitId
-                            var liveIndex = -1
-                            for (bi in 0 until bldCount) {
-                                val u = liveBuildings[bi]
-                                if (u.unitId == gid && u.ownerPlayerId != viewerId && view.contains(anchorCols[bi], anchorRows[bi])) {
-                                    liveIndex = bi
-                                    break
-                                }
-                            }
-                            if (liveIndex >= 0) {
-                                val u = liveBuildings[liveIndex]
-                                if (!stored.matchesStaticScalar(
-                                        u.typeId, u.ownerPlayerId, u.position, u.heading,
-                                        anchorCols[liveIndex], anchorRows[liveIndex],
-                                    )
-                                ) {
-                                    changed = true
-                                    break
-                                }
-                            } else {
-                                if (view.contains(stored.anchorCol, stored.anchorRow)) {
-                                    changed = true
-                                    break
-                                }
-                                if (visibleAnyCount > 0) {
-                                    var overlapped = false
-                                    for (bi in 0 until bldCount) {
-                                        val col = anchorCols[bi]
-                                        val row = anchorRows[bi]
-                                        if (!view.contains(col, row)) continue
-                                        val u = liveBuildings[bi]
-                                        if (!stored.mayOverlapBuilding(col, row, u.definition.building?.footprint)) continue
-                                        val (_, packed) = cellsFor(bi)
-                                        if (stored.overlapsAny(packed)) {
-                                            overlapped = true
-                                            break
-                                        }
-                                    }
-                                    if (overlapped) {
-                                        changed = true
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (!changed && visibleNonOwnCount > 0) {
-                        for (bi in 0 until bldCount) {
-                            val u = liveBuildings[bi]
-                            if (u.ownerPlayerId == viewerId || !view.contains(anchorCols[bi], anchorRows[bi])) continue
-                            if (prevMap == null || u.unitId !in prevMap) {
-                                changed = true
-                                break
-                            }
-                        }
-                    }
-                    if (!changed) continue
-
-                    val updatedMap = LinkedHashMap<String, StoredGhost>((prevStored?.size ?: 0) + visibleNonOwnCount + 2)
-                    if (prevStored != null) {
-                        for (si in 0 until prevStored.size) {
-                            val stored = prevStored[si]
-                            val gid = stored.ghost.buildingUnitId
-                            var liveIndex = -1
-                            for (bi in 0 until bldCount) {
-                                val u = liveBuildings[bi]
-                                if (u.unitId == gid && u.ownerPlayerId != viewerId && view.contains(anchorCols[bi], anchorRows[bi])) {
-                                    liveIndex = bi
-                                    break
-                                }
-                            }
-                            if (liveIndex >= 0) {
-                                val u = liveBuildings[liveIndex]
-                                updatedMap[gid] = if (stored.matchesStaticScalar(
-                                        u.typeId, u.ownerPlayerId, u.position, u.heading,
-                                        anchorCols[liveIndex], anchorRows[liveIndex],
-                                    )
-                                ) {
-                                    stored
-                                } else {
-                                    val (cells, packed) = cellsFor(liveIndex)
-                                    createStoredGhost(u, anchorCols[liveIndex], anchorRows[liveIndex], cells, packed)
-                                }
-                            } else if (!view.contains(stored.anchorCol, stored.anchorRow)) {
-                                var overlapped = false
-                                if (visibleAnyCount > 0) {
-                                    for (bi in 0 until bldCount) {
-                                        val col = anchorCols[bi]
-                                        val row = anchorRows[bi]
-                                        if (!view.contains(col, row)) continue
-                                        val u = liveBuildings[bi]
-                                        if (!stored.mayOverlapBuilding(col, row, u.definition.building?.footprint)) continue
-                                        val (_, packed) = cellsFor(bi)
-                                        if (stored.overlapsAny(packed)) {
-                                            overlapped = true
-                                            break
-                                        }
-                                    }
-                                }
-                                if (!overlapped) {
-                                    updatedMap[gid] = stored
-                                }
-                            }
-                        }
-                    }
-                    for (bi in 0 until bldCount) {
-                        val u = liveBuildings[bi]
-                        if (u.ownerPlayerId == viewerId || !view.contains(anchorCols[bi], anchorRows[bi])) continue
-                        if (u.unitId in updatedMap) continue
-                        val (cells, packed) = cellsFor(bi)
-                        updatedMap[u.unitId] = createStoredGhost(u, anchorCols[bi], anchorRows[bi], cells, packed)
-                    }
-
+                    val updatedMem = reconcileViewerGhosts(
+                        viewerId = viewerId,
+                        view = view,
+                        prevMem = previous.byViewer[viewerId],
+                        map = map,
+                        liveBuildings = liveBuildings,
+                        bldCount = bldCount,
+                        anchorCols = anchorCols,
+                        anchorRows = anchorRows,
+                        cachedCells = cachedCells,
+                    )
+                    if (updatedMem === UNCHANGED_VIEWER_SENTINEL) continue
                     val targetByViewer = nextByViewer ?: LinkedHashMap<String, ViewerMemory>(previous.byViewer.size + 2).also {
                         it.putAll(previous.byViewer)
                         nextByViewer = it
                     }
-                    if (updatedMap.isEmpty()) {
+                    if (updatedMem == null) {
                         targetByViewer.remove(viewerId)
                     } else {
-                        val storedList = ArrayList<StoredGhost>(updatedMap.size)
-                        for (entry in updatedMap.values) storedList.add(entry)
-                        if (storedList.size > 1) storedList.sortBy { it.ghost.buildingUnitId }
-                        val orderedStored = storedList.toTypedArray()
-                        val orderedGhosts = ArrayList<FogBuildingGhost>(orderedStored.size)
-                        for (i in orderedStored.indices) orderedGhosts.add(orderedStored[i].ghost)
-                        targetByViewer[viewerId] = ViewerMemory(
-                            byUnitId = Collections.unmodifiableMap(updatedMap),
-                            orderedStored = orderedStored,
-                            orderedGhosts = Collections.unmodifiableList(orderedGhosts),
-                        )
+                        targetByViewer[viewerId] = updatedMem
                     }
                 }
 
@@ -476,6 +335,198 @@ internal class FogBuildingGhostMemory private constructor(
             } finally {
                 scratch.clearFrameRefs(bldCount)
             }
+        }
+
+        private val UNCHANGED_VIEWER_SENTINEL = ViewerMemory(
+            byUnitId = emptyMap(),
+            orderedStored = emptyArray(),
+            orderedGhosts = emptyList(),
+        )
+
+        private fun cellsForBuilding(
+            map: MapDefinition,
+            liveBuildings: ArrayList<MutableUnit>,
+            anchorCols: IntArray,
+            anchorRows: IntArray,
+            cachedCells: Array<Pair<List<Pair<Int, Int>>, LongArray>?>,
+            index: Int,
+        ): Pair<List<Pair<Int, Int>>, LongArray> {
+            cachedCells[index]?.let { return it }
+            val computed = computeCanonicalCells(map, liveBuildings[index], anchorCols[index], anchorRows[index])
+            cachedCells[index] = computed
+            return computed
+        }
+
+        private fun findVisibleForeignLiveBuilding(
+            gid: String,
+            viewerId: String,
+            view: VisionSnapshot,
+            liveBuildings: ArrayList<MutableUnit>,
+            bldCount: Int,
+            anchorCols: IntArray,
+            anchorRows: IntArray,
+        ): Int {
+            for (bi in 0 until bldCount) {
+                val u = liveBuildings[bi]
+                if (u.unitId == gid && u.ownerPlayerId != viewerId && view.contains(anchorCols[bi], anchorRows[bi])) {
+                    return bi
+                }
+            }
+            return -1
+        }
+
+        private fun storedGhostOverlapsAnyVisibleBuilding(
+            stored: StoredGhost,
+            view: VisionSnapshot,
+            map: MapDefinition,
+            liveBuildings: ArrayList<MutableUnit>,
+            bldCount: Int,
+            anchorCols: IntArray,
+            anchorRows: IntArray,
+            cachedCells: Array<Pair<List<Pair<Int, Int>>, LongArray>?>,
+        ): Boolean {
+            for (bi in 0 until bldCount) {
+                val col = anchorCols[bi]
+                val row = anchorRows[bi]
+                if (!view.contains(col, row)) continue
+                val u = liveBuildings[bi]
+                if (!stored.mayOverlapBuilding(col, row, u.definition.building?.footprint)) continue
+                val (_, packed) = cellsForBuilding(map, liveBuildings, anchorCols, anchorRows, cachedCells, bi)
+                if (stored.overlapsAny(packed)) return true
+            }
+            return false
+        }
+
+        private fun hasViewerGhostDelta(
+            viewerId: String,
+            view: VisionSnapshot,
+            prevMap: Map<String, StoredGhost>?,
+            prevStored: Array<StoredGhost>?,
+            visibleAnyCount: Int,
+            visibleNonOwnCount: Int,
+            map: MapDefinition,
+            liveBuildings: ArrayList<MutableUnit>,
+            bldCount: Int,
+            anchorCols: IntArray,
+            anchorRows: IntArray,
+            cachedCells: Array<Pair<List<Pair<Int, Int>>, LongArray>?>,
+        ): Boolean {
+            if (prevStored != null) {
+                for (si in 0 until prevStored.size) {
+                    val stored = prevStored[si]
+                    val liveIndex = findVisibleForeignLiveBuilding(
+                        stored.ghost.buildingUnitId, viewerId, view, liveBuildings, bldCount, anchorCols, anchorRows,
+                    )
+                    if (liveIndex >= 0) {
+                        val u = liveBuildings[liveIndex]
+                        if (!stored.matchesStaticScalar(
+                                u.typeId, u.ownerPlayerId, u.position, u.heading,
+                                anchorCols[liveIndex], anchorRows[liveIndex],
+                            )
+                        ) return true
+                    } else if (view.contains(stored.anchorCol, stored.anchorRow)) {
+                        return true
+                    } else if (visibleAnyCount > 0 && storedGhostOverlapsAnyVisibleBuilding(
+                            stored, view, map, liveBuildings, bldCount, anchorCols, anchorRows, cachedCells,
+                        )
+                    ) {
+                        return true
+                    }
+                }
+            }
+            if (visibleNonOwnCount > 0) {
+                for (bi in 0 until bldCount) {
+                    val u = liveBuildings[bi]
+                    if (u.ownerPlayerId == viewerId || !view.contains(anchorCols[bi], anchorRows[bi])) continue
+                    if (prevMap == null || u.unitId !in prevMap) return true
+                }
+            }
+            return false
+        }
+
+        private fun reconcileViewerGhosts(
+            viewerId: String,
+            view: VisionSnapshot,
+            prevMem: ViewerMemory?,
+            map: MapDefinition,
+            liveBuildings: ArrayList<MutableUnit>,
+            bldCount: Int,
+            anchorCols: IntArray,
+            anchorRows: IntArray,
+            cachedCells: Array<Pair<List<Pair<Int, Int>>, LongArray>?>,
+        ): ViewerMemory? {
+            val prevMap = prevMem?.byUnitId
+            val prevStored = prevMem?.orderedStored
+            var visibleNonOwnCount = 0
+            var visibleAnyCount = 0
+            for (bi in 0 until bldCount) {
+                if (view.contains(anchorCols[bi], anchorRows[bi])) {
+                    visibleAnyCount++
+                    if (liveBuildings[bi].ownerPlayerId != viewerId) {
+                        visibleNonOwnCount++
+                    }
+                }
+            }
+            if (prevStored == null && visibleNonOwnCount == 0) {
+                return UNCHANGED_VIEWER_SENTINEL
+            }
+            if (!hasViewerGhostDelta(
+                    viewerId, view, prevMap, prevStored, visibleAnyCount, visibleNonOwnCount,
+                    map, liveBuildings, bldCount, anchorCols, anchorRows, cachedCells,
+                )
+            ) {
+                return UNCHANGED_VIEWER_SENTINEL
+            }
+
+            val updatedMap = LinkedHashMap<String, StoredGhost>((prevStored?.size ?: 0) + visibleNonOwnCount + 2)
+            if (prevStored != null) {
+                for (si in 0 until prevStored.size) {
+                    val stored = prevStored[si]
+                    val gid = stored.ghost.buildingUnitId
+                    val liveIndex = findVisibleForeignLiveBuilding(
+                        gid, viewerId, view, liveBuildings, bldCount, anchorCols, anchorRows,
+                    )
+                    if (liveIndex >= 0) {
+                        val u = liveBuildings[liveIndex]
+                        updatedMap[gid] = if (stored.matchesStaticScalar(
+                                u.typeId, u.ownerPlayerId, u.position, u.heading,
+                                anchorCols[liveIndex], anchorRows[liveIndex],
+                            )
+                        ) {
+                            stored
+                        } else {
+                            val (cells, packed) = cellsForBuilding(map, liveBuildings, anchorCols, anchorRows, cachedCells, liveIndex)
+                            createStoredGhost(u, anchorCols[liveIndex], anchorRows[liveIndex], cells, packed)
+                        }
+                    } else if (!view.contains(stored.anchorCol, stored.anchorRow)) {
+                        val overlapped = visibleAnyCount > 0 && storedGhostOverlapsAnyVisibleBuilding(
+                            stored, view, map, liveBuildings, bldCount, anchorCols, anchorRows, cachedCells,
+                        )
+                        if (!overlapped) {
+                            updatedMap[gid] = stored
+                        }
+                    }
+                }
+            }
+            for (bi in 0 until bldCount) {
+                val u = liveBuildings[bi]
+                if (u.ownerPlayerId == viewerId || !view.contains(anchorCols[bi], anchorRows[bi])) continue
+                if (u.unitId in updatedMap) continue
+                val (cells, packed) = cellsForBuilding(map, liveBuildings, anchorCols, anchorRows, cachedCells, bi)
+                updatedMap[u.unitId] = createStoredGhost(u, anchorCols[bi], anchorRows[bi], cells, packed)
+            }
+            if (updatedMap.isEmpty()) return null
+            val storedList = ArrayList<StoredGhost>(updatedMap.size)
+            for (entry in updatedMap.values) storedList.add(entry)
+            if (storedList.size > 1) storedList.sortBy { it.ghost.buildingUnitId }
+            val orderedStored = storedList.toTypedArray()
+            val orderedGhosts = ArrayList<FogBuildingGhost>(orderedStored.size)
+            for (i in orderedStored.indices) orderedGhosts.add(orderedStored[i].ghost)
+            return ViewerMemory(
+                byUnitId = Collections.unmodifiableMap(updatedMap),
+                orderedStored = orderedStored,
+                orderedGhosts = Collections.unmodifiableList(orderedGhosts),
+            )
         }
     }
 }

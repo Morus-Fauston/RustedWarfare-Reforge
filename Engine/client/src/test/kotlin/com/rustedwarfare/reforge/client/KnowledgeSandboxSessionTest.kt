@@ -4,6 +4,11 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class KnowledgeSandboxSessionTest {
     @Test fun hidden_presence_cannot_change_complete_player_evidence_selection_groups_or_minimap() {

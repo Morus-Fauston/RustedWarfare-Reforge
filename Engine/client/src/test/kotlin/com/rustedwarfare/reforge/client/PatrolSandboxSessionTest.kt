@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PatrolSandboxSessionTest {
     @Test fun actual_evidence_preserves_the_patrol_action_and_owner_tasks_through_stop() {

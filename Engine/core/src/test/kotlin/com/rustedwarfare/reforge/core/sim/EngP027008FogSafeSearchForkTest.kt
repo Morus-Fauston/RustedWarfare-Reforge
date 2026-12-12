@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.content.BlockingGrid
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
@@ -21,6 +22,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Adversarial zero-leak & parent-world isolation contract tests for

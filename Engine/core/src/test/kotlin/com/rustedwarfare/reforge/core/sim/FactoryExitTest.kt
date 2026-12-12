@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class FactoryExitTest {
     private fun assertNearestStillRespectsKnownBuilding(scene: Scenario, frame: Observation,

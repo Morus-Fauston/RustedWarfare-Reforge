@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceTransactionTest {
     @Test fun a_late_overflow_restores_two_full_worker_queues_future_capacity_writes_and_scheduled_production_nonces() {

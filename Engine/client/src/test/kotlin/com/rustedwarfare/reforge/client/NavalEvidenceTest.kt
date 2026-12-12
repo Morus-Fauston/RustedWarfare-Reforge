@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NavalEvidenceTest {
     @Test fun real_session_evidence_keeps_the_initial_and_reversing_ordinary_water_pose_without_host_fields() {

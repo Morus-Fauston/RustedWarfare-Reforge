@@ -4,6 +4,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UpgradeSandboxSessionTest {
     private fun root(): Path = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/turret-upgrades") } ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }

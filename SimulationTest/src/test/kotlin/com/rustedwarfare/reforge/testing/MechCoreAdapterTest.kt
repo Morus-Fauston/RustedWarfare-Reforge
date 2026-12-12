@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.testing
 
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.SandboxLoader
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.session.SandboxLoader
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.Step
 import java.nio.file.Path

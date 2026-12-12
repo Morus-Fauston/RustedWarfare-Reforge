@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.pc
 import com.rustedwarfare.reforge.client.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
 
 class PcPlaybackSoundFactoryTest {
     private val sound = PreparedResourceSound(Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize().resolve("owned.wav"),

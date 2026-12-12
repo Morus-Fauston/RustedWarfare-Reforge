@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionReuseBoundaryTest {
     @Test fun completed_same_id_reuse_requires_strict_circle_intersection_even_when_placement_footprints_overlap() {

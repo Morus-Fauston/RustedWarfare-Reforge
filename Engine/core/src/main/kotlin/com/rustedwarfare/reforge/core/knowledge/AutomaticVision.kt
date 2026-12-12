@@ -326,7 +326,7 @@ internal object AutomaticVision {
     }
 
     /**
-     * Fast path for [com.rustedwarfare.reforge.core.sim.MatchRuleEngine] where stationary units already cache
+     * Fast path for [com.rustedwarfare.reforge.core.sim.economy.MatchRuleEngine] where stationary units already cache
      * their [QuantizedVisionSource] in `MatchRuleEngine.unitVisionCache`, avoiding `VisionSource` allocations,
      * `HashMap` lookups, `sqrt`, and `LongArray` span allocations on stationary buildings/units (`ENG-P023-002` H-08).
      */

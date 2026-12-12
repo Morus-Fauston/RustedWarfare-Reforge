@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.navigation.*
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /** Module representation checks, not a player-visible thirtieth order or a gameplay trace. */
 class UnitTaskQueueStateTest {

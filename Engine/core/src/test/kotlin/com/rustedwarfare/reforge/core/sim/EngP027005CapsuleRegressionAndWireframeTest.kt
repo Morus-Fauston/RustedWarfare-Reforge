@@ -23,6 +23,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.economy.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Core contract gate for `ENG-P027-005`:

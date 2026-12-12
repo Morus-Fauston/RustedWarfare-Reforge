@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ResourceId
+import com.rustedwarfare.reforge.client.assets.ResourceId
 import java.nio.file.Files
 import kotlin.test.*
 

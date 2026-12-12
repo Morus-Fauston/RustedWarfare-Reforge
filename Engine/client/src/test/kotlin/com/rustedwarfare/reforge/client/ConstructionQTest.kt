@@ -8,6 +8,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionQTest {
     @Test fun diagnostics_do_not_change_construction_and_close_reopen_discards_the_old_navigation_state() {

@@ -6,6 +6,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.hjson.JsonValue
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 internal object NuclearSandboxScene {
     fun scenario(): Scenario {

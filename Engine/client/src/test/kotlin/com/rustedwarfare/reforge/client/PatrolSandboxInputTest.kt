@@ -6,6 +6,9 @@ import com.badlogic.gdx.InputMultiplexer
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PatrolSandboxInputTest {
     @Test fun activating_patrol_on_an_empty_closed_or_immobile_selection_issues_no_point_and_map_outside_does_not_append() {

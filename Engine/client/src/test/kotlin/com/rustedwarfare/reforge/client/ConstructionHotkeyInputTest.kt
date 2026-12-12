@@ -6,6 +6,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionHotkeyInputTest {
     @Test fun current_builder_shortcuts_choose_observed_actions_without_paying_or_submitting() {

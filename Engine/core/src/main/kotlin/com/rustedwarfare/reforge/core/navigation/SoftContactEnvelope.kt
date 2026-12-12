@@ -34,7 +34,7 @@ internal object SoftContactEnvelope {
     /** Uniform continuous scalar damping opposing-normal pushback against already-stationary peers. */
     const val ANCHORED_OPPOSING_ALONG_SCALE: Double = 0.40
 
-    private fun wallLateralScale(wallClear: Double, selfHalfWidth: Double): Double {
+    internal fun wallLateralScale(wallClear: Double, selfHalfWidth: Double): Double {
         val span = max(1e-6, selfHalfWidth * WALL_RAMP_SPAN_RATIO)
         return ((wallClear - selfHalfWidth * WALL_RAMP_MIN_RATIO) / span).coerceIn(0.0, 1.0)
     }

@@ -7,6 +7,7 @@ import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.*
 
 class DemoNaturalPathDiagnosticTest {
     @Test

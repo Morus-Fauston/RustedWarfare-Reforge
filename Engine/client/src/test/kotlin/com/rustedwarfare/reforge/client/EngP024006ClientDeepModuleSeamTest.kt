@@ -22,6 +22,11 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * ENG-P024-006 无 GL 深模块切缝与纯布局/纯投影回归测试：

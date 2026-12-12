@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.JsonlDiagnosticSink
+import com.rustedwarfare.reforge.client.diagnostics.JsonlDiagnosticSink
 import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.Path

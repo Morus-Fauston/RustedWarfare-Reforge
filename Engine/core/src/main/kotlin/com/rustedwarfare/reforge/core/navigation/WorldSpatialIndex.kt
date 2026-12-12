@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.immutable
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
@@ -82,6 +82,10 @@ internal class WorldSpatialIndex private constructor(
 
     internal var forceStrictHardHull: Boolean = false
     internal var teamByPlayerId: Map<String, String> = emptyMap()
+    internal var lastPhasingRefreshBuildingGrid: DynamicBuildingGrid? = null
+    internal var lastRelaxBuildingGrid: DynamicBuildingGrid? = null
+    internal var lastRelaxDelta: Double = Double.NaN
+    internal var lastRelaxForceStrict: Boolean = false
 
     fun isEmpty(): Boolean = entries.isEmpty()
 
@@ -122,6 +126,10 @@ internal class WorldSpatialIndex private constructor(
         invalidateFrozen()
         for (p in 0 until parkedGroupCount) parkedGroupKeys[p] = null
         parkedGroupCount = 0
+        lastPhasingRefreshBuildingGrid = null
+        lastRelaxBuildingGrid = null
+        lastRelaxDelta = Double.NaN
+        lastRelaxForceStrict = false
     }
 
     fun fork(forkedUnits: Map<String, MutableUnit>, recycleFrom: WorldSpatialIndex? = null): WorldSpatialIndex {
@@ -129,6 +137,10 @@ internal class WorldSpatialIndex private constructor(
             val out = recycleFrom
             out.forceStrictHardHull = forceStrictHardHull
             out.teamByPlayerId = teamByPlayerId
+            out.lastPhasingRefreshBuildingGrid = lastPhasingRefreshBuildingGrid
+            out.lastRelaxBuildingGrid = lastRelaxBuildingGrid
+            out.lastRelaxDelta = lastRelaxDelta
+            out.lastRelaxForceStrict = lastRelaxForceStrict
             out.invalidateFrozen()
             for (li in 0 until LAYER_COUNT) {
                 System.arraycopy(occBits[li], 0, out.occBits[li], 0, OCC_DIM)
@@ -245,6 +257,10 @@ internal class WorldSpatialIndex private constructor(
         ).also {
             it.forceStrictHardHull = forceStrictHardHull
             it.teamByPlayerId = teamByPlayerId
+            it.lastPhasingRefreshBuildingGrid = lastPhasingRefreshBuildingGrid
+            it.lastRelaxBuildingGrid = lastRelaxBuildingGrid
+            it.lastRelaxDelta = lastRelaxDelta
+            it.lastRelaxForceStrict = lastRelaxForceStrict
         }
     }
 

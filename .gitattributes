@@ -1,0 +1,28 @@
+# Cross-platform line-ending and binary asset contract for RustedWarfare-Reforge.
+# Normalize all text sources to LF across Windows/Linux/macOS checkouts so hashes
+# and storefront text assertions remain deterministic regardless of core.autocrlf.
+* text=auto eol=lf
+
+# Windows batch scripts require CRLF for cmd.exe execution.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary images, icons, audio, fonts, and packaged archives.
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.wav binary
+*.ogg binary
+*.mp3 binary
+*.otf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.jar binary
+*.apk binary
+*.zip binary
+*.gz binary
+*.class binary

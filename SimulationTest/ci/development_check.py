@@ -12,7 +12,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from public_check import (
-    REPO, MODULES, identities, plan_suite, python_source_closure,
+    REPO, MODULES, identities, plan_suite, prepare_research_worker_classpath, python_source_closure,
     repo_metadata_snapshot, source_files, test_forks, gradle_workers, test_concurrency,
     parse_test_intensity, resolve_test_intensity, intensity_plan_summary, cpu_cap_context,
 )
@@ -128,7 +128,7 @@ def collect_tests(folder, selected):
 
 
 def execute_test_group(repo, folder, group, cold, forks=None, package=False, timeout=600,
-                       *, gradle_workers=None, intensity=None):
+                       *, gradle_workers=None, intensity=None, precompiled=False):
     """One selected Test execution; compilation may stay warm, results never do."""
     folder.mkdir()
     project = repo/'SimulationTest'
@@ -137,6 +137,7 @@ def execute_test_group(repo, folder, group, cold, forks=None, package=False, tim
     max_workers = concurrency['maxWorkers']
     effective_intensity = concurrency['intensityProfile']['effective']
     control = dict(group, output=str(folder), repo=str(repo), testForks=effective_forks, gradleWorkers=max_workers,
+                   precompiled=bool(precompiled),
                    archiveRun=uuid.uuid4().hex,
                    tasks={MODULES[m][0]:dict(module=m, classes=classes,
                                              maxParallelForks=concurrency['modules'][m]['maxParallelForks'])
@@ -168,7 +169,7 @@ def method_owners(group, tests):
 
 
 def run_development(repo, output, plan, cold, forks=None, timeout=600, *, admit=None, prepared=False,
-                    session_distribution=None, lock_wait_seconds=0, host_lock=False,
+                    precompiled=False, session_distribution=None, lock_wait_seconds=0, host_lock=False,
                     workers_gradle=None, pinned_source=None, intensity=None):
     output.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
@@ -205,17 +206,32 @@ def run_development(repo, output, plan, cold, forks=None, timeout=600, *, admit=
                     if admit is not None:
                         admit()
                     record = execute_test_group(repo, folder, group, cold, effective_forks, timeout=timeout,
-                                                gradle_workers=max_workers, intensity=locked_intensity)
+                                                gradle_workers=max_workers, intensity=locked_intensity,
+                                                precompiled=precompiled)
                     result['groups'].append(record)
                     if admit is not None:
                         admit()
                 if not record['command']['passed'] or record['tests']['status'] != 'passed':
                     raise RuntimeError('Current test execution did not pass: '+folder.name)
                 tasks = {MODULES[module][0] for module in group['tests']}
-                if prepared and any(row.get('didWork') for row in record['tests']['tasks'] if row['task'] not in tasks):
+                if (prepared or precompiled) and any(row.get('didWork') for row in record['tests']['tasks'] if row['task'] not in tasks):
                     raise RuntimeError('Prepared compilation or packaging executed again')
                 record['methodOwners'] = method_owners(group, record['tests'])
             if plan['pythonTests']:
+                if 'Engine/research/python/tests/test_rwre_client.py' in plan['pythonTests']:
+                    prepare_research_worker_classpath(
+                        repo,
+                        effective_records=[r.get('tests', {}).get('effective') for r in result['groups']],
+                        session_distribution=session_distribution,
+                        lock_already_held=False,
+                        lock_wait_seconds=lock_wait_seconds,
+                        host_lock=host_lock,
+                        build_workers=max_workers,
+                        intensity=locked_intensity,
+                        timeout=timeout,
+                        output=output,
+                        cold=cold,
+                    )
                 if admit is not None:
                     admit()
 

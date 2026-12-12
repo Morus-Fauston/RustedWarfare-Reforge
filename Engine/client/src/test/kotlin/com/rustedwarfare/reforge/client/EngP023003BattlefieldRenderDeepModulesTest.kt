@@ -4,6 +4,10 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.lang.management.ManagementFactory
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EngP023003BattlefieldRenderDeepModulesTest {
 

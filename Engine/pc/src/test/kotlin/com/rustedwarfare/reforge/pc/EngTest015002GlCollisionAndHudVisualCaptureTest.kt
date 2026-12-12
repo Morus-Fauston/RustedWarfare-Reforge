@@ -11,7 +11,7 @@ import com.badlogic.gdx.graphics.PixmapIO
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.SandboxCommand
-import com.rustedwarfare.reforge.core.sim.UnitExhibitionGallery
+import com.rustedwarfare.reforge.core.sim.benchmarks.UnitExhibitionGallery
 import org.junit.jupiter.api.Tag
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -24,6 +24,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Real-OpenGL visual & integration gate for `ENG-TEST015-002` (`GOV-09 §2.3 F3+B` veto gate):

@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.math.hypot
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.*
 
 internal fun demoTerrainScenario(): Scenario {
     val demo = DemoScenario.load()

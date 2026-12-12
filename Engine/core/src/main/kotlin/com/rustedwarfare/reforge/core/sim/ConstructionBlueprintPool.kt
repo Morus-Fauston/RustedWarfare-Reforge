@@ -11,6 +11,7 @@ import com.rustedwarfare.reforge.core.knowledge.CellKnowledge
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import java.util.Collections
 import java.util.WeakHashMap
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /** Recruitment radius tier carried by a player construction blueprint (`ENG-P024-004` / `ADR-020`). */
 enum class BlueprintRecruitmentScope {

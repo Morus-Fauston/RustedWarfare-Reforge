@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NautilusLandSandboxTest {
     @Test fun all_six_legs_crop_their_vertical_shaft_artwork() {

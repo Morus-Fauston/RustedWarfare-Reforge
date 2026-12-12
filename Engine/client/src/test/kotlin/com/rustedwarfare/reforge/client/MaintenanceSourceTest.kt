@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceSourceTest {
     @Test fun a_real_command_center_missile_survives_reclaiming_its_source_and_income_stops() {

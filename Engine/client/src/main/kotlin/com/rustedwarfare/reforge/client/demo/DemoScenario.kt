@@ -15,9 +15,10 @@ import com.rustedwarfare.reforge.core.sim.UnitSpawn
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
+import com.rustedwarfare.reforge.client.*
 
 /** Self-authored demonstration content; these values are not original-game contracts. */
-object DemoScenario {
+internal object DemoScenario {
     private data class Parsed(val map: MapDefinition, val tank: UnitDefinition)
 
     private val resources = listOf(

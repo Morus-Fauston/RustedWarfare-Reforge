@@ -15,6 +15,11 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UiP004SandboxAndLoadingTest {
 
@@ -415,7 +420,7 @@ class UiP004SandboxAndLoadingTest {
             Paths.get("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client"),
         ).first { Files.isDirectory(it) }
 
-        val targetFiles = listOf("TestAndSandboxScreen.kt", "MatchLoadingScreen.kt")
+        val targetFiles = listOf("outgame/TestAndSandboxScreen.kt", "outgame/MatchLoadingScreen.kt")
         val hexColorRegex = Regex("""Color\.valueOf\(|#[0-9A-Fa-f]{6,8}|0x[0-9A-Fa-f]{6,8}""")
         val colorCtorRegex = Regex("""\bColor\s*\(""")
         val defaultThemeRegex = Regex("""\bUiTheme\.DEFAULT\b""")

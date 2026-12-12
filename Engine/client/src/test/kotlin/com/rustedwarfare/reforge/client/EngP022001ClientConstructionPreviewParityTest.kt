@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.fail
+import com.rustedwarfare.reforge.client.session.*
 
 class EngP022001ClientConstructionPreviewParityTest {
 

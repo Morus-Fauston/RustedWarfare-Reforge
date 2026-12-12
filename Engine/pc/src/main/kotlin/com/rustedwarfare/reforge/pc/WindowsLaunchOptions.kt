@@ -6,9 +6,9 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import com.rustedwarfare.reforge.client.BuiltInUiThemeId
-import com.rustedwarfare.reforge.client.DefaultBaseContentPack
-import com.rustedwarfare.reforge.client.UiLanguage
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.assets.UiLanguage
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 
 data class WindowsLaunchOptions(
     val mode: String,

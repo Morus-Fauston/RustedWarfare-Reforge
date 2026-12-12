@@ -1,22 +1,22 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.sim.StrictCapture
+import com.rustedwarfare.reforge.core.sim.tactics.StrictCapture
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.MovementState
 import com.rustedwarfare.reforge.core.sim.MovementContract
 import com.rustedwarfare.reforge.core.sim.MoveArrival
 import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.WorldHandle
-import com.rustedwarfare.reforge.core.sim.AcceleratedSteering
-import com.rustedwarfare.reforge.core.sim.ReferencePropulsion
-import com.rustedwarfare.reforge.core.sim.BodyMotion
-import com.rustedwarfare.reforge.core.sim.FlightMotion
-import com.rustedwarfare.reforge.core.sim.MechMotion
-import com.rustedwarfare.reforge.core.sim.PendingUnitAction
+import com.rustedwarfare.reforge.core.sim.tactics.AcceleratedSteering
+import com.rustedwarfare.reforge.core.sim.tactics.ReferencePropulsion
+import com.rustedwarfare.reforge.core.sim.units.BodyMotion
+import com.rustedwarfare.reforge.core.sim.units.FlightMotion
+import com.rustedwarfare.reforge.core.sim.units.MechMotion
+import com.rustedwarfare.reforge.core.sim.economy.PendingUnitAction
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.MapDefinition
@@ -96,111 +96,33 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
 
     unit.mechState = unit.mechState?.copy(hadMotionAim = aimForSample != null)
     host.recordMotionGate(unit, aimForSample != null)
-    val rawDisplacement = if (sliding) {
-        val desiredVelocity = aimForSample?.let {
-            ScreenPlane.displacement(ScreenPlane.desired(unit.position, it), abs(speedTarget))
-        } ?: Position(0.0, 0.0)
-        unit.flightVelocity = FlightMotion.velocity(movement, unit.flightVelocity, desiredVelocity, requestedFraction, delta, maximumSpeed)
-        unit.speed = sqrt(unit.flightVelocity.x * unit.flightVelocity.x + unit.flightVelocity.y * unit.flightVelocity.y)
-        // Apply lightweight Boids soft-separation drift directly to airborne displacement (like non-sliding
-        // aircraft) so low-acceleration helicopters (moveAccelerationSpeed=0.03) still spread apart smoothly
-        // at shared rally points without overshooting or piling into overlapping clusters.
-        val airSep = if (air) steering.airSeparationVel else null
-        if (airSep != null) {
-            val sepGain = if (steering.target == null) 0.75 else 0.55
-            val dx = unit.flightVelocity.x * delta + airSep.x * delta * sepGain
-            val dy = unit.flightVelocity.y * delta + airSep.y * delta * sepGain
-            val maxStep = maximumSpeed * delta
-            val len = sqrt(dx * dx + dy * dy)
-            if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
-            else Position(dx, dy)
-        } else {
-            Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
-        }
-    } else {
-        if (movement.effectiveLinearThrottle) {
-            unit.speed = LinearThrottleAndKTurn.integrateSpeed(movement, unit.speed, speedTarget, maximumSpeed, delta)
-        } else {
-            val rate = if (unit.speed < speedTarget) movement.moveAccelerationSpeed else movement.moveDecelerationSpeed
-            unit.speed = host.approachSpeed(unit.speed, speedTarget, rate * maximumSpeed * delta)
-        }
-        // Pre-sweep curvature sync for `canTurnInPlace == false`: bind Phase 2 turn increment to the
-        // integrated step speed BEFORE RectangularTerrain.resolve so braking and zero-crossing ticks
-        // obey R_min without conflicting with bank-scraping translation sweeps.
-        if (!movement.canTurnInPlace && !heading.leverShifted && unit.heading != headingBefore) {
-            val syncTurret = true
-            if (abs(unit.speed) <= 1e-9) {
-                val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
-                syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = syncTurret)
-                unit.heading = headingBefore
-                unit.angularVelocity = 0.0
-            } else if (maximumSpeed > 1e-9 && delta > 0.0) {
-                val maxStepTurn = movement.maxTurnSpeed * (abs(unit.speed) / maximumSpeed).coerceIn(0.0, 1.0) * delta
-                val curTurn = ScreenPlane.difference(unit.heading, headingBefore)
-                if (abs(curTurn) > maxStepTurn + 1e-9) {
-                    val preClamped = ScreenPlane.normalize(headingBefore + curTurn.coerceIn(-maxStepTurn, maxStepTurn))
-                    val preFits = heading.hull == null || heading.hullTerrain == null || (
-                        UnitContact.poseFits(heading.hull, unit.position, preClamped, heading.hullTerrain) &&
-                            UnitContact.turn(unit, heading.hull, unit.heading, preClamped, host.spatialIndex) == preClamped
-                        )
-                    if (preFits) {
-                        val adj = ScreenPlane.difference(preClamped, unit.heading)
-                        syncTurretAndMechAdjustment(unit, adj, adjustMech = true, syncTurret = syncTurret)
-                        unit.heading = preClamped
-                        val maxVel = maxStepTurn / delta
-                        unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
-                    }
-                }
-            }
-        }
-        val baseDisp = if (unit.definition.attackMovement == AttackMovementProfile.BOMBER) {
-            unit.flightVelocity = ScreenPlane.displacement(unit.heading, unit.speed)
-            Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
-        } else ScreenPlane.displacement(unit.heading, unit.speed * delta)
-        val airSep = if (air) steering.airSeparationVel else null
-        if (airSep != null && !sliding) {
-            val dx = baseDisp.x + airSep.x * delta * 0.65
-            val dy = baseDisp.y + airSep.y * delta * 0.65
-            val maxStep = maximumSpeed * delta
-            val len = sqrt(dx * dx + dy * dy)
-            if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
-            else Position(dx, dy)
-        } else baseDisp
-    }
-    val displacement = if (leverShiftDist > 0.0) {
-        val stepCap = maxOf(maximumSpeed * delta * 1.15, 0.75 * delta)
-        val remAllowance = (stepCap - leverShiftDist).coerceAtLeast(0.0)
-        val rawLen = sqrt(rawDisplacement.x * rawDisplacement.x + rawDisplacement.y * rawDisplacement.y)
-        if (rawLen > remAllowance && rawLen > 1e-9) {
-            val s = remAllowance / rawLen
-            Position(rawDisplacement.x * s, rawDisplacement.y * s)
-        } else rawDisplacement
-    } else rawDisplacement
+    val displacement = integrateVelocityAndStepDisplacement(
+        host = host,
+        unit = unit,
+        movement = movement,
+        maximumSpeed = maximumSpeed,
+        air = air,
+        sliding = sliding,
+        delta = delta,
+        headingBefore = headingBefore,
+        speedTarget = speedTarget,
+        requestedFraction = requestedFraction,
+        aimForSample = aimForSample,
+        steering = steering,
+        heading = heading,
+        leverShiftDist = leverShiftDist,
+    )
 
-    val finishNearestWaterLeg = maneuverLeg != null && finalForSample && movement.type == MovementType.WATER &&
-        unit.nearestMoveTarget != null && unit.landingMember == null &&
-        unit.definition.movementCollision is MovementCollisionShape.Circle &&
-        ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= (maximumSpeed * delta) * (maximumSpeed * delta)
-    val candidate = if (maneuverLeg != null && (finishNearestWaterLeg ||
-            unit.landingMember?.claimed == maneuverLeg.target && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <=
-            unit.definition.movementCollision.boundingRadius * unit.definition.movementCollision.boundingRadius)
-    ) maneuverLeg.position(unit.heading, unit.speed * delta)
-    else if (maneuverLeg != null && (unit.definition.movementCollision is MovementCollisionShape.Circle ||
-            (unit.definition.hardCoreCollision is MovementCollisionShape.Circle && movement.type != MovementType.WATER))
-    ) {
-        val snapDist = if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
-            if (maneuverLeg.aligned(unit.heading)) unit.speed * delta else -1.0
-        } else {
-            maxOf(unit.speed * delta, 0.5)
-        }
-        if (snapDist >= 0.0 && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= snapDist * snapDist) {
-            maneuverLeg.target
-        } else {
-            Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
-        }
-    } else if (heading.forwardTurnEscape || heading.sailClearOfBank || heading.leverShifted) Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
-    else maneuverLeg?.position(unit.heading, unit.speed * delta)
-        ?: Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+    val candidate = resolveStepCandidatePosition(
+        unit = unit,
+        movement = movement,
+        maximumSpeed = maximumSpeed,
+        delta = delta,
+        finalForSample = finalForSample,
+        maneuverLeg = maneuverLeg,
+        heading = heading,
+        displacement = displacement,
+    )
 
     val integratedHeading = unit.heading
     val integratedSpeed = unit.speed
@@ -234,26 +156,23 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         return
     }
     val buildingTerrain = host.buildingTerrain
-    val producerCells = if (shape != null && unit.birthRemaining == 0f && buildingTerrain != null)
+    val authoritativeBaseGrid = shape?.let { HullTerrainGrid.authoritative(heading.collisionMap, movement.type) }
+    val directProducerCells = if (shape != null && unit.birthRemaining == 0f && buildingTerrain != null)
         BuildingOverlapEscape.departingOverlappedBuildingCells(
             map, buildingTerrain, host.spatialIndex, host.units, unit, candidate, shape,
         )
     else emptySet()
-    val translationTerrain = BuildingOverlapEscape.leavingGrid(
-        heading.collisionMap, map, movement.type, producerCells, hullTerrain,
+    val directTranslationTerrain = BuildingOverlapEscape.leavingGrid(
+        heading.collisionMap, map, movement.type, directProducerCells, authoritativeBaseGrid ?: hullTerrain,
     )
     val useFluidCapsuleSlide = UnitLocomotion.isFluidOrHoverMedium(unit, movement)
+    var producerCells = directProducerCells
+    var translationTerrain = directTranslationTerrain
     val terrainResolved = when {
-        rectangle != null -> if (useFluidCapsuleSlide) {
-            rectangle.resolveWithSlide(checkNotNull(translationTerrain), unit.position, candidate)
-        } else {
-            rectangle.resolve(checkNotNull(translationTerrain), unit.position, candidate)
-        }
-        circle != null -> if (buildingTerrain == null && producerCells.isEmpty()) {
-            circle.resolveWithSlide(checkNotNull(hullTerrain), unit.position, candidate)
-        } else {
-            BuildingOverlapEscape.resolveCircleTranslation(
-                circle = circle,
+        rectangle != null -> {
+            val rectRes = BuildingOverlapEscape.resolveRectangleTranslation(
+                rectangle = rectangle,
+                useFluidCapsuleSlide = useFluidCapsuleSlide,
                 collisionMap = heading.collisionMap,
                 hardGroundMap = map,
                 buildingTerrain = buildingTerrain,
@@ -261,11 +180,36 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
                 units = host.units,
                 unit = unit,
                 movementType = movement.type,
-                ordinaryGrid = checkNotNull(hullTerrain),
+                authoritativeGrid = checkNotNull(authoritativeBaseGrid),
+                directTranslationGrid = checkNotNull(directTranslationTerrain),
                 candidate = candidate,
-                shape = shape as MovementCollisionShape.Circle,
-                producerCells = producerCells,
+                shape = checkNotNull(hull),
+                directEscapedCells = directProducerCells,
             )
+            producerCells = rectRes.escapedCells
+            translationTerrain = rectRes.grid
+            rectRes.position
+        }
+        circle != null -> {
+            val baseCircleGrid = checkNotNull(authoritativeBaseGrid)
+            if (buildingTerrain == null && producerCells.isEmpty()) {
+                circle.resolveWithSlide(baseCircleGrid, unit.position, candidate)
+            } else {
+                BuildingOverlapEscape.resolveCircleTranslation(
+                    circle = circle,
+                    collisionMap = heading.collisionMap,
+                    hardGroundMap = map,
+                    buildingTerrain = buildingTerrain,
+                    spatialIndex = host.spatialIndex,
+                    units = host.units,
+                    unit = unit,
+                    movementType = movement.type,
+                    ordinaryGrid = baseCircleGrid,
+                    candidate = candidate,
+                    shape = shape as MovementCollisionShape.Circle,
+                    producerCells = producerCells,
+                )
+            }
         }
         air -> if (steering.airSeparationVel != null) {
             val br = UnitLocomotion.boundaryRadius(unit)
@@ -280,7 +224,11 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             map.takeIf { host.buildingTerrain != null }, movement.type, unit.nativeTransportPlacement,
         )
     }
-    val legalTerrainEnd = if (hull != null && producerCells.isEmpty()) {
+    val startFitsTranslationGrid = hull != null && (
+        producerCells.isEmpty() ||
+            UnitContact.poseFits(hull, unit.position, unit.heading, checkNotNull(translationTerrain))
+        )
+    val legalTerrainEnd = if (hull != null && startFitsTranslationGrid) {
         val tt = checkNotNull(translationTerrain)
         if (terrainResolved == unit.position || UnitContact.poseFits(hull, terrainResolved, unit.heading, tt)) {
             terrainResolved
@@ -296,8 +244,6 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         circle != null -> circle.contains(checkNotNull(hullTerrain), position)
         else -> UnitLocomotion.containsPosition(unit, map, position)
     }
-    val tracksStall = unit.motionContract?.tracksRouteStall == true
-    val rangeApproach = unit.motionContract?.isRangeBand == true
     val contactMap = host.buildingTerrain?.collisionMap ?: map
     val canPush: ReusableCanPush? = if (unit.birthRemaining == 0f && insideMap(boundedPosition)) {
         reusableCanPushPool.get().also {
@@ -315,7 +261,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     var resolved = translation.position
     // Guard IEEE-754 1-ULP interpolation roundoff when `translations.resolve` clips a coastal
     // grazing step via `pointAt(unit.position, target, hardFraction)` without adjustments.
-    if (hull != null && producerCells.isEmpty() && translation.displaced.isEmpty() &&
+    if (hull != null && startFitsTranslationGrid && translation.displaced.isEmpty() &&
         resolved != unit.position && resolved != boundedPosition &&
         !UnitContact.poseFits(hull, resolved, unit.heading, checkNotNull(translationTerrain))
     ) {
@@ -323,7 +269,6 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             UnitContact.poseFits(hull, it, unit.heading, checkNotNull(translationTerrain))
         }
     }
-    val bodyTurnedTurret = true
     var nonInPlaceClipped = false
     var nonInPlaceUnitClipped = false
     if (translation.supported) {
@@ -334,127 +279,30 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             unit.position = positionBefore
             host.spatialIndex.relocate(unit)
         }
-        val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
-        syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
-        unit.heading = headingBefore
-        unit.speed = 0.0
-        unit.angularVelocity = 0.0
-        unit.flightVelocity = Position(0.0, 0.0)
+        revertHeadingAndZeroSpeed(unit, headingBefore)
     } else if (!movement.canTurnInPlace && !heading.leverShifted) {
-        val mdx = resolved.x - positionBefore.x
-        val mdy = resolved.y - positionBefore.y
-        val rawMovedDist = sqrt(mdx * mdx + mdy * mdy)
-        if (rawMovedDist <= 1e-6) {
-            if (resolved != positionBefore || candidate != positionBefore || unit.heading != headingBefore) {
-                nonInPlaceClipped = candidate != positionBefore || heading.requestedHeading != headingBefore
-                if (nonInPlaceClipped && (resolved != boundedPosition || heading.legalHeading != heading.boundedHeading)) {
-                    nonInPlaceUnitClipped = true
-                }
-                resolved = positionBefore
-                val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
-                syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
-                unit.heading = headingBefore
-                unit.speed = 0.0
-                unit.angularVelocity = 0.0
-                unit.flightVelocity = Position(0.0, 0.0)
-            }
-        } else {
-            // Enforce exact step curvature bound |dTheta| <= maxTurnSpeed * (rawMovedDist / maximumSpeed)
-            // so braking, zero-crossing gear switches, and wall-clipped steps strictly obey ds / dTheta >= R_min.
-            val maxTurnDeg = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (rawMovedDist / maximumSpeed) else 0.0
-            val appliedTurnDeg = ScreenPlane.difference(unit.heading, headingBefore)
-            if (abs(appliedTurnDeg) > maxTurnDeg + 1e-9) {
-                val clampedHeading = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-maxTurnDeg, maxTurnDeg))
-                fun turnBlockedAt(pos: Position, fromH: Double, toH: Double): Boolean {
-                    if (hull == null) return false
-                    val savedPos = unit.position
-                    unit.position = pos
-                    return try {
-                        UnitContact.turn(unit, hull, fromH, toH, host.spatialIndex) != toH
-                    } finally {
-                        unit.position = savedPos
-                    }
-                }
-                val unitTurnBlocked = turnBlockedAt(resolved, unit.heading, clampedHeading)
-                val clampedFits = hull == null || (
-                    !unitTurnBlocked &&
-                        UnitContact.poseFits(hull, resolved, clampedHeading, checkNotNull(translationTerrain))
-                    )
-                if (clampedFits) {
-                    val clampAdj = ScreenPlane.difference(clampedHeading, unit.heading)
-                    syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = bodyTurnedTurret)
-                    unit.heading = clampedHeading
-                    val maxVel = maxTurnDeg / maxOf(delta, 1e-3)
-                    unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
-                } else {
-                    // Bank-scrape clip: re-sweep from unit.position along clampedHeading rather than freezing speed
-                    val sweepTerrain = checkNotNull(translationTerrain)
-                    val reDisp = ScreenPlane.displacement(clampedHeading, unit.speed * delta)
-                    val reAim = Position(unit.position.x + reDisp.x, unit.position.y + reDisp.y)
-                    val reSwept = if (useFluidCapsuleSlide) {
-                        RectangularTerrain(hull, clampedHeading).resolveWithSlide(sweepTerrain, unit.position, reAim)
-                    } else {
-                        RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
-                    }
-                    val reTerrainLegal = if (producerCells.isEmpty()) {
-                        UnitContact.lastLegalPoint(unit.position, reSwept) {
-                            UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
-                        }
-                    } else reSwept
-                    val savedHdgForReSweep = unit.heading
-                    val reUnitHit = try {
-                        unit.heading = clampedHeading
-                        UnitContact.translationContact(unit, reTerrainLegal, host.spatialIndex)
-                    } finally {
-                        unit.heading = savedHdgForReSweep
-                    }
-                    val reLegal = if (reUnitHit != null) {
-                        val clippedRe = UnitContact.pointAt(unit.position, reTerrainLegal, reUnitHit.fraction)
-                        if (producerCells.isEmpty() && !UnitContact.poseFits(hull, clippedRe, clampedHeading, sweepTerrain)) {
-                            UnitContact.lastLegalPoint(unit.position, clippedRe) {
-                                UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
-                            }
-                        } else clippedRe
-                    } else reTerrainLegal
-                    val rmdx = reLegal.x - positionBefore.x
-                    val rmdy = reLegal.y - positionBefore.y
-                    val reMoved = sqrt(rmdx * rmdx + rmdy * rmdy)
-                    val reUnitTurnOk = UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) == clampedHeading
-                    if (reMoved > 1e-6 && reUnitTurnOk) {
-                        val reMaxTurn = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (reMoved / maximumSpeed) else 0.0
-                        val reClamped = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-reMaxTurn, reMaxTurn))
-                        if (UnitContact.poseFits(hull, reLegal, reClamped, sweepTerrain) &&
-                            !turnBlockedAt(reLegal, clampedHeading, reClamped)
-                        ) {
-                            resolved = reLegal
-                            val clampAdj = ScreenPlane.difference(reClamped, unit.heading)
-                            syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = bodyTurnedTurret)
-                            unit.heading = reClamped
-                        } else {
-                            nonInPlaceClipped = true
-                            if (unitTurnBlocked || resolved != boundedPosition) nonInPlaceUnitClipped = true
-                            resolved = positionBefore
-                            val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
-                            syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
-                            unit.heading = headingBefore
-                            unit.speed = 0.0
-                            unit.angularVelocity = 0.0
-                            unit.flightVelocity = Position(0.0, 0.0)
-                        }
-                    } else {
-                        nonInPlaceClipped = true
-                        if (unitTurnBlocked || !reUnitTurnOk || resolved != boundedPosition) nonInPlaceUnitClipped = true
-                        resolved = positionBefore
-                        val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
-                        syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = bodyTurnedTurret)
-                        unit.heading = headingBefore
-                        unit.speed = 0.0
-                        unit.angularVelocity = 0.0
-                        unit.flightVelocity = Position(0.0, 0.0)
-                    }
-                }
-            }
-        }
+        val clipFlagOut = nonInPlaceClipFlagsLocal.get()
+        clipFlagOut[0] = 0
+        resolved = enforceNonInPlaceStepCurvature(
+            host = host,
+            unit = unit,
+            movement = movement,
+            maximumSpeed = maximumSpeed,
+            delta = delta,
+            positionBefore = positionBefore,
+            headingBefore = headingBefore,
+            candidate = candidate,
+            boundedPosition = boundedPosition,
+            initialResolved = resolved,
+            heading = heading,
+            hull = hull,
+            translationTerrain = translationTerrain,
+            producerCells = producerCells,
+            useFluidCapsuleSlide = useFluidCapsuleSlide,
+            clipFlagOut = clipFlagOut,
+        )
+        nonInPlaceClipped = (clipFlagOut[0] and 1) != 0
+        nonInPlaceUnitClipped = (clipFlagOut[0] and 2) != 0
     }
     var nextNavProgressAnchorPos = unit.nav.progressAnchorPos
     var nextNavProgressAnchorStep = unit.nav.progressAnchorStep
@@ -492,6 +340,348 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     }
     val terrainCorrected = (!heading.leverShifted && heading.boundedHeading != heading.requestedHeading) || boundedPosition != candidate ||
         (nonInPlaceClipped && boundedPosition != candidate)
+    updatePostStepNavDiagnostics(
+        host = host,
+        unit = unit,
+        map = map,
+        movement = movement,
+        delta = delta,
+        executionStep = executionStep,
+        positionBefore = positionBefore,
+        headingBefore = headingBefore,
+        candidate = candidate,
+        resolved = resolved,
+        integratedSpeed = integratedSpeed,
+        nativeDeparture = nativeDeparture,
+        steering = steering,
+        heading = heading,
+        translationSupported = translation.supported,
+        nonInPlaceUnitClipped = nonInPlaceUnitClipped,
+        terrainCorrected = terrainCorrected,
+        unitContactLimited = unitContactLimited,
+        nextNavProgressAnchorPos = nextNavProgressAnchorPos,
+        nextNavProgressAnchorStep = nextNavProgressAnchorStep,
+        initialNavDirty = navDirty,
+    )
+    val movedSq = ScreenPlane.distanceSquared(resolved, positionBefore)
+    if (movedSq > 0.36 && unit.ejectSaturationStreak > 0) {
+        unit.ejectSaturationStreak = 0
+    }
+    if (resolved != positionBefore || unit.heading != headingBefore) {
+        unit.softRelaxationClamped = false
+    }
+    unit.position = resolved
+    host.spatialIndex.relocate(unit)
+    if (unit.factoryExitPhasing) {
+        refreshPostStepFactoryExitPhasing(host, map, unit)
+    }
+    if (unit.attachmentOffsets.isNotEmpty()) {
+        host.synchronizeAttachmentChildren(unit)
+        for (number in unit.attachmentOffsets.keys) {
+            unit.attachmentIds[number]?.let(host.units::get)?.let(host.spatialIndex::relocate)
+        }
+    }
+    if (unit.maneuverTurnWaypoint != null && resolved != unit.maneuverTurnWaypoint) {
+        unit.updateNavigation { it.withManeuverTurnWaypoint(null) }
+    }
+    if (maneuverLeg != null && !finalForSample && resolved == maneuverLeg.target && !movement.effectiveLinearThrottle) unit.speed = 0.0
+    if ((movement.type == MovementType.OVER_CLIFF || movement.type == MovementType.OVER_CLIFF_WATER) && aimForSample != null) {
+        val column = MapBounds.cell(unit.position.x, map.tileWidth, map.widthTiles)
+        val row = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles)
+        unit.terrainSpeedMultiplier = if (map.isCliff(column, row)) .7 else 1.0
+    }
+    unit.movementState = when {
+        translation.supported -> MovementState.BLOCKED
+        unit.moveTarget != null -> MovementState.MOVING
+        unit.speed != 0.0 -> MovementState.DECELERATING
+        else -> MovementState.IDLE
+    }
+    recordMotion(
+        boundedPosition,
+        if (terrainCorrected) MotionTerrainDisposition.CORRECTED else MotionTerrainDisposition.DIRECT,
+        unitContactLimited,
+    )
+}
+
+private val nonInPlaceClipFlagsLocal = ThreadLocal.withInitial { IntArray(1) }
+
+private fun UnitMovementOrchestrator.revertHeadingAndZeroSpeed(unit: MutableUnit, headingBefore: Double) {
+    val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+    syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = true)
+    unit.heading = headingBefore
+    unit.speed = 0.0
+    unit.angularVelocity = 0.0
+    unit.flightVelocity = Position(0.0, 0.0)
+}
+
+private fun UnitMovementOrchestrator.integrateVelocityAndStepDisplacement(
+    host: UnitMovementHost,
+    unit: MutableUnit,
+    movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+    maximumSpeed: Double,
+    air: Boolean,
+    sliding: Boolean,
+    delta: Double,
+    headingBefore: Double,
+    speedTarget: Double,
+    requestedFraction: Double,
+    aimForSample: Position?,
+    steering: SteeringIntent,
+    heading: HeadingResolution,
+    leverShiftDist: Double,
+): Position {
+    val rawDisplacement = if (sliding) {
+        val desiredVelocity = aimForSample?.let {
+            ScreenPlane.displacement(ScreenPlane.desired(unit.position, it), abs(speedTarget))
+        } ?: Position(0.0, 0.0)
+        unit.flightVelocity = FlightMotion.velocity(movement, unit.flightVelocity, desiredVelocity, requestedFraction, delta, maximumSpeed)
+        unit.speed = sqrt(unit.flightVelocity.x * unit.flightVelocity.x + unit.flightVelocity.y * unit.flightVelocity.y)
+        val airSep = if (air) steering.airSeparationVel else null
+        if (airSep != null) {
+            val sepGain = if (steering.target == null) 0.75 else 0.55
+            val dx = unit.flightVelocity.x * delta + airSep.x * delta * sepGain
+            val dy = unit.flightVelocity.y * delta + airSep.y * delta * sepGain
+            val maxStep = maximumSpeed * delta
+            val len = sqrt(dx * dx + dy * dy)
+            if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
+            else Position(dx, dy)
+        } else {
+            Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
+        }
+    } else {
+        if (movement.effectiveLinearThrottle) {
+            unit.speed = LinearThrottleAndKTurn.integrateSpeed(movement, unit.speed, speedTarget, maximumSpeed, delta)
+        } else {
+            val rate = if (unit.speed < speedTarget) movement.moveAccelerationSpeed else movement.moveDecelerationSpeed
+            unit.speed = host.approachSpeed(unit.speed, speedTarget, rate * maximumSpeed * delta)
+        }
+        if (!movement.canTurnInPlace && !heading.leverShifted && unit.heading != headingBefore) {
+            if (abs(unit.speed) <= 1e-9) {
+                val revertDelta = ScreenPlane.difference(headingBefore, unit.heading)
+                syncTurretAndMechAdjustment(unit, revertDelta, adjustMech = true, syncTurret = true)
+                unit.heading = headingBefore
+                unit.angularVelocity = 0.0
+            } else if (maximumSpeed > 1e-9 && delta > 0.0) {
+                val maxStepTurn = movement.maxTurnSpeed * (abs(unit.speed) / maximumSpeed).coerceIn(0.0, 1.0) * delta
+                val curTurn = ScreenPlane.difference(unit.heading, headingBefore)
+                if (abs(curTurn) > maxStepTurn + 1e-9) {
+                    val preClamped = ScreenPlane.normalize(headingBefore + curTurn.coerceIn(-maxStepTurn, maxStepTurn))
+                    val preFits = heading.hull == null || heading.hullTerrain == null || (
+                        UnitContact.poseFits(heading.hull, unit.position, preClamped, heading.hullTerrain) &&
+                            UnitContact.turn(unit, heading.hull, unit.heading, preClamped, host.spatialIndex) == preClamped
+                        )
+                    if (preFits) {
+                        val adj = ScreenPlane.difference(preClamped, unit.heading)
+                        syncTurretAndMechAdjustment(unit, adj, adjustMech = true, syncTurret = true)
+                        unit.heading = preClamped
+                        val maxVel = maxStepTurn / delta
+                        unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
+                    }
+                }
+            }
+        }
+        val baseDisp = if (unit.definition.attackMovement == AttackMovementProfile.BOMBER) {
+            unit.flightVelocity = ScreenPlane.displacement(unit.heading, unit.speed)
+            Position(unit.flightVelocity.x * delta, unit.flightVelocity.y * delta)
+        } else ScreenPlane.displacement(unit.heading, unit.speed * delta)
+        val airSep = if (air) steering.airSeparationVel else null
+        if (airSep != null && !sliding) {
+            val dx = baseDisp.x + airSep.x * delta * 0.65
+            val dy = baseDisp.y + airSep.y * delta * 0.65
+            val maxStep = maximumSpeed * delta
+            val len = sqrt(dx * dx + dy * dy)
+            if (len > maxStep && len > 1e-9) Position(dx * (maxStep / len), dy * (maxStep / len))
+            else Position(dx, dy)
+        } else baseDisp
+    }
+    return if (leverShiftDist > 0.0) {
+        val stepCap = maxOf(maximumSpeed * delta * 1.15, 0.75 * delta)
+        val remAllowance = (stepCap - leverShiftDist).coerceAtLeast(0.0)
+        val rawLen = sqrt(rawDisplacement.x * rawDisplacement.x + rawDisplacement.y * rawDisplacement.y)
+        if (rawLen > remAllowance && rawLen > 1e-9) {
+            val s = remAllowance / rawLen
+            Position(rawDisplacement.x * s, rawDisplacement.y * s)
+        } else rawDisplacement
+    } else rawDisplacement
+}
+
+private fun resolveStepCandidatePosition(
+    unit: MutableUnit,
+    movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+    maximumSpeed: Double,
+    delta: Double,
+    finalForSample: Boolean,
+    maneuverLeg: ManeuverLeg?,
+    heading: HeadingResolution,
+    displacement: Position,
+): Position {
+    val finishNearestWaterLeg = maneuverLeg != null && finalForSample && movement.type == MovementType.WATER &&
+        unit.nearestMoveTarget != null && unit.landingMember == null &&
+        unit.definition.movementCollision is MovementCollisionShape.Circle &&
+        ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= (maximumSpeed * delta) * (maximumSpeed * delta)
+    return if (maneuverLeg != null && (finishNearestWaterLeg ||
+            unit.landingMember?.claimed == maneuverLeg.target && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <=
+            unit.definition.movementCollision.boundingRadius * unit.definition.movementCollision.boundingRadius)
+    ) maneuverLeg.position(unit.heading, unit.speed * delta)
+    else if (maneuverLeg != null && (unit.definition.movementCollision is MovementCollisionShape.Circle ||
+            (unit.definition.hardCoreCollision is MovementCollisionShape.Circle && movement.type != MovementType.WATER))
+    ) {
+        val snapDist = if (unit.definition.movementCollision is MovementCollisionShape.Circle) {
+            if (maneuverLeg.aligned(unit.heading)) unit.speed * delta else -1.0
+        } else {
+            maxOf(unit.speed * delta, 0.5)
+        }
+        if (snapDist >= 0.0 && ScreenPlane.distanceSquared(unit.position, maneuverLeg.target) <= snapDist * snapDist) {
+            maneuverLeg.target
+        } else {
+            Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+        }
+    } else if (heading.forwardTurnEscape || heading.sailClearOfBank || heading.leverShifted) Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+    else maneuverLeg?.position(unit.heading, unit.speed * delta)
+        ?: Position(unit.position.x + displacement.x, unit.position.y + displacement.y)
+}
+
+private fun UnitMovementOrchestrator.enforceNonInPlaceStepCurvature(
+    host: UnitMovementHost,
+    unit: MutableUnit,
+    movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+    maximumSpeed: Double,
+    delta: Double,
+    positionBefore: Position,
+    headingBefore: Double,
+    candidate: Position,
+    boundedPosition: Position,
+    initialResolved: Position,
+    heading: HeadingResolution,
+    hull: MovementCollisionShape.Rectangle?,
+    translationTerrain: HullTerrainGrid?,
+    producerCells: Set<Pair<Int, Int>>,
+    useFluidCapsuleSlide: Boolean,
+    clipFlagOut: IntArray,
+): Position {
+    var resolved = initialResolved
+    val mdx = resolved.x - positionBefore.x
+    val mdy = resolved.y - positionBefore.y
+    val rawMovedDist = sqrt(mdx * mdx + mdy * mdy)
+    if (rawMovedDist <= 1e-6) {
+        if (resolved != positionBefore || candidate != positionBefore || unit.heading != headingBefore) {
+            val clipped = candidate != positionBefore || heading.requestedHeading != headingBefore
+            if (clipped) {
+                clipFlagOut[0] = clipFlagOut[0] or 1
+                if (resolved != boundedPosition || heading.legalHeading != heading.boundedHeading) {
+                    clipFlagOut[0] = clipFlagOut[0] or 2
+                }
+            }
+            resolved = positionBefore
+            revertHeadingAndZeroSpeed(unit, headingBefore)
+        }
+        return resolved
+    }
+    val maxTurnDeg = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (rawMovedDist / maximumSpeed) else 0.0
+    val appliedTurnDeg = ScreenPlane.difference(unit.heading, headingBefore)
+    if (abs(appliedTurnDeg) <= maxTurnDeg + 1e-9) return resolved
+    val clampedHeading = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-maxTurnDeg, maxTurnDeg))
+    fun turnBlockedAt(pos: Position, fromH: Double, toH: Double): Boolean {
+        if (hull == null) return false
+        val savedPos = unit.position
+        unit.position = pos
+        return try {
+            UnitContact.turn(unit, hull, fromH, toH, host.spatialIndex) != toH
+        } finally {
+            unit.position = savedPos
+        }
+    }
+    val unitTurnBlocked = turnBlockedAt(resolved, unit.heading, clampedHeading)
+    val clampedFits = hull == null || (
+        !unitTurnBlocked &&
+            UnitContact.poseFits(hull, resolved, clampedHeading, checkNotNull(translationTerrain))
+        )
+    if (clampedFits) {
+        val clampAdj = ScreenPlane.difference(clampedHeading, unit.heading)
+        syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = true)
+        unit.heading = clampedHeading
+        val maxVel = maxTurnDeg / maxOf(delta, 1e-3)
+        unit.angularVelocity = unit.angularVelocity.coerceIn(-maxVel, maxVel)
+        return resolved
+    }
+    val sweepTerrain = checkNotNull(translationTerrain)
+    val reDisp = ScreenPlane.displacement(clampedHeading, unit.speed * delta)
+    val reAim = Position(unit.position.x + reDisp.x, unit.position.y + reDisp.y)
+    val reSwept = if (useFluidCapsuleSlide) {
+        RectangularTerrain(hull, clampedHeading).resolveWithSlide(sweepTerrain, unit.position, reAim)
+    } else {
+        RectangularTerrain(hull, clampedHeading).resolve(sweepTerrain, unit.position, reAim)
+    }
+    val clampedStartFits = producerCells.isEmpty() ||
+        UnitContact.poseFits(hull, unit.position, clampedHeading, sweepTerrain)
+    val reTerrainLegal = if (clampedStartFits) {
+        UnitContact.lastLegalPoint(unit.position, reSwept) {
+            UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
+        }
+    } else reSwept
+    val savedHdgForReSweep = unit.heading
+    val reUnitHit = try {
+        unit.heading = clampedHeading
+        UnitContact.translationContact(unit, reTerrainLegal, host.spatialIndex)
+    } finally {
+        unit.heading = savedHdgForReSweep
+    }
+    val reLegal = if (reUnitHit != null) {
+        val clippedRe = UnitContact.pointAt(unit.position, reTerrainLegal, reUnitHit.fraction)
+        if (clampedStartFits && !UnitContact.poseFits(hull, clippedRe, clampedHeading, sweepTerrain)) {
+            UnitContact.lastLegalPoint(unit.position, clippedRe) {
+                UnitContact.poseFits(hull, it, clampedHeading, sweepTerrain)
+            }
+        } else clippedRe
+    } else reTerrainLegal
+    val rmdx = reLegal.x - positionBefore.x
+    val rmdy = reLegal.y - positionBefore.y
+    val reMoved = sqrt(rmdx * rmdx + rmdy * rmdy)
+    val reUnitTurnOk = UnitContact.turn(unit, hull, unit.heading, clampedHeading, host.spatialIndex) == clampedHeading
+    if (reMoved > 1e-6 && reUnitTurnOk) {
+        val reMaxTurn = if (maximumSpeed > 1e-9) movement.maxTurnSpeed * (reMoved / maximumSpeed) else 0.0
+        val reClamped = ScreenPlane.normalize(headingBefore + appliedTurnDeg.coerceIn(-reMaxTurn, reMaxTurn))
+        if (UnitContact.poseFits(hull, reLegal, reClamped, sweepTerrain) &&
+            !turnBlockedAt(reLegal, clampedHeading, reClamped)
+        ) {
+            val clampAdj = ScreenPlane.difference(reClamped, unit.heading)
+            syncTurretAndMechAdjustment(unit, clampAdj, adjustMech = true, syncTurret = true)
+            unit.heading = reClamped
+            return reLegal
+        }
+    }
+    clipFlagOut[0] = clipFlagOut[0] or 1
+    if (unitTurnBlocked || !reUnitTurnOk || resolved != boundedPosition) clipFlagOut[0] = clipFlagOut[0] or 2
+    revertHeadingAndZeroSpeed(unit, headingBefore)
+    return positionBefore
+}
+
+private fun updatePostStepNavDiagnostics(
+    host: UnitMovementHost,
+    unit: MutableUnit,
+    map: MapDefinition,
+    movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+    delta: Double,
+    executionStep: Long,
+    positionBefore: Position,
+    headingBefore: Double,
+    candidate: Position,
+    resolved: Position,
+    integratedSpeed: Double,
+    nativeDeparture: Boolean,
+    steering: SteeringIntent,
+    heading: HeadingResolution,
+    translationSupported: Boolean,
+    nonInPlaceUnitClipped: Boolean,
+    terrainCorrected: Boolean,
+    unitContactLimited: Boolean,
+    nextNavProgressAnchorPos: Position?,
+    nextNavProgressAnchorStep: Long,
+    initialNavDirty: Boolean,
+) {
+    val tracksStall = unit.motionContract?.tracksRouteStall == true
+    val rangeApproach = unit.motionContract?.isRangeBand == true
+    var navDirty = initialNavDirty
     val activeEscortYield = steering.cohortEscortYielding && !terrainCorrected && !unitContactLimited
     var nextEscortYield = unit.nav.cohortEscortYielding
     if (nextEscortYield != activeEscortYield) {
@@ -586,11 +776,8 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
             ),
         )
     } else false
-    // ENG-TEST015-003 Loop 3: track consecutive close unit-contact curvature/translation rollback zeroings
-    // for non-fluid `!canTurnInPlace` startup-floor damping (never damping water buoyant hulls or pure terrain
-    // U-bend maneuvers), and immediately release damping once clear movement resumes.
     if (!movement.canTurnInPlace && movement.type != MovementType.WATER) {
-        val contactRollbackZeroed = translation.supported || nonInPlaceUnitClipped
+        val contactRollbackZeroed = translationSupported || nonInPlaceUnitClipped
         val smdx = resolved.x - positionBefore.x
         val smdy = resolved.y - positionBefore.y
         val stepMovedDist = sqrt(smdx * smdx + smdy * smdy)
@@ -636,72 +823,48 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
         executionStep = executionStep,
         staticOrHeavyRearBlocked = staticOrHeavyRearBlocked,
     )
-    unit.position = resolved
-    host.spatialIndex.relocate(unit)
-    if (unit.factoryExitPhasing) {
-        val stillPhasing = BuildingOverlapEscape.refreshFactoryExitPhasing(
-            map = map,
-            buildingTerrain = host.buildingTerrain,
-            units = host.units,
-            unit = unit,
-        )
-        if (!stillPhasing) {
-            val uLayer = UnitContact.layer(unit)
-            if (uLayer != null) {
-                val ownShape = unit.definition.movementCollision
-                val scanR = ownShape.boundingRadius + 56.0
-                var overlapsSolidPeer = false
-                host.spatialIndex.forEachInBoundsUnordered(
-                    SpatialLayer.fromContact(uLayer),
-                    unit.position.x - scanR, unit.position.x + scanR,
-                    unit.position.y - scanR, unit.position.y + scanR,
-                ) { other ->
-                    if (other !== unit && other.alive && !other.reclaimed &&
-                        other.carriedBy == null && other.attachment == null &&
-                        other.definition.building == null && !other.factoryExitPhasing &&
-                        UnitContact.layer(other) == uLayer &&
-                        UnitContact.posesOverlap(
-                            ownShape, unit.position, unit.heading,
-                            other.definition.movementCollision, other.position, other.heading,
-                        )
-                    ) {
-                        overlapsSolidPeer = true
-                        return@forEachInBoundsUnordered true
-                    }
-                    false
-                }
-                if (overlapsSolidPeer) {
-                    unit.centrifugalEjecting = true
-                }
-            }
-        }
-    }
-    if (unit.attachmentOffsets.isNotEmpty()) {
-        host.synchronizeAttachmentChildren(unit)
-        for (number in unit.attachmentOffsets.keys) {
-            unit.attachmentIds[number]?.let(host.units::get)?.let(host.spatialIndex::relocate)
-        }
-    }
-    if (unit.maneuverTurnWaypoint != null && resolved != unit.maneuverTurnWaypoint) {
-        unit.updateNavigation { it.withManeuverTurnWaypoint(null) }
-    }
-    if (maneuverLeg != null && !finalForSample && resolved == maneuverLeg.target && !movement.effectiveLinearThrottle) unit.speed = 0.0
-    if ((movement.type == MovementType.OVER_CLIFF || movement.type == MovementType.OVER_CLIFF_WATER) && aimForSample != null) {
-        val column = MapBounds.cell(unit.position.x, map.tileWidth, map.widthTiles)
-        val row = MapBounds.cell(unit.position.y, map.tileHeight, map.heightTiles)
-        unit.terrainSpeedMultiplier = if (map.isCliff(column, row)) .7 else 1.0
-    }
-    unit.movementState = when {
-        translation.supported -> MovementState.BLOCKED
-        unit.moveTarget != null -> MovementState.MOVING
-        unit.speed != 0.0 -> MovementState.DECELERATING
-        else -> MovementState.IDLE
-    }
-    recordMotion(
-        boundedPosition,
-        if (terrainCorrected) MotionTerrainDisposition.CORRECTED else MotionTerrainDisposition.DIRECT,
-        unitContactLimited,
+}
+
+private fun refreshPostStepFactoryExitPhasing(
+    host: UnitMovementHost,
+    map: MapDefinition,
+    unit: MutableUnit,
+) {
+    val stillPhasing = BuildingOverlapEscape.refreshFactoryExitPhasing(
+        map = map,
+        buildingTerrain = host.buildingTerrain,
+        units = host.units,
+        unit = unit,
+        spatialIndex = host.spatialIndex,
     )
+    if (!stillPhasing) {
+        val uLayer = UnitContact.layer(unit) ?: return
+        val ownShape = unit.definition.movementCollision
+        val scanR = ownShape.boundingRadius + 56.0
+        var overlapsSolidPeer = false
+        host.spatialIndex.forEachInBoundsUnordered(
+            SpatialLayer.fromContact(uLayer),
+            unit.position.x - scanR, unit.position.x + scanR,
+            unit.position.y - scanR, unit.position.y + scanR,
+        ) { other ->
+            if (other !== unit && other.alive && !other.reclaimed &&
+                other.carriedBy == null && other.attachment == null &&
+                other.definition.building == null && !other.factoryExitPhasing &&
+                UnitContact.layer(other) == uLayer &&
+                UnitContact.posesOverlap(
+                    ownShape, unit.position, unit.heading,
+                    other.definition.movementCollision, other.position, other.heading,
+                )
+            ) {
+                overlapsSolidPeer = true
+                return@forEachInBoundsUnordered true
+            }
+            false
+        }
+        if (overlapsSolidPeer) {
+            unit.centrifugalEjecting = true
+        }
+    }
 }
 
 /**

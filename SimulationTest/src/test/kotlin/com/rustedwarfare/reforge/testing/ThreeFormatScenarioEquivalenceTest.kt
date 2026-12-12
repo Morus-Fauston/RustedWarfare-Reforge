@@ -1,11 +1,11 @@
 package com.rustedwarfare.reforge.testing
 
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.ControlledScenario
-import com.rustedwarfare.reforge.client.LoadedSandbox
-import com.rustedwarfare.reforge.client.SandboxLoader
-import com.rustedwarfare.reforge.client.SandboxRenderResources
-import com.rustedwarfare.reforge.client.TestScenarioChoice
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.session.ControlledScenario
+import com.rustedwarfare.reforge.client.session.LoadedSandbox
+import com.rustedwarfare.reforge.client.session.SandboxLoader
+import com.rustedwarfare.reforge.client.render.SandboxRenderResources
+import com.rustedwarfare.reforge.client.outgame.TestScenarioChoice
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import java.lang.reflect.Modifier

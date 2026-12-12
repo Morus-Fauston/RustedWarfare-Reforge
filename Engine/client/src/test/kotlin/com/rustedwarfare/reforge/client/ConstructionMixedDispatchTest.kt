@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionMixedDispatchTest {
     @Test fun mixed_legacy_resume_dispatches_to_the_worker_without_turning_the_command_into_a_move() {

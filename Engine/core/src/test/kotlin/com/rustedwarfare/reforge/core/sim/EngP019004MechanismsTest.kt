@@ -6,6 +6,8 @@ import com.rustedwarfare.reforge.core.navigation.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 class EngP019004MechanismsTest {
     private fun validPngBytes(): ByteArray =

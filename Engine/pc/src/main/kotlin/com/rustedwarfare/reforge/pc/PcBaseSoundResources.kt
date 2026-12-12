@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedResourceSound
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.ResourceSoundEvent
-import com.rustedwarfare.reforge.client.ResourceSoundManifest
+import com.rustedwarfare.reforge.client.assets.PreparedResourceSound
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.assets.ResourceSoundEvent
+import com.rustedwarfare.reforge.client.assets.ResourceSoundManifest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW

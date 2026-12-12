@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ThreeFormatEconomySandboxTest {
     @Test

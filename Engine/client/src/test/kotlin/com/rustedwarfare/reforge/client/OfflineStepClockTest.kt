@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.client
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class OfflineStepClockTest {
     @Test fun upshift_preserves_fraction_and_rejected_frame_time_never_changes_the_existing_budget() {

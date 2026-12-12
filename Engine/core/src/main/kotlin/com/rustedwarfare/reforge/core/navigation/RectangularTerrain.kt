@@ -49,10 +49,16 @@ internal class RectangularTerrain(
             return frac < 1.0 && (start.x + dx * frac != end.x || start.y + dy * frac != end.y)
         }
 
-        val cMin = floor((minOf(start.x, end.x) - extentX) / tw).toInt().coerceIn(0, map.columns - 1)
-        val cMax = floor((maxOf(start.x, end.x) + extentX) / tw).toInt().coerceIn(0, map.columns - 1)
-        val rMin = floor((minOf(start.y, end.y) - extentY) / th).toInt().coerceIn(0, map.rows - 1)
-        val rMax = floor((maxOf(start.y, end.y) + extentY) / th).toInt().coerceIn(0, map.rows - 1)
+        val minX = minOf(start.x, end.x) - extentX
+        val maxX = maxOf(start.x, end.x) + extentX
+        val minY = minOf(start.y, end.y) - extentY
+        val maxY = maxOf(start.y, end.y) + extentY
+        if (map.isBoxClearByRings(start.x, start.y, minX, maxX, minY, maxY)) return true
+
+        val cMin = floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
+        val cMax = floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
+        val rMin = floor(minY / th).toInt().coerceIn(0, map.rows - 1)
+        val rMax = floor(maxY / th).toInt().coerceIn(0, map.rows - 1)
         val spanCols = cMax - cMin + 1
         val spanRows = rMax - rMin + 1
 
@@ -198,7 +204,9 @@ internal class RectangularTerrain(
             val maxX = maxOf(start.x, farX) + extentX
             val minY = minOf(start.y, farY) - extentY
             val maxY = maxOf(start.y, farY) + extentY
-            if (!map.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }) {
+            if (map.isBoxClearByRings(start.x, start.y, minX, maxX, minY, maxY) ||
+                !map.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }
+            ) {
                 return if (fraction == 1.0) end else Position(farX, farY)
             }
             val tw = map.tileWidth.toDouble()

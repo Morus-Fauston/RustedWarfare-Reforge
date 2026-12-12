@@ -22,6 +22,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Fixed-candidate 8-state real-OpenGL visual final sign-off gate for `UI-P006-006` (`v0.8.45-touch`, `GOV-09`):
@@ -74,7 +79,7 @@ class UiP006006GlEightStateFinalVisualGateTest {
 
     @Test
     fun realGlEightStateFinalTouchOverhaulVisualGate() {
-        assertEquals("v0.8.61", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.24", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p006.006.capture.dir") ?: System.getenv("UI_P006_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

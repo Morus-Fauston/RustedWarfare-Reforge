@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
 import java.nio.file.Path
 
 /** One current selection, held only in this process. No GL objects or disk-provided trust. */

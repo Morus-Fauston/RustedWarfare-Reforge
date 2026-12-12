@@ -9,6 +9,8 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class SharedLandingClaimsTest {
     @Test fun terminal_landing_ignores_far_enroute_units_and_keeps_budget_free() {

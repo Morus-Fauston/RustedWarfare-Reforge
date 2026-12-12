@@ -2,9 +2,9 @@ package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Step
 
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -168,6 +168,88 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         val nEligible = eligibleList.size
         populatedEligible = nEligible
         ensureEligibleCapacity(nEligible)
+        val safeDelta = if (step.delta.isFinite()) step.delta.coerceIn(0.0, 10.0) else 1.0
+        sweepCtx.reset(safeDelta, knows)
+        val skipMask = populateEligibleLayerTables(nEligible, eligibleList)
+        val surfSkipsOpposing = (skipMask and 1) != 0
+        val subSkipsOpposing = (skipMask and 2) != 0
+        for (idx in 0 until nEligible) {
+            val unit = eligibleList[idx]
+            val type = UnitLocomotion.movement(unit).type
+            val terrain = terrainFor(unit, type)
+            ownTerrain[unit.unitId] = terrain
+            // Exact O(1) open-field pruning: if unit has no active/tracked passage entry and its Chebyshev
+            // obstacle clearance exceeds the full approach horizon plus half the narrow-passage max width,
+            // no narrow passage can intersect the unit's lookahead segment on this step.
+            if (unit.passageEntry == null && entranceTracker[unit.unitId] == null &&
+                isUnitStrictlyInOpenField(unit, terrain, step.delta)
+            ) {
+                continue
+            }
+            val layerCode = eLayerBuf[idx]
+            val layerSkipsOpposing = when (layerCode) {
+                0 -> surfSkipsOpposing
+                1 -> subSkipsOpposing
+                else -> true
+            }
+            val forceSurvey = unit.passageEntry != null || entranceTracker[unit.unitId]?.surveyWidth != null
+            val needsLazyOpposingCheck = !forceSurvey && !layerSkipsOpposing && layerCode >= 0
+            val next = approach(
+                unit = unit,
+                terrain = terrain,
+                type = type,
+                step = step,
+                survey = survey,
+                budget = budget,
+                entranceTracker = entranceTracker,
+                ruledOut = ruledOut,
+                allowSurvey = forceSurvey || !layerSkipsOpposing,
+                lazyOpposingUnitIdx = if (needsLazyOpposingCheck) idx else -1,
+                lazyOpposingLayerCode = layerCode,
+            )
+            if (next != null) {
+                proposals[unit.unitId] = next
+            } else {
+                entranceTracker.remove(unit.unitId)
+            }
+        }
+        if (proposals.isEmpty()) {
+            for (u in units) if (u.passageEntry != null) u.updateNavigation { it.withPassageEntry(null) }
+            return emptySet()
+        }
+
+        val additional = collectAdditionalPassageApproaches(
+            proposals = proposals,
+            eligibleById = eligibleById,
+            ruledOut = ruledOut,
+            ownTerrain = ownTerrain,
+            spatialIndex = spatialIndex,
+            step = step,
+            terrainFor = terrainFor,
+            knows = knows,
+            survey = survey,
+            budget = budget,
+            entranceTracker = entranceTracker,
+        )
+
+        for (unit in units) if (unit.passageEntry != null) unit.updateNavigation { it.withPassageEntry(null) }
+        return resolvePassageContention(proposals.values + additional, knows, entranceTracker)
+        } finally {
+            sweepCtx.clear()
+            eligibleById.clear()
+            eligibleList.clear()
+            ruledOut.clear()
+            ownTerrain.clear()
+            proposals.clear()
+            for (i in 0 until populatedEligible) {
+                eOwnerBuf[i] = null
+                eMoveIdBuf[i] = null
+            }
+        }
+    }
+
+    /** Returns bitmask: bit 0 = surfSkipsOpposing, bit 1 = subSkipsOpposing. */
+    private fun populateEligibleLayerTables(nEligible: Int, eligibleList: ArrayList<MutableUnit>): Int {
         val eLayer = eLayerBuf
         val eX = eXBuf
         val eY = eYBuf
@@ -257,65 +339,39 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                 }
             }
         }
-        val safeDelta = if (step.delta.isFinite()) step.delta.coerceIn(0.0, 10.0) else 1.0
-        sweepCtx.reset(safeDelta, knows)
         sweepCtx.surfCount = surfCount
         sweepCtx.subCount = subCount
-        for (idx in 0 until nEligible) {
-            val unit = eligibleList[idx]
-            val type = UnitLocomotion.movement(unit).type
-            val terrain = terrainFor(unit, type)
-            ownTerrain[unit.unitId] = terrain
-            // Exact O(1) open-field pruning: if unit has no active/tracked passage entry and its Chebyshev
-            // obstacle clearance exceeds the full approach horizon plus half the narrow-passage max width,
-            // no narrow passage can intersect the unit's lookahead segment on this step.
-            if (unit.passageEntry == null && entranceTracker[unit.unitId] == null) {
-                val minTile = min(terrain.tileWidth, terrain.tileHeight).toDouble()
-                val tile = max(terrain.tileWidth, terrain.tileHeight).toDouble()
-                val shape = unit.definition.movementCollision
-                val mv = UnitLocomotion.movement(unit)
-                val travel = UnitLocomotion.effectiveMaximumSpeed(unit, mv) * step.delta
-                val turnRoom = if (longestHull > tile) longestHull + tile else tile
-                val maxHorizon = turnRoom + travelLength(shape) * 0.5 + travel + tile + shape.boundingRadius
-                val safeRings = ceil((maxHorizon + twoHullWidth * 0.5) / minTile).toInt() + 2
-                val uCol = kotlin.math.floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
-                val uRow = kotlin.math.floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
-                if (terrain.clearanceRings(uCol, uRow) >= safeRings) {
-                    continue
-                }
-            }
-            val layerCode = eLayer[idx]
-            val layerSkipsOpposing = when (layerCode) {
-                0 -> surfAllCodir || surfSingleGroupMove
-                1 -> subAllCodir || subSingleGroupMove
-                else -> true
-            }
-            val forceSurvey = unit.passageEntry != null || entranceTracker[unit.unitId]?.surveyWidth != null
-            val needsLazyOpposingCheck = !forceSurvey && !layerSkipsOpposing && layerCode >= 0
-            val next = approach(
-                unit = unit,
-                terrain = terrain,
-                type = type,
-                step = step,
-                survey = survey,
-                budget = budget,
-                entranceTracker = entranceTracker,
-                ruledOut = ruledOut,
-                allowSurvey = forceSurvey || !layerSkipsOpposing,
-                lazyOpposingUnitIdx = if (needsLazyOpposingCheck) idx else -1,
-                lazyOpposingLayerCode = layerCode,
-            )
-            if (next != null) {
-                proposals[unit.unitId] = next
-            } else {
-                entranceTracker.remove(unit.unitId)
-            }
-        }
-        if (proposals.isEmpty()) {
-            for (u in units) if (u.passageEntry != null) u.updateNavigation { it.withPassageEntry(null) }
-            return emptySet()
-        }
+        return (if (surfAllCodir || surfSingleGroupMove) 1 else 0) or
+            (if (subAllCodir || subSingleGroupMove) 2 else 0)
+    }
 
+    private fun isUnitStrictlyInOpenField(unit: MutableUnit, terrain: PlanningTerrain, delta: Double): Boolean {
+        val minTile = min(terrain.tileWidth, terrain.tileHeight).toDouble()
+        val tile = max(terrain.tileWidth, terrain.tileHeight).toDouble()
+        val shape = unit.definition.movementCollision
+        val mv = UnitLocomotion.movement(unit)
+        val travel = UnitLocomotion.effectiveMaximumSpeed(unit, mv) * delta
+        val turnRoom = if (longestHull > tile) longestHull + tile else tile
+        val maxHorizon = turnRoom + travelLength(shape) * 0.5 + travel + tile + shape.boundingRadius
+        val safeRings = ceil((maxHorizon + twoHullWidth * 0.5) / minTile).toInt() + 2
+        val uCol = kotlin.math.floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1)
+        val uRow = kotlin.math.floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, terrain.heightTiles - 1)
+        return terrain.clearanceRings(uCol, uRow) >= safeRings
+    }
+
+    private fun collectAdditionalPassageApproaches(
+        proposals: LinkedHashMap<String, Approach>,
+        eligibleById: HashMap<String, MutableUnit>,
+        ruledOut: HashMap<String, Double>,
+        ownTerrain: HashMap<String, PlanningTerrain>,
+        spatialIndex: WorldSpatialIndex,
+        step: Step,
+        terrainFor: (MutableUnit, MovementType) -> PlanningTerrain,
+        knows: (MutableUnit, MutableUnit) -> Boolean,
+        survey: DriverPassageSurvey,
+        budget: PathWorkBudget,
+        entranceTracker: MutableMap<String, PassageEntry>,
+    ): ArrayList<Approach> {
         val identified = proposals.values.groupBy { it.entry.passage }
         val additional = ArrayList<Approach>()
         for ((passage, leaders) in identified) {
@@ -358,10 +414,16 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
                 }
             }
         }
+        return additional
+    }
 
-        for (unit in units) if (unit.passageEntry != null) unit.updateNavigation { it.withPassageEntry(null) }
+    private fun resolvePassageContention(
+        allApproaches: List<Approach>,
+        knows: (MutableUnit, MutableUnit) -> Boolean,
+        entranceTracker: MutableMap<String, PassageEntry>,
+    ): HashSet<String> {
         val waiting = HashSet<String>()
-        val byPassage = (proposals.values + additional).groupBy { it.entry.passage }
+        val byPassage = allApproaches.groupBy { it.entry.passage }
         val side0 = ArrayList<Approach>()
         val side1 = ArrayList<Approach>()
         for (approaches in byPassage.values) {
@@ -442,18 +504,6 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             }
         }
         return waiting
-        } finally {
-            sweepCtx.clear()
-            eligibleById.clear()
-            eligibleList.clear()
-            ruledOut.clear()
-            ownTerrain.clear()
-            proposals.clear()
-            for (i in 0 until populatedEligible) {
-                eOwnerBuf[i] = null
-                eMoveIdBuf[i] = null
-            }
-        }
     }
 
     private fun ensureSortedByX(indices: IntArray, count: Int): Double {

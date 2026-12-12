@@ -2,6 +2,9 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MapGestureTest {
     @Test fun vertical_threshold_latched_drag_and_invalid_release_never_replay_clicks() {

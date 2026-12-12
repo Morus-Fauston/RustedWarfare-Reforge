@@ -212,47 +212,7 @@ internal object ContentPackReader {
                 if (previous != null && previous != source)
                     reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between entries")
             }
-            val combat = definition.combat
-            val images = listOf("image" to definition.imagePath, "image_turret" to combat?.turretImagePath,
-                "image_wreak" to (definition.durability?.deadImagePath ?: combat?.deadImagePath),
-                "image_back" to definition.building?.backImagePath,
-                "image_end" to definition.rotor?.imagePath, "image_shadow" to definition.shadowImagePath,
-                "image_shield" to definition.shieldImagePath,
-                "image_wing_left" to definition.amphibiousJet?.leftWingImagePath,
-                "image_wing_right" to definition.amphibiousJet?.rightWingImagePath,
-                "beam_image" to combat?.projectile?.beam?.image,
-                "beam_image_start" to combat?.projectile?.beam?.startImage,
-                "beam_image_end" to combat?.projectile?.beam?.endImage,
-                "afterburn_trail_image" to definition.afterburnTrailImagePath,
-                "image_arm1" to (definition.nuclearSilo?.arm1ImagePath ?: definition.arm1ImagePath),
-                "image_arm2" to (definition.nuclearSilo?.arm2ImagePath ?: definition.arm2ImagePath),
-                "image_slotUi" to definition.attachmentLayout?.slotImagePath,
-                "projectile.image" to combat?.projectile?.appearance?.imagePath) +
-                definition.arms.mapNotNull { arm -> arm.imagePath?.let { "arm_${arm.name}.image_end" to it } } +
-                definition.mech?.legs.orEmpty().flatMap {
-                    listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +
-                combat?.namedWeapons?.ordered.orEmpty().flatMap {
-                    listOfNotNull(
-                        it.imagePath?.let { img -> "turret_${it.name}.image" to img },
-                        it.chargeEffectImagePath?.let { img -> "turret_${it.name}.chargeEffectImage" to img },
-                        it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
-                    )
-                }
-            for ((slot, image) in images) {
-                if (image == null) continue
-                val cachedPng = try {
-                    session.readPng(image, allowIndexed = true, allowGrayAlpha = true)
-                } catch (failure: CancellationException) {
-                    throw failure
-                } catch (failure: ContentReadException) {
-                    throw failure
-                } catch (failure: Exception) {
-                    reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
-                }
-                recordIdentity(cachedPng.identity)
-                if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)
-                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
-            }
+            validateUnitImages(definition, session, ::recordIdentity)
         }
         for (pngIdentity in session.capturedPngIdentities()) {
             recordIdentity(pngIdentity)
@@ -267,85 +227,10 @@ internal object ContentPackReader {
             }
         }
         val opening = metadata.get("opening")?.let { declaration ->
-            if (dependencies.isNotEmpty())
-                reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "opening", reason = "An opening must be declared by a base package")
-            val entry = objectFields(declaration, setOf("map", "credits", "opponentCredits", "units"), manifest, "opening")
-            fun fieldError(field: String, reason: String): Nothing =
-                reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, reason = reason)
-            fun credits(field: String): Long {
-                val amount = entry.get(field)
-                return amount?.takeIf { it.isNumber }?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
-                    ?: fieldError("opening.$field", "Expected a nonnegative integer credit amount")
-            }
-            val mapReference = string(entry.get("map"), "opening.map")
-            if (!mapReference.endsWith(".tmx"))
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "opening.map", ref = mapReference,
-                    reason = "Expected a TMX map")
-            val mapPath = packagePath(mapReference, "opening.map")
-            val map = TmxReader.readPackage(mapPath) { source ->
-                session.requireOrdinary(source)
-                val limit = 16 * 1024 * 1024
-                val bytes = Files.newInputStream(source).use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (output.size() + count > limit)
-                            reject(ContentErrorCode.MALFORMED_SYNTAX, source, field = "opening.map", reason = "Opening source exceeds 16 MiB")
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                }
-                capture(source, bytes)
-                bytes
-            }
-            val spawns = entry.get("units")
-            if (spawns == null || !spawns.isArray || spawns.asArray().isEmpty)
-                fieldError("opening.units", "Expected a nonempty spawn array")
-            val seen = mutableSetOf<String>()
-            val roster = spawns.asArray().mapIndexed { index, value ->
-                val field = "opening.units[$index]"
-                val spawn = objectFields(value, setOf("id", "owner", "type", "x", "y", "heading"), manifest, field)
-                val spawnId = unitReferenceId(spawn.get("id"), "$field.id")
-                if (!seen.add(spawnId))
-                    reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.id", ref = spawnId, reason = "Duplicate spawn ID")
-                val owner = string(spawn.get("owner"), "$field.owner")
-                if (owner.removePrefix("p").toIntOrNull()?.let { it in 1..10 && owner == "p$it" } != true) fieldError("$field.owner", "Expected p1..p10")
-                val type = string(spawn.get("type"), "$field.type")
-                if (type !in units)
-                    reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.type", ref = type,
-                        reason = "The base package must declare each starting unit")
-                fun number(name: String): Double = spawn.get(name)?.takeIf { it.isNumber }?.asDouble()?.takeIf { it.isFinite() }
-                    ?: fieldError("$field.$name", "Expected a finite number")
-                val x = number("x")
-                val y = number("y")
-                if (x < 0.0 || x >= map.widthTiles.toDouble() * map.tileWidth)
-                    fieldError("$field.x", "Spawn is outside the map")
-                if (y < 0.0 || y >= map.heightTiles.toDouble() * map.tileHeight)
-                    fieldError("$field.y", "Spawn is outside the map")
-                val heading = number("heading")
-                if (heading < 0.0 || heading >= 360.0) fieldError("$field.heading", "Expected degrees in [0, 360)")
-                UnitSpawn(spawnId, owner, type, Position(x, y), heading)
-            }
-            if (roster.isEmpty()) fieldError("opening.units", "Expected at least one starting unit")
-            ContentPackOpening(map, credits("credits"), credits("opponentCredits"), roster)
+            readOpening(declaration, manifest, dependencies, units, session, ::string, ::unitReferenceId, ::packagePath, ::capture)
         }
         val button = metadata.get("singleSelectionButton")?.let { declaration ->
-            val field = "singleSelectionButton"
-            val entry = objectFields(declaration, setOf("unitType", "action", "label"), manifest, field)
-            val unit = string(entry.get("unitType"), "$field.unitType")
-            val action = string(entry.get("action"), "$field.action")
-            val label = string(entry.get("label"), "$field.label")
-            val definition = units[unit] ?: reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.unitType",
-                ref = unit, reason = "The package must declare the button's unit")
-            val command = definition.customActions?.actions?.singleOrNull { it.name == action }
-                ?: reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.action",
-                    ref = action, reason = "Expected an existing unit action")
-            if (!command.visible || command.automatic != null || command.groundLaunch != null || command.blinkWork is BlinkWork.Teleport)
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.action", ref = action,
-                    reason = "Expected a visible manual action that needs no battlefield target")
-            SingleSelectionButton(unit, action, label)
+            readSingleSelectionButton(declaration, manifest, units, ::string)
         }
         val loaded = LoadedContentPack(root, manifest, id, name, units, sources.values.toList(), dependencies, replacements,
             unitFiles, unitFieldOrigins, opening, button)
@@ -357,6 +242,152 @@ internal object ContentPackReader {
             }
         }
         return loaded
+    }
+
+    private fun validateUnitImages(
+        definition: UnitDefinition,
+        session: ContentPackReadSession,
+        recordIdentity: (ContentSourceIdentity) -> Unit,
+    ) {
+        val combat = definition.combat
+        val images = listOf("image" to definition.imagePath, "image_turret" to combat?.turretImagePath,
+            "image_wreak" to (definition.durability?.deadImagePath ?: combat?.deadImagePath),
+            "image_back" to definition.building?.backImagePath,
+            "image_end" to definition.rotor?.imagePath, "image_shadow" to definition.shadowImagePath,
+            "image_shield" to definition.shieldImagePath,
+            "image_wing_left" to definition.amphibiousJet?.leftWingImagePath,
+            "image_wing_right" to definition.amphibiousJet?.rightWingImagePath,
+            "beam_image" to combat?.projectile?.beam?.image,
+            "beam_image_start" to combat?.projectile?.beam?.startImage,
+            "beam_image_end" to combat?.projectile?.beam?.endImage,
+            "afterburn_trail_image" to definition.afterburnTrailImagePath,
+            "image_arm1" to (definition.nuclearSilo?.arm1ImagePath ?: definition.arm1ImagePath),
+            "image_arm2" to (definition.nuclearSilo?.arm2ImagePath ?: definition.arm2ImagePath),
+            "image_slotUi" to definition.attachmentLayout?.slotImagePath,
+            "projectile.image" to combat?.projectile?.appearance?.imagePath) +
+            definition.arms.mapNotNull { arm -> arm.imagePath?.let { "arm_${arm.name}.image_end" to it } } +
+            definition.mech?.legs.orEmpty().flatMap {
+                listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +
+            combat?.namedWeapons?.ordered.orEmpty().flatMap {
+                listOfNotNull(
+                    it.imagePath?.let { img -> "turret_${it.name}.image" to img },
+                    it.chargeEffectImagePath?.let { img -> "turret_${it.name}.chargeEffectImage" to img },
+                    it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
+                )
+            }
+        for ((slot, image) in images) {
+            if (image == null) continue
+            val cachedPng = try {
+                session.readPng(image, allowIndexed = true, allowGrayAlpha = true)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: ContentReadException) {
+                throw failure
+            } catch (failure: Exception) {
+                reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
+            }
+            recordIdentity(cachedPng.identity)
+            if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)
+                reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
+        }
+    }
+
+    private fun readOpening(
+        declaration: JsonValue,
+        manifest: Path,
+        dependencies: List<String>,
+        units: Map<String, UnitDefinition>,
+        session: ContentPackReadSession,
+        string: (JsonValue?, String) -> String,
+        unitReferenceId: (JsonValue?, String) -> String,
+        packagePath: (String, String) -> Path,
+        capture: (Path, ByteArray) -> Unit,
+    ): ContentPackOpening {
+        if (dependencies.isNotEmpty())
+            reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "opening", reason = "An opening must be declared by a base package")
+        val entry = objectFields(declaration, setOf("map", "credits", "opponentCredits", "units"), manifest, "opening")
+        fun fieldError(field: String, reason: String): Nothing =
+            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, reason = reason)
+        fun credits(field: String): Long {
+            val amount = entry.get(field)
+            return amount?.takeIf { it.isNumber }?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
+                ?: fieldError("opening.$field", "Expected a nonnegative integer credit amount")
+        }
+        val mapReference = string(entry.get("map"), "opening.map")
+        if (!mapReference.endsWith(".tmx"))
+            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "opening.map", ref = mapReference,
+                reason = "Expected a TMX map")
+        val mapPath = packagePath(mapReference, "opening.map")
+        val map = TmxReader.readPackage(mapPath) { source ->
+            session.requireOrdinary(source)
+            val limit = 16 * 1024 * 1024
+            val bytes = Files.newInputStream(source).use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > limit)
+                        reject(ContentErrorCode.MALFORMED_SYNTAX, source, field = "opening.map", reason = "Opening source exceeds 16 MiB")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            capture(source, bytes)
+            bytes
+        }
+        val spawns = entry.get("units")
+        if (spawns == null || !spawns.isArray || spawns.asArray().isEmpty)
+            fieldError("opening.units", "Expected a nonempty spawn array")
+        val seen = mutableSetOf<String>()
+        val roster = spawns.asArray().mapIndexed { index, value ->
+            val field = "opening.units[$index]"
+            val spawn = objectFields(value, setOf("id", "owner", "type", "x", "y", "heading"), manifest, field)
+            val spawnId = unitReferenceId(spawn.get("id"), "$field.id")
+            if (!seen.add(spawnId))
+                reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.id", ref = spawnId, reason = "Duplicate spawn ID")
+            val owner = string(spawn.get("owner"), "$field.owner")
+            if (owner.removePrefix("p").toIntOrNull()?.let { it in 1..10 && owner == "p$it" } != true) fieldError("$field.owner", "Expected p1..p10")
+            val type = string(spawn.get("type"), "$field.type")
+            if (type !in units)
+                reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.type", ref = type,
+                    reason = "The base package must declare each starting unit")
+            fun number(name: String): Double = spawn.get(name)?.takeIf { it.isNumber }?.asDouble()?.takeIf { it.isFinite() }
+                ?: fieldError("$field.$name", "Expected a finite number")
+            val x = number("x")
+            val y = number("y")
+            if (x < 0.0 || x >= map.widthTiles.toDouble() * map.tileWidth)
+                fieldError("$field.x", "Spawn is outside the map")
+            if (y < 0.0 || y >= map.heightTiles.toDouble() * map.tileHeight)
+                fieldError("$field.y", "Spawn is outside the map")
+            val heading = number("heading")
+            if (heading < 0.0 || heading >= 360.0) fieldError("$field.heading", "Expected degrees in [0, 360)")
+            UnitSpawn(spawnId, owner, type, Position(x, y), heading)
+        }
+        if (roster.isEmpty()) fieldError("opening.units", "Expected at least one starting unit")
+        return ContentPackOpening(map, credits("credits"), credits("opponentCredits"), roster)
+    }
+
+    private fun readSingleSelectionButton(
+        declaration: JsonValue,
+        manifest: Path,
+        units: Map<String, UnitDefinition>,
+        string: (JsonValue?, String) -> String,
+    ): SingleSelectionButton {
+        val field = "singleSelectionButton"
+        val entry = objectFields(declaration, setOf("unitType", "action", "label"), manifest, field)
+        val unit = string(entry.get("unitType"), "$field.unitType")
+        val action = string(entry.get("action"), "$field.action")
+        val label = string(entry.get("label"), "$field.label")
+        val definition = units[unit] ?: reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.unitType",
+            ref = unit, reason = "The package must declare the button's unit")
+        val command = definition.customActions?.actions?.singleOrNull { it.name == action }
+            ?: reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.action",
+                ref = action, reason = "Expected an existing unit action")
+        if (!command.visible || command.automatic != null || command.groundLaunch != null || command.blinkWork is BlinkWork.Teleport)
+            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.action", ref = action,
+                reason = "Expected a visible manual action that needs no battlefield target")
+        return SingleSelectionButton(unit, action, label)
     }
 
     internal fun rejectMissingAttachmentReference(

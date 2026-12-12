@@ -20,6 +20,13 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.SandboxCommand
 import com.rustedwarfare.reforge.core.sim.SandboxCommandReceipt
 import java.nio.file.Path
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Dedicated in-game match host coordinating [InGameSimulationDriver], [InGameHudCoordinator],
@@ -181,6 +188,7 @@ internal class InGameMatchScreen(
         resetMinimapTouchState()
         cancelMinimapColorTogglePress()
         clearCameraJoystick("touch-mode-change", host.activeGeneration)
+        shortcutRouter.resetOnInputModeSwitch()
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
@@ -188,7 +196,7 @@ internal class InGameMatchScreen(
             touchPlacementBar.cancelActivePresses()
             messageFeedOverlay.cancelActivePresses()
             settlementOverlay.cancelActivePresses()
-            mapInput.cancelTouchOwnership()
+            mapInput.cancel()
         }
     }
 

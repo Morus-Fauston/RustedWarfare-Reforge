@@ -7,6 +7,10 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class FactoryConstructionTest {
     @Test fun unseen_buildings_do_not_change_unknown_site_previews_or_submitted_intents() {

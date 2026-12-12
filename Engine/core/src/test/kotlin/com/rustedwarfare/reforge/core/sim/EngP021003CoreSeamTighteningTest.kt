@@ -1,7 +1,10 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.content.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 /**
  * ENG-P021-003 end-to-end verification:

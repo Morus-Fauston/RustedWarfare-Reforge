@@ -20,6 +20,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 /**
  * Local-Steam Real-GL 12-stage hotspot & multi-rate (1x / 4x / 8x) profiler for all three `ENG-P026`

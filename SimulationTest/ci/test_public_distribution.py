@@ -285,6 +285,39 @@ class PublicDistributionTest(unittest.TestCase):
                        kind='pr', plan=suite_plan, repo=root),
             )
 
+            # 1b. PR layer containing :research requires and reuses ':research:writeWorkerClasspath' cleanly.
+            research_cache_dir = root / 'sealed-cache-research'
+            research_suite_plan = dict(
+                suiteId='owned-pr-research', kind='pr', inputScope='public',
+                fixture=None, tests={'core': ['Example'], 'research': ['ResearchExample']},
+                pythonTests=[], scenarios=[],
+            )
+            research_layer_plan = dict(
+                schemaVersion=1, kind='pr',
+                suites=[dict(name='owned-pr-research', plan=research_suite_plan)],
+            )
+            research_prep = dict(
+                repo=str(root.resolve()),
+                selection=[research_suite_plan],
+                tasks=[':core:testClasses', ':research:testClasses', ':research:writeWorkerClasspath', ':installDist'],
+                executions=[
+                    dict(task=':core:testClasses', failure=None),
+                    dict(task=':research:testClasses', failure=None),
+                    dict(task=':research:writeWorkerClasspath', failure=None),
+                    dict(task=':installDist', failure=None),
+                ],
+                artifacts=artifact_identities([compiled]),
+            )
+            publish_sealed_cache(
+                research_cache_dir, distribution, source, toolchain, kind='pr', preparation=research_prep,
+            )
+            reused_res_pr, reason_res_pr = try_reuse_sealed_cache(
+                research_cache_dir, root / 'reuse-pr-research', source, toolchain,
+                kind='pr', preparation_plan=research_layer_plan, repo=root,
+            )
+            self.assertEqual('reused', reason_res_pr)
+            self.assertIsNotNone(reused_res_pr)
+
             # 2. Any 1-byte source change rejects reuse.
             changed_source = [dict(path='src/main.kt', sha256='0' + 'a' * 63)]
             denied_src, why_src = try_reuse_sealed_cache(cache_dir, root / 'deny-src', changed_source, toolchain, kind='long')

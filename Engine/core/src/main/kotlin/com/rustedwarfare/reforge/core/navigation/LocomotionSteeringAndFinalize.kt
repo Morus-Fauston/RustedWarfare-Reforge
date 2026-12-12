@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 import com.rustedwarfare.reforge.core.sim.immutable
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
@@ -678,7 +678,7 @@ internal fun LocomotionModule.solveResultFromPolicyVelocity(
             used3dFallback = override.used3dFallback,
             headingErrorDeg = 0.0,
             nextAvoidHeadingDeg = unit.lastAvoidHeadingDeg,
-            lpSolved = true,
+            lpSolved = override.lpSolved,
         )
     }
     val vFinal = LocomotionModule.Vec2(vx, vy)
@@ -704,7 +704,7 @@ internal fun LocomotionModule.solveResultFromPolicyVelocity(
         used3dFallback = override.used3dFallback,
         headingErrorDeg = headingErr,
         nextAvoidHeadingDeg = rawHeading,
-        lpSolved = true,
+        lpSolved = override.lpSolved,
     )
 }
 

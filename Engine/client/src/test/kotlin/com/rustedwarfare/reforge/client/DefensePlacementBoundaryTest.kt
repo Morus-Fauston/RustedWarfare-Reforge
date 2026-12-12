@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefensePlacementBoundaryTest {
     @Test fun binary32_boundary_and_double_rounding_are_the_same_in_preview_and_real_defense_placement() {

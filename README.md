@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.9.11` · `1.0 RC` Candidate)**  
+> **Independent Kotlin RTS Engine & Client (`v0.9.24` · `1.0 RC` Candidate)**<br>
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。有时间我自己重写一下（）这AI自己给我补的README，我都没时间自己去写。
 
 ---
@@ -143,24 +143,25 @@ python -B SimulationTest/tools/quick_test.py --suite production-combat
 python -B SimulationTest/ci/public_batch.py --kind pr --output <temp-output-dir>
 ```
 
-### Low-RAM Host Protection (`12–16 GiB` Machines)
+### Adaptive Intensity & Low-RAM Host Protection (`<= 16.5 GiB` Machines)
 
-Running `./gradlew test` directly across multiple Gradle subprojects on 12–16 GiB laptops can otherwise spawn too many concurrent test JVMs. Both Gradle roots (`Engine/` and `SimulationTest/`) and the Python runners (`quick_test.py`, `public_check.py`, `public_batch.py`) share unified physical-memory tiers:
+Running `./gradlew test` directly across multiple Gradle subprojects on `<= 16 GiB` laptops can otherwise spawn too many concurrent test JVMs and trigger heavy swap thrashing. Both Gradle roots (`Engine/` and `SimulationTest/`, including `:Engine:research`) and the Python runners (`quick_test.py`, `public_check.py`, `public_batch.py`) share unified adaptive intensity tiers (`eco` / `balanced` / `full` / `auto`) with a dual-factor physical RAM clamp over `(totalGiB, availGiB)`:
 
-| Detected Physical RAM | Tier | Per-Module `maxParallelForks` Cap | Concurrent Gradle `Test` Tasks |
-| :--- | :--- | :--- | :--- |
-| `<= 12 GiB` | `low-ram` | `1` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
-| `<= 18 GiB` | `low-ram` | `2` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
-| `< 28 GiB` | `mid-ram` | `3` (direct `:core:test` up to `4`) | `2` |
-| `>= 28 GiB` | `high-ram` | `4` (direct `:core:test` up to `8`) | Unbounded (up to `--max-workers`) |
+| Host Profile / Mode | Effective Tier | Resident Test JVMs Cap | Build / Test Workers | Concurrent Gradle `Test` Tasks |
+| :--- | :--- | :--- | :--- | :--- |
+| `<= 12 GiB` total RAM | `eco` + hard clamp | `1` | `<= 2` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
+| `<= 16.5 GiB` total RAM (16 GB laptops) | `eco` + hard clamp | `<= 2` (`1` if `availGiB < 9`) | `<= 3` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
+| AC default (`> 16.5 GiB` & `availGiB >= 8`) | `balanced` (65% CPU cap) | `<= 4` (clamped by live `availGiB`) | `8` / `6` | `2` |
+| Explicit `--intensity full` (`>= 31 GiB`) | `full` (85% CPU cap) | `<= 8` (clamped by live `availGiB`) | `12` / `8` | `3` |
 
-You can simulate or override detected memory at any time without editing build files:
+You can simulate or override detected memory at any time without editing build files (pass `-Preforge.allow.memory.overcommit=true` only if intentionally bypassing the physical clamp):
 
 ```powershell
 $env:REFORGE_HOST_MEMORY_GIB = "16"
+$env:REFORGE_HOST_AVAIL_MEMORY_GIB = "8"
 .\gradlew.bat :core:test :client:test
-# Or pass as a JVM system property:
-.\gradlew.bat -Dreforge.host.memory.gib=16 :core:test :client:test
+# Or pass as JVM system properties:
+.\gradlew.bat "-Dreforge.host.memory.gib=16" "-Dreforge.host.avail.memory.gib=8" :core:test :client:test
 ```
 
 ---
@@ -213,10 +214,10 @@ python -B -m unittest discover -s Engine/research/python/tests
 If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cite using [`CITATION.cff`](CITATION.cff) or:
 
 ```bibtex
-@software{morus_rustedwarfare_reforge,
-  author  = {Morus, Fauston and {Rust Tech}},
+@software{sun_rustedwarfare_reforge,
+  author  = {Sun, Sijie},
   title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
-  version = {0.9.11},
+  version = {0.9.24},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}

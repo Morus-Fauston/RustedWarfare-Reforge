@@ -4,7 +4,7 @@ import java.util.Collections
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
 import com.badlogic.gdx.utils.JsonWriter.OutputType
-import com.rustedwarfare.reforge.client.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 
 /** Trusted bundled/test qualification data, never selected from a user-supplied profile. */
 internal data class PcOriginalImageSource(val path: String, val bytes: Int, val sha256: String,

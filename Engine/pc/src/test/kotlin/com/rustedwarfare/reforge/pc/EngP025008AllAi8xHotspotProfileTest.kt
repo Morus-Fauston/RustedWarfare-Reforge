@@ -16,6 +16,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 /**
  * Real-OpenGL full-match 8x spectator pacing & 12-stage hotspot profiler reproducing the exact

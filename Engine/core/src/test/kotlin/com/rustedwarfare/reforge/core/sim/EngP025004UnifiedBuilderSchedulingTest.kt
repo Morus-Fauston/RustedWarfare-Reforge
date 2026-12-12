@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.economy.*
 
 /**
  * Regression matrix for `ENG-P025-004` (`SPEC §2.4` / `ADR-020` §1):

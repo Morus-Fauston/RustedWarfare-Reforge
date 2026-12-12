@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import com.rustedwarfare.reforge.client.assets.*
 
 /**
  * Built-in UI style themes shipped in Phase VIII pt1 (UI-P004-001, ADR-014 & UI Supplement §0, §2, §7).
@@ -68,7 +69,7 @@ enum class InputControlMode(val code: String, val labelKey: String) {
 }
 
 /** Battlefield health-bar visibility preference (`ENG-P024-009`). */
-enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
+internal enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
     ON_DEMAND("on_demand", "settings.healthBarMode.onDemand"),
     ALWAYS("always", "settings.healthBarMode.always"),
     ;
@@ -91,7 +92,7 @@ enum class HealthBarDisplayMode(val code: String, val labelKey: String) {
  * - [CLASSIC]: original Rusted Warfare Android habits — single-finger pan, dual-finger diagonal box-select,
  *   left-edge classic vertical zoom slider on by default, dual-finger line placement.
  */
-enum class TouchControlPreset(val code: String, val labelKey: String) {
+internal enum class TouchControlPreset(val code: String, val labelKey: String) {
     MODERN("modern", "settings.touchPreset.modern"),
     CLASSIC("classic", "settings.touchPreset.classic"),
     ;
@@ -110,7 +111,7 @@ enum class TouchControlPreset(val code: String, val labelKey: String) {
 }
 
 /** Single-finger idle battlefield drag behavior under touch controls (`ADR-023` §4.3). */
-enum class TouchSingleDragMode(val code: String, val labelKey: String) {
+internal enum class TouchSingleDragMode(val code: String, val labelKey: String) {
     PAN("pan", "settings.touchDragMode.pan"),
     BOX_SELECT("box_select", "settings.touchDragMode.boxSelect"),
     ;
@@ -131,7 +132,7 @@ enum class TouchSingleDragMode(val code: String, val labelKey: String) {
  * - [STANDARD]: desktop default preserving full spacing, labels, and standalone stat rows.
  * - [COMPACT]: mobile default trading chrome padding for denser unit cards, single-row queue, and shorter action keys.
  */
-enum class HudLayoutDensity(val code: String, val labelKey: String) {
+internal enum class HudLayoutDensity(val code: String, val labelKey: String) {
     STANDARD("standard", "settings.hudDensity.standard"),
     COMPACT("compact", "settings.hudDensity.compact"),
     ;
@@ -152,7 +153,7 @@ enum class HudLayoutDensity(val code: String, val labelKey: String) {
  * - [SIDEBAR_TOP]: desktop default stacked above credits & command rail.
  * - [SIDEBAR_LEFT]: mobile default docked immediately left of the sidebar top edge so the full right rail is dedicated to commands.
  */
-enum class MinimapDockPosition(val code: String, val labelKey: String) {
+internal enum class MinimapDockPosition(val code: String, val labelKey: String) {
     SIDEBAR_TOP("sidebar_top", "settings.minimapDock.sidebarTop"),
     SIDEBAR_LEFT("sidebar_left", "settings.minimapDock.sidebarLeft"),
     ;
@@ -169,7 +170,7 @@ enum class MinimapDockPosition(val code: String, val labelKey: String) {
 }
 
 /** Battlefield war-fog visual rendering mode (`DYNAMIC_MIST` default on PC & Android; `SMOOTH` fallback). */
-enum class FogEffectMode(val code: String, val labelKey: String) {
+internal enum class FogEffectMode(val code: String, val labelKey: String) {
     DYNAMIC_MIST("dynamic_mist", "settings.fogEffect.dynamicMist"),
     SMOOTH("smooth", "settings.fogEffect.smooth"),
     ;
@@ -186,7 +187,7 @@ enum class FogEffectMode(val code: String, val labelKey: String) {
 }
 
 /** Minimap unit/building color presentation mode (`FACTION` default; `FRIEND_FOE` 3-color tactical toggle). */
-enum class MinimapColorMode(val code: String, val labelKey: String) {
+internal enum class MinimapColorMode(val code: String, val labelKey: String) {
     FACTION("faction", "minimap.colorMode.faction"),
     FRIEND_FOE("friend_foe", "minimap.colorMode.friendFoe"),
     ;
@@ -211,7 +212,7 @@ enum class MinimapColorMode(val code: String, val labelKey: String) {
  * Immutable cross-platform user preferences persisted to platform-private `settings.json`
  * (Phase VIII Spec §7.2, ADR-014 & UI Supplement §7–§8).
  */
-data class UserSettings(
+data class UserSettings internal constructor(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     /** First-launch default is Simplified Chinese, never system locale (UI Supplement §8.1). */
     val language: UiLanguage = UiLanguage.ZH,
@@ -223,18 +224,18 @@ data class UserSettings(
     /** New-install default is `false` per ADR-023 §4.3; legacy configs explicitly specifying `true` are preserved on load. */
     val touchCameraJoystick: Boolean = false,
     val inputControlMode: InputControlMode = InputControlMode.AUTO,
-    val touchControlPreset: TouchControlPreset = TouchControlPreset.MODERN,
+    internal val touchControlPreset: TouchControlPreset = TouchControlPreset.MODERN,
     val touchPresetChosen: Boolean = false,
-    val touchSingleFingerDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
+    internal val touchSingleFingerDragMode: TouchSingleDragMode = TouchSingleDragMode.PAN,
     val touchZoomSliderEnabled: Boolean = touchControlPreset.defaultZoomSliderEnabled(),
-    val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
-    val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
-    val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
+    internal val healthBarDisplayMode: HealthBarDisplayMode = HealthBarDisplayMode.ON_DEMAND,
+    internal val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
+    internal val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
     val showIdleBuilderBadge: Boolean = false,
     /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
-    val hudLayoutDensity: HudLayoutDensity? = null,
+    internal val hudLayoutDensity: HudLayoutDensity? = null,
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
-    val minimapDockPosition: MinimapDockPosition? = null,
+    internal val minimapDockPosition: MinimapDockPosition? = null,
     /** Opt-in in-game HUD display cutout / rounded-corner horizontal avoidance (`ADR-023` §6); default `false` for full edge-to-edge layout. */
     val displaySafeAreaAvoidance: Boolean = false,
     val cameraPanSensitivity: Float = 1.0f,
@@ -299,20 +300,20 @@ data class UserSettings(
         return copy(themeId = nextTheme, resourcePackOptions = nextOuter).normalized()
     }
 
-    fun effectiveHudLayoutDensity(formFactor: DeviceFormFactor): HudLayoutDensity =
+    internal fun effectiveHudLayoutDensity(formFactor: DeviceFormFactor): HudLayoutDensity =
         hudLayoutDensity ?: HudLayoutDensity.STANDARD
 
-    fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
+    internal fun effectiveHudLayoutDensity(touchControls: Boolean): HudLayoutDensity =
         effectiveHudLayoutDensity(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
 
-    fun effectiveMinimapDockPosition(formFactor: DeviceFormFactor): MinimapDockPosition =
+    internal fun effectiveMinimapDockPosition(formFactor: DeviceFormFactor): MinimapDockPosition =
         minimapDockPosition ?: MinimapDockPosition.SIDEBAR_TOP
 
-    fun effectiveMinimapDockPosition(touchControls: Boolean): MinimapDockPosition =
+    internal fun effectiveMinimapDockPosition(touchControls: Boolean): MinimapDockPosition =
         effectiveMinimapDockPosition(if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP)
 
     /** Applies a [TouchControlPreset] together with its linked default gesture parameters (`ADR-023` §4.2–§4.4). */
-    fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(
+    internal fun withTouchPreset(preset: TouchControlPreset, markChosen: Boolean = true): UserSettings = copy(
         touchControlPreset = preset,
         touchPresetChosen = touchPresetChosen || markChosen,
         touchSingleFingerDragMode = TouchSingleDragMode.PAN,
@@ -392,49 +393,50 @@ data class UserSettings(
     }
 }
 
-/**
- * Ephemeral command-line overrides applied on top of [UserSettings] for the current process only.
- * Never persisted back to `settings.json` (Phase VIII Spec §7.2).
- */
-data class UserSettingsCliOverrides(
-    val language: UiLanguage? = null,
-    val muted: Boolean? = null,
-    val uiScaleMultiplier: Float? = null,
-    val touchCameraJoystick: Boolean? = null,
-    val windowEdgeScroll: Boolean? = null,
-    val themeId: BuiltInUiThemeId? = null,
-    val enabledResourcePacks: List<String>? = null,
-    val enabledContentPacks: List<String>? = null,
-) {
-    val isEmpty: Boolean
-        get() = language == null &&
-            muted == null &&
-            uiScaleMultiplier == null &&
-            touchCameraJoystick == null &&
-            windowEdgeScroll == null &&
-            themeId == null &&
-            enabledResourcePacks == null &&
-            enabledContentPacks == null
-
-    fun applyTo(base: UserSettings): UserSettings = base.copy(
-        language = language ?: base.language,
-        muted = muted ?: base.muted,
-        uiScaleMultiplier = uiScaleMultiplier ?: base.uiScaleMultiplier,
-        touchCameraJoystick = touchCameraJoystick ?: base.touchCameraJoystick,
-        windowEdgeScroll = windowEdgeScroll ?: base.windowEdgeScroll,
-        themeId = themeId ?: base.themeId,
-        enabledResourcePacks = enabledResourcePacks ?: base.enabledResourcePacks,
-        enabledContentPacks = enabledContentPacks ?: base.enabledContentPacks,
-    ).normalized()
-}
+internal typealias UserSettingsCliOverrides = UserSettingsStore.CliOverrides
 
 /**
  * Atomic JSON store for [UserSettings] in platform-private user directories.
  */
 class UserSettingsStore(
     val file: Path,
-    val cliOverrides: UserSettingsCliOverrides = UserSettingsCliOverrides(),
+    val cliOverrides: CliOverrides = CliOverrides(),
 ) {
+    /**
+     * Ephemeral command-line overrides applied on top of [UserSettings] for the current process only.
+     * Never persisted back to `settings.json` (Phase VIII Spec §7.2).
+     */
+    data class CliOverrides(
+        val language: UiLanguage? = null,
+        val muted: Boolean? = null,
+        val uiScaleMultiplier: Float? = null,
+        val touchCameraJoystick: Boolean? = null,
+        val windowEdgeScroll: Boolean? = null,
+        val themeId: BuiltInUiThemeId? = null,
+        val enabledResourcePacks: List<String>? = null,
+        val enabledContentPacks: List<String>? = null,
+    ) {
+        val isEmpty: Boolean
+            get() = language == null &&
+                muted == null &&
+                uiScaleMultiplier == null &&
+                touchCameraJoystick == null &&
+                windowEdgeScroll == null &&
+                themeId == null &&
+                enabledResourcePacks == null &&
+                enabledContentPacks == null
+
+        fun applyTo(base: UserSettings): UserSettings = base.copy(
+            language = language ?: base.language,
+            muted = muted ?: base.muted,
+            uiScaleMultiplier = uiScaleMultiplier ?: base.uiScaleMultiplier,
+            touchCameraJoystick = touchCameraJoystick ?: base.touchCameraJoystick,
+            windowEdgeScroll = windowEdgeScroll ?: base.windowEdgeScroll,
+            themeId = themeId ?: base.themeId,
+            enabledResourcePacks = enabledResourcePacks ?: base.enabledResourcePacks,
+            enabledContentPacks = enabledContentPacks ?: base.enabledContentPacks,
+        ).normalized()
+    }
     @Volatile
     var saved: UserSettings = UserSettings().normalized()
         private set

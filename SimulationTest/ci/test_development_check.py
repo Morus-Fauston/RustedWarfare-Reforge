@@ -91,16 +91,24 @@ class DevelopmentSelectionTest(unittest.TestCase):
         self.assertEqual(2, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=12.0, **ac_kw))
         self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=12.0, **ac_kw))
 
-        # <= 16 GiB or battery/low-avail -> eco tier (45% CPU cap, <= 2 resident JVMs, <= 2 scenario workers)
+        # <= 16.5 GiB or battery/low-avail -> eco tier + hard clamp (<= 3 build workers, <= 2 resident JVMs, maxConcurrentTestTasks=1)
         low16 = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw)
         self.assertEqual('eco', low16['memoryTier'])
         self.assertEqual(45, low16['intensityProfile']['cpuCapPercent'])
         self.assertEqual(2, low16['requested'])
         self.assertEqual(3, low16['maxWorkers'])
         self.assertEqual(2, low16['maxResidentJvms'])
-        self.assertEqual(4, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
+        self.assertEqual(1, low16['intensityProfile']['maxConcurrentTestTasks'])
+        self.assertEqual(3, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
         self.assertEqual(2, default_scenario_workers('pr', None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
         self.assertEqual(2, default_scenario_workers('long', None, cloud=False, cpu_count=16, memory_gib=16.0, **ac_kw))
+
+        # 15.8 / 16.2 GiB even when explicitly requesting --intensity full stays physically clamped
+        for mem16 in (15.8, 16.2):
+            clamped = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=16, memory_gib=mem16, intensity='full', **ac_kw)
+            self.assertEqual(1, clamped['intensityProfile']['maxConcurrentTestTasks'])
+            self.assertLessEqual(clamped['maxResidentJvms'], 2)
+            self.assertEqual(3, default_build_workers(None, cloud=False, cpu_count=16, memory_gib=mem16, intensity='full', **ac_kw))
 
         # 32 GiB AC default -> balanced (65% CPU cap, 4 resident JVMs, 4 scenario workers)
         bal = test_concurrency(mods, forks=None, workers=None, cloud=False, cpu_count=24, memory_gib=32.0, **ac_kw)
@@ -152,7 +160,14 @@ class DevelopmentSelectionTest(unittest.TestCase):
                 ('public_batch.py', public_batch, ['--kind', 'pr']),
             ]:
                 # Real subprocess CLI smoke for valid decoupled flags, --intensity, and invalid rejection
-                full_env = dict(os.environ, REFORGE_HOST_MEMORY_GIB='32', REFORGE_TEST_INTENSITY='full')
+                full_env = dict(
+                    os.environ,
+                    REFORGE_HOST_MEMORY_GIB='32',
+                    REFORGE_HOST_AVAIL_MEMORY_GIB='18',
+                    REFORGE_HOST_ON_BATTERY='0',
+                    REFORGE_HOST_POWER_SAVER='0',
+                    REFORGE_TEST_INTENSITY='full',
+                )
                 ok_proc = subprocess.run(
                     [sys.executable, '-B', str(ci/entry), *selection,
                      '--test-forks', '2', '--gradle-workers', '6', '--intensity', 'full', '--list', '--output', str(output)],

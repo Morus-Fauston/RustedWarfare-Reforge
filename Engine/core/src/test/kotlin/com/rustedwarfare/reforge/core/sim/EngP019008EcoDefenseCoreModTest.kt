@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
+import com.rustedwarfare.reforge.core.sim.economy.*
 
 class EngP019008EcoDefenseCoreModTest {
     private data class ExpectedBuildingStats(

@@ -19,6 +19,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * True-OpenGL large-map frame-time & FPS performance verification (`UI-P008-007` / `D-127 §4`):
@@ -61,7 +65,7 @@ class UiP008007GlLargeMapMistAndFxPerfTest {
 
     @Test
     fun largeMapDynamicMistAndMultiBuilderFxSustains60FpsAt1xAndStaysHealthyAt4x() {
-        assertEquals("v0.8.61", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.24", ReforgeVersion.DISPLAY_VERSION)
         val perfDir = (System.getProperty("ui.p008.007.perf.dir") ?: System.getenv("UI_P008_007_PERF_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

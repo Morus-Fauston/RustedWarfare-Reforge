@@ -3,6 +3,9 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ShieldResourceBindingTest {
     @Test fun a_valid_shield_without_an_image_keeps_durability_but_has_no_shield_sprite() {

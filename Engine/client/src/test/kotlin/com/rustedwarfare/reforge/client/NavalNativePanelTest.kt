@@ -4,6 +4,7 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NavalNativePanelTest {
     @Test fun builder_sea_factory_press_and_release_selects_legal_water_construction() {

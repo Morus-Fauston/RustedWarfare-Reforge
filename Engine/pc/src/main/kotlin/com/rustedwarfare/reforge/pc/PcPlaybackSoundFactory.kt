@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.pc
 
 import com.rustedwarfare.reforge.client.*
 import org.lwjgl.openal.ALC10
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
 
 /** libGDX returns voice 0 without a device; validate the actual PC context separately. */
 class PcPlaybackSoundFactory internal constructor(private val available: () -> Boolean,

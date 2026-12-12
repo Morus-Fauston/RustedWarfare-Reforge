@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PhaseFiveSandboxTest {
     @Test fun the_combined_pack_rejects_unaffordable_production_and_cross_terrain_construction_without_changing_the_world() {

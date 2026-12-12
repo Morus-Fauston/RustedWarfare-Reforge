@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import javax.imageio.ImageIO

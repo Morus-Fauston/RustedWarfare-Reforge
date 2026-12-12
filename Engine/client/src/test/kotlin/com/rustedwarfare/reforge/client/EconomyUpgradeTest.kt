@@ -6,6 +6,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
 import com.badlogic.gdx.Input.Keys
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EconomyUpgradeTest {
     private fun shortcut(current: () -> SandboxSession?, active: () -> Boolean = { true },

@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
 
 class AmphibiousResourceBindingTest {
     @Test fun both_wings_survive_real_preparation_and_partial_hd_replacement_preserves_world_size() {

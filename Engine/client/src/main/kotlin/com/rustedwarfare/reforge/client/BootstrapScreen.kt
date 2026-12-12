@@ -18,6 +18,12 @@ import com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Thin application shell coordinating out-of-game screens ([AppShell], [OutGameShellModule]),
@@ -49,6 +55,8 @@ class BootstrapScreen(
 
     internal val clientEvidence: ClientEvidence get() = evidence
     internal val developmentFlag: Boolean get() = development
+    internal val soundFactoryForHost: PlaybackSoundFactory get() = soundFactory
+    internal val hotspotSummaryPathForHost: Path? get() = hotspotSummaryPath
     internal val initialContentFlag: Boolean get() = initialContent
     internal val selectDefaultTestScenarioFlag: Boolean get() = selectDefaultTestScenario
     internal val testScenarioSeedPath: Path? get() = testScenarioSeed
@@ -68,7 +76,7 @@ class BootstrapScreen(
     @Volatile
     private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
 
-    var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    internal var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
         private set
 
     /**
@@ -126,14 +134,29 @@ class BootstrapScreen(
         return true
     }
 
-    /** Thread-safe hook invoked by Android host on external input device attach/detach. */
+    internal var lastObservedTouchControls: Boolean? = null
+
+    internal fun cleanupInputStateOnControlModeSwitch() {
+        inGameScreen.clearTouchPreviewIfReady()
+        cancelStageFocusAndDropdowns()
+        if (::stage.isInitialized) {
+            stage.mouseMoved(-9999, -9999)
+            stage.act(0f)
+        }
+    }
+
+    /** Thread-safe hook invoked by Android host on live input event-source transitions or device detach. */
     fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
-        if (externalPointerOrKeyboardConnected == connected) return
+        if (externalPointerOrKeyboardConnected == connected) {
+            if (lastObservedTouchControls == null) lastObservedTouchControls = effectiveTouchControls
+            return
+        }
         val prevEffective = effectiveTouchControls
         externalPointerOrKeyboardConnected = connected
         val nextEffective = effectiveTouchControls
+        lastObservedTouchControls = nextEffective
         if (prevEffective != nextEffective) {
-            inGameScreen.clearTouchPreviewIfReady()
+            cleanupInputStateOnControlModeSwitch()
             if (launch.canEdit) {
                 launch.configure(
                     launch.configuration.copy(
@@ -164,6 +187,7 @@ class BootstrapScreen(
     internal lateinit var stage: Stage
     internal fun isStageInitialized(): Boolean = ::stage.isInitialized
     internal fun isSkinInitialized(): Boolean = ::skin.isInitialized
+    internal fun hasExternalSettingsStore(): Boolean = userSettingsStore != null
 
     internal var ephemeralSettingsDir: Path? = null
     internal val effectiveSettingsStore: UserSettingsStore by lazy {
@@ -204,8 +228,8 @@ class BootstrapScreen(
     internal var lastReportedPreparationStatus: String? = null
     internal val drawnActionLayout = DrawnActionLayout()
 
-    val skirmishLobbyState: SkirmishLobbyState = SkirmishLobbyState()
-    val freeSandboxLobbyState: SkirmishLobbyState = SkirmishLobbyState(freeSandboxMode = true)
+    internal val skirmishLobbyState: SkirmishLobbyState = SkirmishLobbyState()
+    internal val freeSandboxLobbyState: SkirmishLobbyState = SkirmishLobbyState(freeSandboxMode = true)
     internal val testScenes = TestScenarioMenu().apply {
         if (development && selectDefaultTestScenario) choose(requireNotNull(testScenarioSeed))
     }
@@ -222,55 +246,11 @@ class BootstrapScreen(
         ),
     )
 
-    internal val hostPort: ClientHostPort = object : ClientHostPort {
-        override val touchControls: Boolean get() = this@BootstrapScreen.effectiveTouchControls
-        override val deviceFormFactor: DeviceFormFactor get() = this@BootstrapScreen.effectiveDeviceFormFactor
-        override val isAndroidPlatform: Boolean get() = this@BootstrapScreen.isAndroidPlatform
-        override val development: Boolean get() = this@BootstrapScreen.development
-        override val evidence: ClientEvidence get() = this@BootstrapScreen.evidence
-        override val soundFactory: PlaybackSoundFactory get() = this@BootstrapScreen.soundFactory
-        override val uiAudio: ClientUiAudioRouter get() = this@BootstrapScreen.uiAudio
-        override val hotspotProfiler: LiveHotspotProfiler get() = this@BootstrapScreen.hotspotProfiler
-        override val hotspotSummaryPath: Path? get() = this@BootstrapScreen.hotspotSummaryPath
-        override val isHostPaused: Boolean get() = paused
-        override val isHostLoading: Boolean get() = launchCoordinator.loading
-        override val activeGeneration: Long get() = launchCoordinator.generation
-
-        override fun currentUiTheme(): UiTheme = themeController.activeUiTheme
-        override fun currentFonts(): UiFontSet? = themeController.fontSet
-        override fun fallbackFont(): BitmapFont = themeController.fallbackFont ?: skin.getFont("default")
-        override fun commandIcon(name: String): com.badlogic.gdx.graphics.g2d.TextureRegion? = themeController.commandIcons?.icon(name)
-        override fun effectiveAudioVolume(): Float = effectiveAudioVolumeMultiplier()
-        override fun currentUserSettings(): UserSettings = effectiveSettingsStore.effective
-        override fun updateUserSettings(transform: (UserSettings) -> UserSettings) {
-            effectiveSettingsStore.update(transform)
-        }
-        override fun currentSafeInsets(): DisplaySafeInsets = this@BootstrapScreen.displaySafeInsets
-        override fun isTouchCameraJoystickEnabled(activeSession: SandboxSession?): Boolean =
-            effectiveTouchControls && (
-                if (userSettingsStore != null) {
-                    effectiveSettingsStore.effective.touchCameraJoystick
-                } else {
-                    activeSession?.options?.cameraJoystickEnabled == true
-                }
-            )
-        override fun inMatchSettingsActor(): Actor? =
-            if (outGameShell.screensInitialized) outGameShell.settingsScreen else null
-        override fun requestRestartMatch() = launchCoordinator.requestLoad()
-        override fun requestLeaveMatch() = launchCoordinator.leaveMatch()
-        override fun openInMatchSettings() = this@BootstrapScreen.openInMatchSettings()
-        override fun closeInMatchSettings() = this@BootstrapScreen.closeInMatchSettings()
-        override fun closeOutGameDropdowns(): Boolean =
-            ::stage.isInitialized && UnifiedDropdown.closeAllOpenDropdowns(stage)
-        override fun hasActiveShellModal(): Boolean = appShell.hasActiveModal
-        override fun closeShellModal() {
-            appShell.closeModal()
-        }
-        override fun notifyHudStateMutated() {
-            outGameShell.invalidate()
-            if (presentationReady) updateHud()
-        }
-    }
+    internal val hostPort: ClientHostPort = BootstrapHostPortAdapter(
+        screen = this,
+        effectiveAudioVolumeProvider = { effectiveAudioVolumeMultiplier() },
+        onOpenInMatchSettings = { openInMatchSettings() },
+    )
 
     internal val inGameScreen = InGameMatchScreen(hostPort)
 
@@ -295,20 +275,20 @@ class BootstrapScreen(
     val currentUiTheme: UiTheme get() = themeController.activeUiTheme
     val currentUserScaleMultiplier: Float get() = themeController.userScaleMultiplier
 
-    val mainMenuScreen: MainMenuScreen get() = outGameShell.mainMenuScreen
-    val mapPickerScreen: MapPickerScreen get() = outGameShell.mapPickerScreen
-    val skirmishLobbyScreen: SkirmishLobbyScreen get() = outGameShell.skirmishLobbyScreen
-    val testAndSandboxScreen: TestAndSandboxScreen get() = outGameShell.testAndSandboxScreen
-    val matchLoadingScreen: MatchLoadingScreen get() = outGameShell.matchLoadingScreen
-    val settingsScreen: SettingsScreen get() = outGameShell.settingsScreen
+    internal val mainMenuScreen: MainMenuScreen get() = outGameShell.mainMenuScreen
+    internal val mapPickerScreen: MapPickerScreen get() = outGameShell.mapPickerScreen
+    internal val skirmishLobbyScreen: SkirmishLobbyScreen get() = outGameShell.skirmishLobbyScreen
+    internal val testAndSandboxScreen: TestAndSandboxScreen get() = outGameShell.testAndSandboxScreen
+    internal val matchLoadingScreen: MatchLoadingScreen get() = outGameShell.matchLoadingScreen
+    internal val settingsScreen: SettingsScreen get() = outGameShell.settingsScreen
 
     internal var startupPage = if (openSetup) StartupPage.SETUP else StartupPage.HOME
-    private var settingsBack = startupPage
-    private var activeSettingsPage: StartupPage = StartupPage.RESOURCES
-    private var syncingShellRoute = false
+    internal var settingsBack = startupPage
+    internal var activeSettingsPage: StartupPage = StartupPage.RESOURCES
+    internal var syncingShellRoute = false
     internal val currentStartupPageNameForTest: String get() = startupPage.name
 
-    val appShell: AppShell = AppShell(
+    internal val appShell: AppShell = AppShell(
         initialRoute = if (openSetup) OutGameRoute.SKIRMISH_LOBBY else OutGameRoute.MAIN_MENU,
         onRouteChanged = { route -> syncStartupPageFromShell(route) },
         onCancelLoading = { if (launchCoordinator.loading) launchCoordinator.leaveMatch() },
@@ -420,7 +400,7 @@ class BootstrapScreen(
         packSettings.syncOutGameMapCatalogDirectories()
     }
 
-    val lastSkirmishLaunchConfig: SkirmishLaunchConfig?
+    internal val lastSkirmishLaunchConfig: SkirmishLaunchConfig?
         get() = launchCoordinator.lastSkirmishLaunchConfig
 
     val inputGeneration: Long get() = launch.generation
@@ -551,46 +531,13 @@ class BootstrapScreen(
     val currentVisualSelectionForTest: VisualAssetSelection?
         get() = visualState?.selection
 
-    val currentVisualRowsForTest: List<ResourcePackMenuRow>
+    internal val currentVisualRowsForTest: List<ResourcePackMenuRow>
         get() = visualState?.rows.orEmpty()
 
     fun pollVisualStateForTest(): Boolean = packSettings.pollVisualStateForTest()
 
-    private fun syncStartupPageFromShell(route: OutGameRoute) {
-        if (route != OutGameRoute.MAP_PICKER && outGameShell.screensInitialized) {
-            mapPickerScreen.clearPendingSelectionCallback()
-        }
-        if (syncingShellRoute) return
-        val mapped = when (route) {
-            OutGameRoute.MAIN_MENU -> StartupPage.HOME
-            OutGameRoute.SKIRMISH_LOBBY -> StartupPage.SETUP
-            OutGameRoute.TEST_AND_SANDBOX -> StartupPage.DEVELOPMENT
-            OutGameRoute.SETTINGS -> activeSettingsPage
-            OutGameRoute.MAP_PICKER -> StartupPage.MAPS
-            OutGameRoute.LOADING -> startupPage
-        }
-        startupPage = mapped
-        if (mapped == StartupPage.HOME || mapped == StartupPage.SETUP || mapped == StartupPage.DEVELOPMENT) {
-            settingsBack = mapped
-        }
-        if (presentationReady && ::stage.isInitialized) {
-            UnifiedDropdown.closeAllOpenDropdowns(stage)
-            if (outGameShell.bridgeControlsInitialized) outGameShell.modeBox.hideList()
-            outGameShell.packPanel?.closeLists()
-            if (mapped == StartupPage.SETUP && outGameShell.screensInitialized) {
-                skirmishLobbyScreen.syncControlsFromState()
-            } else if (mapped == StartupPage.DEVELOPMENT && outGameShell.screensInitialized) {
-                testAndSandboxScreen.syncControlsFromState()
-            } else if ((mapped == StartupPage.RESOURCES || mapped == StartupPage.CONTENT) && outGameShell.screensInitialized) {
-                settingsScreen.inMatchMode = false
-                settingsScreen.syncControlsFromStore()
-            }
-            stage.cancelTouchFocus()
-            stage.unfocusAll()
-            outGameShell.invalidate()
-            updateHud()
-        }
-    }
+    private fun syncStartupPageFromShell(route: OutGameRoute) =
+        BootstrapStartupRouter.syncStartupPageFromShell(this, route)
 
     internal fun navigateStartupPageForTest(pageName: String) {
         showStartupPage(StartupPage.valueOf(pageName))
@@ -641,45 +588,10 @@ class BootstrapScreen(
         config: SkirmishLaunchConfig = skirmishLobbyState.buildLaunchConfig(),
     ): Boolean = launchCoordinator.prepareSkirmishLobbyLaunchOptions(config)
 
-    internal fun showStartupPage(value: StartupPage) {
-        if (launchCoordinator.loading || inGameScreen.hasSession) return
-        if (outGameShell.bridgeControlsInitialized) outGameShell.modeBox.hideList()
-        outGameShell.packPanel?.closeLists()
-        if (value == StartupPage.CONTENT || value == StartupPage.RESOURCES) {
-            activeSettingsPage = value
-        }
-        val targetRoute = when (value) {
-            StartupPage.HOME -> OutGameRoute.MAIN_MENU
-            StartupPage.SETUP -> OutGameRoute.SKIRMISH_LOBBY
-            StartupPage.DEVELOPMENT -> OutGameRoute.TEST_AND_SANDBOX
-            StartupPage.MAPS -> OutGameRoute.MAP_PICKER
-            StartupPage.CONTENT, StartupPage.RESOURCES -> OutGameRoute.SETTINGS
-        }
-        val isLeafSubpage = targetRoute == OutGameRoute.SETTINGS || targetRoute == OutGameRoute.MAP_PICKER
-        val currentIsLeafSubpage = appShell.currentRoute == OutGameRoute.SETTINGS || appShell.currentRoute == OutGameRoute.MAP_PICKER
-        if (value != StartupPage.MAPS && outGameShell.screensInitialized) {
-            mapPickerScreen.clearPendingSelectionCallback()
-        }
-        startupPage = value
-        syncingShellRoute = true
-        try {
-            when {
-                targetRoute == OutGameRoute.MAIN_MENU -> appShell.resetTo(OutGameRoute.MAIN_MENU)
-                isLeafSubpage && currentIsLeafSubpage -> appShell.replace(targetRoute)
-                else -> appShell.popToOrPush(targetRoute)
-            }
-        } finally {
-            syncingShellRoute = false
-        }
-        if (presentationReady && ::stage.isInitialized) {
-            stage.cancelTouchFocus()
-            stage.unfocusAll()
-            outGameShell.invalidate()
-            updateHud()
-        }
-    }
+    internal fun showStartupPage(value: StartupPage) =
+        BootstrapStartupRouter.showStartupPage(this, value)
 
-    fun openMapPicker(
+    internal fun openMapPicker(
         currentMapId: String?,
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         onMapSelected: (MapPickerEntry) -> Unit,
@@ -824,7 +736,7 @@ class BootstrapScreen(
         "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
     )
 
-    fun pushMatchFeedEntry(
+    internal fun pushMatchFeedEntry(
         bodyText: String,
         category: MatchFeedCategory,
         worldJump: Position? = null,

@@ -20,6 +20,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * True-OpenGL 5-state visual verification capture for `UI-P008-005` (`v0.8.58`):
@@ -61,11 +66,11 @@ class UiP008005GlFogBeamsAndGhostVisualTest {
 
     @Test
     fun realGlDualModeFogThreeColorBeamsAndGhostVisualCapture() {
-        assertEquals("v0.8.61", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.24", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p008.005.capture.dir") ?: System.getenv("UI_P008_005_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
-        val winW = 1280
-        val winH = 720
+        val winW = (System.getProperty("ui.p008.capture.width") ?: System.getenv("UI_P008_CAPTURE_WIDTH"))?.toIntOrNull() ?: 1280
+        val winH = (System.getProperty("ui.p008.capture.height") ?: System.getenv("UI_P008_CAPTURE_HEIGHT"))?.toIntOrNull() ?: 720
 
         ResourceImagePackApplicationFixture().use { fixture ->
             val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")

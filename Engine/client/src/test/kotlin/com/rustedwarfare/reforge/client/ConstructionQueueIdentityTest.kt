@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionQueueIdentityTest {
     @Test fun the_exact_queue_marker_preserves_the_complete_maintenance_scenario_and_all_other_input_bytes() {

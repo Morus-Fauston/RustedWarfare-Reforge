@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import com.badlogic.gdx.utils.JsonReader
-import com.rustedwarfare.reforge.client.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

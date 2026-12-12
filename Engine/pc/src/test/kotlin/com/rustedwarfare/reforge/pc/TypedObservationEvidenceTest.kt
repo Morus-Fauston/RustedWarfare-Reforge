@@ -10,6 +10,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class TypedObservationEvidenceTest {
     @Test fun actual_named_session_typed_jsonl_hides_enemy_cooldowns_and_preserves_owner_values() {

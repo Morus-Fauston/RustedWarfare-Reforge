@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SandboxSessionTest {
     private fun scenario(): Scenario {

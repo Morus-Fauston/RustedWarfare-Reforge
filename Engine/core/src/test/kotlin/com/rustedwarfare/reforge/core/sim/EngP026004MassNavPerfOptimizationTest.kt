@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /**
  * Focused behavioral & equivalence regressions for `ENG-P026-004` (`ADR-022` / Spec §4):

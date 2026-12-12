@@ -19,9 +19,12 @@ import com.rustedwarfare.reforge.client.demo.DemoScenario
 import com.rustedwarfare.reforge.client.demo.DemoSession
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.render.*
 
 /** Presentation-only host for the explicitly approved, self-owned Windows demonstration. */
-class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
+internal class DemoScreen(private val evidence: ClientEvidence = ClientEvidence.NONE,
     private val visualAssets: PreparedVisualAssets? = null,
     private val onExit: (() -> Unit)? = null, private val onRestart: (() -> Unit)? = null,
     initialGeneration: Int = 0) : ApplicationAdapter() {

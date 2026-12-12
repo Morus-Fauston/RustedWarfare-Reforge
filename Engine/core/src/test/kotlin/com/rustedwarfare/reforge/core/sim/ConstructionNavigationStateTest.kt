@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.content.ContentResult
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /** Isolated acceptance state-machine checks, not a real solver's zero-node result. */
 class ConstructionNavigationStateTest {

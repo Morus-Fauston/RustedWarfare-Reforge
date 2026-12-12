@@ -29,6 +29,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /**
  * Targeted regression suite for tactical connectivity short-circuiting (`G1`~`G4`),

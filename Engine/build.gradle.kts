@@ -28,17 +28,20 @@ fun parseTruthyFlag(value: String?): Boolean {
 val isCloudCi: Boolean = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
 val osBean = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
 
-val detectedHostMemoryGiB: Double? = run {
-    val override = providers.systemProperty("reforge.host.memory.gib").orNull
+val hostMemoryOverrideGiB: Double? = (
+    providers.systemProperty("reforge.host.memory.gib").orNull
         ?: providers.environmentVariable("REFORGE_HOST_MEMORY_GIB").orNull
-    override?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-        ?: osBean?.totalMemorySize?.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
-}
-val detectedAvailMemoryGiB: Double? = run {
-    val override = providers.systemProperty("reforge.host.avail.memory.gib").orNull
+    )?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+val availMemoryOverrideGiB: Double? = (
+    providers.systemProperty("reforge.host.avail.memory.gib").orNull
         ?: providers.environmentVariable("REFORGE_HOST_AVAIL_MEMORY_GIB").orNull
-    override?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-        ?: osBean?.freeMemorySize?.takeIf { it >= 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
+    )?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+val detectedHostMemoryGiB: Double? = hostMemoryOverrideGiB
+    ?: osBean?.totalMemorySize?.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
+val detectedAvailMemoryGiB: Double? = when {
+    availMemoryOverrideGiB != null -> availMemoryOverrideGiB
+    hostMemoryOverrideGiB != null -> null
+    else -> osBean?.freeMemorySize?.takeIf { it >= 0L }?.let { it / (1024.0 * 1024.0 * 1024.0) }
 }
 val requestedTestIntensity: String = (
     providers.gradleProperty("reforge.test.intensity").orNull
@@ -48,20 +51,40 @@ val requestedTestIntensity: String = (
     ).trim().lowercase()
 val onBattery: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_ON_BATTERY").orNull)
 val powerSaver: Boolean = parseTruthyFlag(providers.environmentVariable("REFORGE_HOST_POWER_SAVER").orNull)
+val allowMemoryOvercommit: Boolean = parseTruthyFlag(
+    providers.gradleProperty("reforge.allow.memory.overcommit").orNull
+        ?: providers.systemProperty("reforge.allow.memory.overcommit").orNull
+        ?: providers.environmentVariable("REFORGE_ALLOW_MEMORY_OVERCOMMIT").orNull,
+)
+
+fun computeHardMaxResidentJvms(totalGiB: Double?, availGiB: Double?): Int {
+    val caps = buildList {
+        if (totalGiB != null) add(Math.floor((totalGiB - 8.0) / 1.25).toInt())
+        if (availGiB != null) add(Math.floor((availGiB - 2.0) / 1.15).toInt())
+    }
+    return if (caps.isEmpty()) 8 else caps.min().coerceIn(1, 8)
+}
+
+val hardMaxResidentJvms: Int = if (isCloudCi || allowMemoryOvercommit) {
+    8
+} else {
+    computeHardMaxResidentJvms(detectedHostMemoryGiB, detectedAvailMemoryGiB)
+}
 
 val effectiveTestIntensity: String = when {
     isCloudCi -> "cloud"
     requestedTestIntensity in listOf("eco", "balanced", "full") -> requestedTestIntensity
     onBattery || powerSaver -> "eco"
-    detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.0 -> "eco"
+    detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.5 -> "eco"
     detectedAvailMemoryGiB != null && detectedAvailMemoryGiB < 8.0 -> "eco"
     else -> "balanced"
 }
 
-val maxConcurrentTestTasks: Int? = when (effectiveTestIntensity) {
-    "cloud" -> null
-    "eco" -> 1
-    "full" -> 3
+val maxConcurrentTestTasks: Int? = when {
+    isCloudCi -> null
+    !allowMemoryOvercommit && detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.5 -> 1
+    effectiveTestIntensity == "eco" -> 1
+    effectiveTestIntensity == "full" -> 3
     else -> if (detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 12.0) 1 else 2
 }
 
@@ -91,18 +114,26 @@ subprojects {
         if (detektConfigFile.isFile) {
             config.setFrom(detektConfigFile)
         }
-        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
-        if (project.name != "research" && moduleBaseline.isFile) {
-            baseline.set(moduleBaseline)
-        }
         source.setFrom(
             files("src/main/kotlin", "src/main/java").filter { it.isDirectory },
         )
     }
-    if (project.name != "research") {
-        val moduleBaseline = detektConfigDir.resolve("baseline-${project.name}.xml")
-        tasks.withType<dev.detekt.gradle.DetektCreateBaselineTask>().configureEach {
-            baseline.set(moduleBaseline)
-        }
+}
+
+tasks.register("printTestMemoryBudget") {
+    doLast {
+        val forksByModule = subprojects.mapNotNull { sub ->
+            val testTask = sub.tasks.findByName("test") as? Test ?: return@mapNotNull null
+            "\"${sub.name}\":${testTask.maxParallelForks}"
+        }.sorted().joinToString(",")
+        println(
+            "{\"effectiveIntensity\":\"$effectiveTestIntensity\"," +
+                "\"hostMemoryGiB\":${detectedHostMemoryGiB ?: "null"}," +
+                "\"availMemoryGiB\":${detectedAvailMemoryGiB ?: "null"}," +
+                "\"allowMemoryOvercommit\":$allowMemoryOvercommit," +
+                "\"hardMaxResidentJvms\":$hardMaxResidentJvms," +
+                "\"maxConcurrentTestTasks\":${maxConcurrentTestTasks ?: "null"}," +
+                "\"moduleForks\":{$forksByModule}}",
+        )
     }
 }

@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeRules
 import com.rustedwarfare.reforge.core.navigation.MotionContract
 import java.util.Collections
+import com.rustedwarfare.reforge.core.sim.units.*
 
 data class Position(val x: Double, val y: Double)
 

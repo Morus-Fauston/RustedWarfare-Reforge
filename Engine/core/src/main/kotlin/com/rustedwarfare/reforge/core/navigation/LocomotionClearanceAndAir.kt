@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 import com.rustedwarfare.reforge.core.sim.immutable
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
@@ -68,6 +68,18 @@ internal fun LocomotionModule.estimateRayClearDistanceXY(
     rightVec: LocomotionModule.Vec2,
     sign: Double,
     maxReach: Double,
+): Double = estimateRayClearDistancePrim(terrain, cf, isSub1, posX, posY, rightVec.x, rightVec.y, sign, maxReach)
+
+internal fun LocomotionModule.estimateRayClearDistancePrim(
+    terrain: PlanningTerrain,
+    cf: TerrainClearanceField,
+    isSub1: Boolean,
+    posX: Double,
+    posY: Double,
+    rightX: Double,
+    rightY: Double,
+    sign: Double,
+    maxReach: Double,
 ): Double {
     val w = terrain.widthTiles
     val h = terrain.heightTiles
@@ -87,8 +99,8 @@ internal fun LocomotionModule.estimateRayClearDistanceXY(
         return maxReach
     }
     val step = minTile * 0.5
-    val rdx = rightVec.x * sign
-    val rdy = rightVec.y * sign
+    val rdx = rightX * sign
+    val rdy = rightY * sign
     var d = step
     while (d <= maxReach) {
         val px = posX + rdx * d
@@ -122,6 +134,18 @@ internal fun LocomotionModule.estimateSideClearAtXY(
     rightVec: LocomotionModule.Vec2,
     sign: Double,
     maxReach: Double,
+): Double = estimateSideClearAtPrim(terrain, cf, isSub1, posX, posY, rightVec.x, rightVec.y, sign, maxReach)
+
+internal fun LocomotionModule.estimateSideClearAtPrim(
+    terrain: PlanningTerrain,
+    cf: TerrainClearanceField,
+    isSub1: Boolean,
+    posX: Double,
+    posY: Double,
+    rightX: Double,
+    rightY: Double,
+    sign: Double,
+    maxReach: Double,
 ): Double {
     val w = terrain.widthTiles
     val h = terrain.heightTiles
@@ -134,7 +158,7 @@ internal fun LocomotionModule.estimateSideClearAtXY(
     val row = floor(posY / th).toInt().coerceIn(0, h - 1)
     val blocked = if (isSub1) cf.clearanceRingsAt(row * w + col) == 0 else terrain.isBlocked(col, row)
     if (blocked) return 0.0
-    return max(0.0, estimateRayClearDistanceXY(terrain, cf, isSub1, posX, posY, rightVec, sign, maxReach))
+    return max(0.0, estimateRayClearDistancePrim(terrain, cf, isSub1, posX, posY, rightX, rightY, sign, maxReach))
 }
 
 internal fun LocomotionModule.estimateTransverseClearanceWorldWithSides(
@@ -189,7 +213,19 @@ internal fun LocomotionModule.estimateTransverseClearanceWorldWithSides(
  * 1-tile-thick gates stay wide while single-tile T-junction pockets or staggered chicanes inside a 1-tile
  * canal do not masquerade as multi-lane corridors.
  */
-internal fun LocomotionModule.estimateTransverseClearanceWorld(terrain: PlanningTerrain, pos: Position, rightVec: LocomotionModule.Vec2): Double {
+internal fun LocomotionModule.estimateTransverseClearanceWorld(
+    terrain: PlanningTerrain,
+    pos: Position,
+    rightVec: LocomotionModule.Vec2,
+): Double = estimateTransverseClearanceWorldXY(terrain, pos.x, pos.y, rightVec.x, rightVec.y)
+
+internal fun LocomotionModule.estimateTransverseClearanceWorldXY(
+    terrain: PlanningTerrain,
+    posX: Double,
+    posY: Double,
+    rightX: Double,
+    rightY: Double,
+): Double {
     val w = terrain.widthTiles
     val h = terrain.heightTiles
     val tw = terrain.tileWidth.toDouble()
@@ -201,39 +237,46 @@ internal fun LocomotionModule.estimateTransverseClearanceWorld(terrain: Planning
     val worldH = h * th
     val cf = terrain.clearanceField()
     val isSub1 = cf.width == w && cf.height == h
-    if (pos.x > margin && pos.x < worldW - margin && pos.y > margin && pos.y < worldH - margin) {
-        val pCol = floor(pos.x / tw).toInt().coerceIn(0, w - 1)
-        val pRow = floor(pos.y / th).toInt().coerceIn(0, h - 1)
+    if (posX > margin && posX < worldW - margin && posY > margin && posY < worldH - margin) {
+        val pCol = floor(posX / tw).toInt().coerceIn(0, w - 1)
+        val pRow = floor(posY / th).toInt().coerceIn(0, h - 1)
         val rings = if (isSub1) cf.clearanceRingsAt(pRow * w + pCol) else terrain.clearanceRings(pCol, pRow)
         if (rings >= 8) {
             return 2.0 * maxReach
         }
     }
-    val fwdX = rightVec.y
-    val fwdY = -rightVec.x
-    val bx = pos.x - fwdX * minTile
-    val by = pos.y - fwdY * minTile
-    val ax = pos.x + fwdX * minTile
-    val ay = pos.y + fwdY * minTile
-    val lHere = estimateSideClearAtXY(terrain, cf, isSub1, pos.x, pos.y, rightVec, -1.0, maxReach)
-    val lBehind = estimateSideClearAtXY(terrain, cf, isSub1, bx, by, rightVec, -1.0, maxReach)
-    val lAhead = estimateSideClearAtXY(terrain, cf, isSub1, ax, ay, rightVec, -1.0, maxReach)
-    val rHere = estimateSideClearAtXY(terrain, cf, isSub1, pos.x, pos.y, rightVec, 1.0, maxReach)
-    val rBehind = estimateSideClearAtXY(terrain, cf, isSub1, bx, by, rightVec, 1.0, maxReach)
-    val rAhead = estimateSideClearAtXY(terrain, cf, isSub1, ax, ay, rightVec, 1.0, maxReach)
+    val fwdX = rightY
+    val fwdY = -rightX
+    val bx = posX - fwdX * minTile
+    val by = posY - fwdY * minTile
+    val ax = posX + fwdX * minTile
+    val ay = posY + fwdY * minTile
+    val lHere = estimateSideClearAtPrim(terrain, cf, isSub1, posX, posY, rightX, rightY, -1.0, maxReach)
+    val lBehind = estimateSideClearAtPrim(terrain, cf, isSub1, bx, by, rightX, rightY, -1.0, maxReach)
+    val lAhead = estimateSideClearAtPrim(terrain, cf, isSub1, ax, ay, rightX, rightY, -1.0, maxReach)
+    val rHere = estimateSideClearAtPrim(terrain, cf, isSub1, posX, posY, rightX, rightY, 1.0, maxReach)
+    val rBehind = estimateSideClearAtPrim(terrain, cf, isSub1, bx, by, rightX, rightY, 1.0, maxReach)
+    val rAhead = estimateSideClearAtPrim(terrain, cf, isSub1, ax, ay, rightX, rightY, 1.0, maxReach)
     val medLeft = max(min(lBehind, lHere), min(max(lBehind, lHere), lAhead))
     val medRight = max(min(rBehind, rHere), min(max(rBehind, rHere), rAhead))
     return medLeft + medRight
 }
 
-internal fun LocomotionModule.estimateLocalClearanceWorldImpl(terrain: PlanningTerrain, pos: Position): Double {
+internal fun LocomotionModule.estimateLocalClearanceWorldXY(
+    terrain: PlanningTerrain,
+    posX: Double,
+    posY: Double,
+): Double {
     val worldW = terrain.widthTiles * terrain.tileWidth.toDouble()
     val worldH = terrain.heightTiles * terrain.tileHeight.toDouble()
-    val borderClear = 2.0 * min(min(pos.x, worldW - pos.x), min(pos.y, worldH - pos.y)).coerceAtLeast(0.0)
-    val hSpan = estimateTransverseClearanceWorld(terrain, pos, LocomotionModule.Vec2(1.0, 0.0))
-    val vSpan = estimateTransverseClearanceWorld(terrain, pos, LocomotionModule.Vec2(0.0, 1.0))
+    val borderClear = 2.0 * min(min(posX, worldW - posX), min(posY, worldH - posY)).coerceAtLeast(0.0)
+    val hSpan = estimateTransverseClearanceWorldXY(terrain, posX, posY, 1.0, 0.0)
+    val vSpan = estimateTransverseClearanceWorldXY(terrain, posX, posY, 0.0, 1.0)
     return min(borderClear, min(hSpan, vSpan))
 }
+
+internal fun LocomotionModule.estimateLocalClearanceWorldImpl(terrain: PlanningTerrain, pos: Position): Double =
+    estimateLocalClearanceWorldXY(terrain, pos.x, pos.y)
 
 
 /**

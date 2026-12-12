@@ -10,6 +10,7 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class UnitNavigationStateTest {
     private fun sampleUnit(id: String = "u1"): MutableUnit {

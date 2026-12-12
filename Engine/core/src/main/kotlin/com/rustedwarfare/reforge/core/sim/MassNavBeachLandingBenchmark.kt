@@ -9,6 +9,7 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 /**
  * Dual-track large-scale navigation & crowd-crossing benchmark builder (`ENG-P026-003` / ADR-022 / Spec §3):

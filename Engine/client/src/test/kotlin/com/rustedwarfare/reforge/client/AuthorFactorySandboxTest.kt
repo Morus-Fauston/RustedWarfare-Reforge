@@ -6,6 +6,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AuthorFactorySandboxTest {
     private val fixtures: Path get() = System.getProperty("public.fixtures.dir")?.let(Path::of)

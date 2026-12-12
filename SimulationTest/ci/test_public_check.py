@@ -779,8 +779,20 @@ class PublicSelectionTest(unittest.TestCase):
         py_names = python_source_closure(REPO)
         self.assertTrue(py_names.issubset(names))
         for p in names:
-            if p.startswith(('SimulationTest/ci/', 'SimulationTest/tools/', 'Decompile/tools/')) and p.endswith('.py'):
+            if p.startswith(('SimulationTest/ci/', 'SimulationTest/tools/', 'Decompile/tools/', 'Engine/research/python/')) and p.endswith('.py'):
                 self.assertIn(p, py_names)
+        # Verify :Engine:research and all 8 packaging/icon/audio build scripts & unit tests are tracked
+        self.assertIn('Engine/research/build.gradle.kts', names)
+        self.assertTrue(any(p.startswith('Engine/research/src/') for p in names))
+        self.assertIn('Engine/research/python/tests/test_rwre_client.py', py_names)
+        for dec_script in (
+            'package_portable_windows.py', 'test_package_portable_windows.py',
+            'package_android_apk.py', 'test_package_android_apk.py',
+            'build_app_icons.py', 'test_build_app_icons.py',
+            'build_cc0_sfx.py', 'test_build_cc0_sfx.py',
+        ):
+            self.assertIn('Decompile/tools/' + dec_script, names)
+            self.assertIn('Decompile/tools/' + dec_script, py_names)
 
     def test_portable_corner_and_failure_preservation_mechanisms_are_not_left_out(self):
         from contextlib import redirect_stdout
@@ -961,46 +973,176 @@ class PublicSelectionTest(unittest.TestCase):
             'core': REPO / 'Engine/core/src/test/kotlin',
             'client': REPO / 'Engine/client/src/test/kotlin',
             'pc': REPO / 'Engine/pc/src/test/kotlin',
+            'research': REPO / 'Engine/research/src/test/kotlin',
             'tools': REPO / 'SimulationTest/src/test/kotlin',
         }
+        top_test_cls_re = re.compile(
+            r'^((?:@[A-Za-z_][\w.]*(?:\([^\n]*\))?[ \t]*\r?\n)*)(?:internal\s+)?class\s+(\w+(?:Test|Retest))\b',
+            re.M,
+        )
+
+        def scan_kotlin_test_source(text, rel_path):
+            pkg_m = re.search(r'^package\s+([\w.]+)', text, re.M)
+            self.assertIsNotNone(pkg_m, f'Missing package declaration in {rel_path}')
+            indented_tags = re.findall(r'^[ \t]+@Tag\b[^\n]*', text, re.M)
+            self.assertEqual(
+                [],
+                indented_tags,
+                f'Method-level or indented @Tag is forbidden (class-level isolation required): {rel_path} -> {indented_tags}',
+            )
+            cls_matches = list(top_test_cls_re.finditer(text))
+            self.assertTrue(
+                len(cls_matches) >= 1,
+                f'Test source file declared zero top-level *Test/*Retest classes: {rel_path}',
+            )
+            rows = []
+            for m in cls_matches:
+                annot_block = m.group(1) or ''
+                fqcn = f'{pkg_m.group(1)}.{m.group(2)}'
+                is_gl = bool(re.search(r'^@Tag\("gl-visual"\)', annot_block, re.M))
+                is_heavy = bool(re.search(r'^@Tag\("heavy-bench"\)', annot_block, re.M))
+                rows.append((fqcn, is_gl, is_heavy))
+            return rows
+
+        # Self-check the scanner against helper-class shadowing and illegal indented method-level @Tag.
+        sample_rows = scan_kotlin_test_source(
+            'package demo.pkg\n\ninternal class HelperProxy\n\n@Tag("heavy-bench")\nclass RealHeavyStressTest {\n}\n',
+            'SampleHeavyStressTest.kt',
+        )
+        self.assertEqual([('demo.pkg.RealHeavyStressTest', False, True)], sample_rows)
+        with self.assertRaises(AssertionError):
+            scan_kotlin_test_source(
+                'package demo.pkg\nclass MixedTagTest {\n    @Tag("heavy-bench")\n    fun slow() {}\n}\n',
+                'MixedTagTest.kt',
+            )
+        with self.assertRaises(AssertionError):
+            scan_kotlin_test_source('package demo.pkg\ninternal class OnlyHelper\n', 'EmptyTest.kt')
+
         discovered = {}
         gl_tagged = set()
+        heavy_tagged = set()
         for mod, mroot in mod_roots.items():
             for path in sorted(mroot.rglob('*.kt')):
                 if not (path.name.endswith('Test.kt') or path.name.endswith('Retest.kt')):
                     continue
+                rel = path.relative_to(REPO).as_posix()
                 text = path.read_text(encoding='utf8')
-                pkg_m = re.search(r'^package\s+([\w.]+)', text, re.M)
-                cls_m = re.search(r'^(?:internal\s+)?class\s+(\w+)', text, re.M)
-                if not pkg_m or not cls_m:
-                    continue
-                fqcn = f'{pkg_m.group(1)}.{cls_m.group(1)}'
-                discovered[(mod, fqcn)] = path.relative_to(REPO).as_posix()
-                if '@Tag("gl-visual")' in text:
-                    gl_tagged.add((mod, fqcn))
+                for fqcn, is_gl, is_heavy in scan_kotlin_test_source(text, rel):
+                    discovered[(mod, fqcn)] = rel
+                    if is_gl:
+                        gl_tagged.add((mod, fqcn))
+                    if is_heavy:
+                        heavy_tagged.add((mod, fqcn))
+
+        expected_heavy = {
+            ('core', 'com.rustedwarfare.reforge.core.ai.EngP022005DifficultyMatrixHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.ai.EngP025009Maritime7pHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.navigation.EngP023005PlanningTerrainPerfHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP024005BlueprintHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP026003MassNavBenchmarkHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.EngP027006MultiCoreSoaHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.ExhibitionAndBayHeavyStressTest'),
+            ('core', 'com.rustedwarfare.reforge.core.sim.PathfindingCorridorHeavyStressTest'),
+        }
+        self.assertTrue(expected_heavy.issubset(heavy_tagged), f'Missing expected heavy-bench classes: {expected_heavy - heavy_tagged}')
 
         stale_public = sorted(registered_jvm - set(discovered))
         stale_specialist = sorted(specialist_jvm - set(discovered))
-        orphans = sorted(set(discovered) - registered_jvm - specialist_jvm - gl_tagged)
+        orphans = sorted(set(discovered) - registered_jvm - specialist_jvm - gl_tagged - heavy_tagged)
         self.assertEqual([], stale_public, f'Stale JVM classes in public suites: {stale_public}')
         self.assertEqual([], stale_specialist, f'Stale JVM classes in specialist-entries.json: {stale_specialist}')
         self.assertEqual([], sorted(registered_jvm & specialist_jvm), 'Overlap between public suites and specialist-entries.json')
         self.assertEqual([], sorted(registered_jvm & gl_tagged), 'GL-visual tagged classes must not be registered in public headless suites')
+        self.assertEqual([], sorted(registered_jvm & heavy_tagged), 'Heavy-bench tagged classes must not be registered in public headless PR suites')
         self.assertEqual(
             [],
             orphans,
             'Unregistered JVM test classes detected; register in SimulationTest/public/suites/*.json, '
-            f'specialist-entries.json, or tag @Tag("gl-visual"): {orphans}',
+            f'specialist-entries.json, or tag @Tag("gl-visual") / @Tag("heavy-bench"): {orphans}',
         )
 
-        # Also guard SimulationTest/tools/test_*.py and SimulationTest/ci/test_*.py
+        # Also guard SimulationTest/tools/test_*.py, SimulationTest/ci/test_*.py, and Engine/research/python/tests/test_*.py
         py_orphans = []
-        for folder in ('SimulationTest/ci', 'SimulationTest/tools'):
+        for folder in ('SimulationTest/ci', 'SimulationTest/tools', 'Engine/research/python/tests'):
             for path in sorted((REPO / folder).glob('test_*.py')):
                 rel = path.relative_to(REPO).as_posix()
                 if rel not in registered_py and rel not in specialist_py:
                     py_orphans.append(rel)
         self.assertEqual([], py_orphans, f'Unregistered Python test files: {py_orphans}')
+
+    def test_detekt_config_in_source_closure_and_research_worker_classpath_overwrites_stale_without_gl_pollution(self):
+        from public_check import REPO, prepare_research_worker_classpath
+
+        self.assertIn('Engine/config/detekt/detekt.yml', _CACHED_REPO_SOURCE_NAMES)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / 'repo'
+            stale_jar = Path(tmp) / 'stale-research-0.9.0.jar'
+            stale_jar.write_bytes(b'stale')
+            cp_file = fake_repo / 'Engine/research/build/research-worker.classpath'
+            cp_file.parent.mkdir(parents=True)
+            # Pre-seed an existing valid-on-disk stale classpath to verify unconditional overwrite.
+            cp_file.write_text(str(stale_jar), encoding='utf8')
+
+            # 1. Source A: effective.json from :research:test strips test dirs/JUnit/GL jars and overwrites stale file.
+            res_main = fake_repo / 'SimulationTest/build/research/classes/kotlin/main'
+            res_test = fake_repo / 'SimulationTest/build/research/classes/kotlin/test'
+            core_jar = fake_repo / 'SimulationTest/build/core/libs/core.jar'
+            hjson_jar = Path(tmp) / 'hjson-3.1.0.jar'
+            stdlib_jar = Path(tmp) / 'kotlin-stdlib-2.3.20.jar'
+            junit_jar = Path(tmp) / 'junit-jupiter-api-5.11.0.jar'
+            gdx_jar = Path(tmp) / 'gdx-1.13.1.jar'
+            lwjgl_jar = Path(tmp) / 'lwjgl-3.3.3.jar'
+            for d in (res_main, res_test, core_jar.parent):
+                d.mkdir(parents=True, exist_ok=True)
+            for f in (core_jar, hjson_jar, stdlib_jar, junit_jar, gdx_jar, lwjgl_jar):
+                f.write_bytes(b'PK')
+
+            eff = {
+                'tests': [
+                    {
+                        'task': ':research:test',
+                        'testClasspath': [
+                            str(res_test),
+                            str(res_main),
+                            str(core_jar),
+                            str(hjson_jar),
+                            str(stdlib_jar),
+                            str(junit_jar),
+                            str(gdx_jar),
+                            str(lwjgl_jar),
+                        ],
+                    }
+                ]
+            }
+            prepare_research_worker_classpath(fake_repo, effective_records=[eff], lock_already_held=True)
+            written_a = cp_file.read_text(encoding='utf8')
+            self.assertNotIn('stale-research', written_a)
+            self.assertNotIn('classes/kotlin/test', written_a.replace('\\', '/'))
+            for forbidden in ('junit-', 'gdx-', 'lwjgl-'):
+                self.assertNotIn(forbidden, written_a)
+            for required in ('classes/kotlin/main', 'core.jar', 'hjson-3.1.0.jar', 'kotlin-stdlib-2.3.20.jar'):
+                self.assertIn(required, written_a.replace('\\', '/'))
+
+            # 2. Source B: shard without :research:test overwrites stale cp using precompiled libs + pure headless dist jars.
+            cp_file.write_text(str(stale_jar), encoding='utf8')
+            res_jar = fake_repo / 'SimulationTest/build/research/libs/research.jar'
+            res_jar.parent.mkdir(parents=True, exist_ok=True)
+            res_jar.write_bytes(b'PK')
+            dist = Path(tmp) / 'package'
+            (dist / 'lib').mkdir(parents=True)
+            for name in ('hjson-3.1.0.jar', 'kotlin-stdlib-2.3.20.jar', 'annotations-13.0.jar',
+                         'client.jar', 'pc.jar', 'simulation-test.jar', 'gdx-1.13.1.jar', 'lwjgl-3.3.3.jar'):
+                (dist / 'lib' / name).write_bytes(b'PK')
+            prepare_research_worker_classpath(
+                fake_repo, effective_records=(), session_distribution=dist, lock_already_held=True,
+            )
+            written_b = cp_file.read_text(encoding='utf8')
+            self.assertNotIn('stale-research', written_b)
+            for forbidden in ('client.jar', 'pc.jar', 'simulation-test.jar', 'gdx-', 'lwjgl-'):
+                self.assertNotIn(forbidden, written_b)
+            for required in ('research.jar', 'core.jar', 'hjson-3.1.0.jar', 'kotlin-stdlib-2.3.20.jar'):
+                self.assertIn(required, written_b)
 
 
 if __name__ == '__main__':

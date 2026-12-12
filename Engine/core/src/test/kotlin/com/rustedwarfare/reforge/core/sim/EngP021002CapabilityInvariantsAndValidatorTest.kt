@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
 
 /**
  * ENG-P021-002 end-to-end verification:

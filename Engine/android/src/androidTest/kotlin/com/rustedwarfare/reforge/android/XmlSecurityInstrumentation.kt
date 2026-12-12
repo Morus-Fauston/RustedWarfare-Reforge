@@ -8,7 +8,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewGroup
-import com.rustedwarfare.reforge.client.ControlledScenario
+import com.rustedwarfare.reforge.client.session.ControlledScenario
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.Position
 import org.json.JSONObject

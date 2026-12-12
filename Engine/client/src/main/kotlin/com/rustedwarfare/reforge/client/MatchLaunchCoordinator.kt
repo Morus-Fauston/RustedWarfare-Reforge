@@ -6,6 +6,11 @@ import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * 深模块：封装内容资格异步预检、开局/重开/退出加载状态机、以及遭遇战/自由沙盒/测试场景起局配置映射。

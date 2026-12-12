@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.math.hypot
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.CandidateSteps
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 
 /**
  * Phase VI-B parameterized movement archetype contracts (ENG-P017-006 / SPEC §2.1):

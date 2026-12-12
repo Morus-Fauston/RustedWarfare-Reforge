@@ -3,6 +3,9 @@ package com.rustedwarfare.reforge.client
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ObservationDiagnosticTest {
     private fun session(mode: SandboxMode = SandboxMode.MEMORY) = SandboxSession(

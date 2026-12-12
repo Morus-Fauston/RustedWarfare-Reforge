@@ -292,7 +292,7 @@ OS: Linux
         from public_parallel import MECHANISMS, SCENARIOS, aggregate, new_plan, run_shard, write_json
 
         plan = new_plan(REPO, layer_kind='pr')
-        self.assertEqual(4, len(MECHANISMS))
+        self.assertEqual(6, len(MECHANISMS))
         self.assertEqual({*MECHANISMS, *SCENARIOS}, set(plan['shards']))
         self.assertEqual(set(MECHANISMS), set(plan['mechanismShards']))
 
@@ -313,7 +313,25 @@ OS: Linux
         self.assertEqual(expected_pairs, dict(sharded_pairs))
 
         sharded_py = [p for shard in MECHANISMS for p in plan['mechanismShards'][shard]['pythonTests']]
-        self.assertEqual(full_mech['pythonTests'], sharded_py)
+        self.assertEqual(len(full_mech['pythonTests']), len(sharded_py))
+        self.assertEqual(set(full_mech['pythonTests']), set(sharded_py))
+        py_shards_used = [shard for shard in MECHANISMS if plan['mechanismShards'][shard]['pythonTests']]
+        self.assertGreater(len(py_shards_used), 1, 'LPT should distribute pythonTests across multiple mechanism shards')
+
+        weights = plan['mechanismWeights']
+        self.assertEqual(set(MECHANISMS), set(weights))
+        self.assertLessEqual(max(weights.values()) - min(weights.values()), 45.0,
+                             f'LPT mechanism shard weight spread too wide: {weights}')
+
+        from public_parallel import load_mechanism_timings
+        pc_map = load_mechanism_timings(REPO).get('jvmSeconds', {}).get('pc', {})
+        pc_weights = {
+            shard: sum(pc_map.get(cls, 1.0) for g in plan['mechanismShards'][shard]['groups']
+                       for cls in g['tests'].get('pc', ()))
+            for shard in MECHANISMS
+        }
+        self.assertLessEqual(max(pc_weights.values()) - min(pc_weights.values()), 30.0,
+                             f'Serial :pc:test weight spread too wide across mechanism shards: {pc_weights}')
 
         # Toolchain drift check in run_shard (e.g., 25.0.5+8 vs 25.0.5.1+2)
         identity = dict(run='300', attempt='1', head='a'*40, checkout='b'*40, tree='c'*40)
@@ -376,6 +394,207 @@ OS: Linux
             self.assertEqual('execution-failed', dup_res['status'])
             m2_path.write_bytes(m2_orig)
             pins[MECHANISMS[1]] = digest(m2_path)
+
+    def test_saturation_timing_has_a_dedicated_gradle_invocation(self):
+        from public_check import REPO
+        from public_parallel import new_plan
+
+        benchmark = 'com.rustedwarfare.reforge.core.sim.EngP029002FactoryRowSaturationAndEscapeTest'
+        plan = new_plan(REPO, layer_kind='pr')
+        assigned = [g for shard in plan['mechanismShards'].values() for g in shard['groups']
+                    if benchmark in g['tests'].get('core', [])]
+        self.assertEqual(1, len(assigned))
+        group, = assigned
+        self.assertEqual({'core': [benchmark]}, group['tests'])
+        original, = [g for g in plan['mechanisms']['groups'] if benchmark in g['tests'].get('core', [])]
+        self.assertEqual(original['fixture'], group['fixture'])
+        self.assertEqual(original['owners']['core'][benchmark], group['owners']['core'][benchmark])
+
+    def test_lpt_mechanism_allocation_supports_short_name_fallback_module_median_and_tie_break(self):
+        from public_parallel import MECHANISMS, allocate_mechanisms
+
+        synthetic = dict(
+            groups=[
+                dict(
+                    fixture=None,
+                    tests={
+                        'core': [
+                            'com.rustedwarfare.reforge.core.sim.subpkg.AlphaMovedTest',
+                            'com.rustedwarfare.reforge.core.sim.BrandNewUnknownTest',
+                            'com.rustedwarfare.reforge.core.sim.ExactKnownTest',
+                        ],
+                        'research': [
+                            'com.rustedwarfare.reforge.research.EngP027007ResearchPlatformAndTrackATest',
+                        ],
+                    },
+                    suites=['tooling'],
+                    owners={
+                        'core': {
+                            'com.rustedwarfare.reforge.core.sim.subpkg.AlphaMovedTest': ['tooling'],
+                            'com.rustedwarfare.reforge.core.sim.BrandNewUnknownTest': ['tooling'],
+                            'com.rustedwarfare.reforge.core.sim.ExactKnownTest': ['tooling'],
+                        },
+                        'research': {
+                            'com.rustedwarfare.reforge.research.EngP027007ResearchPlatformAndTrackATest': ['tooling'],
+                        },
+                    },
+                )
+            ],
+            pythonTests=['Engine/research/python/tests/test_rwre_client.py', 'SimulationTest/ci/test_new_unknown.py'],
+            pythonOwners={
+                'Engine/research/python/tests/test_rwre_client.py': ['tooling'],
+                'SimulationTest/ci/test_new_unknown.py': ['tooling'],
+            },
+            deduplicated=[],
+        )
+        timings = dict(
+            source='unit-test-lpt',
+            jvmSeconds={
+                # Original root-package FQCN for AlphaMovedTest=20.0; ExactKnownTest=10.0; Probe3=4.0 -> median=10.0
+                'core': {
+                    'com.rustedwarfare.reforge.core.sim.AlphaMovedTest': 20.0,
+                    'com.rustedwarfare.reforge.core.sim.ExactKnownTest': 10.0,
+                    'com.rustedwarfare.reforge.core.sim.ProbeThreeTest': 4.0,
+                },
+                'research': {
+                    'com.rustedwarfare.reforge.research.EngP027007ResearchPlatformAndTrackATest': 15.0,
+                },
+            },
+            pythonSeconds={
+                'Engine/research/python/tests/test_rwre_client.py': 12.0,
+                'SimulationTest/ci/test_other.py': 6.0,  # median = 9.0 for unknown Python script
+            },
+        )
+        shards, weights = allocate_mechanisms(synthetic, timings, return_weights=True)
+        # Expected item weights: AlphaMovedTest=20 (short-name fallback), Research=15, rwre_client=12,
+        # BrandNewUnknownTest=10 (core median), ExactKnownTest=10, test_new_unknown.py=9 (python median).
+        # Total = 76.0 across 6 shards (1 item per shard in descending LPT order).
+        self.assertAlmostEqual(76.0, sum(weights.values()), places=3)
+        self.assertEqual(set(MECHANISMS), set(shards))
+        self.assertEqual(20.0, weights['mechanisms-1'])
+        self.assertEqual(15.0, weights['mechanisms-2'])
+        self.assertEqual(12.0, weights['mechanisms-3'])
+        self.assertEqual(10.0, weights['mechanisms-4'])
+        self.assertEqual(10.0, weights['mechanisms-5'])
+        self.assertEqual(9.0, weights['mechanisms-6'])
+
+        for bad_val in (0.0, -1.5, float('nan'), float('inf'), True):
+            with self.assertRaises(ValueError):
+                allocate_mechanisms(synthetic, dict(jvmSeconds={'core': {'A': bad_val}}, pythonSeconds={}))
+
+    def test_precompiled_test_build_transfer_verifies_digests_and_rejects_path_escape_or_tampering(self):
+        from public_parallel import (
+            aggregate, copy_distribution, install_precompiled_test_build, stage_precompiled_test_build,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_build = root / 'src-build'
+            (src_build / 'core/classes/kotlin/test').mkdir(parents=True)
+            (src_build / 'core/classes/kotlin/test/ProbeTest.class').write_bytes(b'\xca\xfe\xba\xbe\x01')
+            (src_build / 'research/libs').mkdir(parents=True)
+            (src_build / 'research/libs/research.jar').write_bytes(b'PK-research')
+            # Untrusted test-results directory must NOT be staged into precompiled transfer
+            (src_build / 'core/test-results/test').mkdir(parents=True)
+            (src_build / 'core/test-results/test/TEST-stale.xml').write_bytes(b'<testsuite/>')
+
+            stage = root / 'stage'
+            files = stage_precompiled_test_build(src_build, stage)
+            rels = [r['path'] for r in files]
+            self.assertIn('core/classes/kotlin/test/ProbeTest.class', rels)
+            self.assertIn('research/libs/research.jar', rels)
+            self.assertTrue(all('test-results' not in r for r in rels))
+
+            archive = root / 'test-build.tar'
+            copy_distribution(stage, archive, files)
+            archive_sha = digest(archive)
+
+            dst_build = root / 'dst-build'
+            (dst_build / 'public-transfer').mkdir(parents=True)
+            (dst_build / 'public-transfer/keep.txt').write_text('keep', encoding='utf8')
+            install_precompiled_test_build(archive, archive_sha, root / 'unpack-ok', dst_build, files)
+            self.assertEqual(b'\xca\xfe\xba\xbe\x01', (dst_build / 'core/classes/kotlin/test/ProbeTest.class').read_bytes())
+            self.assertEqual('keep', (dst_build / 'public-transfer/keep.txt').read_text(encoding='utf8'))
+
+            with self.assertRaises(ValueError):
+                install_precompiled_test_build(archive, '0' * 64, root / 'unpack-bad-sha', dst_build, files)
+            with self.assertRaises(ValueError):
+                install_precompiled_test_build(
+                    archive, archive_sha, root / 'unpack-bad-prefix', dst_build,
+                    [dict(files[0], path='core/test-results/test/TEST-stale.xml')],
+                )
+
+            # Verify aggregate rejects mismatched testArchiveSha256 on mechanism shards
+            identity = dict(run='10', attempt='1', head='a' * 40, checkout='b' * 40, tree='c' * 40)
+            bundle = dict(
+                identity=identity, toolchain={'jdk': '25'}, gradle={'version': '9.3.1'},
+                archiveSha256='d' * 64, testArchiveSha256=archive_sha,
+                shards={'mechanisms': []},
+                mechanisms=dict(groups=[], pythonTests=[], pythonOwners={}),
+            )
+            plan_sha = 'e' * 64
+            receipt_dir = root / 'receipts'
+            r_path = receipt_dir / 'public-receipt-1-mechanisms/receipt.json'
+            r_path.parent.mkdir(parents=True)
+            bad_receipt = dict(
+                identity=identity, planSha256=plan_sha, toolchain=bundle['toolchain'],
+                archiveSha256=bundle['archiveSha256'], testArchiveSha256='f' * 64,
+                status='passed', gradle=bundle['gradle'], shard='mechanisms',
+                coverage=dict(groups=[], python=[]),
+            )
+            write_json(r_path, bad_receipt)
+            agg = aggregate(
+                bundle, plan_sha, receipt_dir, {'mechanisms': digest(r_path)},
+                dict(prepare='success', mechanism='success', scenarios='success'),
+                {'mechanisms': '1' * 64}, lambda k, r: None,
+            )
+            self.assertEqual('execution-failed', agg['status'])
+            self.assertTrue(any('precompiled test-build digest' in err for err in agg['errors']))
+
+    def test_gradle_transfer_follows_prepare_dependency(self):
+        import re
+        from public_check import REPO
+
+        workflow = (REPO/'.github/workflows/public-pr.yml').read_text(encoding='utf8')
+        jobs = dict(re.findall(r'^  (public-[\w-]+):\n(.*?)(?=^  public-|\Z)', workflow, re.M | re.S))
+        artifact = 'name: public-gradle-cold-${{ github.run_attempt }}'
+        self.assertEqual(['public-prepare', 'public-mechanisms'],
+                         [job for job, body in jobs.items() if artifact in body])
+        prepare, shards = jobs['public-prepare'], jobs['public-mechanisms']
+        self.assertIn('needs: public-prepare', shards)
+        self.assertIn('wrapper/dists caches/modules-2', prepare)
+        self.assertIn('if-no-files-found: error', prepare.split(artifact)[1].split('      - uses:')[0])
+        self.assertIn('shard: [' + ', '.join(f'mechanisms-{i}' for i in range(1, 7)) + ']', shards)
+        self.assertLess(shards.index(artifact), shards.index('public_parallel.py shard'))
+        self.assertIn('tar -xf', shards)
+        self.assertIn('test -d "$HOME/.gradle/caches/modules-2/files-2.1"', shards)
+        self.assertEqual(2, shards.count("if: needs.public-prepare.outputs.cold_gradle_artifact == 'true'"))
+        self.assertIn("cold_gradle_artifact: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}", prepare)
+        self.assertEqual(2, prepare.count("if: steps.gradle-cache.outputs.cache-hit != 'true'"))
+
+    def test_workflows_enforce_readonly_pr_gradle_cache_and_main_only_cache_save(self):
+        import re
+        from public_check import REPO
+
+        for rel in ('.github/workflows/public-pr.yml', '.github/workflows/public-long.yml'):
+            text = (REPO / rel).read_text(encoding='utf8')
+            # Forbid combined read+write actions/cache@ (must explicitly split restore vs main-only save)
+            self.assertEqual([], re.findall(r'uses:\s*actions/cache@[0-9a-f]+', text), rel)
+            self.assertGreaterEqual(len(re.findall(r'uses:\s*actions/cache/restore@[0-9a-f]+', text)), 2, rel)
+            # Every actions/cache/save step must carry a strict main-branch & non-PR guard right next to it
+            lines = text.splitlines()
+            save_indices = [idx for idx, line in enumerate(lines) if 'actions/cache/save@' in line]
+            self.assertGreaterEqual(len(save_indices), 1, rel)
+            for idx in save_indices:
+                window = '\n'.join(lines[max(0, idx - 3): min(len(lines), idx + 4)])
+                self.assertIn("github.event_name != 'pull_request'", window, f'{rel} line {idx+1} missing non-PR guard')
+                self.assertIn("github.ref == 'refs/heads/main'", window, f'{rel} line {idx+1} missing main-ref guard')
+
+        pr_text = (REPO / '.github/workflows/public-pr.yml').read_text(encoding='utf8')
+        self.assertIn('name: public-test-build-${{ github.run_attempt }}', pr_text)
+        self.assertIn('SimulationTest/build/public-parallel/transfer/test-build.tar', pr_text)
+        self.assertIn('public-detekt:', pr_text)
+        self.assertIn('"detekt":"${{ needs.public-detekt.result }}"', pr_text)
 
 
 if __name__ == '__main__':

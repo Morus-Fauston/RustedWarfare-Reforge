@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceLifecycleTest {
     @Test fun a_builders_real_combat_death_preserves_the_partially_reclaimed_building_for_another_workers_free_repair() {

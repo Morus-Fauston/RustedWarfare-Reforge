@@ -5,6 +5,8 @@ import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 /** Real later-shooter overflow after four independently reached idle states; no private state injection. */
 class TurretIdleTransactionTest {

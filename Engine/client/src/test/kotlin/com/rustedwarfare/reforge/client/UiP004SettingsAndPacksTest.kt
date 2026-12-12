@@ -14,6 +14,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
 
 class UiP004SettingsAndPacksTest {
 
@@ -455,12 +457,12 @@ class UiP004SettingsAndPacksTest {
         ).first { Files.isDirectory(it) }
 
         val targetFiles = listOf(
-            "SettingsScreen.kt",
-            "SettingsScreenWidgets.kt",
-            "SettingsCategorySectionControls.kt",
-            "DualColumnPackManagerView.kt",
-            "UiScaleConfirmModal.kt",
-            "ResourcePackOptionsModal.kt",
+            "outgame/SettingsScreen.kt",
+            "outgame/SettingsScreenWidgets.kt",
+            "outgame/SettingsCategorySectionControls.kt",
+            "outgame/DualColumnPackManagerView.kt",
+            "outgame/UiScaleConfirmModal.kt",
+            "outgame/ResourcePackOptionsModal.kt",
         )
         val hexColorRegex = Regex("""Color\.valueOf\(|#[0-9A-Fa-f]{6,8}|0x[0-9A-Fa-f]{6,8}""")
         val colorCtorRegex = Regex("""\bColor\s*\(""")

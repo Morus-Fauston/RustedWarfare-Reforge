@@ -18,11 +18,8 @@ import com.rustedwarfare.reforge.core.knowledge.VisionCoverage
 import com.rustedwarfare.reforge.core.knowledge.VisionGeometry
 import com.rustedwarfare.reforge.core.knowledge.VisionSource
 import com.rustedwarfare.reforge.core.navigation.WorldSpatialIndex
-import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +28,9 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class EngP024003CoreResidualHotspotsAndGcTest {
 
@@ -171,7 +171,7 @@ class EngP024003CoreResidualHotspotsAndGcTest {
     @Test
     fun `Top 2 CombatSimulation and TacticalTaskDriver have zero queryAllLayersCenterBox calls and patrol query matches brute force`() {
         val simDir = locateCoreSimSourceDir()
-        for (fileName in listOf("CombatSimulation.kt", "TacticalTaskDriver.kt")) {
+        for (fileName in listOf("combat/CombatSimulation.kt", "tactics/TacticalTaskDriver.kt")) {
             val content = Files.readString(simDir.resolve(fileName))
             assertFalse(
                 content.contains("queryAllLayersCenterBox("),
@@ -432,81 +432,5 @@ class EngP024003CoreResidualHotspotsAndGcTest {
         } finally {
             sim.close()
         }
-    }
-
-    @Test
-    fun `core multi-seat 160-unit step microbenchmark is deterministic and low-allocation`() {
-        val (defs, maint) = loadBuiltInCore()
-        val map = buildOpenMap(100, 100)
-        val players = (1..6).map { Player("p$it", PlayerControl.AI, "t$it") }
-        val units = ArrayList<UnitSpawn>()
-        for ((idx, p) in players.withIndex()) {
-            val angle = (idx.toDouble() / 6.0) * Math.PI * 2.0
-            val bx = (((1000.0 + cos(angle) * 650.0).coerceIn(220.0, 1780.0)) / 20.0).toInt() * 20.0 + 10.0
-            val by = (((1000.0 + sin(angle) * 650.0).coerceIn(220.0, 1780.0)) / 20.0).toInt() * 20.0 + 10.0
-            units += UnitSpawn("cc-${p.playerId}", p.playerId, "commandCenter", Position(bx, by), 0.0)
-            units += UnitSpawn("fac-${p.playerId}", p.playerId, "landFactory", Position(bx + 100.0, by), 0.0)
-            units += UnitSpawn("bld-${p.playerId}", p.playerId, "builder", Position(bx, by + 100.0), 0.0)
-            for (u in 0 until 24) {
-                val ra = (u.toDouble() / 24.0) * Math.PI * 2.0
-                val rd = 170.0 + (u % 3) * 45.0
-                val ux = (bx + cos(ra) * rd).coerceIn(60.0, 1940.0)
-                val uy = (by + sin(ra) * rd).coerceIn(60.0, 1940.0)
-                units += UnitSpawn("u-${p.playerId}-$u", p.playerId, if (u % 4 == 0) "c_artillery" else "c_tank", Position(ux, uy), 0.0)
-            }
-        }
-
-        fun runSteps(): Triple<String, Double, Long> {
-            val sim = createSim(map, players, units, defs, maint, fogEnabled = true)
-            try {
-                // Issue attack-move toward center so movement, combat, vision, and fork all run actively
-                for (p in players) {
-                    for (u in 0 until 24) {
-                        sim.submit(
-                            AttackMoveAction(
-                                actionId = "am-${p.playerId}-$u",
-                                actorPlayerId = p.playerId,
-                                unitId = "u-${p.playerId}-$u",
-                                target = Position(1000.0, 1000.0),
-                                world = sim.world,
-                            ),
-                        )
-                    }
-                }
-                // Warmup 20 steps
-                for (s in 0L until 20L) {
-                    sim.advance(Step(s, 1.0, "sim-tick"))
-                }
-                val threadMx = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-                val tid = Thread.currentThread().threadId()
-                val alloc0 = threadMx?.getThreadAllocatedBytes(tid) ?: -1L
-                val t0 = System.nanoTime()
-                val measured = 80
-                for (s in 20L until (20L + measured)) {
-                    sim.advance(Step(s, 1.0, "sim-tick"))
-                    if (s % 4L == 0L) {
-                        sim.observePlayer(sim.world, "p1")
-                    }
-                }
-                val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
-                val alloc1 = threadMx?.getThreadAllocatedBytes(tid) ?: -1L
-                val kbPerStep = if (alloc0 >= 0L && alloc1 >= alloc0) ((alloc1 - alloc0) / measured) / 1024L else 0L
-                val finalObs = sim.observe()
-                val digest = finalObs.units.joinToString("|") { u ->
-                    "${u.unitId}:${u.position.x.toRawBits()},${u.position.y.toRawBits()},${u.health?.toRawBits()}"
-                }
-                return Triple(digest, elapsedMs / measured, kbPerStep)
-            } finally {
-                sim.close()
-            }
-        }
-
-        val (digestA, msA, kbA) = runSteps()
-        val (digestB, msB, kbB) = runSteps()
-        println(
-            "[ENG-P024-003 BENCH 6p-162u-fog] runA=${"%.3f".format(msA)} ms/step ($kbA KB/step) | " +
-                "runB=${"%.3f".format(msB)} ms/step ($kbB KB/step)",
-        )
-        assertEquals(digestA, digestB, "Two runs with identical seed must remain 100% bit-identical")
     }
 }

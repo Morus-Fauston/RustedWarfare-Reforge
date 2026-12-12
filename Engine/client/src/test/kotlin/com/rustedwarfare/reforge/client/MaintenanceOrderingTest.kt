@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceOrderingTest {
     @Test fun a_factory_that_updates_before_its_reclaimer_keeps_its_completed_product_while_the_other_order_refunds_it() {

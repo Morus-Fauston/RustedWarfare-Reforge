@@ -20,7 +20,7 @@ PR_WORKFLOW = '.github/workflows/public-pr.yml'
 TECHNOLOGY_SUITE = 'final-candidate-technology'
 TECHNOLOGY_METHOD = 'the_default_technology_chain_uses_ordinary_construction_upgrades_and_production()'
 SHARDS = {*MECHANISMS, *SCENARIOS}
-JOBS = {'public-prepare', 'public-coverage',
+JOBS = {'public-prepare', 'public-detekt', 'public-coverage',
         *(f'public-mechanisms ({name})' for name in MECHANISMS),
         *(f'public-scenarios ({name})' for name in SCENARIOS)}
 MAX_SECONDS = 1200

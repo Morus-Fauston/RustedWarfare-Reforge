@@ -6,15 +6,16 @@ import android.content.res.Configuration
 import android.hardware.input.InputManager
 import android.os.Bundle
 import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowInsets
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.DefaultBaseContentPack
-import com.rustedwarfare.reforge.client.DeviceFormFactor
-import com.rustedwarfare.reforge.client.RawDisplayInsetsPx
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
+import com.rustedwarfare.reforge.client.assets.DeviceFormFactor
+import com.rustedwarfare.reforge.client.assets.RawDisplayInsetsPx
 import java.io.File
 
 class AndroidLauncher : AndroidApplication() {
@@ -22,9 +23,35 @@ class AndroidLauncher : AndroidApplication() {
     private var sandbox: BootstrapScreen? = null
     private var inputManager: InputManager? = null
     private var inputDeviceListener: InputManager.InputDeviceListener? = null
+    private val autoInputTracker = AndroidAutoInputSourceTracker()
+    private var lastDispatchedDesktopActive = false
+    private var cachedInputDeviceId: Int = Int.MIN_VALUE
+    private var cachedInputDeviceSnapshot: AndroidInputDeviceSnapshot? = null
 
-    private fun scanExternalPointerOrKeyboard(manager: InputManager): Boolean {
-        val ids = manager.inputDeviceIds ?: return false
+    private fun invalidateInputDeviceSnapshotCache() {
+        cachedInputDeviceId = Int.MIN_VALUE
+        cachedInputDeviceSnapshot = null
+    }
+
+    private fun resolveDeviceSnapshot(deviceId: Int): AndroidInputDeviceSnapshot? {
+        if (deviceId < 0) return null
+        if (deviceId == cachedInputDeviceId) return cachedInputDeviceSnapshot
+        val dev = inputManager?.getInputDevice(deviceId) ?: InputDevice.getDevice(deviceId)
+        val snap = dev?.let {
+            AndroidInputDeviceSnapshot(
+                id = it.id,
+                isVirtual = it.isVirtual,
+                sources = it.sources,
+                keyboardType = it.keyboardType,
+            )
+        }
+        cachedInputDeviceId = deviceId
+        cachedInputDeviceSnapshot = snap
+        return snap
+    }
+
+    private fun collectConnectedInputDevices(manager: InputManager): List<AndroidInputDeviceSnapshot> {
+        val ids = manager.inputDeviceIds ?: return emptyList()
         val snapshots = ArrayList<AndroidInputDeviceSnapshot>(ids.size)
         for (id in ids) {
             val dev = manager.getInputDevice(id) ?: continue
@@ -35,26 +62,37 @@ class AndroidLauncher : AndroidApplication() {
                 keyboardType = dev.keyboardType,
             )
         }
-        return AndroidExternalInputDetector.hasExternalMouseOrKeyboard(snapshots)
+        return snapshots
+    }
+
+    private fun syncDesktopInputStateIfChanged(nextDesktopActive: Boolean) {
+        if (nextDesktopActive == lastDispatchedDesktopActive) return
+        lastDispatchedDesktopActive = nextDesktopActive
+        val app = Gdx.app
+        if (app != null) {
+            app.postRunnable { sandbox?.setExternalPointerOrKeyboardConnected(nextDesktopActive) }
+        } else {
+            sandbox?.setExternalPointerOrKeyboardConnected(nextDesktopActive)
+        }
     }
 
     private fun registerExternalInputListener(screen: BootstrapScreen) {
+        autoInputTracker.reset()
+        lastDispatchedDesktopActive = false
+        invalidateInputDeviceSnapshotCache()
+        screen.setExternalPointerOrKeyboardConnected(false)
         val manager = getSystemService(Context.INPUT_SERVICE) as? InputManager ?: return
         inputManager = manager
-        screen.setExternalPointerOrKeyboardConnected(scanExternalPointerOrKeyboard(manager))
+        autoInputTracker.onInputDevicesChanged(collectConnectedInputDevices(manager))
         val listener = object : InputManager.InputDeviceListener {
-            private fun dispatchSync() {
-                val connected = scanExternalPointerOrKeyboard(manager)
-                val app = Gdx.app
-                if (app != null) {
-                    app.postRunnable { sandbox?.setExternalPointerOrKeyboardConnected(connected) }
-                } else {
-                    sandbox?.setExternalPointerOrKeyboardConnected(connected)
-                }
+            private fun dispatchDeviceListChanged() {
+                invalidateInputDeviceSnapshotCache()
+                val nextDesktopActive = autoInputTracker.onInputDevicesChanged(collectConnectedInputDevices(manager))
+                syncDesktopInputStateIfChanged(nextDesktopActive)
             }
-            override fun onInputDeviceAdded(deviceId: Int) = dispatchSync()
-            override fun onInputDeviceRemoved(deviceId: Int) = dispatchSync()
-            override fun onInputDeviceChanged(deviceId: Int) = dispatchSync()
+            override fun onInputDeviceAdded(deviceId: Int) = dispatchDeviceListChanged()
+            override fun onInputDeviceRemoved(deviceId: Int) = dispatchDeviceListChanged()
+            override fun onInputDeviceChanged(deviceId: Int) = dispatchDeviceListChanged()
         }
         inputDeviceListener = listener
         manager.registerInputDeviceListener(listener, null)
@@ -68,6 +106,38 @@ class AndroidLauncher : AndroidApplication() {
         }
         inputDeviceListener = null
         inputManager = null
+        invalidateInputDeviceSnapshotCache()
+    }
+
+    private fun observeMotionEventSource(ev: MotionEvent?) {
+        if (ev == null) return
+        val dev = resolveDeviceSnapshot(ev.deviceId)
+        val isVirtual = ev.deviceId < 0 || dev?.isVirtual == true
+        val nextDesktopActive = autoInputTracker.onMotionEvent(
+            actionMasked = ev.actionMasked,
+            source = ev.source,
+            isVirtualDevice = isVirtual,
+            pointerCount = ev.pointerCount,
+        ) { idx -> ev.getToolType(idx) }
+        syncDesktopInputStateIfChanged(nextDesktopActive)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        observeMotionEventSource(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
+        observeMotionEventSource(ev)
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+            val nextDesktopActive = autoInputTracker.onKeyDown(event.keyCode, resolveDeviceSnapshot(event.deviceId))
+            syncDesktopInputStateIfChanged(nextDesktopActive)
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun detectPlatformFormFactor(config: Configuration = resources.configuration): DeviceFormFactor =

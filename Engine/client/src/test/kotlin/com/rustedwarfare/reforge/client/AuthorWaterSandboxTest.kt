@@ -6,6 +6,10 @@ import java.nio.file.Path
 import java.nio.file.Files
 import org.hjson.JsonValue
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AuthorWaterSandboxTest {
     private val fixtures: Path get() = System.getProperty("public.fixtures.dir")?.let(Path::of)

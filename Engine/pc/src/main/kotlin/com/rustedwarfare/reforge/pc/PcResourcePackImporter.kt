@@ -13,6 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CancellationException
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageInputStream
+import com.rustedwarfare.reforge.client.assets.*
 
 /** Bounded local import around the existing PNG/WAV/UiTheme validator and visual cache publisher. */
 internal class PcResourcePackImporter(
@@ -156,7 +157,7 @@ internal class PcResourcePackImporter(
                 }
             }
 
-            fun validateAndStageSound(id: ResourceId, declaration: ResourceSoundDeclaration, manifestDir: Path = root): BoundSoundSpec {
+            fun validateAndStageSound(id: ResourceId, declaration: ResourceSoundManifest.Declaration, manifestDir: Path = root): BoundSoundSpec {
                 val file = resolveMediaFile(manifestDir, declaration.file)
                 try {
                     val bytes = capture(file)
@@ -313,7 +314,7 @@ internal class PcResourcePackImporter(
             }
 
             val preparedVariants = rawVariants.mapValues { (_, raw) ->
-                PreparedPackVariantOverlay(
+                PackVariantKey.PreparedOverlay(
                     uiThemePatch = raw.uiThemePatch,
                     uiThemeRawBytes = raw.uiThemeBytes,
                     uiThemeSourceRelPath = raw.uiThemeRelPath,

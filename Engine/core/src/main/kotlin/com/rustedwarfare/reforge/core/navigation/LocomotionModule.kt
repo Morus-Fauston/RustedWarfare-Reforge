@@ -1,11 +1,11 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
 import com.rustedwarfare.reforge.core.sim.EnvelopeMode
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 import com.rustedwarfare.reforge.core.sim.immutable
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
@@ -243,8 +243,11 @@ internal object LocomotionModule {
         engagementArcCenter: Position? = null,
         engagementArcRadius: Double = 0.0,
         protectedClusterKey: Any? = null,
+        skipCustomPolicy: Boolean = false,
     ): SolveResult {
-        if (maximumSpeed <= EPS || delta <= 0.0 || (unit.factoryExitPhasing && protectedClusterKey == null)) {
+        if (maximumSpeed <= EPS || delta <= 0.0 ||
+            (unit.factoryExitPhasing && unit.phasingCenterInBuilding && protectedClusterKey == null)
+        ) {
             return passthrough(unit, desiredTarget, baseSpeedTarget, maximumSpeed)
         }
         val config = host.kinematicsConfig
@@ -289,11 +292,10 @@ internal object LocomotionModule {
         val queryRadius = scale.perceptionRadius + scale.hardRadius * 2.0
 
         val customPolicy = host.localAvoidancePolicy
-        if (customPolicy != null && ownSlot >= 0) {
-            val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain)
+        if (!skipCustomPolicy && customPolicy != null && ownSlot >= 0) {
+            val soaView = NavStepSoAReadOnlyAdapter(host, soa, terrain, primarySlot = ownSlot)
             val desiredSpeedNow = min(maximumSpeed, max(0.0, baseSpeedTarget))
-            val ownPosNow = soa.positions[ownSlot] ?: unit.position
-            val localClear = estimateLocalClearanceWorld(terrain, ownPosNow)
+            val localClear = soaView.localClearanceWorld(ownSlot)
             val req = LocalAvoidanceRequest(
                 navSlot = ownSlot,
                 unitId = unit.unitId,

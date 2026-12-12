@@ -6,6 +6,8 @@ import java.nio.file.Files
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
 
 class PersistedResourceAuditTest {
     @Test fun fresh_independent_qualification_still_rejects_changed_original_bytes_and_mixed_certificate_versions() {

@@ -16,6 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class WorldSpatialIndexTest {
 

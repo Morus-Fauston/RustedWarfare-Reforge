@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementProfile
@@ -56,7 +56,7 @@ internal class PushResolutionContext(
 internal fun UnitContact.Translations.resolveImpl(unit: MutableUnit, requested: Position, map: MapDefinition,
             unitsById: Map<String, MutableUnit>, canPush: ((MutableUnit, MutableUnit) -> Boolean)?,
             ground: MapDefinition, freeBlockedTurn: Boolean = false): UnitContact.Translation {
-    if (unit.factoryExitPhasing) return UnitContact.Translation(requested)
+    if (UnitContact.exemptsSingleUnitFactoryPhasing(unit)) return UnitContact.Translation(requested)
     val support = if (canPush == null) null else UnitContact.gatheringGoal(unit, movePending)?.let { goal ->
         val bodies = gatheringSupport ?: UnitContact.supportedGatherings(spatialIndex, movePending).also { gatheringSupport = it }
         bodies[goal]

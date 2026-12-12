@@ -1,3 +1,170 @@
+v0.9.24 (2026-12-12 18:12)
+  修复: 收口海岸贴边切向滑移 1-ULP 地形复核与临时视野逆序回滚
+  - 在 UnitContactSliding（settleAt、slideMarginAt、analyticSlidePoint）与 UnitContactChainSolve 补齐贴岸插值终点及 knownClear 短路地形复核，实现 42 组双轨运动学基准 42/42 零地形穿透与零刚核重叠
+  - 将 CandidateStep.restoreTemporaryVisionRollback 改为逆序（LIFO）恢复，保障同条目多次回滚还原最早基线
+  技术: 同步版本至 v0.9.24、加固暴露面注解统计并完成全矩阵跨端回归与双端打包冒烟
+  - 加固 ClientMonolithLineCountGuardTest 注解剥离统计，修复 AndroidMinSdk26BytecodeApiGuardTest 兼容组合构建路径；同步 ReforgeVersion、ResearchStateHash、CITATION.cff、README.md 及离屏真 GL 用例版本断言至 v0.9.24
+  - 拆分云端 PR 工作流 public-detekt 为独立并行门禁作业并按云端实测耗时校准 6 分片 LPT 均衡权重
+  - 几何原语零分配测试先完成三个完整预热窗口，随后单次计量 10000 次调用，仍要求分配为 0 字节
+  - PR 冷缓存或仅匹配旧键时，由准备作业向六个机制分片分发本次构建使用的 Gradle 依赖和 Wrapper
+  - 连排厂计时在独立场景预热后重新建局，云端单独执行该测试类，按成功分片实测重新校准调度权重
+  - 连排厂饱和测试在本地和云端统一按连续 200 步均值校验整步低于 1.5 ms、出厂阶段低于 0.45 ms
+  - 双轨基准 42 组零穿透、零刚核重叠，12 组多线程哈希一致。补拍展览长廊、寻路回廊与群移实景
+
+====
+
+v0.9.23 (2026-12-10 21:00)
+  变更: 完成 core.sim 六子包与 :Engine:client 九子包纯结构归拢及 public 暴露面收敛（零业务逻辑变动）
+  - core.sim 保留 23 份根包对外契约门面（SimulationContext、Scenario、Commands、ObservationModel、FogSafeSearchFork、MassNavBeachLandingBenchmark、ScenarioCatalog 等），将 88 份内部生产文件归拢至 runtime、combat、economy、tactics、units、benchmarks 六个内聚子包，保持 :Engine:research 零契约破坏
+  - :Engine:client 保留 15 份根包窄宿主门面（含 ReforgeVersion、CollisionBoxView、BootstrapScreen、UserSettingsStore），将 174 份内部生产文件归拢至 outgame、session、render、overlay、hud、input、assets、audio、diagnostics 九个内聚子包
+  - 将 276 处客户端内部 Actor、渲染管线、Shader 与输入路由器收紧为 internal 并嵌套归拢附属值对象，使 :Engine:client 顶层 public 声明由 313 降至 59（削减 81.2%），生产宿主严格隔离于窄公开门面、仅在 :pc/:android 单元测试编译挂载 friendPaths
+  技术: 保持既有测试零 FQCN 破坏、新增子包与暴露面守卫并同步版本至 v0.9.23
+  - 全仓既有 *Test.kt 保持原 package 声明与全限定类名 0 变动，公开套件全量 FQCN 100% 可发现并补登 TacticalRangeAndGhostZeroAllocTest 至平台基础套件
+  - 新增 ClientMonolithLineCountGuardTest 子包拓扑与 > 80% public 削减守卫，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.23
+  - 通过全 5 模块零警告 detekt、:core:test、:research:test、:client:test、:pc:test、:android:testDebugUnitTest（含 API 26 字节码守卫）、SimulationTest、88 项公开 CI Python 单测及 15 场景 dev-ab 零漂移回归
+
+====
+
+v0.9.22 (2026-12-10 18:00)
+  变更: 完成客户端全量超长生产文件同包深模块拆解（零 UI 视觉与交互漂移）
+  - 将 :Engine:client 全部超 950 行生产文件（UiStrings、SandboxSession、DualColumnPackManagerView、TestAndSandboxScreen、ActionPresentation、MainMenuScreen、DynamicMapBackdrop、OutGameControls、InGameHudCoordinator、MatchMessageFeed、TmxTilesetSupport、HudActionPanel、InGameHudOverlay、BootstrapScreen）同包拆解至 <= 950 物理行，保留 ReforgeVersion 与 CollisionBoxView 稳定包路径
+  优化: 落地渲染与核心模拟稳态零分配微创削峰
+  - 新增 TacticalRangeClassifier.clippedCircleSegmentsInto 零拷贝写入接口与 classifyRings 有界惰性缓存，并在 MinimapRenderer 复用刮擦缓冲
+  - 新增 BuildingGhostProjection.projectLayersInto 与无 Pair 尺寸查询回调 GhostRegionSizeLookup，在 SandboxGraphics.drawFogBuildingGhosts 与 InGameMatchRenderPipeline 复用每帧刮擦对象
+  - 提取 SlenderParallelBerthPlan 静态探测常量数组，为 CandidateStep 增设安全回收池 beamMapPool，优化 CombatProjectileSettlement TemporaryVision 无过期原地倒计时并补齐回滚与搜索分支深拷贝隔离
+  技术: 物理删除 baseline-client.xml、开启全仓 detekt 零警告强门禁与 6 源根递归 <= 950 行守卫并同步版本至 v0.9.22
+  - 删除 Engine/config/detekt/baseline-client.xml 并移除全部 baseline 挂载，在 detekt.yml 开启 warningsAsErrors: true 与 TooManyFunctions(75)/LongMethod(320)/CyclomaticComplexMethod(110)（保持 LongParameterList 关闭），顺手拆薄触线超长/高复杂度函数（拆出 LocomotionNeighborHelpers、CandidateStepValidation、UnitExhibitionGalleryLayout）
+  - 升级全仓 6 个生产源码根目录零白名单 <= 950 行递归守卫与零 baseline-*.xml 断言（全仓最长 944 行），新增 TacticalRangeAndGhostZeroAllocTest 覆盖零分配与缓存隔离
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.22，通过全 5 模块零警告 detekt、:core:test、:client:test、:pc:test、:android:testDebugUnitTest（含 API 26 字节码守卫）及 15 场景 dev-ab 零漂移回归
+
+====
+
+v0.9.21 (2026-12-10 13:08)
+  变更: 完成核心内容、战略 AI、搜索导航与基准域剩余 11 个超长生产文件的同包深模块物理拆解与深嵌套扁平化（零行为漂移）
+  - 内容域将 UnitDefinition（1,022 -> 727 行）拆出 WeaponAndProjectileProfiles，将 CoreUnitContentReader（1,643 -> 474 行）拆出 CoreUnitSectionReader、CoreUnitWeaponAndCombatReader 与 CoreUnitMotionAndBuildingReader，保持 112 单位加载指纹与报错继承链一致
+  - 战略 AI 域将 AiEconomyExpansionPolicy（1,259 -> 731 行）拆出 AiEarlyResourceAndCrossWaterPolicy，AiPlacementAdvisor（1,088 -> 644 行）拆出 AiPlacementTerrainPredicates，AiTacticalSquadCoordinator（1,085 -> 808 行）拆出 AiDefenseAndScoutingDriver，并消除 AiStepUnitPartition 深嵌套与 AiDomainProfile 循环跳转
+  - 搜索导航与基准域将 FogSafeSearchFork（1,172 -> 589 行）拆出 SearchForkStateScrubber，PathfindingCorridor（1,089 -> 883 行）拆出 PathfindingCorridorAssertions，ScenarioCatalog（987 -> 795 行）拆出 ScenarioCatalogProceduralFixtures，TerrainClearanceField（965 -> 646 行）拆出 TerrainClearanceComponents，Pt1BaselineMatrixRunner（963 -> 556 行）拆出 Pt1BaselineMatrixReporting，PathPerfBatch（1,062 -> 831 行）拆出 PathPerfBatchReporting，并扁平化 ChunkedFlowFieldDirtyRebuild 与 UnitContactRotation
+  技术: 物理删除 baseline-core.xml、升级三目录递归 <= 950 行守卫、加固饱和基准测试计时稳定性并同步版本至 v0.9.21
+  - 清零剩余 8 条 :core 静态基线并物理删除 Engine/config/detekt/baseline-core.xml，将 MonolithLineCountGuardTest 升级为覆盖 core/research/SimulationTest 全部 423 个生产 .kt 文件的零豁免 <= 950 行递归守卫与基线缺失断言
+  - 将 EngP029002FactoryRowSaturationAndEscapeTest 改为 120 拍预热与高分辨率 best-window 加 FactoryExit < 0.45 ms/tick 分离判据，避免 Windows 线程 CPU 量化与并发抖动误报
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.21，通过全 5 模块 detekt、:core:test、:research:test、SimulationTest PathPerf、API 26 字节码守卫及 15 场景 dev-ab 零漂移回归
+
+====
+
+v0.9.20 (2026-12-10 12:30)
+  变更: 完成核心模拟运行时 7 个超长主干大类的同包深模块物理拆解与嵌套深度扁平化（零行为漂移）
+  - 将 SimulationContext（2,029 -> 819 行）拆出 SimulationStepRunner、SimulationUnitStepAdvance 与 SimulationFogAndSandboxBridge，同步消除单实体位姿后处理深嵌套并保持全部公开门面签名不变
+  - 将 MovementPlanningCoordinator（1,709 -> 887 行）拆出 AuthorizedTerrainCacheCoordinator 与 TacticalRouteAndConnectionRepair；将 TacticalTaskDriver（1,400 -> 800 行）拆出 GuardAndUnloadTaskDriver 与 TacticalEngagementReachability
+  - 将 MatchRuleEngine（1,348 -> 875 行）拆出依托 StepRuntimeAccess 的 FogVisionAndBuildingKnowledgeCommitter 并扁平化 updateConstruction 消除深嵌套
+  - 将 MutableRuntimeState（1,200 -> 745 行）拆出 MutableUnitComponentsAndProjectiles，WorldObservationBuilder（1,120 -> 807 行）拆出 AiSeatDirectObserver，BlueprintWorkScheduler（1,009 -> 810 行）拆出 BlueprintTouchdownYielder，并扁平化 FogBuildingGhostMemory.advance 消除深嵌套
+  技术: 缩减 core 静态基线、扩充物理行数守卫并同步版本至 v0.9.20
+  - 从 Engine/config/detekt/baseline-core.xml 移除 5 条 LargeClass 与 3 条 NestedBlockDepth 已核销豁免，在 MonolithLineCountGuardTest 注册全部 19 个核心模拟运行时文件的 <= 950 物理行守卫（实测 <= 887 行）
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.20，通过 5 模块 detekt、全量 :core:test、:research:test、API 26 字节码守卫及 15 场景 dev-ab 零漂移回归
+
+====
+
+v0.9.19 (2026-12-10 12:02)
+  新增: 落地局部避让微块动态分片批处理钩子与流场步进调制宿主
+  - 在 LocalAvoidanceOverride 新增 lpSolved 字段并透传至 solveResultFromPolicyVelocity，消除非 LP 局部避让策略虚计 totalLp2dCount
+  - 公开 DeterministicShardRunner、ShardedAvoidanceStats 与 LocalAvoidancePolicy.computeBatch 默认批入口，并将 DeterministicShardedAvoidanceSolver 统一升级为 AtomicInteger.getAndAdd(8) 动态微块领取（默认内置路径继续跳过 COHORT_ESCORT 保持零漂移，自定义策略于 1T/4T/8T 统一经批管线预求值护航配速、单单位 computeVelocity 回退保持主线程升序串行执行）
+  - 新增公开只读宿主 FlowFieldModulationHost、FlowCostModulator.onStepRefresh 与 ChunkedFlowFieldModulation：在 advanceP1Budget 完成冻结 SoA 与流场地形同步后立即回调（不受 enableFlowGateCongestion 屏蔽），支持只读授权地形/流向/势能查询与带回滚保护的 notifyCostChanged 重烘，并补齐视线弦慢度守卫、增撤费梯度全量重算及快点复用隔离
+  优化: 推进导航多核动态均衡与主线程串行削峰
+  - 将步初只读 NavigationGuidance.sampleGuidance 下沉至 Stage 2A 微块并行预采样并经 consumeGuidance O(1) 复用，步初统一预热共享落位池保持 1T/4T/8T 严格对称
+  - 在 BlockingGrid 新增与 TerrainClearanceField 逐格等价的三遍 Chebyshev 净空环缓存，接入 CircularTerrain/RectangularTerrain 实现离岸 O(1) 短路；为 ClearPathSearchExpand 补齐三层等价短路并将 UnitAttachments.limitTranslation 升级为闭式边界线性裁剪
+  - 500 船绕岬受控微基准保持 1T==4T==8T 逐比特一致，8T 平均步耗降至 5.285 ms，预解算失配率由 5.35% 降至 3.66%
+  技术: 新增净空环与批处理/流场调制契约单测并同步版本至 v0.9.19
+  - 新增 EngP029006NavShavingAndClearanceRingsTest 与 EngP029006BatchAvoidanceAndFlowModulationTest（登记入公开移动与工具套件），同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.19
+  - 通过 5 模块 detekt、全量 :core:test、:research:test、15 场景 dev-ab 回归、API 26 字节码守卫及 67 项公开 CI Python 单测
+
+====
+
+v0.9.18 (2026-12-10 11:25)
+  新增: 完备化通用运动学科研只读视图并公开无状态胶囊核与零堆分配 RVO2 LP 及几何原语
+  - 在 NavStepSoA 新增 FLAG_CAN_TURN_IN_PLACE（1 shl 12），于 beginStepImpl 与 refreshFrozenUnitsImpl 双点同步写入 canTurnInPlace、moveSpeed 与 maxTurnSpeed
+  - 在 ReadOnlyNavSoAView 公开 maxTurnSpeed、canTurnInPlace、localClearanceWorld、isTerrainClearInRadius 与 authorizedTerrain，基于原生标量 estimateLocalClearanceWorldXY 与 AtomicLongArray/AtomicReferenceArray 实现零装箱并发安全步内惰性缓存
+  - 公开 UnifiedCapsuleKernel 与同源绑定的 FLOW_FIELD_BASE_STEP_COST（10.0f），新增零堆分配 OrcaLinearProgram.solvePrimitiveInto（2D/3D 均零分配且与 List 重载等价）及无状态 KinematicGeometryPrimitives（软分离、授权静态墙半平面、双刚核 ORCA 半平面）
+  修复: 封堵地形净空查询跨迷雾全局缓冲半径侧信道并修复细分地形退化
+  - 新增纯授权地形查询 isTerrainClearInRadius：零访问跨迷雾全局动态实体统计，开阔区 O(1) 走 clearanceRings 快径，边界带与 isSubdivided 细分网格经 anyBlockedPrim 执行四向对称精确闭圆-瓦片 AABB 判定
+  技术: 新增迷雾防侧漏对抗与零分配契约单测并同步版本至 v0.9.18
+  - 新增 EngP029005NavSoAViewAndSubdividedClearanceTest 与 EngP029005TrackASdkFogIsolationAndPrimitivesTest（分别登记入公开移动与工具套件），覆盖黑雾藏巨舰 0..300 拍 A/B 逐比特等同与 10,000 次迭代 0 字节分配验证
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.18，通过 5 模块 detekt、全量 :research:test、15 场景 dev-ab 回归、API 26 字节码守卫及公开 CI 套件校验
+
+====
+
+v0.9.17 (2026-12-10 11:01)
+  修复: 清零 Android minSdk=26 标准库越界调用并落地离线 .class 常量池字节码强守卫
+  - 保持 :core 与 :client JvmTarget.JVM_17 不变，全量替换 28 处 Path.of/Path::of 为 Paths.get、2 处单参 InputStream.readNBytes 为共享 API 26 分块限长读取扩展 readUpToBytes、1 处 List.copyOf 为 Collections.unmodifiableList
+  - 冻结离线 Android API 26 平台符号基线并在 :client 与 :android 实装完整 JVM 17 常量池二进制守卫（扫描三模块全部主编译 .class 类声明、字段/方法签名、描述符与引导方法，仅放行精确 D8 脱糖引导与 AndroidLauncher 显式版本门控高 API 调用，内置合成越界字节码负向自检）
+  - 将 BuildingOverlapEscape 规划层重叠查询收窄为按格胶囊交叠并补齐原生海面工厂已重叠单格转向豁免，同时将连排工厂性能单测升级为线程 CPU 时间中位数去噪采样
+  新增: 落地 Android InputControlMode.AUTO 原生事件源动态热切换与切态残留清理闭环
+  - 新增零稳态分配的 AndroidAutoInputSourceTracker：AUTO 模式启动默认就绪为触控态，防止磁吸键盘与常驻 SOURCE_MOUSE|SOURCE_STYLUS 手写笔层在主菜单误锁桌面键鼠并阻塞首次触控引导卡
+  - 手指、触控笔、橡皮擦及纯触屏未知工具归触控态；仅真实外接鼠标事件或非虚拟物理字母键盘非系统键按下切换桌面键鼠态，排除音量/媒体/电源/BACK 键，外设拔除后自动回退触控态，FORCE_TOUCH/FORCE_DESKTOP 锁定不变
+  - 在外设热切与设置页首次手动切档统一清理 Scene2D 悬停态、快捷键光标缓存、局内目标模式、修饰键、触控预览与手势状态
+  技术: 新增字节码守卫与动态热切单测矩阵并同步版本至 v0.9.17
+  - 新增 AndroidMinSdk26BytecodeApiGuardTest（登记入公开基础套件）与 EngP029004AndroidAutoInputHotSwitchAndApi26Test，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.17，通过 5 模块 detekt、全量 :core:test、:client:test、:android:testDebugUnitTest 与全部 CI Python 单测
+
+====
+
+v0.9.16 (2026-12-10 09:36)
+  修复: 根治常规圆核胶囊大编队群移半途早停冲散并升级修长舰二维无交叉平行分排
+  - 将 SlenderParallelBerthPlan 准入收窄至胶囊刚核主力舰或长宽比 >= 2.4 的修长载具，使 7 类长宽比 < 2.4 的常规圆核量产载具退出 4 列长带泊位（无特判保全主力舰及 attackSubmarine 等修长船体并排泊位）
+  - 在 build 与 lockTerminalApproachIfNeeded 双点统一升级自适应二维方阵宽度与两阶段先纵后横无交叉排序（单排与原横向排序等价），提取途经车道静态缩放数组消除热路径分配
+  - 在 TerminalLanding 对未绑定平行泊位的圆核胶囊启用向心圆簇落位并按圆刚核半径标定绕翼步长，恢复厂门禁停保护、零种子成核与切向绕翼圆盘聚拢（纯圆单位保持逐比特零漂移）
+  新增: 落地遭遇战 AI 大规模进攻编队海岸与宽正面多锚点分流及向心合围闭环
+  - 新增 AiWideFrontAnchorPlanner 并在非防卫进攻编队 >= 48 单位且距目标 >= 360 px 时，基于迷雾隔离导航网格探测 2~4 个同连通分量且净空环 >= 2 的翼侧锚点按横向投影无交叉分桶进军（窄峡自动退化回单锚点）
+  - 记录战略目标 objectiveTarget 联动移动敌军与敌方建筑清空判定防止在途重发震荡，并在外翼抵滩或抵近近距后自动收拢回单中心锚点合围
+  技术: 新增群移成核、宽正面疏导与离屏真 GL 碰撞线框验证单测并同步版本至 v0.9.16
+  - 新增 EngP029003CircleCoreCapsuleClusterAndWideFrontTest（登记入公开移动套件）与 EngP029003GlCapsuleClusterAndFactoryRowVisualCaptureTest，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.16，通过 5 模块 detekt、全量 :core:test 与 15 场景 dev-ab 回归
+
+====
+
+v0.9.15 (2026-12-10 08:23)
+  修复: 根治连排工厂胶囊跨厂幽灵态焊死、双厂门前交叉互锁与无干预饱和排产掉速
+  - 禁止胶囊载具在建筑中心逃逸时全局降级裸地面网格，并将出厂穿透与离心推挤升级为多建筑实际重叠格单调缩减模型（同步保障候选步回滚隔离及瞬移/变形即时清理）
+  - 补齐地面胶囊建筑逃逸正交轴投影滑动与贴墙纵向脱困，将中心已出母厂的门廊驻停单位纳入必弹出范围，收窄跨厂碰撞豁免以消除双厂门前交叉互锁
+  - 抽离零分配 FactoryCentrifugalEjector，修复超 6 层推挤波次截断短路并对重度封死门廊启用确定性周期退避，外围松动或下达新指令即刻唤醒
+  - 补齐跨厂扇形停泊识别、高油门停滞落位与无集结点出厂聚拢完成判据，并将 PostArrivalSoftHullRelaxation 升级为按槽位复用数组与静默帧精确跳帧
+  技术: 新增连排厂饱和与回滚契约单测并同步版本至 v0.9.15
+  - 新增 EngP029002FactoryRowSaturationAndEscapeTest 并登记入公开移动套件，同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.15，通过 5 模块 detekt、全量 :core:test 与 15 场景 dev-ab 回归
+
+====
+
+v0.9.14 (2026-12-10 04:40)
+  调整: 接入云端受控 Gradle 缓存与预编译测试产物下发复用，并落地 :research/detekt 入网与两阶段 LPT 贪心均衡分片
+  - 在 public-pr.yml 与 public-long.yml 配置只读恢复与仅限 main 分支写入的受控 Gradle 缓存，在 public-prepare 前置执行 5 模块 detekt 快检并将 Engine/config/detekt 纳入公开防篡改源码闭包
+  - 在 public-prepare 打包封印 SHA-256 的预编译 test-build.tar 供下游机制分片验签后零重编直跑测试，精简短场景分片冗余下载步骤
+  - 将 :Engine:research JUnit/Python 单测与纯标准库双端打包单测纳入 SimulationTest 公开套件与封印缓存复用，每次以当次构建产物无条件覆写纯净无头 research-worker.classpath
+  - 新增 public_mechanism_timings.json 并将 allocate_mechanisms 升级为两阶段 LPT 贪心均衡分桶（先均衡串行 :pc:test 再均衡并行 JUnit/Python，支持短名回退与模块中位数权重，保持 0 漏跑 0 重复守恒）
+  技术: 同步版本至 v0.9.14 并完成分片端到端零重编守恒演练
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.14，通过全 5 模块 detekt、SimulationTest/ci 与科研桥接全部 Python 单测及 prepare -> shard -> summary 端到端演练
+
+====
+
+v0.9.13 (2026-12-10 03:38)
+  调整: 完成核心单测类级快慢物理分层、消除同点堆叠病态开销并清退重复微基准壳
+  - 将 8 组长步数大规模重压拆为独立 @Tag("heavy-bench") 的 *HeavyStressTest 类，在原公开测试类完整保留迷雾防侧漏、物理安全不变量、1/2/4/8T 滚动 SHA-256 确定性与玩法规则快契约
+  - 在 Engine/core/build.gradle.kts 接入兼容受控公测零 Tag 过滤规则的条件排除（默认跳过 heavy-bench，支持 -DincludeHeavyBench=true 显式运行）
+  - 将 NautilusScoutBotTest 1300 单位容量上限占位改为无重叠网格排布消除病态软松弛配对，并移除 2 处已被现有基准矩阵与多席确定性单测覆盖的纯打印测速壳
+  技术: 加固游离公开单测扫描守卫、同步版本至 v0.9.13 并完成门禁回归
+  - 升级 test_public_check.py 支持多顶层测试类扫描、禁止缩进方法级 @Tag 混放并校验 heavy-bench 互斥注册
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.13，通过全 5 模块 detekt、全量 :core:test、显式 heavy-bench 校验、受控公开套件抽检及 Python 单测
+
+====
+
+v0.9.12 (2026-12-10 02:25)
+  新增: 落地根 .gitattributes 跨平台换行符规范与 CITATION.cff 学术署名及版本单源守卫
+  - 新增根 .gitattributes 统一文本源码 LF 行尾、保留批处理脚本 CRLF 并声明二进制资产，消除 Windows core.autocrlf=true 检出行尾漂移
+  - 按 CFF 1.2.0 更新 CITATION.cff 与 README.md 学术引用署名及 ORCID，并在门面守卫单测补齐行尾归一化与版本号单源同步校验
+  修复: 加固 Windows 便携包 --smoke-test 主菜单路由跳转
+  - 在 package_portable_windows.py 支持自动消解首次触控引导弹窗并以 1.0s 节流重试点击遭遇战入口直至大厅就绪
+  调整: 实装 <= 16.5 GiB 双因子物理内存硬钳制并补录公开源码快照闭包
+  - 在 host_memory_limits.py 与 Engine/SimulationTest 双根 Gradle（含 :Engine:research）落地基于总内存与可用内存的驻留测试 JVM 硬上限及单因子覆盖传感器隔离，保持高内存主机满速不变
+  - 将 Engine/research 与 Decompile/tools 公开打包、图标及音效构建脚本纳入 public_check.py 公开源码快照追踪，并刷新 README.md 并发保护说明
+  技术: 同步版本至 v0.9.12 并完成静态与单元回归
+  - 同步 ReforgeVersion、ResearchStateHash、CITATION.cff 与 README.md 至 v0.9.12，通过全 5 模块 detekt、门面与科研模块单测及全部 Python 工具链单测
+
+====
+
 v0.9.11 (2026-12-10 00:14)
   功能与内容: 落地无状态全时常驻黄圈双向对称软推挤、外圈先退排序与驻停开火射程圆弧钳制
   - 新增 PostArrivalSoftHullRelaxation，对无位移油门的非空中可动单位常驻开启双向对称黄圈阻尼推开（含同阵营慢速在途队友只读排斥源），按外圈先退确定性序落盘并受硬地形扫掠、刚核裁剪与局部势能单调下降保护，零状态机计时器即可有限收敛且零无限微抖动

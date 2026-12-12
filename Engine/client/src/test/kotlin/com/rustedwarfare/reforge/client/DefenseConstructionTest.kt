@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseConstructionTest {
     @Test fun unfinished_defenses_cannot_fire_intercept_or_advance_queued_upgrades() {

@@ -6,6 +6,9 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefensePanelInputTest {
     @Test fun u_cannot_choose_a_defense_branch_or_upgrade_an_enemy_economic_building() {

@@ -12,7 +12,7 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.sim.MassNavBeachLandingBenchmark
-import com.rustedwarfare.reforge.core.sim.PathfindingCorridor
+import com.rustedwarfare.reforge.core.sim.benchmarks.PathfindingCorridor
 import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
 import com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry
 import com.rustedwarfare.reforge.core.sim.ScenarioCategory
@@ -28,6 +28,11 @@ import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Real-OpenGL visual verification suite for `ENG-P026-004` (`GOV-09 §2.3` mandatory visual veto gate).

@@ -6,6 +6,9 @@ import java.nio.file.Path
 import java.nio.file.Files
 import kotlin.math.hypot
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 internal object NavalSandboxScene {
     fun load(format: String = "ini", choice: String = "builder"): LoadedSandbox {

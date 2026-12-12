@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class UnfinishedDefenseDamageTest {
     @Test fun real_tank_hits_apply_43_75_to_either_unfinished_defense_and_death_refunds_only_its_queued_upgrade_once_and_releases_space() {

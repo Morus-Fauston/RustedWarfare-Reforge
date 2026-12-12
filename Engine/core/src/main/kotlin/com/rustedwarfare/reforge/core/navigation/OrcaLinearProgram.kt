@@ -343,4 +343,183 @@ object OrcaLinearProgram {
             initialVy = lp2.vy,
         )
     }
+
+    /**
+     * Solves 2D RVO2 linear program with automatic 3D minimum-penetration fallback over pre-allocated
+     * primitive half-plane arrays. Performs zero heap allocations on both feasible and infeasible paths
+     * when input rows are finite unit directions (`nx = -dy`, `ny = dx`, `dx^2 + dy^2 == 1`).
+     *
+     * @param numFixed Prefix count `[0, numFixed)` of immutable static obstacle half-planes (never relaxed in 3D fallback).
+     * @param workProjPx..workProjDy Caller-owned scratch buffers of length `>= lineCount` used only when 2D LP fails.
+     * @param outVelocity Caller-owned `DoubleArray(>= 2)` receiving `(vx, vy)` at indices `0` and `1`.
+     * @return `true` if 3D fallback (`linearProgram3`) was invoked; `false` if 2D LP (`linearProgram2`) succeeded.
+     */
+    @Suppress("LongParameterList")
+    fun solvePrimitiveInto(
+        px: DoubleArray,
+        py: DoubleArray,
+        nx: DoubleArray,
+        ny: DoubleArray,
+        dx: DoubleArray,
+        dy: DoubleArray,
+        lineCount: Int,
+        numFixed: Int,
+        maxSpeed: Double,
+        prefVx: Double,
+        prefVy: Double,
+        workProjPx: DoubleArray,
+        workProjPy: DoubleArray,
+        workProjNx: DoubleArray,
+        workProjNy: DoubleArray,
+        workProjDx: DoubleArray,
+        workProjDy: DoubleArray,
+        outVelocity: DoubleArray,
+    ): Boolean {
+        require(lineCount >= 0) { "lineCount must be non-negative: $lineCount" }
+        require(
+            px.size >= lineCount && py.size >= lineCount &&
+                nx.size >= lineCount && ny.size >= lineCount &&
+                dx.size >= lineCount && dy.size >= lineCount,
+        ) { "Half-plane input arrays must have length >= lineCount ($lineCount)" }
+        require(
+            workProjPx.size >= lineCount && workProjPy.size >= lineCount &&
+                workProjNx.size >= lineCount && workProjNy.size >= lineCount &&
+                workProjDx.size >= lineCount && workProjDy.size >= lineCount,
+        ) { "Scratch projection arrays must have length >= lineCount ($lineCount)" }
+        require(outVelocity.size >= 2) { "outVelocity must have length >= 2" }
+
+        val safeRadius = sanitizeSpeed(maxSpeed)
+        val safePrefVx = sanitizeScalar(prefVx)
+        val safePrefVy = sanitizeScalar(prefVy)
+        val clampedFixed = numFixed.coerceIn(0, lineCount)
+
+        if (isCleanUnitHalfPlanes(px, py, nx, ny, dx, dy, lineCount)) {
+            val lineFail = LocomotionModule.linearProgram2Prim(
+                px = px, py = py, nx = nx, ny = ny, dx = dx, dy = dy,
+                count = lineCount, radius = safeRadius,
+                optX = safePrefVx, optY = safePrefVy,
+                directionOpt = false,
+                tieX = safePrefVx, tieY = safePrefVy,
+                outXY = outVelocity,
+            )
+            if (lineFail >= lineCount) {
+                outVelocity[0] = sanitizeScalar(outVelocity[0])
+                outVelocity[1] = sanitizeScalar(outVelocity[1])
+                return false
+            }
+            LocomotionModule.linearProgram3Prim(
+                px = px, py = py, nx = nx, ny = ny, dx = dx, dy = dy,
+                count = lineCount, numFixed = clampedFixed, beginLine = lineFail,
+                radius = safeRadius, prefX = safePrefVx, prefY = safePrefVy,
+                projPx = workProjPx, projPy = workProjPy,
+                projNx = workProjNx, projNy = workProjNy,
+                projDx = workProjDx, projDy = workProjDy,
+                outXY = outVelocity,
+            )
+            outVelocity[0] = sanitizeScalar(outVelocity[0])
+            outVelocity[1] = sanitizeScalar(outVelocity[1])
+            return true
+        }
+
+        return solvePrimitiveNormalizedFallback(
+            px, py, dx, dy, lineCount, clampedFixed, safeRadius, safePrefVx, safePrefVy,
+            workProjPx, workProjPy, workProjNx, workProjNy, workProjDx, workProjDy, outVelocity,
+        )
+    }
+
+    private fun isCleanUnitHalfPlanes(
+        px: DoubleArray,
+        py: DoubleArray,
+        nx: DoubleArray,
+        ny: DoubleArray,
+        dx: DoubleArray,
+        dy: DoubleArray,
+        count: Int,
+    ): Boolean {
+        for (i in 0 until count) {
+            val dxi = dx[i]
+            val dyi = dy[i]
+            val nxi = nx[i]
+            val nyi = ny[i]
+            if (!px[i].isFinite() || !py[i].isFinite() || !dxi.isFinite() || !dyi.isFinite() ||
+                !nxi.isFinite() || !nyi.isFinite()
+            ) {
+                return false
+            }
+            val dLenSq = dxi * dxi + dyi * dyi
+            if (abs(dLenSq - 1.0) > 1e-6 || abs(nxi + dyi) > 1e-6 || abs(nyi - dxi) > 1e-6) {
+                return false
+            }
+        }
+        return true
+    }
+
+    @Suppress("LongParameterList")
+    private fun solvePrimitiveNormalizedFallback(
+        px: DoubleArray,
+        py: DoubleArray,
+        dx: DoubleArray,
+        dy: DoubleArray,
+        count: Int,
+        clampedFixed: Int,
+        safeRadius: Double,
+        safePrefVx: Double,
+        safePrefVy: Double,
+        workProjPx: DoubleArray,
+        workProjPy: DoubleArray,
+        workProjNx: DoubleArray,
+        workProjNy: DoubleArray,
+        workProjDx: DoubleArray,
+        workProjDy: DoubleArray,
+        outVelocity: DoubleArray,
+    ): Boolean {
+        val cPx = DoubleArray(count)
+        val cPy = DoubleArray(count)
+        val cNx = DoubleArray(count)
+        val cNy = DoubleArray(count)
+        val cDx = DoubleArray(count)
+        val cDy = DoubleArray(count)
+        var valid = 0
+        var fixedValid = 0
+        for (i in 0 until count) {
+            if (!px[i].isFinite() || !py[i].isFinite() || !dx[i].isFinite() || !dy[i].isFinite()) continue
+            val len = hypot(dx[i], dy[i])
+            if (len <= LocomotionModule.EPS) continue
+            val udx = dx[i] / len
+            val udy = dy[i] / len
+            if (i < clampedFixed) fixedValid++
+            cPx[valid] = px[i]
+            cPy[valid] = py[i]
+            cDx[valid] = udx
+            cDy[valid] = udy
+            cNx[valid] = -udy
+            cNy[valid] = udx
+            valid++
+        }
+        val lineFail = LocomotionModule.linearProgram2Prim(
+            px = cPx, py = cPy, nx = cNx, ny = cNy, dx = cDx, dy = cDy,
+            count = valid, radius = safeRadius,
+            optX = safePrefVx, optY = safePrefVy,
+            directionOpt = false,
+            tieX = safePrefVx, tieY = safePrefVy,
+            outXY = outVelocity,
+        )
+        if (lineFail >= valid) {
+            outVelocity[0] = sanitizeScalar(outVelocity[0])
+            outVelocity[1] = sanitizeScalar(outVelocity[1])
+            return false
+        }
+        LocomotionModule.linearProgram3Prim(
+            px = cPx, py = cPy, nx = cNx, ny = cNy, dx = cDx, dy = cDy,
+            count = valid, numFixed = fixedValid, beginLine = lineFail,
+            radius = safeRadius, prefX = safePrefVx, prefY = safePrefVy,
+            projPx = workProjPx, projPy = workProjPy,
+            projNx = workProjNx, projNy = workProjNy,
+            projDx = workProjDx, projDy = workProjDy,
+            outXY = outVelocity,
+        )
+        outVelocity[0] = sanitizeScalar(outVelocity[0])
+        outVelocity[1] = sanitizeScalar(outVelocity[1])
+        return true
+    }
 }

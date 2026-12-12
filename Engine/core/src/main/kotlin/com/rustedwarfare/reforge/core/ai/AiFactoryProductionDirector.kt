@@ -147,26 +147,8 @@ internal class AiFactoryProductionDirector(
             .sortedBy { it.unitId }
         if (readyFactories.isEmpty()) return AiStepExecutionContext(budget = budget, unitPartition = partition)
 
-        var ownLiveCombatCount = 0
-        var ownLongRangeSiegeCount = 0
-        var ownNavalCombatCount = 0
-        var ownAirCombatCount = 0
-        val ownAlive = partition.ownAlive
-        for (i in 0 until ownAlive.size) {
-            val u = ownAlive[i]
-            val e = roster.combatEntry(u.typeId) ?: continue
-            if (isMainlineCombatEntry(roster, e)) {
-                ownLiveCombatCount += 1
-                if (e.domain == AiCombatDomain.NAVAL) {
-                    ownNavalCombatCount += 1
-                } else if (e.domain == AiCombatDomain.AIR) {
-                    ownAirCombatCount += 1
-                }
-                if (e.introspection.effectiveMaxAttackRange >= 245.0) {
-                    ownLongRangeSiegeCount += 1
-                }
-            }
-        }
+        val (ownLiveCombatCount, ownLongRangeSiegeCount, ownNavalCombatCount, ownAirCombatCount) =
+            countOwnMainlineCombatForce(roster, partition.ownAlive)
         val hasCompletedAirFactory = ownCompletedFactories.any { fac ->
             roster.factoryEntry(fac.typeId)?.category == AiFactoryCategory.AIR
         }
@@ -175,26 +157,10 @@ internal class AiFactoryProductionDirector(
             r?.category == AiFactoryCategory.AIR && ((r.upgradeDepth > 0) || r.tier.level >= 2)
         }
         var activeProducingFactoryCount = observation.factoryQueues.count { it.items.isNotEmpty() }
-        // Sort upgraded T2+ factories ahead of T1 factories when idle, and rotate within each tier so $350 T1 spam
-        // never starves idle T2+ factories (`landFactoryT2`, `airFactoryT2`, `seaFactoryT2`) of cash for heavy T2 units!
         val startIdx = Math.floorMod(factoryTurnCursor, readyFactories.size)
-        val cursorRotated = List(readyFactories.size) { offset ->
-            readyFactories[(startIdx + offset) % readyFactories.size]
-        }
-        val rotatedFactories = cursorRotated.sortedByDescending { fac ->
-            val role = roster.factoryEntry(fac.typeId)
-            val tierScore = if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 2 else 0
-            // On cross-sea maps, once naval supremacy (>= 4 ships) is established, prioritize AIR factories to hit inland bases;
-            // conversely, once air force (>= 5 aircraft) is established while naval force is depleted (< 2 ships), boost SEA
-            // factories so enemy submarines never stalemate an air-heavy fleet.
-            val crossSeaAirBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownNavalCombatCount >= 4 &&
-                role?.category == AiFactoryCategory.AIR
-            ) 4 else 0
-            val crossSeaNavalRecoveryBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 &&
-                ownNavalCombatCount < 2 && role?.category == AiFactoryCategory.SEA
-            ) 4 else 0
-            tierScore + crossSeaAirBoost + crossSeaNavalRecoveryBoost
-        }
+        val rotatedFactories = prioritizeReadyFactories(
+            roster, domainProfile, readyFactories, startIdx, ownNavalCombatCount, ownAirCombatCount,
+        )
 
         val anyCompletedUpgradedFactory = ownCompletedFactories.any { fac ->
             val r = roster.factoryEntry(fac.typeId)
@@ -205,37 +171,15 @@ internal class AiFactoryProductionDirector(
         for ((turnIdx, fac) in rotatedFactories.withIndex()) {
             val fDef = defs[fac.typeId] ?: continue
             val facRole = roster.factoryEntry(fac.typeId)
-            // On cross-sea island maps, cap redundant naval fleet spam once >= 6 warships exist and an airFactory is ready
-            // so funds flow into aircraft capable of destroying inland enemy Command Centers!
-            if (!domainProfile.hasLandRouteToAnyEnemySpawn &&
-                facRole?.category == AiFactoryCategory.SEA &&
-                hasCompletedAirFactory &&
-                ownNavalCombatCount >= 6 &&
-                !budget.isHighFundsSurplus
-            ) {
-                continue
-            }
             val isUpgradedFactory = (facRole?.upgradeDepth ?: 0) > 0 || (facRole?.tier?.level ?: 1) >= 2
             val curQueueSize = factoryQueuesById[fac.unitId]?.items?.size ?: 0
-            if (!isUpgradedFactory && stalledSavingForUpgradedUnit && !budget.isHighFundsSurplus) {
-                continue
-            }
-            // Once a T2+ factory is online and we already field >= 4 combat units, keep upgradeable T1 factories
-            // from draining cash below $2,100 on short-range T1 fodder so T2+ factories & P4 T2 upgrades stay funded —
-            // EXCEPT never starve a newly completed T1 SEA factory before opening naval presence (`ownNavalCombatCount < 3`)
-            // while no upgraded AIR factory is already carrying the cross-sea air assault!
-            val isOpeningMaritimeDomainFactory =
-                facRole?.category == AiFactoryCategory.SEA && (
-                    (ownNavalCombatCount < 3 && !hasCompletedUpgradedAirFactory) ||
-                        (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 && ownNavalCombatCount < 2)
-                    )
-            val canThisFactoryUpgrade = selectBestForwardUpgrade(roster, fac.typeId, profile.maxTechTier) != null
-            if (!isUpgradedFactory && !isOpeningMaritimeDomainFactory && canThisFactoryUpgrade &&
-                anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 &&
-                !budget.isHighFundsSurplus && budget.unreservedCredits < 2_100.0
-            ) {
-                continue
-            }
+            if (shouldDeferFactoryTurn(
+                    roster, profile, domainProfile, budget, fac.typeId, facRole,
+                    isUpgradedFactory, stalledSavingForUpgradedUnit, anyCompletedUpgradedFactory,
+                    hasCompletedAirFactory, hasCompletedUpgradedAirFactory,
+                    ownLiveCombatCount, ownNavalCombatCount, ownAirCombatCount,
+                )
+            ) continue
             val toQueueCount = if (budget.isHighFundsSurplus) min(2, maxQueueDepth - curQueueSize) else 1
 
             for (slot in 0 until toQueueCount) {
@@ -252,12 +196,9 @@ internal class AiFactoryProductionDirector(
                     hints = hints,
                 )
                 if (desired == null) {
-                    if (turnIdx == 0) {
-                        factoryTurnCursor = (startIdx + 1) % max(1, readyFactories.size)
-                    }
+                    if (turnIdx == 0) factoryTurnCursor = (startIdx + 1) % max(1, readyFactories.size)
                     break
                 }
-
                 if (productionSavingFloor > 0.0 &&
                     budget.unreservedCredits - desired.introspection.cost.toDouble() < productionSavingFloor
                 ) {
@@ -276,39 +217,20 @@ internal class AiFactoryProductionDirector(
                     AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
                 }
                 if (!budget.canAuthorize(chosenProduct.introspection.cost, burn, priority, isFirstEmpireSlot)) {
-                    // Hold cash across steps for naval capital ships, T2+ units, or base-cracking long-range siege (`>= 245px`) once army >= 4!
                     val worthSavingAcrossSteps = chosenProduct.domain == AiCombatDomain.NAVAL ||
                         chosenProduct.tier.level >= 2 ||
                         (chosenProduct.introspection.effectiveMaxAttackRange >= 245.0 && ownLiveCombatCount >= 4 && ownLongRangeSiegeCount < 3)
                     if (!worthSavingAcrossSteps) {
                         reservedNextProductByFactoryId.remove(fac.unitId)
-                        val affordableFallback = fDef.production?.unitTypeIds.orEmpty()
-                            .mapNotNull { pid -> roster.combatEntry(pid) }
-                            .filter { e ->
-                                isMainlineCombatEntry(roster, e) &&
-                                    e.tier.level <= profile.maxTechTier.level &&
-                                    e.introspection.cost <= profile.maxCombatUnitCost &&
-                                    (domainProfile.allowOffensiveLandProduction || e.domain != AiCombatDomain.LAND) &&
-                                    !(e.canAttackAir && !e.canAttackLand && !e.canAttackUnderwater) &&
-                                    !(e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0 && roster.factoryEntry(fDef.id)?.category != AiFactoryCategory.AIR) &&
-                                    budget.canAuthorize(
-                                        e.introspection.cost,
-                                        AiEconomyBudget.estimateProductionBurnPerSec(e.definition, fDef.production?.speedMultiplier ?: 1f),
-                                        AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION,
-                                        isFirstEmpireSlot,
-                                    )
-                            }
-                            .maxByOrNull { it.costEfficiencyScore }
-                        if (affordableFallback != null) {
-                            chosenProduct = affordableFallback
-                            burn = AiEconomyBudget.estimateProductionBurnPerSec(
-                                chosenProduct.definition,
-                                fDef.production?.speedMultiplier ?: 1f,
-                            )
-                            priority = AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
-                        } else {
-                            break
-                        }
+                        val affordableFallback = pickAffordableFallbackProduct(
+                            roster, profile, domainProfile, budget, fDef, isFirstEmpireSlot,
+                        ) ?: break
+                        chosenProduct = affordableFallback
+                        burn = AiEconomyBudget.estimateProductionBurnPerSec(
+                            chosenProduct.definition,
+                            fDef.production?.speedMultiplier ?: 1f,
+                        )
+                        priority = AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION
                     } else {
                         if ((turnIdx == 0 || (isUpgradedFactory && curQueueSize == 0)) &&
                             chosenProduct.introspection.cost <= 2_600L
@@ -574,85 +496,12 @@ internal class AiFactoryProductionDirector(
 
         val scored = ArrayList<Pair<AiCombatUnitEntry, Double>>(prodIds.size)
         var totalWeight = 0.0
-
         for (pid in prodIds) {
             val entry = roster.combatEntry(pid) ?: continue
-            if (!isMainlineCombatEntry(roster, entry)) continue
-            if (entry.tier.level > profile.maxTechTier.level) continue
-            if (entry.tier == AiUnitTier.EXPERIMENTAL && !profile.allowExperimentalUnits) continue
-            if (!domainProfile.allowOffensiveLandProduction && entry.domain == AiCombatDomain.LAND) continue
-            if (entry.introspection.cost > maxReasonableCost) continue
-            // Never stall an early/mid-game factory for 60s+ saving up for an unaffordable super-unit
-            // (`>= $2,600`, or `>= $1,800` on an un-upgraded T1 factory like `amphibiousJet`) when cash is still far short;
-            // only roll expensive units once affordable (>=80% cash) or high-funds!
-            val isUnupgradedLuxury = (roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) == 0 &&
-                entry.introspection.cost >= 1_800L
-            if ((entry.tier.level >= AiUnitTier.T3.level || entry.introspection.cost >= 2_600L || isUnupgradedLuxury) &&
-                !budget.isInfiniteBypass &&
-                !budget.isHighFundsSurplus &&
-                budget.unreservedCredits < entry.introspection.cost * 0.80
-            ) continue
-
-            val isPureAntiAir = entry.canAttackAir && !entry.canAttackLand && !entry.canAttackUnderwater
-            if (isPureAntiAir && !allowPureAntiAirSpecialist) continue
-            val isFragileT1Air = entry.domain == AiCombatDomain.AIR &&
-                entry.tier == AiUnitTier.T1 && entry.introspection.maxHp <= 130.0
-            if (isFragileT1Air && !allowFragileT1Air) continue
-
-            val domWeight = domainProfile.weightFor(entry.domain)
-            if (domWeight <= 0.0 && entry.domain != AiCombatDomain.AMPHIBIOUS && entry.domain != AiCombatDomain.AIR) {
-                continue
-            }
-
-            var weight = max(0.15, domWeight) * max(0.1, entry.costEfficiencyScore)
-            if (entry.introspection.fogOfWarSightRange >= 20 && entry.costEfficiencyScore < 0.65) {
-                // De-emphasize high-vision low-combat-efficiency recon units in mainline army production
-                weight *= 0.22
-            }
-            if (entry.introspection.effectiveMinAttackRange > 35.0) {
-                val ownSiegeDeficit = observation.units.count { u ->
-                    u.alive && u.ownerPlayerId == context.playerId &&
-                        (roster.combatEntry(u.typeId)?.introspection?.effectiveMaxAttackRange ?: 0.0) >= 245.0
-                } < 3 && observation.units.count { u ->
-                    u.alive && u.ownerPlayerId == context.playerId &&
-                        roster.combatEntry(u.typeId)?.let { isMainlineCombatEntry(roster, it) } == true
-                } >= 4
-                weight *= if (ownSiegeDeficit && entry.introspection.effectiveMaxAttackRange >= 245.0) 1.55 else 0.42
-            }
-            if (entry.domain == AiCombatDomain.NAVAL &&
-                entry.introspection.maxHp <= 180.0 &&
-                entry.introspection.effectiveMaxAttackRange <= 125.0
-            ) {
-                // De-emphasize short-range light patrol boats/probes in favor of fleet warships & attack submarines
-                weight *= 0.18
-            }
-            if (isPureAntiAir) {
-                weight *= 0.45
-            }
-            if (entry.tier.level >= 2) {
-                val facDepth = roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0
-                val upgradeMult = if (facDepth > 0) 5.5 else 2.6
-                weight *= (1.0 + (entry.tier.level - 1) * upgradeMult)
-            } else if ((roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) > 0 &&
-                entry.introspection.effectiveMaxAttackRange < 245.0
-            ) {
-                // Upgraded T2+ factories strongly prefer T2+ heavy armor/gunships & long-range siege over T1 filler!
-                weight *= 0.18
-            }
-            if (profile.enableThreatAntiAirBoost && hints.enemyAirThreatWeight > 0.15 && entry.canAttackAir) {
-                weight *= (1.0 + hints.enemyAirThreatWeight * 2.2)
-            }
-            if (hints.enemySubThreatWeight > 0.15) {
-                if (entry.canAttackUnderwater) {
-                    weight *= (1.0 + hints.enemySubThreatWeight * 1.4)
-                } else if (entry.domain == AiCombatDomain.NAVAL) {
-                    weight *= 0.72
-                }
-            }
-            if (profile.enableDomainCounterComposition && hints.preferredCounterDomain == entry.domain) {
-                weight *= 1.65
-            }
-
+            val weight = scoreCandidateCombatProduct(
+                context, roster, profile, domainProfile, observation, factoryDef, budget, hints,
+                entry, maxReasonableCost, allowPureAntiAirSpecialist, allowFragileT1Air,
+            )
             if (weight > 0.0 && weight.isFinite()) {
                 scored += entry to weight
                 totalWeight += weight
@@ -676,6 +525,155 @@ internal class AiFactoryProductionDirector(
         }
         reservedNextProductByFactoryId[factoryId] = HeldProductReservation(chosen.unitId, observation.stepIndex)
         return chosen
+    }
+
+    private data class OwnMainlineForceCounts(val total: Int, val siege: Int, val naval: Int, val air: Int)
+
+    private fun countOwnMainlineCombatForce(roster: AiRosterIndex, ownAlive: List<UnitObservation>): OwnMainlineForceCounts {
+        var total = 0
+        var siege = 0
+        var naval = 0
+        var air = 0
+        for (i in 0 until ownAlive.size) {
+            val e = roster.combatEntry(ownAlive[i].typeId) ?: continue
+            if (isMainlineCombatEntry(roster, e)) {
+                total += 1
+                if (e.domain == AiCombatDomain.NAVAL) naval += 1 else if (e.domain == AiCombatDomain.AIR) air += 1
+                if (e.introspection.effectiveMaxAttackRange >= 245.0) siege += 1
+            }
+        }
+        return OwnMainlineForceCounts(total, siege, naval, air)
+    }
+
+    private fun prioritizeReadyFactories(
+        roster: AiRosterIndex,
+        domainProfile: AiDomainProfile,
+        readyFactories: List<UnitObservation>,
+        startIdx: Int,
+        ownNavalCombatCount: Int,
+        ownAirCombatCount: Int,
+    ): List<UnitObservation> {
+        val cursorRotated = List(readyFactories.size) { offset -> readyFactories[(startIdx + offset) % readyFactories.size] }
+        return cursorRotated.sortedByDescending { fac ->
+            val role = roster.factoryEntry(fac.typeId)
+            val tierScore = if ((role?.upgradeDepth ?: 0) > 0 || (role?.tier?.level ?: 1) >= 2) 2 else 0
+            val crossSeaAirBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownNavalCombatCount >= 4 && role?.category == AiFactoryCategory.AIR) 4 else 0
+            val crossSeaNavalRecoveryBoost = if (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 && ownNavalCombatCount < 2 && role?.category == AiFactoryCategory.SEA) 4 else 0
+            tierScore + crossSeaAirBoost + crossSeaNavalRecoveryBoost
+        }
+    }
+
+    private fun shouldDeferFactoryTurn(
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        domainProfile: AiDomainProfile,
+        budget: AiEconomyBudget,
+        factoryTypeId: String,
+        facRole: AiFactoryRoleEntry?,
+        isUpgradedFactory: Boolean,
+        stalledSavingForUpgradedUnit: Boolean,
+        anyCompletedUpgradedFactory: Boolean,
+        hasCompletedAirFactory: Boolean,
+        hasCompletedUpgradedAirFactory: Boolean,
+        ownLiveCombatCount: Int,
+        ownNavalCombatCount: Int,
+        ownAirCombatCount: Int,
+    ): Boolean {
+        if (!domainProfile.hasLandRouteToAnyEnemySpawn && facRole?.category == AiFactoryCategory.SEA &&
+            hasCompletedAirFactory && ownNavalCombatCount >= 6 && !budget.isHighFundsSurplus
+        ) return true
+        if (!isUpgradedFactory && stalledSavingForUpgradedUnit && !budget.isHighFundsSurplus) return true
+        val isOpeningMaritimeDomainFactory = facRole?.category == AiFactoryCategory.SEA && (
+            (ownNavalCombatCount < 3 && !hasCompletedUpgradedAirFactory) ||
+                (!domainProfile.hasLandRouteToAnyEnemySpawn && ownAirCombatCount >= 5 && ownNavalCombatCount < 2)
+            )
+        val canThisFactoryUpgrade = selectBestForwardUpgrade(roster, factoryTypeId, profile.maxTechTier) != null
+        return !isUpgradedFactory && !isOpeningMaritimeDomainFactory && canThisFactoryUpgrade &&
+            anyCompletedUpgradedFactory && ownLiveCombatCount >= 4 && !budget.isHighFundsSurplus && budget.unreservedCredits < 2_100.0
+    }
+
+    private fun pickAffordableFallbackProduct(
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        domainProfile: AiDomainProfile,
+        budget: AiEconomyBudget,
+        fDef: UnitDefinition,
+        isFirstEmpireSlot: Boolean,
+    ): AiCombatUnitEntry? = fDef.production?.unitTypeIds.orEmpty()
+        .mapNotNull { pid -> roster.combatEntry(pid) }
+        .filter { e ->
+            isMainlineCombatEntry(roster, e) &&
+                e.tier.level <= profile.maxTechTier.level &&
+                e.introspection.cost <= profile.maxCombatUnitCost &&
+                (domainProfile.allowOffensiveLandProduction || e.domain != AiCombatDomain.LAND) &&
+                !(e.canAttackAir && !e.canAttackLand && !e.canAttackUnderwater) &&
+                !(e.domain == AiCombatDomain.AIR && e.tier == AiUnitTier.T1 && e.introspection.maxHp <= 130.0 && roster.factoryEntry(fDef.id)?.category != AiFactoryCategory.AIR) &&
+                budget.canAuthorize(
+                    e.introspection.cost,
+                    AiEconomyBudget.estimateProductionBurnPerSec(e.definition, fDef.production?.speedMultiplier ?: 1f),
+                    AiSpendPriority.P3_CORE_INFRA_AND_PRODUCTION,
+                    isFirstEmpireSlot,
+                )
+        }
+        .maxByOrNull { it.costEfficiencyScore }
+
+    private fun scoreCandidateCombatProduct(
+        context: AiMatchContext,
+        roster: AiRosterIndex,
+        profile: BasicAiProfile,
+        domainProfile: AiDomainProfile,
+        observation: PlayerObservation,
+        factoryDef: UnitDefinition,
+        budget: AiEconomyBudget,
+        hints: AiTacticalProductionHints,
+        entry: AiCombatUnitEntry,
+        maxReasonableCost: Long,
+        allowPureAntiAirSpecialist: Boolean,
+        allowFragileT1Air: Boolean,
+    ): Double {
+        if (!isMainlineCombatEntry(roster, entry)) return 0.0
+        if (entry.tier.level > profile.maxTechTier.level) return 0.0
+        if (entry.tier == AiUnitTier.EXPERIMENTAL && !profile.allowExperimentalUnits) return 0.0
+        if (!domainProfile.allowOffensiveLandProduction && entry.domain == AiCombatDomain.LAND) return 0.0
+        if (entry.introspection.cost > maxReasonableCost) return 0.0
+        val isUnupgradedLuxury = (roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) == 0 && entry.introspection.cost >= 1_800L
+        if ((entry.tier.level >= AiUnitTier.T3.level || entry.introspection.cost >= 2_600L || isUnupgradedLuxury) &&
+            !budget.isInfiniteBypass && !budget.isHighFundsSurplus && budget.unreservedCredits < entry.introspection.cost * 0.80
+        ) return 0.0
+        val isPureAntiAir = entry.canAttackAir && !entry.canAttackLand && !entry.canAttackUnderwater
+        if (isPureAntiAir && !allowPureAntiAirSpecialist) return 0.0
+        val isFragileT1Air = entry.domain == AiCombatDomain.AIR && entry.tier == AiUnitTier.T1 && entry.introspection.maxHp <= 130.0
+        if (isFragileT1Air && !allowFragileT1Air) return 0.0
+        val domWeight = domainProfile.weightFor(entry.domain)
+        if (domWeight <= 0.0 && entry.domain != AiCombatDomain.AMPHIBIOUS && entry.domain != AiCombatDomain.AIR) return 0.0
+
+        var weight = max(0.15, domWeight) * max(0.1, entry.costEfficiencyScore)
+        if (entry.introspection.fogOfWarSightRange >= 20 && entry.costEfficiencyScore < 0.65) weight *= 0.22
+        if (entry.introspection.effectiveMinAttackRange > 35.0) {
+            val ownSiegeDeficit = observation.units.count { u ->
+                u.alive && u.ownerPlayerId == context.playerId &&
+                    (roster.combatEntry(u.typeId)?.introspection?.effectiveMaxAttackRange ?: 0.0) >= 245.0
+            } < 3 && observation.units.count { u ->
+                u.alive && u.ownerPlayerId == context.playerId &&
+                    roster.combatEntry(u.typeId)?.let { isMainlineCombatEntry(roster, it) } == true
+            } >= 4
+            weight *= if (ownSiegeDeficit && entry.introspection.effectiveMaxAttackRange >= 245.0) 1.55 else 0.42
+        }
+        if (entry.domain == AiCombatDomain.NAVAL && entry.introspection.maxHp <= 180.0 && entry.introspection.effectiveMaxAttackRange <= 125.0) weight *= 0.18
+        if (isPureAntiAir) weight *= 0.45
+        if (entry.tier.level >= 2) {
+            val facDepth = roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0
+            weight *= (1.0 + (entry.tier.level - 1) * (if (facDepth > 0) 5.5 else 2.6))
+        } else if ((roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0) > 0 && entry.introspection.effectiveMaxAttackRange < 245.0) {
+            weight *= 0.18
+        }
+        if (profile.enableThreatAntiAirBoost && hints.enemyAirThreatWeight > 0.15 && entry.canAttackAir) weight *= (1.0 + hints.enemyAirThreatWeight * 2.2)
+        if (hints.enemySubThreatWeight > 0.15) {
+            if (entry.canAttackUnderwater) weight *= (1.0 + hints.enemySubThreatWeight * 1.4)
+            else if (entry.domain == AiCombatDomain.NAVAL) weight *= 0.72
+        }
+        if (profile.enableDomainCounterComposition && hints.preferredCounterDomain == entry.domain) weight *= 1.65
+        return weight
     }
 
     /**

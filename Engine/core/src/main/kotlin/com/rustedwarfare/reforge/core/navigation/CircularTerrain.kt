@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
 
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -34,7 +34,8 @@ internal class CircularTerrain(
         val maxX = maxOf(start.x, end.x) + radius
         val minY = minOf(start.y, end.y) - radius
         val maxY = maxOf(start.y, end.y) + radius
-        // O(words) open-interior bitmask fast path: zero cell scans and zero hypot() when bounding box has no blocked tiles
+        // O(1) offshore clearance-ring fast path followed by O(words) open-interior bitmask check
+        if (map.isBoxClearByRings(start.x, start.y, minX, maxX, minY, maxY)) return true
         if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return true
         val length = hypot(dx, dy)
         if (length == 0.0) return true
@@ -156,7 +157,8 @@ internal class CircularTerrain(
         val maxX = maxOf(start.x, far.x) + radius
         val minY = minOf(start.y, far.y) - radius
         val maxY = maxOf(start.y, far.y) + radius
-        // O(words) open-interior bitmask fast path: skips hypot() and corridor walk completely on open water/land
+        // O(1) offshore clearance-ring fast path followed by O(words) open-interior bitmask check
+        if (map.isBoxClearByRings(start.x, start.y, minX, maxX, minY, maxY)) return far
         if (!map.anyBlockedPrim(minX, maxX, minY, maxY, ALWAYS_TRUE_CELL)) return far
         val length = hypot(dx, dy)
         if (length == 0.0) return end

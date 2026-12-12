@@ -1,9 +1,8 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.JsonlDiagnosticSink
-import com.rustedwarfare.reforge.client.SynchronousDiagnosticWriter
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
+import com.rustedwarfare.reforge.client.diagnostics.JsonlDiagnosticSink
+import com.rustedwarfare.reforge.client.diagnostics.DiagnosticWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -23,7 +22,7 @@ class DemoEvidence internal constructor(directory: Path, createWriter: (Path) ->
             mapOf("sequence" to sequence, "at" to record.metadata["at"], "kind" to record.kind) + record.values
         }
         sink = JsonlDiagnosticSink(
-            writer = SynchronousDiagnosticWriter(output),
+            writer = DiagnosticWriter.Synchronous(output),
             defaultCaptureFlush = { _, _ -> true },
             captureMetadata = { mapOf("at" to Instant.now().toString()) },
         )

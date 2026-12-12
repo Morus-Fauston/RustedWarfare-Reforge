@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SubmarineEvidenceTest {
     @Test fun actual_session_records_authorized_depth_launch_appearance_and_the_requested_intent() {

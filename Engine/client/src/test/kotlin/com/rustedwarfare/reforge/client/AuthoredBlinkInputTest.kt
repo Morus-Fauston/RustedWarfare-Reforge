@@ -9,6 +9,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AuthoredBlinkInputTest {
     @TempDir lateinit var temporary: Path

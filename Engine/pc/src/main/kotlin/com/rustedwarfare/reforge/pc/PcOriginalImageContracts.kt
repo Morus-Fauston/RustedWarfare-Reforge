@@ -10,6 +10,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CancellationException
 import javax.imageio.ImageIO
+import com.rustedwarfare.reforge.client.assets.*
 
 /** Reconstructs the reviewed static mapping from certified original bytes, never from an author flag. */
 internal object PcOriginalImageContracts {
@@ -150,7 +151,7 @@ internal object PcOriginalImageContracts {
             }
             val expectedImages = reviewed?.mapped?.mapValues { (id, row) ->
                 val image = reviewed.images.getValue(row.file)
-                val declaration = com.rustedwarfare.reforge.client.ResourceImageManifest.read(
+                val declaration = com.rustedwarfare.reforge.client.assets.ResourceImageManifest.read(
                     ("{\"formatVersion\":1,\"images\":{${OutputType.json.quoteValue(id.value)}:" +
                         "{\"file\":${OutputType.json.quoteValue(row.file)},\"frameWidth\":${row.frameWidth}," +
                         "\"frameHeight\":${row.frameHeight},\"totalFrames\":${row.totalFrames}}}}").toByteArray(Charsets.UTF_8),

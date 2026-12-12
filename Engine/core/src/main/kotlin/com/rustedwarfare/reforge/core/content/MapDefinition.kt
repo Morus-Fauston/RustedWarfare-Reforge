@@ -458,6 +458,89 @@ class BlockingGrid private constructor(
     private val blockedIndex = com.rustedwarfare.reforge.core.navigation.BlockedCellIndex(widthTiles, cells)
     val blockedCount: Int = blockedIndex.count
 
+    @Volatile
+    private var lazyChebyshevRings: IntArray? = null
+
+    /**
+     * Lazily computes exact per-cell Chebyshev (L-infinity) obstacle clearance rings (`0` if blocked,
+     * `k` if all cells within Chebyshev distance `<= k - 1` are passable; `32767` on open maps).
+     */
+    internal fun chebyshevRings(): IntArray {
+        lazyChebyshevRings?.let { return it }
+        val w = widthTiles
+        val h = heightTiles
+        val total = w * h
+        val inf = 32_767
+        val dist = IntArray(total) { i -> if (cells[i]) 0 else inf }
+        if (blockedCount > 0) {
+            // Pass 1: top-to-bottom, left-to-right (propagates dr >= 0 and dx > 0 on dr == 0)
+            for (r in 0 until h) {
+                val base = r * w
+                val prev = base - w
+                for (c in 0 until w) {
+                    val idx = base + c
+                    var d = dist[idx]
+                    if (d == 0) continue
+                    if (c > 0) {
+                        val v = dist[idx - 1] + 1
+                        if (v < d) d = v
+                    }
+                    if (r > 0) {
+                        val up = dist[prev + c] + 1
+                        if (up < d) d = up
+                        if (c > 0) {
+                            val ul = dist[prev + c - 1] + 1
+                            if (ul < d) d = ul
+                        }
+                        if (c + 1 < w) {
+                            val ur = dist[prev + c + 1] + 1
+                            if (ur < d) d = ur
+                        }
+                    }
+                    dist[idx] = d
+                }
+            }
+            // Pass 2: bottom-to-top, right-to-left (propagates dr <= 0 and dx < 0 on dr == 0)
+            for (r in h - 1 downTo 0) {
+                val base = r * w
+                val next = base + w
+                for (c in w - 1 downTo 0) {
+                    val idx = base + c
+                    var d = dist[idx]
+                    if (d == 0) continue
+                    if (c + 1 < w) {
+                        val v = dist[idx + 1] + 1
+                        if (v < d) d = v
+                    }
+                    if (r + 1 < h) {
+                        val dn = dist[next + c] + 1
+                        if (dn < d) d = dn
+                        if (c > 0) {
+                            val dl = dist[next + c - 1] + 1
+                            if (dl < d) d = dl
+                        }
+                        if (c + 1 < w) {
+                            val dr = dist[next + c + 1] + 1
+                            if (dr < d) d = dr
+                        }
+                    }
+                    dist[idx] = d
+                }
+            }
+            // Pass 3: 1D left-to-right horizontal relaxation completes (dx > |dy|, dy < 0) quadrant exactly
+            for (r in 0 until h) {
+                val base = r * w
+                for (c in 1 until w) {
+                    val idx = base + c
+                    val v = dist[idx - 1] + 1
+                    if (v < dist[idx]) dist[idx] = v
+                }
+            }
+        }
+        lazyChebyshevRings = dist
+        return dist
+    }
+
     internal fun anyBlocked(firstColumn: Int, lastColumn: Int, firstRow: Int, lastRow: Int,
                             predicate: (Int, Int) -> Boolean): Boolean =
         blockedIndex.any(firstColumn, lastColumn, firstRow, lastRow, predicate)

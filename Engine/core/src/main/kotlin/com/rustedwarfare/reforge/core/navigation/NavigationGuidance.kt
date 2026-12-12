@@ -1,8 +1,9 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -103,25 +104,25 @@ internal object WaypointRouteAdapter : NavigationGuidance {
         }
         val movement = UnitLocomotion.movement(unit)
         val nonInPlaceTurn = !movement.canTurnInPlace
-        val hull = HullRoute.forUnit(
-            unit = unit,
-            maneuver = unit.followsManeuverRoute,
-            tileWidth = terrain.tileWidth,
-            tileHeight = terrain.tileHeight,
-        )
-        val routeR = host.routeRadius(unit)
-        val clearR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
-        val occupancy = host.routeOccupancy(unit)
 
         var chosenIndex = 0
         var chosenAim = points.firstOrNull() ?: fallbackAim
         if (points.size >= 2) {
+            val hull = HullRoute.forUnit(
+                unit = unit,
+                maneuver = unit.followsManeuverRoute,
+                tileWidth = terrain.tileWidth,
+                tileHeight = terrain.tileHeight,
+            )
+            val routeR = host.routeRadius(unit)
+            val clearR = UnitLocomotion.terrainPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight)
+            val occupancy = host.routeOccupancy(unit)
             if (nonInPlaceTurn) {
                 val rMin = UnitLocomotion.minimumTurnRadius(movement.moveSpeed, movement.maxTurnSpeed)
                 val paddedR = clearR + 1.4
                 val wideTangentR = max(clearR + 4.5, clearR * 1.45)
                 val travelHeading = if (unit.reversing) {
-                    com.rustedwarfare.reforge.core.sim.ScreenPlane.normalize(unit.heading + 180.0)
+                    com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane.normalize(unit.heading + 180.0)
                 } else unit.heading
                 val travelRad = Math.toRadians(travelHeading)
                 // ScreenPlane: 0 deg = (0, -1), 90 deg = (+1, 0), so starboard right-normal is (cos, sin)
@@ -137,8 +138,8 @@ internal object WaypointRouteAdapter : NavigationGuidance {
                 // wide-clearance tangent straight to a downstream leg, join it instead of diving back into an inner bank.
                 for (i in points.lastIndex downTo 1) {
                     val cand = points[i]
-                    val candHeading = com.rustedwarfare.reforge.core.sim.ScreenPlane.desired(queryPos, cand)
-                    if (abs(com.rustedwarfare.reforge.core.sim.ScreenPlane.difference(candHeading, travelHeading)) <= 50.0 &&
+                    val candHeading = com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane.desired(queryPos, cand)
+                    if (abs(com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane.difference(candHeading, travelHeading)) <= 50.0 &&
                         PlanningSegmentClearance.allows(terrain, queryPos, cand, max(routeR, wideTangentR), wideTangentR) &&
                         host.continuationFits(terrain, queryPos, cand, unit.heading, hull, routeR, occupancy)
                     ) {

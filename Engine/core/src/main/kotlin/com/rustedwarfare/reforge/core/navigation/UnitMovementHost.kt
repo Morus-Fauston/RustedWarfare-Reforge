@@ -1,22 +1,22 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.sim.StrictCapture
+import com.rustedwarfare.reforge.core.sim.tactics.StrictCapture
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.MovementState
 import com.rustedwarfare.reforge.core.sim.MovementContract
 import com.rustedwarfare.reforge.core.sim.MoveArrival
 import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.WorldHandle
-import com.rustedwarfare.reforge.core.sim.AcceleratedSteering
-import com.rustedwarfare.reforge.core.sim.ReferencePropulsion
-import com.rustedwarfare.reforge.core.sim.BodyMotion
-import com.rustedwarfare.reforge.core.sim.FlightMotion
-import com.rustedwarfare.reforge.core.sim.MechMotion
-import com.rustedwarfare.reforge.core.sim.PendingUnitAction
+import com.rustedwarfare.reforge.core.sim.tactics.AcceleratedSteering
+import com.rustedwarfare.reforge.core.sim.tactics.ReferencePropulsion
+import com.rustedwarfare.reforge.core.sim.units.BodyMotion
+import com.rustedwarfare.reforge.core.sim.units.FlightMotion
+import com.rustedwarfare.reforge.core.sim.units.MechMotion
+import com.rustedwarfare.reforge.core.sim.economy.PendingUnitAction
 import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
 
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
@@ -56,6 +56,7 @@ internal interface UnitMovementHost {
     fun unitActionHead(unit: MutableUnit): PendingUnitAction?
     fun logicalRouteTarget(unit: MutableUnit, fallback: Position): Position
     fun planningTerrainFor(unit: MutableUnit, map: MapDefinition): PlanningTerrain
+    fun authorizedPlanningTerrainForUnit(unitId: String): PlanningTerrain? = null
     fun routeRadius(unit: MutableUnit): Double
     fun routeOccupancy(unit: MutableUnit, includeMoving: Boolean = false): RouteOccupancy?
     fun continuationFits(
@@ -97,6 +98,8 @@ internal interface UnitMovementHost {
     fun isMovementActionLocked(unit: MutableUnit): Boolean
     fun isUnitIdleForSoftRelaxation(unit: MutableUnit): Boolean = true
     fun isNativeSeaDeparture(unit: MutableUnit): Boolean
+    fun isFactoryDeparture(unit: MutableUnit): Boolean =
+        unit.productionOrigin != null && unit.originMoveId == "production-exit:${unit.unitId}"
     fun combatWeaponRange(unit: MutableUnit): Double?
     fun recordMotionGate(unit: MutableUnit, active: Boolean)
     fun isLoadingPairAtContact(pusher: MutableUnit, blocker: MutableUnit): Boolean
@@ -105,6 +108,16 @@ internal interface UnitMovementHost {
     fun synchronizeAttachmentChildren(unit: MutableUnit)
     fun recordSeparationIntervention()
     fun recordLpSolve(used3dFallback: Boolean) {}
+
+    fun consumePreSampledGuidance(
+        unit: MutableUnit,
+        terrain: PlanningTerrain,
+        routeWaypoint: Position,
+        pathSize: Int,
+        executionStep: Long,
+    ): NavigationGuidance.Sample? = null
+
+    fun consumePreEvaluatedEscortPacing(unit: MutableUnit): CohortCoordinator.EscortPacingAdvice? = null
 
     fun consumePreSolvedAvoidance(
         unit: MutableUnit,

@@ -6,6 +6,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class NavalTerrainAppearanceTest {
     @Test fun real_naval_loader_and_default_settings_bind_the_owned_shore_atlas_without_reusing_the_land_only_layout() {

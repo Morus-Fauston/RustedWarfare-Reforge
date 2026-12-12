@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ResourceId
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.ResourcePackSelection
+import com.rustedwarfare.reforge.client.assets.ResourceId
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import java.nio.file.Files

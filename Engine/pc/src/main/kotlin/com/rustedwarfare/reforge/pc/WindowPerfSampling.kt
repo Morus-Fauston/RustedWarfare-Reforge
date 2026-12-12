@@ -3,8 +3,7 @@ package com.rustedwarfare.reforge.pc
 import com.badlogic.gdx.ApplicationListener
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.InputProcessor
-import com.rustedwarfare.reforge.client.ClientEvidence
-import com.rustedwarfare.reforge.client.record
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
 
 /** Windows-only adapter. No changes to shared client or pacing; timestamps use one JVM clock. */
 class WindowPerfSampling(private val application: ApplicationListener, private val evidence: ClientEvidence) : ApplicationListener by application {

@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.FixedDiagnosticRecord
+import com.rustedwarfare.reforge.client.diagnostics.FixedDiagnosticRecord
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.*

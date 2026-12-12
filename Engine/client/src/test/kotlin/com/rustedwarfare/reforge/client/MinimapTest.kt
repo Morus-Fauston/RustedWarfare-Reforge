@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.overlay.*
 
 class MinimapTest {
     @Test fun minimap_click_and_owned_drag_only_return_bounded_camera_positions() {

@@ -17,6 +17,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EngP018002MatchScreenAndTmxTest {
 
@@ -154,7 +158,7 @@ class EngP018002MatchScreenAndTmxTest {
         )) {
             assertFalse(bootstrapSource.contains(forbiddenSymbol), "BootstrapScreen.kt must not retain dead symbol: $forbiddenSymbol")
         }
-        val tmxSource = Files.readString(clientMainDir.resolve("TmxTilesetSupport.kt"))
+        val tmxSource = Files.readString(clientMainDir.resolve("assets/TmxTilesetSupport.kt"))
         assertFalse(tmxSource.contains("deleteOnExit"), "TmxTilesetSupport.kt must not rely on deleteOnExit()")
     }
 

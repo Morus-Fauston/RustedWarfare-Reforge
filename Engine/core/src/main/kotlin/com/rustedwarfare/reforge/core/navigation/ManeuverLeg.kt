@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 
 import kotlin.math.abs
 import kotlin.math.sqrt

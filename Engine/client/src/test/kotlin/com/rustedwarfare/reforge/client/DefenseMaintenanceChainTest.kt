@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class DefenseMaintenanceChainTest {
     @Test fun two_workers_share_one_turret_then_queue_resume_repair_and_reclaim_the_real_defense_buildings() {

@@ -740,26 +740,8 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
                     req_id += 1
                     return _bridge_send(bridge, run_id, req_id, proc, p)
 
-                # Wait for menu/lobby ready & visuals prepared
-                deadline = time.monotonic() + 90.0
-                start_btn = None
-                gen = int(ready["generation"])
-                clicked_skirmish = False
-                while time.monotonic() < deadline:
-                    st = send({"action": "status"})
-                    gen = int(st["generation"])
-                    btns = st.get("uiButtons") or {}
-                    if st.get("canStart") and not st.get("visualBusy") and "start-match" in btns:
-                        start_btn = btns["start-match"]
-                        break
-                    if not clicked_skirmish and not st.get("visualBusy") and "skirmish-setup" in btns:
-                        # Launches to Main Menu; click Skirmish (`遭遇战`) to enter Skirmish Lobby!
-                        sk = btns["skirmish-setup"]
-                        send({"action": "click", "generation": gen, "button": "left", "x": int(sk["x"]), "y": int(sk["y"])})
-                        clicked_skirmish = True
-                    time.sleep(0.1)
-                if start_btn is None:
-                    raise TimeoutError(f"Native .exe smoke test never reached canStart=true (lastButtons={list((btns or {}).keys())})")
+                # Wait for menu/lobby ready & visuals prepared (auto-dismiss touch onboarding + 1.0s throttled retry)
+                gen, start_btn = advance_main_menu_to_skirmish_lobby(send, timeout_sec=90.0, retry_interval_sec=1.0)
 
                 send({"action": "click", "generation": gen, "button": "left", "x": int(start_btn["x"]), "y": int(start_btn["y"])})
                 deadline = time.monotonic() + 90.0
@@ -849,6 +831,42 @@ def create_zip_archive(folder: Path, zip_path: Path) -> dict[str, Any]:
     }
 
 
+def advance_main_menu_to_skirmish_lobby(
+    send_fn: Any,
+    *,
+    timeout_sec: float = 90.0,
+    retry_interval_sec: float = 1.0,
+    poll_interval_sec: float = 0.1,
+    clock_fn: Any = time.monotonic,
+    sleep_fn: Any = time.sleep,
+) -> tuple[int, dict[str, Any]]:
+    """Dismiss optional touch onboarding modal and retry clicking Skirmish at 1.0s throttle until start-match is ready."""
+    deadline = clock_fn() + timeout_sec
+    last_btns: dict[str, Any] = {}
+    last_onboarding_click_at = -1e9
+    last_skirmish_click_at = -1e9
+    while clock_fn() < deadline:
+        st = send_fn({"action": "status"})
+        gen = int(st["generation"])
+        btns = st.get("uiButtons") or {}
+        last_btns = btns
+        if st.get("canStart") and not st.get("visualBusy") and "start-match" in btns:
+            return gen, btns["start-match"]
+        if not st.get("visualBusy"):
+            now = clock_fn()
+            if "touch-onboarding-modern" in btns and (now - last_onboarding_click_at) >= retry_interval_sec:
+                ob = btns["touch-onboarding-modern"]
+                send_fn({"action": "click", "generation": gen, "button": "left", "x": int(ob["x"]), "y": int(ob["y"])})
+                last_onboarding_click_at = now
+            elif "skirmish-setup" in btns and "start-match" not in btns and (now - last_skirmish_click_at) >= retry_interval_sec:
+                # Launches to Main Menu; retry clicking Skirmish (`遭遇战`) at 1.0s intervals if a relayout swallowed a click.
+                sk = btns["skirmish-setup"]
+                send_fn({"action": "click", "generation": gen, "button": "left", "x": int(sk["x"]), "y": int(sk["y"])})
+                last_skirmish_click_at = now
+        sleep_fn(poll_interval_sec)
+    raise TimeoutError(
+        f"Native .exe smoke test never reached canStart=true (lastButtons={list((last_btns or {}).keys())})"
+    )
 def dir_stats(folder: Path) -> tuple[int, int]:
     count = 0
     total = 0

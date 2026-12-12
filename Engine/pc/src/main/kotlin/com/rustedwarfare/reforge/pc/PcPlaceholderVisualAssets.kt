@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.BundledVisualPipeline
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.BundledVisualPipeline
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW

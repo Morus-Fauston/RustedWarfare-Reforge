@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 internal object HelicopterCombatScene {
     fun unit(): UnitDefinition {

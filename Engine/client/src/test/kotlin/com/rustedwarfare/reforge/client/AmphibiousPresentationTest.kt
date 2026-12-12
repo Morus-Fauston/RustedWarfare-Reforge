@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AmphibiousPresentationTest {
     @Test fun a_falling_dropship_draws_above_a_ship_until_impact() {

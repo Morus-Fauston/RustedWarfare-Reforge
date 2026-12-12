@@ -1,9 +1,9 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScreenPlane
-import com.rustedwarfare.reforge.core.sim.MapBounds
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementProfile
@@ -21,8 +21,9 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
                                shifted: UnitContact.Adjustment? = null, ignoredIds: Set<String> = emptySet(),
                                included: ((MutableUnit) -> Boolean)? = null): UnitContact.Contact? {
     val start = unit.position
-    if (start == requested || unit.factoryExitPhasing) return null
+    if (start == requested || exemptsSingleUnitFactoryPhasing(unit)) return null
     val layer = layer(unit) ?: return null
+    val forceStrict = spatialIndex.forceStrictHardHull
     val searchReach = unit.definition.hardBoundingRadius
     val driftX = requested.x - start.x
     val driftY = requested.y - start.y
@@ -43,15 +44,15 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
-        if (unit !== other && !other.factoryExitPhasing) {
+        val otherCenter = if (shiftedUnit === other) shifted.position else other.position
+        if (unit !== other && !exemptsPairForFactoryPhasing(unit, other, forceStrict, start, otherCenter)) {
             if (other === shiftedUnit) sawShifted = true
             if ((!hasIgnored || other.unitId !in ignoredIds) &&
                 layer(other) == layer && (included == null || included(other))
             ) {
-                val otherCenter = if (shiftedUnit === other) shifted.position else other.position
                 val limit = pairHardCoreSweepFraction(
                     unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
-                    driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
+                    driftX, driftY, driftLenSq, sweepX, sweepY, forceStrict,
                 )
                 if (limit < 1.0) {
                     val current = bestSingle
@@ -66,7 +67,8 @@ internal fun UnitContact.translationContact(unit: MutableUnit, requested: Positi
         }
         false
     }
-    if (shiftedUnit != null && !sawShifted && shiftedUnit !== unit && !shiftedUnit.factoryExitPhasing &&
+    if (shiftedUnit != null && !sawShifted && shiftedUnit !== unit &&
+        !exemptsPairForFactoryPhasing(unit, shiftedUnit, forceStrict, start, shifted.position) &&
         (!hasIgnored || shiftedUnit.unitId !in ignoredIds) &&
         layer(shiftedUnit) == layer && (included == null || included(shiftedUnit))
     ) {
@@ -96,8 +98,9 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
         return if (single != null) listOf(single) else emptyList()
     }
     val start = unit.position
-    if (start == requested || unit.factoryExitPhasing) return emptyList()
+    if (start == requested || exemptsSingleUnitFactoryPhasing(unit)) return emptyList()
     val layer = layer(unit) ?: return emptyList()
+    val forceStrict = spatialIndex.forceStrictHardHull
     val searchReach = unit.definition.hardBoundingRadius
     val driftX = requested.x - start.x
     val driftY = requested.y - start.y
@@ -119,15 +122,15 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
         minX, maxX, minY, maxY,
         useBufferRadius = false,
     ) { other ->
-        if (unit !== other && !other.factoryExitPhasing) {
+        val otherCenter = if (shiftedUnit === other) shifted.position else other.position
+        if (unit !== other && !exemptsPairForFactoryPhasing(unit, other, forceStrict, start, otherCenter)) {
             if (other === shiftedUnit) sawShifted = true
             if ((!hasIgnored || other.unitId !in ignoredIds) &&
                 layer(other) == layer && (included == null || included(other))
             ) {
-                val otherCenter = if (shiftedUnit === other) shifted.position else other.position
                 val limit = pairHardCoreSweepFraction(
                     unit, other, start.x - otherCenter.x, start.y - otherCenter.y,
-                    driftX, driftY, driftLenSq, sweepX, sweepY, spatialIndex.forceStrictHardHull,
+                    driftX, driftY, driftLenSq, sweepX, sweepY, forceStrict,
                 )
                 if (limit < 1.0) {
                     val list = contacts ?: ArrayList<UnitContact.Contact>(4).also { contacts = it }
@@ -155,7 +158,8 @@ internal fun UnitContact.translationContacts(unit: MutableUnit, requested: Posit
         }
         false
     }
-    if (shiftedUnit != null && !sawShifted && shiftedUnit !== unit && !shiftedUnit.factoryExitPhasing &&
+    if (shiftedUnit != null && !sawShifted && shiftedUnit !== unit &&
+        !exemptsPairForFactoryPhasing(unit, shiftedUnit, forceStrict, start, shifted.position) &&
         (!hasIgnored || shiftedUnit.unitId !in ignoredIds) &&
         layer(shiftedUnit) == layer && (included == null || included(shiftedUnit))
     ) {

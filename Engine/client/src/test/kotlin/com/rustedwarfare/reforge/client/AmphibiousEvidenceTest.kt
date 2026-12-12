@@ -2,6 +2,9 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AmphibiousEvidenceTest {
     @Test fun session_archives_authorized_flight_state_requested_intent_and_frozen_lightning_endpoints() {

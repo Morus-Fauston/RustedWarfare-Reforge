@@ -20,6 +20,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.*
 
 /**
  * ENG-P017-005 contract & large-map (`350x350`) step-budget / rollback verification:
@@ -440,7 +443,7 @@ class MotionContractAndBudgetTest {
         val simDir = repoRoot.resolve("Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim")
         val navDir = repoRoot.resolve("Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/navigation")
         val decoupledFiles = listOf(
-            simDir.resolve("BodyMotion.kt"),
+            simDir.resolve("units/BodyMotion.kt"),
             navDir.resolve("NarrowPassage.kt"),
             navDir.resolve("SharedLandingSites.kt"),
             navDir.resolve("UnitMovementOrchestrator.kt"),

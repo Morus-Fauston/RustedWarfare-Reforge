@@ -2,6 +2,9 @@ package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ShieldPresentationTest {
     @Test fun the_default_shield_draw_gate_and_hit_opacity_use_only_the_authorized_unit_state() {

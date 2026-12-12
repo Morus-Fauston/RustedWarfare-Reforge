@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.ResourcePackSelection
-import com.rustedwarfare.reforge.client.UiTheme
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
+import com.rustedwarfare.reforge.client.assets.UiTheme
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

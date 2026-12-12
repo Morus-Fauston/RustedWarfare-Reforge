@@ -22,6 +22,7 @@ internal data class SquadOrderRecord(
     val target: Position,
     val issuedStep: Long,
     val isDefenseOrder: Boolean,
+    val objectiveTarget: Position = target,
 )
 
 internal data class ScoutOrderRecord(
@@ -53,6 +54,7 @@ class AiTacticalSquadCoordinator(
 
     private val reachability = AiReachabilityAndGeometry()
     private val intelTracker = AiIntelAndThreatTracker(reachability)
+    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker)
     private val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
     private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability)
 
@@ -64,7 +66,6 @@ class AiTacticalSquadCoordinator(
     private val armedHostileGrid = AiCoarseUnitGrid()
 
     private val squadOrdersByUnitId = LinkedHashMap<String, SquadOrderRecord>()
-    private val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
 
     private var lastStagingCount: Int = 0
     private var stagingUnchangedSinceStep: Long = 0L
@@ -94,7 +95,7 @@ class AiTacticalSquadCoordinator(
         hostileBuildingGrid.clear()
         armedHostileGrid.clear()
         squadOrdersByUnitId.clear()
-        scoutOrdersByUnitId.clear()
+        defenseAndScouting.reset()
         lastStagingCount = 0
         stagingUnchangedSinceStep = 0L
         lastOffensiveDispatchStep = 0L
@@ -261,7 +262,7 @@ class AiTacticalSquadCoordinator(
         }
 
         // 4. Fog scouting (`MEMORY` and `NONE` hardcore fog — zero black-fog peeking)
-        val activeScoutIds = runFogScoutingStep(
+        val activeScoutIds = defenseAndScouting.runFogScoutingStep(
             context = context,
             roster = roster,
             profile = profile,
@@ -275,7 +276,7 @@ class AiTacticalSquadCoordinator(
         )
 
         // 5. Base & extractor perimeter defense recall (`submitGroupAttackMove`)
-        val activeDefenderIds = runBaseDefenseRecallStep(
+        val activeDefenderIds = defenseAndScouting.runBaseDefenseRecallStep(
             context = context,
             roster = roster,
             observation = observation,
@@ -283,11 +284,24 @@ class AiTacticalSquadCoordinator(
             ownMobileCombat = ownMobileCombat,
             excludedUnitIds = exitingFactoryIds + reservedRetreatingIds + activeScoutIds,
             visibleHostiles = visibleHostiles,
-            sink = sink,
+            hostileGrid = hostileGrid,
+            hostileBuildingGrid = hostileBuildingGrid,
+            squadOrdersByUnitId = squadOrdersByUnitId,
+            defenseReissueCooldownSteps = DEFENSE_REISSUE_COOLDOWN_STEPS,
+            dispatchDefenders = { units, rawObjective ->
+                dispatchUnitsByCohortAttackMove(
+                    context = context,
+                    observation = observation,
+                    units = units,
+                    rawObjective = rawObjective,
+                    isDefenseOrder = true,
+                    sink = sink,
+                )
+            },
         )
 
         // 6. 2v2 human-ally follow-up detection (lowers staging threshold without pulling committed squads off-map)
-        val allyEngagementZone = detectHumanAllyCombatZone(
+        val allyEngagementZone = defenseAndScouting.detectHumanAllyCombatZone(
             context = context,
             visibleHumanAllyCombat = visibleHumanAllyCombat,
             visibleHostiles = visibleHostiles,
@@ -313,298 +327,11 @@ class AiTacticalSquadCoordinator(
 
     private fun pruneDeadUnitTracking(ownAliveIds: Set<String>, nowStep: Long) {
         squadOrdersByUnitId.keys.retainAll(ownAliveIds)
-        scoutOrdersByUnitId.keys.retainAll(ownAliveIds)
+        defenseAndScouting.pruneDeadUnits(ownAliveIds)
         reachability.pruneDeadUnits(ownAliveIds)
         fieldMaintenance.pruneDeadUnits(ownAliveIds)
         specialOrdnance.pruneDeadUnits(ownAliveIds)
         intelTracker.pruneExpiredCooldowns(nowStep)
-    }
-
-    private fun runBaseDefenseRecallStep(
-        context: AiMatchContext,
-        roster: AiRosterIndex,
-        observation: PlayerObservation,
-        ownBuildings: List<UnitObservation>,
-        ownMobileCombat: List<UnitObservation>,
-        excludedUnitIds: Set<String>,
-        visibleHostiles: List<UnitObservation>,
-        sink: AiCommandSink,
-    ): Set<String> {
-        if (ownBuildings.isEmpty() || visibleHostiles.isEmpty() || ownMobileCombat.isEmpty()) return emptySet()
-
-        val commandBaseIds = roster.commandBaseTypeIds
-        val turretIds = roster.allTurretTypeIds
-        val alertRadiusSq = DEFENSE_ALERT_RADIUS_WORLD * DEFENSE_ALERT_RADIUS_WORLD
-        val rankedThreats = ArrayList<Pair<UnitObservation, Double>>()
-
-        for (h in visibleHostiles) {
-            val hIntro = context.unitIntrospections[h.typeId]
-            val armedBonus = if (hIntro?.canAttackUnits == true) 240.0 else -500.0
-            var bestForHostile = Double.NEGATIVE_INFINITY
-            for (b in ownBuildings) {
-                // Do not pull offensive armies back to defend disposable midfield turrets built far from base/economy
-                if (b.typeId in turretIds) continue
-                val dSq = aiDistSq(h.position, b.position)
-                if (dSq > alertRadiusSq) continue
-                val assetWeight = when {
-                    b.typeId in commandBaseIds -> 300.0
-                    roster.factoryEntry(b.typeId) != null -> 220.0
-                    else -> 140.0
-                }
-                val score = assetWeight + armedBonus - kotlin.math.sqrt(dSq) * 0.35
-                if (score > bestForHostile) {
-                    bestForHostile = score
-                }
-            }
-            if (bestForHostile > Double.NEGATIVE_INFINITY) {
-                rankedThreats += h to bestForHostile
-            }
-        }
-        if (rankedThreats.isEmpty()) return emptySet()
-        rankedThreats.sortByDescending { it.second }
-
-        val nowStep = observation.stepIndex
-        val defs = context.unitDefinitions
-        var selectedThreat: UnitObservation? = null
-        var candidateDefenders: List<UnitObservation> = emptyList()
-
-        // Pick the highest-urgency perimeter threat that at least one non-excluded defender can actually engage and reach (`B-03`)
-        for ((h, _) in rankedThreats) {
-            val hDef = defs[h.typeId]
-            val responders = ownMobileCombat
-                .filter { u ->
-                    if (u.unitId in excludedUnitIds) return@filter false
-                    val entry = roster.combatEntry(u.typeId) ?: return@filter false
-                    if (entry.isDedicatedScout) return@filter false
-                    if (!reachability.canUnitEngageTarget(context, entry, u, h, hDef)) return@filter false
-                    val distToThreatSq = aiDistSq(u.position, h.position)
-                    if (distToThreatSq > DEFENSE_RECALL_MAX_DISTANCE_WORLD * DEFENSE_RECALL_MAX_DISTANCE_WORLD) return@filter false
-                    // Do not pull forward assault units that are already attacking an enemy building far from home!
-                    val assaultingEnemyBase = distToThreatSq > 420.0 * 420.0 &&
-                        hostileBuildingGrid.hasAnyWithinRadius(u.position.x, u.position.y, 340.0)
-                    if (assaultingEnemyBase) return@filter false
-                    reachability.resolveReachableCombatTarget(context, observation, u, h.position) != null
-                }
-                .sortedBy { u -> aiDistSq(u.position, h.position) }
-            if (responders.isNotEmpty()) {
-                selectedThreat = h
-                candidateDefenders = responders
-                break
-            }
-        }
-
-        val threat = selectedThreat ?: return emptySet()
-
-        // Estimate local raiding force value near threat so we recall proportional nearby defenders
-        // and NEVER yank an entire offensive invasion fleet away from the enemy's own base!
-        var localRaiderValue = 0.0
-        hostileGrid.forEachWithinRadius(threat.position.x, threat.position.y, 320.0) { h ->
-            localRaiderValue += (context.unitIntrospections[h.typeId]?.cost ?: 350L).toDouble()
-        }
-        val maxRecallBudgetValue = max(1_400.0, localRaiderValue * 2.4)
-
-        val defenders = ArrayList<UnitObservation>()
-        val needsCommandUnits = ArrayList<UnitObservation>()
-        var recalledValue = 0.0
-
-        for (u in candidateDefenders) {
-            if (defenders.size >= 2 && recalledValue >= maxRecallBudgetValue) break
-            val targetForUnit = reachability.resolveReachableCombatTarget(context, observation, u, threat.position) ?: continue
-            defenders += u
-            recalledValue += (context.unitIntrospections[u.typeId]?.cost ?: 350L).toDouble()
-
-            val prev = squadOrdersByUnitId[u.unitId]
-            val alreadyResponding = prev != null && prev.isDefenseOrder &&
-                aiDistSq(prev.target, targetForUnit) <= 130.0 * 130.0 &&
-                nowStep - prev.issuedStep < DEFENSE_REISSUE_COOLDOWN_STEPS &&
-                u.tasks.isNotEmpty()
-            if (!alreadyResponding) {
-                needsCommandUnits += u
-            }
-        }
-
-        if (needsCommandUnits.isNotEmpty()) {
-            dispatchUnitsByCohortAttackMove(
-                context = context,
-                observation = observation,
-                units = needsCommandUnits,
-                rawObjective = threat.position,
-                isDefenseOrder = true,
-                sink = sink,
-            )
-        }
-        return defenders.mapTo(LinkedHashSet()) { it.unitId }
-    }
-
-    private fun runFogScoutingStep(
-        context: AiMatchContext,
-        roster: AiRosterIndex,
-        profile: BasicAiProfile,
-        observation: PlayerObservation,
-        ownBuildings: List<UnitObservation>,
-        ownMobileCombat: List<UnitObservation>,
-        reservedUnitIds: Set<String>,
-        visibleHostiles: List<UnitObservation>,
-        homeAnchor: Position,
-        sink: AiCommandSink,
-    ): Set<String> {
-        if (profile.scoutCount <= 0 || ownMobileCombat.isEmpty()) return emptySet()
-        val w = observation.mapWidthTiles
-        val h = observation.mapHeightTiles
-        val tw = observation.tileWidth
-        val th = observation.tileHeight
-        if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return emptySet()
-
-        val turretIds = roster.allTurretTypeIds
-        val baseUnderArmedRaid = visibleHostiles.any { hostile ->
-            context.unitIntrospections[hostile.typeId]?.canAttackUnits == true &&
-                ownBuildings.any { b ->
-                    b.typeId !in turretIds &&
-                        aiDistSq(hostile.position, b.position) <= DEFENSE_ALERT_RADIUS_WORLD * DEFENSE_ALERT_RADIUS_WORLD
-                }
-        }
-
-        val hasAnyFog = intelTracker.sampleMapHasUnexploredCells(observation)
-        val rememberedContacts = intelTracker.snapshot().rememberedContacts
-        val hasKnownEnemyBase = visibleHostiles.any { context.unitDefinitions[it.typeId]?.building != null } ||
-            rememberedContacts.any { it.isBuilding }
-        // Keep 1 cheap scout refreshing fog once enemy base is located; never pull 2 mainline combat units off the siege!
-        val desiredScouts = when {
-            hasAnyFog && !hasKnownEnemyBase -> profile.scoutCount
-            hasAnyFog || (visibleHostiles.isEmpty() && rememberedContacts.isEmpty()) -> min(1, profile.scoutCount)
-            else -> 0
-        }
-        if (desiredScouts <= 0) {
-            scoutOrdersByUnitId.clear()
-            return emptySet()
-        }
-
-        val scoutTypeIds = roster.scoutUnitTypeIds
-        val activeScouts = ArrayList<UnitObservation>()
-
-        // Retain existing live scouts first
-        for (u in ownMobileCombat) {
-            if (activeScouts.size >= desiredScouts) break
-            if (u.unitId in reservedUnitIds) continue
-            val cost = context.unitIntrospections[u.typeId]?.cost ?: 0L
-            if (u.unitId in scoutOrdersByUnitId && (u.typeId in scoutTypeIds || cost <= 1_100L)) {
-                activeScouts += u
-            }
-        }
-
-        // Recruit additional fast/cheap units (`<= $550`, or fast T2 air/recon `<= $1,100` when army >= 4) if below desiredScouts
-        if (activeScouts.size < desiredScouts) {
-            val activeIds = activeScouts.mapTo(HashSet()) { it.unitId }
-            val candidates = ownMobileCombat
-                .filter { u ->
-                    if (u.unitId in reservedUnitIds || u.unitId in activeIds) return@filter false
-                    val entry = roster.combatEntry(u.typeId)
-                    val intro = context.unitIntrospections[u.typeId]
-                    val cost = intro?.cost ?: Long.MAX_VALUE
-                    val speed = intro?.moveSpeed ?: 0.0
-                    val isDedicatedScout = entry?.isDedicatedScout == true
-                    val isCheapFastUnit = !baseUnderArmedRaid &&
-                        (u.typeId in scoutTypeIds || (cost <= 550L && speed >= 0.80))
-                    val isMidTierFastRecon = !baseUnderArmedRaid && ownMobileCombat.size >= 4 && cost <= 1_100L &&
-                        (entry?.domain == AiCombatDomain.AIR || speed >= 1.10)
-                    isDedicatedScout || (isCheapFastUnit && (u.typeId in scoutTypeIds || ownMobileCombat.size >= 2)) || isMidTierFastRecon
-                }
-                .sortedWith(
-                    compareBy<UnitObservation> { u -> if (u.typeId in scoutTypeIds) 0 else 1 }
-                        .thenBy { u -> if ((context.unitIntrospections[u.typeId]?.cost ?: Long.MAX_VALUE) <= 550L) 0 else 1 }
-                        .thenBy { u -> if (roster.combatEntry(u.typeId)?.domain == AiCombatDomain.AIR) 0 else 1 }
-                        .thenBy { u -> context.unitIntrospections[u.typeId]?.cost ?: Long.MAX_VALUE }
-                        .thenByDescending { u -> context.unitIntrospections[u.typeId]?.moveSpeed ?: 0.0 },
-                )
-            for (cand in candidates) {
-                if (activeScouts.size >= desiredScouts) break
-                activeScouts += cand
-            }
-        }
-
-        val nowStep = observation.stepIndex
-        val mapScale = max(100, max(w, h)).toLong()
-        val scoutWaypointTimeoutSteps = (SCOUT_WAYPOINT_TIMEOUT_STEPS * mapScale) / 100L
-        val resultIds = LinkedHashSet<String>()
-        for ((idx, scout) in activeScouts.withIndex()) {
-            resultIds += scout.unitId
-            val prev = scoutOrdersByUnitId[scout.unitId]
-            val reachedPrev = prev != null &&
-                hypot(scout.position.x - prev.target.x, scout.position.y - prev.target.y) <= 130.0
-            val idle = scout.tasks.isEmpty()
-            val timedOut = prev == null || (nowStep - prev.issuedStep >= scoutWaypointTimeoutSteps)
-
-            // Unarmed scouts pull away if they stumble into armed enemies
-            val scoutIntro = context.unitIntrospections[scout.typeId]
-            val threatenedClose = scoutIntro?.canAttackUnits == false && visibleHostiles.any { h ->
-                hypot(h.position.x - scout.position.x, h.position.y - scout.position.y) <= 230.0
-            }
-            if (threatenedClose) {
-                sink.submitGroupMove(listOf(scout.unitId), homeAnchor)
-                scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(homeAnchor, nowStep)
-                continue
-            }
-
-            if (prev == null || reachedPrev || idle || timedOut) {
-                val nextWaypoint = intelTracker.selectNextScoutWaypoint(
-                    context = context,
-                    observation = observation,
-                    scout = scout,
-                    homeAnchor = homeAnchor,
-                    scoutOrdinal = idx,
-                    nowStep = nowStep,
-                )
-                if (nextWaypoint != null) {
-                    val canFight = scoutIntro?.canAttackUnits == true
-                    if (canFight) {
-                        sink.submitGroupAttackMove(listOf(scout.unitId), nextWaypoint)
-                    } else {
-                        sink.submitGroupMove(listOf(scout.unitId), nextWaypoint)
-                    }
-                    scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(nextWaypoint, nowStep)
-                }
-            }
-        }
-        scoutOrdersByUnitId.keys.retainAll(resultIds)
-        return resultIds
-    }
-
-    private data class AllyCombatZone(
-        val position: Position,
-        val engagedHostiles: List<UnitObservation>,
-    )
-
-    private fun detectHumanAllyCombatZone(
-        context: AiMatchContext,
-        visibleHumanAllyCombat: List<UnitObservation>,
-        visibleHostiles: List<UnitObservation>,
-    ): AllyCombatZone? {
-        if (visibleHumanAllyCombat.isEmpty() || visibleHostiles.isEmpty()) return null
-        val hostileById = visibleHostiles.associateBy { it.unitId }
-
-        for (ally in visibleHumanAllyCombat) {
-            val directTarget = ally.attackTargetId?.let { hostileById[it] }
-            if (directTarget != null) {
-                val cluster = visibleHostiles.filter { h ->
-                    hypot(h.position.x - directTarget.position.x, h.position.y - directTarget.position.y) <= 280.0
-                }
-                return AllyCombatZone(directTarget.position, cluster.ifEmpty { listOf(directTarget) })
-            }
-            val intro = context.unitIntrospections[ally.typeId]
-            val engageRadius = max(280.0, (intro?.effectiveMaxAttackRange ?: 150.0) + 130.0)
-            val nearbyEnemy = visibleHostiles.minByOrNull { h ->
-                hypot(h.position.x - ally.position.x, h.position.y - ally.position.y)
-            }
-            if (nearbyEnemy != null &&
-                hypot(nearbyEnemy.position.x - ally.position.x, nearbyEnemy.position.y - ally.position.y) <= engageRadius
-            ) {
-                val cluster = visibleHostiles.filter { h ->
-                    hypot(h.position.x - nearbyEnemy.position.x, h.position.y - nearbyEnemy.position.y) <= 280.0
-                }
-                return AllyCombatZone(nearbyEnemy.position, cluster.ifEmpty { listOf(nearbyEnemy) })
-            }
-        }
-        return null
     }
 
     private fun runOffensiveSquadPushAndMopUp(
@@ -649,13 +376,16 @@ class AiTacticalSquadCoordinator(
             val distToPrevTargetSq = aiDistSq(u.position, prev.target)
             val tilePx = max(observation.tileWidth, observation.tileHeight).toDouble()
             val maxCombatSightPx = max(165.0, tilePx * max(12, maxOwnCombatSightTiles).toDouble() * 0.72)
-            val targetSpotVisiblyCleared = !activelyFiring &&
-                !hostileGrid.hasAnyWithinRadius(prev.target.x, prev.target.y, 210.0) &&
-                ownCombatGrid.anyWithinRadius(prev.target.x, prev.target.y, maxCombatSightPx) { f ->
-                    val sightPx = (defs[f.typeId]?.fogOfWarSightRange ?: 12) * tilePx * 0.72
-                    val r = max(165.0, sightPx)
-                    aiDistSq(f.position, prev.target) <= r * r
-                }
+            val targetSpotVisiblyCleared = AiWideFrontAnchorPlanner.isOrderSpotVisiblyCleared(
+                prev = prev,
+                activelyFiring = activelyFiring,
+                defs = defs,
+                tilePx = tilePx,
+                maxCombatSightPx = maxCombatSightPx,
+                ownCombatGrid = ownCombatGrid,
+                hostileGrid = hostileGrid,
+                hostileBuildingGrid = hostileBuildingGrid,
+            )
             val clearedAssignedSpot = (distToPrevTargetSq <= 165.0 * 165.0 && !activelyFiring) || targetSpotVisiblyCleared
             val idleOutOfRange = u.tasks.isEmpty() && !activelyFiring
             val mapScale = max(100, max(observation.mapWidthTiles, observation.mapHeightTiles)).toLong()
@@ -902,32 +632,47 @@ class AiTacticalSquadCoordinator(
         } ?: cohortUnits.firstNotNullOfOrNull { u ->
             intelTracker.selectNextSweepSectorPosition(context, observation, u, nowStep)
         } ?: return false
-        val eligibleIds = cohortUnits
+        val eligibleUnits = cohortUnits
             .filter { u ->
                 if (reachability.resolveReachableCombatTarget(context, observation, u, resolvedTarget) == null) return@filter false
                 val prev = squadOrdersByUnitId[u.unitId]
+                val sameTargetOrObjective = prev != null && (
+                    hypot(prev.target.x - resolvedTarget.x, prev.target.y - resolvedTarget.y) <= 130.0 ||
+                        hypot(prev.objectiveTarget.x - resolvedTarget.x, prev.objectiveTarget.y - resolvedTarget.y) <= 130.0
+                    )
                 val alreadyExecutingSameOrder = prev != null &&
                     prev.isDefenseOrder == isDefenseOrder &&
-                    hypot(prev.target.x - resolvedTarget.x, prev.target.y - resolvedTarget.y) <= 130.0 &&
+                    sameTargetOrObjective &&
                     (nowStep - prev.issuedStep) < DEFENSE_REISSUE_COOLDOWN_STEPS &&
                     u.tasks.isNotEmpty()
                 !alreadyExecutingSameOrder
             }
-            .map { it.unitId }
-        if (eligibleIds.isEmpty()) return false
+        if (eligibleUnits.isEmpty()) return false
 
-        sink.submitGroupAttackMove(
-            unitIds = eligibleIds,
-            target = resolvedTarget,
-            cohortEscort = false,
-            append = false,
+        val dispatchBuckets = AiWideFrontAnchorPlanner.planDispatchBuckets(
+            context = context,
+            observation = observation,
+            eligibleUnits = eligibleUnits,
+            resolvedTarget = resolvedTarget,
+            isDefenseOrder = isDefenseOrder,
+            squadOrdersByUnitId = squadOrdersByUnitId,
         )
-        for (uid in eligibleIds) {
-            squadOrdersByUnitId[uid] = SquadOrderRecord(
-                target = resolvedTarget,
-                issuedStep = nowStep,
-                isDefenseOrder = isDefenseOrder,
+
+        for (bucket in dispatchBuckets) {
+            sink.submitGroupAttackMove(
+                unitIds = bucket.unitIds,
+                target = bucket.anchor,
+                cohortEscort = false,
+                append = false,
             )
+            for (uid in bucket.unitIds) {
+                squadOrdersByUnitId[uid] = SquadOrderRecord(
+                    target = bucket.anchor,
+                    issuedStep = nowStep,
+                    isDefenseOrder = isDefenseOrder,
+                    objectiveTarget = resolvedTarget,
+                )
+            }
         }
         return true
     }
@@ -1054,10 +799,7 @@ class AiTacticalSquadCoordinator(
     }
 
     companion object {
-        private const val DEFENSE_ALERT_RADIUS_WORLD: Double = 420.0
-        private const val DEFENSE_RECALL_MAX_DISTANCE_WORLD: Double = 680.0
         private const val DEFENSE_REISSUE_COOLDOWN_STEPS: Long = 90L
-        private const val SCOUT_WAYPOINT_TIMEOUT_STEPS: Long = 540L
         private const val SQUAD_LONG_MARCH_TIMEOUT_STEPS: Long = 960L
         private const val STAGING_MOPUP_FORCE_STEPS: Long = 720L
         private const val LONG_IDLE_REINFORCEMENT_STEPS: Long = 1_800L

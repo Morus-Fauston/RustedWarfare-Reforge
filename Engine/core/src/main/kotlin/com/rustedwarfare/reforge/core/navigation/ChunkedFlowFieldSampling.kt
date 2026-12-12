@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.MutableUnit
-import com.rustedwarfare.reforge.core.sim.approach
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -131,7 +131,21 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
     // Direct-to-goal shortcut: MUST pass BOTH true hull clearance AND zero toll-gate crossing!
     // Exact Eikonal geodesic lower-bound short-circuit: subtract own-cell congestion/yield surcharge
     // (since `segmentClearAndTollFree` allows exiting the unit's own current cell onto a toll-free chord).
+    val modForOwn = flowCostModulator
+    val ownModExtra = if (field.anyModulatorTollActive && modForOwn != null) {
+        val raw = modForOwn.additionalSlowness(
+            ownerPlayerId = field.key.ownerId,
+            movementType = field.key.movementType,
+            clearanceBand = field.key.clearanceBand,
+            col = idx % w,
+            row = idx / w,
+            baseSlowness = ChunkedFlowFieldAdapter.BASE_STEP_COST,
+            congestionPenalty = field.congestionPenalty[idx].toFloat(),
+        )
+        if (raw.isFinite() && raw > 0f) min(raw, 1_000_000f).toDouble() else 0.0
+    } else 0.0
     val ownCellExtraWorld = ((field.congestionPenalty[idx].toDouble() +
+        ownModExtra +
         if (field.key.smallYieldsWideCorridor && field.wideYieldMask[idx]) ChunkedFlowFieldAdapter.WIDE_CORRIDOR_YIELD_SURCHARGE.toDouble() else 0.0) /
         ChunkedFlowFieldAdapter.BASE_STEP_COST) * minTile
     val directGoalClear = (remainingWorld - ownCellExtraWorld) <= goalDist * 1.25 + minTile * 3.0 &&
@@ -536,7 +550,9 @@ internal fun ChunkedFlowFieldAdapter.segmentClearAndTollFree(
     allowOwnCellToll: Boolean = false,
 ): Boolean {
     if (!segmentClearWithHull(terrain, terrainHull, from, to, routeR, terrainR)) return false
-    val checkToll = field.anyCongestionActive || field.key.smallYieldsWideCorridor
+    val mod = flowCostModulator
+    val checkModToll = field.anyModulatorTollActive && mod != null
+    val checkToll = field.anyCongestionActive || field.key.smallYieldsWideCorridor || checkModToll
     if (!checkToll) return true
 
     val w = field.width
@@ -560,6 +576,18 @@ internal fun ChunkedFlowFieldAdapter.segmentClearAndTollFree(
         if (allowOwnCellToll && idx == startIdx) continue
         if (field.congestionPenalty[idx] > 0) return false
         if (checkYield && field.wideYieldMask[idx]) return false
+        if (checkModToll) {
+            val extra = mod.additionalSlowness(
+                ownerPlayerId = field.key.ownerId,
+                movementType = field.key.movementType,
+                clearanceBand = field.key.clearanceBand,
+                col = c,
+                row = r,
+                baseSlowness = ChunkedFlowFieldAdapter.BASE_STEP_COST,
+                congestionPenalty = field.congestionPenalty[idx].toFloat(),
+            )
+            if (extra.isFinite() && extra > 0f) return false
+        }
     }
     return true
 }

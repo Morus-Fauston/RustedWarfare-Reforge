@@ -25,6 +25,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class RectangularManeuverTest {
     private val hull = MovementCollisionShape.Rectangle(102.0, 20.0)

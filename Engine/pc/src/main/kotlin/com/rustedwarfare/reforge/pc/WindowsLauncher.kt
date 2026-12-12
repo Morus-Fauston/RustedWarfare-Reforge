@@ -8,12 +8,10 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3WindowAdapter
 import com.badlogic.gdx.utils.Os
 import com.badlogic.gdx.utils.SharedLibraryLoader
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.ClientEvidence
+import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
 import com.rustedwarfare.reforge.client.DemoStartupScreen
 import com.rustedwarfare.reforge.client.ReforgeVersion
-import com.rustedwarfare.reforge.client.UserSettingsCliOverrides
 import com.rustedwarfare.reforge.client.UserSettingsStore
-import com.rustedwarfare.reforge.client.record
 import org.lwjgl.glfw.GLFWNativeWin32
 import org.lwjgl.system.JNI
 import org.lwjgl.system.windows.User32
@@ -252,7 +250,7 @@ fun main(args: Array<String>) {
             try {
                 val userSettingsStore = UserSettingsStore(
                     file = UserSettingsStore.desktopDefaultFile(effectiveLocalAppData, System.getProperty("user.home")),
-                    cliOverrides = UserSettingsCliOverrides(
+                    cliOverrides = UserSettingsStore.CliOverrides(
                         language = options.cliLanguage,
                         themeId = options.cliThemeId,
                     ),

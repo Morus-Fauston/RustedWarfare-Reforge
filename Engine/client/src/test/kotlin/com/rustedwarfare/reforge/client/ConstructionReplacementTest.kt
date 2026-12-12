@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class ConstructionReplacementTest {
     @Test fun unsafe_envelopes_stale_worlds_permissions_and_invalid_schedules_never_preclear() {

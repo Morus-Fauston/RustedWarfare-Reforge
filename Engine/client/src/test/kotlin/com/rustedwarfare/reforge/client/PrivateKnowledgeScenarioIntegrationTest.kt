@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.client.demo.DemoMoveOracle
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 class PrivateKnowledgeScenarioIntegrationTest {
     private fun scenario(): Scenario = ControlledScenario.load(

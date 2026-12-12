@@ -1,21 +1,11 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.content.ContentLoader
-import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
-import com.rustedwarfare.reforge.core.sim.InitResult
-import com.rustedwarfare.reforge.core.sim.MassNavBeachLandingBenchmark
-import com.rustedwarfare.reforge.core.sim.MutableUnit
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
-import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
-import com.rustedwarfare.reforge.core.sim.SimHotspotCollector
-import com.rustedwarfare.reforge.core.sim.SimHotspotStage
-import com.rustedwarfare.reforge.core.sim.SimulationContext
-import com.rustedwarfare.reforge.core.sim.Step
 import com.rustedwarfare.reforge.core.sim.TestContentFactory
-import java.lang.management.ManagementFactory
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
@@ -34,8 +24,7 @@ import kotlin.test.assertTrue
  *    exact ordering/content equivalence vs `FrozenSpatialUnit` & `queryFrozenTopKInto`, plus `fork()` isolation;
  * 3. `UnitNavigationState.mutateNavHot` in-place scalar updates (zero per-substep `copy()`) with
  *    strict `forkCopy()` rollback isolation and immutability of `UnitNavigationState.EMPTY`;
- * 4. `ContactSlotState` zero-hash `navSlot`-indexed contact table & O(1) epoch reset;
- * 5. 500-ship single-step latency & allocation micro-benchmark on `MassNavBeachLandingBenchmark`.
+ * 4. `ContactSlotState` zero-hash `navSlot`-indexed contact table & O(1) epoch reset.
  */
 class EngP027003HotStateSoAAndKernelTest {
 
@@ -438,63 +427,5 @@ class EngP027003HotStateSoAAndKernelTest {
         assertFalse(translations.isSettled(u1.unitId))
         assertFalse(translations.isSettled(newborn.unitId))
         assertTrue(translations.effectiveOwnLimitOf(u1).isNaN())
-    }
-
-    @Test
-    fun five_hundred_ship_single_step_soa_micro_benchmark_runs_cleanly_and_reports_metrics() {
-        val defs = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value.units
-        val entry = ScenarioCatalog.massBenchmarkEntries().first { it.id == MassNavBeachLandingBenchmark.SCENE_ID_BENCH_A }
-        val scenario = entry.buildScenario(defs)
-        assertEquals(500, scenario.units.size)
-        val init = SimulationContext.initialize(scenario)
-        assertTrue(init is InitResult.Accepted)
-        val ctx = init.context
-        val collector = SimHotspotCollector()
-        ctx.hotspotCollector = collector
-        val warmupSteps = 40
-        val measureSteps = 160
-        val totalSteps = warmupSteps + measureSteps
-        val stepNanos = LongArray(measureSteps)
-        val stageTotals = LongArray(SimHotspotStage.entries.size)
-        val sunBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-        val allocSupported = sunBean?.isThreadAllocatedMemorySupported == true
-        var allocStart = 0L
-        var allocEnd = 0L
-        try {
-            entry.issueOrders(ctx)
-            for (s in 0 until totalSteps) {
-                entry.onStep(ctx, s.toLong())
-                if (s == warmupSteps && sunBean != null && allocSupported) {
-                    allocStart = sunBean.currentThreadAllocatedBytes
-                }
-                collector.reset()
-                val t0 = System.nanoTime()
-                ctx.advanceInternal(Step(s.toLong(), 1.0, "sim-tick"), materializeObservation = false) {}
-                val dt = System.nanoTime() - t0
-                if (s >= warmupSteps) {
-                    stepNanos[s - warmupSteps] = dt
-                    collector.drainTo(stageTotals)
-                }
-            }
-            if (sunBean != null && allocSupported) {
-                allocEnd = sunBean.currentThreadAllocatedBytes
-            }
-        } finally {
-            ctx.close()
-        }
-        val sortedMs = stepNanos.map { it / 1_000_000.0 }.sorted()
-        val meanMs = sortedMs.average()
-        val p50Ms = sortedMs[(sortedMs.size - 1) / 2]
-        val p95Ms = sortedMs[((sortedMs.size - 1) * 0.95).toInt()]
-        val avoidMs = stageTotals[SimHotspotStage.NAV_AVOID.ordinal] / 1_000_000.0 / measureSteps
-        val contactMs = stageTotals[SimHotspotStage.SIM_CONTACT.ordinal] / 1_000_000.0 / measureSteps
-        val bytesPerStep = if (allocSupported) (allocEnd - allocStart) / measureSteps else -1L
-        assertTrue(meanMs > 0.0 && meanMs.isFinite())
-        println(
-            "[ENG-P027-003 500-ship Bench-A micro-bench] steps=$measureSteps meanStepMs=${"%.3f".format(meanMs)} " +
-                "p50Ms=${"%.3f".format(p50Ms)} p95Ms=${"%.3f".format(p95Ms)} " +
-                "navAvoidMeanMs=${"%.3f".format(avoidMs)} navContactMeanMs=${"%.3f".format(contactMs)} " +
-                "allocBytesPerStep=$bytesPerStep",
-        )
     }
 }

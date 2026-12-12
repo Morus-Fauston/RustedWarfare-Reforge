@@ -27,6 +27,13 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EngP018006HudAdaptiveAndTooltipTest {
 
@@ -81,9 +88,9 @@ class EngP018006HudAdaptiveAndTooltipTest {
 
     @Test
     fun staticAuditConfirmsZeroTooltipRegexScrapingAndZeroFakeUnitHardcoding() {
-        val hudModelsSrc = Files.readString(clientSourceFile("HudActionModels.kt"))
-        val actionPresSrc = Files.readString(clientSourceFile("ActionPresentation.kt"))
-        val hudPanelSrc = Files.readString(clientSourceFile("HudActionPanel.kt"))
+        val hudModelsSrc = Files.readString(clientSourceFile("hud/HudActionModels.kt"))
+        val actionPresSrc = Files.readString(clientSourceFile("session/ActionPresentation.kt"))
+        val hudPanelSrc = Files.readString(clientSourceFile("hud/HudActionPanel.kt"))
 
         assertFalse(hudModelsSrc.contains("Regex("), "HudActionModels.kt must not contain Regex scraping")
         assertFalse(hudModelsSrc.contains("parseActionCost"), "HudActionModels.kt must not contain parseActionCost")

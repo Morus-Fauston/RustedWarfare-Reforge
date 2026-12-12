@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
 
 class ResourceImageComposerTest {
     private val body = ResourceId.parse("reforge:units/c_tank/body")

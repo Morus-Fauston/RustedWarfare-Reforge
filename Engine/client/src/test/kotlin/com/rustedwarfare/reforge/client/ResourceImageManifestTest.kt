@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
 
 class ResourceImageManifestTest {
     private val id = "reforge:units/c_tank/body"

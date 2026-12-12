@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.LoadedContentSet
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class EconomicBranchHudTest {
     @Test fun branch_cards_use_real_queue_commands_and_remember_the_current_form() {

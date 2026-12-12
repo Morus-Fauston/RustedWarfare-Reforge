@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MoveArrivalSessionTest {
     @Test fun a_mixed_move_reports_both_the_mobile_arrival_and_the_enclosed_rejection() {

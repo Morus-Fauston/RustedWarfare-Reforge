@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 class DiagnosticRecordTest {
     private class Output : DiagnosticOutput {

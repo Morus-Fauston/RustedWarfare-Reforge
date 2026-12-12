@@ -6,6 +6,9 @@ import com.badlogic.gdx.InputMultiplexer
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class SandboxInputTest {
     @Test fun actual_multiplexer_keeps_stage_owned_press_and_panel_release_out_of_map_clicks() {

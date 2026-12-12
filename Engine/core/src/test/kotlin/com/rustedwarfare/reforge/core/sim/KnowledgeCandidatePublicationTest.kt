@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.knowledge.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 
 /** Publication seam test: the observer fails after complete, valid knowledge preparation. */
 class KnowledgeCandidatePublicationTest {

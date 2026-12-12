@@ -6,6 +6,8 @@ import java.nio.file.Path
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class MechFactoryBehaviorTest {
     // Merged from MechFactoryDirectHitTest

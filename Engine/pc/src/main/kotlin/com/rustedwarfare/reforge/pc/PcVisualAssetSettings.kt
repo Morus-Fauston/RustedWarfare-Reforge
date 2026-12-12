@@ -1,17 +1,16 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.PreparedVisualAssets
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSettings
-import com.rustedwarfare.reforge.client.VisualAssetSource
-import com.rustedwarfare.reforge.client.BuiltInResourcePacks
-import com.rustedwarfare.reforge.client.ResourceImageComposer
-import com.rustedwarfare.reforge.client.ResourceImageLayer
-import com.rustedwarfare.reforge.client.ResourceImagePreparation
-import com.rustedwarfare.reforge.client.PreparedImagePack
-import com.rustedwarfare.reforge.client.ContentPackChoice
-import com.rustedwarfare.reforge.client.contentPackVisuals
-import com.rustedwarfare.reforge.client.ResourceSoundComposer
+import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSettings
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.BuiltInResourcePacks
+import com.rustedwarfare.reforge.client.assets.ResourceImageComposer
+import com.rustedwarfare.reforge.client.assets.ResourceImageLayer
+import com.rustedwarfare.reforge.client.assets.ResourceImagePreparation
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.assets.ResourceSoundComposer
 import java.nio.file.Path
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
@@ -31,7 +30,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
     private val importer = PcResourcePackImporter(cache)
     private val acceptedResources = PcAcceptedResourceStore(cache, imageExtractionMove, ::originalQualificationBasis)
     private val finishedOriginal = PcOriginalPreparedPack(cache, imageExtractionMove)
-    private var lastCompleteExtraction: Pair<com.rustedwarfare.reforge.client.ResourcePackCatalogEntry, PreparedImagePack>? = null
+    private var lastCompleteExtraction: Pair<com.rustedwarfare.reforge.client.assets.ResourcePackSelection.CatalogEntry, PreparedImagePack>? = null
     private val originalProducerBasis by lazy {
         PcTrustedOutputIndex.currentProducers().toSortedMap().entries.joinToString("\u0000") { "${it.key}=${it.value}" }
     }
@@ -100,7 +99,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             preparationPath = PcResourcePreparationPath.FULL_AUDIT
             preparationStatus = "Preparing built-in pictures..."
             val placeholderBase = placeholders.prepare(resolved.copy(source = VisualAssetSource.PLACEHOLDER))
-            val composedBase = com.rustedwarfare.reforge.client.BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
+            val composedBase = com.rustedwarfare.reforge.client.assets.BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
             val base = composedBase.base
             val builtinImages = composedBase.builtinImages
             val baseImages = composedBase.baseImages
@@ -111,8 +110,8 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             val saved = if (key != null && inputs != null && trustedOutputs.identity != null)
                 diskAudits.read(roots, requireNotNull(trustedOutputs.identity)).orEmpty() else emptyList()
             lastDiskReuseReason = trustedOutputs.unavailableReason ?: if (saved.isEmpty()) "No compatible published audit" else null
-            val restoredContracts = mutableMapOf<String, Map<com.rustedwarfare.reforge.client.ResourceId,
-                com.rustedwarfare.reforge.client.ResourceImageDeclaration>>()
+            val restoredContracts = mutableMapOf<String, Map<com.rustedwarfare.reforge.client.assets.ResourceId,
+                com.rustedwarfare.reforge.client.assets.ResourceImageDeclaration>>()
             val users = resolved.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }.map { id ->
                 val expected = resolved.packs.catalog.single { it.id == id }
                 if (acceptedResources.owns(expected.manifest)) {
@@ -171,9 +170,9 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
                 resolved.packs.enabled.map(layers::getValue))
             preparationStatus = "Checking prepared resources before loading..."
             val sounds = ResourceSoundComposer.compose(images)
-            val used = (base.resourcePack.resources.keys.map { images.images.getValue(it).path } + sounds.sounds.values.map { it.path }).toSet()
+            val used = (base.resourceIds.map { images.images.getValue(it).path } + sounds.sounds.values.map { it.path }).toSet()
             val userPackRootsHighToLow = users.mapNotNull { it.manifest.parent }
-            val themePatches = mutableListOf<com.rustedwarfare.reforge.client.UiThemePatch>()
+            val themePatches = mutableListOf<com.rustedwarfare.reforge.client.assets.UiThemePatch>()
             val unmanagedThemeHashes = linkedMapOf<Pair<Path, String>, Triple<Int, Long, String>>()
             val unmanagedAbsentThemes = mutableListOf<Path>()
             fun readBoundedFile(file: Path, limit: Int): ByteArray = Files.newInputStream(file).use {
@@ -181,12 +180,12 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             }.also {
                 require(it.size <= limit) { "UI_THEME_INVALID: $file: File exceeds $limit byte limit" }
             }
-            fun recordUnmanagedPatchAssets(root: Path, relThemeFile: String, themeBytes: ByteArray, patch: com.rustedwarfare.reforge.client.UiThemePatch) {
-                val themeLimit = com.rustedwarfare.reforge.client.UiThemeComposer.MAX_THEME_BYTES
+            fun recordUnmanagedPatchAssets(root: Path, relThemeFile: String, themeBytes: ByteArray, patch: com.rustedwarfare.reforge.client.assets.UiThemePatch) {
+                val themeLimit = com.rustedwarfare.reforge.client.assets.UiThemeComposer.MAX_THEME_BYTES
                 unmanagedThemeHashes[root to relThemeFile] =
                     Triple(themeLimit, themeBytes.size.toLong(), visualHash(themeBytes))
                 for (relAsset in patch.assets.values.filterNotNull().distinct()) {
-                    val assetFile = com.rustedwarfare.reforge.client.UiThemeComposer.resolveStrictPackFile(root, relAsset) ?: continue
+                    val assetFile = com.rustedwarfare.reforge.client.assets.UiThemeComposer.resolveStrictPackFile(root, relAsset) ?: continue
                     val assetLimit = 16 * 1024 * 1024
                     val assetBytes = if (inputs != null) inputs.read(assetFile, assetLimit) else readBoundedFile(assetFile, assetLimit)
                     unmanagedThemeHashes[root to relAsset] = Triple(assetLimit, assetBytes.size.toLong(), visualHash(assetBytes))
@@ -205,14 +204,14 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
                         if (bPatch != null && bBytes != null) {
                             recordUnmanagedPatchAssets(
                                 root,
-                                com.rustedwarfare.reforge.client.UiThemeComposer.PACK_THEME_FILE,
+                                com.rustedwarfare.reforge.client.assets.UiThemeComposer.PACK_THEME_FILE,
                                 bBytes,
                                 bPatch,
                             )
                         }
                         for (opt in pack.metadata.options) {
                             val chosen = opt.resolveValueOrDefault(resolved.optionsFor(pack.metadata.id.value)[opt.id])
-                            val varOverlay = pack.variants[com.rustedwarfare.reforge.client.PackVariantKey(opt.id, chosen)]
+                            val varOverlay = pack.variants[com.rustedwarfare.reforge.client.assets.PackVariantKey(opt.id, chosen)]
                             val vPatch = varOverlay?.uiThemePatch
                             val vBytes = varOverlay?.uiThemeRawBytes
                             val vRel = varOverlay?.uiThemeSourceRelPath
@@ -223,47 +222,47 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
                     }
                     continue
                 }
-                val themeFile = com.rustedwarfare.reforge.client.UiThemeComposer.resolveStrictPackFile(
+                val themeFile = com.rustedwarfare.reforge.client.assets.UiThemeComposer.resolveStrictPackFile(
                     root,
-                    com.rustedwarfare.reforge.client.UiThemeComposer.PACK_THEME_FILE,
+                    com.rustedwarfare.reforge.client.assets.UiThemeComposer.PACK_THEME_FILE,
                 )
                 if (themeFile == null) {
                     if (!pack.clientHeld) unmanagedAbsentThemes.add(root)
                     continue
                 }
-                val themeLimit = com.rustedwarfare.reforge.client.UiThemeComposer.MAX_THEME_BYTES
+                val themeLimit = com.rustedwarfare.reforge.client.assets.UiThemeComposer.MAX_THEME_BYTES
                 val themeBytes = if (!pack.clientHeld && inputs != null) {
                     inputs.read(themeFile, themeLimit)
                 } else {
                     readBoundedFile(themeFile, themeLimit)
                 }
-                val patch = com.rustedwarfare.reforge.client.UiThemePatch.read(themeBytes, themeFile.toString(), requireFull = false)
+                val patch = com.rustedwarfare.reforge.client.assets.UiThemePatch.read(themeBytes, themeFile.toString(), requireFull = false)
                 themePatches += patch
                 if (!pack.clientHeld) {
-                    recordUnmanagedPatchAssets(root, com.rustedwarfare.reforge.client.UiThemeComposer.PACK_THEME_FILE, themeBytes, patch)
+                    recordUnmanagedPatchAssets(root, com.rustedwarfare.reforge.client.assets.UiThemeComposer.PACK_THEME_FILE, themeBytes, patch)
                 }
             }
             val baseThemeChoice = com.rustedwarfare.reforge.client.BuiltInUiThemeId.fromCodeOrDefault(
                 resolved.optionsFor(VisualAssetSource.PLACEHOLDER.resourcePackId)[com.rustedwarfare.reforge.client.UserSettings.BASE_THEME_OPTION_ID],
                 com.rustedwarfare.reforge.client.BuiltInUiThemeId.DARK,
             )
-            val composedTheme = com.rustedwarfare.reforge.client.UiThemeComposer.compose(
+            val composedTheme = com.rustedwarfare.reforge.client.assets.UiThemeComposer.compose(
                 overridesHighToLow = themePatches,
-                base = com.rustedwarfare.reforge.client.UiTheme.builtIn(baseThemeChoice),
+                base = com.rustedwarfare.reforge.client.assets.UiTheme.builtIn(baseThemeChoice),
             )
-            val themeAssetResolver = com.rustedwarfare.reforge.client.UiThemeAssetResolver(userPackRootsHighToLow)
+            val themeAssetResolver = com.rustedwarfare.reforge.client.assets.UiThemeAssetResolver(userPackRootsHighToLow)
             fun verifyUnmanagedThemes() {
                 for (absentRoot in unmanagedAbsentThemes) {
-                    val nowPresent = com.rustedwarfare.reforge.client.UiThemeComposer.resolveStrictPackFile(
+                    val nowPresent = com.rustedwarfare.reforge.client.assets.UiThemeComposer.resolveStrictPackFile(
                         absentRoot,
-                        com.rustedwarfare.reforge.client.UiThemeComposer.PACK_THEME_FILE,
+                        com.rustedwarfare.reforge.client.assets.UiThemeComposer.PACK_THEME_FILE,
                     )
                     require(nowPresent == null) { "RESOURCE_PACK_SOURCE_CHANGED: $nowPresent: Theme appeared after checking; check this pack again" }
                 }
                 for ((keyPair, expected) in unmanagedThemeHashes) {
                     val (parentRoot, rel) = keyPair
                     val (limit, expectedSize, expectedSha) = expected
-                    val rechecked = com.rustedwarfare.reforge.client.UiThemeComposer.resolveStrictPackFile(parentRoot, rel)
+                    val rechecked = com.rustedwarfare.reforge.client.assets.UiThemeComposer.resolveStrictPackFile(parentRoot, rel)
                     require(rechecked != null) { "RESOURCE_PACK_SOURCE_CHANGED: $parentRoot/$rel: Theme resource missing after checking" }
                     val currentBytes = readBoundedFile(rechecked, limit)
                     require(currentBytes.size.toLong() == expectedSize && visualHash(currentBytes) == expectedSha) {
@@ -314,7 +313,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
         preparationDiagnostics = mapOf("path" to preparationPath.name, "wholePackImports" to fullPackImports,
             "externalSourceTreeRoots" to roots.map { it.toString() }, "acceptedVersions" to acceptedVersions,
             "activeProfileId" to result.profileId,
-            "activeUnitVisualCount" to result.units.size, "resolvedUnitImageCount" to (result.resolvedImages?.images?.keys?.count { it.value.startsWith("reforge:units/") } ?: 0),
+            "activeUnitVisualCount" to result.unitVisualCount, "resolvedUnitImageCount" to (result.resolvedImages?.images?.keys?.count { it.value.startsWith("reforge:units/") } ?: 0),
             "boundary" to "Worker branch receipt; media integrity checks remain on selected fixed paths")
         return result
     }

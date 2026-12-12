@@ -7,6 +7,7 @@ import com.rustedwarfare.reforge.core.sim.SimulationContext
 import java.nio.file.Files
 import kotlin.math.hypot
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.*
 
 class DemoScenarioTest {
     @Test fun `packaged authored content parses into fifty valid independent spawns`() {

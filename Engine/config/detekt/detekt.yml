@@ -4,7 +4,7 @@
 
 config:
   validation: true
-  warningsAsErrors: false
+  warningsAsErrors: true
 
 complexity:
   active: true
@@ -12,11 +12,21 @@ complexity:
     active: true
     allowedLines: 950
   TooManyFunctions:
-    active: false
+    active: true
+    allowedFunctionsPerFile: 75
+    allowedFunctionsPerClass: 75
+    allowedFunctionsPerInterface: 75
+    allowedFunctionsPerObject: 75
+    allowedFunctionsPerEnum: 75
+    ignoreDeprecated: false
+    ignorePrivate: true
+    ignoreOverridden: true
   LongMethod:
-    active: false
+    active: true
+    allowedLines: 320
   CyclomaticComplexMethod:
-    active: false
+    active: true
+    allowedComplexity: 110
   NestedBlockDepth:
     active: true
     allowedDepth: 7

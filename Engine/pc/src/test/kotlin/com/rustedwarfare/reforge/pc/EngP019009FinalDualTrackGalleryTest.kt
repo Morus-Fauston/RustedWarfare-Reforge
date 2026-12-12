@@ -2,13 +2,13 @@ package com.rustedwarfare.reforge.pc
 
 import org.junit.jupiter.api.Tag
 
-import com.rustedwarfare.reforge.client.SandboxRenderResources
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.render.SandboxRenderResources
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.LoadedContentPack
-import com.rustedwarfare.reforge.core.sim.UnitExhibitionGallery
+import com.rustedwarfare.reforge.core.sim.benchmarks.UnitExhibitionGallery
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import java.nio.file.Files
 import java.nio.file.Path
@@ -79,8 +79,8 @@ class EngP019009FinalDualTrackGalleryTest {
         val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
         val hasSteamOriginal = Files.isRegularFile(steamRoot.resolve("game-lib.jar"))
         val origFixture = if (hasSteamOriginal) ResourceImagePackApplicationFixture() else null
-        var phFuture: CompletableFuture<com.rustedwarfare.reforge.client.PreparedVisualAssets>? = null
-        var origFuture: CompletableFuture<com.rustedwarfare.reforge.client.PreparedVisualAssets>? = null
+        var phFuture: CompletableFuture<com.rustedwarfare.reforge.client.assets.PreparedVisualAssets>? = null
+        var origFuture: CompletableFuture<com.rustedwarfare.reforge.client.assets.PreparedVisualAssets>? = null
         try {
             // Overlap independent content/simulation work with placeholder & original visual preparation.
             phFuture = CompletableFuture.supplyAsync {

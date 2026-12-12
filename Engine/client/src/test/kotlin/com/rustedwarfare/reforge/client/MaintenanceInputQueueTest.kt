@@ -5,6 +5,10 @@ import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class MaintenanceInputQueueTest {
     @Test fun escape_cancels_only_placement_after_two_real_shift_orders_and_stop_alone_clears_the_tasks() {

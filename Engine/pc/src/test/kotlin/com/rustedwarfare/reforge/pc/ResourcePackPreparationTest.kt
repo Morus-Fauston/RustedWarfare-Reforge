@@ -7,6 +7,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.diagnostics.*
 
 class ResourcePackPreparationTest {
     @Test fun a_local_qualified_flag_does_not_replace_a_new_backends_audit_but_same_process_reuse_is_reported() {

@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Group
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.hud.*
 
 class DrawnActionLayoutTest {
     private val frame = ActionLayoutFrame(1, 2, listOf("u"), mapOf("u" to "owned"), 1,

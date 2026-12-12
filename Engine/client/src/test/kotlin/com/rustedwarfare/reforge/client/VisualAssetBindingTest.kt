@@ -8,6 +8,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertFailsWith
 import com.rustedwarfare.reforge.client.demo.DemoScenario
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.client.session.*
 
 class VisualAssetBindingTest {
     @Test fun coastal_ground_can_mark_its_third_tile_as_a_rock() {

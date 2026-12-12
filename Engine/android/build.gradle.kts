@@ -386,3 +386,13 @@ tasks.register("verifySandboxHostChecks") {
     description = "Run all four supported main-method Android host harnesses; not a JUnit/device result."
     dependsOn(sandboxHostChecks)
 }
+
+// Allow Android unit tests (white-box GLES2/launcher verification) to inspect :client internals
+// without widening the production :android/src/main API surface.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.contains("UnitTest")) {
+        val clientMainClasses = project(":client").tasks.named("compileKotlin").map { it.outputs.files }
+        val clientJar = project(":client").tasks.named("jar").map { it.outputs.files }
+        friendPaths.from(clientMainClasses, clientJar)
+    }
+}

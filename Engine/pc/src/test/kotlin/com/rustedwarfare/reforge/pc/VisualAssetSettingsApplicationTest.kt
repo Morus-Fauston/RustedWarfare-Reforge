@@ -1,7 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
-import com.rustedwarfare.reforge.client.VisualAssetSelection
-import com.rustedwarfare.reforge.client.VisualAssetSource
+import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
+import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

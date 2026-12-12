@@ -10,6 +10,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import com.rustedwarfare.reforge.core.sim.combat.*
 
 /**
  * Pure Kotlin diagnostic geometry projector (ADR-012 / ENG-P016-001).

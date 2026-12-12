@@ -20,6 +20,10 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.input.*
 
 /**
  * Real-OpenGL visual verification & screenshot capture for `UI-P006-004` (`GOV-09` mandatory visual gate):

@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.navigation.*
 
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class NautilusSharedQueueTest {
     @Test fun naval_interceptor_rounds_share_the_moving_factory_queue_and_refund_the_last_order() = WaterTestScene.withMap { map ->

@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * UI-P003-003 自有公开占位单位素材全量自动化完整性测试：

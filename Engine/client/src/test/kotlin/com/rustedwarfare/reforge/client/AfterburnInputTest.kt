@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
+import com.rustedwarfare.reforge.client.session.*
 
 class AfterburnInputTest {
     @Test fun an_owned_release_queues_once_and_stale_selection_disabled_and_inactive_presses_do_nothing() {
