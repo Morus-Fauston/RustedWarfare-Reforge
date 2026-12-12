@@ -13,7 +13,7 @@ import java.security.MessageDigest
  * (`ADR-024 §2.4` / `ENG-P027-007`).
  */
 object ResearchStateHash {
-    const val RESEARCH_ENGINE_VERSION: String = "v0.9.26"
+    const val RESEARCH_ENGINE_VERSION: String = "v0.9.27"
 
     /** Hashes only the sorted unit motion/health and projectile coordinates listed below, plus step/time. */
     fun observationSha256(obs: Observation): String {

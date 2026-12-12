@@ -1,6 +1,9 @@
 package com.rustedwarfare.reforge.research
 
+import com.rustedwarfare.reforge.core.content.FactoryExitProfile
+import com.rustedwarfare.reforge.core.content.MaintenanceProfile
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.FlowCostModulator
 import com.rustedwarfare.reforge.core.navigation.LocalAvoidancePolicy
@@ -75,6 +78,17 @@ internal object InputCodec {
 
     fun definitions(defs: Map<String, UnitDefinition>) = JsonObject().apply {
         for ((id, definition) in defs.toSortedMap()) add(id, sha256(value(definition).toString()))
+    }
+
+    /** Inputs to the construction distance check. Turning and actual working remain separate observations. */
+    fun workProfiles(defs: Map<String, UnitDefinition>) = JsonObject().apply {
+        for ((id, def) in defs.toSortedMap()) {
+            val water = def.production?.exitProfile == FactoryExitProfile.NATIVE_SEA ||
+                (def.building != null && def.foundationMovementType == MovementType.WATER)
+            add(id, JsonObject().add("building", def.building != null).add("water", water)
+                .add("nativeBay", def.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY)
+                .add("range", value(def.builder?.range)).add("bonus", value(def.builder?.buildingRangeBonus)))
+        }
     }
 
     fun scene(s: Scenario): JsonObject = JsonObject().apply {
@@ -178,6 +192,7 @@ internal class RunInputs(
         .add("gates", InputCodec.value(spec.gates))
         .add("safetyInterval", spec.safetySampleInterval).add("assertSafety", spec.assertSafetyInvariants)
         .add("scene", scene).add("definitionHashes", definitions)
+        .add("workProfiles", InputCodec.workProfiles(scenario.unitDefinitions))
     private val missing = buildList {
         if (spec.provenance.requestedSelection == null) add("selection")
         if (spec.provenance.resolvedLayers == null) add("resolvedLayers")

@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.research
 
 import com.rustedwarfare.reforge.core.sim.Observation
+import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.StepSample
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.io.Closeable
@@ -14,16 +15,23 @@ import org.hjson.JsonArray
 import org.hjson.JsonObject
 import org.hjson.JsonValue
 
-private const val FORMAT = "kinematics-trace/1"
-private val stages = listOf("submission", "container", "slots", "units", "projectiles", "results", "events")
+private const val FORMAT = "kinematics-trace/2"
+private val stages = listOf(
+    "submission", "planning", "searches", "container", "slots", "motion", "units",
+    "projectiles", "work", "results", "events", "passages",
+)
 
-private fun unitRow(unit: UnitObservation) = with(unit) {
+internal fun unitRow(unit: UnitObservation) = with(unit) {
     JsonObject().add("id", unitId).add("owner", ownerPlayerId).add("type", typeId).add("alive", alive)
         .add("x", InputCodec.value(position.x)).add("y", InputCodec.value(position.y))
         .add("heading", InputCodec.value(heading)).add("speed", InputCodec.value(speed))
+        .add("slideVelocity", InputCodec.value(flightPose?.velocity ?: hoverPose?.velocity))
         .add("height", InputCodec.value(height)).add("health", InputCodec.value(health))
         .add("target", InputCodec.value(moveTarget)).add("movement", movementState.name)
-        .add("tasks", InputCodec.value(tasks))
+        .add("constructionProgress", InputCodec.value(constructionProgress))
+        .add("constructionTarget", InputCodec.value(constructionTargetId))
+        .add("tasks", InputCodec.value(tasks)).add("arrival", InputCodec.value(moveArrival))
+        .add("pathLength", pathPoints.size).add("waypoint", InputCodec.value(pathPoints.firstOrNull()))
 }
 
 private fun semantic(rows: JsonArray): JsonObject = JsonObject().apply {
@@ -34,7 +42,12 @@ private fun semantic(rows: JsonArray): JsonObject = JsonObject().apply {
     }
 }
 
-private fun frame(step: StepSample, obs: Observation): JsonObject {
+private fun frame(
+    step: StepSample,
+    obs: Observation,
+    context: SimulationContext?,
+    passages: List<PassageEvent>,
+): JsonObject {
     val commands = JsonArray()
     for ((action, group, result) in step.submissions) {
         commands.add(JsonObject().add("action", InputCodec.value(action))
@@ -52,9 +65,32 @@ private fun frame(step: StepSample, obs: Observation): JsonObject {
             .add("x", InputCodec.value(it.position.x)).add("y", InputCodec.value(it.position.y))
             .add("height", InputCodec.value(it.height)))
     }
+    val planning = context?.drainPlanningWorkDiagnostics(context.world).orEmpty()
+    val searches = JsonArray()
+    val durations = JsonArray()
+    for (sample in context?.drainPathDiagnostics(context.world).orEmpty()) {
+        val facts = InputCodec.value(sample).asObject()
+        facts.remove("inputPreparationNanos")
+        facts.remove("searchNanos")
+        searches.add(facts)
+        durations.add(JsonArray().add(sample.inputPreparationNanos.toString()).add(sample.searchNanos.toString()))
+    }
+    val motion = JsonArray()
+    for (sample in context?.drainMotionDiagnostics(context.world).orEmpty()) {
+        motion.add(JsonObject().add("unit", sample.unitId).add("origin", InputCodec.value(sample.originMoveId))
+            .add("commandTarget", InputCodec.value(sample.commandTargetBefore))
+            .add("before", InputCodec.value(sample.positionBefore)).add("completed", sample.normalCompletion)
+            .add("terrain", sample.terrainDisposition.name).add("contactLimited", sample.unitContactLimited)
+            .add("aim", InputCodec.value(sample.steeringAim)))
+    }
+    val transitions = JsonArray()
+    passages.forEach { transitions.add(it.json()) }
     return JsonObject().add("step", step.step).add("time", InputCodec.value(obs.simulationTime))
-        .add("submission", commands).add("container", buckets).add("slots", InputCodec.value(step.slots))
+        .add("submission", commands).add("planning", InputCodec.value(planning))
+        .add("searches", searches).add("searchDurationsNs", durations).add("motion", motion)
+        .add("passages", transitions).add("container", buckets).add("slots", InputCodec.value(step.slots))
         .add("units", units).add("projectiles", projectiles)
+        .add("work", InputCodec.value(obs.construction?.workers.orEmpty()))
         .add("results", InputCodec.value(obs.actionResults)).add("events", InputCodec.value(obs.events))
 }
 
@@ -83,12 +119,18 @@ internal class RunTraceWriter(directory: Path, match: Int) : Closeable {
         write(JsonObject().add("format", FORMAT).add("input", receipt).add("environment", environment)
             .add("ordinal", "zero-based array index in each step and stage")
             .add("units", "scene coordinates, sim-tick, degrees, IEEE hex strings, decimal int64")
-            .add("coverage", "host submissions, beginStep tables and slots, published motion/tasks, projectile positions, results and events"))
+            .add("coverage", "host submissions, planning, motion, slots, published tasks, projectiles, results, events and passages")
+            .add("searchDurationsNs", "preparation and search by ordinal, excluded from deterministic comparison"))
     }
 
-    fun record(sample: StepSample, obs: Observation) {
+    fun record(
+        sample: StepSample,
+        obs: Observation,
+        context: SimulationContext? = null,
+        passages: List<PassageEvent> = emptyList(),
+    ) {
         require(sample.step == count.toLong() && obs.stepIndex == sample.step)
-        val row = frame(sample, obs)
+        val row = frame(sample, obs, context, passages)
         write(row.add("sha256", summaries(row)))
         count++
     }
@@ -136,6 +178,7 @@ internal class RunTraceReader(file: Path) : Closeable {
         if (count == expected) return null
         val row = next()
         require(row["step"].asLong() == count.toLong()) { "Missing or repeated step at $count" }
+        require(row["searchDurationsNs"].asArray().size() == row["searches"].asArray().size())
         require(row["time"].isString && summaries(row) == row["sha256"]) { "Invalid stage at $count" }
         count++
         return row

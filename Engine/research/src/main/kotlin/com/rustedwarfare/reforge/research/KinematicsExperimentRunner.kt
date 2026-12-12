@@ -108,10 +108,10 @@ object KinematicsExperimentRunner {
 
         for ((match, seed) in spec.seeds.withIndex()) {
             val scenario = scenarioFactory(seed)
-            val mobileCount = scenario.units.count { u ->
+            val mobileIds = scenario.units.filter { u ->
                 val def = scenario.unitDefinitions[u.typeId]
                 def != null && def.building == null && def.movement.type != MovementType.NONE
-            }
+            }.map { it.unitId }
             val init = SimulationContext.initialize(scenario, spec.config)
             check(init is InitResult.Accepted) { "Scenario '${scenario.scenarioId}' (seed=$seed) failed init: $init" }
             val ctx = init.context
@@ -123,15 +123,19 @@ object KinematicsExperimentRunner {
                 val identity = RunInputs(spec, scenario, ctx, gitSha, match, seed, priorWarmup)
                 inputs.add(identity)
                 identity.receipt.add("trace", traceDirectory != null)
+                identity.receipt.add("initialMobileIds", InputCodec.value(mobileIds))
                 if (traceDirectory != null) {
-                    ctx.enableStepDiagnostics(ctx.world)
+                    ctx.enableStepDiagnostics(world)
+                    ctx.enablePlanningWorkDiagnostics(world)
+                    ctx.enablePathDiagnostics(world)
+                    ctx.enableMotionDiagnostics(world)
                     trace = RunTraceWriter(traceDirectory, match)
                     trace.begin(identity.receipt, host)
                 }
                 orderIssuer(ctx)
 
                 val collector = KinematicsMetricsCollector(
-                    totalMobileUnits = mobileCount,
+                    totalMobileUnits = mobileIds.size,
                     gates = spec.gates,
                 )
                 for (stepIdx in 0L until spec.steps.toLong()) {
@@ -158,7 +162,7 @@ object KinematicsExperimentRunner {
                         }
                     }
                     collector.recordStep(elapsedNanos, obs, safety)
-                    trace?.record(ctx.drainStepDiagnostics(ctx.world), obs)
+                    trace?.record(ctx.drainStepDiagnostics(world), obs, ctx, collector.passageEvents)
                 }
                 val finalSha = ResearchStateHash.simulationStateSha256(ctx)
                 runs += collector.finish(

@@ -312,8 +312,10 @@ class EngP027007ResearchPlatformAndTrackATest {
             for (r in batch.runs) {
                 assertTrue(r.latency.meanUs > 0.0 && r.latency.p99Us >= r.latency.p50Us)
                 assertTrue(r.latency.lp2dCount > 0L, "LP2D counter must record active avoidance solves")
-                assertTrue(r.throughput.arrivedUnits >= 5, "At least half of fleet should arrive (got ${r.throughput.arrivedUnits}/10)")
-                assertNotNull(r.throughput.t50Step, "T_50 must be recorded once >=50% arrive")
+                assertTrue(r.throughput.legacyGoalCleared >= 5, "At least half of fleet should clear a target (got ${r.throughput.legacyGoalCleared}/10)")
+                assertTrue(r.throughput.arrivedByEvent > 0, "Ordinary movement must produce an explicit arrival event")
+                assertTrue(r.throughput.arrivalEvents >= r.throughput.arrivedByEvent)
+                assertNotNull(r.throughput.legacyT50Step, "Legacy threshold must be recorded once >=50% clear a target")
                 assertNotNull(r.throughput.dualLaneFlowRatio, "Dual-lane flow ratio must be computed for 2 gates")
                 assertTrue(r.safety.softCompressionMax in 0.0..1.0)
                 assertTrue(r.smoothness.meanLinearJerk >= 0.0 && r.smoothness.meanLinearJerk.isFinite())

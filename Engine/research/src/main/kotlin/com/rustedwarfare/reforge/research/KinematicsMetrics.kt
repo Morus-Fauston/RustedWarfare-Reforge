@@ -3,13 +3,13 @@ package com.rustedwarfare.reforge.research
 import com.rustedwarfare.reforge.core.navigation.KinematicsSafetySnapshot
 import com.rustedwarfare.reforge.core.sim.DiagnosticGateLine
 import com.rustedwarfare.reforge.core.sim.Observation
+import org.hjson.JsonArray
 import java.util.Locale
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -27,15 +27,20 @@ data class LatencyMetrics(
     val lp3dFallbackRate: Double,
 )
 
-/** Dimension 2: fleet arrival progress (`T_50/T_90/T_100`) and dual-lane flow balance. */
+/** Movement events and gate observations. Legacy goal loss does not establish arrival. */
 data class ThroughputMetrics(
     val totalMobileUnits: Int,
-    val arrivedUnits: Int,
-    val t50Step: Long?,
-    val t90Step: Long?,
-    val t100Step: Long?,
+    val legacyGoalCleared: Int,
+    val legacyT50Step: Long?,
+    val legacyT90Step: Long?,
+    val legacyT100Step: Long?,
     val gateCrossings: Map<String, Int>,
     val dualLaneFlowRatio: Double?,
+    val passages: List<PassageSummary>,
+    val arrivedByEvent: Int,
+    val arrivalEvents: Long,
+    val stalledTicks: Long,
+    val targetTicks: Long,
 )
 
 /** Dimension 3: hard safety invariants (`I-1`, `I-2`) and strong-soft shell elastic compression. */
@@ -87,10 +92,14 @@ data class KinematicsRunMetrics(
         latency.lp3dFallbackCount.toString(),
         fmt(latency.lp3dFallbackRate, 6),
         throughput.totalMobileUnits.toString(),
-        throughput.arrivedUnits.toString(),
-        throughput.t50Step?.toString() ?: "",
-        throughput.t90Step?.toString() ?: "",
-        throughput.t100Step?.toString() ?: "",
+        throughput.legacyGoalCleared.toString(),
+        throughput.arrivedByEvent.toString(),
+        throughput.arrivalEvents.toString(),
+        throughput.stalledTicks.toString(),
+        throughput.targetTicks.toString(),
+        throughput.legacyT50Step?.toString() ?: "",
+        throughput.legacyT90Step?.toString() ?: "",
+        throughput.legacyT100Step?.toString() ?: "",
         throughput.dualLaneFlowRatio?.let { fmt(it, 4) } ?: "",
         safety.terrainPenetrationCount.toString(),
         safety.hardCoreViolationCount.toString(),
@@ -124,10 +133,24 @@ data class KinematicsRunMetrics(
         append("\"lp3dFallbackRate\":").append(fmt(latency.lp3dFallbackRate, 6)).append("},")
         append("\"throughput\":{")
         append("\"totalMobileUnits\":").append(throughput.totalMobileUnits).append(",")
-        append("\"arrivedUnits\":").append(throughput.arrivedUnits).append(",")
-        append("\"t50Step\":").append(throughput.t50Step?.toString() ?: "null").append(",")
-        append("\"t90Step\":").append(throughput.t90Step?.toString() ?: "null").append(",")
-        append("\"t100Step\":").append(throughput.t100Step?.toString() ?: "null").append(",")
+        append("\"legacyGoalCleared\":").append(throughput.legacyGoalCleared).append(",")
+        append("\"arrivedByEvent\":").append(throughput.arrivedByEvent).append(",")
+        append("\"arrivalEvents\":").append(throughput.arrivalEvents).append(",")
+        append("\"stalledTicks\":").append(throughput.stalledTicks).append(",")
+        append("\"targetTicks\":").append(throughput.targetTicks).append(",")
+        append("\"gateCrossings\":").append(InputCodec.value(throughput.gateCrossings)).append(",")
+        val sides = JsonArray()
+        throughput.passages.forEach { sides.add(it.json()) }
+        append("\"passages\":").append(sides).append(",")
+        val flow = when {
+            throughput.gateCrossings.size != 2 -> "not-paired"
+            throughput.dualLaneFlowRatio == null -> "no-flow"
+            else -> "observed"
+        }
+        append("\"flow\":\"").append(flow).append("\",")
+        append("\"legacyT50Step\":").append(throughput.legacyT50Step?.toString() ?: "null").append(",")
+        append("\"legacyT90Step\":").append(throughput.legacyT90Step?.toString() ?: "null").append(",")
+        append("\"legacyT100Step\":").append(throughput.legacyT100Step?.toString() ?: "null").append(",")
         append("\"dualLaneFlowRatio\":").append(throughput.dualLaneFlowRatio?.let { fmt(it, 6) } ?: "null").append("},")
         append("\"safety\":{")
         append("\"terrainPenetrationCount\":").append(safety.terrainPenetrationCount).append(",")
@@ -159,7 +182,7 @@ data class KinematicsRunMetrics(
             "experimentId", "scenarioId", "configLabel", "seed", "steps", "finalSha16",
             "meanUs", "stdUs", "p50Us", "p95Us", "p99Us", "ci95Us",
             "lp2dCount", "lp3dFallbackCount", "lp3dFallbackRate",
-            "totalMobileUnits", "arrivedUnits", "t50Step", "t90Step", "t100Step", "dualLaneFlowRatio",
+            "totalMobileUnits", "legacyGoalCleared", "arrivedByEvent", "arrivalEvents", "stalledTicks", "targetTicks", "legacyT50Step", "legacyT90Step", "legacyT100Step", "dualLaneFlowRatio",
             "terrainPenetrationCount", "hardCoreViolationCount",
             "softCompressionMean", "softCompressionP99", "softCompressionMax",
             "stall2sRate", "maxStalled2sUnits", "meanLinearJerk", "p99LinearJerk", "angularFlipRate",
@@ -208,8 +231,6 @@ class KinematicsMetricsCollector(
         var histHead: Int = 0
         var hasEverOrderedMove: Boolean = false
         var hasArrived: Boolean = false
-        var prevX: Double = Double.NaN
-        var prevY: Double = Double.NaN
         var prevVx: Double = 0.0
         var prevVy: Double = 0.0
         var prevAx: Double = 0.0
@@ -219,19 +240,13 @@ class KinematicsMetricsCollector(
         var sampleCount: Int = 0
     }
 
-    /**
-     * Directional 3-state gate tracker preventing cross-gate contamination and downstream-spawn
-     * false positives: unit must be observed strictly upstream of `entryThreshold`, enter the
-     * gate's orthogonal band across `entryThreshold`, and then exit past `exitThreshold`.
-     */
-    private class GateTracker {
-        val seenUpstream = HashSet<String>()
-        val enteredGate = HashSet<String>()
-        val crossedGate = HashSet<String>()
-    }
+    private val passageLedger = PassageLedger(gates)
+    private val arrivalIds = mutableSetOf<String>()
+    private var arrivalEvents = 0L
+    internal var passageEvents: List<PassageEvent> = emptyList()
+        private set
 
     private val unitHistory = HashMap<String, UnitKinematicHistory>(max(16, totalMobileUnits * 2))
-    private val gateTrackers = gates.associate { it.id to GateTracker() }
 
     private val stepLatenciesUs = ArrayList<Double>(256)
     private var totalWallNanos: Long = 0L
@@ -270,6 +285,13 @@ class KinematicsMetricsCollector(
         obs: Observation,
         safety: KinematicsSafetySnapshot?,
     ) {
+        passageLedger.begin(obs.stepIndex)
+        for (event in obs.events) {
+            if (event.kind == "movement-arrived" && event.unitId != null) {
+                arrivalIds.add(checkNotNull(event.unitId))
+                arrivalEvents++
+            }
+        }
         totalWallNanos += stepDurationNanos
         stepLatenciesUs.add(stepDurationNanos / 1_000.0)
 
@@ -357,10 +379,9 @@ class KinematicsMetricsCollector(
                 h.histHead = 0
             }
 
-            recordGateCrossings(u.unitId, u.position.x, u.position.y, h.prevX, h.prevY)
-            h.prevX = u.position.x
-            h.prevY = u.position.y
+            passageLedger.position(u.unitId, u.position)
         }
+        passageEvents = passageLedger.end()
 
         if (stalledNow > maxStalled2sUnits) maxStalled2sUnits = stalledNow
         arrivedCount = arrivedNow
@@ -369,40 +390,6 @@ class KinematicsMetricsCollector(
             if (t50Step == null && arrivedNow * 2 >= totalMobileUnits) t50Step = step
             if (t90Step == null && arrivedNow * 10 >= totalMobileUnits * 9) t90Step = step
             if (t100Step == null && arrivedNow >= totalMobileUnits) t100Step = step
-        }
-    }
-
-    private fun recordGateCrossings(unitId: String, x: Double, y: Double, prevX: Double, prevY: Double) {
-        for (g in gates) {
-            val tracker = gateTrackers.getValue(g.id)
-            if (unitId in tracker.crossedGate) continue
-            val primary = if (g.axisX) x else y
-            val ortho = if (g.axisX) y else x
-            val inOrtho = ortho in g.minOrtho..g.maxOrtho
-            val strictlyUpstream = if (g.positiveDirection) primary < g.entryThreshold else primary > g.entryThreshold
-            if (strictlyUpstream) {
-                tracker.seenUpstream.add(unitId)
-                continue
-            }
-            if (unitId !in tracker.seenUpstream) continue
-            val pastEntry = if (g.positiveDirection) primary >= g.entryThreshold else primary <= g.entryThreshold
-            val pastExit = if (g.positiveDirection) primary >= g.exitThreshold else primary <= g.exitThreshold
-            // Normal multi-tick passage: unit must actually traverse the throat band [entryThreshold, exitThreshold)
-            // inside the gate's orthogonal span before exiting downstream (prevents downstream cross-gate drift).
-            if (inOrtho && pastEntry && !pastExit) {
-                tracker.enteredGate.add(unitId)
-            } else if (inOrtho && pastExit && prevX.isFinite() && prevY.isFinite()) {
-                // Single-tick fast jump straight across a narrow gate throat while aligned in the gate span.
-                val prevPrimary = if (g.axisX) prevX else prevY
-                val prevOrtho = if (g.axisX) prevY else prevX
-                val prevUpstream = if (g.positiveDirection) prevPrimary < g.entryThreshold else prevPrimary > g.entryThreshold
-                if (prevUpstream && prevOrtho in g.minOrtho..g.maxOrtho) {
-                    tracker.enteredGate.add(unitId)
-                }
-            }
-            if (unitId in tracker.enteredGate && pastExit) {
-                tracker.crossedGate.add(unitId)
-            }
         }
     }
 
@@ -419,16 +406,11 @@ class KinematicsMetricsCollector(
         val latSorted = latArr.copyOf().also { it.sort() }
         val lp3dRate = if (lastLp2dCount > 0L) lastLp3dCount.toDouble() / lastLp2dCount.toDouble() else 0.0
 
-        val gateCounts = gates.associate { it.id to gateTrackers.getValue(it.id).crossedGate.size }
-        val dualLaneRatio = if (gates.size >= 2) {
-            val c0 = gateCounts.getValue(gates[0].id)
-            val c1 = gateCounts.getValue(gates[1].id)
-            val hi = max(c0, c1)
-            val lo = min(c0, c1)
-            if (hi > 0) lo.toDouble() / hi.toDouble() else 1.0
-        } else {
-            null
-        }
+        val passages = passageLedger.summary()
+        val gateCounts = passages.filter { it.forward }.associate { it.gate to it.unique }
+        val dualLaneRatio = if (gates.size == 2) {
+            laneRatio(gateCounts.getValue(gates[0].id), gateCounts.getValue(gates[1].id))
+        } else null
 
         val softSorted = DoubleArray(softSamplesReservoir.size) { softSamplesReservoir[it] }.also { it.sort() }
         val jerkSorted = DoubleArray(jerkSamples.size) { jerkSamples[it] }.also { it.sort() }
@@ -454,11 +436,16 @@ class KinematicsMetricsCollector(
             ),
             throughput = ThroughputMetrics(
                 totalMobileUnits = totalMobileUnits,
-                arrivedUnits = arrivedCount,
-                t50Step = t50Step,
-                t90Step = t90Step,
-                t100Step = t100Step,
+                legacyGoalCleared = arrivedCount,
+                legacyT50Step = t50Step,
+                legacyT90Step = t90Step,
+                legacyT100Step = t100Step,
                 gateCrossings = gateCounts,
+                passages = passages,
+                arrivedByEvent = arrivalIds.size,
+                arrivalEvents = arrivalEvents,
+                stalledTicks = totalStalledUnitTicks,
+                targetTicks = totalMovingUnitTicks,
                 dualLaneFlowRatio = dualLaneRatio,
             ),
             safety = SafetyMetrics(
