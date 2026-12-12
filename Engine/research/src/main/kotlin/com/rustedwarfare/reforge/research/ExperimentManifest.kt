@@ -34,7 +34,7 @@ data class HostFingerprint(
  * `:Engine:research` runners (`ADR-024 §2.4` / `ENG-P027-007`).
  */
 data class ExperimentManifest(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val experimentId: String,
     val engineVersion: String = ResearchStateHash.RESEARCH_ENGINE_VERSION,
     val gitSha: String,
@@ -48,6 +48,7 @@ data class ExperimentManifest(
     val stepsPerSeed: Int,
     val createdAtUtc: String = Instant.now().toString(),
     val host: HostFingerprint = HostFingerprint.capture(),
+    val matchInputs: List<org.hjson.JsonObject> = emptyList(),
 ) {
     fun toJson(): String = buildString {
         append("{\n")
@@ -72,6 +73,7 @@ data class ExperimentManifest(
         append("    \"enableFlowGateCongestion\": ").append(config.enableFlowGateCongestion).append(",\n")
         append("    \"avoidanceThreads\": ").append(config.avoidanceThreads).append("\n")
         append("  },\n")
+        append("  \"matchInputs\": ").append(matchInputs.joinToString(",", "[", "]")).append(",\n")
         append("  \"host\": {\n")
         append("    \"osName\": \"").append(ResearchStateHash.escapeJson(host.osName)).append("\",\n")
         append("    \"osArch\": \"").append(ResearchStateHash.escapeJson(host.osArch)).append("\",\n")

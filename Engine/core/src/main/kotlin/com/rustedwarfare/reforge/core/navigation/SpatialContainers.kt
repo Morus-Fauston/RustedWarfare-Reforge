@@ -106,6 +106,7 @@ internal class FrozenSpatialUnit(
  */
 internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
     private var cap: Int = tableCapacity(initialCapacity)
+    internal val logicalCapacity: Int get() = cap
     private var mask: Int = cap - 1
     private var shift: Int = 64 - Integer.numberOfTrailingZeros(cap)
     private var keys: LongArray = LongArray(cap) { EMPTY_KEY }

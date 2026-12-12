@@ -84,6 +84,14 @@ class EngP027010Pt1BaselineMatrixTest {
             assertTrue(Files.isRegularFile(outDir.resolve("metrics.jsonl.gz")), "Missing gzipped metrics.jsonl.gz")
 
             val manifestJson = Files.readString(manifestPath)
+            val experiments = org.hjson.JsonValue.readJSON(manifestJson).asObject()["experiments"].asArray()
+            assertEquals(workloads.size * presets.size, experiments.size())
+            for (experiment in experiments) {
+                val inputs = experiment.asObject()["matchInputs"].asArray()
+                assertEquals(1, inputs.size())
+                val warmup = inputs[0].asObject()["effective"].asObject()["priorWarmup"].asString()
+                assertEquals(fullMode, warmup.startsWith("once before matrix"))
+            }
             val expectedGitSha = Pt1BaselineMatrixRunner.resolveDefaultGitSha()
             assertTrue(
                 manifestJson.contains("\"engineVersion\": \"${ResearchStateHash.RESEARCH_ENGINE_VERSION}\""),

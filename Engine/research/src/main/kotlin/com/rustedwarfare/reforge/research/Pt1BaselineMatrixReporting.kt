@@ -44,7 +44,7 @@ internal object Pt1BaselineMatrixReporting {
         report: BaselineMatrixReport,
         workloads: List<BaselineMatrixWorkload>,
         presets: List<BaselineMatrixPreset>,
-        refManifests: Map<String, ExperimentManifest>,
+        manifests: List<ExperimentManifest>,
     ) {
         Files.createDirectories(outputDir)
 
@@ -84,7 +84,7 @@ internal object Pt1BaselineMatrixReporting {
             gz.write(jsonlBytes)
         }
 
-        val manifestJson = buildManifestJson(report, workloads, presets, refManifests)
+        val manifestJson = buildManifestJson(report, workloads, presets, manifests)
         Files.writeString(outputDir.resolve("manifest.json"), manifestJson, StandardCharsets.UTF_8)
     }
 
@@ -92,10 +92,10 @@ internal object Pt1BaselineMatrixReporting {
         report: BaselineMatrixReport,
         workloads: List<BaselineMatrixWorkload>,
         presets: List<BaselineMatrixPreset>,
-        refManifests: Map<String, ExperimentManifest>,
+        manifests: List<ExperimentManifest>,
     ): String = buildString {
         appendLine("{")
-        appendLine("  \"schemaVersion\": \"pt1-baseline-matrix.v1\",")
+        appendLine("  \"schemaVersion\": \"pt1-baseline-matrix.v2\",")
         appendLine("  \"engineVersion\": \"${ResearchStateHash.escapeJson(report.engineVersion)}\",")
         appendLine("  \"gitSha\": \"${ResearchStateHash.escapeJson(report.gitSha)}\",")
         appendLine("  \"environment\": {")
@@ -104,9 +104,10 @@ internal object Pt1BaselineMatrixReporting {
         appendLine("    \"jvmVersion\": \"${ResearchStateHash.escapeJson(System.getProperty("java.version") ?: "unknown")}\",")
         appendLine("    \"availableProcessors\": ${Runtime.getRuntime().availableProcessors()}")
         appendLine("  },")
+        appendLine("  \"experiments\": " + manifests.joinToString(",", "[", "]") { it.toJson() } + ",")
         appendLine("  \"workloads\": [")
         workloads.forEachIndexed { idx, w ->
-            val m = refManifests[w.workloadId]
+            val m = manifests.getOrNull(idx * presets.size)
             val comma = if (idx == workloads.lastIndex) "" else ","
             appendLine(
                 "    {\"workloadId\": \"${ResearchStateHash.escapeJson(w.workloadId)}\", " +

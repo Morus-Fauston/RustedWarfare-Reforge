@@ -186,7 +186,7 @@ class SimulationContext internal constructor(
     internal fun activeShardedAvoidanceSolver(): DeterministicShardedAvoidanceSolver? {
         val threads = kinematicsConfig.avoidanceThreads.coerceAtLeast(1)
         if (threads <= 1 && localAvoidancePolicy == null) return null
-        val targetThreads = threads.coerceAtMost(DeterministicShardedAvoidanceSolver.MAX_SOLVER_THREADS)
+        val targetThreads = effectiveAvoidanceThreads
         val existing = shardedAvoidanceSolver
         if (existing != null && existing.threadCount == targetThreads) {
             return existing
@@ -411,6 +411,11 @@ class SimulationContext internal constructor(
         if (world !== activeWorld) throw PathDiagnosticsException("stale-world", "Path diagnostics belong to a different world")
     }
 
+    internal var stepDiagnostics: StepDiagnostics? = null
+
+    val effectiveAvoidanceThreads: Int
+        get() = kinematicsConfig.avoidanceThreads.coerceAtMost(DeterministicShardedAvoidanceSolver.MAX_SOLVER_THREADS)
+
     /** Explicit trusted-host opt-in, separate from both host and player observation DTOs. */
     fun enableMotionDiagnostics(world: WorldHandle) {
         checkMotionDiagnosticsWorld(world)
@@ -499,6 +504,7 @@ class SimulationContext internal constructor(
         shardedAvoidanceSolver = null
         knowledgeStores?.values?.forEach { it.close() }
         knowledgeRules = null
+        stepDiagnostics = null
         activeWorld = null
         this.scenario = null
         passageAdmission = null
@@ -528,11 +534,14 @@ class SimulationContext internal constructor(
         cohortEscort: Boolean = false,
     ): GroupMoveRequest? = commands.requestGroupMove(actor, unitIds, click, cohortEscort)
 
-    fun submit(action: Action): ActionResult = commands.submit(action, null)
+    fun submit(action: Action): ActionResult = submitRecorded(action, null)
 
-    fun submitGroupMove(action: MoveAction, plan: GroupMoveRequest): ActionResult = commands.submit(action, plan)
+    private fun submitRecorded(action: Action, plan: GroupMoveRequest?): ActionResult =
+        commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
 
-    fun submitGroupAttackMove(action: AttackMoveAction, plan: GroupMoveRequest): ActionResult = commands.submit(action, plan)
+    fun submitGroupMove(action: MoveAction, plan: GroupMoveRequest): ActionResult = submitRecorded(action, plan)
+
+    fun submitGroupAttackMove(action: AttackMoveAction, plan: GroupMoveRequest): ActionResult = submitRecorded(action, plan)
 
     fun authorizedNavigationTerrain(
         world: WorldHandle,
@@ -680,6 +689,7 @@ class SimulationContext internal constructor(
         }
         val initialUpgrades = OrdinaryUpgrades.prepare(nextScenario)
         worldGeneration += 1
+        stepDiagnostics = null
         activeWorld = WorldHandle("${nextScenario.scenarioId}:$worldGeneration")
         scenario = nextScenario.copy(
             unitDefinitions = Collections.unmodifiableMap(LinkedHashMap(nextScenario.unitDefinitions)),

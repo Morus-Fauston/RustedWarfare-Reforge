@@ -13,9 +13,9 @@ import java.security.MessageDigest
  * (`ADR-024 §2.4` / `ENG-P027-007`).
  */
 object ResearchStateHash {
-    const val RESEARCH_ENGINE_VERSION: String = "v0.9.25"
+    const val RESEARCH_ENGINE_VERSION: String = "v0.9.26"
 
-    /** Computes a bit-exact canonical SHA-256 fingerprint of an authoritative [Observation]. */
+    /** Hashes only the sorted unit motion/health and projectile coordinates listed below, plus step/time. */
     fun observationSha256(obs: Observation): String {
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
@@ -67,80 +67,11 @@ object ResearchStateHash {
     /** Convenience helper hashing the authoritative [SimulationContext.observe] snapshot. */
     fun simulationStateSha256(ctx: SimulationContext): String = observationSha256(ctx.observe())
 
-    /** Computes a deterministic SHA-256 fingerprint of a [Scenario]'s map, players, spawns, and seeds. */
-    fun scenarioSha256(scenario: Scenario): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        fun feedLong(v: Long) {
-            buf.clear()
-            buf.putLong(v)
-            md.update(buf.array(), 0, 8)
-        }
-        fun feedDouble(v: Double) = feedLong(v.toRawBits())
-        fun feedString(s: String) {
-            val bytes = s.toByteArray(Charsets.UTF_8)
-            feedLong(bytes.size.toLong())
-            md.update(bytes)
-        }
+    /** Scenario and terrain only. Definitions are identified separately by contentSha256. */
+    fun scenarioSha256(scenario: Scenario): String = sha256(InputCodec.scene(scenario).toString())
 
-        feedString(scenario.scenarioId)
-        feedLong(scenario.map.widthTiles.toLong())
-        feedLong(scenario.map.heightTiles.toLong())
-        feedLong(scenario.map.tileWidth.toLong())
-        feedLong(scenario.map.tileHeight.toLong())
-        val groundGids = scenario.map.groundGids
-        feedLong(groundGids.size.toLong())
-        for (g in groundGids) feedLong(g.toLong())
-        for (r in 0 until scenario.map.heightTiles) {
-            for (c in 0 until scenario.map.widthTiles) {
-                feedLong(if (scenario.map.blocking.isBlocked(c, r)) 1L else 0L)
-            }
-        }
-        for (p in scenario.players.sortedBy { it.playerId }) {
-            feedString(p.playerId)
-            feedString(p.teamId ?: "")
-            feedString(p.control.name)
-        }
-        for (u in scenario.units.sortedBy { it.unitId }) {
-            feedString(u.unitId)
-            feedString(u.ownerPlayerId)
-            feedString(u.typeId)
-            feedDouble(u.position.x)
-            feedDouble(u.position.y)
-            feedDouble(u.heading)
-        }
-        feedLong(scenario.combatContract?.worldSeed?.toLong() ?: -1L)
-        return digestHex(md)
-    }
-
-    /** Computes a deterministic SHA-256 fingerprint of a loaded unit-definition catalog. */
-    fun contentSha256(definitions: Map<String, UnitDefinition>): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        val buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        fun feedLong(v: Long) {
-            buf.clear()
-            buf.putLong(v)
-            md.update(buf.array(), 0, 8)
-        }
-        fun feedDouble(v: Double) = feedLong(v.toRawBits())
-        fun feedString(s: String) {
-            val bytes = s.toByteArray(Charsets.UTF_8)
-            feedLong(bytes.size.toLong())
-            md.update(bytes)
-        }
-
-        for (id in definitions.keys.sorted()) {
-            val d = definitions.getValue(id)
-            feedString(id)
-            feedDouble(d.radius)
-            feedDouble(d.effectiveHardCoreScale)
-            feedLong(if (d.strictExteriorWall) 1L else 0L)
-            feedDouble(d.movement.moveSpeed)
-            feedDouble(d.movement.maxTurnSpeed)
-            feedString(d.movement.type.name)
-        }
-        return digestHex(md)
-    }
+    fun contentSha256(definitions: Map<String, UnitDefinition>): String =
+        sha256(InputCodec.definitions(definitions).toString())
 
     internal fun escapeJson(raw: String): String = buildString(raw.length + 8) {
         for (ch in raw) {
