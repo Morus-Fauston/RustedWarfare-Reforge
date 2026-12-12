@@ -65,7 +65,7 @@ class UiP008007GlLargeMapMistAndFxPerfTest {
 
     @Test
     fun largeMapDynamicMistAndMultiBuilderFxSustains60FpsAt1xAndStaysHealthyAt4x() {
-        assertEquals("v0.9.27", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.28", ReforgeVersion.DISPLAY_VERSION)
         val perfDir = (System.getProperty("ui.p008.007.perf.dir") ?: System.getenv("UI_P008_007_PERF_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

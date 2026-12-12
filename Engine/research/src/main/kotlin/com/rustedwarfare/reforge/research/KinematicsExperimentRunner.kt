@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.research
 
-import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.navigation.FlowCostModulator
 import com.rustedwarfare.reforge.core.navigation.LocalAvoidancePolicy
 import com.rustedwarfare.reforge.core.sim.DiagnosticGateLine
@@ -108,10 +107,6 @@ object KinematicsExperimentRunner {
 
         for ((match, seed) in spec.seeds.withIndex()) {
             val scenario = scenarioFactory(seed)
-            val mobileIds = scenario.units.filter { u ->
-                val def = scenario.unitDefinitions[u.typeId]
-                def != null && def.building == null && def.movement.type != MovementType.NONE
-            }.map { it.unitId }
             val init = SimulationContext.initialize(scenario, spec.config)
             check(init is InitResult.Accepted) { "Scenario '${scenario.scenarioId}' (seed=$seed) failed init: $init" }
             val ctx = init.context
@@ -120,10 +115,8 @@ object KinematicsExperimentRunner {
                 ctx.setLocalAvoidancePolicy(spec.localAvoidancePolicy)
                 ctx.setFlowCostModulator(spec.flowCostModulator)
                 val world = ctx.world
-                val identity = RunInputs(spec, scenario, ctx, gitSha, match, seed, priorWarmup)
+                val identity = RunInputs(spec, scenario, ctx, gitSha, match, seed, priorWarmup, traceDirectory != null)
                 inputs.add(identity)
-                identity.receipt.add("trace", traceDirectory != null)
-                identity.receipt.add("initialMobileIds", InputCodec.value(mobileIds))
                 if (traceDirectory != null) {
                     ctx.enableStepDiagnostics(world)
                     ctx.enablePlanningWorkDiagnostics(world)
@@ -135,7 +128,7 @@ object KinematicsExperimentRunner {
                 orderIssuer(ctx)
 
                 val collector = KinematicsMetricsCollector(
-                    totalMobileUnits = mobileIds.size,
+                    totalMobileUnits = identity.mobileIds.size,
                     gates = spec.gates,
                 )
                 for (stepIdx in 0L until spec.steps.toLong()) {

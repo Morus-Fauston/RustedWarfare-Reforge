@@ -68,7 +68,7 @@ class UiP008006GlRangeMinimapAndPreviewVisualTest {
 
     @Test
     fun realGlSemanticRangeMinimapThreeColorAndPreviewVisualCapture() {
-        assertEquals("v0.9.27", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.28", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p008.006.capture.dir") ?: System.getenv("UI_P008_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = (System.getProperty("ui.p008.capture.width") ?: System.getenv("UI_P008_CAPTURE_WIDTH"))?.toIntOrNull() ?: 1280

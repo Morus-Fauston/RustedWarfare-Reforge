@@ -199,7 +199,7 @@ object RwreBenchV1 {
         else -> throw IllegalArgumentException("Unknown RWRE-Bench v1 scenario '$scenarioId'")
     }
 
-    private fun buildProceduralMap(
+    internal fun buildProceduralMap(
         w: Int,
         h: Int,
         waterCells: Set<Pair<Int, Int>> = emptySet(),

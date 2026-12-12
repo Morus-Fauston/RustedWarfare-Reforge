@@ -79,7 +79,7 @@ class UiP006006GlEightStateFinalVisualGateTest {
 
     @Test
     fun realGlEightStateFinalTouchOverhaulVisualGate() {
-        assertEquals("v0.9.27", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.28", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p006.006.capture.dir") ?: System.getenv("UI_P006_006_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

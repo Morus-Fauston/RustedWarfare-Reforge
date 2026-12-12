@@ -168,8 +168,14 @@ internal class RunInputs(
     match: Int,
     seed: Int,
     priorWarmup: String,
+    trace: Boolean = false,
 ) {
     val scenarioId = scenario.scenarioId
+    val mobileIds = scenario.units.filter { unit ->
+        val def = scenario.unitDefinitions[unit.typeId]
+        def != null && def.building == null && def.movement.type != MovementType.NONE
+    }.map { it.unitId }
+
     private val hook = spec.localAvoidancePolicy?.takeUnless { it === LocalAvoidancePolicy.DEFAULT }
     private val flow = spec.flowCostModulator?.takeUnless { it === FlowCostModulator.NONE }
     private val scene = InputCodec.scene(scenario)
@@ -212,4 +218,5 @@ internal class RunInputs(
         .add("release", "one context per match, close in finally")
         .add("scope", "static grid masks and gids, immutable definition fields with resource basenames, no asset bytes")
         .add("missing", InputCodec.value(missing))
+        .add("trace", trace).add("initialMobileIds", InputCodec.value(mobileIds))
 }

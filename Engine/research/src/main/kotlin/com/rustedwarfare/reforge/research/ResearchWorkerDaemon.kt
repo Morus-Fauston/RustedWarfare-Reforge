@@ -14,6 +14,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.util.Locale
 
 /**
@@ -30,6 +31,7 @@ import java.util.Locale
  */
 class ResearchWorkerDaemon(
     private val env: ResearchEnvironment = ResearchEnvironment(),
+    private val samples: SampleSession? = null,
 ) : AutoCloseable {
     private var lastIncludeFlat: Boolean = false
 
@@ -68,6 +70,7 @@ class ResearchWorkerDaemon(
         val op = req.getString("op", "").trim().lowercase(Locale.US)
         return try {
             when (op) {
+                "sample" -> checkNotNull(samples) { "Host samples disabled" }.handle(req) to false
                 "ping" -> pingJson() to false
                 "list_scenarios" -> listScenariosJson() to false
                 "reset" -> handleReset(req) to false
@@ -424,7 +427,11 @@ class ResearchWorkerDaemon(
         fun main(args: Array<String>) {
             val protocolOut = System.out
             System.setOut(System.err)
-            ResearchWorkerDaemon().use { daemon ->
+            val samples = if (args.firstOrNull() == "--samples") {
+                require(args.size <= 2)
+                SampleSession(args.getOrNull(1)?.let { Path.of(it) })
+            } else null
+            ResearchWorkerDaemon(samples = samples).use { daemon ->
                 daemon.serve(System.`in`, protocolOut)
             }
         }
