@@ -16,7 +16,7 @@ import org.hjson.JsonObject
 import org.hjson.JsonValue
 
 private const val FORMAT = "kinematics-trace/2"
-private val stages = listOf(
+internal val traceStages = listOf(
     "submission", "planning", "searches", "container", "slots", "motion", "units",
     "projectiles", "work", "results", "events", "passages",
 )
@@ -95,7 +95,7 @@ private fun frame(
 }
 
 private fun summaries(row: JsonObject): JsonObject = JsonObject().apply {
-    for (key in stages) add(key, sha256(row[key].asArray().toString()))
+    for (key in traceStages) add(key, sha256(row[key].asArray().toString()))
     for (key in listOf("units", "projectiles")) add(key + "ById", sha256(semantic(row[key].asArray()).toString()))
 }
 
@@ -146,7 +146,7 @@ internal class RunTraceWriter(directory: Path, match: Int) : Closeable {
 }
 
 /** Stream to the end even after a difference. A prefix is never a valid comparison. */
-internal class RunTraceReader(file: Path) : Closeable {
+internal class RunTraceReader(file: Path, private val plotSubset: Boolean = false) : Closeable {
     private val input = Files.newInputStream(file).let { stream ->
         try {
             GZIPInputStream(stream).bufferedReader()
@@ -158,26 +158,45 @@ internal class RunTraceReader(file: Path) : Closeable {
     private val digest = MessageDigest.getInstance("SHA-256")
     private var count = 0
     private var expected = -1
+    private var previous = -1
+    private var earlyEnd: JsonObject? = null
+    lateinit var source: String
+        private set
 
-    private fun next(): JsonObject {
+    private fun next(allowEnd: Boolean = false): JsonObject {
         val line = requireNotNull(input.readLine()) { "Incomplete trace at $count" }
-        digest.update((line + "\n").toByteArray())
-        return JsonValue.readJSON(line).asObject()
+        val row = JsonValue.readJSON(line).asObject()
+        if (allowEnd && row["finalObservation"] != null) earlyEnd = row
+        else digest.update((line + "\n").toByteArray())
+        return row
+    }
+
+    // Hjson narrows numbers on asInt(), including fractional and out-of-range values.
+    private fun ordinal(record: JsonObject, field: String): Int {
+        val value = record[field]
+        require(value != null && value.isNumber && value.asDouble() == value.asInt().toDouble() &&
+            value.asInt() >= 0) { "Invalid trace $field" }
+        return value.asInt()
     }
 
     fun header(): JsonObject {
         val row = next()
         require(row.getString("format", "") == FORMAT)
         val identity = row["input"].asObject()
-        expected = identity["effective"].asObject()["steps"].asInt()
+        expected = ordinal(identity["effective"].asObject(), "steps")
         require(expected > 0 && identity["requested"].isObject && identity["missing"].isArray)
         return row
     }
 
     fun advance(): JsonObject? {
-        if (count == expected) return null
-        val row = next()
-        require(row["step"].asLong() == count.toLong()) { "Missing or repeated step at $count" }
+        if (count == expected || earlyEnd != null) return null
+        val row = next(allowEnd = plotSubset)
+        if (earlyEnd != null) return null
+        val step = ordinal(row, "step")
+        require(step > previous && step < expected && (plotSubset || step == count)) {
+            "Missing or repeated step at $count"
+        }
+        previous = step
         require(row["searchDurationsNs"].asArray().size() == row["searches"].asArray().size())
         require(row["time"].isString && summaries(row) == row["sha256"]) { "Invalid stage at $count" }
         count++
@@ -185,11 +204,12 @@ internal class RunTraceReader(file: Path) : Closeable {
     }
 
     fun finish(): String {
-        val end = JsonValue.readJSON(requireNotNull(input.readLine())).asObject()
+        val end = earlyEnd ?: JsonValue.readJSON(requireNotNull(input.readLine())).asObject()
         digest.update(end["finalObservation"].asString().toByteArray())
         val hash = ResearchStateHash.digestHex(digest)
-        require(count == expected && end["count"].asInt() == count)
+        require((count == expected || plotSubset && earlyEnd != null) && ordinal(end, "count") == count)
         require(hash == end["sha256"].asString() && input.readLine() == null) { "Trace integrity failure" }
+        source = hash
         return end["finalObservation"].asString().also { require(it.matches(Regex("[a-f0-9]{64}"))) }
     }
 
@@ -237,7 +257,7 @@ object RunTraceComparator {
                 val r = b.advance()
                 if (l == null && r == null) break
                 val step = (l ?: checkNotNull(r))["step"].asLong()
-                for (stage in stages + "time") {
+                for (stage in traceStages + "time") {
                     check(stage, l?.get(stage), r?.get(stage), step)
                     if (l != null && r != null && (stage == "units" || stage == "projectiles") &&
                         l["sha256"].asObject()[stage + "ById"] != r["sha256"].asObject()[stage + "ById"]
@@ -255,7 +275,7 @@ object RunTraceComparator {
         }
     }
 
-    private fun firstField(a: JsonValue?, b: JsonValue?, key: String): Triple<String, String, String> {
+    internal fun firstField(a: JsonValue?, b: JsonValue?, key: String): Triple<String, String, String> {
         if (a != null && b != null) {
             if (a.isObject && b.isObject) {
                 val x = a.asObject()
