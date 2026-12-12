@@ -111,11 +111,8 @@ object TracePlot {
             val a = consume(0)
             val b = consume(1)
             if (firstFrame == null && a != null && b != null) {
-                for (stage in traceStages + "time") {
-                    if (a[stage] == b[stage]) continue
-                    firstFrame = difference(a[stage], b[stage], stage).add("step", step)
-                    break
-                }
+                val stage = (traceStages + "time").firstOrNull { a[it] != b[it] }
+                if (stage != null) firstFrame = difference(a[stage], b[stage], stage).add("step", step)
             }
             val left = tracks[0].points.lastOrNull()
             val right = tracks[1].points.lastOrNull()
