@@ -144,6 +144,9 @@ internal data class RectangularDeparture(
                 if (RectangularTurn.resolve(terrain, shape, leverStart, from, leverTo) != leverTo) continue
                 val leverHull = RectangularTerrain(shape, leverTo)
                 if (leverHull.canReach(terrain, leverStart, target)) {
+                    // The turn offset is not a waypoint. The published leg still starts
+                    // at the original center, so its clearance disk must pass as well.
+                    if (!CircularTerrain(shape.capRadius).canReach(terrain, start, target)) return null
                     return to
                 }
             }

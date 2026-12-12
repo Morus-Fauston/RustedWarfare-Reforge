@@ -18,6 +18,28 @@ import kotlin.test.assertTrue
 
 class TerrainClearanceAndPrimitiveKernelTest {
     @Test
+    fun lateralTurnCannotPublishAStraightLegAcrossABank() {
+        val shape = MovementCollisionShape.Capsule(30.0, 16.0)
+        val start = Position(99.0, 180.0)
+        val end = Position(109.0, 36.0)
+        val hull = RectangularDeparture(
+            shape, heading = 0.0, reverse = false, maneuver = true, allowsFluidLever = true, originStart = start,
+        )
+        val cells = BooleanArray(9 * 9)
+        cells[4 * 9 + 3] = true
+        val terrain = PlanningTerrain(9, 9, 24, 24, cells)
+        fun clear(a: Position, b: Position) =
+            PlanningSegmentClearance.allows(terrain, a, b, shape.capRadius, shape.capRadius)
+        assertFalse(clear(start, end))
+        assertTrue(clear(Position(108.0, 180.0), end))
+        val policy = ClearanceAStarPolicy()
+        val route = assertNotNull(policy.findPath(terrain, start, end, shape.capRadius, hull = hull))
+        assertEquals(end, route.last())
+        assertTrue(route.size > 1, "A turn offset is not a published waypoint")
+        (listOf(start) + route).zipWithNext().forEach { (a, b) -> assertTrue(clear(a, b)) }
+    }
+
+    @Test
     fun chebyshev_clearance_field_matches_exact_distance_and_incremental_updates() {
         val w = 24
         val h = 18

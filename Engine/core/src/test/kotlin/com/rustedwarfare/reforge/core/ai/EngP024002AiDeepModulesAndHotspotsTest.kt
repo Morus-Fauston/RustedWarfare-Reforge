@@ -20,6 +20,7 @@ import com.rustedwarfare.reforge.core.sim.InitResult
 import com.rustedwarfare.reforge.core.sim.MaintenanceContract
 import com.rustedwarfare.reforge.core.sim.MatchRulesContract
 import com.rustedwarfare.reforge.core.sim.MatchWinMode
+import com.rustedwarfare.reforge.core.sim.MoveAction
 import com.rustedwarfare.reforge.core.sim.MovementContract
 import com.rustedwarfare.reforge.core.sim.MovementState
 import com.rustedwarfare.reforge.core.sim.Player
@@ -320,6 +321,87 @@ class EngP024002AiDeepModulesAndHotspotsTest {
         for (u in units.take(50)) {
             assertTrue(grid.hasAnyWithinRadius(u.position.x, u.position.y, 1.0))
         }
+    }
+
+    @Test
+    fun mobileContactExpiresBeforeScoutingWithoutConsultingHiddenMovement() {
+        val (defs, maint) = loadBuiltInCore()
+        val players = listOf(Player("p1", PlayerControl.AI, "t1"), Player("p2", PlayerControl.AI, "t2"))
+        val home = Position(190.0, 190.0)
+        val units = listOf(
+            UnitSpawn("scout", "p1", "builder", home, 0.0),
+            UnitSpawn("visitor", "p2", "builder", Position(310.0, 190.0), 0.0),
+        )
+
+        fun replay(hiddenTarget: Position): Pair<List<String>, Position> {
+            val sim = createSim(buildOpenMap(), players, units, defs, maint, fogEnabled = true)
+            try {
+                val context = captureAiContext(sim, "p1")
+                val roster = AiRosterIndex.build(context)
+                val geometry = AiReachabilityAndGeometry()
+                val tracker = AiIntelAndThreatTracker(geometry)
+                tracker.onMatchStart(context)
+                val partition = AiStepUnitPartition()
+                val trace = mutableListOf<String>()
+                fun move(id: String, player: String, unit: String, target: Position) {
+                    val result = sim.submit(MoveAction(id, player, unit, target, sim.world))
+                    assertTrue(result is ActionResult.Accepted, result.toString())
+                }
+                move("leave", "p2", "visitor", Position(990.0, 190.0))
+                var lastSeen = -1L
+                var hiddenPosition: Position? = null
+                for (step in 0L..1600L) {
+                    sim.advance(Step(step, 1.0, "sim-tick"))
+                    val obs = sim.observePlayer(sim.world, "p1")
+                    partition.populate(context, roster, obs)
+                    val own = partition.ownAliveNonAttached
+                    val enemies = partition.visibleHostiles
+                    val buildings = partition.visibleHostileBuildings
+                    tracker.updateRememberedContactsAndThreatHints(
+                        context, obs, BasicAiProfile.HARD, own, enemies, buildings,
+                        AiCoarseUnitGrid().apply { populate(own) }, AiCoarseUnitGrid().apply { populate(enemies) },
+                        AiCoarseUnitGrid().apply { populate(buildings) }, partition.maxOwnAliveSightTiles, home,
+                    )
+                    val contacts = tracker.snapshot().rememberedContacts
+                    trace += "${obs.stepIndex} ${enemies.map { it.position }} ${contacts.map { it.position to it.lastSeenStep }}"
+                    if (enemies.isNotEmpty()) {
+                        lastSeen = obs.stepIndex
+                        assertTrue(contacts.any { it.lastSeenStep == lastSeen && it.position == enemies.single().position })
+                    } else {
+                        assertTrue(lastSeen >= 0)
+                        if (step == 400L) move("hidden", "p2", "visitor", hiddenTarget)
+                        if (step == 1150L) hiddenPosition = sim.observePlayer(sim.world, "p2").units.single().position
+                        if (obs.stepIndex - lastSeen <= 1200L) {
+                            assertTrue(contacts.any { it.lastSeenStep == lastSeen })
+                            continue
+                        }
+                        assertTrue(contacts.isEmpty())
+                        val goal = assertNotNull(tracker.selectNextScoutWaypoint(context, obs, own.single(), home, 0, obs.stepIndex))
+                        move("scout-again", "p1", "scout", goal)
+                        trace += "accepted $goal"
+                        move("return", "p2", "visitor", goal)
+                        for (later in step + 1..step + 1600L) {
+                            sim.advance(Step(later, 1.0, "sim-tick"))
+                            val next = sim.observePlayer(sim.world, "p1")
+                            partition.populate(context, roster, next)
+                            if (partition.visibleHostiles.isNotEmpty()) {
+                                println("Last seen $lastSeen, expired ${obs.stepIndex}, scout $goal, rediscovered ${next.stepIndex}")
+                                return trace to assertNotNull(hiddenPosition)
+                            }
+                        }
+                        fail("Visitor never reentered scout vision")
+                    }
+                }
+                fail("Expected to lose sight of the visitor and expire its mobile contact")
+            } finally {
+                sim.close()
+            }
+        }
+
+        val north = replay(Position(990.0, 370.0))
+        val south = replay(Position(990.0, 750.0))
+        assertNotEquals(north.second, south.second)
+        assertEquals(north.first, south.first)
     }
 
     @Test
