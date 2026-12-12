@@ -552,14 +552,15 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
                 return sink
             }
 
-            // Warm up C2 JIT and prime ThreadMXBean allocation counter before measuring
-            val warm = runZeroAllocWorkload(6_000)
-            assertTrue(warm.isFinite())
+            // Exercise the same loop length before sampling. A shorter warmup can leave
+            // first-use JVM allocations inside the measured window on a fresh worker.
+            val iterations = 10_000
+            repeat(3) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
             val prime = mx.currentThreadAllocatedBytes
             assertTrue(prime >= 0L)
 
             val beforeBytes = mx.currentThreadAllocatedBytes
-            val measured = runZeroAllocWorkload(10_000)
+            val measured = runZeroAllocWorkload(iterations)
             val afterBytes = mx.currentThreadAllocatedBytes
             assertTrue(measured.isFinite())
             assertEquals(

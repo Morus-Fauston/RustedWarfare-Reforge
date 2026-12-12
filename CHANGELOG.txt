@@ -1,10 +1,11 @@
-v0.9.24 (2026-12-12 17:26)
+v0.9.24 (2026-12-12 17:50)
   修复: 收口海岸贴边切向滑移 1-ULP 地形复核与临时视野逆序回滚
   - 在 UnitContactSliding（settleAt、slideMarginAt、analyticSlidePoint）与 UnitContactChainSolve 补齐贴岸插值终点及 knownClear 短路地形复核，实现 42 组双轨运动学基准 42/42 零地形穿透与零刚核重叠
   - 将 CandidateStep.restoreTemporaryVisionRollback 改为逆序（LIFO）恢复，保障同条目多次回滚还原最早基线
   技术: 同步版本至 v0.9.24、加固暴露面注解统计并完成全矩阵跨端回归与双端打包冒烟
   - 加固 ClientMonolithLineCountGuardTest 注解剥离统计，修复 AndroidMinSdk26BytecodeApiGuardTest 兼容组合构建路径；同步 ReforgeVersion、ResearchStateHash、CITATION.cff、README.md 及离屏真 GL 用例版本断言至 v0.9.24
   - 拆分云端 PR 工作流 public-detekt 为独立并行门禁作业并按云端实测耗时校准 6 分片 LPT 均衡权重
+  - 几何原语零分配测试先完成三个完整预热窗口，随后单次计量 10000 次调用，仍要求分配为 0 字节
   - PR 冷缓存或仅匹配旧键时，由准备作业向六个机制分片分发本次构建使用的 Gradle 依赖和 Wrapper
   - 连排厂饱和测试在本地和云端统一按连续 200 步均值校验整步低于 1.5 ms、出厂阶段低于 0.45 ms
   - 双轨基准 42 组零穿透、零刚核重叠，12 组多线程哈希一致。补拍展览长廊、寻路回廊与群移实景

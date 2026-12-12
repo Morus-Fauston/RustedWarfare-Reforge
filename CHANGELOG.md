@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.9.24 (2026-12-12 17:26)
+## v0.9.24 (2026-12-12 17:50)
 
 ### 修复
 
@@ -13,6 +13,7 @@
 - **架构守卫加固、版本统一至 `v0.9.24` 与全矩阵跨端封板回归**：
   - 在 `ClientMonolithLineCountGuardTest` 剥离前置 `@Annotation` 修饰符后再统计 `:Engine:client` 顶层 `public` 声明；修复 `AndroidMinSdk26BytecodeApiGuardTest` 兼容 `SimulationTest/build` 组合构建产物目录；同步 `ReforgeVersion`、`ResearchStateHash`、`CITATION.cff`、`README.md` 及全部客户端/PC 离屏真 GL 测试版本断言至 `v0.9.24`，并为迷雾与小地图离屏视觉用例支持自定义分辨率参数；
   - 将云端 PR 工作流 `public-detekt` 拆为独立并行作业并纳入 `public-coverage` 强门禁，依据云端实测耗时将 `public_mechanism_timings.json` 校准为 6 分片 LPT 均衡调度；
+  - 几何原语的零分配测试在新 JVM 中先按正式负载预热三个完整窗口，降低首次调用开销对稳态测量的影响。随后独立测量一次，仍要求 10,000 次迭代总分配为 0 字节。
   - PR 缓存未命中或仅命中旧键时，准备作业将 Gradle 依赖和 Wrapper 随本次运行分发给六个机制分片，避免并发重复下载。串行检查和并行静态检查保持独立。
   - 连排厂饱和测试统一采用连续 200 步的算术均值。本地和云端均要求整步低于 1.5 ms、出厂阶段低于 0.45 ms。
   - 双轨运动学基准 42 组均无地形穿透或刚核重叠，12 组多线程哈希一致。补拍展览长廊、寻路回廊与群移的真 OpenGL 画面。
