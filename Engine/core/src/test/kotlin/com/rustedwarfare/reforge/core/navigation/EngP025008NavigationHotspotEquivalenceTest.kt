@@ -70,6 +70,29 @@ class EngP025008NavigationHotspotEquivalenceTest {
     }
 
     @Test
+    fun capsulePoseMatchesCellScanInOpenWaterAtWallsAndBeyondMapEdges() {
+        val map = buildMap(28, 22, setOf(12 to 10, 13 to 9, 4 to 3, 0 to 14))
+        val indexed = HullTerrainGrid.authoritative(map, MovementType.WATER)
+        val planned = HullTerrainGrid.authorized(PlanningTerrain.fromNoFog(map, MovementType.WATER))
+        // Same occupied cells, no clearance ring data and no producer exemptions.
+        val plain = HullTerrainGrid.leavingProducer(map, map, MovementType.WATER, emptySet())
+        val hull = MovementCollisionShape.Rectangle(length = 34.0, width = 16.0)
+        assertTrue(UnitContact.poseFits(hull, Position(150.0, 110.0), 45.0, indexed))
+        assertTrue(!UnitContact.poseFits(hull, Position(250.0, 210.0), 90.0, indexed))
+        assertTrue(!UnitContact.poseFits(hull, Position(8.0, 110.0), 90.0, indexed))
+        for (angle in listOf(0.0, 45.0, 90.0, 230.0)) {
+            for (x in listOf(8.0, 17.0, 80.0, 223.0, 232.0, 240.0, 300.0, 543.0, 552.0)) {
+                for (y in 0..440 step 5) {
+                    val at = Position(x, y.toDouble())
+                    val expected = UnitContact.poseFits(hull, at, angle, plain)
+                    assertEquals(expected, UnitContact.poseFits(hull, at, angle, indexed), "$at $angle")
+                    assertEquals(expected, UnitContact.poseFits(hull, at, angle, planned), "$at $angle")
+                }
+            }
+        }
+    }
+
+    @Test
     fun rectangularTerrain_canReach_matches_resolve_across_open_wall_and_oblique_headings() {
         val obstacles = buildSet {
             for (r in 6..14) add(12 to r)
