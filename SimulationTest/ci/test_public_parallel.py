@@ -536,6 +536,27 @@ OS: Linux
             self.assertEqual('execution-failed', agg['status'])
             self.assertTrue(any('precompiled test-build digest' in err for err in agg['errors']))
 
+    def test_gradle_transfer_follows_prepare_dependency(self):
+        import re
+        from public_check import REPO
+
+        workflow = (REPO/'.github/workflows/public-pr.yml').read_text(encoding='utf8')
+        jobs = dict(re.findall(r'^  (public-[\w-]+):\n(.*?)(?=^  public-|\Z)', workflow, re.M | re.S))
+        artifact = 'name: public-gradle-cold-${{ github.run_attempt }}'
+        self.assertEqual(['public-prepare', 'public-mechanisms'],
+                         [job for job, body in jobs.items() if artifact in body])
+        prepare, shards = jobs['public-prepare'], jobs['public-mechanisms']
+        self.assertIn('needs: public-prepare', shards)
+        self.assertIn('wrapper/dists caches/modules-2', prepare)
+        self.assertIn('if-no-files-found: error', prepare.split(artifact)[1].split('      - uses:')[0])
+        self.assertIn('shard: [' + ', '.join(f'mechanisms-{i}' for i in range(1, 7)) + ']', shards)
+        self.assertLess(shards.index(artifact), shards.index('public_parallel.py shard'))
+        self.assertIn('tar -xf', shards)
+        self.assertIn('test -d "$HOME/.gradle/caches/modules-2/files-2.1"', shards)
+        self.assertEqual(2, shards.count("if: needs.public-prepare.outputs.cold_gradle_artifact == 'true'"))
+        self.assertIn("cold_gradle_artifact: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}", prepare)
+        self.assertEqual(2, prepare.count("if: steps.gradle-cache.outputs.cache-hit != 'true'"))
+
     def test_workflows_enforce_readonly_pr_gradle_cache_and_main_only_cache_save(self):
         import re
         from public_check import REPO

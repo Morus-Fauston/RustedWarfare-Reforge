@@ -10,7 +10,6 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.BuildingOverlapEscape
 import com.rustedwarfare.reforge.core.navigation.UnitContact
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
-import java.lang.management.ManagementFactory
 import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,8 +26,7 @@ import com.rustedwarfare.reforge.core.sim.tactics.*
  * Deterministic kinematics & performance contract suite for `ENG-P029-002`:
  * 1. 10 zero-gap adjacent `landFactoryT2` producing 180 mixed land units (`c_artillery`, `heavyTank`,
  *    `heavyArtillery`, `c_mammothTank`, `hoverTank`, `c_tank`) with zero intervention maintain
- *    saturated `best-window MSPT < 1.5 ms/tick` (or `< 3.0 ms/tick` under shared-host contention
- *    when `FactoryExit < 0.25 ms/tick`) and strict `FactoryExit < 0.45 ms/tick`, enforce strict monotonic
+ *    saturated mean MSPT < 1.5 ms/tick and mean FactoryExit < 0.45 ms/tick, enforce strict monotonic
  *    building-overlap escape ($S_{\text{overlap}}(t+1) \subseteq S_{\text{overlap}}(t)$ once center
  *    exits parent factory), and depart cleanly with `0` stuck capsules and `0` lingering phasing flags;
  * 2. 2 zero-gap `landFactoryT2` simultaneously producing `c_artillery` onto crossing doorway trajectories
@@ -189,7 +187,7 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             assertEquals(totalExpected, producedAtSaturation.size, "All 180 mixed units must be produced without stall")
 
             // Let outer fan waves reach their doorway slots so doorway congestion settles into genuine
-            // multi-layer zero-intervention saturation, then profile 120 saturated ticks.
+            // multi-layer zero-intervention saturation, then profile 200 saturated ticks.
             repeat(660) {
                 stepSilent(ctx, step++)
             }
@@ -201,72 +199,39 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
                 saturatedDoorwayUnits >= 30,
                 "Doorway must remain genuinely backed up during saturation profiling (saturatedDoorwayUnits=$saturatedDoorwayUnits)",
             )
-            // Warm up 120 ticks so freshly forked JUnit JVMs finish C2 JIT compilation, then profile
-            // 5 consecutive 40-step windows (200 saturated steps total) using high-resolution wall time
-            // alongside per-stage FactoryExit time (avoiding Windows 15.625ms GetThreadTimes quantization).
+            // Warm up before measuring the same 200 saturated steps on every host.
             repeat(120) { stepSilent(ctx, step++) }
             ctx.hotspotCollector = SimHotspotCollector()
-            val threadMxBean = ManagementFactory.getThreadMXBean()
-            val cpuTimeSupported = threadMxBean.isCurrentThreadCpuTimeSupported
-            val isCloudCi = System.getenv("GITHUB_ACTIONS") == "true"
-            val windowCount = 5
-            val stepsPerWindow = 40
-            val profiledSteps = windowCount * stepsPerWindow
-            val windowWallMspt = DoubleArray(windowCount)
-            val windowCpuMspt = DoubleArray(windowCount)
-            val windowFactoryExitMs = DoubleArray(windowCount)
-            for (w in 0 until windowCount) {
-                var wWallNanos = 0L
-                var wExitNanos = 0L
-                val c0 = if (cpuTimeSupported) threadMxBean.currentThreadCpuTime else 0L
-                repeat(stepsPerWindow) {
-                    val w0 = System.nanoTime()
-                    stepSilent(ctx, step++)
-                    val w1 = System.nanoTime()
-                    wWallNanos += (w1 - w0).coerceAtLeast(0L)
-                    wExitNanos += ctx.lastFactoryExitNanos
-                }
-                val c1 = if (cpuTimeSupported) threadMxBean.currentThreadCpuTime else 0L
-                windowWallMspt[w] = wWallNanos / 1_000_000.0 / stepsPerWindow
-                windowCpuMspt[w] = (c1 - c0).coerceAtLeast(0L) / 1_000_000.0 / stepsPerWindow
-                windowFactoryExitMs[w] = wExitNanos / 1_000_000.0 / stepsPerWindow
+            val profiledSteps = 200
+            var factoryExitNanos = 0L
+            val startNanos = System.nanoTime()
+            repeat(profiledSteps) {
+                stepSilent(ctx, step++)
+                factoryExitNanos += ctx.lastFactoryExitNanos
             }
-            val sortedWall = windowWallMspt.sortedArray()
-            val bestWallMspt = sortedWall.first()
-            val medianWallMspt = sortedWall[windowCount / 2]
-            val bestCpuMspt = windowCpuMspt.sortedArray().first()
-            val meanFactoryExitMs = windowFactoryExitMs.sortedArray()[windowCount / 2]
+            val meanMspt = (System.nanoTime() - startNanos) / 1_000_000.0 / profiledSteps
+            val meanFactoryExitMs = factoryExitNanos / 1_000_000.0 / profiledSteps
             val stageSnap = checkNotNull(ctx.hotspotCollector).snapshotNanos()
             val stageBreakdown = SimHotspotStage.ALL.joinToString(", ") { st ->
                 "${st.key}=${"%.3f".format(stageSnap[st.ordinal] / 1_000_000.0 / profiledSteps)}ms"
             }
             val liveMobile = producedAtSaturation.map { ctx.currentStepState.units.getValue(it.unitId) }
             println(
-                "[ENG-P029-002] 10-factory 180-unit saturation (${profiledSteps} steps, cloudCi=$isCloudCi): " +
-                    "bestWallMspt=${"%.3f".format(bestWallMspt)} ms, medianWallMspt=${"%.3f".format(medianWallMspt)} ms, " +
-                    "bestCpuMspt=${"%.3f".format(bestCpuMspt)} ms, FactoryExit=${"%.3f".format(meanFactoryExitMs)} ms | " +
+                "[ENG-P029-002] 10-factory 180-unit saturation ($profiledSteps steps): " +
+                    "meanMspt=${"%.3f".format(meanMspt)} ms, FactoryExit=${"%.3f".format(meanFactoryExitMs)} ms | " +
                     "$stageBreakdown | moving=${liveMobile.count { it.moveTarget != null }}, " +
                     "phasing=${liveMobile.count { it.factoryExitPhasing }}, " +
                     "ejecting=${liveMobile.count { it.centrifugalEjecting }}, " +
                     "backoff>=3=${liveMobile.count { it.ejectSaturationStreak >= 3 }}, " +
                     "relaxClamped=${liveMobile.count { it.softRelaxationClamped }}",
             )
-            val factoryExitLimitMs = if (isCloudCi) 1.0 else 0.45
             assertTrue(
-                meanFactoryExitMs < factoryExitLimitMs,
-                "10-factory 180-unit saturated FactoryExit stage must stay < $factoryExitLimitMs ms/tick (actual=${"%.3f".format(meanFactoryExitMs)} ms)",
+                meanFactoryExitMs < 0.45,
+                "Saturated FactoryExit mean must stay below 0.45 ms/tick (actual=$meanFactoryExitMs)",
             )
-            val msptHealthy = if (isCloudCi) {
-                (cpuTimeSupported && bestCpuMspt < 5.0) || bestWallMspt < 12.0
-            } else {
-                bestWallMspt < 1.5 || (meanFactoryExitMs < 0.25 && bestWallMspt < 3.0)
-            }
             assertTrue(
-                msptHealthy,
-                "10-factory 180-unit saturated best-window MSPT regression " +
-                    "(cloudCi=$isCloudCi, actualBestWall=${"%.3f".format(bestWallMspt)} ms, " +
-                    "medianWall=${"%.3f".format(medianWallMspt)} ms, bestCpu=${"%.3f".format(bestCpuMspt)} ms, " +
-                    "FactoryExit=${"%.3f".format(meanFactoryExitMs)} ms)",
+                meanMspt < 1.5,
+                "Saturated mean must stay below 1.5 ms/tick (actual=$meanMspt)",
             )
 
             // Select all 180 mobile units and order them to far rally destination (1600, 2100);

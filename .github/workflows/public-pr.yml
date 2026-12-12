@@ -112,6 +112,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       plan_sha: ${{ steps.prepare.outputs.plan_sha }}
+      cold_gradle_artifact: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -173,6 +174,19 @@ jobs:
           path: SimulationTest/build/public-parallel/transfer/test-build.tar
           if-no-files-found: error
           compression-level: 0
+      - name: Package same-run read-only Gradle dependencies on cold cache miss
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p SimulationTest/build/public-parallel/transfer
+          tar --exclude='*.lock' --exclude='gc.properties' -cf SimulationTest/build/public-parallel/transfer/gradle-cold.tar -C "$HOME/.gradle" wrapper/dists caches/modules-2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        with:
+          name: public-gradle-cold-${{ github.run_attempt }}
+          path: SimulationTest/build/public-parallel/transfer/gradle-cold.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -243,6 +257,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Restore Gradle wrapper and dependency cache (read-only)
+        if: needs.public-prepare.outputs.cold_gradle_artifact != 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -255,6 +270,19 @@ jobs:
           key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
           restore-keys: |
             gradle-ro-v1-${{ runner.os }}-
+      - name: Download same-run Gradle dependencies on cold cache miss
+        if: needs.public-prepare.outputs.cold_gradle_artifact == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: public-gradle-cold-${{ github.run_attempt }}
+          path: SimulationTest/build/public-transfer
+      - name: Unpack same-run Gradle dependencies on cold cache miss
+        if: needs.public-prepare.outputs.cold_gradle_artifact == 'true'
+        run: |
+          mkdir -p "$HOME/.gradle"
+          tar -xf SimulationTest/build/public-transfer/gradle-cold.tar -C "$HOME/.gradle"
+          test -d "$HOME/.gradle/caches/modules-2/files-2.1"
+          test -d "$HOME/.gradle/wrapper/dists"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: public-plan-${{ github.run_attempt }}
