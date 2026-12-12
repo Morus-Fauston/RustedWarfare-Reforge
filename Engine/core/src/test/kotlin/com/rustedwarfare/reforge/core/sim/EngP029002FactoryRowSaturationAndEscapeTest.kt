@@ -128,6 +128,13 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
 
     @Test
     fun tenZeroGapLandFactoriesMixed180SaturationMeetsSubMillisecondEjectionAndClearsZeroStuckCapsules() {
+        // Use separate simulations to warm the saturated update path. Never advance
+        // the measured state to a less crowded tick or select between timing samples.
+        repeat(2) { runFactoryRow(warmup = true) }
+        runFactoryRow(warmup = false)
+    }
+
+    private fun runFactoryRow(warmup: Boolean) {
         val defs = loadCoreDefinitions()
         val map = openLandMap(140, 140)
         // 10 zero-gap 3x3 (60x60 px) landFactoryT2 placed side-by-side at x in [280..880], y in [280..340].
@@ -203,6 +210,10 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             repeat(120) { stepSilent(ctx, step++) }
             ctx.hotspotCollector = SimHotspotCollector()
             val profiledSteps = 200
+            if (warmup) {
+                repeat(profiledSteps) { stepSilent(ctx, step++) }
+                return
+            }
             var factoryExitNanos = 0L
             val startNanos = System.nanoTime()
             repeat(profiledSteps) {

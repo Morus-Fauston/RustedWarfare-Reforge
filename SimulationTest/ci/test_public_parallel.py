@@ -395,6 +395,21 @@ OS: Linux
             m2_path.write_bytes(m2_orig)
             pins[MECHANISMS[1]] = digest(m2_path)
 
+    def test_saturation_timing_has_a_dedicated_gradle_invocation(self):
+        from public_check import REPO
+        from public_parallel import new_plan
+
+        benchmark = 'com.rustedwarfare.reforge.core.sim.EngP029002FactoryRowSaturationAndEscapeTest'
+        plan = new_plan(REPO, layer_kind='pr')
+        assigned = [g for shard in plan['mechanismShards'].values() for g in shard['groups']
+                    if benchmark in g['tests'].get('core', [])]
+        self.assertEqual(1, len(assigned))
+        group, = assigned
+        self.assertEqual({'core': [benchmark]}, group['tests'])
+        original, = [g for g in plan['mechanisms']['groups'] if benchmark in g['tests'].get('core', [])]
+        self.assertEqual(original['fixture'], group['fixture'])
+        self.assertEqual(original['owners']['core'][benchmark], group['owners']['core'][benchmark])
+
     def test_lpt_mechanism_allocation_supports_short_name_fallback_module_median_and_tie_break(self):
         from public_parallel import MECHANISMS, allocate_mechanisms
 

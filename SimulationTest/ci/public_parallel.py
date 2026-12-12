@@ -43,6 +43,11 @@ MECHANISM_COMMAND_TIMEOUT = 1500
 COMMAND_TIMEOUT = 600
 LONG_COMMAND_TIMEOUT = 900
 FORKS = 4
+# Wall-clock assertions need an exclusive test worker. These classes retain
+# their fixture and ownership but run in a separate invocation on the shard.
+EXCLUSIVE_TESTS = {
+    ('core', 'com.rustedwarfare.reforge.core.sim.EngP029002FactoryRowSaturationAndEscapeTest'),
+}
 WORKERS = 4
 
 
@@ -124,6 +129,9 @@ def allocate_mechanisms(mechanisms, timing=None, *, return_weights=False):
             for cls in classes:
                 expected_pairs.append((fixture, mod, cls))
                 w = resolve_jvm_weight(mod, cls)
+                if (mod, cls) in EXCLUSIVE_TESTS:
+                    # Count occupied worker-seconds, including slots held idle.
+                    w *= FORKS
                 tie = f"0:{fixture or ''}:{mod}:{cls}"
                 entry = (w, tie, 'jvm', (g_idx, fixture, mod, cls))
                 if mod == 'pc':
@@ -164,6 +172,14 @@ def allocate_mechanisms(mechanisms, timing=None, *, return_weights=False):
             claimed_suites = set()
             for mod, classes in group['tests'].items():
                 picked = [cls for cls in classes if (g_idx, fixture, mod, cls) in picked_jvm]
+                for cls in picked:
+                    if (mod, cls) in EXCLUSIVE_TESTS:
+                        owners = list(group['owners'][mod][cls])
+                        groups.append(dict(fixture=fixture, tests={mod: [cls]},
+                                           suites=[s for s in group['suites'] if s in owners],
+                                           owners={mod: {cls: owners}}))
+                        assigned_pairs.append((fixture, mod, cls))
+                picked = [cls for cls in picked if (mod, cls) not in EXCLUSIVE_TESTS]
                 if picked:
                     sub_tests[mod] = picked
                     sub_owners[mod] = {cls: list(group['owners'][mod][cls]) for cls in picked}
