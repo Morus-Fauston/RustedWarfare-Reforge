@@ -328,6 +328,56 @@ class CohortEscortAndAltMoveTest {
     }
 
     @Test
+    fun ordinaryMoveTakesOverFromEscortOnlyWhenItReachesTheQueueHead() {
+        val spawns = listOf(
+            UnitSpawn("slow", "p1", "heavy_vanguard", Position(140.0, 240.0), 90.0),
+            UnitSpawn("fast", "p1", "fast_ranged_light", Position(280.0, 220.0), 90.0),
+        )
+        val scene = ScenarioCatalog.baseScenario("escort-order", ScenarioCatalog.buildCohortVanguardMap(), derivedDefs(), spawns)
+        val first = Position(760.0, 240.0)
+        val next = Position(1080.0, 220.0)
+        for (append in listOf(false, true)) {
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val ids = spawns.map { it.unitId }
+                val group = checkNotNull(ctx.requestGroupMove("p1", ids, first, cohortEscort = true))
+                for (id in ids) {
+                    val action = MoveAction("pace-$id", "p1", id, first, ctx.world, cohortEscort = true)
+                    assertIs<ActionResult.Accepted>(ctx.submitGroupMove(action, group))
+                }
+                var step = 0L
+                fun advance(): UnitObservation {
+                    val frame = ctx.advance(Step(step++, 1.0, "sim-tick"))
+                    return frame.units.single { it.unitId == "fast" }
+                }
+                val paced = generateSequence { advance() }.take(180).first { it.cohortEscortYielding }
+                assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("next", "p1", "fast", next, ctx.world, append = append)))
+                var fast = advance()
+                if (append) {
+                    assertEquals(listOf("pace-fast", "next"), fast.tasks.map { it.actionId })
+                    assertTrue(fast.cohortEscortYielding)
+                    while (step < 1800 && fast.tasks.firstOrNull()?.actionId == "pace-fast") fast = advance()
+                }
+                assertEquals("next", fast.tasks.single().actionId)
+                assertFalse(fast.cohortEscortYielding)
+                if (!append) assertTrue(fast.speed > paced.speed)
+                repeat(40) {
+                    fast = advance()
+                    assertFalse(fast.cohortEscortYielding)
+                }
+                assertTrue(fast.speed >= 1.4, "Ordinary move still limited at ${fast.speed}")
+                assertIs<ActionResult.Accepted>(ctx.submit(StopAction("cancel", "p1", "fast", ctx.world)))
+                val stopped = advance()
+                assertTrue(stopped.tasks.isEmpty())
+                assertNull(stopped.moveTarget)
+                assertFalse(stopped.cohortEscortYielding)
+            } finally {
+                ctx.close()
+            }
+        }
+    }
+
+    @Test
     fun disconnected_strict_corridor_falls_back_to_per_clearance_split_without_deadlock() {
         val defs = derivedDefs()
         val w = 36

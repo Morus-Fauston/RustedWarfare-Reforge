@@ -233,6 +233,7 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
             movement = movement,
             maximumSpeed = maximumSpeed,
             d2 = d2,
+            delta = delta,
             distanceOnlyFraction = distanceOnlyFraction,
             applyFinalStopCurve = applyFinalStopCurve,
             effectiveStopRadius = effectiveStopRadius,
@@ -479,6 +480,7 @@ private fun computeAvoidanceThrottleSpeedTarget(
     movement: com.rustedwarfare.reforge.core.content.MovementProfile,
     maximumSpeed: Double,
     d2: Double,
+    delta: Double,
     distanceOnlyFraction: Double,
     applyFinalStopCurve: Boolean,
     effectiveStopRadius: Double,
@@ -508,7 +510,25 @@ private fun computeAvoidanceThrottleSpeedTarget(
     val rawMag = minOf(maximumSpeed, locSolve.solvedVelocity.length()) * effectiveThrottle
     val signedSpeed = if (unit.reversing) -rawMag * movement.reverseSpeedPercentage else rawMag
     host.recordSeparationIntervention()
-    return if (applyFinalStopCurve && d2 < 9.0) 0.0 else signedSpeed
+    if (!applyFinalStopCurve || d2 >= 9.0) return signedSpeed
+    return brakingSpeedNearWaypoint(movement, maximumSpeed, delta, finalPoint, signedSpeed)
+}
+
+internal fun brakingSpeedNearWaypoint(
+    movement: com.rustedwarfare.reforge.core.content.MovementProfile,
+    maximumSpeed: Double,
+    delta: Double,
+    finalPoint: Boolean,
+    signedSpeed: Double,
+): Double {
+    // Sliding motion brakes the velocity vector with a different integration rule.
+    if (finalPoint || movement.slidingMode) return 0.0
+
+    // A prepared turn uses the same braking curve, but still needs motion until
+    // the next segment clears the corner. Keep only what integration can brake
+    // to zero in one step, including when approaching the turn in reverse.
+    val rateToZero = if (signedSpeed < 0.0) movement.moveAccelerationSpeed else movement.moveDecelerationSpeed
+    return sign(signedSpeed) * minOf(abs(signedSpeed), rateToZero * maximumSpeed * delta)
 }
 
 private fun computeFallbackPropulsionFraction(

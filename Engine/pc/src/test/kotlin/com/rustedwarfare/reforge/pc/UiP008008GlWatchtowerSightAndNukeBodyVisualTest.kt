@@ -67,7 +67,7 @@ class UiP008008GlWatchtowerSightAndNukeBodyVisualTest {
 
     @Test
     fun realGlWatchtowerSightCapAndNuclearMissileInFlightBodyVisualGate() {
-        assertEquals("v0.9.30", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.9.31", ReforgeVersion.DISPLAY_VERSION)
         val captureDir = (System.getProperty("ui.p008.008.capture.dir") ?: System.getenv("UI_P008_008_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280

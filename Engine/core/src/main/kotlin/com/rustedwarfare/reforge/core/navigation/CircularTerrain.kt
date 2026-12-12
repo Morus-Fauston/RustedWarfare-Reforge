@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.navigation
 
+import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
 
@@ -276,6 +277,20 @@ internal class CircularTerrain(
      * units glide smoothly along walls and around convex corners with zero penetration.
      */
     fun resolveWithSlide(map: HullTerrainGrid, start: Position, end: Position): Position {
+        val result = slideEndpoint(map, start, end)
+        if (result == start || !map.anyBlockedPrim(
+                result.x - radius, result.x + radius, result.y - radius, result.y + radius, ALWAYS_TRUE_CELL,
+            )
+        ) return result
+
+        // The sweep rounds at map scale. A grazing endpoint can still lie just inside
+        // the cell-scale contact boundary. Preserve escape from pre-existing overlaps.
+        val shape = MovementCollisionShape.Circle(radius)
+        if (UnitContact.poseFits(shape, result, 0.0, map) || !UnitContact.poseFits(shape, start, 0.0, map)) return result
+        return UnitContact.lastLegalPoint(start, result) { UnitContact.poseFits(shape, it, 0.0, map) }
+    }
+
+    private fun slideEndpoint(map: HullTerrainGrid, start: Position, end: Position): Position {
         val first = resolve(map, start, end)
         if (first == end || !contains(map, first)) return first
         val remX = end.x - first.x

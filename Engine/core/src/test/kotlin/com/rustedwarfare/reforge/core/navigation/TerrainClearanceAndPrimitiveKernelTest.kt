@@ -18,6 +18,45 @@ import kotlin.test.assertTrue
 
 class TerrainClearanceAndPrimitiveKernelTest {
     @Test
+    fun onlyLongitudinalMotionCanUseTheOneStepBrakeAtATurn() {
+        val drive = TestContentFactory.openScenario().unitDefinitions.getValue("tank").movement.copy(
+            moveSpeed = 2.0, moveAccelerationSpeed = 0.25, moveDecelerationSpeed = 0.1,
+        )
+        val slide = drive.copy(type = MovementType.HOVER, slidingMode = true)
+        assertEquals(0.2, brakingSpeedNearWaypoint(drive, 2.0, 1.0, false, 1.0))
+        assertEquals(-0.5, brakingSpeedNearWaypoint(drive, 2.0, 1.0, false, -1.0))
+        assertEquals(0.05, brakingSpeedNearWaypoint(drive, 2.0, 1.0, false, 0.05))
+        assertEquals(0.0, brakingSpeedNearWaypoint(drive, 2.0, 1.0, true, 1.0))
+        assertEquals(0.0, brakingSpeedNearWaypoint(slide, 2.0, 1.0, false, 1.0))
+    }
+
+    @Test
+    fun circleSlideDoesNotPublishRoundedContactInsideTheWall() {
+        val cells = BooleanArray(12 * 12)
+        cells[5 * 12 + 6] = true
+        val grid = HullTerrainGrid.authoritative(ScenarioCatalog.proceduralMap(12, 12, cells), MovementType.LAND)
+        val shape = MovementCollisionShape.Circle(9.0)
+        val body = CircularTerrain(shape.radius)
+        val start = Position(110.0, 110.0)
+        val tangent = Position(111.0, 110.0)
+        val inside = Position(Math.nextUp(tangent.x), tangent.y)
+        fun fits(at: Position) = UnitContact.poseFits(shape, at, 0.0, grid)
+        assertTrue(fits(tangent))
+        assertFalse(fits(inside))
+        assertEquals(tangent, body.resolveWithSlide(grid, start, tangent))
+        val clipped = body.resolveWithSlide(grid, start, inside)
+        assertTrue(fits(clipped), "Rounded contact must not enter a blocked cell at $clipped")
+        assertTrue(clipped.x > start.x)
+        val slide = body.resolveWithSlide(grid, start, Position(114.0, 115.0))
+        assertTrue(fits(slide))
+        assertTrue(slide.y > start.y)
+
+        // An existing overlap must still be able to separate over multiple ticks.
+        val escape = body.resolveWithSlide(grid, Position(114.0, 110.0), Position(113.0, 110.0))
+        assertEquals(113.0, escape.x)
+    }
+
+    @Test
     fun lateralTurnCannotPublishAStraightLegAcrossABank() {
         val shape = MovementCollisionShape.Capsule(30.0, 16.0)
         val start = Position(99.0, 180.0)
