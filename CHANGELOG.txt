@@ -1,3 +1,9 @@
+v0.9.25 (2026-12-12 22:44)
+  修复: 修复读取单位快照可能改变避让顺序和后续运动的问题
+  技术: 新增回调顺序与运动一致性回归测试
+
+====
+
 v0.9.24 (2026-12-12 18:12)
   修复: 收口海岸贴边切向滑移 1-ULP 地形复核与临时视野逆序回滚
   - 在 UnitContactSliding（settleAt、slideMarginAt、analyticSlidePoint）与 UnitContactChainSolve 补齐贴岸插值终点及 knownClear 短路地形复核，实现 42 组双轨运动学基准 42/42 零地形穿透与零刚核重叠

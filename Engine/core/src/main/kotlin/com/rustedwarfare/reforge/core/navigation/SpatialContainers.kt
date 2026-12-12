@@ -116,6 +116,23 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
 
     fun isEmpty(): Boolean = size == 0
 
+    /** A pooled table must probe and iterate like a fresh fork, regardless of its backing array size. */
+    fun resetForFork(expectedSize: Int) {
+        check(size == 0)
+        val target = tableCapacity(forkCapacity(expectedSize))
+        if (target > keys.size) {
+            rehash(target)
+        } else {
+            useCapacity(target)
+        }
+    }
+
+    private fun useCapacity(capacity: Int) {
+        cap = capacity
+        mask = cap - 1
+        shift = 64 - Integer.numberOfTrailingZeros(cap)
+    }
+
     operator fun get(key: Long): V? {
         if (size == 0) return null
         if (key == EMPTY_KEY) return getMinKeyFallback()
@@ -213,8 +230,8 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
 
     fun clear() {
         if (size == 0) return
-        keys.fill(EMPTY_KEY)
-        values.fill(null)
+        keys.fill(EMPTY_KEY, 0, cap)
+        values.fill(null, 0, cap)
         minKeyVal = null
         size = 0
     }
@@ -224,7 +241,7 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
         minKeyVal?.let { visitor(EMPTY_KEY, it) }
         val ks = keys
         val vs = values
-        for (i in ks.indices) {
+        for (i in 0 until cap) {
             val k = ks[i]
             if (k != EMPTY_KEY) {
                 visitor(k, checkNotNull(vs[i]))
@@ -237,7 +254,7 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
         minKeyVal?.let(visitor)
         val ks = keys
         val vs = values
-        for (i in ks.indices) {
+        for (i in 0 until cap) {
             if (ks[i] != EMPTY_KEY) {
                 visitor(checkNotNull(vs[i]))
             }
@@ -249,15 +266,14 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
     private fun rehash(nextCapacity: Int) {
         val oldKeys = keys
         val oldVals = values
-        cap = tableCapacity(nextCapacity)
-        mask = cap - 1
-        shift = 64 - Integer.numberOfTrailingZeros(cap)
+        val oldCapacity = cap
+        useCapacity(tableCapacity(nextCapacity))
         keys = LongArray(cap) { EMPTY_KEY }
         @Suppress("UNCHECKED_CAST")
         values = arrayOfNulls<Any?>(cap) as Array<V?>
         val hadMin = if (minKeyVal != null) 1 else 0
         size = hadMin
-        for (i in oldKeys.indices) {
+        for (i in 0 until oldCapacity) {
             val k = oldKeys[i]
             if (k != EMPTY_KEY) {
                 set(k, checkNotNull(oldVals[i]))
@@ -267,6 +283,8 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
 
     companion object {
         const val EMPTY_KEY: Long = Long.MIN_VALUE
+
+        fun forkCapacity(size: Int): Int = max(16, (size * 4) / 3 + 2)
 
         private fun tableCapacity(requested: Int): Int {
             var c = 16
