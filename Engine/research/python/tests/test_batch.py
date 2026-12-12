@@ -1,5 +1,8 @@
 """Exercise real host samples, including interruption and damaged attempt history."""
+import gzip
+import hashlib
 import json
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -7,8 +10,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rwre_client import RwreResearchClient
+from rwre_client import RwreResearchClient, batch
 from rwre_client.batch import plan, run, read_record
+from rwre_client.paired import compare, distribution
 
 
 class BatchTest(unittest.TestCase):
@@ -92,3 +96,105 @@ class BatchTest(unittest.TestCase):
         self.plan.write_text(json.dumps(data), encoding="utf8")
         with self.assertRaises(ValueError):
             run(self.plan, self.root / "copy")
+
+
+class PairedResultsTest(unittest.TestCase):
+    def test_paired_reduction_checks_history_and_trace_before_counting(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        spec = Path(tmp.name) / "plan.json"
+        root = Path(tmp.name) / "samples"
+        requests = [dict(scene="open", configuration=c, seed=s, steps=4, round=0)
+                    for c in ("default", "delegate") for s in (23, 11)]
+        keys = plan(spec, requests)
+        retry = keys[-1]["key"]
+        execute = batch._execute
+
+        def time_out(sample, folder):
+            if sample["key"] == retry:
+                raise TimeoutError("no result")
+            return execute(sample, folder)
+
+        with patch.object(batch, "_execute", time_out):
+            run(spec, root)
+        partial = compare(root, "default", "delegate")
+        group, = partial["groups"]
+        self.assertEqual((1, 1), (group["paired"], group["missing"]))
+        self.assertEqual("timeout", partial["rows"][0]["right"]["status"])
+        run(spec, root, retry={retry})
+        full = compare(root, "default", "delegate")
+        self.assertEqual([11, 23], [x["seed"] for x in full["rows"]])
+        self.assertEqual(["policy"], full["factors"])
+        self.assertEqual(0, full["rows"][0]["delta"]["arrivalEvents"])
+        self.assertIsNone(full["rows"][0]["delta"]["firstArrival"])
+        self.assertEqual(["timeout", "complete"], full["rows"][0]["right"]["history"])
+        group, = full["groups"]
+        self.assertEqual((2, 0), (group["paired"], group["missing"]))
+        self.assertEqual(0, group["metrics"]["arrivedUnits"]["delta"]["p95"])
+        self.assertEqual(2, group["metrics"]["firstArrival"]["left"]["censored"])
+        self.assertEqual(0, group["metrics"]["firstArrival"]["delta"]["n"])
+        self.assertIsNone(group["metrics"]["firstArrival"]["delta"]["p50"])
+        self.assertNotIn("forwardTrips", group["metrics"])
+        with self.assertRaises(ValueError):
+            compare(root, "default", "default")
+
+        attempts = root / "samples/000003"
+        attempts.rename(root / "hold")
+        group, = compare(root, "default", "delegate")["groups"]
+        self.assertEqual((1, 1), (group["paired"], group["missing"]))
+        (root / "hold").rename(attempts)
+        duplicate = attempts / "000003"
+        shutil.copytree(attempts / "000002", duplicate)
+        with self.assertRaises(ValueError):
+            compare(root, "default", "delegate")
+        duplicate.rename(root / "duplicate")
+
+        # Even a ledger with recomputed file checksums must not accept other units.
+        marker = attempts / "000002/end.json"
+        result = marker.parent / "result"
+        trace = result / "match-0.jsonl.gz"
+        original = trace.read_bytes()
+        trace.write_bytes(original[:-4])
+        with self.assertRaises(ValueError):
+            compare(root, "default", "delegate")
+        trace.write_bytes(original)
+        lines = gzip.decompress(original).splitlines(keepends=True)
+        header, footer = json.loads(lines[0]), json.loads(lines[-1])
+        header["units"] = "seconds"
+        body = json.dumps(header).encode() + b"\n" + b"".join(lines[1:-1])
+        footer["sha256"] = hashlib.sha256(body + footer["finalObservation"].encode()).hexdigest()
+        trace.write_bytes(gzip.compress(body + json.dumps(footer).encode() + b"\n"))
+        entry = read_record(marker)
+        marker.rename(root / "original-end.json")
+        batch._write(marker, dict(entry, files=batch._artifacts(result)))
+        with self.assertRaisesRegex(ValueError, "units"):
+            compare(root, "default", "delegate")
+
+    def test_conflicting_inputs_and_duplicate_plan_slots(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        spec = base / "plan.json"
+        req = dict(scene="gates", seed=7, steps=3, round=1)
+        plan(spec, [dict(req, configuration=c) for c in ("default", "soft")])
+        a, b = read_record(spec)["samples"]
+
+        def read(name, samples):
+            root = base / name
+            (root / "samples").mkdir(parents=True)
+            batch._write(root / "plan.json", dict(format="march/1", samples=samples))
+            return compare(root, "default", "soft")
+
+        item, = read("missing", [a])["rows"]
+        self.assertEqual("not-run", item["left"]["status"])
+        self.assertEqual("not-planned", item["right"]["status"])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            read("duplicate", [a, b, a])
+        b["input"]["effective"]["gitSha"] = "other"
+        b["key"] = batch._key(b["input"])
+        with self.assertRaisesRegex(ValueError, "Undeclared"):
+            read("changed", [a, b])
+
+    def test_nearest_rank_on_paired_differences(self):
+        self.assertEqual(dict(n=4, censored=1, p50=-2, p95=5, p99=5),
+                         distribution([None, -2, 5, 0, -10]))
