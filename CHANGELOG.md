@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.43 (2026-12-13 19:22)
+
+### 技术
+
+- **同步群组回放工具签名与计时探针**：更新 `SimulationTest/tools/GroupReplay.java` 与 `PlanningClock.java` 以对齐当前 `TestScenarioChoice`、`MotionStepSample`、`MoveAction`、`SimulationContext.initialize` 及拆分后的寻路计时方法名，恢复 `run_group_replay.py` 正式独占回放窗口正常运行。
+
+---
+
 ## v0.9.42 (2026-12-13 18:57)
 
 ### 修复

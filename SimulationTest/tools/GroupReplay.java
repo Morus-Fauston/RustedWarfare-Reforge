@@ -1,4 +1,5 @@
-import com.rustedwarfare.reforge.client.TestScenarioChoice;
+import com.rustedwarfare.reforge.client.outgame.TestScenarioChoice;
+import com.rustedwarfare.reforge.core.navigation.MotionStepSample;
 import com.rustedwarfare.reforge.core.sim.*;
 import java.io.*;
 import java.lang.management.ManagementFactory;
@@ -33,7 +34,7 @@ class GroupReplay {
         var clock = ManagementFactory.getThreadMXBean();
         if (!clock.isCurrentThreadCpuTimeSupported()) throw new IllegalStateException("thread CPU timing unavailable");
         clock.setThreadCpuTimeEnabled(true);
-        var initialized = SimulationContext.Companion.initialize(scene);
+        var initialized = SimulationContext.Companion.initialize(scene, KinematicsExperimentConfig.Companion.getDEFAULT());
         if (!(initialized instanceof InitResult.Accepted accepted)) throw new IllegalArgumentException(initialized.toString());
         var context = accepted.getContext();
         try (var trace = new BufferedWriter(new OutputStreamWriter(new GZIPOutputStream(
@@ -44,10 +45,10 @@ class GroupReplay {
             context.enableMotionDiagnostics(context.getWorld());
             context.enablePlanningWorkDiagnostics(context.getWorld());
             long orderStart = clock.getCurrentThreadCpuTime();
-            var group = context.requestGroupMove("p1", members, click);
+            var group = context.requestGroupMove("p1", members, click, false);
             if (members.size() > 1 && group == null) throw new IllegalStateException("group rejected");
             for (String id : members) {
-                var action = new MoveAction(command + "-" + id, "p1", id, click, context.getWorld(), null);
+                var action = new MoveAction(command + "-" + id, "p1", id, click, context.getWorld(), null, false, false);
                 var result = group == null ? context.submit(action) : context.submitGroupMove(action, group);
                 if (!(result instanceof ActionResult.Accepted)) throw new IllegalStateException(result.toString());
             }
