@@ -218,7 +218,7 @@ def run_development(repo, output, plan, cold, forks=None, timeout=600, *, admit=
                     raise RuntimeError('Prepared compilation or packaging executed again')
                 record['methodOwners'] = method_owners(group, record['tests'])
             if plan['pythonTests']:
-                if 'Engine/research/python/tests/test_rwre_client.py' in plan['pythonTests']:
+                if any(p.startswith('Engine/research/python/tests/') for p in plan['pythonTests']):
                     prepare_research_worker_classpath(
                         repo,
                         effective_records=[r.get('tests', {}).get('effective') for r in result['groups']],

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.45 (2026-12-13 20:43)
+
+### 技术
+
+- **补齐 Linux 科研 Python 测试分片类路径准备与包装器调用**：将 `SimulationTest/ci/{development_check,public_check}.py` 的 `:research` 工作进程类路径前置准备条件扩展至全部 `Engine/research/python/tests/` 用例（覆盖分片执行 `test_index.py`、`test_batch_tasks.py` 等新增测试），并在 `Engine/research/python/rwre_client/client.py` 非 Windows 环境下改用 `sh gradlew` 调用，避免无可执行位导致的 `PermissionError`。
+
+---
+
 ## v0.9.44 (2026-12-13 20:26)
 
 ### 修复

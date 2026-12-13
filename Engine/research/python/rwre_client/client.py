@@ -107,8 +107,12 @@ def resolve_worker_classpath(
                 f"Worker classpath file not found at {cp_file}. "
                 "Run './Engine/gradlew -p Engine :research:writeWorkerClasspath' first."
             )
-        gradlew = root / "Engine" / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        cmd = [str(gradlew), "-p", str(root / "Engine"), ":research:writeWorkerClasspath"]
+        wrapper = (
+            [str(root / "Engine" / "gradlew.bat")]
+            if os.name == "nt"
+            else ["sh", str(root / "Engine" / "gradlew")]
+        )
+        cmd = [*wrapper, "-p", str(root / "Engine"), ":research:writeWorkerClasspath"]
         locks.begin_child_spawn(root)
         build_proc: Optional[subprocess.Popen[str]] = None
         registered_pid: Optional[int] = None
