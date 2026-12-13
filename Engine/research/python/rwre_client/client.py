@@ -23,6 +23,8 @@ import subprocess
 import threading
 from typing import Any, Deque, Dict, List, Optional, Sequence, Union
 
+from . import locks
+
 
 WORKER_MAIN_CLASS = "com.rustedwarfare.reforge.research.ResearchWorkerDaemon"
 
@@ -105,13 +107,41 @@ def resolve_worker_classpath(
                 f"Worker classpath file not found at {cp_file}. "
                 "Run './Engine/gradlew -p Engine :research:writeWorkerClasspath' first."
             )
-        gradlew = root / "Engine" / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        cmd = [str(gradlew), "-p", str(root / "Engine"), ":research:writeWorkerClasspath"]
-        proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not cp_file.is_file():
+        wrapper = (
+            [str(root / "Engine" / "gradlew.bat")]
+            if os.name == "nt"
+            else ["sh", str(root / "Engine" / "gradlew")]
+        )
+        cmd = [*wrapper, "-p", str(root / "Engine"), ":research:writeWorkerClasspath"]
+        locks.begin_child_spawn(root)
+        build_proc: Optional[subprocess.Popen[str]] = None
+        registered_pid: Optional[int] = None
+        try:
+            build_proc = subprocess.Popen(
+                cmd,
+                cwd=str(root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError:
+            locks.end_child_spawn(root)
+            raise
+        registered_pid = build_proc.pid
+        locks.register_child(registered_pid, repo_root=root)
+        locks.end_child_spawn(root)
+        try:
+            stdout, stderr = build_proc.communicate()
+            returncode = build_proc.returncode
+        finally:
+            if registered_pid is not None and build_proc is not None and build_proc.poll() is not None:
+                locks.unregister_child(registered_pid, repo_root=root)
+        if returncode != 0 or not cp_file.is_file():
             raise RwreWorkerError(
-                f"Failed to materialize :research worker classpath (exit={proc.returncode}):\n"
-                f"{proc.stdout}\n{proc.stderr}"
+                f"Failed to materialize :research worker classpath (exit={returncode}):\n"
+                f"{stdout}\n{stderr}"
             )
     return cp_file.read_text(encoding="utf-8").strip()
 
@@ -140,16 +170,25 @@ class RwreResearchClient:
             cmd.append("--samples")
             if sample_output is not None:
                 cmd.append(str(sample_output.resolve()))
-        self._proc: Optional[subprocess.Popen[str]] = subprocess.Popen(
-            cmd,
-            cwd=str(self._repo_root),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            bufsize=1,
-        )
+        locks.begin_child_spawn(self._repo_root)
+        self._registered_child_pid: Optional[int] = None
+        try:
+            self._proc: Optional[subprocess.Popen[str]] = subprocess.Popen(
+                cmd,
+                cwd=str(self._repo_root),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
+        except OSError:
+            locks.end_child_spawn(self._repo_root)
+            raise
+        self._registered_child_pid = self._proc.pid
+        locks.register_child(self._registered_child_pid, repo_root=self._repo_root)
+        locks.end_child_spawn(self._repo_root)
         self._closed = False
         self._stderr_lines: Deque[str] = deque(maxlen=128)
         self._stderr_lock = threading.Lock()
@@ -338,6 +377,12 @@ class RwreResearchClient:
                 except subprocess.TimeoutExpired:
                     pass
         finally:
+            if self._registered_child_pid is not None and (proc is None or proc.poll() is not None):
+                try:
+                    locks.unregister_child(self._registered_child_pid, repo_root=self._repo_root)
+                except Exception:
+                    pass
+                self._registered_child_pid = None
             for stream in (proc.stdin, proc.stdout, proc.stderr):
                 if stream is not None and not stream.closed:
                     try:

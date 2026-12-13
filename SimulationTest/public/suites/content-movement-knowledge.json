@@ -107,6 +107,7 @@
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",
       "com.rustedwarfare.reforge.core.sim.FactoryFanOutAndSheetPushTest",
+      "com.rustedwarfare.reforge.core.sim.FactoryRowFanOutAndCoastalCapsuleFlowTest",
       "com.rustedwarfare.reforge.core.sim.FunnelFilletAndClosedIslandFogContractTest",
       "com.rustedwarfare.reforge.core.sim.GroupApproachReuseTest",
       "com.rustedwarfare.reforge.core.sim.GroupMoveExpansionTest",

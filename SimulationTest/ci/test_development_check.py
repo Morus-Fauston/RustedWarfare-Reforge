@@ -13,6 +13,32 @@ from public_check import test_concurrency, default_build_workers
 
 
 class DevelopmentSelectionTest(unittest.TestCase):
+    def test_precompiled_groups_use_offline_resolution(self):
+        from development_check import execute_test_group
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch('development_check.execute_step') as execute:
+            root = Path(tmp)
+            execute_test_group(root, root/'shard', {'tests': {'research': ['suite.Example']}},
+                               cold=False, forks=1, precompiled=True)
+            self.assertIn('--offline', execute.call_args.args[0])
+
+    def test_failed_gradle_stage_preserves_assertions_and_reports_missing_dependency(self):
+        from development_check import gradle_failure
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root/'stderr.log'
+            dep = 'org.jetbrains.kotlin:kotlin-test:2.3.20'
+            log.write_text(f'Could not resolve {dep}.\\nReceived status code 429 from server', encoding='utf8')
+            self.assertIn('429', gradle_failure(root, 'prepare'))
+            self.assertIn(dep, gradle_failure(root, 'prepare'))
+            log.write_text(f'No cached version of {dep} available for offline mode.', encoding='utf8')
+            self.assertIn('offline', gradle_failure(root, 'group-1'))
+            self.assertIn(dep, gradle_failure(root, 'group-1'))
+            log.write_text('There were failing tests.\\nReceived status code 429 from server', encoding='utf8')
+            self.assertIn('test failure', gradle_failure(root, 'group-1'))
+            log.write_text('Unexpected compiler failure', encoding='utf8')
+            self.assertIn('prepare', gradle_failure(root, 'prepare'))
+
     def test_cloud_and_local_pool_decouple_gradle_workers_while_keeping_pc_serial(self):
         mods = {'core': [], 'client': [], 'tools': [], 'pc': []}
         ac_kw = dict(avail_memory_gib=18.0, on_battery=False, power_saver=False)

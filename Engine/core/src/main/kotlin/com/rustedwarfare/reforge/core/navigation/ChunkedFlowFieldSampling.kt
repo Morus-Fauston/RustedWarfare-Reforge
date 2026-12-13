@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import com.rustedwarfare.reforge.core.sim.tactics.approach
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
@@ -27,6 +28,9 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
 ): NavigationGuidance.Sample {
     val lm = unit.landingMember
     if (!host.trafficSeparationEnabled || lm == null || lm.claimed != null) {
+        return WaypointRouteAdapter.sampleGuidance(host, unit, terrain, fallbackAim, finalPoint, executionStep)
+    }
+    if (unit.nav.flowBypassActive && unit.pathPoints.size > 1) {
         return WaypointRouteAdapter.sampleGuidance(host, unit, terrain, fallbackAim, finalPoint, executionStep)
     }
     val field = fieldForUnit(unit, terrain)
@@ -151,6 +155,7 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
     val directGoalClear = (remainingWorld - ownCellExtraWorld) <= goalDist * 1.25 + minTile * 3.0 &&
         segmentClearAndTollFree(
             terrain, field, terrainHull, unit.position, field.effectiveGoalWorld, routeR, unitRadius,
+            fallbackHeading = unit.heading,
         )
     val safeAim = if (directGoalClear) {
         val gdx = field.effectiveGoalWorld.x - unit.position.x
@@ -183,40 +188,29 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
                 (unit.position.x + vx * lookDist).coerceIn(unitRadius, mapW - unitRadius),
                 (unit.position.y + vy * lookDist).coerceIn(unitRadius, mapH - unitRadius),
             )
-            if (segmentClearWithHull(terrain, terrainHull, unit.position, gradAim, routeR, unitRadius)) {
+            if (segmentClearWithHull(terrain, terrainHull, unit.position, gradAim, routeR, unitRadius, unit.heading)) {
                 gradAim
-            } else if (snappedFromShoulder) {
-                val validCenter = Position((idx % w + 0.5) * tw, (idx / w + 0.5) * th)
-                val cdx = validCenter.x - unit.position.x
-                val cdy = validCenter.y - unit.position.y
-                val cd = hypot(cdx, cdy)
-                if (cd > 1e-4) {
-                    vx = cdx / cd; vy = cdy / cd
-                }
-                validCenter
             } else {
-                val descentAim = walkSteepestDescentAim(field, terrain, terrainHull, unit.position, idx, cellCost, routeR, unitRadius)
-                if (descentAim != null) {
-                    val adx = descentAim.x - unit.position.x
-                    val ady = descentAim.y - unit.position.y
-                    val ad = hypot(adx, ady)
-                    if (ad > 1e-4) {
-                        vx = adx / ad; vy = ady / ad
-                    }
-                    descentAim
-                } else {
-                    val ownCenter = Position((idx % w + 0.5) * tw, (idx / w + 0.5) * th)
-                    val odx = ownCenter.x - unit.position.x
-                    val ody = ownCenter.y - unit.position.y
-                    val od = hypot(odx, ody)
-                    if (od > 1.5 && segmentClearWithHull(terrain, terrainHull, unit.position, ownCenter, routeR, unitRadius)) {
-                        vx = odx / od
-                        vy = ody / od
-                        ownCenter
-                    } else {
-                        fallbackAim
-                    }
+                val recovered = resolveObstructedFlowAim(
+                    field = field,
+                    terrain = terrain,
+                    terrainHull = terrainHull,
+                    pos = unit.position,
+                    heading = unit.heading,
+                    col = col,
+                    row = row,
+                    idx = idx,
+                    cellCost = cellCost,
+                    snappedFromShoulder = snappedFromShoulder,
+                    routeR = routeR,
+                    unitRadius = unitRadius,
+                    fallbackAim = fallbackAim,
+                )
+                if (recovered.updateDir) {
+                    vx = recovered.dirX
+                    vy = recovered.dirY
                 }
+                recovered.aim
             }
         }
     }
@@ -461,6 +455,55 @@ internal fun ChunkedFlowFieldAdapter.alignSingleTilePinholeAim(
     }
 }
 
+private data class RecoveredFlowAim(
+    val aim: Position,
+    val dirX: Double = 0.0,
+    val dirY: Double = 0.0,
+    val updateDir: Boolean = false,
+)
+
+@Suppress("LongParameterList")
+private fun ChunkedFlowFieldAdapter.resolveObstructedFlowAim(
+    field: ChunkedField,
+    terrain: PlanningTerrain,
+    terrainHull: MovementCollisionShape?,
+    pos: Position,
+    heading: Double,
+    col: Int,
+    row: Int,
+    idx: Int,
+    cellCost: Float,
+    snappedFromShoulder: Boolean,
+    routeR: Double,
+    unitRadius: Double,
+    fallbackAim: Position,
+): RecoveredFlowAim {
+    val w = field.width
+    val tw = terrain.tileWidth.toDouble()
+    val th = terrain.tileHeight.toDouble()
+    val ownCenter = Position((idx % w + 0.5) * tw, (idx / w + 0.5) * th)
+    fun directed(target: Position): RecoveredFlowAim {
+        val dx = target.x - pos.x
+        val dy = target.y - pos.y
+        val len = hypot(dx, dy)
+        return if (len > 1e-4) RecoveredFlowAim(target, dx / len, dy / len, updateDir = true)
+        else RecoveredFlowAim(target)
+    }
+    if (snappedFromShoulder) return directed(ownCenter)
+    val descentAim = walkSteepestDescentAim(field, terrain, terrainHull, pos, idx, cellCost, routeR, unitRadius, heading)
+    if (descentAim != null) return directed(descentAim)
+    val od = hypot(ownCenter.x - pos.x, ownCenter.y - pos.y)
+    if (od > 1.5 && segmentClearWithHull(terrain, terrainHull, pos, ownCenter, routeR, unitRadius, heading)) {
+        return directed(ownCenter)
+    }
+    val inlandAim = findInlandCoastalRecoveryAim(field, terrain, terrainHull, pos, col, row, routeR, unitRadius, heading)
+    if (inlandAim != null) return directed(inlandAim)
+    if (segmentClearWithHull(terrain, terrainHull, pos, fallbackAim, routeR, unitRadius, heading)) {
+        return RecoveredFlowAim(fallbackAim)
+    }
+    return RecoveredFlowAim(ownCenter)
+}
+
 internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
     field: ChunkedField,
     terrain: PlanningTerrain,
@@ -470,6 +513,7 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
     startCost: Float,
     routeR: Double,
     unitRadius: Double,
+    fallbackHeading: Double = 0.0,
 ): Position? {
     val w = field.width
     val h = field.height
@@ -479,7 +523,6 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
     var curR = startIdx / w
     var curCost = startCost
     var bestClear: Position? = null
-    var firstHop: Position? = null
     for (hop in 0 until 4) {
         var nextC = -1
         var nextR = -1
@@ -505,8 +548,7 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
         curR = nextR
         curCost = nextCost
         val center = Position((curC + 0.5) * terrain.tileWidth, (curR + 0.5) * terrain.tileHeight)
-        if (hop == 0) firstHop = center
-        val clear = segmentClearWithHull(terrain, terrainHull, pos, center, routeR, unitRadius)
+        val clear = segmentClearWithHull(terrain, terrainHull, pos, center, routeR, unitRadius, fallbackHeading)
         if (clear) {
             bestClear = center
         } else if (bestClear != null) {
@@ -514,7 +556,86 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
         }
         if (ChunkedFlowFieldAdapter.singleTilePinholeAxis(terrain, curC, curR) != 0 && clear) break
     }
-    return bestClear ?: firstHop?.takeIf { segmentClearWithHull(terrain, terrainHull, pos, it, routeR, unitRadius) }
+    return bestClear
+}
+
+/**
+ * Finds an inland, higher-clearance recovery cell center when a shoreline-hugging unit's forward
+ * gradient and steepest-descent probes are all clipped by the coast, preventing suicidal fallback
+ * to a water-crossing straight-line [fallbackAim].
+ */
+internal fun ChunkedFlowFieldAdapter.findInlandCoastalRecoveryAim(
+    field: ChunkedField,
+    terrain: PlanningTerrain,
+    terrainHull: MovementCollisionShape?,
+    pos: Position,
+    col: Int,
+    row: Int,
+    routeR: Double,
+    unitRadius: Double,
+    fallbackHeading: Double,
+): Position? {
+    val w = field.width
+    val h = field.height
+    val tw = terrain.tileWidth.toDouble()
+    val th = terrain.tileHeight.toDouble()
+    val cf = terrain.clearanceField()
+    val reqR = field.requiredRings
+    val curRings = cf.clearanceRings(col, row)
+    var bestClearAim: Position? = null
+    var bestClearRings = -1
+    var bestClearCost = Float.POSITIVE_INFINITY
+    var bestClearDistSq = Double.POSITIVE_INFINITY
+    var bestUnblockedAim: Position? = null
+    var bestUnblockedRings = -1
+    var bestUnblockedCost = Float.POSITIVE_INFINITY
+    var bestUnblockedDistSq = Double.POSITIVE_INFINITY
+
+    for (ring in 1..3) {
+        for (dy in -ring..ring) {
+            val nr = row + dy
+            if (nr !in 0 until h) continue
+            for (dx in -ring..ring) {
+                if (abs(dx) != ring && abs(dy) != ring) continue
+                val nc = col + dx
+                if (nc !in 0 until w) continue
+                val nIdx = nr * w + nc
+                val nRings = cf.clearanceRingsAt(nIdx)
+                if (nRings < reqR && nRings <= curRings) continue
+                val nCost = field.cost[nIdx]
+                if (nCost >= ChunkedFlowFieldAdapter.INF_COST_F) continue
+                if (!PlanningSegmentClearance.gridLineUnblocked(terrain, col, row, nc, nr)) continue
+                val center = Position((nc + 0.5) * tw, (nr + 0.5) * th)
+                val dSq = ScreenPlane.distanceSquared(pos, center)
+                if (dSq <= 1.0) continue
+                val betterIfClear = bestClearAim == null ||
+                    (nRings >= reqR && bestClearRings < reqR) ||
+                    (nRings >= reqR && bestClearRings >= reqR && (nCost < bestClearCost - 1e-3f || (abs(nCost - bestClearCost) <= 1e-3f && dSq < bestClearDistSq))) ||
+                    (nRings < reqR && bestClearRings < reqR && (nRings > bestClearRings || (nRings == bestClearRings && nCost < bestClearCost)))
+                // A blocked fallback matters only until the first passable cell in this ring.
+                if (!betterIfClear) continue
+                val hullClear = segmentClearWithHull(terrain, terrainHull, pos, center, routeR, unitRadius, fallbackHeading)
+                if (hullClear) {
+                    bestClearAim = center
+                    bestClearRings = nRings
+                    bestClearCost = nCost
+                    bestClearDistSq = dSq
+                } else if (bestClearAim == null) {
+                    val better = bestUnblockedAim == null ||
+                        nRings > bestUnblockedRings ||
+                        (nRings == bestUnblockedRings && (nCost < bestUnblockedCost - 1e-3f || (abs(nCost - bestUnblockedCost) <= 1e-3f && dSq < bestUnblockedDistSq)))
+                    if (better) {
+                        bestUnblockedAim = center
+                        bestUnblockedRings = nRings
+                        bestUnblockedCost = nCost
+                        bestUnblockedDistSq = dSq
+                    }
+                }
+            }
+        }
+        if (bestClearAim != null) return bestClearAim
+    }
+    return bestUnblockedAim
 }
 
 internal fun ChunkedFlowFieldAdapter.segmentClearWithHull(
@@ -524,16 +645,28 @@ internal fun ChunkedFlowFieldAdapter.segmentClearWithHull(
     to: Position,
     routeR: Double,
     terrainR: Double,
-): Boolean = PlanningSegmentClearance.allowsHull(
-    terrain = terrain,
-    hullGrid = null,
-    terrainHull = terrainHull,
-    from = from,
-    to = to,
-    heading = 0.0,
-    boundaryRadius = routeR,
-    terrainRadius = terrainR,
-)
+    fallbackHeading: Double = 0.0,
+): Boolean {
+    val segmentHeading = if (terrainHull is MovementCollisionShape.Rectangle && ScreenPlane.distanceSquared(from, to) > 1e-8) {
+        ScreenPlane.desired(from, to)
+    } else {
+        fallbackHeading
+    }
+    val effectiveTerrainR = when (terrainHull) {
+        is MovementCollisionShape.Rectangle -> min(terrainR, terrainHull.capRadius)
+        else -> terrainR
+    }
+    return PlanningSegmentClearance.allowsHull(
+        terrain = terrain,
+        hullGrid = null,
+        terrainHull = terrainHull,
+        from = from,
+        to = to,
+        heading = segmentHeading,
+        boundaryRadius = routeR,
+        terrainRadius = effectiveTerrainR,
+    )
+}
 
 /**
  * Verifies both true hull-width terrain clearance AND that the chord does not evade toll-gated
@@ -548,8 +681,9 @@ internal fun ChunkedFlowFieldAdapter.segmentClearAndTollFree(
     routeR: Double,
     terrainR: Double,
     allowOwnCellToll: Boolean = false,
+    fallbackHeading: Double = 0.0,
 ): Boolean {
-    if (!segmentClearWithHull(terrain, terrainHull, from, to, routeR, terrainR)) return false
+    if (!segmentClearWithHull(terrain, terrainHull, from, to, routeR, terrainR, fallbackHeading)) return false
     val mod = flowCostModulator
     val checkModToll = field.anyModulatorTollActive && mod != null
     val checkToll = field.anyCongestionActive || field.key.smallYieldsWideCorridor || checkModToll

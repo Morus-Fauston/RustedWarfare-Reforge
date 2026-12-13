@@ -218,6 +218,11 @@ internal class TacticalRouteAndConnectionRepair(
                         terrains.plannedBuildingRevision(unit),
                         req.occupantIds,
                     )
+                    if (res.points.size > 1 && unit.landingMember?.claimed == null &&
+                        unit.landingMember?.group?.flowFieldEligible == true
+                    ) {
+                        unit.mutateNavHot { it.flowBypassActive = true }
+                    }
                 }
             }
         }
@@ -509,12 +514,7 @@ internal class TacticalRouteAndConnectionRepair(
             val retry = (periodicRetry && (!unit.terrainOnlyStall || step >= unit.repairBackoffStep)) || fastStallEligible
             val checkWall = unit.wallRepairDue(step)
             if (!retry && !checkWall) continue
-            val lmFlow = unit.landingMember
-            if (context.trafficSeparationEnabled && lmFlow != null && lmFlow.claimed == null &&
-                lmFlow.group.flowFieldEligible &&
-                context.currentStepState.flowFields.activeFieldCount() > 0 &&
-                context.currentStepState.flowFields.hasValidGuidanceFor(unit, terrains.planningTerrainFor(unit, map))
-            ) continue
+            if (tryHandleFlowSubscribedStall(unit, map, target, step, repairBudget)) continue
             if ((checkWall || (stalled >= ROUTE_RETRY_TICKS || fastStallEligible) && unit.terrainCorrectionTime > 0) &&
                 unit.landingMember != null && unit.definition.movementCollision is MovementCollisionShape.Circle &&
                 unit.pathPoints.isNotEmpty() && repairBudget.take(1 + unit.routeOccupantIds.size)
@@ -665,6 +665,61 @@ internal class TacticalRouteAndConnectionRepair(
                 }
             }
         }
+    }
+
+    /**
+     * Returns true when [unit] is handled by shared flow-field guidance (skipping ordinary A* stall repair),
+     * while degrading to a single-unit tactical bypass route when sustained pure-terrain wall stall occurs.
+     */
+    private fun tryHandleFlowSubscribedStall(
+        unit: MutableUnit,
+        map: MapDefinition,
+        target: Position,
+        step: Long,
+        repairBudget: PathWorkBudget,
+    ): Boolean {
+        val lmFlow = unit.landingMember ?: return false
+        val flowSubscribed = context.trafficSeparationEnabled && lmFlow.claimed == null &&
+            lmFlow.group.flowFieldEligible &&
+            context.currentStepState.flowFields.activeFieldCount() > 0 &&
+            context.currentStepState.flowFields.hasValidGuidanceFor(unit, terrains.planningTerrainFor(unit, map))
+        if (!flowSubscribed) return false
+        if (!isFlowUnitTerrainWallStalled(unit, step)) return true
+        if (!context.currentStepState.movePlanning.pending(unit.unitId)) {
+            val actionId = unit.tasks.firstOrNull()?.actionId ?: unit.originMoveId ?: "repair:${unit.unitId}"
+            val res = resolveBudgetedTacticalRoute(
+                unit = unit,
+                map = map,
+                actionId = actionId,
+                atStep = unit.originAtStep,
+                target = target,
+                reason = PathSearchReason.ROUTE_REPAIR,
+                executionStep = step,
+                isRepair = true,
+                budgetOverride = repairBudget,
+                unreachablePolicy = TacticalUnreachablePolicy.SILENT_IGNORE,
+            )
+            if (res is TacticalRouteResolution.Ready && res.points.isNotEmpty()) {
+                unit.adoptRoute(
+                    res.points,
+                    context.commands.logicalRouteTarget(unit, target),
+                    terrains.plannedKnowledgeRevision(unit),
+                    terrains.plannedBuildingRevision(unit),
+                )
+                if (res.points.size > 1) {
+                    unit.mutateNavHot { it.flowBypassActive = true }
+                }
+            }
+        }
+        return true
+    }
+
+    private fun isFlowUnitTerrainWallStalled(unit: MutableUnit, step: Long): Boolean {
+        if (!unit.terrainOnlyStall || unit.terrainCorrectionTime < 24.0) return false
+        val threshold = ROUTE_RETRY_TICKS * 2L
+        if (unit.stalledRouteTicks < threshold) return false
+        val anchorStep = unit.nav.progressAnchorStep
+        return anchorStep < 0L || (step - anchorStep) >= threshold
     }
 
     internal fun knowsRouteOccupant(unit: MutableUnit, other: MutableUnit): Boolean =

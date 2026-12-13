@@ -397,16 +397,87 @@ internal object BuildingOverlapEscape {
             val baseFits = shape == null ||
                 UnitContact.poseFits(shape, unit.position, unit.heading, HullTerrainGrid.authoritative(map, mvType))
             if (baseFits) {
+                if (unit.phasingFriendlyClearanceTicks < MAX_FRIENDLY_EXIT_PHASING_TICKS &&
+                    shouldRetainFriendlyOverlapPhasing(unit, units, spatialIndex)
+                ) {
+                    unit.phasingCenterInBuilding = false
+                    unit.phasingFriendlyClearance = true
+                    unit.phasingFriendlyClearanceTicks = unit.phasingFriendlyClearanceTicks + 1
+                    return true
+                }
                 unit.factoryExitPhasing = false
                 return false
             }
         }
+        unit.phasingFriendlyClearance = false
         if (unit.phasingCenterInBuilding &&
             !isCenterInsideAnyLiveBuilding(map, buildingTerrain, spatialIndex, units, unit, mvType)
         ) {
             unit.phasingCenterInBuilding = false
         }
         return true
+    }
+
+    private const val MAX_FRIENDLY_EXIT_PHASING_RADIUS: Double = 480.0
+    internal const val MAX_FRIENDLY_EXIT_PHASING_TICKS: Int = 180
+
+    /**
+     * Keeps one-way phasing active ONLY against already-overlapped same-team friendly rigid cores
+     * after clearing the parent building footprint so a departing unit moving toward its outer
+     * staging slot cannot weld into a concentric rigid-core stack right outside the doorway.
+     * Enemies, static terrain, buildings, and settled/out-of-range units are strictly never exempted.
+     */
+    private fun shouldRetainFriendlyOverlapPhasing(
+        unit: MutableUnit,
+        units: Map<String, MutableUnit>,
+        spatialIndex: WorldSpatialIndex?,
+    ): Boolean {
+        if (UnitLocomotion.movement(unit).type == MovementType.WATER) return false
+        if (unit.landingMember?.group?.noParkingCorridor == null) return false
+        if (unit.originMoveId?.startsWith("production-exit:") != true) return false
+        val target = unit.moveTarget ?: return false
+        if (ScreenPlane.distanceSquared(unit.position, target) <= 16.0) return false
+        val producerId = unit.productionOrigin?.producerId ?: return false
+        val producer = units[producerId] ?: return false
+        if (!producer.alive || producer.reclaimed) return false
+        if (ScreenPlane.distanceSquared(unit.position, producer.position) >
+            MAX_FRIENDLY_EXIT_PHASING_RADIUS * MAX_FRIENDLY_EXIT_PHASING_RADIUS
+        ) {
+            return false
+        }
+        val uLayer = UnitContact.layer(unit) ?: return false
+        val ownBr = unit.definition.movementCollision.boundingRadius
+        val scanR = ownBr + 48.0
+        val forceStrict = spatialIndex?.forceStrictHardHull ?: false
+        fun overlapsFriendlyCore(other: MutableUnit): Boolean {
+            if (other === unit || !other.alive || other.reclaimed) return false
+            if (other.carriedBy != null || other.attachment != null || other.definition.building != null) return false
+            if (UnitContact.layer(other) != uLayer) return false
+            val sameSide = unit.ownerPlayerId == other.ownerPlayerId ||
+                (unit.ownerTeamId != null && unit.ownerTeamId == other.ownerTeamId)
+            if (!sameSide) return false
+            val coreA = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+            val coreB = other.definition.pairHardCoreShape(unit.definition, forceStrict)
+            return UnitContact.posesOverlap(coreA, unit.position, unit.heading, coreB, other.position, other.heading)
+        }
+        if (spatialIndex != null && !spatialIndex.isEmpty()) {
+            var hit = false
+            spatialIndex.forEachInBoundsUnordered(
+                SpatialLayer.fromContact(uLayer),
+                unit.position.x - scanR, unit.position.x + scanR,
+                unit.position.y - scanR, unit.position.y + scanR,
+            ) { other ->
+                if (overlapsFriendlyCore(other)) {
+                    hit = true
+                    true
+                } else false
+            }
+            return hit
+        }
+        for (other in units.values) {
+            if (overlapsFriendlyCore(other)) return true
+        }
+        return false
     }
 
     /**

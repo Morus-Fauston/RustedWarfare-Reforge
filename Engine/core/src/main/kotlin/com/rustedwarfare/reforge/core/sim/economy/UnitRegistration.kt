@@ -313,49 +313,92 @@ internal object UnitRegistration {
         if (shape is MovementCollisionShape.Rectangle) {
             val width = shape.capRadius * 2.0
             val length = shape.boundingRadius * 2.0
-            val latStep = width + maxOf(10.0, width * 0.45)
-            val rankStep = length + maxOf(14.0, width * 0.6)
-            val claimedTargets = state.units.values.mapNotNull { u ->
-                if (!u.alive || u.carriedBy != null || u.definition.building != null) null
-                else u.moveTarget?.takeIf { ScreenPlane.distanceSquared(it, birth.target) <= 420.0 * 420.0 }
+            // Permeable lane spacing (>= 2.15 * width leaves a > width navigable corridor between
+            // parked hulls so large multi-factory no-rally streams glide smoothly to outer shells).
+            val latStep = maxOf(width * 2.15, width + maxOf(24.0, width * 0.85))
+            val rankStep = maxOf(length + maxOf(18.0, width * 0.65), length * 1.40)
+            val maxShell = 22
+            val claimScanR = maxOf(520.0, (maxShell + 3) * maxOf(latStep, rankStep) * 1.5)
+            val claimScanR2 = claimScanR * claimScanR
+            val claimedTargets = ArrayList<Position>(64)
+            for (u in state.units.values) {
+                if (!u.alive || u.carriedBy != null || u.definition.building != null) continue
+                val mt = u.moveTarget ?: continue
+                if (ScreenPlane.distanceSquared(mt, birth.target) <= claimScanR2) {
+                    claimedTargets.add(mt)
+                }
             }
-            fun berthOpen(cand: Position): Boolean {
+            val minClaimSepSq = (minOf(latStep, rankStep) * 0.82).let { it * it }
+            fun berthOpen(cand: Position, minUnitClearance: Double): Boolean {
                 if (!MapBounds.containsHull(map, cand, birth.heading, shape)) return false
                 if (!UnitContact.poseFits(shape, cand, birth.heading, terrainGrid)) return false
-                val q = prodR + 40.0
-                val nearby = state.spatialIndex.queryBounds(spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q)
-                for (i in 0 until nearby.size) {
-                    val other = nearby[i]
-                    if (!other.alive || other.carriedBy != null || other.definition.building != null) continue
-                    if (UnitContact.poseClearance(shape, cand, birth.heading, other.definition.movementCollision, other.position, other.heading) < 3.0) {
-                        return false
-                    }
+                val q = prodR + maxOf(40.0, latStep)
+                state.spatialIndex.forEachInBoundsUnordered(
+                    spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q,
+                ) { occupant ->
+                    if (occupant.alive && occupant.carriedBy == null && occupant.definition.building == null &&
+                        UnitContact.poseClearance(
+                            shape, cand, birth.heading, occupant.definition.movementCollision, occupant.position, occupant.heading,
+                        ) < minUnitClearance
+                    ) return false
+                    false
                 }
-                for (ct in claimedTargets) {
-                    if (ScreenPlane.distanceSquared(ct, cand) < (latStep * 0.8) * (latStep * 0.8)) return false
+                for (i in 0 until claimedTargets.size) {
+                    if (ScreenPlane.distanceSquared(claimedTargets[i], cand) < minClaimSepSq) return false
                 }
                 return true
             }
-            if (berthOpen(birth.target)) return defaultPlan
-            val doorClear = minOf(dist * 0.65, factory.definition.radius + shape.capRadius + 8.0)
+            // First unit / empty staging anchor always uses exact birth.target (preserves lone-unit equivalence).
+            if (berthOpen(birth.target, minUnitClearance = 3.0)) return defaultPlan
+            val outerClearance = maxOf(14.0, width * 0.5)
+            // Ensure the doorway-clearing intermediate waypoint sits fully clear of the entire
+            // adjacent factory row (including waypoint handoff radius) before the capsule turns
+            // sideways toward an outer flank slot.
+            val doorClear = maxOf(dist, factory.definition.radius + prodR + 24.0)
             val doorExit = Position(birth.position.x + dirX * doorClear, birth.position.y + dirY * doorClear)
-            for (rank in 0..3) {
+            val doorExitFits = UnitContact.poseFits(shape, doorExit, birth.heading, terrainGrid)
+            fun makePlan(cand: Position): FactoryFanPlan {
+                val wps = if (doorExitFits && ScreenPlane.distanceSquared(doorExit, cand) > 16.0) {
+                    listOf(doorExit, cand)
+                } else {
+                    listOf(cand)
+                }
+                return FactoryFanPlan(cand, wps)
+            }
+            fun trySlot(rank: Int, col: Int): FactoryFanPlan? {
                 val along = rank * rankStep
-                for (col in 0..4) {
-                    val signs = if (col == 0) intArrayOf(0) else intArrayOf(1, -1)
-                    for (sign in signs) {
-                        if (rank == 0 && col == 0) continue
-                        val lat = col * latStep * sign
-                        val cand = Position(
-                            birth.target.x + dirX * along + rightX * lat,
-                            birth.target.y + dirY * along + rightY * lat,
-                        )
-                        if (!berthOpen(cand)) continue
-                        val wps = if (UnitContact.poseFits(shape, doorExit, birth.heading, terrainGrid) &&
-                            ScreenPlane.distanceSquared(doorExit, cand) > 16.0
-                        ) listOf(doorExit, cand) else listOf(cand)
-                        return FactoryFanPlan(cand, wps)
-                    }
+                val signs = if (col == 0) intArrayOf(0) else intArrayOf(1, -1)
+                for (sign in signs) {
+                    if (rank == 0 && col == 0) continue
+                    val lat = col * latStep * sign
+                    val cand = Position(
+                        birth.target.x + dirX * along + rightX * lat,
+                        birth.target.y + dirY * along + rightY * lat,
+                    )
+                    if (berthOpen(cand, outerClearance)) return makePlan(cand)
+                }
+                return null
+            }
+            // Pass 1: Expanding forward fan shells (0 <= rank <= maxShell, 0 <= col <= rank + 4).
+            // Try parallel lateral berths on front ranks before stepping deeper straight ahead.
+            for (shell in 1..maxShell) {
+                val minRankForCol = (shell - 4).coerceAtLeast(0)
+                for (rank in minRankForCol until shell) {
+                    trySlot(rank, shell)?.let { return it }
+                }
+                for (col in 0..shell) {
+                    trySlot(shell, col)?.let { return it }
+                }
+            }
+            // Pass 2: Wider flank & rear fallback when the forward cone is constrained by terrain/map border.
+            for (rank in 0..maxShell) {
+                for (col in (rank + 5)..maxShell) {
+                    trySlot(rank, col)?.let { return it }
+                }
+            }
+            for (rank in -1 downTo -6) {
+                for (col in 1..maxShell) {
+                    trySlot(rank, col)?.let { return it }
                 }
             }
             return defaultPlan
@@ -366,23 +409,26 @@ internal object UnitRegistration {
         // trailing rings glide through inner rings without building a doorway dam).
         val slotSpacing = maxOf(prodR * 4.3, 24.0)
         val occupiedR2 = (slotSpacing * 0.72) * (slotSpacing * 0.72)
+        val doorClear = minOf(dist * 0.55, factory.definition.radius + prodR + 6.0)
+        val baseArcR = maxOf(dist - doorClear, prodR * 3.5)
+        val maxCircleRings = 20
+        val circleClaimR = maxOf(320.0, baseArcR + (maxCircleRings + 2) * slotSpacing)
+        val circleClaimR2 = circleClaimR * circleClaimR
         val claimedTargets = state.units.values.mapNotNull { u ->
             if (!u.alive || u.carriedBy != null || u.definition.building != null) null
-            else u.moveTarget?.takeIf { ScreenPlane.distanceSquared(it, birth.target) <= 320.0 * 320.0 }
+            else u.moveTarget?.takeIf { ScreenPlane.distanceSquared(it, birth.target) <= circleClaimR2 }
         }
 
         fun isUnitClear(cand: Position): Boolean {
             val q = slotSpacing
-            val nearby = state.spatialIndex.queryBounds(
-                spatialLayer,
-                cand.x - q, cand.x + q,
-                cand.y - q, cand.y + q,
-            )
-            for (i in 0 until nearby.size) {
-                val other = nearby[i]
-                if (!other.alive || other.carriedBy != null || other.definition.building != null) continue
-                val minSep = prodR + UnitContact.boundingRadius(other.definition.movementCollision) + 2.5
-                if (ScreenPlane.distanceSquared(other.position, cand) < minSep * minSep) return false
+            state.spatialIndex.forEachInBoundsUnordered(
+                spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q,
+            ) { occupant ->
+                if (occupant.alive && occupant.carriedBy == null && occupant.definition.building == null) {
+                    val minSep = prodR + UnitContact.boundingRadius(occupant.definition.movementCollision) + 2.5
+                    if (ScreenPlane.distanceSquared(occupant.position, cand) < minSep * minSep) return false
+                }
+                false
             }
             for (i in claimedTargets.indices) {
                 if (ScreenPlane.distanceSquared(claimedTargets[i], cand) < occupiedR2) return false
@@ -399,11 +445,9 @@ internal object UnitRegistration {
         // First unit / empty staging anchor always uses exact birth.target (100% preserves single-unit & building-crossing exits).
         if (isUnitClear(birth.target)) return defaultPlan
 
-        val doorClear = minOf(dist * 0.55, factory.definition.radius + prodR + 6.0)
         val doorExit = Position(birth.position.x + dirX * doorClear, birth.position.y + dirY * doorClear)
-        val baseArcR = maxOf(dist - doorClear, prodR * 3.5)
         val maxAngleRad = Math.toRadians(60.0)
-        for (ring in 0..8) {
+        for (ring in 0..maxCircleRings) {
             val r = baseArcR + ring * slotSpacing
             val dTheta = maxOf(0.16, slotSpacing / maxOf(r, slotSpacing))
             val maxSteps = kotlin.math.floor(maxAngleRad / dTheta).toInt().coerceAtLeast(1)
@@ -525,13 +569,21 @@ internal object UnitRegistration {
         val dy = birth.target.y - birth.position.y
         val dist = kotlin.math.hypot(dx, dy)
         val isCircle = product.movementCollision is MovementCollisionShape.Circle
-        val corridor = if (dist > 1e-4 && isCircle) {
+        val hasCircleCore = isCircle || product.hardCoreCollision is MovementCollisionShape.Circle
+        val corridor = if (dist > 1e-4 && hasCircleCore) {
             val dirX = dx / dist
             val dirY = dy / dist
             val prodR = maxOf(4.0, product.movementCollision.boundingRadius)
-            val clearDist = minOf(maxOf(0.0, dist - maxOf(14.0, prodR * 2.2)), factory.definition.radius + prodR * 1.4)
+            val clearDist = if (isCircle) {
+                minOf(maxOf(0.0, dist - maxOf(14.0, prodR * 2.2)), factory.definition.radius + prodR * 1.4)
+            } else {
+                minOf(maxOf(0.0, dist - 10.0), factory.definition.radius + prodR * 0.9)
+            }
             val halfWidth = maxOf(prodR * 1.6, 10.0)
-            val minSettleAlong = minOf(clearDist, maxOf(0.0, factory.definition.radius + prodR))
+            val minSettleAlong = minOf(
+                clearDist,
+                maxOf(0.0, factory.definition.radius + if (isCircle) prodR else prodR * 0.65),
+            )
             NoParkingCorridor(
                 originX = birth.position.x,
                 originY = birth.position.y,

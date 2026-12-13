@@ -903,7 +903,7 @@ def run(repo, output, plan, prepared_distribution=None, command_timeout_seconds=
                 if prepared_distribution is None:
                     distribution = project/'build/install/simulation-test'
                     fixed_files = measure_check('package', lambda: package_files(distribution)) if plan['scenarios'] else None
-                if not scenarios_only and 'Engine/research/python/tests/test_rwre_client.py' in plan.get('pythonTests', ()):
+                if not scenarios_only and any(p.startswith('Engine/research/python/tests/') for p in plan.get('pythonTests', ())):
                     eff_rec = result.get('testExecution', {}).get('tests', {}).get('effective')
                     prepare_research_worker_classpath(
                         repo,

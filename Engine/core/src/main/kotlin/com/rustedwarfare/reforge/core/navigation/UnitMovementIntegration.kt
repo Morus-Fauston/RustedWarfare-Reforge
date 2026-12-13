@@ -762,6 +762,9 @@ private fun updatePostStepNavDiagnostics(
             it.repairConsecutiveFailures = nextRepairFailures
         }
     }
+    if (unit.nav.flowBypassActive && nextTerrainClear >= 3 && !terrainCorrected && !unitContactLimited) {
+        unit.updateNavigation { it.rejoinFlow() }
+    }
     val staticOrHeavyRearBlocked = if (integratedSpeed < -1e-5 && unitContactLimited && !terrainCorrected &&
         !movement.canTurnInPlace && movement.type != MovementType.WATER
     ) {
@@ -878,6 +881,7 @@ internal fun UnitMovementOrchestrator.rectangularPeerYieldFactor(
     unit: MutableUnit,
     goal: Position,
 ): Double {
+    if (unit.factoryExitPhasing) return 1.0
     val group = unit.landingMember?.group ?: return 1.0
     val layer = UnitContact.layer(unit) ?: return 1.0
     val ownShape = unit.definition.movementCollision

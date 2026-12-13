@@ -170,6 +170,7 @@ internal fun WorldSpatialIndex.beginStepImpl(
                     altEscortActive = altEscort,
                     canTurnInPlace = mv.canTurnInPlace,
                     phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
+                    phasingFriendlyClearance = u.factoryExitPhasing && u.phasingFriendlyClearance,
                 )
                 dstSoa.unitIds[idx] = u.unitId
                 dstSoa.updateKeys[idx] = u.updateKey
@@ -324,6 +325,7 @@ internal fun WorldSpatialIndex.refreshFrozenUnitsImpl(
             altEscortActive = altEscort,
             canTurnInPlace = mv.canTurnInPlace,
             phasingCenterInBuilding = u.factoryExitPhasing && u.phasingCenterInBuilding,
+            phasingFriendlyClearance = u.factoryExitPhasing && u.phasingFriendlyClearance,
         )
         dstSoa.teamIds[slot] = teamByPlayerId[u.ownerPlayerId] ?: u.ownerPlayerId
         dstSoa.producerIds[slot] = u.productionOrigin?.producerId

@@ -166,6 +166,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
     fun isAltEscortActive(slot: Int): Boolean = (flags[slot] and FLAG_ALT_ESCORT) != 0
     fun canTurnInPlace(slot: Int): Boolean = (flags[slot] and FLAG_CAN_TURN_IN_PLACE) != 0
     fun isPhasingCenterInBuilding(slot: Int): Boolean = (flags[slot] and FLAG_PHASING_CENTER_IN_BUILDING) != 0
+    fun isPhasingFriendlyClearance(slot: Int): Boolean = (flags[slot] and FLAG_PHASING_FRIENDLY_CLEARANCE) != 0
 
     fun coreHalfSpine(slot: Int, pairStrict: Boolean): Double =
         if (pairStrict) halfSpine[slot] else if (isCircleHardCore(slot)) 0.0 else halfSpine[slot] * hardCoreScale[slot]
@@ -268,6 +269,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
         const val FLAG_ALT_ESCORT: Int = 1 shl 11
         const val FLAG_CAN_TURN_IN_PLACE: Int = 1 shl 12
         const val FLAG_PHASING_CENTER_IN_BUILDING: Int = 1 shl 13
+        const val FLAG_PHASING_FRIENDLY_CLEARANCE: Int = 1 shl 14
 
         @Suppress("LongParameterList")
         fun packFlags(
@@ -285,6 +287,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             altEscortActive: Boolean = false,
             canTurnInPlace: Boolean = true,
             phasingCenterInBuilding: Boolean = false,
+            phasingFriendlyClearance: Boolean = false,
         ): Int {
             var bits = 0
             if (moving) bits = bits or FLAG_MOVING
@@ -301,6 +304,7 @@ internal class NavStepSoA(initialCapacity: Int = 64) {
             if (altEscortActive) bits = bits or FLAG_ALT_ESCORT
             if (canTurnInPlace) bits = bits or FLAG_CAN_TURN_IN_PLACE
             if (phasingCenterInBuilding) bits = bits or FLAG_PHASING_CENTER_IN_BUILDING
+            if (phasingFriendlyClearance) bits = bits or FLAG_PHASING_FRIENDLY_CLEARANCE
             return bits
         }
     }

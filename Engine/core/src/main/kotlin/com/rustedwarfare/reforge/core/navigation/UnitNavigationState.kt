@@ -198,6 +198,8 @@ internal data class UnitNavigationState(
     var consecutiveContactRollbacks: Int = 0,
     @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
     var startFloorBackoffUntilStep: Long = 0L,
+    @set:Deprecated(DIRECT_MUTATION_MSG, level = DeprecationLevel.ERROR)
+    var flowBypassActive: Boolean = false,
     val requestAudit: NavigationRequestAudit = NavigationRequestAudit.EMPTY,
 ) {
     /**
@@ -287,9 +289,17 @@ internal data class UnitNavigationState(
         var startFloorBackoffUntilStep: Long
             get() = state.startFloorBackoffUntilStep
             set(value) { state.startFloorBackoffUntilStep = value }
+        var flowBypassActive: Boolean
+            get() = state.flowBypassActive
+            set(value) { state.flowBypassActive = value }
     }
     fun withPathPoints(points: List<Position>): UnitNavigationState =
         copy(pathPoints = immutableList(points))
+
+    fun rejoinFlow(): UnitNavigationState = copy(
+        pathPoints = moveTarget?.let { listOf(it) } ?: immutableList(pathPoints),
+        flowBypassActive = false,
+    )
 
     fun withRouteOccupantIds(ids: List<String>): UnitNavigationState =
         copy(routeOccupantIds = immutableList(ids))
@@ -374,6 +384,7 @@ internal data class UnitNavigationState(
             directReverseGearCooldownUntilStep = if (freshOrigin) 0L else directReverseGearCooldownUntilStep,
             consecutiveContactRollbacks = if (freshOrigin) 0 else consecutiveContactRollbacks,
             startFloorBackoffUntilStep = if (freshOrigin) 0L else startFloorBackoffUntilStep,
+            flowBypassActive = if (freshOrigin) false else flowBypassActive,
         )
     }
 
@@ -410,6 +421,7 @@ internal data class UnitNavigationState(
         directReverseGearCooldownUntilStep = 0L,
         consecutiveContactRollbacks = 0,
         startFloorBackoffUntilStep = 0L,
+        flowBypassActive = false,
     )
 
     /** Pauses the physical route while keeping arrival history, terrain correction state, and request audit. */
@@ -495,16 +507,19 @@ internal data class UnitNavigationState(
     ): UnitNavigationState {
         if (pathPoints.isEmpty()) return this
         val remaining = if (pathPoints.size == 1) emptyList() else immutableList(pathPoints.subList(1, pathPoints.size))
+        val nextFlowBypass = flowBypassActive && remaining.size > 1
         return if (clearLocalSegment) {
             copy(
                 pathPoints = remaining,
                 routeContinuation = null,
                 maneuverTurnWaypoint = maneuverTurnWaypoint,
+                flowBypassActive = nextFlowBypass,
             )
         } else {
             copy(
                 pathPoints = remaining,
                 maneuverTurnWaypoint = maneuverTurnWaypoint,
+                flowBypassActive = nextFlowBypass,
             )
         }
     }

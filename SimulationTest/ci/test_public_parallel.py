@@ -158,13 +158,17 @@ OS: Linux
                 path.parent.mkdir()
                 write_json(path, row)
                 pins[shard] = digest(path)
-            jobs = dict(prepare='success', mechanism='success', scenarios='success')
+            jobs = dict(prepare='success', detekt='success', mechanism='success', scenarios='success')
             def result(results=None):
                 verified = {key: '1'*64 for key in good}
                 return aggregate(bundle, plan_sha, folder, pins, results or jobs, verified,
                                  lambda key, row: self.assertEqual(key, row['shard']))
 
             self.assertEqual('passed', result()['status'])
+            self.assertEqual('execution-failed', result({k: v for k, v in jobs.items() if k != 'detekt'})['status'])
+            bundle['dependencySha256'] = '7'*64
+            self.assertTrue(any('dependency digest' in error for error in result()['errors']))
+            del bundle['dependencySha256']
             for bad in ('cancelled', 'failure', 'skipped'):
                 self.assertEqual('execution-failed', result(dict(jobs, scenarios=bad))['status'])
             artifacts = {key: '1'*64 for key in good if key != 'production-1'}
@@ -378,7 +382,7 @@ OS: Linux
                 write_json(p, row)
                 pins[shard] = digest(p)
             artifacts = {shard: '3'*64 for shard in bundle['shards']}
-            jobs = dict(prepare='success', mechanism='success', scenarios='success')
+            jobs = dict(prepare='success', detekt='success', mechanism='success', scenarios='success')
             ok = aggregate(bundle, plan_sha, folder, pins, jobs, artifacts, lambda k, r: None)
             self.assertEqual('passed', ok['status'], ok['errors'])
 
@@ -545,7 +549,7 @@ OS: Linux
             write_json(r_path, bad_receipt)
             agg = aggregate(
                 bundle, plan_sha, receipt_dir, {'mechanisms': digest(r_path)},
-                dict(prepare='success', mechanism='success', scenarios='success'),
+                dict(prepare='success', detekt='success', mechanism='success', scenarios='success'),
                 {'mechanisms': '1' * 64}, lambda k, r: None,
             )
             self.assertEqual('execution-failed', agg['status'])
@@ -557,20 +561,79 @@ OS: Linux
 
         workflow = (REPO/'.github/workflows/public-pr.yml').read_text(encoding='utf8')
         jobs = dict(re.findall(r'^  (public-[\w-]+):\n(.*?)(?=^  public-|\Z)', workflow, re.M | re.S))
-        artifact = 'name: public-gradle-cold-${{ github.run_attempt }}'
+        artifact = 'name: public-gradle-dependencies-${{ github.run_attempt }}'
         self.assertEqual(['public-prepare', 'public-mechanisms'],
                          [job for job, body in jobs.items() if artifact in body])
         prepare, shards = jobs['public-prepare'], jobs['public-mechanisms']
         self.assertIn('needs: public-prepare', shards)
-        self.assertIn('wrapper/dists caches/modules-2', prepare)
+        self.assertIn('--transfer-gradle', prepare)
         self.assertIn('if-no-files-found: error', prepare.split(artifact)[1].split('      - uses:')[0])
         self.assertIn('shard: [' + ', '.join(f'mechanisms-{i}' for i in range(1, 7)) + ']', shards)
+        self.assertNotIn('cold_gradle_artifact', workflow)
+        self.assertNotIn('actions/cache/restore@', shards)
+        self.assertIn('GRADLE_USER_HOME:', shards)
+        self.assertLess(shards.index('name: public-plan-'), shards.index(artifact))
         self.assertLess(shards.index(artifact), shards.index('public_parallel.py shard'))
-        self.assertIn('tar -xf', shards)
-        self.assertIn('test -d "$HOME/.gradle/caches/modules-2/files-2.1"', shards)
-        self.assertEqual(2, shards.count("if: needs.public-prepare.outputs.cold_gradle_artifact == 'true'"))
-        self.assertIn("cold_gradle_artifact: ${{ steps.gradle-cache.outputs.cache-hit != 'true' }}", prepare)
-        self.assertEqual(2, prepare.count("if: steps.gradle-cache.outputs.cache-hit != 'true'"))
+        for name in ('public-mechanisms', 'public-scenarios', 'public-coverage'):
+            self.assertIn("steps.plan.outcome == 'failure'", jobs[name])
+            self.assertIn('same SHA', jobs[name])
+
+    def test_missing_attempt_plan_is_not_replaced_by_previous_attempt(self):
+        from public_parallel import checked_plan
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp)/'public-plan-1'
+            previous.mkdir()
+            write_json(previous/'plan.json', {'identity': {'attempt':'1'}})
+            pin = digest(previous/'plan.json')
+            with self.assertRaisesRegex(ValueError, 'same SHA'):
+                checked_plan(Path(tmp)/'public-plan-2', pin)
+            with self.assertRaisesRegex(ValueError, 'digest differs'):
+                checked_plan(previous, '0'*64)
+
+    def test_same_attempt_dependencies_cover_cold_hot_and_partial_cache(self):
+        from public_parallel import pack_gradle, install_gradle
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = Path('caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-test/2.3.20/h/kotlin-test-2.3.20.pom')
+            wrapper = Path('wrapper/dists/gradle-9.3.1-bin/hash')
+            launcher = wrapper/'gradle-9.3.1/lib/gradle-launcher-9.3.1.jar'
+            marker = wrapper/'gradle-9.3.1-bin.zip.ok'
+            def supply(rel):
+                (home/rel).parent.mkdir(parents=True, exist_ok=True)
+                (home/rel).write_bytes(b'fixture')
+
+            for state in ('cold', 'hot', 'partial'):
+                home = root/state
+                archive = root/(state+'.tar')
+                if state != 'cold':
+                    supply(launcher)
+                    supply(marker)
+                    supply(Path('caches/modules-2/metadata-2.107/descriptors/data.bin'))
+                    if state == 'hot':
+                        supply(module)
+                # Model prepare resolving the missing test runtime files before packaging.
+                missing = [rel for rel in (launcher, marker, module) if not (home/rel).exists()]
+                self.assertEqual({'cold': 3, 'hot': 0, 'partial': 1}[state], len(missing))
+                if state == 'partial':
+                    with self.assertRaisesRegex(ValueError, 'modules-2'):
+                        pack_gradle(home, root/'incomplete.tar', '9.3.1')
+                for rel in missing + [Path('gradle.properties'), Path('init.d/user.gradle'),
+                                      Path('caches/modules-2/modules-2.lock')]:
+                    supply(rel)
+                sha = pack_gradle(home, archive, '9.3.1')
+                isolated = root/(state+'-isolated')
+                install_gradle(archive, sha, isolated, '9.3.1')
+                self.assertEqual(b'fixture', (isolated/module).read_bytes())
+                self.assertFalse((isolated/'gradle.properties').exists())
+                self.assertFalse((isolated/'init.d').exists())
+                self.assertFalse(list(isolated.rglob('*.lock')))
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                install_gradle(archive, '0'*64, root/'bad', '9.3.1')
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                install_gradle(root/'absent', sha, root/'none', '9.3.1')
+            (home/wrapper/'gradle-9.3.1-bin.zip.ok').unlink()
+            with self.assertRaisesRegex(ValueError, 'wrapper'):
+                pack_gradle(home, root/'broken.tar', '9.3.1')
 
     def test_workflows_enforce_readonly_pr_gradle_cache_and_main_only_cache_save(self):
         import re

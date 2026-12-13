@@ -290,7 +290,8 @@ class PublicSelectionTest(unittest.TestCase):
                 artifacts=artifact_identities([compiled])))
             entry=[sys.executable,'-B',str(ci/'public_check.py'),'--suite','owned-lock','--kind','pr']
             lock_tmp=repo/'lock-tmp';lock_tmp.mkdir()
-            child_env={**os.environ,'TEMP':str(lock_tmp),'TMP':str(lock_tmp),'TMPDIR':str(lock_tmp)}
+            child_env={**os.environ,'TEMP':str(lock_tmp),'TMP':str(lock_tmp),'TMPDIR':str(lock_tmp),
+                       'RWRE_WORKFLOW_LOCK_DIR':str(lock_tmp/'rw-reforge-workflow-locks')}
             accepted=repo/'accepted'
             result=subprocess.run(entry+['--output',str(accepted),'--distribution-receipt',str(receipt),
                 '--distribution-sha256',pin],capture_output=True,timeout=30,env=child_env)
@@ -299,7 +300,7 @@ class PublicSelectionTest(unittest.TestCase):
             self.assertEqual(1,measured['pythonCoverage'][0]['tests'])
             # A different live owner must still prevent the actual build phase.
             refused=repo/'refused'
-            with mock.patch.object(tempfile,'gettempdir',return_value=str(lock_tmp)):
+            with mock.patch.dict(os.environ,{'RWRE_WORKFLOW_LOCK_DIR':str(lock_tmp/'rw-reforge-workflow-locks')}):
                 with resources(['build:'+str(repo/'Engine'),'build:'+str(repo/'SimulationTest')]):
                     result=subprocess.run(entry+['--output',str(refused)],capture_output=True,timeout=30,env=child_env)
             self.assertNotEqual(0,result.returncode)

@@ -619,6 +619,50 @@ internal class MovementCommandHandoff(
 
     fun resumeProductionRoute(unit: MutableUnit, map: MapDefinition, executionStep: Long) {
         val target = unit.moveTarget ?: return
+        if (unit.originMoveId?.startsWith("production-exit:") == true &&
+            unit.landingMember?.group?.noParkingCorridor != null &&
+            unit.pathPoints.size >= 2 &&
+            unit.pathPoints.first() != target
+        ) {
+            val doorExit = unit.pathPoints.first()
+            val res = context.resolveBudgetedTacticalRoute(
+                unit = unit,
+                map = map,
+                actionId = checkNotNull(unit.originMoveId),
+                atStep = unit.originAtStep,
+                target = target,
+                reason = PathSearchReason.ROUTE_REPAIR,
+                executionStep = executionStep,
+                start = doorExit,
+                isRepair = true,
+                preservedPrefix = listOf(doorExit),
+                mustCompleteInStep = map.widthTiles.toLong() * map.heightTiles.toLong() <= 16_384L,
+                unreachablePolicy = TacticalUnreachablePolicy.SILENT_IGNORE,
+            )
+            when (res) {
+                is TacticalRouteResolution.Ready -> if (res.points.isNotEmpty()) {
+                    unit.adoptRoute(
+                        res.points,
+                        logicalRouteTarget(unit, target),
+                        context.plannedKnowledgeRevision(unit),
+                        context.plannedBuildingRevision(unit),
+                    )
+                }
+                is TacticalRouteResolution.Unreachable -> {
+                    // Outer fan slot lies across impassable terrain/water: fall back safely to the
+                    // pre-verified passable doorway exit instead of keeping a barrier-crossing chord.
+                    unit.updateNavigation { it.withMoveTarget(doorExit) }
+                    unit.adoptRoute(
+                        listOf(doorExit),
+                        logicalRouteTarget(unit, doorExit),
+                        context.plannedKnowledgeRevision(unit),
+                        context.plannedBuildingRevision(unit),
+                    )
+                }
+                TacticalRouteResolution.Pending -> Unit
+            }
+            return
+        }
         val res = context.resolveBudgetedTacticalRoute(
             unit = unit,
             map = map,

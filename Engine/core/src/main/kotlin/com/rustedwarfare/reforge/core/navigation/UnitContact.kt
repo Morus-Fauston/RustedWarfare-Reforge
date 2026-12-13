@@ -161,11 +161,42 @@ internal object UnitContact {
         if ((a.factoryExitPhasing && a.phasingCenterInBuilding) ||
             (b.factoryExitPhasing && b.phasingCenterInBuilding)
         ) return true
+        val sameSide = a.ownerPlayerId == b.ownerPlayerId ||
+            (a.ownerTeamId != null && a.ownerTeamId == b.ownerTeamId)
+        val aFriendlyOnly = a.factoryExitPhasing && a.phasingFriendlyClearance
+        val bFriendlyOnly = b.factoryExitPhasing && b.phasingFriendlyClearance
+        val aInBuildingPhasing = a.factoryExitPhasing && !a.phasingFriendlyClearance
+        val bInBuildingPhasing = b.factoryExitPhasing && !b.phasingFriendlyClearance
+        if (!aInBuildingPhasing && !bInBuildingPhasing && (aFriendlyOnly || bFriendlyOnly)) {
+            if (!sameSide) return false
+            val aExiting = aFriendlyOnly && a.moveTarget != null &&
+                a.originMoveId?.startsWith("production-exit:") == true &&
+                b.moveTarget == null
+            val bExiting = bFriendlyOnly && b.moveTarget != null &&
+                b.originMoveId?.startsWith("production-exit:") == true &&
+                a.moveTarget == null
+            if (aExiting || bExiting) return true
+            val coreA = a.definition.pairHardCoreShape(b.definition, forceStrict)
+            val coreB = b.definition.pairHardCoreShape(a.definition, forceStrict)
+            return posesOverlap(coreA, aPos, a.heading, coreB, bPos, b.heading)
+        }
+        // A no-rally fan unit still overlapping its factory footprint on initial production-exit may
+        // glide past a parked same-team friendly doorway blocker (even from an adjacent factory)
+        // so it can clear the building instead of freezing inside the doorway.
+        if (sameSide && (
+                (aInBuildingPhasing && a.moveTarget != null &&
+                    a.originMoveId?.startsWith("production-exit:") == true &&
+                    a.landingMember?.group?.noParkingCorridor != null && b.moveTarget == null) ||
+                    (bInBuildingPhasing && b.moveTarget != null &&
+                        b.originMoveId?.startsWith("production-exit:") == true &&
+                        b.landingMember?.group?.noParkingCorridor != null && a.moveTarget == null)
+                )
+        ) {
+            return true
+        }
         val prodA = a.productionOrigin?.producerId
         val prodB = b.productionOrigin?.producerId
         if (prodA == null || prodB == null || prodA == prodB) return true
-        val sameSide = a.ownerPlayerId == b.ownerPlayerId ||
-            (a.ownerTeamId != null && a.ownerTeamId == b.ownerTeamId)
         if (!sameSide ||
             a.holdPosition || b.holdPosition ||
             a.exhibitionHoldPosition || b.exhibitionHoldPosition ||

@@ -40,6 +40,58 @@ class ChunkedFlowFieldTest {
     }
 
     @Test
+    fun descent_can_see_past_a_clipped_first_hop_but_never_returns_a_blocked_segment() {
+        val w = 24
+        val shore = PlanningTerrain(w, w, 20, 20, BooleanArray(w * w) { it / w >= 12 })
+        val adapter = ChunkedFlowFieldAdapter()
+        val field = adapter.ensureFieldForGroup("p1", MovementType.LAND, 7.0, 7.0, shore, Position(390.0, 150.0), 0L)
+        val hull = MovementCollisionShape.Rectangle(44.0, 30.0)
+        val from = Position(221.0, 221.0)
+        val start = 11 * w + 11
+        field.cost.fill(ChunkedFlowFieldAdapter.INF_COST_F)
+        field.cost[start + 1] = 5f
+        fun descend() = adapter.walkSteepestDescentAim(field, shore, hull, from, start, 6f, 7.0, 22.0, 77.0)
+        assertEquals(null, descend())
+        assertEquals(Position(250.0, 230.0), adapter.findInlandCoastalRecoveryAim(
+            field, shore, hull, from, 11, 11, 7.0, 22.0, 77.0,
+        ))
+        field.cost[start + 2 - w] = 4f
+        assertEquals(Position(270.0, 210.0), descend())
+    }
+
+    @Test
+    fun recovery_preserves_distance_and_scan_order_within_cost_tolerance() {
+        val terrain = PlanningTerrain(24, 24, 20, 20, BooleanArray(24 * 24))
+        val adapter = ChunkedFlowFieldAdapter()
+        val field = adapter.ensureFieldForGroup("p1", MovementType.LAND, 7.0, 7.0, terrain, Position(390.0, 150.0), 0L)
+        val from = Position(230.0, 230.0)
+        fun aim() = adapter.findInlandCoastalRecoveryAim(
+            field, terrain, MovementCollisionShape.Circle(7.0), from, 11, 11, 7.0, 7.0, 45.0,
+        )
+        field.cost.fill(5.0009f)
+        field.cost[10 * 24 + 10] = 5f
+        assertEquals(Position(230.0, 210.0), aim())
+        field.cost[12 * 24 + 12] = 4f
+        assertEquals(Position(250.0, 250.0), aim())
+    }
+
+    @Test
+    fun rejoining_flow_keeps_the_old_route_snapshot_and_clears_only_the_bypass() {
+        val goal = Position(230.0, 230.0)
+        val points = mutableListOf(Position(210.0, 210.0), goal)
+        val old = UnitNavigationState(moveTarget = goal, flowBypassActive = true).withPathPoints(points)
+        val rejoined = old.rejoinFlow()
+        points.clear()
+        assertTrue(old.flowBypassActive)
+        assertEquals(2, old.pathPoints.size)
+        assertEquals(old.copy(pathPoints = listOf(goal), flowBypassActive = false), rejoined)
+        assertEquals(old.pathPoints, old.copy(moveTarget = null).rejoinFlow().pathPoints)
+        kotlin.test.assertFailsWith<UnsupportedOperationException> {
+            (rejoined.pathPoints as MutableList<Position>).clear()
+        }
+    }
+
+    @Test
     fun small_unit_flow_field_adds_wide_corridor_yield_cost_and_prefers_narrow_side_gap() {
         val w = 40; val h = 24
         // Wall at x=19..20 with TWO gates:
