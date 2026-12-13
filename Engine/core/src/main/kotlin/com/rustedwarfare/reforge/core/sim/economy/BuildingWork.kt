@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.sim.economy
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
+import com.rustedwarfare.reforge.core.content.BuildingProfile
+import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.content.MaintenanceProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
@@ -525,6 +527,9 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
         } else null
         if (blocked && reused == null) return unavailable(worker, ledger, upgrades)
         val taskBpId = task.blueprintId
+        if (reused == null && !mobile && taskBpId == null && frame.foundationOverlapsMobile(position, building, cells)) {
+            return unavailable(worker, ledger, upgrades)
+        }
         if (reused == null && !mobile && taskBpId != null) {
             val check = frame.touchdownBlockerCheck
             if (check != null) {
@@ -744,4 +749,43 @@ internal class BuildingWork private constructor(val clock: Int, val nonces: Map<
             buildingNonce = action.buildingNonce))
         return null
     }
+}
+
+/** Direct orders have no blueprint yield phase. Check the actual collision tiles, including the worker. */
+private fun BuildingWorkFrame.foundationOverlapsMobile(
+    position: Position,
+    building: BuildingProfile,
+    placementCells: Set<Pair<Int, Int>>,
+): Boolean {
+    val map = input.map
+    val cells = if (building.footprint == building.placementFootprint) placementCells else try {
+        BuildingTerrain.footprint(map, position, building.footprint, building.anchor)
+    } catch (_: BuildingInitializationException) {
+        return true
+    }
+    val tw = map.tileWidth.toDouble()
+    val th = map.tileHeight.toDouble()
+    val mapScale = maxOf(map.widthTiles * tw, map.heightTiles * th)
+    val leftEdge = cells.minOf { it.first } * tw
+    val rightEdge = (cells.maxOf { it.first } + 1) * tw
+    val topEdge = cells.minOf { it.second } * th
+    val bottomEdge = (cells.maxOf { it.second } + 1) * th
+    for (unit in units.values) {
+        if (!unit.alive || unit.carriedBy != null || unit.attachment != null || unit.definition.building != null) continue
+        val reach = unit.definition.movementCollision.boundingRadius
+        val at = unit.position
+        if (at.x + reach < leftEdge || at.x - reach > rightEdge ||
+            at.y + reach < topEdge || at.y - reach > bottomEdge) continue
+        val hull = UnitLocomotion.terrainHull(unit, map) ?: continue
+        // Match the per-tile tolerance used by UnitContact.poseFits for circles and capsules.
+        val scale = if (hull is MovementCollisionShape.Rectangle) mapScale else 0.0
+        for ((col, row) in cells) {
+            val left = col * tw
+            val top = row * th
+            if (CapsuleGeometry.overlapsAxisAlignedRect(
+                    hull, at, unit.heading, left, left + tw, top, top + th, scale,
+                )) return true
+        }
+    }
+    return false
 }

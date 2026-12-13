@@ -327,7 +327,7 @@ class EngP019006LandMechCoreModTest {
                 )
 
                 // 1. Builder builds landFactory & verify scout exits
-                val lfRes = ctx.submit(BuildAction("mk-lf", "p1", "bld1", "landFactory", Position(260.0, 260.0), nonce(1), ctx.world))
+                val lfRes = ctx.submit(BuildAction("mk-lf", "p1", "bld1", "landFactory", Position(280.0, 260.0), nonce(1), ctx.world))
                 assertIs<ActionResult.Accepted>(lfRes, "Build landFactory rejected: $lfRes")
                 stepUntil(3000) { obs ->
                     obs.units.any { it.typeId == "landFactory" && it.ownerPlayerId == "p1" && it.constructionProgress >= 1f } &&

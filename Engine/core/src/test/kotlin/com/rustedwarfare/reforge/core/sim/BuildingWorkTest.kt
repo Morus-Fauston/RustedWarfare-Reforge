@@ -107,6 +107,85 @@ class BuildingWorkTest {
         assertEquals("invalid-target", BuildingWork.validateEnvelope(order.copy(target = Position(Double.NaN, 0.0)))?.code)
     }
 
+    @Test fun direct_foundation_rejects_a_partial_hull_before_payment_and_preserves_the_next_order() {
+        val base = scene()
+        val blocker = base.units.single().copy(unitId = "other", position = Position(190.0, 135.0))
+        val input = base.copy(units = base.units + blocker,
+            combatContract = CombatContract(12345, -1, mapOf("worker" to 1L, "other" to 2L), 3L))
+        val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+        try {
+            val build = BuildAction("build", "p1", "worker", "landFactory",
+                Position(190.0, 170.0), "a".repeat(32), context.world)
+            assertIs<ActionResult.Accepted>(context.submit(build))
+            assertIs<ActionResult.Accepted>(context.submit(build.copy(actionId = "next",
+                buildingNonce = "b".repeat(32), append = true)))
+            val step = context.advance(Step(0L, 1.0, "sim-tick"))
+            assertEquals(listOf(Event("construction-unavailable", "worker")),
+                step.events.filter { it.kind.startsWith("construction-") })
+            assertEquals("next", step.units.single { it.unitId == "worker" }.tasks.single().actionId)
+            assertEquals(blocker.position, step.units.single { it.unitId == "other" }.position)
+            assertEquals(1750L, context.observePlayer(context.world, "p1").balance)
+            assertTrue(step.construction!!.nonces["p1"].isNullOrEmpty())
+            assertTrue(step.units.none { it.typeId == "landFactory" })
+            assertEquals(0, context.sampleKinematicsSafetyMetrics().terrainPenetrationCount)
+        } finally { context.close() }
+    }
+
+    @Test fun direct_foundation_allows_tangency_and_the_clear_exit_but_rejects_an_enemy_inside() {
+        val base = scene()
+        // Factory collision rows span [140, 200]. Its placement area includes two more rows at the exit.
+        for ((y, allowed) in listOf(131.0 to true, 230.0 to true, 170.0 to false)) {
+            val other = UnitSpawn("other", "p2", "builder", Position(190.0, y), 0.0)
+            val input = base.copy(units = base.units + other,
+                combatContract = CombatContract(12345, -1, mapOf("worker" to 1L, "other" to 2L), 3L))
+            val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+            try {
+                assertIs<ActionResult.Accepted>(context.submit(BuildAction("build", "p1", "worker", "landFactory",
+                    Position(190.0, 170.0), "a".repeat(32), context.world)))
+                val step = context.advance(Step(0L, 1.0, "sim-tick"))
+                assertEquals(allowed, step.units.any { it.typeId == "landFactory" }, "other y=$y")
+                assertEquals(if (allowed) 1050L else 1750L, context.observePlayer(context.world, "p1").balance)
+                assertEquals(0, context.sampleKinematicsSafetyMetrics().terrainPenetrationCount)
+                if (!allowed) assertTrue(step.units.single { it.unitId == "worker" }.tasks.isEmpty())
+            } finally { context.close() }
+        }
+    }
+
+    @Test fun direct_foundation_checks_the_rotated_capsule_tip_instead_of_its_center_or_bounding_circle() {
+        val base = scene()
+        val builder = base.unitDefinitions.getValue("builder")
+        val hull = UnitDefinition("hauler", "CustomUnitMetadata", 10.0, 10.0, 1, builder.imagePath,
+            1.0, builder.movement, emptySet(), durability = builder.durability, mass = 3000.0,
+            movementCollision = MovementCollisionShape.Capsule(40.0, 8.0))
+        // The center is 15 units from the factory. Only the end cap reaches it at 45 degrees.
+        for (heading in listOf(90.0, 45.0)) {
+            val other = UnitSpawn("other", "p1", hull.id, Position(190.0, 125.0), heading)
+            val input = base.copy(units = base.units + other, unitDefinitions = base.unitDefinitions + (hull.id to hull),
+                combatContract = CombatContract(12345, -1, mapOf("worker" to 1L, "other" to 2L), 3L))
+            val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+            try {
+                assertIs<ActionResult.Accepted>(context.submit(BuildAction("build", "p1", "worker", "landFactory",
+                    Position(190.0, 170.0), "a".repeat(32), context.world)))
+                val step = context.advance(Step(0L, 1.0, "sim-tick"))
+                val expected = if (heading == 90.0) "construction-created" else "construction-unavailable"
+                assertTrue(step.events.any { it.kind == expected }, "heading=$heading")
+                assertEquals(0, context.sampleKinematicsSafetyMetrics().terrainPenetrationCount)
+            } finally { context.close() }
+        }
+    }
+
+    @Test fun direct_foundation_cannot_cover_its_own_worker() {
+        val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene())).context
+        try {
+            assertIs<ActionResult.Accepted>(context.submit(BuildAction("build", "p1", "worker", "landFactory",
+                Position(130.0, 170.0), "a".repeat(32), context.world)))
+            val step = context.advance(Step(0L, 1.0, "sim-tick"))
+            assertTrue(Event("construction-unavailable", "worker") in step.events)
+            assertEquals(1750L, context.observePlayer(context.world, "p1").balance)
+            assertEquals(0, context.sampleKinematicsSafetyMetrics().terrainPenetrationCount)
+        } finally { context.close() }
+    }
+
     @Test fun two_builders_in_one_step_pay_once_and_reuse_the_same_site_without_reserving_the_second_nonce() {
         val base = scene()
         val first = base.units.single()

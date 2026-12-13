@@ -118,6 +118,33 @@ class EngP018004MatchRulesAndAiHostTest {
     }
 
     @Test
+    fun `a visible foundation under a dropship ignores its carried passenger`() {
+        val (defs, maint) = loadPhaseSevenPack()
+        val scene = buildScene(
+            players = listOf(Player("p1", PlayerControl.LOCAL, "A"), Player("p2", PlayerControl.LOCAL, "B")),
+            units = listOf(
+                UnitSpawn("crew", "p1", "builder", Position(225.0, 210.0), 0.0),
+                UnitSpawn("air", "p1", "dropship", Position(210.0, 210.0), 0.0),
+                UnitSpawn("worker", "p1", "builder", Position(150.0, 210.0), 90.0),
+                UnitSpawn("base", "p2", "commandCenter", Position(900.0, 900.0), 0.0),
+            ),
+            defs = defs, maintenance = maint,
+        )
+        val ctx = openChecked(scene)
+        try {
+            assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load", "p1", "crew", "air", LoadDirection.INTO, ctx.world)))
+            repeat(30) { ctx.advance(Step(it.toLong(), 1.0, "sim-tick")) }
+            assertEquals("air", ctx.observe().units.single { it.unitId == "crew" }.carriedBy)
+            assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("site", "p1", "worker", "landFactory",
+                Position(210.0, 210.0), "a".repeat(32), ctx.world)))
+            val step = ctx.advance(Step(30L, 1.0, "sim-tick"))
+            assertTrue(step.events.any { it.kind == "construction-created" })
+            assertEquals("air", step.units.single { it.unitId == "crew" }.carriedBy)
+            assertEquals(0, ctx.sampleKinematicsSafetyMetrics().terrainPenetrationCount)
+        } finally { ctx.close() }
+    }
+
+    @Test
     fun `Standard mode keeps player alive via carried builder in hovercraft while isolated unfinished shell fails to preserve survival`() {
         val (defs, maint) = loadPhaseSevenPack()
         // Case A: p1 has NO commandCenter/factories on ground, only a hovercraft carrying a live builder + a combat tank.
@@ -179,7 +206,7 @@ class EngP018004MatchRulesAndAiHostTest {
             val ctx = host.context
             val buildNonce = "0123456789abcdef0123456789abcdef"
             assertIs<ActionResult.Accepted>(
-                ctx.submit(BuildAction("b-fac", "p1", "p1-builder", "landFactory", Position(200.0, 240.0), buildNonce, ctx.world)),
+                ctx.submit(BuildAction("b-fac", "p1", "p1-builder", "landFactory", Position(200.0, 260.0), buildNonce, ctx.world)),
             )
             var step = 0L
             var siteId: String? = null
