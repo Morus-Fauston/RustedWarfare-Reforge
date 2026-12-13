@@ -112,7 +112,12 @@ internal data class MutableUnit(
             stateFlags = if (value) {
                 stateFlags or FLAG_FACTORY_EXIT_PHASING
             } else {
-                stateFlags and (FLAG_FACTORY_EXIT_PHASING or FLAG_PHASING_CENTER_IN_BUILDING).inv()
+                stateFlags and (
+                    FLAG_FACTORY_EXIT_PHASING or
+                        FLAG_PHASING_CENTER_IN_BUILDING or
+                        FLAG_PHASING_FRIENDLY_CLEARANCE or
+                        (MASK_PHASING_CLEARANCE_TICKS shl SHIFT_PHASING_CLEARANCE_TICKS)
+                    ).inv()
             }
         }
 
@@ -121,6 +126,26 @@ internal data class MutableUnit(
         get() = (stateFlags and FLAG_PHASING_CENTER_IN_BUILDING) != 0
         set(value) {
             stateFlags = if (value) stateFlags or FLAG_PHASING_CENTER_IN_BUILDING else stateFlags and FLAG_PHASING_CENTER_IN_BUILDING.inv()
+        }
+
+    /** True while [factoryExitPhasing] continues past building clearance solely to separate from overlapped friendly rigid cores. */
+    var phasingFriendlyClearance: Boolean
+        get() = (stateFlags and FLAG_PHASING_FRIENDLY_CLEARANCE) != 0
+        set(value) {
+            stateFlags = if (value) {
+                stateFlags or FLAG_PHASING_FRIENDLY_CLEARANCE
+            } else {
+                stateFlags and (FLAG_PHASING_FRIENDLY_CLEARANCE or (MASK_PHASING_CLEARANCE_TICKS shl SHIFT_PHASING_CLEARANCE_TICKS)).inv()
+            }
+        }
+
+    /** Deterministic tick counter bounding [phasingFriendlyClearance] duration (0..255). */
+    var phasingFriendlyClearanceTicks: Int
+        get() = (stateFlags ushr SHIFT_PHASING_CLEARANCE_TICKS) and MASK_PHASING_CLEARANCE_TICKS
+        set(value) {
+            val clamped = value.coerceIn(0, MASK_PHASING_CLEARANCE_TICKS)
+            stateFlags = (stateFlags and (MASK_PHASING_CLEARANCE_TICKS shl SHIFT_PHASING_CLEARANCE_TICKS).inv()) or
+                (clamped shl SHIFT_PHASING_CLEARANCE_TICKS)
         }
 
     /** Consecutive ticks blocked by >6-layer doorway saturation in `FactoryExit` (0..15). */
@@ -306,6 +331,9 @@ internal data class MutableUnit(
         const val SHIFT_EJECT_SATURATION: Int = 7
         const val MASK_EJECT_SATURATION: Int = 0xF
         const val FLAG_SOFT_RELAXATION_CLAMPED: Int = 1 shl 11
+        const val FLAG_PHASING_FRIENDLY_CLEARANCE: Int = 1 shl 12
+        const val SHIFT_PHASING_CLEARANCE_TICKS: Int = 13
+        const val MASK_PHASING_CLEARANCE_TICKS: Int = 0xFF
     }
 
     var submarineSurfaceIntent: Boolean

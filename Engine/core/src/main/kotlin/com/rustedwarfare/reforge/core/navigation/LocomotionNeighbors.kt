@@ -99,13 +99,43 @@ internal fun LocomotionModule.queryVisibleNeighbors(
         }
         val otherPhasing = s.isFactoryExitPhasing(slot)
         if (ownPhasing || otherPhasing) {
-            val otherProd = s.producerIds[slot]
-            val crossFactorySameSide = ownProducer != null && otherProd != null && ownProducer != otherProd &&
-                s.teamIds[slot] == ownTeam && !s.isAnchored(slot) && !unit.holdPosition
-            if (!crossFactorySameSide &&
-                (otherPhasing || protectedClusterKey == null || s.activeClusterKeys[slot] !== protectedClusterKey)
+            val ownFriendlyOnly = ownPhasing && unit.phasingFriendlyClearance
+            val ownInBuilding = ownPhasing && !unit.phasingFriendlyClearance
+            val otherFriendlyOnly = otherPhasing && s.isPhasingFriendlyClearance(slot)
+            val otherInBuilding = otherPhasing && !otherFriendlyOnly
+            if (!ownInBuilding && !otherInBuilding) {
+                // Both units have cleared buildings (at least one is in friendly-only clearance):
+                // strictly NEVER skip enemies; skip same-team peers only on production-exit or core overlap.
+                if (s.teamIds[slot] == ownTeam) {
+                    if (ownFriendlyOnly && unit.moveTarget != null && unit.originMoveId?.startsWith("production-exit:") == true) {
+                        return@queryFrozenSlotsTopKInto false
+                    }
+                    val ownCoreR = unit.definition.hardCoreCollision.boundingRadius
+                    val peerCoreR = s.hardRadius[slot] * s.hardCoreScale[slot]
+                    val dSq = (s.posX[slot] - unit.position.x).let { it * it } +
+                        (s.posY[slot] - unit.position.y).let { it * it }
+                    val overlapBound = ownCoreR + peerCoreR + 2.0
+                    if (dSq <= overlapBound * overlapBound) {
+                        return@queryFrozenSlotsTopKInto false
+                    }
+                }
+            } else if (ownInBuilding && s.teamIds[slot] == ownTeam &&
+                unit.moveTarget != null &&
+                unit.originMoveId?.startsWith("production-exit:") == true &&
+                unit.landingMember?.group?.noParkingCorridor != null
             ) {
+                // While a no-rally fan unit's rear hull still overlaps its producer footprint, do not
+                // swerve sideways into an adjacent factory wall to yield to same-team peers.
                 return@queryFrozenSlotsTopKInto false
+            } else {
+                val otherProd = s.producerIds[slot]
+                val crossFactorySameSide = ownProducer != null && otherProd != null && ownProducer != otherProd &&
+                    s.teamIds[slot] == ownTeam && !s.isAnchored(slot) && !unit.holdPosition
+                if (!crossFactorySameSide &&
+                    (otherPhasing || protectedClusterKey == null || s.activeClusterKeys[slot] !== protectedClusterKey)
+                ) {
+                    return@queryFrozenSlotsTopKInto false
+                }
             }
         }
         if (checkFog && s.ownerPlayerIds[slot] != ownOwner &&
@@ -158,6 +188,7 @@ internal fun LocomotionModule.queryOpposingLookahead(
     val allConnectedInRadius = !aBlocked && cf != null && aRings > 1 &&
         aRings > kotlin.math.ceil(opposingLookahead / min(tw, th)).toInt() + 1
     val ownOwner = unit.ownerPlayerId
+    val ownTeam = if (ownSlot >= 0) soa.teamIds[ownSlot] else (unit.ownerTeamId ?: ownOwner)
     val checkFog = host.hasActiveFogVision
     val ux = unit.position.x
     val uy = unit.position.y
@@ -175,9 +206,12 @@ internal fun LocomotionModule.queryOpposingLookahead(
             return@queryFrozenSlotsTopKInto false
         }
         if (s.isFactoryExitPhasing(slot)) {
-            val ownProd = unit.productionOrigin?.producerId
-            val otherProd = s.producerIds[slot]
-            if (ownProd == null || otherProd == null || ownProd == otherProd) return@queryFrozenSlotsTopKInto false
+            val otherFriendlyOnly = s.isPhasingFriendlyClearance(slot)
+            if (!otherFriendlyOnly || s.teamIds[slot] == ownTeam) {
+                val ownProd = unit.productionOrigin?.producerId
+                val otherProd = s.producerIds[slot]
+                if (ownProd == null || otherProd == null || ownProd == otherProd) return@queryFrozenSlotsTopKInto false
+            }
         }
         val spd = s.velSpeed[slot]
         if (spd <= 1e-7 || (desiredDir.x * s.velX[slot] + desiredDir.y * s.velY[slot]) / spd >= -0.25) {

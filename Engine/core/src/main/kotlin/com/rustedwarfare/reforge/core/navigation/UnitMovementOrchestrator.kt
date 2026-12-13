@@ -157,7 +157,10 @@ internal object UnitMovementOrchestrator {
             unit.movementState = MovementState.MOVING
             return true
         }
-        if (passageTarget != null && unit.factoryExitPhasing && host.isFactoryDeparture(unit) && unit.ejectSaturationStreak >= 3) {
+        if (passageTarget != null && unit.factoryExitPhasing && !unit.phasingFriendlyClearance &&
+            !unit.phasingCenterInBuilding &&
+            host.isFactoryDeparture(unit) && unit.ejectSaturationStreak >= 3
+        ) {
             val period = if (unit.ejectSaturationStreak >= 6) 16L else 8L
             if ((executionStep % period) != 0L) {
                 unit.requestMovement(host.logicalRouteTarget(unit, passageTarget))
@@ -362,7 +365,7 @@ internal object UnitMovementOrchestrator {
         // ENG-P016-009B / ENG-P017-007 / ENG-P017-008 / ENG-P017-009:
         // Cohort convergence coordination + unified single terminal landing evaluation.
         // Skip terminal landing flank steering only while a departing hull is still actively phasing out of its producer dock.
-        val stillInsideProducerDock = unit.factoryExitPhasing
+        val stillInsideProducerDock = unit.factoryExitPhasing && !unit.phasingFriendlyClearance
         var convergenceAdvice = CohortCoordinator.ConvergenceAdvice.NONE
         val terminalDecision = if (target != null && !air && !stillInsideProducerDock &&
             (motionContract == null || motionContract.isSharedCluster) &&
@@ -846,7 +849,8 @@ internal object UnitMovementOrchestrator {
             StrictCapture.inside(commandDistanceSquared, 36.0) &&
             (unit.movementState == MovementState.BLOCKED ||
                 unit.stalledRouteTicks >= 16L ||
-                unit.hardContactLimitedTicks >= 16L)
+                unit.hardContactLimitedTicks >= 16L) &&
+            !hasStationaryRigidCoreOverlap(host, unit)
         val captured = !hasParallelBerth && (saturatedFactoryGatherCaptured || (linearBrakingGate && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
             (unit.nearestMoveTarget != null && unit.definition.movementCollision is MovementCollisionShape.Circle)) &&
             (StrictCapture.inside(commandDistanceSquared, completionRadius) || airRallyCaptured)))
@@ -881,5 +885,32 @@ internal object UnitMovementOrchestrator {
             return true
         }
         return false
+    }
+
+    private fun hasStationaryRigidCoreOverlap(host: UnitMovementHost, unit: MutableUnit): Boolean {
+        val layer = UnitContact.layer(unit) ?: return false
+        val scanR = unit.definition.movementCollision.boundingRadius + 48.0
+        val forceStrict = host.spatialIndex.forceStrictHardHull
+        var hit = false
+        host.spatialIndex.forEachInBoundsUnordered(
+            SpatialLayer.fromContact(layer),
+            unit.position.x - scanR, unit.position.x + scanR,
+            unit.position.y - scanR, unit.position.y + scanR,
+        ) { other ->
+            if (other !== unit && other.alive && !other.reclaimed &&
+                other.carriedBy == null && other.attachment == null &&
+                other.definition.building == null && other.moveTarget == null &&
+                UnitContact.layer(other) == layer
+            ) {
+                val coreA = unit.definition.pairHardCoreShape(other.definition, forceStrict)
+                val coreB = other.definition.pairHardCoreShape(unit.definition, forceStrict)
+                if (UnitContact.posesOverlap(coreA, unit.position, unit.heading, coreB, other.position, other.heading)) {
+                    hit = true
+                    return@forEachInBoundsUnordered true
+                }
+            }
+            false
+        }
+        return hit
     }
 }

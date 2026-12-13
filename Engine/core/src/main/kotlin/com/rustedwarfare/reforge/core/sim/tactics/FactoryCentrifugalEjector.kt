@@ -301,12 +301,22 @@ internal object FactoryCentrifugalEjector {
         val overlapsFac = CapsuleGeometry.overlapsAxisAlignedRect(shape, u.position, u.heading, scratch.west, scratch.east, scratch.north, scratch.south)
         if (scratch.isNativeSea && (overlapsFac || !u.centrifugalEjecting)) return
         val uSlot = if (soa != null) spatialIndex.navSlotOf(u.unitId) else -1
+        val minProgressEps = minOf(0.05, maxSpeed * movement.moveAccelerationSpeed * scratch.delta * 0.5).coerceAtLeast(1e-4)
         val zeroStepProgress = soa != null && uSlot >= 0 &&
-            hypot(u.position.x - soa.posX[uSlot], u.position.y - soa.posY[uSlot]) <= 0.05
+            hypot(u.position.x - soa.posX[uSlot], u.position.y - soa.posY[uSlot]) <= minProgressEps
+        val activeFanExit = u.factoryExitPhasing && u.moveTarget != null &&
+            u.landingMember?.group?.noParkingCorridor != null &&
+            u.originMoveId?.startsWith("production-exit:") == true
         val blockedInside = overlapsFac && (u.ejectSaturationStreak > 0 || (u.moveTarget != null && zeroStepProgress))
-        if (u.factoryExitPhasing && overlapsFac && u.moveTarget != null && !blockedInside &&
+        if (u.factoryExitPhasing && overlapsFac && u.moveTarget != null &&
+            (activeFanExit || !blockedInside) &&
             u.stalledRouteTicks < 2L && u.terrainCorrectionTime < 2.0
         ) return
+        if (!overlapsFac && u.phasingFriendlyClearance) {
+            u.centrifugalEjecting = false
+            u.ejectSaturationStreak = 0
+            return
+        }
         if (!overlapsFac && u.moveTarget == null && scratch.stationaryApronCount > MAX_CENTRIFUGAL_EJECT_WAVE) {
             u.centrifugalEjecting = false
             u.ejectSaturationStreak = 0
