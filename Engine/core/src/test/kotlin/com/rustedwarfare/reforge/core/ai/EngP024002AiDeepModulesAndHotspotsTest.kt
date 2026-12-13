@@ -34,7 +34,8 @@ import com.rustedwarfare.reforge.core.sim.TimeModel
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.UnitSpawn
 import com.rustedwarfare.reforge.core.sim.WorldHandle
-import java.lang.management.ManagementFactory
+import com.rustedwarfare.reforge.core.sim.BenchmarkAllocations
+import com.rustedwarfare.reforge.core.sim.BenchmarkCounter
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
@@ -487,7 +488,7 @@ class EngP024002AiDeepModulesAndHotspotsTest {
         }
         val map = buildOpenMap(w = 180, h = 180)
 
-        fun runTrace(): Pair<List<String>, Pair<Double, Long>> {
+        fun runTrace(): Pair<List<String>, Pair<Double, String>> {
             val sim = createSim(map, players, units, defs, maint, fogEnabled = false)
             try {
                 val aiCtx = captureAiContext(sim, "p1")
@@ -537,9 +538,8 @@ class EngP024002AiDeepModulesAndHotspotsTest {
                 }
                 trace.clear()
 
-                val threadMxBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-                val tid = Thread.currentThread().threadId()
-                val allocBefore = threadMxBean?.getThreadAllocatedBytes(tid) ?: -1L
+                val counter = BenchmarkCounter()
+                val allocBefore = counter.read()
                 val t0 = System.nanoTime()
                 val measuredIters = 25
                 for (i in 0 until measuredIters) {
@@ -554,13 +554,9 @@ class EngP024002AiDeepModulesAndHotspotsTest {
                     )
                 }
                 val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
-                val allocAfter = threadMxBean?.getThreadAllocatedBytes(tid) ?: -1L
-                val bytesPerStep = if (allocBefore >= 0L && allocAfter >= allocBefore) {
-                    (allocAfter - allocBefore) / measuredIters
-                } else {
-                    0L
-                }
-                return trace to ((elapsedMs / measuredIters) to bytesPerStep)
+                val allocAfter = counter.read()
+                val allocation = BenchmarkAllocations().apply { record(allocBefore, allocAfter, measuredIters) }
+                return trace to ((elapsedMs / measuredIters) to allocation.summary())
             } finally {
                 sim.close()
             }
@@ -570,8 +566,8 @@ class EngP024002AiDeepModulesAndHotspotsTest {
         val (traceB, metricsB) = runTrace()
 
         println(
-            "[ENG-P024-002 BENCH 10p-420u] runA=${"%.3f".format(metricsA.first)} ms/step (${metricsA.second / 1024} KB/step) | " +
-                "runB=${"%.3f".format(metricsB.first)} ms/step (${metricsB.second / 1024} KB/step) | commands=${traceA.size}",
+            "[ENG-P024-002 BENCH 10p-420u] runA=${"%.3f".format(metricsA.first)} ms/step (${metricsA.second}) | " +
+                "runB=${"%.3f".format(metricsB.first)} ms/step (${metricsB.second}) | commands=${traceA.size}",
         )
         assertTrue(traceA.isNotEmpty(), "Expected tactical commands to be emitted under raid + 10-seat late game")
         assertEquals(traceA, traceB, "Identical seeds must produce 100% bit-identical tactical command traces")

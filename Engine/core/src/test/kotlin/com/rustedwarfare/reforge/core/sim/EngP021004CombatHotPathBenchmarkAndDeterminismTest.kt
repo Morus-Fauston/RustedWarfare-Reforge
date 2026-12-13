@@ -176,13 +176,57 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         }
     }
 
-    private fun threadAllocatedBytes(): Long {
-        val bean = ManagementFactory.getThreadMXBean()
-        return if (bean is com.sun.management.ThreadMXBean && bean.isThreadAllocatedMemorySupported) {
-            if (!bean.isThreadAllocatedMemoryEnabled) bean.isThreadAllocatedMemoryEnabled = true
-            bean.getCurrentThreadAllocatedBytes()
-        } else {
-            -1L
+    @Test
+    fun allocationRatioNeedsPositiveDenominatorAndValidNumerator() {
+        checkAllocationRatio(0, 100)
+        checkAllocationRatio(20, 100)
+        assertFailsWith<AssertionError> { checkAllocationRatio(21, 100) }
+        for ((inc, full) in listOf(-1L to 100L, 0L to 0L, 1L to -1L)) {
+            assertFailsWith<IllegalStateException> { checkAllocationRatio(inc, full) }
+        }
+    }
+
+    @Test
+    fun counterChecksSupportAndEnablingBeforeReading() {
+        val real = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        class Fake(private val supported: Boolean, private val allow: Boolean) : com.sun.management.ThreadMXBean by real {
+            var active = false
+            override fun isThreadAllocatedMemorySupported() = supported
+            override fun isThreadAllocatedMemoryEnabled() = active
+            override fun setThreadAllocatedMemoryEnabled(enable: Boolean) {
+                check(supported)
+                if (!allow) throw SecurityException("disabled")
+                active = enable
+            }
+            override fun getCurrentThreadAllocatedBytes() = if (active) 17L else -1L
+        }
+        assertEquals(-1L, BenchmarkCounter(null).read())
+        assertEquals(-1L, BenchmarkCounter(Fake(false, true)).read())
+        assertEquals(-1L, BenchmarkCounter(Fake(true, false)).read())
+        assertEquals(17L, BenchmarkCounter(Fake(true, true)).read())
+    }
+
+    @Test
+    fun allocationCoverageUsesOnlyValidStepsOrCalls() {
+        val steps = BenchmarkAllocations()
+        val hits = BenchmarkAllocations()
+        steps.record(-1, -1)
+        hits.record(10, 18, 8)
+        steps.record(5, 5)
+        hits.record(4, 3, 8)
+        steps.record(7, 9)
+        hits.record(0, -1, 8)
+        steps.record(10, -1)
+        hits.record(1, 17, 8)
+        assertEquals("partial valid=2/4 bytes=2 bytesPerValidUnit=1.0", steps.summary())
+        assertEquals("partial valid=16/32 bytes=24 bytesPerValidUnit=1.5", hits.summary())
+        val absent = BenchmarkAllocations()
+        absent.record(-1, -1)
+        assertEquals("unavailable valid=0/1", absent.summary())
+        assertEquals("unavailable valid=0/25", BenchmarkAllocations().apply { record(1, 0, 25) }.summary())
+        for (bytes in listOf(0L, 1L, 25L)) {
+            val tiny = BenchmarkAllocations().apply { record(0, bytes, 25) }
+            assertEquals("complete valid=25/25 bytes=$bytes bytesPerValidUnit=${bytes / 25.0}", tiny.summary())
         }
     }
 
@@ -199,17 +243,18 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         val warmupSteps = 20
         val measuredSteps = 120
         val stepTimesNs = LongArray(measuredSteps)
-        var measuredStepAllocBytes = 0L
+        val counter = BenchmarkCounter()
+        val stepAllocation = BenchmarkAllocations()
         var observeHitTimeNs = 0L
-        var observeHitAllocBytes = 0L
+        val hitAllocation = BenchmarkAllocations()
         val observeRepeatsPerStep = 8
 
         for (stepIdx in 1..(warmupSteps + measuredSteps)) {
-            val allocBefore = threadAllocatedBytes()
+            val allocBefore = counter.read()
             val t0 = System.nanoTime()
             val obs = context.advance(Step(stepIdx.toLong(), 1.0, "sim-tick"))
             val t1 = System.nanoTime()
-            val allocAfter = threadAllocatedBytes()
+            val allocAfter = counter.read()
 
             if (obs.projectiles.size > maxActiveProjectiles) maxActiveProjectiles = obs.projectiles.size
             totalFiredEvents += obs.events.count { it.kind == "projectile-fired" }
@@ -217,25 +262,21 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
 
             // Initial projection (cache miss)
             val firstPlayerObs = context.observePlayer(context.world, "p0")
-            val obsAllocBefore = threadAllocatedBytes()
+            val obsAllocBefore = counter.read()
             val obsT0 = System.nanoTime()
             for (r in 0 until observeRepeatsPerStep) {
                 val repeated = context.observePlayer(context.world, "p0")
                 assertSame(firstPlayerObs, repeated)
             }
             val obsT1 = System.nanoTime()
-            val obsAllocAfter = threadAllocatedBytes()
+            val obsAllocAfter = counter.read()
 
             if (stepIdx > warmupSteps) {
                 val m = stepIdx - warmupSteps - 1
                 stepTimesNs[m] = t1 - t0
-                if (allocBefore >= 0L && allocAfter >= allocBefore) {
-                    measuredStepAllocBytes += (allocAfter - allocBefore)
-                }
+                stepAllocation.record(allocBefore, allocAfter)
                 observeHitTimeNs += (obsT1 - obsT0)
-                if (obsAllocBefore >= 0L && obsAllocAfter >= obsAllocBefore) {
-                    observeHitAllocBytes += (obsAllocAfter - obsAllocBefore)
-                }
+                hitAllocation.record(obsAllocBefore, obsAllocAfter, observeRepeatsPerStep)
             }
         }
 
@@ -243,15 +284,13 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         val sortedTimes = stepTimesNs.sorted()
         val avgMs = stepTimesNs.average() / 1_000_000.0
         val p95Ms = sortedTimes[(sortedTimes.size * 95) / 100] / 1_000_000.0
-        val allocKbPerStep = measuredStepAllocBytes / 1024.0 / measuredSteps
         val observeHitCount = measuredSteps * observeRepeatsPerStep
         val avgObsHitUs = observeHitTimeNs / 1_000.0 / observeHitCount
-        val obsHitBytesPerCall = observeHitAllocBytes.toDouble() / observeHitCount
 
         println(
             "ENG-P021-004 BENCHMARK | hash=$finalHash | maxActiveProj=$maxActiveProjectiles | fired=$totalFiredEvents | " +
-                "avgStepMs=${"%.3f".format(avgMs)} | p95StepMs=${"%.3f".format(p95Ms)} | allocKBPerStep=${"%.1f".format(allocKbPerStep)} | " +
-                "obsHitUs=${"%.2f".format(avgObsHitUs)} | obsHitBytesPerCall=${"%.1f".format(obsHitBytesPerCall)} | " +
+                "avgStepMs=${"%.3f".format(avgMs)} | p95StepMs=${"%.3f".format(p95Ms)} | stepAlloc=[${stepAllocation.summary()}] | " +
+                "obsHitUs=${"%.2f".format(avgObsHitUs)} | hitAlloc=[${hitAllocation.summary()}] | " +
                 "cacheHits=${context.projectorCacheHitsForTest("p0")} | fullProj=${context.projectorFullProjectionsForTest("p0")}",
         )
 
@@ -428,4 +467,66 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         assertEquals("t1", p2AfterSurrender.matchOutcome?.winningTeamId)
         ctx.close()
     }
+}
+
+// Test-only. Resolve and enable once before timing. Neither endpoint boxes a Long.
+internal class BenchmarkCounter(source: com.sun.management.ThreadMXBean?) {
+    constructor() : this(ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+
+    private val bean = try {
+        source
+            ?.takeIf { it.isThreadAllocatedMemorySupported }
+            ?.apply { if (!isThreadAllocatedMemoryEnabled) isThreadAllocatedMemoryEnabled = true }
+            ?.takeIf { it.isThreadAllocatedMemoryEnabled }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    fun read(): Long = try {
+        bean?.currentThreadAllocatedBytes ?: -1L
+    } catch (_: RuntimeException) {
+        -1L
+    }
+}
+
+internal class BenchmarkAllocations {
+    private var expected = 0
+    private var valid = 0
+    private var bytes = 0L
+
+    fun record(before: Long, after: Long, units: Int = 1) {
+        expected += units
+        if (before >= 0 && after >= before) {
+            bytes += after - before
+            valid += units
+        }
+    }
+
+    fun summary(): String {
+        if (valid == 0) return "unavailable valid=0/$expected"
+        val status = if (valid == expected) "complete" else "partial"
+        return "$status valid=$valid/$expected bytes=$bytes bytesPerValidUnit=${bytes.toDouble() / valid}"
+    }
+}
+
+internal fun benchmarkDelta(start: Long, end: Long): Long {
+    if (start >= 0 && end >= start) return end - start
+    println("Invalid allocation window: start=$start end=$end")
+    return -1L
+}
+
+internal fun checkedAllocationMedian(samples: LongArray, exclusiveLimit: Long): Long {
+    val valid = samples.count { it >= 0 }
+    check(valid == samples.size && valid > 0) {
+        "Allocation unverified: valid=$valid/${samples.size}, samples=${samples.contentToString()}"
+    }
+    val median = samples.sortedArray()[samples.size / 2]
+    println("threadAllocation samples=${samples.contentToString()} medianBytes=$median")
+    assertTrue(median < exclusiveLimit, "Expected median allocation < $exclusiveLimit bytes, got $median")
+    return median
+}
+
+internal fun checkAllocationRatio(inc: Long, full: Long) {
+    check(inc >= 0 && full > 0) { "Allocation ratio unverified: incremental=$inc full=$full" }
+    assertTrue(inc <= full * 0.20, "Expected incremental allocation <= 20% of full rebuild: $inc vs $full bytes")
 }

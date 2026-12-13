@@ -18,6 +18,37 @@ import kotlin.test.assertTrue
 class EngP027010Pt1BaselineMatrixTest {
 
     @Test
+    fun warmupRunsOnlyBeforeTheFirstWorkloadAndPreset() {
+        val presets = Pt1BaselineMatrixRunner.standardPresets(2).take(2)
+        val loads = Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads(2, 2, 2).take(2)
+        for (warm in listOf(true, false)) {
+            val order = mutableListOf<String>()
+            val tracked = loads.map { load ->
+                load.copy(orderIssuer = { ctx ->
+                    order += "${load.workloadId}/${ctx.kinematicsConfig.avoidanceThreads}"
+                    load.orderIssuer(ctx)
+                })
+            }
+            val result = Pt1BaselineMatrixRunner.runMatrix(
+                tracked, presets, includeWarmup = warm, includeDeferredPacing = false,
+            )
+            val expected = loads.flatMap { w -> presets.map { "${w.workloadId}/${it.config.avoidanceThreads}" } }
+            assertEquals(if (warm) listOf(expected.first()) + expected else expected, order)
+            assertEquals(4, result.runs.size)
+            assertEquals(2, result.determinismChecks.size)
+            assertTrue(result.determinismChecks.all { it.bitExactMatch })
+        }
+        val reversed = Pt1BaselineMatrixRunner.runMatrix(
+            loads, presets.reversed(), includeWarmup = false, includeDeferredPacing = false,
+        )
+        assertEquals(2, reversed.determinismChecks.size)
+        assertTrue(reversed.determinismChecks.all { it.bitExactMatch })
+        assertEquals(presets.reversed().map { it.label }, reversed.runs.take(2).map { it.configLabel })
+        val empty = Pt1BaselineMatrixRunner.runMatrix(emptyList(), presets)
+        assertTrue(empty.runs.isEmpty() && empty.determinismChecks.isEmpty() && empty.headlessPacing.isEmpty())
+    }
+
+    @Test
     fun baselineMatrixRunnerExecutesCleanlyAndProducesReproducibleArtifacts() {
         val outRaw = System.getProperty("eng.p027.010.matrix.out")?.takeIf { it.isNotBlank() }
         val fullMode = outRaw != null

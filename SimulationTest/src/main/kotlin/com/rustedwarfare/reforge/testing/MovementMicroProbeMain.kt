@@ -19,7 +19,7 @@ import kotlinx.serialization.json.*
  * - Explicit frozen-candidate holdout JSON packs (`--holdout-file <path>`, strictly excluded from dev default)
  * - Optional strict pass assertions (`--assert true|false`)
  * - Complete receipts with `category`, `family`, `group`, `seed`, `mapHash`, `parameterHash`, gate throughput,
- *   step latency distribution, simulation-only heap allocation, and 2s stall-highlighted PNG sheets.
+ *   step latency distribution, calling-thread heap allocation during advance, and 2s stall-highlighted PNG sheets.
  */
 object MovementMicroProbe {
     val ALL_SCENE_IDS: List<String> get() = ScenarioCatalog.allIds()
@@ -270,6 +270,15 @@ object MovementMicroProbe {
         outputDir: Path,
         stepsOverride: Int? = null,
         renderSheets: Boolean = true,
+    ): JsonObject = measureScene(entry, definitions, outputDir, stepsOverride, renderSheets, AllocationMeter())
+
+    private fun measureScene(
+        entry: ScenarioCatalogEntry,
+        definitions: Map<String, UnitDefinition>,
+        outputDir: Path,
+        stepsOverride: Int?,
+        renderSheets: Boolean,
+        allocation: AllocationMeter,
     ): JsonObject {
         val steps = stepsOverride ?: entry.defaultSteps
         check(steps > 0) { "steps must be positive: $steps" }
@@ -286,13 +295,6 @@ object MovementMicroProbe {
         val stepNanos = LongArray(steps)
         val stepAllocBytes = LongArray(steps)
 
-        val sunThreadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-        sunThreadBean?.let {
-            if (it.isThreadAllocatedMemorySupported && !it.isThreadAllocatedMemoryEnabled) {
-                it.isThreadAllocatedMemoryEnabled = true
-            }
-        }
-        val threadId = Thread.currentThread().threadId()
         val gcBeans = ManagementFactory.getGarbageCollectorMXBeans()
         val gcCountBefore = gcBeans.sumOf { max(0L, it.collectionCount) }
         val gcTimeMsBefore = gcBeans.sumOf { max(0L, it.collectionTime) }
@@ -305,13 +307,13 @@ object MovementMicroProbe {
                 val stepIdx = i.toLong()
                 entry.onStep(ctx, stepIdx)
                 val tickStep = Step(stepIdx, 1.0, "sim-tick")
-                val allocBefore = sunThreadBean?.getThreadAllocatedBytes(threadId) ?: 0L
+                val allocBefore = allocation.read()
                 val t0 = System.nanoTime()
                 val obs = ctx.advance(tickStep)
                 val dt = (System.nanoTime() - t0).coerceAtLeast(0L)
-                val allocAfter = sunThreadBean?.getThreadAllocatedBytes(threadId) ?: 0L
+                val allocAfter = allocation.read()
                 stepNanos[i] = dt
-                stepAllocBytes[i] = (allocAfter - allocBefore).coerceAtLeast(0L)
+                stepAllocBytes[i] = allocation.delta(allocBefore, allocAfter)
                 observations += obs
             }
         } finally {
@@ -356,11 +358,6 @@ object MovementMicroProbe {
         }
 
         val sortedNanos = stepNanos.copyOf().apply { sort() }
-        val sortedAlloc = stepAllocBytes.copyOf().apply { sort() }
-        val steadyStart = min(30, steps - 1)
-        val steadySlice = stepAllocBytes.copyOfRange(steadyStart, steps)
-        val steadyMeanAlloc = if (steadySlice.isNotEmpty()) steadySlice.average() else 0.0
-
         val finalFrame = sequence.frames.last()
         val maxStalled = sequence.frames.maxOfOrNull { it.stalledCount } ?: 0
         val maxContacts = sequence.frames.maxOfOrNull { it.hardContactCount } ?: 0
@@ -395,15 +392,7 @@ object MovementMicroProbe {
                 put("p99", round4(percentileLong(sortedNanos, 0.99) / 1_000_000.0))
                 put("max", round4(sortedNanos.last() / 1_000_000.0))
             })
-            put("heapAllocation", buildJsonObject {
-                put("supported", sunThreadBean?.isThreadAllocatedMemorySupported == true)
-                put("totalSimBytes", stepAllocBytes.sum())
-                put("steadyStateMeanBytesPerStep", kotlin.math.round(steadyMeanAlloc).toLong())
-                put("p50BytesPerStep", percentileLong(sortedAlloc, 0.50))
-                put("p99BytesPerStep", percentileLong(sortedAlloc, 0.99))
-                put("gcCountDelta", gcCountDelta)
-                put("gcTimeMsDelta", gcTimeMsDelta)
-            })
+            put("heapAllocation", allocation.report(stepAllocBytes, gcCountDelta, gcTimeMsDelta))
             put("gateThroughput", JsonArray(enrichedGateStats))
             put("contactSheet", contactSheetPathStr?.let(::JsonPrimitive) ?: JsonNull)
             put("peakZoom", peakZoomPathStr?.let(::JsonPrimitive) ?: JsonNull)
@@ -416,7 +405,9 @@ object MovementMicroProbe {
     }
 
     /** Executes unified `--scene` CLI arguments and returns exit code (0 = pass, 2 = assertion failure). */
-    fun executeCli(args: Array<String>): Int {
+    fun executeCli(args: Array<String>): Int = executeCli(args, AllocationMeter())
+
+    internal fun executeCli(args: Array<String>, allocation: AllocationMeter): Int {
         var repoRoot: Path? = null
         var outputDir: Path? = null
         var sceneFilter = "rocks-small-100"
@@ -496,7 +487,8 @@ object MovementMicroProbe {
             val entry = allEntries.getValue(id)
             val sceneOut = resolvedOut.resolve(id).normalize()
             require(sceneOut.startsWith(resolvedOut)) { "Resolved scene output path escapes --output: $sceneOut" }
-            runSceneProbe(
+            measureScene(
+                allocation = allocation,
                 entry = entry,
                 definitions = definitions,
                 outputDir = sceneOut,
@@ -517,6 +509,68 @@ object MovementMicroProbe {
         Files.writeString(resolvedOut.resolve("probe-summary.json"), text + "\n")
         println(text)
         return if (assertMode && !allPassed) 2 else 0
+    }
+
+    internal class AllocationMeter(
+        private val bean: com.sun.management.ThreadMXBean? =
+            ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean,
+    ) {
+        private val supported = try {
+            bean?.isThreadAllocatedMemorySupported == true
+        } catch (_: RuntimeException) {
+            false
+        }
+        private val enabled = try {
+            if (supported && bean != null && !bean.isThreadAllocatedMemoryEnabled) {
+                bean.isThreadAllocatedMemoryEnabled = true
+            }
+            supported && bean?.isThreadAllocatedMemoryEnabled == true
+        } catch (_: RuntimeException) {
+            false
+        }
+
+        fun read(): Long = try {
+            if (enabled && bean != null) bean.currentThreadAllocatedBytes else -1L
+        } catch (_: RuntimeException) {
+            -1L
+        }
+
+        fun delta(start: Long, end: Long): Long = when {
+            !enabled || start < 0 || end < 0 -> -1L
+            end < start -> -2L
+            else -> end - start
+        }
+
+        fun report(samples: LongArray, gcCount: Long, gcMillis: Long): JsonObject = buildJsonObject {
+            require(samples.isNotEmpty())
+            val valid = samples.count { it >= 0 }
+            val complete = valid == samples.size
+            put("scope", "current runner thread during advance, excludes worker threads")
+            put("supported", supported)
+            put("enabledAtStart", enabled)
+            put("status", if (complete) "complete" else if (valid == 0) "unavailable" else "partial")
+            put("validSteps", valid)
+            put("expectedSteps", samples.size)
+            put("invalidReadSteps", samples.count { it == -1L })
+            put("counterRegressions", samples.count { it == -2L })
+            put("bytesByStep", JsonArray(samples.map { if (it >= 0) JsonPrimitive(it) else JsonNull }))
+            val steadyStart = min(30, samples.lastIndex)
+            put("steadyStartStep", steadyStart)
+            if (complete) {
+                val sorted = samples.sortedArray()
+                put("totalSimBytes", samples.sum())
+                put("steadyStateMeanBytesPerStep", samples.copyOfRange(steadyStart, samples.size).average())
+                put("p50BytesPerStep", percentileLong(sorted, 0.50))
+                put("p99BytesPerStep", percentileLong(sorted, 0.99))
+            } else {
+                put("totalSimBytes", JsonNull)
+                put("steadyStateMeanBytesPerStep", JsonNull)
+                put("p50BytesPerStep", JsonNull)
+                put("p99BytesPerStep", JsonNull)
+            }
+            put("gcCountDelta", gcCount)
+            put("gcTimeMsDelta", gcMillis)
+        }
     }
 
     private fun percentileLong(sorted: LongArray, p: Double): Long {

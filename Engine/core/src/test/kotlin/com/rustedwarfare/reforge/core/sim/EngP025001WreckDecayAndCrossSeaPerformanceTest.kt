@@ -503,6 +503,7 @@ class EngP025001WreckDecayAndCrossSeaPerformanceTest {
                 override fun submitGroupAttackMove(unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean): List<ActionResult> = emptyList()
             })
             val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+            println("cross-sea single tactical call ms=$elapsedMs")
             assertTrue(elapsedMs < 250.0, "Cross-sea tactical step should stay fast (actual=${"%.2f".format(elapsedMs)}ms)")
         } finally {
             ctx.close()
@@ -553,7 +554,7 @@ class EngP025001WreckDecayAndCrossSeaPerformanceTest {
             val elapsedMs = (System.nanoTime() - tStart) / 1_000_000.0
             val avgMsPerStep = elapsedMs / totalSteps.toDouble()
             assertTrue(maxWrecks <= BattlefieldWreckRules.MAX_WRECKS, "Wrecks must never exceed cap 150 (max=$maxWrecks)")
-            println("ENG-P025-001 4-AI sea-split 1200-step benchmark: total=${"%.1f".format(elapsedMs)}ms, avg=${"%.3f".format(avgMsPerStep)}ms/step, maxWrecks=$maxWrecks, totalUnits=${ctx.units.size}")
+            println("4-AI sea-split 1200-step benchmark including startup: total=${"%.1f".format(elapsedMs)}ms, avg=${"%.3f".format(avgMsPerStep)}ms/step, maxWrecks=$maxWrecks, totalUnits=${ctx.units.size}")
             assertTrue(avgMsPerStep < 15.0, "4-AI sea-split avg step time must stay well under 15ms (actual=${"%.3f".format(avgMsPerStep)}ms)")
         } finally {
             ctx.close()

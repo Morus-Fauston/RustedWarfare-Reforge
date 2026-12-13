@@ -213,7 +213,8 @@ internal class RunInputs(
         .add("requested", requested).add("effective", effective)
         .add("sceneSha256", sceneHash).add("contentSha256", contentHash)
         .add("advanceDelta", "1 sim-tick").add("inMatchWarmupSteps", 0)
-        .add("latency", "System.nanoTime around advance only, all steps, includes enabled freeze sampling")
+        .add("latency", "System.nanoTime around advance, all steps, includes observation materialization and " +
+            "enabled freeze sampling, excludes orderIssuer, onStep, safety checks and trace writing")
         .add("observation", "host metrics after advance, final observation hash")
         .add("release", "one context per match, close in finally")
         .add("scope", "static grid masks and gids, immutable definition fields with resource basenames, no asset bytes")

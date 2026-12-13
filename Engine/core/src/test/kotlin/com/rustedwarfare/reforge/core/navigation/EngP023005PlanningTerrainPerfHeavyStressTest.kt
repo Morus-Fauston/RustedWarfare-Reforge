@@ -7,7 +7,9 @@ import com.rustedwarfare.reforge.core.knowledge.PlayerTerrainKnowledge
 import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
 import com.rustedwarfare.reforge.core.knowledge.VisibleTerrainCell
 import com.rustedwarfare.reforge.core.sim.WorldHandle
-import java.lang.management.ManagementFactory
+import com.rustedwarfare.reforge.core.sim.BenchmarkCounter
+import com.rustedwarfare.reforge.core.sim.benchmarkDelta
+import com.rustedwarfare.reforge.core.sim.checkAllocationRatio
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -16,15 +18,6 @@ import org.junit.jupiter.api.Tag
 
 @Tag("heavy-bench")
 class EngP023005PlanningTerrainPerfHeavyStressTest {
-
-    private fun currentThreadAllocatedBytes(): Long {
-        val threadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean ?: return -1L
-        if (!threadBean.isThreadAllocatedMemorySupported) return -1L
-        if (!threadBean.isThreadAllocatedMemoryEnabled) {
-            threadBean.isThreadAllocatedMemoryEnabled = true
-        }
-        return threadBean.getThreadAllocatedBytes(Thread.currentThread().threadId())
-    }
 
     @Test
     fun `350x350 continuous 100-step fog obstacle reveal cuts elapsed time and heap allocation by at least 80 percent vs full rebuild`() {
@@ -87,14 +80,16 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
             snapshots += incStore.snapshot(world)
         }
 
+        val counter = BenchmarkCounter()
         var bestIncNs = Long.MAX_VALUE
         var bestFullNs = Long.MAX_VALUE
+        val invalidRounds = mutableListOf<Int>()
         var incAllocBytes = -1L
         var fullAllocBytes = -1L
         lateinit var finalIncTerrain: PlanningTerrain
         lateinit var finalFullTerrain: PlanningTerrain
 
-        repeat(3) {
+        repeat(3) { round ->
             var incTerrain = PlanningTerrain.fromKnowledge(snapshots[0], 20, 20, MovementType.LAND)
             incTerrain.clearanceField()
             incTerrain.componentId(15, 15, 1)
@@ -102,7 +97,7 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
             incTerrain.gateThroatBits()
             incTerrain.wideYieldBits(2, true)
 
-            val allocBeforeInc = currentThreadAllocatedBytes()
+            val allocBeforeInc = counter.read()
             val t0Inc = System.nanoTime()
             for (i in 1..100) {
                 incTerrain = incTerrain.withUpdatedKnowledge(snapshots[i - 1], snapshots[i], MovementType.LAND, emptyList())
@@ -114,7 +109,8 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
                 incTerrain.wideYieldBits(2, true)
             }
             val elapsedInc = System.nanoTime() - t0Inc
-            val allocInc = if (allocBeforeInc >= 0) currentThreadAllocatedBytes() - allocBeforeInc else -1L
+            val allocAfterInc = counter.read()
+            val allocInc = benchmarkDelta(allocBeforeInc, allocAfterInc)
             if (elapsedInc < bestIncNs) {
                 bestIncNs = elapsedInc
                 incAllocBytes = allocInc
@@ -122,7 +118,7 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
             finalIncTerrain = incTerrain
 
             var fullTerrain = PlanningTerrain.fromKnowledge(snapshots[0], 20, 20, MovementType.LAND)
-            val allocBeforeFull = currentThreadAllocatedBytes()
+            val allocBeforeFull = counter.read()
             val t0Full = System.nanoTime()
             for (i in 1..100) {
                 fullTerrain = PlanningTerrain.fromKnowledge(snapshots[i], 20, 20, MovementType.LAND)
@@ -134,12 +130,18 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
                 fullTerrain.wideYieldBits(2, true)
             }
             val elapsedFull = System.nanoTime() - t0Full
-            val allocFull = if (allocBeforeFull >= 0) currentThreadAllocatedBytes() - allocBeforeFull else -1L
+            val allocAfterFull = counter.read()
+            val allocFull = benchmarkDelta(allocBeforeFull, allocAfterFull)
             if (elapsedFull < bestFullNs) {
                 bestFullNs = elapsedFull
                 fullAllocBytes = allocFull
             }
             finalFullTerrain = fullTerrain
+            println(
+                "terrain round=$round incNs=$elapsedInc fullNs=$elapsedFull " +
+                    "inc=[$allocBeforeInc,$allocAfterInc] full=[$allocBeforeFull,$allocAfterFull]",
+            )
+            if (allocInc < 0 || allocFull <= 0) invalidRounds.add(round)
         }
 
         assertContentEquals(finalFullTerrain.gateThroatMask(), finalIncTerrain.gateThroatMask())
@@ -151,11 +153,11 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
             bestIncNs <= bestFullNs * 0.20,
             "Expected 100-step 350x350 incremental update time <= 20% of full rebuild (>= 80% reduction): inc=${bestIncNs / 1_000_000.0}ms vs full=${bestFullNs / 1_000_000.0}ms",
         )
-        if (incAllocBytes >= 0 && fullAllocBytes > 0) {
-            assertTrue(
-                incAllocBytes <= fullAllocBytes * 0.20,
-                "Expected 100-step 350x350 incremental allocation <= 20% of full rebuild (>= 80% reduction): inc=${incAllocBytes / 1024}KB vs full=${fullAllocBytes / 1024}KB",
-            )
-        }
+        println(
+            "terrain bestIncNs=$bestIncNs bestFullNs=$bestFullNs " +
+                "incBytesAtBestTime=$incAllocBytes fullBytesAtBestTime=$fullAllocBytes",
+        )
+        check(invalidRounds.isEmpty()) { "Allocation unverified in rounds $invalidRounds" }
+        checkAllocationRatio(incAllocBytes, fullAllocBytes)
     }
 }

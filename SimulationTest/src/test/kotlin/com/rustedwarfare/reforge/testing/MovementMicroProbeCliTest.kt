@@ -32,9 +32,29 @@ class MovementMicroProbeCliTest {
             assertEquals(64, summary["parameterHash"]!!.jsonPrimitive.content.length)
             val scene = summary["scenes"]!!.jsonArray.single().jsonObject
             assertEquals("narrow-bridge-yield", scene["sceneId"]!!.jsonPrimitive.content)
+            val memory = scene.getValue("heapAllocation").jsonObject
+            assertEquals("current runner thread during advance, excludes worker threads", memory.getValue("scope").jsonPrimitive.content)
+            assertEquals("complete", memory.getValue("status").jsonPrimitive.content)
+            assertEquals(scene["steps"], memory["validSteps"])
             assertEquals("bottleneck-handoff", scene["family"]!!.jsonPrimitive.content)
             assertEquals("A", scene["group"]!!.jsonPrimitive.content)
             assertEquals(2, scene["finalArrivedCount"]!!.jsonPrimitive.int)
+
+            val missing = tmp.resolve("no-counter")
+            val missingCode = MovementMicroProbe.executeCli(
+                arrayOf("--repo-root", repoRoot().toString(), "--scene", "narrow-bridge-yield",
+                    "--sheets", "false", "--assert", "true", "--output", missing.toString()),
+                MovementMicroProbe.AllocationMeter(null),
+            )
+            assertEquals(0, missingCode)
+            val replay = Json.parseToJsonElement(Files.readString(missing.resolve("probe-summary.json")))
+                .jsonObject.getValue("scenes").jsonArray.single().jsonObject
+            val unavailable = replay.getValue("heapAllocation").jsonObject
+            assertFalse(unavailable.getValue("supported").jsonPrimitive.boolean)
+            assertEquals("unavailable", unavailable.getValue("status").jsonPrimitive.content)
+            assertEquals(JsonNull, unavailable.getValue("totalSimBytes"))
+            val diagnostics = setOf("simWallSeconds", "stepLatencyMs", "heapAllocation")
+            assertEquals(scene - diagnostics, replay - diagnostics)
         } finally {
             tmp.toFile().deleteRecursively()
         }

@@ -31,15 +31,15 @@ class EngP026003MassNavBenchmarkHeavyStressTest {
         val p95Ms: Double,
         val p99Ms: Double,
         val maxMs: Double,
-        val peakHeapMb: Double,
+        val sampledHeapPeakBytes: Long?,
         val stageMeanMs: Map<SimHotspotStage, Double>,
     ) {
         fun formatReport(): String = buildString {
-            appendLine("scene=$sceneId steps=$steps alive=$aliveCount/500 moved=$movedCount/500 peakHeapMb=${"%.1f".format(Locale.ROOT, peakHeapMb)}")
+            appendLine("scene=$sceneId steps=$steps alive=$aliveCount/500 moved=$movedCount/500 sampledHeapPeakBytes=${sampledHeapPeakBytes ?: "unavailable"} heapSampleIntervalSteps=60")
             appendLine(
                 String.format(
                     Locale.ROOT,
-                    "stepMs: mean=%.3f p50=%.3f p95=%.3f p99=%.3f max=%.3f (est1xHeadroom=%.1f%%, estMaxMult=%.2fx)",
+                    "allStepsWithCollectorMs: mean=%.3f p50=%.3f p95=%.3f p99=%.3f max=%.3f (est1xHeadroom=%.1f%%, estMaxMult=%.2fx)",
                     meanMs, p50Ms, p95Ms, p99Ms, maxMs,
                     ((16.667 - meanMs) / 16.667 * 100.0),
                     if (meanMs > 1e-6) 16.667 / meanMs else 999.0,
@@ -72,7 +72,8 @@ class EngP026003MassNavBenchmarkHeavyStressTest {
         ctx.hotspotCollector = collector
         val stepNanos = LongArray(steps)
         val stageTotals = LongArray(SimHotspotStage.entries.size)
-        var peakUsedMb = 0.0
+        // Sample JVM heap usage every 60 steps, starting at step zero.
+        val heapSamples = LongArray(steps) { -1L }
 
         val initialPosById: Map<String, Position>
         val finalUnits: List<UnitObservation>
@@ -88,8 +89,7 @@ class EngP026003MassNavBenchmarkHeavyStressTest {
                 collector.drainTo(stageTotals)
                 if (s % 60 == 0) {
                     val rt = Runtime.getRuntime()
-                    val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024.0 * 1024.0)
-                    if (usedMb > peakUsedMb) peakUsedMb = usedMb
+                    heapSamples[s] = rt.totalMemory() - rt.freeMemory()
                 }
             }
             finalUnits = ctx.observe().units
@@ -126,11 +126,16 @@ class EngP026003MassNavBenchmarkHeavyStressTest {
             p95Ms = p95Ms,
             p99Ms = p99Ms,
             maxMs = maxMs,
-            peakHeapMb = peakUsedMb,
+            sampledHeapPeakBytes = heapSamples.maxOrNull()?.takeIf { it >= 0L },
             stageMeanMs = stageMeanMs,
         )
         if (outDir != null) {
             Files.createDirectories(outDir)
+            val rows = buildString {
+                appendLine("step,advanceWithCollectorNs,sampledUsedHeapBytes")
+                for (s in stepNanos.indices) appendLine("$s,${stepNanos[s]},${heapSamples[s].takeIf { it >= 0L } ?: ""}")
+            }
+            Files.writeString(outDir.resolve("${entry.id}-steps.csv"), rows, StandardCharsets.UTF_8)
             Files.writeString(outDir.resolve("${entry.id}-headless.txt"), res.formatReport(), StandardCharsets.UTF_8)
         }
         return res
