@@ -573,7 +573,17 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
         }
         fun runZeroAllocWorkload(iters: Int): Double {
             var sink = 0.0
-            for (k in 0 until iters) sink = workload.step(k, sink)
+            // A long driver loop can trigger on-stack replacement in the measured window.
+            // Reduce driver backedges while keeping every input and the serial dependency.
+            require(iters % 4 == 0)
+            var k = 0
+            while (k < iters) {
+                sink = workload.step(k, sink)
+                sink = workload.step(k + 1, sink)
+                sink = workload.step(k + 2, sink)
+                sink = workload.step(k + 3, sink)
+                k += 4
+            }
             return sink
         }
 
