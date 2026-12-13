@@ -53,9 +53,7 @@ internal data class SlowFrameSnapshot(
     val liveUnits: Int,
     val activeFlowFields: Int,
     val cachedFlowFields: Int,
-    val allocatedBytes: Long,
-    val gcCountDelta: Long,
-    val gcPauseMsDelta: Long,
+    val memoryInterval: MemoryInterval?,
     val dominantStage: String,
     val stagesMs: Map<String, Double>,
 )
@@ -86,12 +84,7 @@ internal data class HotspotSummary(
     val finalLiveUnits: Int,
     val peakActiveFlowFields: Int,
     val peakCachedFlowFields: Int,
-    val jvmTelemetrySupported: Boolean,
-    val totalAllocatedBytes: Long,
-    val allocationRateMbPerSec: Double,
-    val meanAllocatedBytesPerFrame: Long,
-    val gcCountDelta: Long,
-    val gcPauseMsDelta: Long,
+    val memory: MemoryTotals,
     val profilerSelfOverheadMsPerFrame: Double,
     val frameWorkMs: HotspotPercentilesMs,
     val frameIntervalMs: HotspotPercentilesMs,
@@ -104,89 +97,178 @@ internal data class HotspotSummary(
  * on Android runtimes where `java.lang.management.ManagementFactory` is absent.
  */
 internal interface RuntimeMemoryTelemetry {
-    val supported: Boolean
-    fun currentThreadAllocatedBytes(): Long
-    fun totalGcCountAndTimeMs(): Pair<Long, Long>
+    val allocationAvailable: Boolean get() = true
+    val gcAvailable: Boolean get() = true
+    fun currentThreadAllocatedBytes(): Long?
+    fun totalGcCountAndTimeMs(): Pair<Long, Long>?
 }
 
-internal object DefaultJvmMemoryTelemetry : RuntimeMemoryTelemetry {
-    private val threadMxBean: Any?
-    private val threadAllocMethod: java.lang.reflect.Method?
-    private val gcBeans: List<Any>
-    private val gcCountMethod: java.lang.reflect.Method?
-    private val gcTimeMethod: java.lang.reflect.Method?
-    private val emptyArgs = emptyArray<Any>()
-    @Volatile
-    private var cachedTid: Long = -1L
-    @Volatile
-    private var cachedTidArgs: Array<Any> = emptyArray()
-
-    init {
-        var tBean: Any? = null
-        var tMethod: java.lang.reflect.Method? = null
-        var gBeans: List<Any> = emptyList()
-        var gCount: java.lang.reflect.Method? = null
-        var gTime: java.lang.reflect.Method? = null
-        runCatching {
-            val mfClass = Class.forName("java.lang.management.ManagementFactory")
-            val rawThreadBean = mfClass.getMethod("getThreadMXBean").invoke(null)
-            val sunThreadInterface = Class.forName("com.sun.management.ThreadMXBean")
-            if (sunThreadInterface.isInstance(rawThreadBean)) {
-                val isSupported = sunThreadInterface.getMethod("isThreadAllocatedMemorySupported")
-                    .invoke(rawThreadBean) as? Boolean ?: false
-                if (isSupported) {
-                    runCatching { sunThreadInterface.getMethod("setThreadAllocatedMemoryEnabled", Boolean::class.javaPrimitiveType).invoke(rawThreadBean, true) }
-                    tBean = rawThreadBean
-                    tMethod = sunThreadInterface.getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType)
-                }
-            }
-            val getGcBeans = mfClass.getMethod("getGarbageCollectorMXBeans")
-            val gcClass = Class.forName("java.lang.management.GarbageCollectorMXBean")
-            gCount = gcClass.getMethod("getCollectionCount")
-            gTime = gcClass.getMethod("getCollectionTime")
-            @Suppress("UNCHECKED_CAST")
-            gBeans = (getGcBeans.invoke(null) as? List<Any>).orEmpty().toList()
+internal class JvmMemoryTelemetry(
+    lookup: (String) -> Class<*> = { Class.forName(it) },
+) : RuntimeMemoryTelemetry {
+    private val factory = runCatching { lookup("java.lang.management.ManagementFactory") }.getOrNull()
+    private val readBytes: (() -> Long?)? = runCatching {
+        val api = lookup("com.sun.management.ThreadMXBean")
+        val bean = factory?.getMethod("getThreadMXBean")?.invoke(null)
+        check(api.isInstance(bean) && api.getMethod("isThreadAllocatedMemorySupported").invoke(bean) == true)
+        val enabled = api.getMethod("isThreadAllocatedMemoryEnabled")
+        if (enabled.invoke(bean) != true) {
+            api.getMethod("setThreadAllocatedMemoryEnabled", Boolean::class.javaPrimitiveType).invoke(bean, true)
+            check(enabled.invoke(bean) == true)
         }
-        threadMxBean = tBean
-        threadAllocMethod = tMethod
-        gcBeans = gBeans
-        gcCountMethod = gCount
-        gcTimeMethod = gTime
+        val read = api.getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType)
+        @Suppress("DEPRECATION")
+        fun readCurrent(): Long? = if (enabled.invoke(bean) == true) {
+            (read.invoke(bean, Thread.currentThread().id) as? Long)?.takeIf { it >= 0L }
+        } else null
+        ::readCurrent
+    }.getOrNull()
+
+    private val readGc: (() -> Pair<Long, Long>)? = runCatching {
+        val api = lookup("java.lang.management.GarbageCollectorMXBean")
+        val beans = factory?.getMethod("getGarbageCollectorMXBeans")?.invoke(null) as List<*>
+        check(beans.isNotEmpty())
+        val count = api.getMethod("getCollectionCount")
+        val time = api.getMethod("getCollectionTime")
+        fun readAll(): Pair<Long, Long> {
+            var collections = 0L
+            var millis = 0L
+            for (bean in beans) {
+                val n = count.invoke(bean) as Long
+                val t = time.invoke(bean) as Long
+                check(n >= 0 && t >= 0)
+                collections = Math.addExact(collections, n)
+                millis = Math.addExact(millis, t)
+            }
+            return collections to millis
+        }
+        ::readAll
+    }.getOrNull()
+
+    override val allocationAvailable get() = readBytes != null
+    override val gcAvailable get() = readGc != null
+    override fun currentThreadAllocatedBytes() = readBytes?.invoke()
+    override fun totalGcCountAndTimeMs() = readGc?.invoke()
+}
+
+private val defaultTelemetry by lazy { JvmMemoryTelemetry() }
+
+internal data class MemoryInterval(
+    val firstFrame: Long,
+    val lastFrame: Long,
+    val allocatedBytes: Long?,
+    val gcCountDelta: Long?,
+    val gcCollectionMsDelta: Long?,
+)
+
+internal data class MemoryTotals(
+    val frames: Long,
+    val elapsedNanos: Long,
+    val allocationFrames: Long,
+    val gcFrames: Long,
+    val totalAllocatedBytes: Long?,
+    val gcCountDelta: Long?,
+    val gcCollectionMsDelta: Long?,
+    val firstAllocationGap: String?,
+    val firstGcGap: String?,
+) {
+    val meanAllocatedBytesPerFrame = totalAllocatedBytes?.toDouble()?.div(frames)
+    val allocationRateMiBPerSec = if (elapsedNanos > 0) {
+        totalAllocatedBytes?.let { it.toDouble() * 1e9 / elapsedNanos / 1048576.0 }
+    } else null
+}
+
+/** Frame indices are inclusive. A missing endpoint breaks the chain for that metric only. */
+private class MemorySampler(
+    private val telemetry: RuntimeMemoryTelemetry,
+    private val clock: () -> Long,
+) {
+    private var frames = 0L
+    private var start = 0L
+    private var elapsed = 0L
+    private var thread: Thread? = null
+    private var bytes: Long? = null
+    private var gc: Pair<Long, Long>? = null
+    private var allocationFrames = 0L
+    private var gcFrames = 0L
+    private var totalBytes = 0L
+    private var totalCount = 0L
+    private var totalTime = 0L
+    private var allocationGap: String? = null
+    private var gcGap: String? = null
+
+    private fun readBytes() = runCatching {
+        telemetry.currentThreadAllocatedBytes()?.takeIf { it >= 0L }
+    }.getOrNull()
+
+    private fun readGc() = runCatching {
+        telemetry.totalGcCountAndTimeMs()?.takeIf { it.first >= 0L && it.second >= 0L }
+    }.getOrNull()
+
+    fun begin() {
+        thread = Thread.currentThread()
+        start = clock()
+        bytes = readBytes()
+        gc = readGc()
     }
 
-    override val supported: Boolean
-        get() = threadMxBean != null && threadAllocMethod != null && gcBeans.isNotEmpty()
-
-    @Suppress("DEPRECATION")
-    override fun currentThreadAllocatedBytes(): Long {
-        val bean = threadMxBean ?: return 0L
-        val method = threadAllocMethod ?: return 0L
-        val tid = Thread.currentThread().id
-        var args = cachedTidArgs
-        if (tid != cachedTid || args.isEmpty()) {
-            args = arrayOf(tid)
-            cachedTid = tid
-            cachedTidArgs = args
+    fun sample(completedFrames: Long): MemoryInterval? {
+        if (completedFrames <= frames) return null
+        val now = clock()
+        val currentThread = Thread.currentThread()
+        val nextBytes = readBytes()
+        val nextGc = readGc()
+        val previousBytes = bytes
+        val previousGc = gc
+        val covered = completedFrames - frames
+        val allocation = if (currentThread === thread && previousBytes != null && nextBytes != null &&
+            nextBytes >= previousBytes
+        ) {
+            allocationFrames += covered
+            (nextBytes - previousBytes).also { totalBytes += it }
+        } else {
+            if (allocationGap == null) allocationGap = when {
+                !telemetry.allocationAvailable -> "unavailable"
+                currentThread !== thread -> "thread changed"
+                previousBytes == null || nextBytes == null -> "missing endpoint"
+                else -> "counter rollback"
+            }
+            null
         }
-        return runCatching { (method.invoke(bean, *args) as? Long)?.coerceAtLeast(0L) ?: 0L }.getOrDefault(0L)
+        var count: Long? = null
+        var time: Long? = null
+        if (previousGc != null && nextGc != null &&
+            nextGc.first >= previousGc.first && nextGc.second >= previousGc.second
+        ) {
+            gcFrames += covered
+            count = nextGc.first - previousGc.first
+            time = nextGc.second - previousGc.second
+            totalCount += count
+            totalTime += time
+        } else if (gcGap == null) {
+            gcGap = when {
+                !telemetry.gcAvailable -> "unavailable"
+                previousGc == null || nextGc == null -> "missing endpoint"
+                else -> "counter rollback"
+            }
+        }
+        val interval = MemoryInterval(frames, completedFrames - 1L, allocation, count, time)
+        frames = completedFrames
+        elapsed = now - start
+        thread = currentThread
+        bytes = nextBytes
+        gc = nextGc
+        return interval
     }
 
-    override fun totalGcCountAndTimeMs(): Pair<Long, Long> {
-        if (gcBeans.isEmpty()) return 0L to 0L
-        val cMethod = gcCountMethod ?: return 0L to 0L
-        val tMethod = gcTimeMethod ?: return 0L to 0L
-        return runCatching {
-            var count = 0L
-            var timeMs = 0L
-            for (i in gcBeans.indices) {
-                val bean = gcBeans[i]
-                val c = (cMethod.invoke(bean, *emptyArgs) as? Long) ?: -1L
-                val t = (tMethod.invoke(bean, *emptyArgs) as? Long) ?: -1L
-                if (c > 0L) count += c
-                if (t > 0L) timeMs += t
-            }
-            count to timeMs
-        }.getOrDefault(0L to 0L)
+    fun totals(): MemoryTotals {
+        val gcComplete = frames > 0 && gcFrames == frames
+        return MemoryTotals(
+            frames, elapsed, allocationFrames, gcFrames,
+            totalBytes.takeIf { frames > 0 && allocationFrames == frames },
+            totalCount.takeIf { gcComplete }, totalTime.takeIf { gcComplete },
+            allocationGap, gcGap,
+        )
     }
 }
 
@@ -201,7 +283,8 @@ internal class LiveHotspotProfiler(
     val ringCapacity: Int = DEFAULT_RING_CAPACITY,
     val warmupFramesToSkip: Int = DEFAULT_WARMUP_FRAMES,
     val slowFrameThresholdMs: Double = DEFAULT_SLOW_FRAME_THRESHOLD_MS,
-    private val telemetry: RuntimeMemoryTelemetry = DefaultJvmMemoryTelemetry,
+    private val telemetry: RuntimeMemoryTelemetry = defaultTelemetry,
+    private val telemetryClock: () -> Long = System::nanoTime,
 ) {
     init {
         require(ringCapacity >= 16) { "ringCapacity must be >= 16, got $ringCapacity" }
@@ -229,9 +312,7 @@ internal class LiveHotspotProfiler(
     private var previousMatchFrameStartNanos: Long = 0L
     private var matchFirstFrameNanos: Long = 0L
     private var matchLastFrameEndNanos: Long = 0L
-    private var prevThreadAllocBytes: Long = 0L
-    private var prevGcCount: Long = 0L
-    private var prevGcTimeMs: Long = 0L
+    private var sampler = MemorySampler(telemetry, telemetryClock)
     private var frameOpen: Boolean = false
 
     var totalMatchFrames: Long = 0L
@@ -251,9 +332,6 @@ internal class LiveHotspotProfiler(
     private var finalLiveUnits: Int = 0
     private var peakActiveFlowFields: Int = 0
     private var peakCachedFlowFields: Int = 0
-    private var totalAllocatedBytes: Long = 0L
-    private var totalGcCountDelta: Long = 0L
-    private var totalGcPauseMsDelta: Long = 0L
     private var totalSelfOverheadNanos: Long = 0L
 
     private val slowFramesTop10 = ArrayList<SlowFrameSnapshot>(MAX_SLOW_FRAMES)
@@ -294,15 +372,9 @@ internal class LiveHotspotProfiler(
         finalLiveUnits = 0
         peakActiveFlowFields = 0
         peakCachedFlowFields = 0
-        totalAllocatedBytes = 0L
-        totalGcCountDelta = 0L
-        totalGcPauseMsDelta = 0L
+        sampler = MemorySampler(telemetry, telemetryClock)
         totalSelfOverheadNanos = 0L
         slowFramesTop10.clear()
-        prevThreadAllocBytes = telemetry.currentThreadAllocatedBytes()
-        val (gcC, gcT) = telemetry.totalGcCountAndTimeMs()
-        prevGcCount = gcC
-        prevGcTimeMs = gcT
     }
 
     fun updateVisualIdentity(source: String?, profile: String?, identity: String?) {
@@ -313,6 +385,7 @@ internal class LiveHotspotProfiler(
 
     fun beginMatchFrame(nowNanos: Long = System.nanoTime()) {
         scratchFrameStages.fill(0L)
+        if (totalMatchFrames == 0L) sampler.begin()
         activeFrameStartNanos = nowNanos
         frameOpen = true
     }
@@ -357,7 +430,7 @@ internal class LiveHotspotProfiler(
             workNanos
         }
         previousMatchFrameStartNanos = activeFrameStartNanos
-        if (matchFirstFrameNanos == 0L) matchFirstFrameNanos = activeFrameStartNanos
+        if (totalMatchFrames == 0L) matchFirstFrameNanos = activeFrameStartNanos
         matchLastFrameEndNanos = endNanos
 
         val frameIndex = totalMatchFrames++
@@ -379,25 +452,9 @@ internal class LiveHotspotProfiler(
 
         val workMs = nanosToMs(workNanos)
         val isSlow = workMs > slowFrameThresholdMs
-        var allocDelta = 0L
-        var gcCountDelta = 0L
-        var gcPauseDelta = 0L
         val sampleJvmTelemetry = (frameIndex and 63L) == 0L ||
             (isSlow && (slowFramesTop10.size < MAX_SLOW_FRAMES || workMs > slowFramesTop10.last().frameWorkMs))
-        if (sampleJvmTelemetry) {
-            val allocNow = telemetry.currentThreadAllocatedBytes()
-            allocDelta = max(0L, allocNow - prevThreadAllocBytes)
-            prevThreadAllocBytes = allocNow
-            totalAllocatedBytes += allocDelta
-
-            val (gcC, gcT) = telemetry.totalGcCountAndTimeMs()
-            gcCountDelta = max(0L, gcC - prevGcCount)
-            gcPauseDelta = max(0L, gcT - prevGcTimeMs)
-            prevGcCount = gcC
-            prevGcTimeMs = gcT
-            totalGcCountDelta += gcCountDelta
-            totalGcPauseMsDelta += gcPauseDelta
-        }
+        val interval = if (sampleJvmTelemetry) sampler.sample(totalMatchFrames) else null
 
         if (frameIndex < warmupFramesToSkip) {
             skippedWarmupCount++
@@ -427,9 +484,7 @@ internal class LiveHotspotProfiler(
                     liveUnits = liveUnits,
                     activeFlowFields = activeFlowFields,
                     cachedFlowFields = cachedFlowFields,
-                    allocatedBytes = allocDelta,
-                    gcCountDelta = gcCountDelta,
-                    gcPauseMsDelta = gcPauseDelta,
+                    memoryInterval = interval,
                 )
             }
         }
@@ -445,9 +500,7 @@ internal class LiveHotspotProfiler(
         liveUnits: Int,
         activeFlowFields: Int,
         cachedFlowFields: Int,
-        allocatedBytes: Long,
-        gcCountDelta: Long,
-        gcPauseMsDelta: Long,
+        memoryInterval: MemoryInterval?,
     ) {
         if (slowFramesTop10.size >= MAX_SLOW_FRAMES && workMs <= slowFramesTop10.last().frameWorkMs) {
             return
@@ -474,9 +527,7 @@ internal class LiveHotspotProfiler(
             liveUnits = liveUnits,
             activeFlowFields = activeFlowFields,
             cachedFlowFields = cachedFlowFields,
-            allocatedBytes = allocatedBytes,
-            gcCountDelta = gcCountDelta,
-            gcPauseMsDelta = gcPauseMsDelta,
+            memoryInterval = memoryInterval,
             dominantStage = HotspotStage.ALL[dominantIdx].key,
             stagesMs = stageMap,
         )
@@ -516,8 +567,9 @@ internal class LiveHotspotProfiler(
         val mini = st(HotspotStage.RENDER_MINIMAP)
         val hud = st(HotspotStage.RENDER_HUD)
 
-        val elapsedSec = max(1e-3, (matchLastFrameEndNanos - matchFirstFrameNanos) / 1_000_000_000.0)
-        val allocMbPerSec = (totalAllocatedBytes / (1024.0 * 1024.0)) / elapsedSec
+        val memory = sampler.totals()
+        val allocation = memory.allocationRateMiBPerSec?.let { String.format(Locale.ROOT, "%.1f MiB/s", it) } ?: "n/a"
+        val gc = memory.gcCountDelta?.let { "$it (${memory.gcCollectionMsDelta} ms)" } ?: "n/a"
         fun fmt(p: HotspotPercentilesMs): String =
             String.format(Locale.ROOT, "%.1f/%.1f/%.1f/%.1f", p.p50, p.p95, p.p99, p.max)
 
@@ -544,24 +596,14 @@ internal class LiveHotspotProfiler(
             ),
             String.format(
                 Locale.ROOT,
-                "ui/mem   minimap %s · hud %s · alloc %.1f MB/s · gc %d (%d ms) · slow %d",
-                fmt(mini), fmt(hud), allocMbPerSec, totalGcCountDelta, totalGcPauseMsDelta, slowFrameCount,
+                "ui map %s · hud %s · slow %d · first %df alloc %s · gc %s",
+                fmt(mini), fmt(hud), slowFrameCount, memory.frames, allocation, gc,
             ),
         )
     }
 
     fun buildSummary(): HotspotSummary {
-        if (totalMatchFrames > 0L) {
-            val allocNow = telemetry.currentThreadAllocatedBytes()
-            totalAllocatedBytes += max(0L, allocNow - prevThreadAllocBytes)
-            prevThreadAllocBytes = allocNow
-
-            val (gcC, gcT) = telemetry.totalGcCountAndTimeMs()
-            totalGcCountDelta += max(0L, gcC - prevGcCount)
-            totalGcPauseMsDelta += max(0L, gcT - prevGcTimeMs)
-            prevGcCount = gcC
-            prevGcTimeMs = gcT
-        }
+        if (!frameOpen) sampler.sample(totalMatchFrames)
         val n = ringCount
         val workStats = computePercentiles(frameWorkRing, n)
         val intervalStats = computePercentiles(frameIntervalRing, n)
@@ -578,8 +620,6 @@ internal class LiveHotspotProfiler(
         } else {
             latestEffectiveMultiplier ?: 0.0
         }
-        val allocMbSec = if (elapsedSec > 1e-3) (totalAllocatedBytes / (1024.0 * 1024.0)) / elapsedSec else 0.0
-        val meanAllocFrame = if (totalMatchFrames > 0L) totalAllocatedBytes / totalMatchFrames else 0L
         val meanSubsteps = if (totalMatchFrames > 0L) totalExecutedSubsteps.toDouble() / totalMatchFrames.toDouble() else 0.0
         val steadyTotalFrames = max(0L, totalMatchFrames - skippedWarmupCount.toLong())
         val selfOverheadMs = if (steadyTotalFrames > 0L) nanosToMs(totalSelfOverheadNanos) / steadyTotalFrames.toDouble() else 0.0
@@ -610,12 +650,7 @@ internal class LiveHotspotProfiler(
             finalLiveUnits = finalLiveUnits,
             peakActiveFlowFields = peakActiveFlowFields,
             peakCachedFlowFields = peakCachedFlowFields,
-            jvmTelemetrySupported = telemetry.supported,
-            totalAllocatedBytes = totalAllocatedBytes,
-            allocationRateMbPerSec = round4(allocMbSec),
-            meanAllocatedBytesPerFrame = meanAllocFrame,
-            gcCountDelta = totalGcCountDelta,
-            gcPauseMsDelta = totalGcPauseMsDelta,
+            memory = sampler.totals(),
             profilerSelfOverheadMsPerFrame = round4(selfOverheadMs),
             frameWorkMs = workStats,
             frameIntervalMs = intervalStats,
@@ -673,12 +708,19 @@ internal class LiveHotspotProfiler(
         sb.append("    \"finalLiveUnits\": ").append(summary.finalLiveUnits).append(",\n")
         sb.append("    \"peakActiveFlowFields\": ").append(summary.peakActiveFlowFields).append(",\n")
         sb.append("    \"peakCachedFlowFields\": ").append(summary.peakCachedFlowFields).append(",\n")
-        sb.append("    \"jvmTelemetrySupported\": ").append(summary.jvmTelemetrySupported).append(",\n")
-        sb.append("    \"totalAllocatedBytes\": ").append(summary.totalAllocatedBytes).append(",\n")
-        sb.append("    \"allocationRateMbPerSec\": ").append(num(summary.allocationRateMbPerSec)).append(",\n")
-        sb.append("    \"meanAllocatedBytesPerFrame\": ").append(summary.meanAllocatedBytesPerFrame).append(",\n")
-        sb.append("    \"gcCountDelta\": ").append(summary.gcCountDelta).append(",\n")
-        sb.append("    \"gcPauseMsDelta\": ").append(summary.gcPauseMsDelta).append("\n")
+        val memory = summary.memory
+        sb.append("    \"memoryScope\": \"first frame start to last poll including warmup and gaps, current thread allocation and JVM collection time\",\n")
+        sb.append("    \"firstAllocationGap\": ").append(strOrNull(memory.firstAllocationGap)).append(",\n")
+        sb.append("    \"firstGcGap\": ").append(strOrNull(memory.firstGcGap)).append(",\n")
+        sb.append("    \"memoryFrames\": ").append(memory.frames).append(",\n")
+        sb.append("    \"memoryElapsedNanos\": ").append(memory.elapsedNanos).append(",\n")
+        sb.append("    \"allocationFrames\": ").append(memory.allocationFrames).append(",\n")
+        sb.append("    \"gcFrames\": ").append(memory.gcFrames).append(",\n")
+        sb.append("    \"totalAllocatedBytes\": ").append(memory.totalAllocatedBytes).append(",\n")
+        sb.append("    \"allocationRateMiBPerSec\": ").append(memory.allocationRateMiBPerSec).append(",\n")
+        sb.append("    \"meanAllocatedBytesPerFrame\": ").append(memory.meanAllocatedBytesPerFrame).append(",\n")
+        sb.append("    \"gcCountDelta\": ").append(memory.gcCountDelta).append(",\n")
+        sb.append("    \"gcCollectionMsDelta\": ").append(memory.gcCollectionMsDelta).append("\n")
         sb.append("  },\n")
         sb.append("  \"profilerSelfOverheadMsPerFrame\": ").append(num(summary.profilerSelfOverheadMsPerFrame)).append(",\n")
         sb.append("  \"frameWorkMs\": ").append(pctObj(summary.frameWorkMs)).append(",\n")
@@ -708,10 +750,18 @@ internal class LiveHotspotProfiler(
                     .append(", \"liveUnits\": ").append(sf.liveUnits)
                     .append(", \"activeFlowFields\": ").append(sf.activeFlowFields)
                     .append(", \"cachedFlowFields\": ").append(sf.cachedFlowFields)
-                    .append(", \"allocatedBytes\": ").append(sf.allocatedBytes)
-                    .append(", \"gcCountDelta\": ").append(sf.gcCountDelta)
-                    .append(", \"gcPauseMsDelta\": ").append(sf.gcPauseMsDelta)
-                    .append(", \"dominantStage\": ").append(strOrNull(sf.dominantStage))
+                    .append(", \"memoryInterval\": ")
+                val interval = sf.memoryInterval
+                if (interval == null) {
+                    sb.append("null")
+                } else {
+                    sb.append("{\"firstFrame\": ").append(interval.firstFrame)
+                        .append(", \"lastFrame\": ").append(interval.lastFrame)
+                        .append(", \"allocatedBytes\": ").append(interval.allocatedBytes)
+                        .append(", \"gcCountDelta\": ").append(interval.gcCountDelta)
+                        .append(", \"gcCollectionMsDelta\": ").append(interval.gcCollectionMsDelta).append("}")
+                }
+                sb.append(", \"dominantStage\": ").append(strOrNull(sf.dominantStage))
                     .append(", \"stagesMs\": {")
                 val sfStages = sf.stagesMs.entries.toList()
                 for (j in sfStages.indices) {

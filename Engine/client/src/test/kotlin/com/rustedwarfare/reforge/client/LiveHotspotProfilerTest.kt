@@ -16,6 +16,186 @@ import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
 class LiveHotspotProfilerTest {
+    @Test
+    fun invalidEndpointsCannotProduceZeroTelemetry() {
+        val reader = object : RuntimeMemoryTelemetry {
+            override fun currentThreadAllocatedBytes() = -1L
+            override fun totalGcCountAndTimeMs() = -1L to -1L
+        }
+        val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = reader)
+        p.resetMatch()
+        p.beginMatchFrame(1_000_000L)
+        p.endMatchFrame(0, 1, 0.0, 1, 1.0, 1, 0, 0, 6_000_000L)
+        val res = JsonReader().parse(p.toSummaryJson())["resources"]
+        assertTrue(res["totalAllocatedBytes"].isNull)
+        assertTrue(res["gcCountDelta"].isNull)
+    }
+
+
+
+    private class Counters : RuntimeMemoryTelemetry {
+        var bytes = 0L
+        var gc = 0L
+        var ms = 0L
+        var fail = false
+        var clock = 0L
+        val calls = mutableListOf<Long>()
+        override fun currentThreadAllocatedBytes(): Long {
+            calls.add(clock)
+            check(!fail)
+            return bytes
+        }
+        override fun totalGcCountAndTimeMs() = gc to ms
+    }
+
+    private fun record(p: LiveHotspotProfiler, c: Counters, i: Int, slow: Boolean = false) {
+        val start = i * 50_000_000L
+        c.clock = start
+        p.beginMatchFrame(start)
+        c.bytes += 3
+        c.gc++
+        c.ms += 2
+        c.clock += if (slow) 40_000_000L else 5_000_000L
+        p.endMatchFrame(i.toLong(), 1, 0.0, 1, 1.0, 1, 0, 0, c.clock)
+    }
+
+    @Test
+    fun sparseIntervalsIncludeWarmupAndFlushExactlyOnce() {
+        for (count in listOf(0, 1, 3, 63, 64, 65, 66)) {
+            val c = Counters()
+            val p = LiveHotspotProfiler(telemetry = c, telemetryClock = { c.clock })
+            p.resetMatch()
+            repeat(count) { record(p, c, it, slow = it == 7) }
+            val summary = p.buildSummary()
+            val m = summary.memory
+            val endpoints = listOf(0, 7, 64, count - 1).filter { it in 0 until count }.distinct().sorted()
+            assertEquals(if (count == 0) 0 else endpoints.size + 1, c.calls.size)
+            assertEquals(count.toLong(), m.frames)
+            assertEquals(if (count == 0) null else 3L * count, m.totalAllocatedBytes)
+            assertEquals(if (count == 0) null else count.toLong(), m.gcCountDelta)
+            assertEquals(if (count == 0) null else count * 2L, m.gcCollectionMsDelta)
+            assertEquals((count - 5).coerceAtLeast(0), summary.steadyStateSampledFrames)
+            assertEquals(c.clock, m.elapsedNanos)
+            if (count > 0) {
+                assertEquals(3.0, m.meanAllocatedBytesPerFrame)
+                assertEquals(3.0 * count * 1e9 / c.clock / 1048576, m.allocationRateMiBPerSec!!, 1e-12)
+            }
+            if (count > 7) {
+                val interval = summary.slowFramesTop10.single().memoryInterval!!
+                assertEquals(1L, interval.firstFrame)
+                assertEquals(7L, interval.lastFrame)
+                assertEquals(21L, interval.allocatedBytes)
+                assertEquals(7L, interval.gcCountDelta)
+                assertEquals(14L, interval.gcCollectionMsDelta)
+                val json = JsonReader().parse(p.toSummaryJson(summary))
+                assertEquals(1L, json["slowFramesTop10"][0]["memoryInterval"].getLong("firstFrame"))
+                assertFalse(json["slowFramesTop10"][0].has("allocatedBytes"))
+            }
+            val n = c.calls.size
+            c.bytes += 1000
+            assertEquals(m, p.buildSummary().memory)
+            assertEquals(n, c.calls.size)
+            println("frames=$count samples=${c.calls} totals=$m")
+        }
+    }
+
+    @Test
+    fun lostSamplesAndCounterRollbacksDoNotBridgeGaps() {
+        val c = Counters()
+        val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = c, telemetryClock = { c.clock })
+        p.resetMatch()
+        repeat(8) { f ->
+            c.fail = f == 1
+            if (f == 2) c.bytes = 5000
+            if (f == 4) c.bytes = -10
+            if (f == 5) c.bytes = 80
+            if (f == 6) c.bytes = 0
+            record(p, c, f, true)
+        }
+        val s = p.buildSummary()
+        val intervals = s.slowFramesTop10.map { it.memoryInterval!! }
+        assertEquals(listOf(3L, null, null, 3L, null, null, null, 3L), intervals.map { it.allocatedBytes })
+        assertEquals("missing endpoint", s.memory.firstAllocationGap)
+        assertEquals(3L, s.memory.allocationFrames)
+        assertNull(s.memory.totalAllocatedBytes)
+        assertNull(s.memory.meanAllocatedBytesPerFrame)
+        assertEquals(8L, s.memory.gcCountDelta)
+        assertTrue(p.formatOverlayLines().last().contains("alloc n/a"))
+        val resources = JsonReader().parse(p.toSummaryJson(s))["resources"]
+        assertTrue(resources["totalAllocatedBytes"].isNull)
+        assertEquals(3L, resources.getLong("allocationFrames"))
+        assertEquals(8L, resources.getLong("gcCountDelta"))
+        println("recovery=$intervals")
+        p.resetMatch()
+        c.gc = 100
+        repeat(4) { f ->
+            if (f == 1) c.gc = 0
+            if (f == 3) c.ms = -10
+            record(p, c, f, true)
+        }
+        val recovered = p.buildSummary()
+        assertEquals(12L, recovered.memory.totalAllocatedBytes)
+        assertNull(recovered.memory.gcCountDelta)
+        assertEquals("counter rollback", recovered.memory.firstGcGap)
+        assertEquals(listOf(1L, null, 1L, null), recovered.slowFramesTop10.map { it.memoryInterval!!.gcCountDelta })
+        assertTrue(p.formatOverlayLines().last().contains("gc n/a"))
+    }
+
+    @Test
+    fun closingOnAnotherThreadCannotJoinAllocationCounters() {
+        val c = Counters()
+        val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = c)
+        p.resetMatch()
+        repeat(2) { record(p, c, it) }
+        val worker = Thread { p.buildSummary() }
+        worker.start()
+        worker.join()
+        val summary = p.buildSummary()
+        assertEquals("thread changed", summary.memory.firstAllocationGap)
+        assertNull(summary.memory.totalAllocatedBytes)
+        assertEquals(2L, summary.memory.gcCountDelta)
+    }
+
+    class Denied {
+        fun isThreadAllocatedMemorySupported() = true
+        fun isThreadAllocatedMemoryEnabled() = false
+        fun setThreadAllocatedMemoryEnabled(enabled: Boolean) { if (enabled) error("denied") }
+        fun getThreadAllocatedBytes(id: Long) = id
+        fun getCollectionCount() = 0L
+        fun getCollectionTime() = 0L
+        companion object {
+            @JvmStatic fun getThreadMXBean() = Denied()
+            @JvmStatic fun getGarbageCollectorMXBeans() = listOf(Denied())
+        }
+    }
+
+    @Test
+    fun missingOrDeniedSupportDoesNotHideIndependentGcOrInventZero() {
+        for (denied in listOf(false, true)) {
+            val reader = JvmMemoryTelemetry { if (denied) Denied::class.java else throw ClassNotFoundException(it) }
+            val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = reader)
+            p.resetMatch()
+            record(p, Counters(), 0)
+            val s = p.buildSummary()
+            assertNull(s.memory.totalAllocatedBytes)
+            assertEquals("unavailable", s.memory.firstAllocationGap)
+            assertEquals(if (denied) 0L else null, s.memory.gcCountDelta)
+            assertTrue(p.formatOverlayLines().last().contains("alloc n/a"))
+            assertEquals(1, s.steadyStateSampledFrames)
+        }
+        val reader = object : RuntimeMemoryTelemetry {
+            override fun currentThreadAllocatedBytes() = 0L
+            override fun totalGcCountAndTimeMs(): Pair<Long, Long> = error("gc missing")
+        }
+        val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = reader)
+        p.resetMatch()
+        record(p, Counters(), 0)
+        val s = p.buildSummary()
+        assertEquals(0L, s.memory.totalAllocatedBytes)
+        assertNull(s.memory.gcCountDelta)
+        assertTrue(p.formatOverlayLines().last().contains("gc n/a"))
+    }
+
 
     private val fixturesDir: Path = System.getProperty("public.fixtures.dir")?.let(Path::of)
         ?: Path.of("..", "..", "SimulationTest", "public", "inputs").toAbsolutePath().normalize()
@@ -26,7 +206,6 @@ class LiveHotspotProfilerTest {
         var fakeGcCount = 2L
         var fakeGcTimeMs = 10L
         val fakeTelemetry = object : RuntimeMemoryTelemetry {
-            override val supported: Boolean = true
             override fun currentThreadAllocatedBytes(): Long = fakeAlloc
             override fun totalGcCountAndTimeMs(): Pair<Long, Long> = fakeGcCount to fakeGcTimeMs
         }
