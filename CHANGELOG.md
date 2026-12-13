@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.9.41 (2026-12-13 17:43)
+
+### 调整
+
+- **固定本机锁域与脱敏协议（v2）**：将 `SimulationTest/tools/workflow.py` 默认机器级锁根从可变临时目录迁至当前系统用户固定目录（Windows 优先 `%LOCALAPPDATA%\rw-reforge-workflow-locks`，Linux/macOS 优先 `$XDG_RUNTIME_DIR` 或 `~/.cache`），锁根不可达、协议版本不兼容或旧临时锁域仍有活跃负载时直接拒绝，不再静默退回私有目录。
+  - 锁文件与租约移除 `cwd` 及原始构建路径，等待日志和只读状态查询仅输出脱敏资源类别、忙闲状态与原因，不向对侧暴露目录路径、命令行、样本名或进程号。
+  - 补齐受管活子进程登记、启动到登记保护窗口、未知核活保守判忙，以及基于独占 `.cleanup` 护栏与 `holderTag` 校验的孤儿回收和释放机制，避免父进程强退后残存子进程未退出即被抢占或并发清理误删新持有者锁。
+
+### 新增
+
+- **科研跑批任务生命周期与跨仓互斥**：通过 `Engine/research/python/rwre_client/locks.py` 复用共享 `workflow.py` 锁协议，将 `rwre_client.batch` 的 `plan`、`run`、自动构建与描述全部纳入 `host:heavy-verification` 排队及 `--formal` 独占门闸，并将 `ResearchWorkerDaemon` 与 Gradle 构建子进程纳入活子进程保护。
+  - 同一输出目录先执行非阻塞独占抢占（冲突立即拒绝，不排队后重用），任务元数据持久化至目标目录 `.rwre_tasks/`（不污染 `samples/` 账本），新增合作式 `cancel`（支持等待期终止与样本边界优雅停机）及纯只读 `status`、`resources` 子命令（不启 JVM、不占重锁、不修改源目录文件）。
+
+### 技术
+
+- **锁域隔离与并发测试**：新增 `Engine/research/python/tests/test_batch_tasks.py` 并注册至 `SimulationTest/public/suites/tooling.json`，将相关单测迁移至 `RWRE_WORKFLOW_LOCK_DIR` 隔离夹具，覆盖跨 `TMP` 互认、父死子活拦截、并发清旧保护、脱敏审计、合作式取消续跑与双进程串行排队。
+
+---
+
 ## v0.9.40 (2026-12-13 17:08)
 
 ### 新增

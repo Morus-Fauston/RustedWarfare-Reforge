@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 import sys
@@ -20,6 +21,10 @@ class BatchTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.lock_dir = self.root / "locks"
+        env_patch = patch.dict(os.environ, {"RWRE_WORKFLOW_LOCK_DIR": str(self.lock_dir)})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.request = dict(scene="open", seed=19, configuration="default", steps=5, round=0)
         self.plan = self.root / "plan.json"
         self.results = self.root / "out"
@@ -152,6 +157,9 @@ class PairedResultsTest(unittest.TestCase):
     def test_paired_reduction_checks_history_and_trace_before_counting(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        env_patch = patch.dict(os.environ, {"RWRE_WORKFLOW_LOCK_DIR": str(Path(tmp.name) / "locks")})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         spec = Path(tmp.name) / "plan.json"
         root = Path(tmp.name) / "samples"
         requests = [dict(scene="open", configuration=c, seed=s, steps=4, round=0)
@@ -223,6 +231,9 @@ class PairedResultsTest(unittest.TestCase):
     def test_conflicting_inputs_and_duplicate_plan_slots(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        env_patch = patch.dict(os.environ, {"RWRE_WORKFLOW_LOCK_DIR": str(Path(tmp.name) / "locks")})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         base = Path(tmp.name)
         spec = base / "plan.json"
         req = dict(scene="gates", seed=7, steps=3, round=1)

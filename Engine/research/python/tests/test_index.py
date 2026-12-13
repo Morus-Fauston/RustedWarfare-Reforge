@@ -1,6 +1,7 @@
 """Offline SQLite derived index rebuild, parity, fault isolation, and live-writer tests."""
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,8 @@ class OfflineIndexTest(unittest.TestCase):
     def setUpClass(cls):
         cls._shared_tmp = tempfile.TemporaryDirectory(prefix="rwre-index-fixture-")
         cls.fixture_root = Path(cls._shared_tmp.name)
+        cls._lock_env = patch.dict(os.environ, {"RWRE_WORKFLOW_LOCK_DIR": str(cls.fixture_root / "locks")})
+        cls._lock_env.start()
         cls.plan_path = cls.fixture_root / "plan.json"
         cls.batch_dir = cls.fixture_root / "results"
         requests = [
@@ -52,6 +55,7 @@ class OfflineIndexTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls._lock_env.stop()
         cls._shared_tmp.cleanup()
 
     def setUp(self):

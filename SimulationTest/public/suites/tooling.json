@@ -89,6 +89,7 @@
     "SimulationTest/tools/test_platform_wait.py",
     "SimulationTest/tools/test_group_replay_summary.py",
     "Engine/research/python/tests/test_batch.py",
+    "Engine/research/python/tests/test_batch_tasks.py",
     "Engine/research/python/tests/test_index.py",
     "Engine/research/python/tests/test_rwre_client.py",
     "Engine/research/python/tests/test_trace_facts.py",

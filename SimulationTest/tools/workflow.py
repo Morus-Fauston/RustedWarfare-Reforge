@@ -71,33 +71,44 @@ def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_ou
             err = stack.enter_context((output/'stderr.log').open('xb'))
             save_json(output/'start.json',result)
             options = subprocess_priority_options(below_normal=use_below_normal)
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
-                                    shell=False, **options)
+            begin_active_child_spawn()
+            registered_pid = None
+            try:
+                proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
+                                        shell=False, **options)
+                registered_pid = proc.pid
+                register_active_child(registered_pid)
+            finally:
+                end_active_child_spawn()
             result['pid'] = proc.pid
             controls = apply_child_process_controls(proc.pid, job_object=job_object, below_normal=use_below_normal)
             result['cpuCapApplied'] = controls['cpuCapApplied']
             result['cpuCapReason'] = controls['cpuCapReason']
             try:
-                result['exitCode'] = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                result.update(exitCode=124, timedOut=True, firstError={'kind':'timeout','exitCode':124})
-                if proc.poll() is None:
-                    try:
-                        if os.name == 'nt':
-                            killed = subprocess.run(
-                                [str(Path(os.environ['SystemRoot'])/'System32/taskkill.exe'),
-                                 '/PID', str(proc.pid), '/T', '/F'], capture_output=True, timeout=30)
-                            result['terminationExitCode'] = killed.returncode
-                            if killed.returncode:
-                                result['preservationErrors'].append('Owned process termination returned '+str(killed.returncode))
-                        else:
-                            os.killpg(proc.pid, signal.SIGKILL)
-                    except (OSError, subprocess.SubprocessError) as cleanup:
-                        result['preservationErrors'].append('Owned process termination: '+str(cleanup))
                 try:
-                    result['observedProcessExitCode'] = proc.wait(timeout=30)
+                    result['exitCode'] = proc.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    result['preservationErrors'].append('Owned process did not terminate')
+                    result.update(exitCode=124, timedOut=True, firstError={'kind':'timeout','exitCode':124})
+                    if proc.poll() is None:
+                        try:
+                            if os.name == 'nt':
+                                killed = subprocess.run(
+                                    [str(Path(os.environ['SystemRoot'])/'System32/taskkill.exe'),
+                                     '/PID', str(proc.pid), '/T', '/F'], capture_output=True, timeout=30)
+                                result['terminationExitCode'] = killed.returncode
+                                if killed.returncode:
+                                    result['preservationErrors'].append('Owned process termination returned '+str(killed.returncode))
+                            else:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                        except (OSError, subprocess.SubprocessError) as cleanup:
+                            result['preservationErrors'].append('Owned process termination: '+str(cleanup))
+                    try:
+                        result['observedProcessExitCode'] = proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        result['preservationErrors'].append('Owned process did not terminate')
+            finally:
+                if registered_pid is not None and (proc is None or proc.poll() is not None):
+                    unregister_active_child(registered_pid)
     except (OSError, subprocess.SubprocessError) as error:
         result.update(exitCode=125, error=f'{type(error).__name__}: {error}')
     result.update(endedUnix=time.time(), elapsedSeconds=time.time()-result['startedUnix'],
@@ -119,12 +130,168 @@ def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_ou
 
 
 HOST_HEAVY_LOCK = 'host:heavy-verification'
+LOCK_PROTOCOL_VERSION = 2
+LOCK_DIR_ENV = 'RWRE_WORKFLOW_LOCK_DIR'
+LEGACY_LOCK_DIR_NAME = 'rw-reforge-workflow-locks'
+_SPAWN_WINDOW_GRACE_SECONDS = 3.0
 
 
-def process_create_time(pid):
-    """Return integer OS process creation timestamp if pid is currently alive, else None."""
-    if type(pid) is not int or pid <= 0:
+class LockTimeoutError(ValueError):
+    """Raised when waiting on a managed resource lock exhausts its timeout budget."""
+
+
+class LockCancelledError(RuntimeError):
+    """Raised when a cooperative cancellation signal fires while waiting for a resource lock."""
+
+
+_ACTIVE_LEASES_LOCK = threading.RLock()
+_ACTIVE_LEASES = []
+
+
+def sanitize_resource_display(name):
+    """Return a path-free public resource label safe for lock bodies, logs, and status output."""
+    text = str(name or '').strip()
+    if not text:
+        return 'resource:unknown'
+    lower = text.lower()
+    if lower == HOST_HEAVY_LOCK:
+        return HOST_HEAVY_LOCK
+    if lower.startswith('build:'):
+        return 'build:workspace'
+    if lower.startswith('mumu:'):
+        return 'device:emulator'
+    if lower.startswith('adb-server:'):
+        return 'device:adb-server'
+    if lower.startswith('windows:'):
+        return 'ui:window'
+    if lower.startswith('cpu:'):
+        # Preserve pure category labels with no filesystem path characters.
+        suffix = text[4:]
+        if suffix and not any(ch in suffix for ch in ('/', '\\', ':', ' ')) and len(suffix) <= 48:
+            return 'cpu:' + suffix
+        return 'cpu:exclusive'
+    if any(ch in text for ch in ('/', '\\', ' ')) or text.count(':') > 1:
+        prefix = text.split(':', 1)[0] if ':' in text else 'resource'
+        safe_prefix = ''.join(c for c in prefix.lower() if c.isalnum() or c in ('-', '_')) or 'resource'
+        return f'{safe_prefix}:redacted'
+    if len(text) > 64:
+        return 'resource:redacted'
+    return text
+
+
+def resolve_lock_directory(*, allow_env_override=True):
+    """Resolve the fixed per-OS-user machine lock directory decoupled from TMP/TEMP."""
+    if allow_env_override:
+        override = os.environ.get(LOCK_DIR_ENV)
+        if override is not None:
+            stripped = override.strip()
+            if not stripped:
+                raise ValueError(f'{LOCK_DIR_ENV} must not be empty')
+            path = Path(stripped)
+            if not path.is_absolute():
+                raise ValueError(f'{LOCK_DIR_ENV} must be an absolute path')
+            return path.resolve()
+    if os.name == 'nt':
+        local_app_data = (os.environ.get('LOCALAPPDATA') or '').strip()
+        if local_app_data:
+            base = Path(local_app_data)
+        else:
+            user_profile = (os.environ.get('USERPROFILE') or '').strip()
+            base = (Path(user_profile) if user_profile else Path.home()) / 'AppData' / 'Local'
+        if not base.is_absolute():
+            raise ValueError('Unable to resolve fixed Windows local application data directory')
+        return (base / LEGACY_LOCK_DIR_NAME).resolve()
+    xdg_runtime = (os.environ.get('XDG_RUNTIME_DIR') or '').strip()
+    if xdg_runtime:
+        base = Path(xdg_runtime)
+        if not base.is_absolute():
+            raise ValueError('XDG_RUNTIME_DIR must be an absolute path')
+        return (base / LEGACY_LOCK_DIR_NAME).resolve()
+    return (Path.home() / '.cache' / LEGACY_LOCK_DIR_NAME).resolve()
+
+
+def _atomic_write_json(path, payload):
+    tmp = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        with tmp.open('x', encoding='utf-8') as stream:
+            json.dump(payload, stream, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        for _ in range(25):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(0.02)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_protocol_file(directory):
+    proto_path = directory / 'protocol.json'
+    if not proto_path.exists():
         return None
+    if not proto_path.is_file():
+        raise ValueError('Lock domain protocol marker is not a regular file')
+    raw = proto_path.read_text(encoding='utf-8')
+    try:
+        doc = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError('Corrupt lock domain protocol marker') from exc
+    if not isinstance(doc, dict):
+        raise ValueError('Invalid lock domain protocol marker')
+    version = doc.get('lockProtocolVersion')
+    domain_id = doc.get('domainId')
+    if version != LOCK_PROTOCOL_VERSION or not isinstance(domain_id, str) or not domain_id.strip():
+        raise ValueError(
+            f'Incompatible lock protocol version: expected {LOCK_PROTOCOL_VERSION}, found {version!r}'
+        )
+    return doc
+
+
+def _prepare_and_verify_lock_root(directory):
+    """Ensure lock directory exists, is writable, and matches LOCK_PROTOCOL_VERSION without fallback."""
+    if directory.exists() and not directory.is_dir():
+        raise ValueError('Lock root path is not a directory')
+    directory.mkdir(parents=True, exist_ok=True)
+    if not directory.is_dir():
+        raise ValueError('Lock root directory is unreachable')
+
+    # Verify writability explicitly; never fall back to repo-local or TMP directories.
+    probe = directory / f'.rwre-lock-probe-{uuid.uuid4().hex}.tmp'
+    try:
+        with probe.open('x', encoding='utf-8') as stream:
+            stream.write('ok')
+            stream.flush()
+    finally:
+        probe.unlink(missing_ok=True)
+
+    proto_path = directory / 'protocol.json'
+    existing = _read_protocol_file(directory)
+    if existing is not None:
+        return existing
+
+    doc = {'lockProtocolVersion': LOCK_PROTOCOL_VERSION, 'domainId': uuid.uuid4().hex}
+    tmp = directory / f'.protocol.{uuid.uuid4().hex}.tmp'
+    try:
+        with tmp.open('x', encoding='utf-8') as stream:
+            json.dump(doc, stream, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(tmp, proto_path)
+            return doc
+        except FileExistsError:
+            return _read_protocol_file(directory)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _probe_process_state_raw(pid):
+    """Return ('alive', ctime) | ('dead', None) | ('unknown', None)."""
+    if type(pid) is not int or pid <= 0:
+        return 'dead', None
     if os.name == 'nt':
         import ctypes
         from ctypes import wintypes
@@ -152,24 +319,32 @@ def process_create_time(pid):
         if not handle:
             err = ctypes.get_last_error()
             if err == 87:  # ERROR_INVALID_PARAMETER: PID does not exist
-                return None
+                return 'dead', None
             handle = kernel32.OpenProcess(0x1000, False, pid)
             used_sync = False
             if not handle:
-                return None
+                err2 = ctypes.get_last_error()
+                if err2 == 87:
+                    return 'dead', None
+                return 'unknown', None
         try:
             if used_sync:
-                if kernel32.WaitForSingleObject(handle, 0) != 258:  # WAIT_TIMEOUT
-                    return None
+                wait_rc = kernel32.WaitForSingleObject(handle, 0)
+                if wait_rc == 0:  # WAIT_OBJECT_0: signaled (terminated)
+                    return 'dead', None
+                if wait_rc != 258:  # Not WAIT_TIMEOUT
+                    return 'unknown', None
             else:
                 code = wintypes.DWORD()
-                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:
-                    return None
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return 'unknown', None
+                if code.value != 259:  # STILL_ACTIVE
+                    return 'dead', None
             creation, exit_t, kernel_t, user_t = FILETIME(), FILETIME(), FILETIME(), FILETIME()
             if not kernel32.GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exit_t),
                                             ctypes.byref(kernel_t), ctypes.byref(user_t)):
-                return None
-            return (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+                return 'unknown', None
+            return 'alive', (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
         finally:
             kernel32.CloseHandle(handle)
 
@@ -179,79 +354,219 @@ def process_create_time(pid):
             raw = stat_path.read_text(encoding='utf-8', errors='replace')
             after_comm = raw.rsplit(')', 1)[1].split()
             if after_comm[0] == 'Z':
-                return None
-            return int(after_comm[19])
+                return 'dead', None
+            return 'alive', int(after_comm[19])
+        except FileNotFoundError:
+            return 'dead', None
         except (OSError, IndexError, ValueError):
-            return None
+            return 'unknown', None
     try:
         os.kill(pid, 0)
-        return 0
+        return 'alive', 0
     except ProcessLookupError:
-        return None
+        return 'dead', None
     except PermissionError:
-        return -1
+        return 'unknown', None
+    except OSError:
+        return 'unknown', None
+
+
+def process_create_time(pid):
+    """Return integer OS process creation timestamp if pid is currently alive, else None."""
+    state, ctime = _probe_process_state_raw(pid)
+    return ctime if state == 'alive' else None
+
+
+def probe_process_state(pid, expected_ctime=None):
+    """Return 'alive', 'dead', or 'unknown'. Never equates unverifiable query failure with death."""
+    state, actual_ctime = _probe_process_state_raw(pid)
+    if state != 'alive':
+        return state
+    if expected_ctime is not None and actual_ctime != expected_ctime:
+        return 'dead'
+    return 'alive'
+
+
+def evaluate_lock_record(record, *, file_mtime=None):
+    """Evaluate a lock record, including parent liveness, managed children, and spawn window."""
+    if not isinstance(record, dict):
+        return False, 'corrupt'
+    proto = record.get('lockProtocolVersion')
+    if proto is not None and proto not in (1, LOCK_PROTOCOL_VERSION):
+        return True, 'protocol_error'
+
+    parent_state = probe_process_state(record.get('pid'), record.get('processCreateTime'))
+    children = record.get('childProcesses') or []
+    any_child_alive = False
+    any_child_unknown = False
+    if isinstance(children, list):
+        for child in children:
+            if not isinstance(child, dict):
+                any_child_unknown = True
+                continue
+            c_state = probe_process_state(child.get('pid'), child.get('processCreateTime'))
+            if c_state == 'alive':
+                any_child_alive = True
+            elif c_state == 'unknown':
+                any_child_unknown = True
+    elif children:
+        any_child_unknown = True
+
+    if any_child_alive:
+        if parent_state == 'dead':
+            return True, 'orphan_children_active'
+        if parent_state == 'unknown':
+            return True, 'owner_unverifiable'
+        return True, 'occupied'
+    if any_child_unknown or parent_state == 'unknown':
+        return True, 'owner_unverifiable'
+    if parent_state == 'alive':
+        return True, 'occupied'
+
+    spawning = record.get('spawningChildren', 0)
+    if type(spawning) is int and spawning > 0:
+        if file_mtime is None or (time.time() - file_mtime) < _SPAWN_WINDOW_GRACE_SECONDS:
+            return True, 'spawn_window_active'
+    return False, 'dead'
 
 
 def lock_owner_alive(record):
-    if not isinstance(record, dict):
-        return False
-    pid = record.get('pid')
-    actual_ctime = process_create_time(pid)
-    if actual_ctime is None:
-        return False
-    recorded_ctime = record.get('processCreateTime')
-    if recorded_ctime is not None and actual_ctime != recorded_ctime:
-        return False
-    return True
+    occupied, _ = evaluate_lock_record(record)
+    return occupied
 
 
 def _read_lock_record(path):
     try:
         raw = path.read_text(encoding='utf-8')
+        mtime = path.stat().st_mtime
     except FileNotFoundError:
-        return None, 'missing'
+        return None, 'missing', None
     except PermissionError:
-        return None, 'locked'
+        return None, 'locked', None
     except OSError:
-        return None, 'missing'
+        return None, 'missing', None
     if not raw.strip():
-        try:
-            age = time.time() - path.stat().st_mtime
-        except OSError:
-            return None, 'missing'
-        return None, ('writing' if age < 1.0 else 'corrupt')
+        age = time.time() - mtime
+        return None, ('writing' if age < 1.0 else 'corrupt'), mtime
     try:
-        return json.loads(raw), 'ok'
+        return json.loads(raw), 'ok', mtime
     except ValueError:
+        age = time.time() - mtime
+        return None, ('writing' if age < 1.0 else 'corrupt'), mtime
+
+
+def _atomic_create_json(path, payload):
+    """Publish a brand-new JSON lock file atomically via hard-link so readers never observe 0-byte files."""
+    tmp = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        with tmp.open('x', encoding='utf-8') as stream:
+            json.dump(payload, stream, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _acquire_cleanup_guard(guard_path, holder_tag):
+    """Acquire a short-lived exclusive per-lock cleanup guard, reclaiming dead cleaner guards safely."""
+    guard_payload = {
+        'lockProtocolVersion': LOCK_PROTOCOL_VERSION,
+        'resource': 'cleanup-guard',
+        'mode': 'cleanup',
+        'pid': os.getpid(),
+        'processCreateTime': process_create_time(os.getpid()),
+        'childProcesses': [],
+        'spawningChildren': 0,
+        'holderTag': holder_tag,
+        'startedUnix': time.time(),
+    }
+    for _ in range(2):
         try:
-            age = time.time() - path.stat().st_mtime
+            _atomic_create_json(guard_path, guard_payload)
+            return True
+        except FileExistsError:
+            rec, state, mtime = _read_lock_record(guard_path)
+            if state == 'missing':
+                continue
+            if state in ('writing', 'locked'):
+                return False
+            if state == 'ok':
+                occupied, _ = evaluate_lock_record(rec, file_mtime=mtime)
+                if occupied:
+                    return False
+                # Reclaim dead cleaner guard only if its tag matches on unlink.
+                old_tag = rec.get('holderTag') if isinstance(rec, dict) else None
+                if old_tag is not None:
+                    _unlink_if_owned(guard_path, old_tag)
+                else:
+                    try:
+                        guard_path.unlink(missing_ok=True)
+                    except OSError:
+                        return False
+            else:
+                try:
+                    guard_path.unlink(missing_ok=True)
+                except OSError:
+                    return False
         except OSError:
-            return None, 'missing'
-        return None, ('writing' if age < 1.0 else 'corrupt')
+            return False
+    return False
 
 
 def _try_cleanup_orphan_lock(path):
-    record, state = _read_lock_record(path)
+    """Clean up a dead/corrupt lock file under an exclusive per-lock cleanup guard without disturbing live owners."""
+    record, state, mtime = _read_lock_record(path)
     if state == 'missing':
         return True
     if state in ('writing', 'locked'):
         return False
-    if state == 'ok' and lock_owner_alive(record):
+    if state == 'ok':
+        occupied, reason = evaluate_lock_record(record, file_mtime=mtime)
+        if occupied:
+            if reason == 'protocol_error':
+                raise ValueError('Incompatible lock record protocol version encountered')
+            return False
+
+    observed_tag = record.get('holderTag') if isinstance(record, dict) else None
+    observed_pid = record.get('pid') if isinstance(record, dict) else None
+    observed_ctime = record.get('processCreateTime') if isinstance(record, dict) else None
+
+    guard_path = path.with_name(f'{path.name}.cleanup')
+    guard_tag = uuid.uuid4().hex[:16]
+    if not _acquire_cleanup_guard(guard_path, guard_tag):
         return False
-    stale = path.with_name(f'{path.name}.stale.{uuid.uuid4().hex}')
     try:
-        os.rename(path, stale)
-    except OSError:
+        # Re-read under exclusive cleanup guard: never move or delete a newly arrived live owner.
+        rechecked, re_state, re_mtime = _read_lock_record(path)
+        if re_state == 'missing':
+            return True
+        if re_state in ('writing', 'locked'):
+            return False
+        if re_state == 'ok':
+            re_occupied, re_reason = evaluate_lock_record(rechecked, file_mtime=re_mtime)
+            if re_occupied:
+                if re_reason == 'protocol_error':
+                    raise ValueError('Incompatible lock record protocol version encountered')
+                return False
+            re_tag = rechecked.get('holderTag') if isinstance(rechecked, dict) else None
+            re_pid = rechecked.get('pid') if isinstance(rechecked, dict) else None
+            re_ctime = rechecked.get('processCreateTime') if isinstance(rechecked, dict) else None
+            same_owner = (
+                (observed_tag is not None and re_tag == observed_tag)
+                or (observed_tag is None and re_tag is None and re_pid == observed_pid and re_ctime == observed_ctime)
+            )
+            if not same_owner:
+                return False
+        for _ in range(10):
+            try:
+                path.unlink(missing_ok=True)
+                return True
+            except PermissionError:
+                time.sleep(0.02)
         return not path.exists()
-    rechecked, re_state = _read_lock_record(stale)
-    if re_state == 'writing' or (re_state == 'ok' and lock_owner_alive(rechecked)):
-        try:
-            os.rename(stale, path)
-        except OSError:
-            stale.unlink(missing_ok=True)
-        return False
-    stale.unlink(missing_ok=True)
-    return True
+    finally:
+        _unlink_if_owned(guard_path, guard_tag)
 
 
 def _lock_file_for(directory, normalized_name):
@@ -260,20 +575,321 @@ def _lock_file_for(directory, normalized_name):
     return directory / (hashlib.sha256(normalized_name.encode()).hexdigest() + '.lock')
 
 
+def _check_legacy_temp_lock_domain(current_dir, normalized_names):
+    """Refuse split-domain execution if the legacy TMP lock root still has active managed loads."""
+    if os.environ.get(LOCK_DIR_ENV):
+        return
+    try:
+        legacy_dir = (Path(tempfile.gettempdir()) / LEGACY_LOCK_DIR_NAME).resolve()
+    except OSError:
+        return
+    if legacy_dir == current_dir or not legacy_dir.is_dir():
+        return
+    candidates = [
+        legacy_dir / 'formal-performance.lock',
+        legacy_dir / 'host-heavy-verification.lock',
+        *list(legacy_dir.glob('functional-*.lease')),
+        *[_lock_file_for(legacy_dir, n) for n in normalized_names],
+    ]
+    seen = set()
+    for path in candidates:
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        record, state, mtime = _read_lock_record(path)
+        if state in ('writing', 'locked'):
+            raise ValueError('Legacy temporary lock domain has active workload; refusing split-domain execution')
+        if state == 'ok':
+            occupied, _ = evaluate_lock_record(record, file_mtime=mtime)
+            if occupied:
+                raise ValueError('Legacy temporary lock domain has active workload; refusing split-domain execution')
+
+
+class LockLeaseHandle:
+    """Active resource lease handle supporting atomic child-process registration and safe release."""
+
+    def __init__(self, directory, domain_id, holder_tag, mode, pid, ctime):
+        self.directory = directory
+        self.domain_id = domain_id
+        self.holder_tag = holder_tag
+        self.mode = mode
+        self.pid = pid
+        self.ctime = ctime
+        self._lock = threading.RLock()
+        self._owned = []  # list of (Path, safe_resource_label)
+        self._children = {}  # pid -> ctime
+        self._spawning = 0
+        self._started_unix = time.time()
+        self._normalized_names = set()
+        self._closed = False
+
+    def _build_record(self, safe_resource):
+        children_list = [
+            {'pid': int(cpid), 'processCreateTime': ctime}
+            for cpid, ctime in sorted(self._children.items())
+        ]
+        return {
+            'lockProtocolVersion': LOCK_PROTOCOL_VERSION,
+            'resource': safe_resource,
+            'mode': self.mode,
+            'pid': self.pid,
+            'processCreateTime': self.ctime,
+            'childProcesses': children_list,
+            'spawningChildren': self._spawning,
+            'holderTag': self.holder_tag,
+            'startedUnix': self._started_unix,
+        }
+
+    def _refresh_all(self):
+        with self._lock:
+            if self._closed:
+                return
+            for path, safe_resource in list(self._owned):
+                if not path.exists():
+                    continue
+                matched = False
+                for _ in range(10):
+                    rec, state, _ = _read_lock_record(path)
+                    if state == 'missing':
+                        break
+                    if state in ('writing', 'locked'):
+                        time.sleep(0.02)
+                        continue
+                    if state == 'ok' and isinstance(rec, dict) and rec.get('holderTag') == self.holder_tag:
+                        matched = True
+                    break
+                if not matched:
+                    continue
+                _atomic_write_json(path, self._build_record(safe_resource))
+
+    def begin_child_spawn(self):
+        with self._lock:
+            self._spawning += 1
+            self._refresh_all()
+
+    def end_child_spawn(self):
+        with self._lock:
+            if self._spawning > 0:
+                self._spawning -= 1
+            self._refresh_all()
+
+    def register_child(self, child_pid, child_ctime=None):
+        if type(child_pid) is not int or child_pid <= 0:
+            return
+        if child_ctime is None:
+            state, probed_ctime = _probe_process_state_raw(child_pid)
+            if state == 'dead':
+                return
+            ctime = probed_ctime
+        else:
+            ctime = child_ctime
+        with self._lock:
+            self._children[child_pid] = ctime
+            self._refresh_all()
+
+    def unregister_child(self, child_pid):
+        with self._lock:
+            if child_pid in self._children:
+                del self._children[child_pid]
+                self._refresh_all()
+
+    def owns_resource(self, normalized_name):
+        with self._lock:
+            return normalized_name in self._normalized_names
+
+    def release_all(self):
+        with self._lock:
+            self._closed = True
+            items = list(reversed(self._owned))
+            self._owned.clear()
+            self._normalized_names.clear()
+        for path, _ in items:
+            _unlink_if_owned(path, self.holder_tag)
+
+
+def _unlink_if_owned(path, holder_tag):
+    """Unlink a lock file ONLY after confirming its holderTag matches; never remove another owner's or writing lock."""
+    for _ in range(25):
+        rec, state, _ = _read_lock_record(path)
+        if state == 'missing':
+            return
+        if state in ('writing', 'locked'):
+            time.sleep(0.02)
+            continue
+        if state != 'ok' or not isinstance(rec, dict) or rec.get('holderTag') != holder_tag:
+            return
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    rec, state, _ = _read_lock_record(path)
+    if state != 'ok' or not isinstance(rec, dict) or rec.get('holderTag') != holder_tag:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError as exc:
+        print(f'[workflow-lock] Warning: failed to release {path.name}: {type(exc).__name__}',
+              file=sys.stderr, flush=True)
+
+
+def begin_active_child_spawn():
+    with _ACTIVE_LEASES_LOCK:
+        leases = list(_ACTIVE_LEASES)
+    for lease in leases:
+        lease.begin_child_spawn()
+
+
+def end_active_child_spawn():
+    with _ACTIVE_LEASES_LOCK:
+        leases = list(_ACTIVE_LEASES)
+    for lease in leases:
+        lease.end_child_spawn()
+
+
+def register_active_child(child_pid, child_ctime=None):
+    with _ACTIVE_LEASES_LOCK:
+        leases = list(_ACTIVE_LEASES)
+    for lease in leases:
+        lease.register_child(child_pid, child_ctime)
+
+
+def unregister_active_child(child_pid):
+    with _ACTIVE_LEASES_LOCK:
+        leases = list(_ACTIVE_LEASES)
+    for lease in leases:
+        lease.unregister_child(child_pid)
+
+
+def is_resource_held_by_current_process(name):
+    normalized = HOST_HEAVY_LOCK if str(name).lower() == HOST_HEAVY_LOCK else os.path.normcase(str(name))
+    with _ACTIVE_LEASES_LOCK:
+        return any(lease.owns_resource(normalized) for lease in _ACTIVE_LEASES)
+
+
+def lock_domain_identity(*, lock_dir=None, allow_env_override=True):
+    """Return path-free protocol version and domainId for cross-process domain handshake checks."""
+    directory = Path(lock_dir).resolve() if lock_dir is not None else resolve_lock_directory(
+        allow_env_override=allow_env_override
+    )
+    proto = _prepare_and_verify_lock_root(directory)
+    return {
+        'lockProtocolVersion': proto['lockProtocolVersion'],
+        'domainId': proto['domainId'],
+    }
+
+
+def inspect_resource_status(*, names=None, lock_dir=None, allow_env_override=True):
+    """100% read-only sanitized resource availability report (zero PIDs, paths, or commands)."""
+    directory = Path(lock_dir).resolve() if lock_dir is not None else resolve_lock_directory(
+        allow_env_override=allow_env_override
+    )
+    if not directory.exists():
+        return {
+            'lockProtocolVersion': LOCK_PROTOCOL_VERSION,
+            'domainId': None,
+            'initialized': False,
+            'formalWindow': {'resource': 'formal-performance', 'state': 'idle', 'reason': 'idle'},
+            'functionalLeases': {'resource': 'functional-leases', 'state': 'idle', 'reason': 'idle', 'activeCount': 0},
+            'hostHeavy': {'resource': HOST_HEAVY_LOCK, 'state': 'idle', 'reason': 'idle'},
+            'resources': [],
+        }
+    if not directory.is_dir():
+        raise ValueError('Lock root path is not a directory')
+    proto = _read_protocol_file(directory)
+    domain_id = proto['domainId'] if proto is not None else None
+
+    def inspect_file(path, safe_label):
+        rec, state, mtime = _read_lock_record(path)
+        if state == 'missing':
+            return {'resource': safe_label, 'state': 'idle', 'reason': 'idle'}
+        if state in ('writing', 'locked'):
+            return {'resource': safe_label, 'state': 'occupied', 'reason': 'transitioning'}
+        if state == 'corrupt':
+            return {'resource': safe_label, 'state': 'idle', 'reason': 'stale_corrupt'}
+        occupied, reason = evaluate_lock_record(rec, file_mtime=mtime)
+        return {
+            'resource': safe_label,
+            'state': 'occupied' if occupied else 'idle',
+            'reason': reason if occupied else 'idle',
+        }
+
+    formal_status = inspect_file(directory / 'formal-performance.lock', 'formal-performance')
+    host_status = inspect_file(directory / 'host-heavy-verification.lock', HOST_HEAVY_LOCK)
+
+    active_leases = 0
+    lease_reason = 'idle'
+    for lease_path in sorted(directory.glob('functional-*.lease')):
+        info = inspect_file(lease_path, 'functional-lease')
+        if info['state'] == 'occupied':
+            active_leases += 1
+            if lease_reason == 'idle' or info['reason'] != 'occupied':
+                lease_reason = info['reason']
+    functional_status = {
+        'resource': 'functional-leases',
+        'state': 'occupied' if active_leases > 0 else 'idle',
+        'reason': lease_reason if active_leases > 0 else 'idle',
+        'activeCount': active_leases,
+    }
+
+    extra_resources = []
+    if names:
+        seen = set()
+        for raw_name in names:
+            norm = HOST_HEAVY_LOCK if str(raw_name).lower() == HOST_HEAVY_LOCK else os.path.normcase(str(raw_name))
+            if norm in seen:
+                continue
+            seen.add(norm)
+            extra_resources.append(inspect_file(_lock_file_for(directory, norm), sanitize_resource_display(norm)))
+
+    return {
+        'lockProtocolVersion': LOCK_PROTOCOL_VERSION,
+        'domainId': domain_id,
+        'initialized': proto is not None,
+        'formalWindow': formal_status,
+        'functionalLeases': functional_status,
+        'hostHeavy': host_status,
+        'resources': extra_resources,
+    }
+
+
 @contextmanager
-def resources(names, formal=False, wait_seconds=0):
-    """Machine-wide managed locks with orphan dead-PID recovery and bounded host queuing."""
+def resources(names, formal=False, wait_seconds=0, *, cancel_check=None, lock_dir=None, expected_domain_id=None):
+    """Machine-wide managed locks (v2) with fixed user lock root, sanitized records, and live-child safety."""
     import math
     wait_budget = float(wait_seconds)
     if not math.isfinite(wait_budget) or wait_budget < 0:
         raise ValueError('Lock wait timeout must be finite and non-negative')
-    directory = Path(tempfile.gettempdir()) / 'rw-reforge-workflow-locks'
-    directory.mkdir(exist_ok=True)
+
+    directory = Path(lock_dir).resolve() if lock_dir is not None else resolve_lock_directory()
+    proto = _prepare_and_verify_lock_root(directory)
+    if expected_domain_id is not None and proto['domainId'] != expected_domain_id:
+        raise ValueError('Lock domain identity mismatch: peer lock roots are not shared')
+
+    normalized = sorted(
+        {HOST_HEAVY_LOCK if str(n).lower() == HOST_HEAVY_LOCK else os.path.normcase(str(n)) for n in names},
+        key=lambda item: (0 if item == HOST_HEAVY_LOCK else 1, item),
+    )
+    if lock_dir is None:
+        _check_legacy_temp_lock_domain(directory, normalized)
+
     my_pid = os.getpid()
     my_ctime = process_create_time(my_pid)
-    my_cwd = os.getcwd()
-    owned = []
+    mode = 'formal' if formal else 'functional'
+    holder_tag = uuid.uuid4().hex[:16]
+    handle = LockLeaseHandle(directory, proto['domainId'], holder_tag, mode, my_pid, my_ctime)
+
+    def check_cancelled():
+        if cancel_check is not None and cancel_check():
+            raise LockCancelledError('Resource lock wait cancelled')
+
+    def create_lock_file(path, safe_resource):
+        payload = handle._build_record(safe_resource)
+        _atomic_create_json(path, payload)
+        handle._owned.append((path, safe_resource))
+
     try:
+        check_cancelled()
         # Dual registration prevents a formal/functional start race without a
         # queue: formal claims its gate before checking leases; functional
         # creates its lease before checking the formal gate. At worst both refuse.
@@ -282,14 +898,12 @@ def resources(names, formal=False, wait_seconds=0):
             _try_cleanup_orphan_lock(gate)
         for old_lease in list(directory.glob('functional-*.lease')):
             _try_cleanup_orphan_lock(old_lease)
-        lease = gate if formal else directory / ('functional-' + uuid.uuid4().hex + '.lease')
+        lease_path = gate if formal else directory / ('functional-' + uuid.uuid4().hex + '.lease')
+        lease_label = 'formal-performance' if formal else 'functional-lease'
         try:
-            with lease.open('x', encoding='utf8') as stream:
-                json.dump(dict(pid=my_pid, processCreateTime=my_ctime, cwd=my_cwd,
-                               formal=formal, startedUnix=time.time()), stream)
+            create_lock_file(lease_path, lease_label)
         except FileExistsError:
             raise ValueError('Resource occupied: formal performance window') from None
-        owned.append(lease)
         if formal:
             for active_lease in list(directory.glob('functional-*.lease')):
                 if not _try_cleanup_orphan_lock(active_lease):
@@ -297,28 +911,21 @@ def resources(names, formal=False, wait_seconds=0):
         if not formal and gate.exists() and not _try_cleanup_orphan_lock(gate):
             raise ValueError('Resource occupied: formal performance window')
 
-        normalized = sorted(
-            {HOST_HEAVY_LOCK if n.lower() == HOST_HEAVY_LOCK else os.path.normcase(n) for n in names},
-            key=lambda item: (0 if item == HOST_HEAVY_LOCK else 1, item),
-        )
         for name in normalized:
             path = _lock_file_for(directory, name)
+            safe_label = sanitize_resource_display(name)
             item_budget = wait_budget if (name == HOST_HEAVY_LOCK and not formal) else 0.0
             wait_started = time.monotonic()
             next_log_at = wait_started
             perm_retries = 0
             max_perm_retries = 25 if item_budget > 0 else 10
             while True:
+                check_cancelled()
                 try:
-                    with path.open('x', encoding='utf-8') as stream:
-                        json.dump({
-                            'resource': name,
-                            'pid': my_pid,
-                            'processCreateTime': my_ctime,
-                            'cwd': my_cwd,
-                            'startedUnix': time.time(),
-                        }, stream)
-                    owned.append(path)
+                    create_lock_file(path, safe_label)
+                    handle._normalized_names.add(name)
+                    # Close race: if cancel was requested concurrently with lock acquisition, abort before yielding.
+                    check_cancelled()
                     break
                 except PermissionError:
                     # Permanent directory ACL denial (lock file does not exist) must fail immediately;
@@ -337,35 +944,30 @@ def resources(names, formal=False, wait_seconds=0):
                     now = time.monotonic()
                     elapsed = now - wait_started
                     if elapsed >= item_budget:
-                        raise ValueError(f'Resource occupied: {name}') from None
+                        raise LockTimeoutError(f'Resource occupied: {safe_label}') from None
                     if now >= next_log_at:
-                        holder, _ = _read_lock_record(path)
-                        holder_pid = holder.get('pid') if isinstance(holder, dict) else 'unknown'
-                        holder_cwd = holder.get('cwd') if isinstance(holder, dict) else 'unknown'
+                        holder, state, mtime = _read_lock_record(path)
+                        if state == 'ok':
+                            _, reason = evaluate_lock_record(holder, file_mtime=mtime)
+                        else:
+                            reason = state
                         print(
-                            f'[workflow-lock] Waiting for {name} held by pid={holder_pid} cwd={holder_cwd} '
-                            f'({elapsed:.1f}s/{item_budget:.0f}s)',
+                            f'[workflow-lock] Waiting for {safe_label} (state=occupied, reason={reason}, '
+                            f'{elapsed:.1f}s/{item_budget:.0f}s)',
                             file=sys.stderr,
                             flush=True,
                         )
                         next_log_at = now + 15.0
-                    time.sleep(min(0.2, max(0.01, item_budget - elapsed)))
-        yield
+                    time.sleep(min(0.1, max(0.01, item_budget - elapsed)))
+        check_cancelled()
+        with _ACTIVE_LEASES_LOCK:
+            _ACTIVE_LEASES.append(handle)
+        yield handle
     finally:
-        for path in reversed(owned):
-            # Windows raises PermissionError (WinError 32) if a concurrent reader briefly holds
-            # the lock file during _read_lock_record; retry before giving up.
-            for _ in range(25):
-                try:
-                    path.unlink(missing_ok=True)
-                    break
-                except PermissionError:
-                    time.sleep(0.02)
-            else:
-                try:
-                    path.unlink(missing_ok=True)
-                except PermissionError as exc:
-                    print(f'[workflow-lock] Warning: failed to unlink {path}: {exc}', file=sys.stderr, flush=True)
+        with _ACTIVE_LEASES_LOCK:
+            if handle in _ACTIVE_LEASES:
+                _ACTIVE_LEASES.remove(handle)
+        handle.release_all()
 
 
 def run_jobs(jobs, output, workers=4):

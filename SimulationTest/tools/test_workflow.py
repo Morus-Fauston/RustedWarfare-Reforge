@@ -46,7 +46,8 @@ class WorkflowChecks(unittest.TestCase):
             # is substituted; layout subprocesses and file drift are real.
             def git_metadata(argv,**kwargs):
                 return 'fixture-without-commit\n' if argv==['git','rev-parse','HEAD'] else actual_check_output(argv,**kwargs)
-            with patch.object(workflow.subprocess,'check_output',side_effect=git_metadata):
+            with patch.dict(workflow.os.environ, {workflow.LOCK_DIR_ENV: str(root / 'locks')}), \
+                 patch.object(workflow.subprocess,'check_output',side_effect=git_metadata):
                 result=workflow.run_plan(plan,root/'attempt')
             self.assertFalse(result['passed'])
             self.assertIn('Source drift',result['failureContext'])
@@ -57,7 +58,8 @@ class WorkflowChecks(unittest.TestCase):
         # This fixture models both resource states; the enclosing CI task may
         # legitimately own a real machine-wide functional lease throughout.
         with tempfile.TemporaryDirectory(prefix='workflow-qualification-') as temp:
-            with patch.object(workflow.tempfile,'gettempdir',return_value=temp):
+            lock_root = str(Path(temp) / 'locks')
+            with patch.dict(workflow.os.environ, {workflow.LOCK_DIR_ENV: lock_root}):
                 with workflow.resources(['qualification-functional']):
                     with self.assertRaisesRegex(ValueError,'never queues'):
                         with workflow.resources([],formal=True):self.fail('must not enter formal window')
@@ -120,26 +122,30 @@ class WorkflowChecks(unittest.TestCase):
 
     def test_managed_resource_is_not_taken_over_by_another_process(self):
         with tempfile.TemporaryDirectory() as temp:
-            name = 'test-resource:'+temp
-            with workflow.resources([name]):
-                script = 'import workflow;\nwith workflow.resources(['+repr(name)+']): print("taken")'
-                r = subprocess.run([sys.executable,'-B','-c',script], cwd=Path(workflow.__file__).parent,
-                                   capture_output=True)
-                self.assertNotEqual(r.returncode,0)
-                self.assertIn(b'Resource occupied',r.stderr)
-            with workflow.resources([name]):
-                pass
+            lock_root = str(Path(temp) / 'locks')
+            name = 'test-resource:unit-check'
+            child_env = {**workflow.os.environ, workflow.LOCK_DIR_ENV: lock_root}
+            with patch.dict(workflow.os.environ, {workflow.LOCK_DIR_ENV: lock_root}):
+                with workflow.resources([name]):
+                    script = 'import workflow;\nwith workflow.resources(['+repr(name)+']): print("taken")'
+                    r = subprocess.run([sys.executable,'-B','-c',script], cwd=Path(workflow.__file__).parent,
+                                       capture_output=True, env=child_env)
+                    self.assertNotEqual(r.returncode,0)
+                    self.assertIn(b'Resource occupied',r.stderr)
+                with workflow.resources([name]):
+                    pass
 
     def test_bounded_parallel_jobs_keep_separate_results_and_continue_assertion_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
             jobs=[{'name':str(i),'argv':[sys.executable,'-c',f'import time;time.sleep(.1);raise SystemExit({2 if i==1 else 0})'],
                    'cwd':temp,'workers':1,'resources':[]} for i in range(4)]
-            rows=workflow.run_jobs(jobs,root,workers=4)
-            self.assertEqual([r['exitCode'] for r in rows],[0,2,0,0])
-            self.assertTrue(all((root/str(i)/'result.json').is_file() for i in range(4)))
-            with self.assertRaisesRegex(ValueError,'budget'):
-                workflow.run_jobs(jobs,root,workers=5)
+            with patch.dict(workflow.os.environ, {workflow.LOCK_DIR_ENV: str(root / 'locks')}):
+                rows=workflow.run_jobs(jobs,root,workers=4)
+                self.assertEqual([r['exitCode'] for r in rows],[0,2,0,0])
+                self.assertTrue(all((root/str(i)/'result.json').is_file() for i in range(4)))
+                with self.assertRaisesRegex(ValueError,'budget'):
+                    workflow.run_jobs(jobs,root,workers=5)
     def test_scenario_content_references_are_relative_to_scenario_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); (root/'scenes').mkdir()
@@ -208,28 +214,37 @@ class WorkflowChecks(unittest.TestCase):
             lock_root = Path(temp) / 'rw-reforge-workflow-locks'
             lock_root.mkdir()
             lock_file = lock_root / 'host-heavy-verification.lock'
-            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp):
+            child_env = {**os.environ, workflow.LOCK_DIR_ENV: str(lock_root)}
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(lock_root)}):
                 # 1. Dead PID orphan lock is cleaned up and taken over automatically
                 lock_file.write_text(json.dumps({
+                    'lockProtocolVersion': 2,
                     'resource': workflow.HOST_HEAVY_LOCK,
+                    'mode': 'functional',
                     'pid': 99999999,
                     'processCreateTime': 123456789,
-                    'cwd': 'D:/dead-worktree',
+                    'childProcesses': [],
+                    'holderTag': 'dead0001',
                     'startedUnix': time.time() - 60,
                 }), encoding='utf-8')
                 with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):
                     active_record = json.loads(lock_file.read_text(encoding='utf-8'))
+                    self.assertEqual(2, active_record['lockProtocolVersion'])
                     self.assertEqual(os.getpid(), active_record['pid'])
                     self.assertIsNotNone(active_record['processCreateTime'])
+                    self.assertNotIn('cwd', active_record)
                 self.assertFalse(lock_file.exists())
 
                 # 2. Reused PID (live PID, mismatched processCreateTime) is cleaned up safely
                 my_ctime = workflow.process_create_time(os.getpid())
                 lock_file.write_text(json.dumps({
+                    'lockProtocolVersion': 2,
                     'resource': workflow.HOST_HEAVY_LOCK,
+                    'mode': 'functional',
                     'pid': os.getpid(),
                     'processCreateTime': (my_ctime or 0) + 1,
-                    'cwd': 'D:/reused-pid-worktree',
+                    'childProcesses': [],
+                    'holderTag': 'reused01',
                     'startedUnix': time.time() - 60,
                 }), encoding='utf-8')
                 with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):
@@ -239,11 +254,9 @@ class WorkflowChecks(unittest.TestCase):
                 # 3. Live owner is never deleted; wait_seconds=0 immediately raises Resource occupied
                 child_script = (
                     'import sys, time, workflow\n'
-                    'from unittest.mock import patch\n'
-                    f'with patch.object(workflow.tempfile, "gettempdir", return_value={temp!r}):\n'
-                    '    with workflow.resources([workflow.HOST_HEAVY_LOCK, "build:D:/wt-a/Engine"], wait_seconds=0):\n'
-                    '        print("LOCKED", flush=True)\n'
-                    '        time.sleep(0.6)\n'
+                    'with workflow.resources([workflow.HOST_HEAVY_LOCK, "build:D:/wt-a/Engine"], wait_seconds=0):\n'
+                    '    print("LOCKED", flush=True)\n'
+                    '    time.sleep(0.6)\n'
                 )
                 holder = subprocess.Popen(
                     [sys.executable, '-B', '-c', child_script],
@@ -251,6 +264,7 @@ class WorkflowChecks(unittest.TestCase):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    env=child_env,
                 )
                 try:
                     self.assertEqual('LOCKED', holder.stdout.readline().strip())
@@ -274,12 +288,10 @@ class WorkflowChecks(unittest.TestCase):
                 # 4. Two distinct worktrees requesting host:heavy-verification serialize with zero overlap
                 worker_prog = (
                     'import json, sys, time, workflow\n'
-                    'from unittest.mock import patch\n'
                     'wt = sys.argv[1]\n'
-                    f'with patch.object(workflow.tempfile, "gettempdir", return_value={temp!r}):\n'
-                    '    with workflow.resources([workflow.HOST_HEAVY_LOCK, "build:" + wt], wait_seconds=10):\n'
-                    '        s = time.monotonic(); time.sleep(0.25); e = time.monotonic()\n'
-                    '        print(json.dumps({"wt": wt, "start": s, "end": e}), flush=True)\n'
+                    'with workflow.resources([workflow.HOST_HEAVY_LOCK, "build:" + wt], wait_seconds=10):\n'
+                    '    s = time.monotonic(); time.sleep(0.25); e = time.monotonic()\n'
+                    '    print(json.dumps({"wt": wt, "start": s, "end": e}), flush=True)\n'
                 )
                 def launch(wt):
                     proc = subprocess.run(
@@ -288,6 +300,7 @@ class WorkflowChecks(unittest.TestCase):
                         capture_output=True,
                         text=True,
                         timeout=15,
+                        env=child_env,
                     )
                     self.assertEqual(0, proc.returncode, proc.stderr)
                     return json.loads(proc.stdout.strip())
@@ -300,7 +313,9 @@ class WorkflowChecks(unittest.TestCase):
                 self.assertGreaterEqual(second['start'], first['end'] - 0.01)
 
     def test_resources_retries_windows_transient_permission_error_on_unlink(self):
+        import os
         with tempfile.TemporaryDirectory() as temp:
+            lock_root = Path(temp) / 'rw-reforge-workflow-locks'
             real_unlink = Path.unlink
             attempts = {'count': 0}
 
@@ -310,53 +325,509 @@ class WorkflowChecks(unittest.TestCase):
                     raise PermissionError(32, 'sharing violation', str(path_self))
                 return real_unlink(path_self, missing_ok=missing_ok)
 
-            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(lock_root)}), \
                  patch.object(Path, 'unlink', flaky_unlink):
                 with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=2):
                     pass
             self.assertEqual(2, attempts['count'])
-            self.assertFalse((Path(temp) / 'rw-reforge-workflow-locks' / 'host-heavy-verification.lock').exists())
+            self.assertFalse((lock_root / 'host-heavy-verification.lock').exists())
 
     def test_resources_retries_windows_transient_permission_error_on_open(self):
+        import os
         with tempfile.TemporaryDirectory() as temp:
             lock_dir = Path(temp) / 'rw-reforge-workflow-locks'
             lock_dir.mkdir(parents=True, exist_ok=True)
             lock_file = lock_dir / 'host-heavy-verification.lock'
             lock_file.write_text('{"pid": 999999}', encoding='utf-8')
-            real_open = Path.open
+            real_link = os.link
             attempts = {'count': 0}
 
-            def flaky_open(path_self, mode='r', *args, **kwargs):
-                if path_self.name == 'host-heavy-verification.lock' and mode == 'x' and attempts['count'] < 2:
+            def flaky_link(src, dst):
+                if Path(dst).name == 'host-heavy-verification.lock' and attempts['count'] < 2:
                     attempts['count'] += 1
-                    raise PermissionError(32, 'sharing violation', str(path_self))
-                if path_self.name == 'host-heavy-verification.lock' and mode == 'x' and lock_file.exists():
+                    raise PermissionError(32, 'sharing violation', str(dst))
+                if Path(dst).name == 'host-heavy-verification.lock' and lock_file.exists():
                     lock_file.unlink()
-                return real_open(path_self, mode, *args, **kwargs)
+                return real_link(src, dst)
 
-            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
-                 patch.object(Path, 'open', flaky_open):
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(lock_dir)}), \
+                 patch.object(workflow.os, 'link', flaky_link):
                 with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=2):
                     pass
             self.assertEqual(2, attempts['count'])
 
     def test_resources_raises_permanent_permission_error_without_spinning(self):
+        import os
         import time
         with tempfile.TemporaryDirectory() as temp:
-            real_open = Path.open
+            lock_dir = Path(temp) / 'rw-reforge-workflow-locks'
+            real_link = os.link
 
-            def denied_open(path_self, mode='r', *args, **kwargs):
-                if path_self.name == 'host-heavy-verification.lock' and mode == 'x':
-                    raise PermissionError(13, 'Access is denied', str(path_self))
-                return real_open(path_self, mode, *args, **kwargs)
+            def denied_link(src, dst):
+                if Path(dst).name == 'host-heavy-verification.lock':
+                    raise PermissionError(13, 'Access is denied', str(dst))
+                return real_link(src, dst)
 
             started = time.monotonic()
-            with patch.object(workflow.tempfile, 'gettempdir', return_value=temp), \
-                 patch.object(Path, 'open', denied_open):
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(lock_dir)}), \
+                 patch.object(workflow.os, 'link', denied_link):
                 with self.assertRaises(PermissionError):
                     with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):
                         pass
             self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_v2_default_lock_root_ignores_tmp_and_recognizes_across_different_temp_envs(self):
+        import os
+        with tempfile.TemporaryDirectory(prefix='rw-fixed-user-') as temp:
+            base = Path(temp)
+            fixed_local = base / 'LocalAppData'
+            fixed_local.mkdir()
+            tmp_a = base / 'tmp-a'
+            tmp_b = base / 'tmp-b'
+            tmp_a.mkdir()
+            tmp_b.mkdir()
+
+            def build_env(tmp_dir):
+                env = dict(os.environ)
+                env.pop(workflow.LOCK_DIR_ENV, None)
+                env['TMP'] = str(tmp_dir)
+                env['TEMP'] = str(tmp_dir)
+                env['TMPDIR'] = str(tmp_dir)
+                if os.name == 'nt':
+                    env['LOCALAPPDATA'] = str(fixed_local)
+                else:
+                    env['XDG_RUNTIME_DIR'] = str(fixed_local)
+                return env
+
+            # Process A holds host lock under TMP=tmp_a; Process B under TMP=tmp_b must share same domainId and see conflict.
+            holder_code = (
+                'import json, sys, workflow\n'
+                'ident = workflow.lock_domain_identity()\n'
+                'with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):\n'
+                '    print(json.dumps(ident), flush=True)\n'
+                '    sys.stdin.readline()\n'
+            )
+            holder = subprocess.Popen(
+                [sys.executable, '-B', '-c', holder_code],
+                cwd=Path(workflow.__file__).parent,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=build_env(tmp_a),
+            )
+            try:
+                line = holder.stdout.readline().strip()
+                if not line:
+                    holder.kill()
+                    self.fail(holder.stderr.read())
+                ident_a = json.loads(line)
+                self.assertEqual(2, ident_a['lockProtocolVersion'])
+
+                probe_code = (
+                    'import json, sys, workflow\n'
+                    'ident = workflow.lock_domain_identity()\n'
+                    'status = workflow.inspect_resource_status()\n'
+                    'refused = False\n'
+                    'try:\n'
+                    '    with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0):\n'
+                    '        pass\n'
+                    'except ValueError:\n'
+                    '    refused = True\n'
+                    'print(json.dumps({"ident": ident, "status": status, "refused": refused}))\n'
+                )
+                r = subprocess.run(
+                    [sys.executable, '-B', '-c', probe_code],
+                    cwd=Path(workflow.__file__).parent,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env=build_env(tmp_b),
+                )
+                self.assertEqual(0, r.returncode, r.stderr)
+                out = json.loads(r.stdout)
+                self.assertEqual(ident_a['domainId'], out['ident']['domainId'])
+                self.assertTrue(out['refused'])
+                self.assertEqual('occupied', out['status']['hostHeavy']['state'])
+            finally:
+                if holder.stdin and not holder.stdin.closed:
+                    try:
+                        holder.stdin.write('release\n')
+                        holder.stdin.flush()
+                        holder.stdin.close()
+                    except OSError:
+                        pass
+                if holder.poll() is None:
+                    try:
+                        holder.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        holder.terminate()
+                        holder.wait(timeout=5)
+                if holder.stdout:
+                    holder.stdout.close()
+                if holder.stderr:
+                    holder.stderr.close()
+
+    def test_v2_refuses_unreachable_root_protocol_mismatch_domain_mismatch_and_active_legacy_domain(self):
+        import os
+        import time
+        with tempfile.TemporaryDirectory(prefix='rw-v2-guards-') as temp:
+            base = Path(temp)
+            # 1. Lock root pointing to a regular file fails hard without fallback (resources & inspect).
+            not_a_dir = base / 'file-not-dir'
+            not_a_dir.write_text('blocked', encoding='utf-8')
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(not_a_dir)}):
+                with self.assertRaisesRegex(ValueError, 'not a directory'):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK]):
+                        pass
+                with self.assertRaisesRegex(ValueError, 'not a directory'):
+                    workflow.inspect_resource_status()
+
+            # 2. Incompatible lockProtocolVersion fails hard without overwriting.
+            bad_proto_dir = base / 'bad-proto'
+            bad_proto_dir.mkdir()
+            (bad_proto_dir / 'protocol.json').write_text(
+                json.dumps({'lockProtocolVersion': 99, 'domainId': 'future'}), encoding='utf-8'
+            )
+            with patch.dict(os.environ, {workflow.LOCK_DIR_ENV: str(bad_proto_dir)}):
+                with self.assertRaisesRegex(ValueError, 'Incompatible lock protocol version'):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK]):
+                        pass
+
+            # 3. Same protocol v2 in two different writable roots rejected by domainId handshake.
+            dir_a = base / 'domain-a'
+            dir_b = base / 'domain-b'
+            ident_a = workflow.lock_domain_identity(lock_dir=dir_a)
+            ident_b = workflow.lock_domain_identity(lock_dir=dir_b)
+            self.assertNotEqual(ident_a['domainId'], ident_b['domainId'])
+            with self.assertRaisesRegex(ValueError, 'Lock domain identity mismatch'):
+                with workflow.resources([workflow.HOST_HEAVY_LOCK], lock_dir=dir_b,
+                                        expected_domain_id=ident_a['domainId']):
+                    pass
+
+            # 4. Active workload in legacy TMP lock root refuses split-domain execution.
+            fixed_dir = base / 'fixed-root'
+            legacy_tmp = base / 'legacy-tmp'
+            legacy_locks = legacy_tmp / workflow.LEGACY_LOCK_DIR_NAME
+            legacy_locks.mkdir(parents=True)
+            (legacy_locks / 'host-heavy-verification.lock').write_text(
+                json.dumps({
+                    'resource': workflow.HOST_HEAVY_LOCK,
+                    'pid': os.getpid(),
+                    'processCreateTime': workflow.process_create_time(os.getpid()),
+                    'startedUnix': time.time(),
+                }),
+                encoding='utf-8',
+            )
+            clean_env = {k: v for k, v in os.environ.items() if k != workflow.LOCK_DIR_ENV}
+            with patch.dict(os.environ, clean_env, clear=True), \
+                 patch.object(workflow, 'resolve_lock_directory', return_value=fixed_dir), \
+                 patch.object(workflow.tempfile, 'gettempdir', return_value=str(legacy_tmp)):
+                with self.assertRaisesRegex(ValueError, 'Legacy temporary lock domain has active workload'):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK]):
+                        pass
+
+    def test_v2_sanitization_leaks_zero_cwd_path_command_or_pid_to_peer(self):
+        import os
+        with tempfile.TemporaryDirectory(prefix='rw-v2-sanitize-') as temp:
+            lock_root = Path(temp) / 'locks'
+            secret_marker = 'UNIQUE_REPO_MARKER_7391'
+            secret_cwd = Path(temp) / secret_marker / 'sub'
+            secret_cwd.mkdir(parents=True)
+            build_res = f'build:{secret_cwd}/Engine'
+            child_env = {
+                **os.environ,
+                workflow.LOCK_DIR_ENV: str(lock_root),
+                'PYTHONPATH': str(Path(workflow.__file__).parent),
+            }
+
+            holder_code = (
+                'import sys, workflow\n'
+                f'with workflow.resources([workflow.HOST_HEAVY_LOCK, {build_res!r}], wait_seconds=0):\n'
+                '    print("HELD", flush=True)\n'
+                '    sys.stdin.readline()\n'
+            )
+            holder = subprocess.Popen(
+                [sys.executable, '-B', '-c', holder_code],
+                cwd=str(secret_cwd),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=child_env,
+            )
+            try:
+                ready = holder.stdout.readline().strip()
+                if ready != 'HELD':
+                    holder.kill()
+                    self.fail(holder.stderr.read())
+                holder_pid_str = str(holder.pid)
+                # Inspect every lock/lease file on disk: zero cwd, zero secret path marker.
+                for item in lock_root.iterdir():
+                    if item.is_file():
+                        body = item.read_text(encoding='utf-8')
+                        self.assertNotIn(secret_marker, body)
+                        self.assertNotIn('"cwd"', body)
+                        self.assertNotIn(str(secret_cwd), body)
+
+                # Inspect public status output: zero secret marker, zero PID, zero processCreateTime.
+                status_json = json.dumps(
+                    workflow.inspect_resource_status(names=[build_res], lock_dir=lock_root),
+                    sort_keys=True,
+                )
+                self.assertNotIn(secret_marker, status_json)
+                self.assertNotIn(holder_pid_str, status_json)
+                self.assertNotIn('processCreateTime', status_json)
+                self.assertNotIn('childProcesses', status_json)
+                self.assertIn('build:workspace', status_json)
+
+                # Waiter from a peer workspace must see zero holder secret marker and zero holder PID.
+                waiter_code = (
+                    'import sys, workflow\n'
+                    'try:\n'
+                    '    with workflow.resources([workflow.HOST_HEAVY_LOCK, "build:D:/peer-repo/Engine"], wait_seconds=0.3):\n'
+                    '        pass\n'
+                    'except ValueError as exc:\n'
+                    '    print("ERR:" + str(exc), flush=True)\n'
+                    '    raise SystemExit(1)\n'
+                )
+                waiter = subprocess.run(
+                    [sys.executable, '-B', '-c', waiter_code],
+                    cwd=Path(workflow.__file__).parent,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env=child_env,
+                )
+                self.assertNotEqual(0, waiter.returncode)
+                combined = waiter.stdout + '\n' + waiter.stderr
+                self.assertIn('[workflow-lock] Waiting for host:heavy-verification', combined)
+                self.assertIn('ERR:Resource occupied: host:heavy-verification', combined)
+                self.assertNotIn(secret_marker, combined)
+                self.assertNotIn(holder_pid_str, combined)
+                self.assertNotIn('cwd=', combined)
+
+                # Direct contention on a build: path resource also redacts the path in the exception text.
+                with self.assertRaises(ValueError) as ctx:
+                    with workflow.resources([build_res], wait_seconds=0, lock_dir=lock_root):
+                        pass
+                self.assertEqual('Resource occupied: build:workspace', str(ctx.exception))
+                self.assertNotIn(secret_marker, str(ctx.exception))
+            finally:
+                if holder.stdin and not holder.stdin.closed:
+                    try:
+                        holder.stdin.write('release\n')
+                        holder.stdin.flush()
+                        holder.stdin.close()
+                    except OSError:
+                        pass
+                if holder.poll() is None:
+                    try:
+                        holder.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        holder.terminate()
+                        holder.wait(timeout=5)
+                if holder.stdout:
+                    holder.stdout.close()
+                if holder.stderr:
+                    holder.stderr.close()
+
+    def test_v2_orphan_live_child_blocks_takeover_until_child_exits(self):
+        import os
+        import time
+        with tempfile.TemporaryDirectory(prefix='rw-v2-orphan-') as temp:
+            lock_root = Path(temp) / 'locks'
+            child_env = {**os.environ, workflow.LOCK_DIR_ENV: str(lock_root)}
+
+            # Parent acquires lock, spawns a short-lived managed child registered in lock file,
+            # prints child PID, then gets killed abruptly while child stays alive ~1.2s.
+            parent_code = (
+                'import json, subprocess, sys, time, workflow\n'
+                'with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0) as lease:\n'
+                '    lease.begin_child_spawn()\n'
+                '    child = subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(2.2)"])\n'
+                '    lease.register_child(child.pid)\n'
+                '    lease.end_child_spawn()\n'
+                '    print(json.dumps({"parent": workflow.os.getpid(), "child": child.pid}), flush=True)\n'
+                '    time.sleep(10)\n'
+            )
+            parent = subprocess.Popen(
+                [sys.executable, '-B', '-c', parent_code],
+                cwd=Path(workflow.__file__).parent,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=child_env,
+            )
+            child_pid = None
+            try:
+                ready = parent.stdout.readline().strip()
+                if not ready:
+                    parent.kill()
+                    self.fail(parent.stderr.read())
+                info = json.loads(ready)
+                child_pid = info['child']
+
+                # Abruptly kill parent while child is still alive.
+                parent.kill()
+                parent.wait(timeout=5)
+
+                # Immediately check status & contention: orphan live child must block takeover.
+                status = workflow.inspect_resource_status(lock_dir=lock_root)
+                self.assertEqual('occupied', status['hostHeavy']['state'])
+                self.assertEqual('orphan_children_active', status['hostHeavy']['reason'])
+
+                with self.assertRaisesRegex(ValueError, 'Resource occupied: host:heavy-verification'):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0, lock_dir=lock_root):
+                        self.fail('Must not reclaim lock while registered child process is alive')
+
+                # Waiting caller blocks until child finishes, then reclaims cleanly.
+                t0 = time.monotonic()
+                with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=6, lock_dir=lock_root):
+                    acquired_after = time.monotonic() - t0
+                self.assertGreaterEqual(acquired_after, 0.3)
+                self.assertEqual('dead', workflow.probe_process_state(child_pid))
+            finally:
+                if parent.poll() is None:
+                    parent.kill()
+                    parent.wait(timeout=5)
+                if parent.stdout:
+                    parent.stdout.close()
+                if parent.stderr:
+                    parent.stderr.close()
+                if child_pid is not None and workflow.probe_process_state(child_pid) == 'alive':
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline and workflow.probe_process_state(child_pid) == 'alive':
+                        time.sleep(0.05)
+
+    def test_v2_unverifiable_liveness_spawn_window_concurrent_cleanup_and_cancel_race(self):
+        import os
+        import time
+        with tempfile.TemporaryDirectory(prefix='rw-v2-races-') as temp:
+            lock_root = Path(temp) / 'locks'
+            workflow.lock_domain_identity(lock_dir=lock_root)
+            lock_file = lock_root / 'host-heavy-verification.lock'
+
+            # 1. Unverifiable liveness ('unknown') is never treated as dead.
+            rec_unknown = {
+                'lockProtocolVersion': 2,
+                'resource': workflow.HOST_HEAVY_LOCK,
+                'mode': 'functional',
+                'pid': 424242,
+                'processCreateTime': 111,
+                'childProcesses': [],
+                'holderTag': 'unk01',
+                'startedUnix': time.time(),
+            }
+            with patch.object(workflow, '_probe_process_state_raw', return_value=('unknown', None)):
+                occupied, reason = workflow.evaluate_lock_record(rec_unknown)
+                self.assertTrue(occupied)
+                self.assertEqual('owner_unverifiable', reason)
+
+            # 2. Real parent killed between begin_child_spawn and register_child is protected by spawn_window_active.
+            spawn_env = {**os.environ, workflow.LOCK_DIR_ENV: str(lock_root)}
+            spawn_parent_code = (
+                'import time, workflow\n'
+                'with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0) as lease:\n'
+                '    lease.begin_child_spawn()\n'
+                '    print("SPAWNING", flush=True)\n'
+                '    time.sleep(10)\n'
+            )
+            spawn_parent = subprocess.Popen(
+                [sys.executable, '-B', '-c', spawn_parent_code],
+                cwd=Path(workflow.__file__).parent,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=spawn_env,
+            )
+            try:
+                ready = spawn_parent.stdout.readline().strip()
+                if ready != 'SPAWNING':
+                    spawn_parent.kill()
+                    self.fail(spawn_parent.stderr.read())
+                spawn_parent.kill()
+                spawn_parent.wait(timeout=5)
+                spawn_status = workflow.inspect_resource_status(lock_dir=lock_root)
+                self.assertEqual('occupied', spawn_status['hostHeavy']['state'])
+                self.assertEqual('spawn_window_active', spawn_status['hostHeavy']['reason'])
+                with self.assertRaisesRegex(ValueError, 'Resource occupied: host:heavy-verification'):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0, lock_dir=lock_root):
+                        self.fail('Must not take over lock during active spawn window')
+                # Clean up simulated expired spawn window by backdating mtime so subsequent steps run fast.
+                old_ts = time.time() - (workflow._SPAWN_WINDOW_GRACE_SECONDS + 5.0)
+                for lf in (lock_file, *lock_root.glob('functional-*.lease')):
+                    if lf.exists():
+                        os.utime(lf, (old_ts, old_ts))
+                self.assertTrue(workflow._try_cleanup_orphan_lock(lock_file))
+                for lf in list(lock_root.glob('functional-*.lease')):
+                    workflow._try_cleanup_orphan_lock(lf)
+            finally:
+                if spawn_parent.poll() is None:
+                    spawn_parent.kill()
+                    spawn_parent.wait(timeout=5)
+                if spawn_parent.stdout:
+                    spawn_parent.stdout.close()
+                if spawn_parent.stderr:
+                    spawn_parent.stderr.close()
+
+            # 3. Concurrent cleanup under guard must NEVER move or unlink a new live owner's lock.
+            dead_rec = dict(rec_unknown, pid=99999997, holderTag='dead-tag')
+            live_rec = dict(
+                rec_unknown,
+                pid=os.getpid(),
+                processCreateTime=workflow.process_create_time(os.getpid()),
+                holderTag='live-new-owner',
+            )
+            lock_file.write_text(json.dumps(dead_rec), encoding='utf-8')
+            real_guard = workflow._acquire_cleanup_guard
+            swapped = {'done': False}
+
+            def racing_guard(guard_path, holder_tag):
+                acquired = real_guard(guard_path, holder_tag)
+                if acquired and not swapped['done']:
+                    swapped['done'] = True
+                    # Simulate a new live owner replacing lock_file right before guard re-check.
+                    lock_file.write_text(json.dumps(live_rec), encoding='utf-8')
+                return acquired
+
+            with patch.object(workflow, '_acquire_cleanup_guard', side_effect=racing_guard):
+                cleaned = workflow._try_cleanup_orphan_lock(lock_file)
+            self.assertFalse(cleaned)
+            self.assertTrue(lock_file.is_file())
+            self.assertEqual('live-new-owner', json.loads(lock_file.read_text(encoding='utf-8'))['holderTag'])
+
+            # 4. Delayed release must not unlink a lock owned by another tag OR in 'writing' state.
+            workflow._unlink_if_owned(lock_file, 'stale-other-holder')
+            self.assertTrue(lock_file.is_file())
+            writing_file = lock_root / 'writing-check.lock'
+            writing_file.write_text('', encoding='utf-8')
+            with patch.object(workflow.time, 'sleep', return_value=None):
+                workflow._unlink_if_owned(writing_file, 'stale-other-holder')
+            self.assertTrue(writing_file.is_file())
+            writing_file.unlink()
+            workflow._unlink_if_owned(lock_file, 'live-new-owner')
+            self.assertFalse(lock_file.exists())
+
+            # 5. Cancellation racing with acquisition executes zero body lines and leaves zero lock files.
+            cancel_state = {'flag': False}
+            executed = {'count': 0}
+            real_create_check = {'calls': 0}
+
+            def flip_on_acquire():
+                real_create_check['calls'] += 1
+                # Flip to cancelled right after lock creation (3rd check is post-acquisition guard).
+                if real_create_check['calls'] >= 3:
+                    cancel_state['flag'] = True
+                return cancel_state['flag']
+
+            with self.assertRaises(workflow.LockCancelledError):
+                with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=1,
+                                        cancel_check=flip_on_acquire, lock_dir=lock_root):
+                    executed['count'] += 1
+            self.assertEqual(0, executed['count'])
+            self.assertFalse(lock_file.exists())
+            self.assertEqual([], list(lock_root.glob('functional-*.lease')))
 
 
 if __name__ == '__main__':
