@@ -52,6 +52,9 @@ internal class MovePlanning {
         internal const val P2_REPAIR_MAX_SHARE_DENOMINATOR: Int = 4
     }
 
+    private fun repairShare(limit: Int): Int =
+        maxOf(8, limit * P2_REPAIR_MAX_SHARE_NUMERATOR / P2_REPAIR_MAX_SHARE_DENOMINATOR)
+
     private val p0FastLane = linkedSetOf<Order>()
     private val p0Ordinary = linkedSetOf<Order>()
     private val p2Repairs = linkedSetOf<Order>()
@@ -166,14 +169,29 @@ internal class MovePlanning {
                 }
             }
         }
-        // Tier 0a: Fast-lane fresh player orders (1..5 unit squads) ALWAYS preempt first with guaranteed budget.
-        processQueue(p0FastLane, pathPolicy, budget, snapshot, publish, samples, liveUnitCount, executionStep)
-        if (budget.exhausted) return 0
+        // A newly invalidated route cannot be followed while its repair waits. Once the
+        // head search has already received a step, share the existing cap with that
+        // repair instead of letting the same search exhaust every subsequent step.
+        val head = p0FastLane.firstOrNull() ?: p0Ordinary.firstOrNull()
+        val continuing = if (head != null) head in workByOrder else
+            tacticalJobs.values.any { !it.request.isRepair && !it.search.finished }
+        val competing = continuing && p2Repairs.any { it.repair == ManeuverRepair.KNOWLEDGE }
+        val stepP2Cap = if (competing || p1FlowWork != null || optionalRejoins.isNotEmpty()) {
+            repairShare(budget.limit)
+        } else budget.limit
+        val remainingP2Cap = (stepP2Cap - p2BudgetAlreadyUsed).coerceAtLeast(0)
+        // Landings may already have spent part of this step. Split only what remains.
+        val reserved = if (competing) minOf(remainingP2Cap, repairShare(budget.remaining)) else 0
+        val priority = if (reserved > 0 && budget.remaining - reserved >= 8) {
+            PathWorkBudget(budget.remaining - reserved)
+        } else budget
 
-        // Tier 0b: Ordinary fresh player orders (large groups) and suspended P0 tactical searches run ahead of P1/P2.
-        processQueue(p0Ordinary, pathPolicy, budget, snapshot, publish, samples, liveUnitCount, executionStep)
-        if (budget.exhausted) return 0
-        advanceSuspendedTactical(isRepair = false, budget = budget, samples = samples)
+        processQueue(p0FastLane, pathPolicy, priority, snapshot, publish, samples, liveUnitCount, executionStep)
+        if (!priority.exhausted) {
+            processQueue(p0Ordinary, pathPolicy, priority, snapshot, publish, samples, liveUnitCount, executionStep)
+        }
+        advanceSuspendedTactical(isRepair = false, budget = priority, samples = samples)
+        if (priority !== budget) check(budget.take(priority.used))
         if (budget.exhausted) return 0
 
         // Tier 1: Shared flow-field build / dirty-chunk refresh slot (hook ready for ENG-P016-008).
@@ -183,10 +201,6 @@ internal class MovePlanning {
         }
 
         // Tier 2: Background repairs (fair round-robin within tier, strictly isolated budget cap).
-        val stepP2Cap = if (p1FlowWork != null || optionalRejoins.isNotEmpty()) {
-            maxOf(8, budget.limit * P2_REPAIR_MAX_SHARE_NUMERATOR / P2_REPAIR_MAX_SHARE_DENOMINATOR)
-        } else budget.limit
-        val remainingP2Cap = (stepP2Cap - p2BudgetAlreadyUsed).coerceAtLeast(0)
         val p2SubBudget = PathWorkBudget(minOf(budget.remaining, remainingP2Cap))
         val p2UsedBefore = p2SubBudget.used
         processQueue(

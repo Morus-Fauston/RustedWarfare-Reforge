@@ -53,6 +53,51 @@ import kotlin.test.assertTrue
  *    removal, and rolls back cleanly on candidate-step failure.
  */
 class EngP029006BatchAvoidanceAndFlowModulationTest {
+    @Test
+    fun observationReadDoesNotAlterAvoidanceOrderOrMotion() {
+        val workload = Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads().first { it.workloadId == "Bench-A-Mirror" }
+        val config = Pt1BaselineMatrixRunner.standardPresets(8).first().config
+        fun start(order: MutableList<String>): SimulationContext {
+            val scenario = workload.scenarioFactory(2026003)
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scenario, config)).context
+            ctx.setLocalAvoidancePolicy { request ->
+                order.add(request.unitId)
+                null
+            }
+            workload.orderIssuer(ctx)
+            return ctx
+        }
+
+        val controlOrder = mutableListOf<String>()
+        val sampledOrder = mutableListOf<String>()
+        val control = start(controlOrder)
+        val sampled = start(sampledOrder)
+        try {
+            var callbacks = 0
+            for (index in 0L..376L) {
+                controlOrder.clear()
+                sampledOrder.clear()
+                val step = Step(index, 1.0, "sim-tick")
+                workload.onStep(control, index)
+                val expected = control.advance(step)
+                workload.onStep(sampled, index)
+                val actual = sampled.advance(step)
+                // Reading one frame can make its backing state eligible for reuse.
+                if (index == 177L) assertEquals(500, actual.units.size)
+                if (index > 177L) callbacks += controlOrder.size
+                assertEquals(controlOrder.size, sampledOrder.size, "callback count at $index")
+                controlOrder.forEachIndexed { slot, id ->
+                    assertEquals(id, sampledOrder[slot], "callback $slot at $index")
+                }
+                if (index == 376L) assertEquals(expected.units, actual.units)
+            }
+            assertTrue(callbacks > 0)
+        } finally {
+            control.close()
+            sampled.close()
+        }
+    }
+
     private fun coreDefinitions(): Map<String, UnitDefinition> =
         (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value.units
 

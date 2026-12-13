@@ -148,6 +148,8 @@ internal class WorldSpatialIndex private constructor(
                 out.maxBufferRadius[li] = maxBufferRadius[li]
                 val src = buckets[li]
                 val dst = out.buckets[li]
+                // Bucket iteration assigns navigation slots and determines policy callback order.
+                dst.resetForFork(src.size)
                 val dstFlat = out.flatBuckets[li]
                 val bits = out.occBits[li]
                 src.forEachEntry { key, list ->
@@ -208,7 +210,7 @@ internal class WorldSpatialIndex private constructor(
         val nextFlatBuckets = Array(LAYER_COUNT) { arrayOfNulls<ArrayList<MutableUnit>>(OCC_DIM * OCC_DIM) }
         val nextBuckets = Array(LAYER_COUNT) { layerIdx ->
             val src = buckets[layerIdx]
-            val dst = LongObjectTable<ArrayList<MutableUnit>>(max(16, (src.size * 4) / 3 + 2))
+            val dst = LongObjectTable<ArrayList<MutableUnit>>(LongObjectTable.forkCapacity(src.size))
             val dstFlat = nextFlatBuckets[layerIdx]
             val bits = nextOccBits[layerIdx]
             src.forEachEntry { key, list ->

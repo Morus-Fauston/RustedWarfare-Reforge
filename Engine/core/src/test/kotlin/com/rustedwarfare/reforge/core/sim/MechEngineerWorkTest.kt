@@ -500,7 +500,9 @@ class MechEngineerWorkTest {
 
     @Test fun paid_construction_uses_the_engineer_build_multiplier_without_changing_the_target_rate() {
         val base = scene()
-        val input = base.copy(units = base.units.filter { it.unitId != "enemy" },
+        val input = base.copy(units = base.units.filter { it.unitId != "enemy" }.map {
+            if (it.unitId == "target") it.copy(position = Position(290.0, 210.0)) else it
+        },
             combatContract = CombatContract(12345, -1, mapOf("engineer" to 8L, "target" to 9L), 11L))
         val opened = SimulationContext.initialize(input)
         val c = assertIs<InitResult.Accepted>(opened, opened.toString()).context

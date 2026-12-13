@@ -121,10 +121,16 @@ internal object UnitContact {
         if (at.x < extX || at.x > map.width - extX ||
             at.y < extY || at.y > map.height - extY
         ) return false
+        // Avoid allocating a capturing cell predicate when the whole search box is clear.
+        val minX = at.x - boundR
+        val maxX = at.x + boundR
+        val minY = at.y - boundR
+        val maxY = at.y + boundR
+        if (map.isBoxClearByRings(at.x, at.y, minX, maxX, minY, maxY)) return true
         val tw = map.tileWidth.toDouble()
         val th = map.tileHeight.toDouble()
         val scale = maxOf(map.width, map.height, boundR)
-        return !map.anyBlockedPrim(at.x - boundR, at.x + boundR, at.y - boundR, at.y + boundR) { x, y ->
+        return !map.anyBlockedPrim(minX, maxX, minY, maxY) { x, y ->
             val left = x * tw
             val top = y * th
             CapsuleGeometry.overlapsCapsuleAxisAlignedRectPrim(

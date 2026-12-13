@@ -126,10 +126,20 @@ class RwreResearchClient:
         java_bin: str = "java",
         jvm_args: Sequence[str] = ("-Xmx512m",),
         auto_build: bool = True,
+        *,
+        samples: bool = False,
+        sample_output: Optional[Path] = None,
     ) -> None:
         self._repo_root = Path(repo_root).resolve() if repo_root is not None else _default_repo_root()
         self._classpath = classpath or resolve_worker_classpath(self._repo_root, auto_build=auto_build)
         cmd = [java_bin, *jvm_args, "-cp", self._classpath, WORKER_MAIN_CLASS]
+        self.sample_output = sample_output
+        if sample_output is not None and not samples:
+            raise ValueError("sample_output requires samples mode")
+        if samples:
+            cmd.append("--samples")
+            if sample_output is not None:
+                cmd.append(str(sample_output.resolve()))
         self._proc: Optional[subprocess.Popen[str]] = subprocess.Popen(
             cmd,
             cwd=str(self._repo_root),
@@ -215,6 +225,11 @@ class RwreResearchClient:
                 f"{resp.get('errorCode', 'error')}: {resp.get('errorMessage', 'unknown error')}"
             )
         return resp
+
+    def sample(self, *, scene: str, configuration: str, seed: int, steps: int, round: int) -> Dict[str, Any]:
+        """Describe a built-in host sample, or execute it if started with a new output path."""
+        return self._request({"op": "sample", "scene": scene, "configuration": configuration,
+                              "seed": seed, "steps": steps, "round": round})
 
     def ping(self) -> Dict[str, Any]:
         return self._request({"op": "ping"})

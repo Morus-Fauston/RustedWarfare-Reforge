@@ -82,6 +82,7 @@ internal class SimulationStepRunner(
                 context.activeAdvancingStepIndex = null
             }
         }
+        context.stepDiagnostics?.committed()
         context.matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
         return obs
     }
@@ -138,6 +139,7 @@ internal class SimulationStepRunner(
             val activeOwners = context.combat.beginStepOwnerBounds(context.units.values)
             context.spatialIndex.forceStrictHardHull = context.kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
             context.spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
+            context.stepDiagnostics?.freeze(step.stepIndex, context.spatialIndex)
             if (prof != null) {
                 val now = System.nanoTime()
                 prof.addNanos(SimHotspotStage.SIM_CONTACT, now - phaseMark)

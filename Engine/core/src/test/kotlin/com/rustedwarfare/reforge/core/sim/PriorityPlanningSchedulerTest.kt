@@ -194,6 +194,80 @@ class PriorityPlanningSchedulerTest {
     }
 
     @Test
+    fun suspendedSearchCannotMonopolizeARepairForNewlyDiscoveredTerrain() {
+        val size = 48
+        val blocked = BooleanArray(size * size) { i -> i % size == 19 && i / size in 1..44 }
+        val map = MapDefinition(size, size, 20, 20, emptyList(), IntArray(blocked.size), BlockingGrid(size, size, blocked))
+        val terrain = PlanningTerrain.fromNoFog(map)
+        val origin = assertIs<InitResult.Accepted>(
+            SimulationContext.initialize(TestContentFactory.openScenario().copy(map = map)),
+        ).context
+        try {
+            val queue = MovePlanning()
+            val issued = MoveAction("cross", "p1", "leader", Position(850.0, 450.0), origin.world)
+            val repair = MoveAction("detour", "p1", "waiting", Position(250.0, 250.0), origin.world)
+            queue.enqueue(issued)
+            val published = mutableListOf<String>()
+            fun step(planning: MovePlanning, landingWork: Int = 0): List<PlanningWorkSlice> {
+                val budget = PathWorkBudget(64)
+                check(budget.take(landingWork))
+                val slices = mutableListOf<PlanningWorkSlice>()
+                val used = planning.advance(
+                    ClearanceAStarPolicy.DEFAULT, budget,
+                    snapshot = { action, reason ->
+                        val start = Position(90.0, 450.0)
+                        val pose = MovePlanningPose(start, 0.0, ContactLayer.SURFACE, MovementCollisionShape.Circle(6.0))
+                        val member = MovePlanningMember(action, null, pose, start, 6.0, terrain, null, false, 0L)
+                        MovePlanningInput(map, listOf(member), emptyList(), false, reason)
+                    },
+                    publish = { member, _, _, plan ->
+                        assertNotNull(plan.route)
+                        published += member.action.actionId
+                    },
+                    samples = slices,
+                )
+                assertEquals(budget.used - landingWork, slices.sumOf { it.workUnits })
+                assertTrue(used <= budget.limit * 3 / 4)
+                return slices
+            }
+            val first = step(queue)
+            assertEquals(64, first.single().workUnits)
+            assertTrue(queue.pending(issued.unitId))
+            queue.repair(repair, ManeuverRepair.KNOWLEDGE)
+            val next = step(queue)
+            assertEquals(PathSearchReason.USER_MOVE, next.first().reason)
+            assertTrue(next.first().workUnits > 0)
+            assertTrue(next.any { it.reason == PathSearchReason.KNOWLEDGE_REPLAN && it.workUnits > 0 })
+            assertEquals(listOf(repair.actionId), published)
+            assertTrue(queue.pending(issued.unitId))
+
+            // Shared landings can already have consumed a quarter of the step.
+            queue.repair(repair.copy(actionId = "revisit"), ManeuverRepair.KNOWLEDGE)
+            val partial = step(queue, landingWork = 16)
+            assertTrue(partial.first().reason == PathSearchReason.USER_MOVE && partial.first().workUnits > 0)
+            assertTrue(partial.any { it.reason == PathSearchReason.KNOWLEDGE_REPLAN && it.workUnits > 0 })
+
+            val tactical = MovePlanning()
+            val request = TacticalRouteRequest(
+                unitId = "worker", actionId = "approach", atStep = null,
+                start = Position(90.0, 450.0), target = Position(850.0, 450.0),
+                radius = 6.0, targetRange = 0.0, terrain = terrain, hull = null,
+                reason = PathSearchReason.CONSTRUCTION_APPROACH,
+            )
+            assertIs<TacticalRouteResolution.Pending>(
+                tactical.resolveTactical(request, ClearanceAStarPolicy.DEFAULT, PathWorkBudget(64)),
+            )
+            tactical.repair(repair, ManeuverRepair.KNOWLEDGE)
+            val mixed = step(tactical)
+            assertEquals(PathSearchReason.CONSTRUCTION_APPROACH, mixed.first().reason)
+            assertTrue(mixed.first().workUnits > 0)
+            assertTrue(mixed.any { it.reason == PathSearchReason.KNOWLEDGE_REPLAN && it.workUnits > 0 })
+        } finally {
+            origin.close()
+        }
+    }
+
+    @Test
     fun micro_nudge_during_multi_step_search_splices_without_livelock_restart() {
         val width = 32
         val height = 24

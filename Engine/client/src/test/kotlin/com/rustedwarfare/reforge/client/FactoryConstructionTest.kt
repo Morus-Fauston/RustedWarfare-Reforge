@@ -445,7 +445,7 @@ class FactoryConstructionTest {
             assertTrue(before.construction!!.buildings.isEmpty())
             assertEquals(0, before.construction!!.clock)
             assertIs<ActionResult.Accepted>(context.submit(BuildAction("safe-site", "p1", "a-worker", "landFactory",
-                Position(110.0, 310.0), nonce, context.world)))
+                Position(70.0, 290.0), nonce, context.world)))
             repeat(100) { context.advance(Step(it.toLong(), 1.0, "sim-tick")) }
             val after = context.observe()
             assertEquals(1, after.construction!!.buildings.size)

@@ -103,14 +103,15 @@ class PhaseSixATechnologyChainTest {
             val sea2 = upgrade(sea, "seaFactoryT2")
             produce(sea2, "heavyBattleship")
             produce(sea2, "nautilusSubmarine")
-            val experimental = construct("experimentalLandFactory", Position(480.0, 300.0))
+            // Keep later sites clear of units parked near factory exits.
+            val experimental = construct("experimentalLandFactory", Position(510.0, 310.0))
             produce(experimental, "nautilusSubmarineLand")
 
             construct("repairbay", Position(250.0, 290.0))
             construct("laserDefence", Position(140.0, 290.0))
-            construct("fabricatorT1", Position(350.0, 390.0))
+            construct("fabricatorT1", Position(350.0, 470.0))
             construct("antiNukeLauncherC", Position(135.0, 400.0))
-            construct("nukeLauncherC", Position(510.0, 480.0))
+            construct("nukeLauncherC", Position(510.0, 590.0))
             assertTrue(session.phaseSixOwned().map { it.typeId }.containsAll(setOf("c_tank", "hoverTank",
                 "mechBunkerDeployed", "mechHeavyMissile", "mechEngineer", "mechFlame", "amphibiousJet", "dropship",
                 "aaBeamGunship", "bomber", "attackSubmarine", "hovercraft", "nautilusSubmarine",

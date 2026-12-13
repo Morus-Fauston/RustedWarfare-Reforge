@@ -44,6 +44,76 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class EngP027007ResearchPlatformAndTrackATest {
+    @Test
+    fun opposingTrafficClearsFlaredGateWithoutStoppingAtIntermediateCorners() {
+        val base = RwreBenchV1.buildScenario(RwreBenchV1.NAV_DUAL_GATE, seed = 11)
+        val cliffs = buildSet {
+            for (x in 19..28) for (y in 0 until 32) {
+                val open = if (x in 23..24) y in 8..10 || y in 19..24 else y in 6..12 || y in 17..26
+                if (!open) add(x to y)
+            }
+        }
+        val lanes = listOf(170.0, 210.0, 410.0, 450.0)
+        val spawns = base.units.mapIndexed { i, unit ->
+            if (unit.ownerPlayerId != "p1") return@mapIndexed unit.copy(pacifistShowcase = true)
+            val fromRight = i < 12
+            val offset = 120.0 + 40.0 * (i % 3)
+            unit.copy(
+                position = Position(if (fromRight) 960.0 - offset else offset, lanes[i % 12 / 3]),
+                heading = if (fromRight) 270.0 else 90.0,
+                pacifistShowcase = true,
+            )
+        }
+        val scene = base.copy(map = RwreBenchV1.buildProceduralMap(48, 32, cliffCells = cliffs), units = spawns)
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val destinations = spawns.filter { it.ownerPlayerId == "p1" }.associate { unit ->
+                unit.unitId to Position(if (unit.position.x < 480.0) 740.0 else 220.0, unit.position.y)
+            }
+            for ((id, target) in destinations) {
+                assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("cross-$id", "p1", id, target, ctx.world)))
+            }
+            repeat(1200) { step ->
+                ctx.advance(Step(step.toLong(), 1.0, "sim-tick"))
+                val safety = ctx.sampleKinematicsSafetyMetrics()
+                assertEquals(0, safety.terrainPenetrationCount, "Terrain contact at $step")
+                assertEquals(0, safety.hardCoreViolationCount, "Core contact at $step")
+            }
+            val units = ctx.observe().units.associateBy { it.unitId }
+            val unfinished = destinations.filter { (id, target) ->
+                val unit = units.getValue(id)
+                !unit.alive || unit.moveTarget != null || (unit.position.x < 480.0) != (target.x < 480.0)
+            }
+            assertTrue(unfinished.isEmpty(), "Did not clear the passage: ${unfinished.keys}")
+        } finally {
+            ctx.close()
+        }
+    }
+
+    @Test
+    fun sharedDestinationsStillDrainAfterTheDualGateTurn() {
+        val scene = RwreBenchV1.buildScenario(RwreBenchV1.NAV_DUAL_GATE, seed = 11)
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val pending = mutableSetOf<String>()
+            for (unit in scene.units.filter { it.ownerPlayerId == "p1" }) {
+                val id = unit.unitId
+                pending.add(id)
+                val target = Position(720.0, unit.position.y)
+                assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("march-$id", "p1", id, target, ctx.world)))
+            }
+            repeat(1200) { step ->
+                val frame = ctx.advance(Step(step.toLong(), 1.0, "sim-tick"))
+                for (event in frame.events) {
+                    if (event.kind == "movement-arrived") pending.remove(event.unitId)
+                }
+            }
+            assertTrue(pending.isEmpty(), "Missing arrival events for $pending")
+        } finally {
+            ctx.close()
+        }
+    }
+
     private fun coreDefinitions(): Map<String, UnitDefinition> =
         (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value.units
 
@@ -312,8 +382,10 @@ class EngP027007ResearchPlatformAndTrackATest {
             for (r in batch.runs) {
                 assertTrue(r.latency.meanUs > 0.0 && r.latency.p99Us >= r.latency.p50Us)
                 assertTrue(r.latency.lp2dCount > 0L, "LP2D counter must record active avoidance solves")
-                assertTrue(r.throughput.arrivedUnits >= 5, "At least half of fleet should arrive (got ${r.throughput.arrivedUnits}/10)")
-                assertNotNull(r.throughput.t50Step, "T_50 must be recorded once >=50% arrive")
+                assertTrue(r.throughput.legacyGoalCleared >= 5, "At least half of fleet should clear a target (got ${r.throughput.legacyGoalCleared}/10)")
+                assertTrue(r.throughput.arrivedByEvent > 0, "Ordinary movement must produce an explicit arrival event")
+                assertTrue(r.throughput.arrivalEvents >= r.throughput.arrivedByEvent)
+                assertNotNull(r.throughput.legacyT50Step, "Legacy threshold must be recorded once >=50% clear a target")
                 assertNotNull(r.throughput.dualLaneFlowRatio, "Dual-lane flow ratio must be computed for 2 gates")
                 assertTrue(r.safety.softCompressionMax in 0.0..1.0)
                 assertTrue(r.smoothness.meanLinearJerk >= 0.0 && r.smoothness.meanLinearJerk.isFinite())

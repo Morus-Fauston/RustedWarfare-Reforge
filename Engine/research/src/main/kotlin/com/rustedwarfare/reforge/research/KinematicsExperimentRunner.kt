@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.research
 
-import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.navigation.FlowCostModulator
 import com.rustedwarfare.reforge.core.navigation.LocalAvoidancePolicy
 import com.rustedwarfare.reforge.core.sim.DiagnosticGateLine
@@ -9,6 +8,9 @@ import com.rustedwarfare.reforge.core.sim.KinematicsExperimentConfig
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.Step
+import com.rustedwarfare.reforge.core.sim.drainStepDiagnostics
+import com.rustedwarfare.reforge.core.sim.enableStepDiagnostics
+import com.rustedwarfare.reforge.core.sim.usesExperimentInputs
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,6 +29,7 @@ data class KinematicsExperimentSpec(
     val gates: List<DiagnosticGateLine> = emptyList(),
     val safetySampleInterval: Int = 1,
     val assertSafetyInvariants: Boolean = true,
+    val provenance: RunProvenance = RunProvenance(),
 ) {
     init {
         require(seeds.isNotEmpty()) { "seeds must not be empty" }
@@ -73,31 +76,68 @@ object KinematicsExperimentRunner {
         onStep: (SimulationContext, Long) -> Unit = { _, _ -> },
         outputDir: Path? = null,
         gitSha: String = ExperimentManifest.resolveGitSha(),
+        traceDirectory: Path? = null,
+        priorWarmup: String = "none declared",
+    ): KinematicsBatchResult {
+        val frozen = spec.copy(
+            seeds = spec.seeds.toList(),
+            gates = spec.gates.toList(),
+            provenance = spec.provenance.copy(
+                requestedSelection = spec.provenance.requestedSelection?.toList(),
+                resolvedLayers = spec.provenance.resolvedLayers?.toList(),
+                policyParameters = spec.provenance.policyParameters?.toMap(),
+            ),
+        )
+        return runFrozen(frozen, scenarioFactory, orderIssuer, onStep, outputDir, gitSha, traceDirectory, priorWarmup)
+    }
+
+    private fun runFrozen(
+        spec: KinematicsExperimentSpec,
+        scenarioFactory: (Int) -> Scenario,
+        orderIssuer: (SimulationContext) -> Unit,
+        onStep: (SimulationContext, Long) -> Unit,
+        outputDir: Path?,
+        gitSha: String,
+        traceDirectory: Path?,
+        priorWarmup: String,
     ): KinematicsBatchResult {
         val runs = ArrayList<KinematicsRunMetrics>(spec.seeds.size)
-        var referenceScenario: Scenario? = null
+        val inputs = mutableListOf<RunInputs>()
+        val host = HostFingerprint.capture()
 
-        for (seed in spec.seeds) {
+        for ((match, seed) in spec.seeds.withIndex()) {
             val scenario = scenarioFactory(seed)
-            if (referenceScenario == null) referenceScenario = scenario
-            val mobileCount = scenario.units.count { u ->
-                val def = scenario.unitDefinitions[u.typeId]
-                def != null && def.building == null && def.movement.type != MovementType.NONE
-            }
             val init = SimulationContext.initialize(scenario, spec.config)
             check(init is InitResult.Accepted) { "Scenario '${scenario.scenarioId}' (seed=$seed) failed init: $init" }
             val ctx = init.context
+            var trace: RunTraceWriter? = null
             try {
                 ctx.setLocalAvoidancePolicy(spec.localAvoidancePolicy)
                 ctx.setFlowCostModulator(spec.flowCostModulator)
+                val world = ctx.world
+                val identity = RunInputs(spec, scenario, ctx, gitSha, match, seed, priorWarmup, traceDirectory != null)
+                inputs.add(identity)
+                if (traceDirectory != null) {
+                    ctx.enableStepDiagnostics(world)
+                    ctx.enablePlanningWorkDiagnostics(world)
+                    ctx.enablePathDiagnostics(world)
+                    ctx.enableMotionDiagnostics(world)
+                    trace = RunTraceWriter(traceDirectory, match)
+                    trace.begin(identity.receipt, host)
+                }
                 orderIssuer(ctx)
 
                 val collector = KinematicsMetricsCollector(
-                    totalMobileUnits = mobileCount,
+                    totalMobileUnits = identity.mobileIds.size,
                     gates = spec.gates,
                 )
                 for (stepIdx in 0L until spec.steps.toLong()) {
                     onStep(ctx, stepIdx)
+                    check(
+                        ctx.usesExperimentInputs(
+                            world, scenario.automaticVision, spec.config, spec.localAvoidancePolicy, spec.flowCostModulator,
+                        ),
+                    ) { "World or rules changed after manifest capture at step $stepIdx" }
                     val t0 = System.nanoTime()
                     val obs = ctx.advance(Step(stepIdx, 1.0, "sim-tick"))
                     val elapsedNanos = (System.nanoTime() - t0).coerceAtLeast(0L)
@@ -115,6 +155,7 @@ object KinematicsExperimentRunner {
                         }
                     }
                     collector.recordStep(elapsedNanos, obs, safety)
+                    trace?.record(ctx.drainStepDiagnostics(world), obs, ctx, collector.passageEvents)
                 }
                 val finalSha = ResearchStateHash.simulationStateSha256(ctx)
                 runs += collector.finish(
@@ -125,18 +166,25 @@ object KinematicsExperimentRunner {
                     steps = spec.steps,
                     finalStateSha256 = finalSha,
                 )
+                trace?.finish(spec.steps, finalSha)
             } finally {
-                ctx.close()
+                try {
+                    trace?.close()
+                } finally {
+                    ctx.close()
+                }
             }
         }
 
-        val ref = checkNotNull(referenceScenario)
+        val ref = inputs.first()
         val manifest = ExperimentManifest(
             experimentId = spec.experimentId,
             gitSha = gitSha,
-            contentSha256 = ResearchStateHash.contentSha256(ref.unitDefinitions),
+            contentSha256 = ref.contentHash,
             scenarioId = ref.scenarioId,
-            scenarioSha256 = ResearchStateHash.scenarioSha256(ref),
+            scenarioSha256 = ref.sceneHash,
+            host = host,
+            matchInputs = inputs.map { it.receipt },
             config = spec.config,
             policyName = spec.policyName,
             flowModulatorName = spec.flowModulatorName,

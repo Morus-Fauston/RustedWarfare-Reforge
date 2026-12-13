@@ -31,6 +31,8 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.Step
+import com.rustedwarfare.reforge.core.sim.drainStepDiagnostics
+import com.rustedwarfare.reforge.core.sim.enableStepDiagnostics
 import com.rustedwarfare.reforge.core.sim.TimeModel
 import com.rustedwarfare.reforge.core.sim.UnitSpawn
 import com.sun.management.ThreadMXBean
@@ -152,7 +154,7 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
         val observationSha: String,
     )
 
-    private fun runFogIsolationTrial(withHiddenGiantEnemy: Boolean): FogRunTrace {
+    private fun runFogIsolationTrial(withHiddenGiantEnemy: Boolean, record: Boolean = false): FogRunTrace {
         val scenario = buildFogSideChannelScenario(withHiddenGiantEnemy)
         val p1Ids = listOf("p1-bs-0", "p1-bs-1", "p1-gb-0", "p1-gb-1", "p1-ms-0")
         val init = SimulationContext.initialize(scenario, KinematicsExperimentConfig.DEFAULT)
@@ -167,6 +169,7 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
         var sawClearFalse = false
 
         try {
+            if (record) ctx.enableStepDiagnostics(ctx.world)
             val policy = LocalAvoidancePolicy { req ->
                 val soa = req.soa
                 val slot = req.navSlot
@@ -234,7 +237,13 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
                     }
                 }
                 ctx.advance(Step(step, 1.0, "sim-tick"))
+                if (record) {
+                    val frame = ctx.drainStepDiagnostics(ctx.world)
+                    assertEquals(step, frame.step)
+                    assertTrue("p2-giant" in frame.slots)
+                }
                 val obs = ctx.observePlayer(ctx.world, "p1")
+                assertTrue(obs.units.none { it.unitId == "p2-giant" })
                 val row = LongArray(p1Ids.size * 4)
                 for (i in p1Ids.indices) {
                     val u = obs.units.first { it.unitId == p1Ids[i] }
@@ -274,6 +283,12 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
     fun `SP-2 hidden black-fog giant vessel causes zero bit drift in isTerrainClearInRadius and ReadOnlyNavSoAView`() {
         val emptyEast = runFogIsolationTrial(withHiddenGiantEnemy = false)
         val hiddenGiant = runFogIsolationTrial(withHiddenGiantEnemy = true)
+        val recorded = runFogIsolationTrial(withHiddenGiantEnemy = true, record = true)
+        assertEquals(hiddenGiant.queryTrace, recorded.queryTrace)
+        assertEquals(hiddenGiant.observationSha, recorded.observationSha)
+        hiddenGiant.poseBitsPerStep.forEachIndexed { i, pose ->
+            assertTrue(pose.contentEquals(recorded.poseBitsPerStep[i]), "Host trace affected player pose at $i")
+        }
 
         assertTrue(emptyEast.queryTrace.size > 300, "Policy must execute and record ReadOnlyNavSoAView queries")
         assertTrue(emptyEast.sawTurnInPlaceFalse, "Must observe battleShip canTurnInPlace == false")
@@ -552,10 +567,10 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
                 return sink
             }
 
-            // Exercise the same loop length before sampling. A shorter warmup can leave
-            // first-use JVM allocations inside the measured window on a fresh worker.
+            // After other suites the worker can still compile the loop after 40k iterations.
+            // Use a fixed 100k warmup, then measure exactly one window without retries.
             val iterations = 10_000
-            repeat(3) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
+            repeat(10) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
             val prime = mx.currentThreadAllocatedBytes
             assertTrue(prime >= 0L)
 

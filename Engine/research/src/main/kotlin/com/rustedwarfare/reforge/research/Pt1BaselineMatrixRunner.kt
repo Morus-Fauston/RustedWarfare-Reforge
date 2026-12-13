@@ -341,14 +341,17 @@ object Pt1BaselineMatrixRunner {
         includeDeferredPacing: Boolean = true,
         gitSha: String = resolveDefaultGitSha(),
     ): BaselineMatrixReport {
-        if (includeWarmup && workloads.isNotEmpty()) {
-            runWarmup(workloads.first(), presets.first().config)
-        }
+        val warmup = if (includeWarmup && workloads.isNotEmpty()) {
+            val first = workloads.first()
+            val preset = presets.first()
+            val completed = runWarmup(first, preset.config)
+            "once before matrix: ${first.workloadId}, ${preset.label}, seed=$DEFAULT_SEED, steps=$completed"
+        } else "none"
 
         val allRuns = mutableListOf<KinematicsRunMetrics>()
         val detChecks = mutableListOf<DeterminismCheckRecord>()
         val pacingRecords = mutableListOf<HeadlessPacingRecord>()
-        val refManifests = linkedMapOf<String, ExperimentManifest>()
+        val manifests = mutableListOf<ExperimentManifest>()
 
         for (workload in workloads) {
             val singleThreadRuns = mutableMapOf<Int, KinematicsRunMetrics>()
@@ -369,12 +372,11 @@ object Pt1BaselineMatrixRunner {
                     scenarioFactory = workload.scenarioFactory,
                     orderIssuer = workload.orderIssuer,
                     onStep = workload.onStep,
+                    priorWarmup = warmup,
                     gitSha = gitSha,
                 )
                 allRuns += batch.runs
-                if (workload.workloadId !in refManifests) {
-                    refManifests[workload.workloadId] = batch.manifest
-                }
+                manifests.add(batch.manifest)
                 if (preset.config.avoidanceThreads == 1 && preset.label.startsWith("ORCA+Soft-AdaptOn")) {
                     singleThreadLabel = preset.label
                     for (r in batch.runs) singleThreadRuns[r.seed] = r
@@ -418,15 +420,15 @@ object Pt1BaselineMatrixRunner {
             headlessPacing = pacingRecords,
         )
         if (outputDir != null) {
-            Pt1BaselineMatrixReporting.writeArtifacts(outputDir, report, workloads, presets, refManifests)
+            Pt1BaselineMatrixReporting.writeArtifacts(outputDir, report, workloads, presets, manifests)
         }
         return report
     }
 
-    private fun runWarmup(workload: BaselineMatrixWorkload, config: KinematicsExperimentConfig) {
+    private fun runWarmup(workload: BaselineMatrixWorkload, config: KinematicsExperimentConfig): Int {
         val scenario = workload.scenarioFactory(DEFAULT_SEED)
         val init = SimulationContext.initialize(scenario, config)
-        if (init !is InitResult.Accepted) return
+        if (init !is InitResult.Accepted) return 0
         val ctx = init.context
         try {
             workload.orderIssuer(ctx)
@@ -435,6 +437,7 @@ object Pt1BaselineMatrixRunner {
                 workload.onStep(ctx, s.toLong())
                 ctx.advance(Step(s.toLong(), 1.0, "sim-tick"))
             }
+            return warmupSteps
         } finally {
             ctx.close()
         }
