@@ -126,10 +126,12 @@ def resolve_worker_classpath(
                 encoding="utf-8",
                 errors="replace",
             )
-            registered_pid = build_proc.pid
-            locks.register_child(registered_pid, repo_root=root)
-        finally:
+        except OSError:
             locks.end_child_spawn(root)
+            raise
+        registered_pid = build_proc.pid
+        locks.register_child(registered_pid, repo_root=root)
+        locks.end_child_spawn(root)
         try:
             stdout, stderr = build_proc.communicate()
             returncode = build_proc.returncode
@@ -181,10 +183,12 @@ class RwreResearchClient:
                 encoding="utf-8",
                 bufsize=1,
             )
-            self._registered_child_pid = self._proc.pid
-            locks.register_child(self._registered_child_pid, repo_root=self._repo_root)
-        finally:
+        except OSError:
             locks.end_child_spawn(self._repo_root)
+            raise
+        self._registered_child_pid = self._proc.pid
+        locks.register_child(self._registered_child_pid, repo_root=self._repo_root)
+        locks.end_child_spawn(self._repo_root)
         self._closed = False
         self._stderr_lines: Deque[str] = deque(maxlen=128)
         self._stderr_lock = threading.Lock()

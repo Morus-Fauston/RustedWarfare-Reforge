@@ -512,77 +512,85 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
         assertTrue(hypot(outVel[0], outVel[1]) <= 2.0 + 1e-6)
 
         // 5. Strict steady-state zero heap allocation proof across 2D LP, 3D LP, capsule kernel & geometry primitives
-        val mx = ManagementFactory.getThreadMXBean() as? ThreadMXBean
-        if (mx != null && mx.isThreadAllocatedMemorySupported) {
-            if (!mx.isThreadAllocatedMemoryEnabled) mx.isThreadAllocatedMemoryEnabled = true
-            val infPx = DoubleArray(maxCap); val infPy = DoubleArray(maxCap)
-            val infNx = DoubleArray(maxCap); val infNy = DoubleArray(maxCap)
-            val infDx = DoubleArray(maxCap); val infDy = DoubleArray(maxCap)
-            val nInf = loadIntoArrays(infeasibleLines, infPx, infPy, infNx, infNy, infDx, infDy)
+        val mx = checkNotNull(ManagementFactory.getThreadMXBean() as? ThreadMXBean) {
+            "SP-3 unverified: thread allocation counters unavailable"
+        }
+        check(mx.isThreadAllocatedMemorySupported) { "SP-3 unverified: thread allocation counters unsupported" }
+        if (!mx.isThreadAllocatedMemoryEnabled) mx.isThreadAllocatedMemoryEnabled = true
+        check(mx.isThreadAllocatedMemoryEnabled) { "SP-3 unverified: thread allocation counters disabled" }
+        val infPx = DoubleArray(maxCap); val infPy = DoubleArray(maxCap)
+        val infNx = DoubleArray(maxCap); val infNy = DoubleArray(maxCap)
+        val infDx = DoubleArray(maxCap); val infDy = DoubleArray(maxCap)
+        val nInf = loadIntoArrays(infeasibleLines, infPx, infPy, infNx, infNy, infDx, infDy)
 
-            fun runZeroAllocWorkload(iters: Int): Double {
-                var sink = 0.0
-                for (k in 0 until iters) {
-                    val angle = (k and 255) * 0.0245436926
-                    val c = cos(angle)
-                    val s = sin(angle)
-                    sink += UnifiedCapsuleKernel.closestSpinePairInto(
-                        0.0, 0.0, c, s, 12.0, 6.0,
-                        18.0, 4.0, -s, c, 10.0, 6.0,
-                        out4,
-                    )
-                    softAccum[0] = 0.0; softAccum[1] = 0.0; softAccum[2] = 0.0; softAccum[3] = 0.0
-                    KinematicGeometryPrimitives.evaluateSoftSeparationPairInto(
-                        surfaceClearance = -2.0, awayX = 1.0, awayY = 0.0, pairStrict = false,
-                        selfCapR = 12.0, peerCapR = 12.0, selfCoreScale = 0.72, peerCoreScale = 0.72,
-                        ownVx = -0.5, ownVy = 0.0, peerVx = 0.5, peerVy = 0.0,
-                        maximumSpeed = 2.0, ownWeight = 0.5, localClearanceWorld = 100.0, selfHalfWidth = 12.0,
-                        leftWallClear = 60.0, rightWallClear = 60.0,
-                        desiredDirX = 1.0, desiredDirY = 0.0, rightVecX = 0.0, rightVecY = 1.0,
-                        sameFlow = false, corridorOpenness = 1.0, pairOpenness = 1.0,
-                        terminalDockingWeight = 0.0, dockingFade = 1.0, outAccum4 = softAccum,
-                    )
-                    val wc = KinematicGeometryPrimitives.extractStaticWallHalfPlanesInto(
-                        authTerrain, 432.0, 390.0, 12.0, 12.0, 4.0, 1.0, 2.0,
-                        px, py, nx, ny, dx, dy, 0, 12,
-                        workDist, workPx, workPy, workNx, workNy,
-                    )
-                    KinematicGeometryPrimitives.buildPairwiseOrcaHalfPlaneInto(
-                        28.0, 4.0, 1.5, 0.0, -1.2, 0.0, 22.0, 12.0, 1.0, 0.5, 1.0, 0.0, true, 1.0,
-                        px, py, nx, ny, dx, dy, wc,
-                    )
-                    // Feasible 2D LP
-                    OrcaLinearProgram.solvePrimitiveInto(
-                        px, py, nx, ny, dx, dy, wc + 1, wc, 2.0, 1.8, 0.1,
-                        wPx, wPy, wNx, wNy, wDx, wDy, outVel,
-                    )
-                    sink += outVel[0] + outVel[1]
-                    // Infeasible 3D fallback LP
-                    val fb = OrcaLinearProgram.solvePrimitiveInto(
-                        infPx, infPy, infNx, infNy, infDx, infDy, nInf, 1, 2.5, 0.4, 0.3,
-                        wPx, wPy, wNx, wNy, wDx, wDy, outVel,
-                    )
-                    if (fb) sink += outVel[0] - outVel[1] + softAccum[0]
-                }
+        // Exercise the same primitive call site 100,000 times before measuring it. Keep the
+        // captured arrays on one fixture, outside both the loop and the allocation window.
+        val workload = object {
+            fun step(k: Int, previous: Double): Double {
+                var sink = previous
+                val angle = (k and 255) * 0.0245436926
+                val c = cos(angle)
+                val s = sin(angle)
+                sink += UnifiedCapsuleKernel.closestSpinePairInto(
+                    0.0, 0.0, c, s, 12.0, 6.0,
+                    18.0, 4.0, -s, c, 10.0, 6.0,
+                    out4,
+                )
+                softAccum[0] = 0.0; softAccum[1] = 0.0; softAccum[2] = 0.0; softAccum[3] = 0.0
+                KinematicGeometryPrimitives.evaluateSoftSeparationPairInto(
+                    surfaceClearance = -2.0, awayX = 1.0, awayY = 0.0, pairStrict = false,
+                    selfCapR = 12.0, peerCapR = 12.0, selfCoreScale = 0.72, peerCoreScale = 0.72,
+                    ownVx = -0.5, ownVy = 0.0, peerVx = 0.5, peerVy = 0.0,
+                    maximumSpeed = 2.0, ownWeight = 0.5, localClearanceWorld = 100.0, selfHalfWidth = 12.0,
+                    leftWallClear = 60.0, rightWallClear = 60.0,
+                    desiredDirX = 1.0, desiredDirY = 0.0, rightVecX = 0.0, rightVecY = 1.0,
+                    sameFlow = false, corridorOpenness = 1.0, pairOpenness = 1.0,
+                    terminalDockingWeight = 0.0, dockingFade = 1.0, outAccum4 = softAccum,
+                )
+                val wc = KinematicGeometryPrimitives.extractStaticWallHalfPlanesInto(
+                    authTerrain, 432.0, 390.0, 12.0, 12.0, 4.0, 1.0, 2.0,
+                    px, py, nx, ny, dx, dy, 0, 12,
+                    workDist, workPx, workPy, workNx, workNy,
+                )
+                KinematicGeometryPrimitives.buildPairwiseOrcaHalfPlaneInto(
+                    28.0, 4.0, 1.5, 0.0, -1.2, 0.0, 22.0, 12.0, 1.0, 0.5, 1.0, 0.0, true, 1.0,
+                    px, py, nx, ny, dx, dy, wc,
+                )
+                // Feasible 2D LP
+                OrcaLinearProgram.solvePrimitiveInto(
+                    px, py, nx, ny, dx, dy, wc + 1, wc, 2.0, 1.8, 0.1,
+                    wPx, wPy, wNx, wNy, wDx, wDy, outVel,
+                )
+                sink += outVel[0] + outVel[1]
+                // Infeasible 3D fallback LP
+                val fb = OrcaLinearProgram.solvePrimitiveInto(
+                    infPx, infPy, infNx, infNy, infDx, infDy, nInf, 1, 2.5, 0.4, 0.3,
+                    wPx, wPy, wNx, wNy, wDx, wDy, outVel,
+                )
+                if (fb) sink += outVel[0] - outVel[1] + softAccum[0]
                 return sink
             }
-
-            // After other suites the worker can still compile the loop after 40k iterations.
-            // Use a fixed 100k warmup, then measure exactly one window without retries.
-            val iterations = 10_000
-            repeat(10) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
-            val prime = mx.currentThreadAllocatedBytes
-            assertTrue(prime >= 0L)
-
-            val beforeBytes = mx.currentThreadAllocatedBytes
-            val measured = runZeroAllocWorkload(iterations)
-            val afterBytes = mx.currentThreadAllocatedBytes
-            assertTrue(measured.isFinite())
-            assertEquals(
-                0L,
-                afterBytes - beforeBytes,
-                "Steady-state UnifiedCapsuleKernel + KinematicGeometryPrimitives + OrcaLinearProgram.solvePrimitiveInto (2D & 3D) must allocate 0 bytes across 10,000 iterations",
-            )
         }
+        fun runZeroAllocWorkload(iters: Int): Double {
+            var sink = 0.0
+            for (k in 0 until iters) sink = workload.step(k, sink)
+            return sink
+        }
+
+        val iterations = 10_000
+        repeat(10) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
+        check(mx.currentThreadAllocatedBytes >= 0L) { "SP-3 unverified: allocation counter unavailable" }
+        val beforeBytes = mx.currentThreadAllocatedBytes
+        val measured = runZeroAllocWorkload(iterations)
+        val afterBytes = mx.currentThreadAllocatedBytes
+
+        check(beforeBytes >= 0L && afterBytes >= beforeBytes) { "SP-3 unverified: invalid allocation counters" }
+        assertTrue(measured.isFinite())
+        val allocated = afterBytes - beforeBytes
+        println("SP-3 JDK=${Runtime.version()} warmup=100000 iterations=$iterations before=$beforeBytes after=$afterBytes bytes=$allocated sink=$measured")
+        assertEquals(
+            0L, allocated,
+            "Steady-state UnifiedCapsuleKernel + KinematicGeometryPrimitives + OrcaLinearProgram.solvePrimitiveInto (2D & 3D) must allocate 0 bytes across 10,000 iterations",
+        )
     }
 }

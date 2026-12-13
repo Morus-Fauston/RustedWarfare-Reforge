@@ -76,10 +76,12 @@ def execute_step(argv, cwd, output, timeout=600, expected=0, env=None, cwd_is_ou
             try:
                 proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
                                         shell=False, **options)
-                registered_pid = proc.pid
-                register_active_child(registered_pid)
-            finally:
+            except OSError:
                 end_active_child_spawn()
+                raise
+            registered_pid = proc.pid
+            register_active_child(registered_pid)
+            end_active_child_spawn()
             result['pid'] = proc.pid
             controls = apply_child_process_controls(proc.pid, job_object=job_object, below_normal=use_below_normal)
             result['cpuCapApplied'] = controls['cpuCapApplied']
@@ -133,7 +135,6 @@ HOST_HEAVY_LOCK = 'host:heavy-verification'
 LOCK_PROTOCOL_VERSION = 2
 LOCK_DIR_ENV = 'RWRE_WORKFLOW_LOCK_DIR'
 LEGACY_LOCK_DIR_NAME = 'rw-reforge-workflow-locks'
-_SPAWN_WINDOW_GRACE_SECONDS = 3.0
 
 
 class LockTimeoutError(ValueError):
@@ -395,7 +396,8 @@ def evaluate_lock_record(record, *, file_mtime=None):
     if proto is not None and proto not in (1, LOCK_PROTOCOL_VERSION):
         return True, 'protocol_error'
 
-    parent_state = probe_process_state(record.get('pid'), record.get('processCreateTime'))
+    parent_state = ('dead' if record.get('ownerReleased') is True
+                    else probe_process_state(record.get('pid'), record.get('processCreateTime')))
     children = record.get('childProcesses') or []
     any_child_alive = False
     any_child_unknown = False
@@ -425,8 +427,9 @@ def evaluate_lock_record(record, *, file_mtime=None):
 
     spawning = record.get('spawningChildren', 0)
     if type(spawning) is int and spawning > 0:
-        if file_mtime is None or (time.time() - file_mtime) < _SPAWN_WINDOW_GRACE_SECONDS:
-            return True, 'spawn_window_active'
+        # A dead launcher may have started a child without publishing its PID.
+        # An operator must verify quiescence before retiring this unresolved reservation.
+        return True, 'spawn_window_active'
     return False, 'dead'
 
 
@@ -524,6 +527,8 @@ def _try_cleanup_orphan_lock(path):
     if state == 'ok':
         occupied, reason = evaluate_lock_record(record, file_mtime=mtime)
         if occupied:
+            if reason == 'spawn_window_active':
+                raise ValueError('Resource occupied: incomplete child registration; verify process exit before manual recovery')
             if reason == 'protocol_error':
                 raise ValueError('Incompatible lock record protocol version encountered')
             return False
@@ -612,6 +617,7 @@ class LockLeaseHandle:
         self.directory = directory
         self.domain_id = domain_id
         self.holder_tag = holder_tag
+        self.owner_thread = threading.current_thread()
         self.mode = mode
         self.pid = pid
         self.ctime = ctime
@@ -619,6 +625,7 @@ class LockLeaseHandle:
         self._owned = []  # list of (Path, safe_resource_label)
         self._children = {}  # pid -> ctime
         self._spawning = 0
+        self._released = False
         self._started_unix = time.time()
         self._normalized_names = set()
         self._closed = False
@@ -636,6 +643,7 @@ class LockLeaseHandle:
             'processCreateTime': self.ctime,
             'childProcesses': children_list,
             'spawningChildren': self._spawning,
+            'ownerReleased': self._released,
             'holderTag': self.holder_tag,
             'startedUnix': self._started_unix,
         }
@@ -699,6 +707,14 @@ class LockLeaseHandle:
 
     def release_all(self):
         with self._lock:
+            # Exiting the owner context does not confirm that its children exited.
+            # Leave reservations for liveness-checked recovery, even on interruption.
+            if self._children or self._spawning:
+                self._released = True
+                self._refresh_all()
+                self._closed = True
+                self._normalized_names.clear()
+                return
             self._closed = True
             items = list(reversed(self._owned))
             self._owned.clear()

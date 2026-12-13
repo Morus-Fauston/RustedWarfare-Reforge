@@ -700,6 +700,27 @@ class WorkflowChecks(unittest.TestCase):
                     while time.monotonic() < deadline and workflow.probe_process_state(child_pid) == 'alive':
                         time.sleep(0.05)
 
+    def test_aborted_owner_retains_registered_children_until_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            child = subprocess.Popen([sys.executable, '-c', 'import sys;sys.stdin.read()'], stdin=subprocess.PIPE)
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    with workflow.resources([workflow.HOST_HEAVY_LOCK], lock_dir=directory) as lease:
+                        lease.register_child(child.pid)
+                        raise KeyboardInterrupt()
+                status = workflow.inspect_resource_status(lock_dir=directory)
+                self.assertEqual('orphan_children_active', status['hostHeavy']['reason'])
+                for formal in (False, True):
+                    with self.assertRaisesRegex(ValueError, 'Resource occupied'):
+                        with workflow.resources([workflow.HOST_HEAVY_LOCK], formal=formal, lock_dir=directory):
+                            self.fail('Live child lost its reservation')
+            finally:
+                child.stdin.close()
+                child.wait(timeout=10)
+            with workflow.resources([workflow.HOST_HEAVY_LOCK], formal=True, lock_dir=directory):
+                self.assertEqual('occupied', workflow.inspect_resource_status(lock_dir=directory)['hostHeavy']['state'])
+
     def test_v2_unverifiable_liveness_spawn_window_concurrent_cleanup_and_cancel_race(self):
         import os
         import time
@@ -726,11 +747,18 @@ class WorkflowChecks(unittest.TestCase):
 
             # 2. Real parent killed between begin_child_spawn and register_child is protected by spawn_window_active.
             spawn_env = {**os.environ, workflow.LOCK_DIR_ENV: str(lock_root)}
+            stop = Path(temp) / 'stop'
+            worker = (
+                'from pathlib import Path;import time\n'
+                'deadline=time.monotonic()+10\n'
+                f'while not Path({str(stop)!r}).exists() and time.monotonic()<deadline:time.sleep(.02)'
+            )
             spawn_parent_code = (
-                'import time, workflow\n'
+                'import time, workflow, subprocess, sys\n'
                 'with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0) as lease:\n'
                 '    lease.begin_child_spawn()\n'
-                '    print("SPAWNING", flush=True)\n'
+                f'    child=subprocess.Popen([sys.executable,"-c",{worker!r}],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n'
+                '    print(child.pid, flush=True)\n'
                 '    time.sleep(10)\n'
             )
             spawn_parent = subprocess.Popen(
@@ -743,7 +771,7 @@ class WorkflowChecks(unittest.TestCase):
             )
             try:
                 ready = spawn_parent.stdout.readline().strip()
-                if ready != 'SPAWNING':
+                if not ready.isdigit():
                     spawn_parent.kill()
                     self.fail(spawn_parent.stderr.read())
                 spawn_parent.kill()
@@ -751,18 +779,23 @@ class WorkflowChecks(unittest.TestCase):
                 spawn_status = workflow.inspect_resource_status(lock_dir=lock_root)
                 self.assertEqual('occupied', spawn_status['hostHeavy']['state'])
                 self.assertEqual('spawn_window_active', spawn_status['hostHeavy']['reason'])
-                with self.assertRaisesRegex(ValueError, 'Resource occupied: host:heavy-verification'):
+                with self.assertRaisesRegex(ValueError, 'incomplete child registration'):
                     with workflow.resources([workflow.HOST_HEAVY_LOCK], wait_seconds=0, lock_dir=lock_root):
                         self.fail('Must not take over lock during active spawn window')
-                # Clean up simulated expired spawn window by backdating mtime so subsequent steps run fast.
-                old_ts = time.time() - (workflow._SPAWN_WINDOW_GRACE_SECONDS + 5.0)
+                # Age alone cannot prove that a child with no recorded PID has exited.
+                old_ts = time.time() - 60
                 for lf in (lock_file, *lock_root.glob('functional-*.lease')):
-                    if lf.exists():
-                        os.utime(lf, (old_ts, old_ts))
-                self.assertTrue(workflow._try_cleanup_orphan_lock(lock_file))
-                for lf in list(lock_root.glob('functional-*.lease')):
-                    workflow._try_cleanup_orphan_lock(lf)
+                    os.utime(lf, (old_ts, old_ts))
+                    with self.assertRaisesRegex(ValueError, "verify process exit"):
+                        workflow._try_cleanup_orphan_lock(lf)
+                self.assertIsNotNone(workflow.process_create_time(int(ready)))
             finally:
+                stop.touch()
+                if ready.isdigit():
+                    deadline = time.monotonic() + 12
+                    while workflow.process_create_time(int(ready)) is not None and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertIsNone(workflow.process_create_time(int(ready)))
                 if spawn_parent.poll() is None:
                     spawn_parent.kill()
                     spawn_parent.wait(timeout=5)
@@ -772,6 +805,9 @@ class WorkflowChecks(unittest.TestCase):
                     spawn_parent.stderr.close()
 
             # 3. Concurrent cleanup under guard must NEVER move or unlink a new live owner's lock.
+            lock_root = Path(temp) / "cleanup"
+            workflow.lock_domain_identity(lock_dir=lock_root)
+            lock_file = lock_root / "host-heavy-verification.lock"
             dead_rec = dict(rec_unknown, pid=99999997, holderTag='dead-tag')
             live_rec = dict(
                 rec_unknown,

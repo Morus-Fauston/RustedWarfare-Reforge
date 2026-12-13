@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -127,6 +128,21 @@ def collect_tests(folder, selected):
                 coverage=coverage, effective=effective, tasks=executions)
 
 
+def gradle_failure(folder, stage):
+    """Summarize Gradle diagnostics without echoing URLs, arguments or user paths."""
+    text = '\n'.join(path.read_text(encoding='utf8', errors='replace')
+                     for path in (folder/'stderr.log', folder/'stdout.log') if path.is_file())
+    if 'There were failing tests' in text or re.search(r'\d+ tests? completed, [1-9]\d* failed', text):
+        return f'{stage}: test failure (inspect JUnit XML)'
+    coordinate = re.search(r'(?:Could not (?:resolve|find)|No cached version of) ([\w.-]+:[\w.-]+:[\w.+-]+)', text)
+    reason = ('HTTP 429' if 'status code 429' in text or '429 Too Many Requests' in text else
+              'missing offline dependency' if 'offline mode' in text else 'resolution failed')
+    if coordinate or reason != 'resolution failed':
+        name = coordinate.group(1).rstrip('.') if coordinate else 'see Gradle log'
+        return f'{stage}: dependency {reason} ({name})'
+    return f'{stage}: Gradle execution or test evidence incomplete'
+
+
 def execute_test_group(repo, folder, group, cold, forks=None, package=False, timeout=600,
                        *, gradle_workers=None, intensity=None, precompiled=False):
     """One selected Test execution; compilation may stay warm, results never do."""
@@ -152,6 +168,8 @@ def execute_test_group(repo, folder, group, cold, forks=None, package=False, tim
         '-Preforge.test.intensity='+effective_intensity, '--no-build-cache', '--init-script',
         str(repo/'SimulationTest/ci/development_tests.gradle'), '-Ddevelopment.selection='+str(folder/'selection.json')]
     argv += ['--no-daemon', '--rerun-tasks'] if cold else ['--daemon']
+    if precompiled:
+        argv.append('--offline')
     record['command'] = execute_step(argv, project, folder/'command', timeout=timeout)
     try:
         record['tests'] = collect_tests(folder, group['tests'])
@@ -212,7 +230,7 @@ def run_development(repo, output, plan, cold, forks=None, timeout=600, *, admit=
                     if admit is not None:
                         admit()
                 if not record['command']['passed'] or record['tests']['status'] != 'passed':
-                    raise RuntimeError('Current test execution did not pass: '+folder.name)
+                    raise RuntimeError(gradle_failure(folder/'command', folder.name))
                 tasks = {MODULES[module][0] for module in group['tests']}
                 if (prepared or precompiled) and any(row.get('didWork') for row in record['tests']['tasks'] if row['task'] not in tasks):
                     raise RuntimeError('Prepared compilation or packaging executed again')

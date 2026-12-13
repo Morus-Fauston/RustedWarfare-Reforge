@@ -23,7 +23,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import time
 import uuid
@@ -64,7 +63,8 @@ def _write(path, obj):
 def _atomic_write_json(path: Path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".tmp-", suffix=".json", delete=False) as out:
-        out.write(json.dumps(obj, sort_keys=True, allow_nan=False, indent=2).encode("utf-8") + b"\n")
+        content = json.dumps(obj, sort_keys=True, allow_nan=False, indent=2).encode("utf-8") + b"\n"
+        out.write(content)
         out.flush()
         os.fsync(out.fileno())
     temp = Path(out.name)
@@ -72,10 +72,11 @@ def _atomic_write_json(path: Path, obj):
         for _ in range(25):
             try:
                 os.replace(temp, path)
-                return
+                return content
             except PermissionError:
                 time.sleep(0.02)
         os.replace(temp, path)
+        return content
     finally:
         temp.unlink(missing_ok=True)
 
@@ -90,6 +91,8 @@ def read_record(path):
 def _validate_task_id(task_id: str) -> str:
     if not isinstance(task_id, str) or not task_id.strip():
         raise ValueError("task_id must be a non-empty string")
+    if task_id.casefold() == "latest":
+        raise ValueError("task_id is reserved for the latest task pointer")
     if any(ch in task_id for ch in ("/", "\\", "..")) or Path(task_id).name != task_id:
         raise ValueError(f"Invalid task_id: {task_id!r}")
     return task_id
@@ -98,7 +101,11 @@ def _validate_task_id(task_id: str) -> str:
 @contextmanager
 def _exclusive(root: Path):
     root = Path(root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True)
+        created = True
+    except FileExistsError:
+        created = False
     lock_path = root / "batch.lock"
     with lock_path.open("a+b") as stream:
         try:
@@ -115,7 +122,26 @@ def _exclusive(root: Path):
             raise OutputDirectoryLockedError(
                 "Output directory is already locked by another active batch"
             ) from exc
-        yield  # closing the handle also releases the lock on process exit
+        # A POSIX waiter can still hold an open descriptor for a retired lock.
+        if not os.path.samefile(stream.fileno(), lock_path):
+            raise OutputDirectoryLockedError("Output directory lock changed")
+        state = {"created": created and set(root.iterdir()) == {lock_path}, "discard": False}
+        try:
+            yield state
+        finally:
+            if state["discard"] and created:
+                try:
+                    # Retire only our empty lock. On Windows an open successor
+                    # handle prevents deletion; POSIX retires before unlock.
+                    original = os.fstat(stream.fileno())
+                    if os.name == "nt":
+                        stream.close()
+                    if (original.st_size == 0 and os.path.samestat(original, lock_path.stat())
+                            and set(root.iterdir()) == {lock_path}):
+                        lock_path.unlink()
+                        root.rmdir()
+                except OSError:
+                    pass  # Never remove a populated or contested directory.
 
 
 def _describe(requests):
@@ -292,7 +318,6 @@ def run_task(
     tid = _validate_task_id(task_id) if task_id is not None else uuid.uuid4().hex
     lock_timeout_cls, lock_cancelled_cls = locks.get_lock_exceptions()
 
-    created_dest = not dest.exists()
     cleanup_created_dest = False
     task_record = {
         "schemaVersion": 1,
@@ -325,9 +350,9 @@ def run_task(
         "notRunCount": 0,
     }
 
-    try:
-        # Step 2: Non-blocking output directory lock BEFORE waiting for host lock or starting JVM.
-        with _exclusive(dest):
+    # Step 2: Lock the output before waiting for the host or starting a JVM.
+    with _exclusive(dest) as directory:
+        try:
             binding = dest / "plan.json"
             if binding.exists() and read_record(binding) != document:
                 raise ValueError("Destination belongs to another plan")
@@ -338,9 +363,13 @@ def run_task(
             if task_file.exists():
                 raise ValueError(f"Task id already exists: {tid}")
 
+            published = {}
+
             def save_task():
-                _atomic_write_json(task_file, task_record)
-                _atomic_write_json(latest_file, {"taskId": tid, "status": task_record["status"]})
+                published[task_file] = _atomic_write_json(task_file, task_record)
+                published[latest_file] = _atomic_write_json(
+                    latest_file, {"taskId": tid, "status": task_record["status"]}
+                )
 
             def is_cancel_requested():
                 return cancel_file.is_file()
@@ -366,7 +395,7 @@ def run_task(
                     save_task()
 
                     if _describe(s["request"] for s in samples) != samples:
-                        if created_dest and not binding.exists():
+                        if directory["created"] and not binding.exists():
                             cleanup_created_dest = True
                         raise ValueError("Plan conflicts with current build or resolved inputs")
 
@@ -485,9 +514,17 @@ def run_task(
                 if not cleanup_created_dest:
                     save_task()
             return {"task": task_record, "results": results}
-    finally:
-        if cleanup_created_dest:
-            shutil.rmtree(dest, ignore_errors=True)
+        finally:
+            if cleanup_created_dest:
+                # Check the exact records we published while still holding batch.lock.
+                try:
+                    for item, content in published.items():
+                        if item.read_bytes() == content:
+                            item.unlink()
+                    tasks_dir.rmdir()
+                    directory["discard"] = True
+                except OSError:
+                    pass  # Preserve concurrent cancellation and any unrelated files.
 
 
 def run(

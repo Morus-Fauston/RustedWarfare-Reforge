@@ -130,17 +130,22 @@ def managed_heavy_resources(
         for n in names
     ]
 
-    # Check in-process active lease stack scoped strictly to target_dir (never honor an env-var bypass).
+    # Only the owning thread can nest calls under its own complete lease.
     with wf._ACTIVE_LEASES_LOCK:
-        matching_leases = [lease for lease in wf._ACTIVE_LEASES if lease.directory == target_dir]
-    if matching_leases and all(any(lease.owns_resource(n) for lease in matching_leases) for n in normalized_names):
-        if expected_domain_id is not None and all(lease.domain_id != expected_domain_id for lease in matching_leases):
+        owner = next((
+            lease for lease in reversed(wf._ACTIVE_LEASES)
+            if lease.directory == target_dir and lease.pid == os.getpid()
+            and lease.owner_thread is threading.current_thread()
+            and all(lease.owns_resource(name) for name in normalized_names)
+        ), None)
+    if owner is not None:
+        if expected_domain_id is not None and owner.domain_id != expected_domain_id:
             raise ValueError("Lock domain identity mismatch: peer lock roots are not shared")
-        if formal and not any(lease.mode == "formal" for lease in matching_leases):
+        if formal and owner.mode != "formal":
             raise ValueError("Cannot acquire formal exclusive window while holding a functional lease")
         if cancel_check is not None and cancel_check():
             raise wf.LockCancelledError("Resource lock wait cancelled")
-        yield matching_leases[-1]
+        yield owner
         return
 
     effective_wait = 0.0 if formal else float(wait_seconds)

@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 import zipfile
 
-from development_check import plan_mechanisms, resources, run_development
+from development_check import gradle_failure, plan_mechanisms, resources, run_development
 from public_batch import plan_layer, verify_mechanism_receipt
 from public_check import (
     REPO, build_shared_distribution, execute_command, identities, verify_scenario_sources,
@@ -345,6 +345,60 @@ def allocate_long(cases):
     return rows
 
 
+def checked_plan(transfer, expected):
+    if transfer is None or not (transfer/'plan.json').is_file():
+        raise ValueError('Missing current-attempt public-plan. Re-run all jobs for the same SHA.')
+    return checked_json(transfer/'plan.json', expected)
+
+
+def dependency_member(name, version):
+    dist = f'wrapper/dists/gradle-{version}-bin/'
+    return ('\\' not in name and '..' not in name.split('/') and not name.endswith(('.lock', '.lck', '/gc.properties'))
+            and (name.startswith(('caches/modules-2/files-2.1/', 'caches/modules-2/metadata-2.',
+                                  'caches/modules-2/resources-2.1/'))
+                 or (name.startswith(dist) and not name.endswith('.zip'))))
+
+
+def require_gradle_files(names, version):
+    marker = f'/gradle-{version}-bin.zip.ok'
+    launcher = f'/gradle-{version}/lib/gradle-launcher-{version}.jar'
+    if not any(name.endswith(marker) and name[:-len(marker)] + launcher in names for name in names):
+        raise ValueError(f'Gradle dependency transfer: missing wrapper {version}')
+    if not any(name.startswith('caches/modules-2/files-2.1/') for name in names):
+        raise ValueError('Gradle dependency transfer: missing modules-2 artifacts')
+
+
+def pack_gradle(home, archive, version):
+    # Resolve the test runtime classpaths in prepare before taking this snapshot, even on a cache hit.
+    names = set()
+    with tarfile.open(archive, 'x', dereference=True) as output:
+        for prefix in (f'wrapper/dists/gradle-{version}-bin', 'caches/modules-2'):
+            for path in sorted((home/prefix).rglob('*')):
+                name = path.relative_to(home).as_posix()
+                if path.is_file() and dependency_member(name, version):
+                    if path.is_symlink() or not path.resolve().is_relative_to((home/prefix).absolute()):
+                        raise ValueError('Unexpected redirected Gradle dependency')
+                    output.add(path, arcname=name, recursive=False)
+                    names.add(name)
+    require_gradle_files(names, version)
+    return digest(archive)
+
+
+def install_gradle(archive, expected, home, version):
+    if not archive.is_file():
+        raise ValueError('Gradle dependency transfer: missing current-attempt archive')
+    if digest(archive) != expected:
+        raise ValueError('Gradle dependency transfer: archive digest differs')
+    with tarfile.open(archive, 'r') as incoming:
+        members = incoming.getmembers()
+        names = {m.name for m in members}
+        if len(names) != len(members) or any(not m.isfile() or not dependency_member(m.name, version) for m in members):
+            raise ValueError('Unexpected Gradle dependency member')
+        require_gradle_files(names, version)
+        home.mkdir(parents=True, exist_ok=False)
+        incoming.extractall(home, members=members, filter='data')
+
+
 def stage_precompiled_test_build(sim_build_dir, stage_dir):
     stage_dir.mkdir(parents=True)
     copied_any = False
@@ -424,7 +478,7 @@ def new_plan(repo, layer_kind='pr', *, all_formats=False):
                 shards=shards, timing=timing['source'], **extra)
 
 
-def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True):
+def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True, transfer_gradle=False):
     output.mkdir(parents=True)
     transfer = output/'transfer'
     transfer.mkdir()
@@ -444,6 +498,8 @@ def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True
             preparation_plan=plan['layer'] if layer_kind == 'pr' else None,
         )
     if built['status'] != 'passed':
+        if built.get('exitCode') != 0:
+            raise ValueError(gradle_failure(output/'build/build-process', 'prepare'))
         raise ValueError(built.get('error', 'Distribution preparation failed'))
     package = output/'build/package'
     files = package_files(package)
@@ -453,6 +509,7 @@ def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True
     archive_sha = digest(archive)
     test_build_extra = {}
     test_archive_bytes = 0
+    dependency_bytes = 0
     if layer_kind == 'pr':
         test_stage = output/'test-build-stage'
         test_files = stage_precompiled_test_build(repo/'SimulationTest/build', test_stage)
@@ -462,6 +519,11 @@ def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True
         test_archive_sha = digest(test_archive)
         test_archive_bytes = test_archive.stat().st_size
         test_build_extra = dict(testBuildFiles=test_files, testArchiveSha256=test_archive_sha)
+        if transfer_gradle:
+            home = Path(os.environ.get('GRADLE_USER_HOME', Path.home()/'.gradle')).resolve()
+            dependency_archive = transfer/'gradle-dependencies.tar'
+            test_build_extra['dependencySha256'] = pack_gradle(home, dependency_archive, gradle['version'])
+            dependency_bytes = dependency_archive.stat().st_size
     if candidate(repo) != identity or identities(repo) != sources or toolchain(repo) != tools:
         raise ValueError('Identity changed during preparation')
     bundle = dict(plan, schemaVersion=1, identity=identity, source=sources, toolchain=tools, gradle=gradle, files=files,
@@ -469,7 +531,7 @@ def prepare(repo, output, layer_kind='pr', *, all_formats=False, run_detekt=True
     write_json(transfer/'plan.json', bundle)
     write_json(output/'preparation.json', dict(identity=identity, toolchain=tools, gradle=gradle,
         detekt=detekt_receipt, build=built,
-        archiveBytes=archive.stat().st_size, testArchiveBytes=test_archive_bytes,
+        archiveBytes=archive.stat().st_size, testArchiveBytes=test_archive_bytes, dependencyBytes=dependency_bytes,
         packingSeconds=time.monotonic()-packaged,
         elapsedSeconds=time.monotonic()-started))
     return digest(transfer/'plan.json')
@@ -603,6 +665,11 @@ def run_shard(repo, bundle, plan_sha, shard, archive, output, *, test_archive=No
         if is_mechanism_shard(shard):
             folder = output/'mechanisms'
             plan = mechanism_plan_for_shard(bundle, shard)
+            if 'dependencySha256' in bundle:
+                home = Path(os.environ['GRADLE_USER_HOME'])
+                install_gradle(archive.with_name('gradle-dependencies.tar'), bundle['dependencySha256'],
+                               home, bundle['gradle']['version'])
+                receipt['dependencySha256'] = bundle['dependencySha256']
             receipt['gradle'] = measure_gradle(repo, output)
             if receipt['gradle'] != bundle['gradle']:
                 raise ValueError('Actual Gradle distribution differs')
@@ -624,7 +691,8 @@ def run_shard(repo, bundle, plan_sha, shard, archive, output, *, test_archive=No
             if run_development(repo, folder, plan, False, FORKS, MECHANISM_COMMAND_TIMEOUT,
                                admit=admit_mechanisms, prepared=use_precompiled, precompiled=use_precompiled,
                                session_distribution=distribution):
-                raise ValueError('Fresh mechanisms failed')
+                failure = read_json(folder/'result.json').get('error') if (folder/'result.json').is_file() else None
+                raise ValueError(f'Fresh mechanisms failed: {failure or "missing execution receipt"}')
             receipt['coverage'] = mechanism_coverage(verify_mechanism_receipt(repo, folder, plan, sources))
         else:
             expected = {row['path']: row['sha256'] for row in sources}
@@ -748,7 +816,7 @@ def aggregate(bundle, plan_sha, folder, pins, jobs, artifacts, admit_raw, *, rec
     expected = bundle['shards']
     effective_layer = layer_kind or bundle.get('layer', {}).get('kind', 'pr')
     required_jobs = ('prepare', 'scenarios') if effective_layer == 'long' else (
-        ('prepare', 'detekt', 'mechanism', 'scenarios') if 'detekt' in jobs else ('prepare', 'mechanism', 'scenarios')
+        'prepare', 'detekt', 'mechanism', 'scenarios'
     )
     inputs = {}
     for path in sorted(folder.glob('*/receipt.json')):
@@ -783,6 +851,8 @@ def aggregate(bundle, plan_sha, folder, pins, jobs, artifacts, admit_raw, *, rec
                 if row.get('testArchiveSha256') != bundle['testArchiveSha256']:
                     raise ValueError('Mechanism shard precompiled test-build digest differs')
             if is_mechanism_shard(shard):
+                if row.get('dependencySha256') != bundle.get('dependencySha256'):
+                    raise ValueError('Mechanism shard dependency digest differs')
                 verify_mechanism_coverage(row['coverage'], mechanism_plan_for_shard(bundle, shard))
             else:
                 verify_scenario_coverage(row['coverage'], cases)
@@ -811,6 +881,7 @@ def main():
     parser.add_argument('--layer', choices=['pr', 'long'], default='pr')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--transfer', type=Path)
+    parser.add_argument('--transfer-gradle', action='store_true', help='Package the prepared CI dependency cache for offline shards')
     parser.add_argument('--plan-sha', default=os.environ.get('PUBLIC_PLAN_SHA'))
     parser.add_argument('--shard', choices=('mechanisms', *MECHANISMS, *SCENARIOS, *LONG_SHARDS))
     parser.add_argument('--receipts', type=Path)
@@ -823,12 +894,13 @@ def main():
     if args.action == 'prepare':
         output_pin(
             'plan_sha',
-            prepare(REPO, output, layer_kind=args.layer, all_formats=args.all_formats, run_detekt=not args.skip_detekt),
+            prepare(REPO, output, layer_kind=args.layer, all_formats=args.all_formats, run_detekt=not args.skip_detekt,
+                    transfer_gradle=args.transfer_gradle),
         )
         return 0
     if args.action == 'shard':
         try:
-            bundle = checked_json(args.transfer/'plan.json', args.plan_sha)
+            bundle = checked_plan(args.transfer, args.plan_sha)
         except (OSError, ValueError, TypeError) as error:
             output.mkdir(parents=True)
             write_json(output/'receipt.json', dict(shard=args.shard, planSha256=args.plan_sha,
@@ -847,7 +919,7 @@ def main():
     receipt_prefix = 'public-long-receipt' if args.layer == 'long' else 'public-receipt'
     raw_prefix = 'public-long-raw' if args.layer == 'long' else 'public-raw'
     try:
-        bundle = checked_json(args.transfer/'plan.json', args.plan_sha)
+        bundle = checked_plan(args.transfer, args.plan_sha)
         if (bundle['identity'] != candidate(REPO) or bundle['source'] != identities(REPO)
                 or bundle.get('layer', {}).get('kind') != args.layer
                 or bool(bundle.get('allFormats', False)) != bool(args.all_formats)

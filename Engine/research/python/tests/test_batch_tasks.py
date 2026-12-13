@@ -39,6 +39,73 @@ class BatchTaskAndLockTest(unittest.TestCase):
         self.req_b = dict(scene="open", configuration="soft", seed=11, steps=5, round=0)
         self.plan_path = self.tmp / "plan.json"
 
+    def test_reentry_is_limited_to_the_lease_owner_thread(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def acquire(formal):
+            with locks.managed_heavy_resources(formal=formal, wait_seconds=0, lock_dir=self.lock_dir):
+                self.fail("A different thread borrowed the caller's lease")
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            for held in (True, False):
+                with locks.managed_heavy_resources(formal=held, lock_dir=self.lock_dir) as owner:
+                    with locks.managed_heavy_resources(formal=held, lock_dir=self.lock_dir) as nested:
+                        self.assertIs(nested, owner)
+                    for requested in (True, False):
+                        with self.subTest(owner=held, requested=requested):
+                            with self.assertRaisesRegex(ValueError, "Resource occupied"):
+                                executor.submit(acquire, requested).result(timeout=3)
+
+    def test_wrong_build_cannot_remove_unrelated_or_successor_files(self):
+        from contextlib import contextmanager
+
+        batch._write(self.plan_path, dict(format="march/1", samples=[dict(key="a", request=self.req_a)]))
+        dest = self.tmp / "new"
+        original = batch._exclusive
+
+        @contextmanager
+        def handoff(root):
+            try:
+                with original(root) as state:
+                    yield state
+            finally:
+                # Let the next writer finish immediately after the old lease closes.
+                with original(root):
+                    (dest / "successor").write_bytes(b"next")
+
+        def mismatch(requests):
+            (dest / "unrelated").write_bytes(b"keep")
+            return []
+
+        with patch.object(batch, "_exclusive", handoff), patch.object(batch, "_describe", mismatch):
+            with self.assertRaisesRegex(ValueError, "Plan conflicts"):
+                batch.run_task(self.plan_path, dest, lock_dir=self.lock_dir)
+        self.assertEqual(b"next", (dest / "successor").read_bytes())
+        self.assertEqual(b"keep", (dest / "unrelated").read_bytes())
+
+        empty = self.tmp / "empty"
+        with patch.object(batch, "_describe", return_value=[]), self.assertRaisesRegex(ValueError, "Plan conflicts"):
+            batch.run_task(self.plan_path, empty, lock_dir=self.lock_dir)
+        self.assertFalse(empty.exists())
+
+    def test_task_pointer_and_task_directory_cannot_be_overwritten(self):
+        root = self.tmp / "ledger"
+        tasks = root / batch.TASKS_DIR_NAME
+        tasks.mkdir(parents=True)
+        batch._write(self.plan_path, dict(format="march/1", samples=[dict(key="a", request=self.req_a)]))
+        (tasks / "detail.json").write_text("{}", encoding="utf8")
+        prior = _tree_hashes(root)
+        for name in ("latest", "LATEST", "Latest"):
+            with self.subTest(name=name), patch.object(batch, "_describe", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "task_id"):
+                    batch.run_task(self.plan_path, root, task_id=name, lock_dir=self.lock_dir)
+                self.assertEqual(prior, _tree_hashes(root))
+        for target in (tasks, tasks / "latest.json", tasks / "detail.json", tasks / "nested/db"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "directory|task"):
+                    index.rebuild_index(root, target)
+                self.assertEqual(prior, _tree_hashes(root))
+
     def _spawn_lock_holder(self, *, formal=False):
         env = {
             **os.environ,

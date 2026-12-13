@@ -177,6 +177,9 @@ def _validate_db_target(db_path: Path, batch_roots: Sequence[Path]) -> Path:
         raise ValueError(f"Index database path must not be a directory: {resolved_db}")
     for root in batch_roots:
         resolved_root = root.resolve()
+        tasks_dir = resolved_root / batch.TASKS_DIR_NAME
+        if resolved_db == tasks_dir or tasks_dir in resolved_db.parents:
+            raise ValueError(f"Index database path must not overwrite task records: {resolved_db}")
         samples_dir = resolved_root / "samples"
         if resolved_db == samples_dir or samples_dir in resolved_db.parents:
             raise ValueError(f"Index database path must not reside inside samples/: {resolved_db}")
