@@ -378,13 +378,14 @@ internal object UnitRegistration {
                 return null
             }
             // Pass 1: Expanding forward fan shells (0 <= rank <= maxShell, 0 <= col <= rank + 4).
+            // Try parallel lateral berths on front ranks before stepping deeper straight ahead.
             for (shell in 1..maxShell) {
-                for (col in 0..shell) {
-                    trySlot(shell, col)?.let { return it }
-                }
                 val minRankForCol = (shell - 4).coerceAtLeast(0)
                 for (rank in minRankForCol until shell) {
                     trySlot(rank, shell)?.let { return it }
+                }
+                for (col in 0..shell) {
+                    trySlot(shell, col)?.let { return it }
                 }
             }
             // Pass 2: Wider flank & rear fallback when the forward cone is constrained by terrain/map border.

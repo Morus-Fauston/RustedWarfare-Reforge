@@ -169,19 +169,27 @@ internal object UnitContact {
         val bInBuildingPhasing = b.factoryExitPhasing && !b.phasingFriendlyClearance
         if (!aInBuildingPhasing && !bInBuildingPhasing && (aFriendlyOnly || bFriendlyOnly)) {
             if (!sameSide) return false
-            val aExiting = aFriendlyOnly && a.moveTarget != null && a.originMoveId?.startsWith("production-exit:") == true
-            val bExiting = bFriendlyOnly && b.moveTarget != null && b.originMoveId?.startsWith("production-exit:") == true
+            val aExiting = aFriendlyOnly && a.moveTarget != null &&
+                a.originMoveId?.startsWith("production-exit:") == true &&
+                b.moveTarget == null
+            val bExiting = bFriendlyOnly && b.moveTarget != null &&
+                b.originMoveId?.startsWith("production-exit:") == true &&
+                a.moveTarget == null
             if (aExiting || bExiting) return true
             val coreA = a.definition.pairHardCoreShape(b.definition, forceStrict)
             val coreB = b.definition.pairHardCoreShape(a.definition, forceStrict)
             return posesOverlap(coreA, aPos, a.heading, coreB, bPos, b.heading)
         }
-        // A departing unit still overlapping its factory footprint on initial production-exit may
+        // A no-rally fan unit still overlapping its factory footprint on initial production-exit may
         // glide past a parked same-team friendly doorway blocker (even from an adjacent factory)
         // so it can clear the building instead of freezing inside the doorway.
         if (sameSide && (
-                (aInBuildingPhasing && a.moveTarget != null && a.originMoveId?.startsWith("production-exit:") == true && b.moveTarget == null) ||
-                    (bInBuildingPhasing && b.moveTarget != null && b.originMoveId?.startsWith("production-exit:") == true && a.moveTarget == null)
+                (aInBuildingPhasing && a.moveTarget != null &&
+                    a.originMoveId?.startsWith("production-exit:") == true &&
+                    a.landingMember?.group?.noParkingCorridor != null && b.moveTarget == null) ||
+                    (bInBuildingPhasing && b.moveTarget != null &&
+                        b.originMoveId?.startsWith("production-exit:") == true &&
+                        b.landingMember?.group?.noParkingCorridor != null && a.moveTarget == null)
                 )
         ) {
             return true

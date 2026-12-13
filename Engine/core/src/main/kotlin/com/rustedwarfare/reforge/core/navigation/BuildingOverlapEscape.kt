@@ -432,6 +432,9 @@ internal object BuildingOverlapEscape {
         units: Map<String, MutableUnit>,
         spatialIndex: WorldSpatialIndex?,
     ): Boolean {
+        if (UnitLocomotion.movement(unit).type == MovementType.WATER) return false
+        if (unit.landingMember?.group?.noParkingCorridor == null) return false
+        if (unit.originMoveId?.startsWith("production-exit:") != true) return false
         val target = unit.moveTarget ?: return false
         if (ScreenPlane.distanceSquared(unit.position, target) <= 16.0) return false
         val producerId = unit.productionOrigin?.producerId ?: return false

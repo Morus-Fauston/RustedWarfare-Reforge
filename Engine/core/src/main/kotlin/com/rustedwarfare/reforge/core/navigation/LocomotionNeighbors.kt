@@ -122,7 +122,7 @@ internal fun LocomotionModule.queryVisibleNeighbors(
             } else if (ownInBuilding && s.teamIds[slot] == ownTeam &&
                 unit.moveTarget != null &&
                 unit.originMoveId?.startsWith("production-exit:") == true &&
-                unit.landingMember?.group?.noParkingCorridor != null
+                protectedClusterKey != null
             ) {
                 // While a no-rally fan unit's rear hull still overlaps its producer footprint, do not
                 // swerve sideways into an adjacent factory wall to yield to same-team peers.
