@@ -494,7 +494,7 @@
       "kind": "move",
       "unitId": "produced:p1:00000000000000000000000000000000",
       "target": {
-        "x": 190,
+        "x": 150,
         "y": 290
       }
     },
@@ -537,7 +537,7 @@
       "kind": "move",
       "unitId": "produced:p1:00000000000000000000000000000000",
       "target": {
-        "x": 190,
+        "x": 145,
         "y": 330
       }
     },
@@ -902,7 +902,7 @@
       "kind": "move",
       "unitId": "produced:p1:00000000000000000000000000000000",
       "target": {
-        "x": 350,
+        "x": 380,
         "y": 190
       }
     },
@@ -949,6 +949,17 @@
       },
       "buildingNonce": "dddddddddddddddddddddddddddddddd",
       "append": false
+    },
+    {
+      "actionId": "clear-rebuild-site",
+      "atStep": 15000,
+      "actor": "p1",
+      "kind": "move",
+      "unitId": "produced:p1:33333333333333333333333333333333",
+      "target": {
+        "x": 190,
+        "y": 390
+      }
     },
     {
       "actionId": "maintenance-damage",
