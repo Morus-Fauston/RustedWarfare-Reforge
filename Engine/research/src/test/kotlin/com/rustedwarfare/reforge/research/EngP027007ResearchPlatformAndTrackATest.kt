@@ -406,6 +406,17 @@ class EngP027007ResearchPlatformAndTrackATest {
             assertEquals(64, manifestObj.getString("contentSha256", "").length)
             assertEquals(64, manifestObj.getString("scenarioSha256", "").length)
             assertEquals(2, manifestObj.get("seeds").asArray().size())
+            val inputs = manifestObj["matchInputs"].asArray()
+            assertEquals(2, inputs.size())
+            for (input in inputs) {
+                val row = input.asObject()
+                assertEquals(0, row["inMatchWarmupSteps"].asInt())
+                assertEquals(false, row["trace"].asBoolean())
+                val boundary = row["latency"].asString()
+                assertTrue("observation materialization" in boundary)
+                assertTrue("enabled freeze sampling" in boundary)
+                assertTrue("excludes orderIssuer, onStep, safety checks and trace writing" in boundary)
+            }
             assertTrue(manifestObj.get("host").asObject().getInt("availableProcessors", 0) >= 1)
 
             val csvLines = Files.readAllLines(csvPath, StandardCharsets.UTF_8).filter { it.isNotBlank() }

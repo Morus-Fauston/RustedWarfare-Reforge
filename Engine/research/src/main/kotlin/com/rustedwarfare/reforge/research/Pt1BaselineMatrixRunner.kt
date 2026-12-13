@@ -51,7 +51,7 @@ data class DeterminismCheckRecord(
     val bitExactMatch: Boolean,
 )
 
-/** Headless 7-stage hotspot timing breakdown measured without per-tick UI observation materialization. */
+/** Headless advance timing includes observation materialization and hotspot collection on each step. */
 data class HeadlessPacingRecord(
     val workloadId: String,
     val configLabel: String,
@@ -356,6 +356,28 @@ object Pt1BaselineMatrixRunner {
         for (workload in workloads) {
             val singleThreadRuns = mutableMapOf<Int, KinematicsRunMetrics>()
             var singleThreadLabel = ""
+            val pending = mutableListOf<KinematicsRunMetrics>()
+
+            fun compareWithReference(runs: List<KinematicsRunMetrics>) {
+                for (r in runs) {
+                    val ref = singleThreadRuns[r.seed] ?: continue
+                    val exact = ref.finalStateSha256 == r.finalStateSha256
+                    detChecks += DeterminismCheckRecord(
+                        workloadId = workload.workloadId,
+                        seed = r.seed,
+                        singleThreadLabel = singleThreadLabel,
+                        singleThreadSha256 = ref.finalStateSha256,
+                        multiThreadLabel = r.configLabel,
+                        multiThreadSha256 = r.finalStateSha256,
+                        bitExactMatch = exact,
+                    )
+                    check(exact) {
+                        "Bit-exact multi-core determinism violated on ${workload.workloadId} seed=${r.seed}: " +
+                            "$singleThreadLabel=${ref.finalStateSha256} vs ${r.configLabel}=${r.finalStateSha256}"
+                    }
+                }
+            }
+
             for (preset in presets) {
                 val spec = KinematicsExperimentSpec(
                     experimentId = "${workload.workloadId}::${preset.label}",
@@ -380,24 +402,14 @@ object Pt1BaselineMatrixRunner {
                 if (preset.config.avoidanceThreads == 1 && preset.label.startsWith("ORCA+Soft-AdaptOn")) {
                     singleThreadLabel = preset.label
                     for (r in batch.runs) singleThreadRuns[r.seed] = r
-                } else if (preset.config.avoidanceThreads > 1 && singleThreadRuns.isNotEmpty()) {
-                    for (r in batch.runs) {
-                        val ref = singleThreadRuns[r.seed] ?: continue
-                        val exact = ref.finalStateSha256 == r.finalStateSha256
-                        detChecks += DeterminismCheckRecord(
-                            workloadId = workload.workloadId,
-                            seed = r.seed,
-                            singleThreadLabel = singleThreadLabel,
-                            singleThreadSha256 = ref.finalStateSha256,
-                            multiThreadLabel = preset.label,
-                            multiThreadSha256 = r.finalStateSha256,
-                            bitExactMatch = exact,
-                        )
-                        check(exact) {
-                            "Bit-exact multi-core determinism violated on ${workload.workloadId} seed=${r.seed}: " +
-                                "$singleThreadLabel=${ref.finalStateSha256} vs ${preset.label}=${r.finalStateSha256}"
-                        }
+                    // Diagnostic matrices can visit a threaded preset before the reference.
+                    if (pending.isNotEmpty()) {
+                        compareWithReference(pending)
+                        pending.clear()
                     }
+                } else if (preset.config.avoidanceThreads > 1) {
+                    if (singleThreadRuns.isEmpty()) pending.addAll(batch.runs)
+                    else compareWithReference(batch.runs)
                 }
             }
 
