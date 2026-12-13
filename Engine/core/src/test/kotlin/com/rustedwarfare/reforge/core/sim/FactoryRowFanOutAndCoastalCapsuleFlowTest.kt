@@ -437,6 +437,50 @@ class FactoryRowFanOutAndCoastalCapsuleFlowTest {
     }
 
     @Test
+    fun fanOutRespectsRemoteClaimsAndWideBlockersAcrossBuckets() {
+        val defs = loadCoreDefinitions()
+        val map = openLandMap()
+        val factory = UnitSpawn("factory", "p1", "landFactoryT2", Position(610.0, 310.0), 0.0)
+        val remote = UnitSpawn("remote", "p1", "c_tank", Position(2200.0, 2100.0), 0.0)
+        for (type in listOf("c_tank", "c_artillery")) {
+            fun exit(radius: Double, claim: Boolean, reverse: Boolean): List<Position> {
+                val spawns = if (reverse) listOf(remote, factory) else listOf(factory, remote)
+                val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(
+                    buildScenario("wide-blocker", map, defs, spawns),
+                )).context
+                try {
+                    val units = ctx.currentStepState.units
+                    val target = FactoryExit.birth(units.getValue("factory"), defs.getValue(type), map).target
+                    if (claim) units.getValue("remote").updateNavigation { it.withMoveTarget(target) }
+                    if (radius > 0.0) {
+                        val base = defs.getValue("c_tank")
+                        val wide = UnitDefinition(
+                            base.id, base.className, radius, base.displayRadius, base.totalFrames,
+                            base.imagePath, base.imageScale, base.movement, base.retainedUnconsumed,
+                            movementCollision = MovementCollisionShape.Circle(radius),
+                        )
+                        ctx.spatialIndex.insert(MutableUnit(
+                            "wide", "p1", base.id, wide, Position(target.x + 125.0, target.y), 0.0,
+                        ))
+                    }
+                    val born = spawnProducedUnit(ctx, map, "factory", type, 1)
+                    val fallback = radius > 3000.0 || (radius == 0.0 && !claim)
+                    assertEquals(fallback, born.moveTarget == target)
+                    assertEquals(born.moveTarget, born.pathPoints.last())
+                    return born.pathPoints
+                } finally {
+                    ctx.close()
+                }
+            }
+            exit(0.0, false, false)
+            exit(0.0, true, false)
+            assertEquals(exit(130.0, true, false), exit(130.0, true, true))
+            exit(130.0, false, false)
+            exit(4000.0, false, false)
+        }
+    }
+
+    @Test
     fun eightZeroGapLandFactories200ArtilleryNoRallyFanOutHasZeroConcentricStacksAndMovesCleanly() {
         val defs = loadCoreDefinitions()
         val map = openLandMap(160, 140)

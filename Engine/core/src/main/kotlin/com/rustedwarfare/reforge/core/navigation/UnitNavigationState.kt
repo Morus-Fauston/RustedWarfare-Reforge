@@ -296,6 +296,11 @@ internal data class UnitNavigationState(
     fun withPathPoints(points: List<Position>): UnitNavigationState =
         copy(pathPoints = immutableList(points))
 
+    fun rejoinFlow(): UnitNavigationState = copy(
+        pathPoints = moveTarget?.let { listOf(it) } ?: immutableList(pathPoints),
+        flowBypassActive = false,
+    )
+
     fun withRouteOccupantIds(ids: List<String>): UnitNavigationState =
         copy(routeOccupantIds = immutableList(ids))
 

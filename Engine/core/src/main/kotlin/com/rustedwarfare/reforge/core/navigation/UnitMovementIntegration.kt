@@ -763,11 +763,7 @@ private fun updatePostStepNavDiagnostics(
         }
     }
     if (unit.nav.flowBypassActive && nextTerrainClear >= 3 && !terrainCorrected && !unitContactLimited) {
-        val goal = unit.moveTarget
-        unit.updateNavigation { cur ->
-            val trimmed = if (goal != null) listOf(goal) else cur.pathPoints
-            cur.withPathPoints(trimmed).copy(flowBypassActive = false)
-        }
+        unit.updateNavigation { it.rejoinFlow() }
     }
     val staticOrHeavyRearBlocked = if (integratedSpeed < -1e-5 && unitContactLimited && !terrainCorrected &&
         !movement.canTurnInPlace && movement.type != MovementType.WATER

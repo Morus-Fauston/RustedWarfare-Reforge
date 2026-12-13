@@ -523,7 +523,6 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
     var curR = startIdx / w
     var curCost = startCost
     var bestClear: Position? = null
-    var firstHop: Position? = null
     for (hop in 0 until 4) {
         var nextC = -1
         var nextR = -1
@@ -549,7 +548,6 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
         curR = nextR
         curCost = nextCost
         val center = Position((curC + 0.5) * terrain.tileWidth, (curR + 0.5) * terrain.tileHeight)
-        if (hop == 0) firstHop = center
         val clear = segmentClearWithHull(terrain, terrainHull, pos, center, routeR, unitRadius, fallbackHeading)
         if (clear) {
             bestClear = center
@@ -558,7 +556,7 @@ internal fun ChunkedFlowFieldAdapter.walkSteepestDescentAim(
         }
         if (ChunkedFlowFieldAdapter.singleTilePinholeAxis(terrain, curC, curR) != 0 && clear) break
     }
-    return bestClear ?: firstHop?.takeIf { segmentClearWithHull(terrain, terrainHull, pos, it, routeR, unitRadius, fallbackHeading) }
+    return bestClear
 }
 
 /**
@@ -610,18 +608,18 @@ internal fun ChunkedFlowFieldAdapter.findInlandCoastalRecoveryAim(
                 val center = Position((nc + 0.5) * tw, (nr + 0.5) * th)
                 val dSq = ScreenPlane.distanceSquared(pos, center)
                 if (dSq <= 1.0) continue
+                val betterIfClear = bestClearAim == null ||
+                    (nRings >= reqR && bestClearRings < reqR) ||
+                    (nRings >= reqR && bestClearRings >= reqR && (nCost < bestClearCost - 1e-3f || (abs(nCost - bestClearCost) <= 1e-3f && dSq < bestClearDistSq))) ||
+                    (nRings < reqR && bestClearRings < reqR && (nRings > bestClearRings || (nRings == bestClearRings && nCost < bestClearCost)))
+                // A blocked fallback matters only until the first passable cell in this ring.
+                if (!betterIfClear) continue
                 val hullClear = segmentClearWithHull(terrain, terrainHull, pos, center, routeR, unitRadius, fallbackHeading)
                 if (hullClear) {
-                    val better = bestClearAim == null ||
-                        (nRings >= reqR && bestClearRings < reqR) ||
-                        (nRings >= reqR && bestClearRings >= reqR && (nCost < bestClearCost - 1e-3f || (abs(nCost - bestClearCost) <= 1e-3f && dSq < bestClearDistSq))) ||
-                        (nRings < reqR && bestClearRings < reqR && (nRings > bestClearRings || (nRings == bestClearRings && nCost < bestClearCost)))
-                    if (better) {
-                        bestClearAim = center
-                        bestClearRings = nRings
-                        bestClearCost = nCost
-                        bestClearDistSq = dSq
-                    }
+                    bestClearAim = center
+                    bestClearRings = nRings
+                    bestClearCost = nCost
+                    bestClearDistSq = dSq
                 } else if (bestClearAim == null) {
                     val better = bestUnblockedAim == null ||
                         nRings > bestUnblockedRings ||
@@ -649,7 +647,7 @@ internal fun ChunkedFlowFieldAdapter.segmentClearWithHull(
     terrainR: Double,
     fallbackHeading: Double = 0.0,
 ): Boolean {
-    val segmentHeading = if (ScreenPlane.distanceSquared(from, to) > 1e-8) {
+    val segmentHeading = if (terrainHull is MovementCollisionShape.Rectangle && ScreenPlane.distanceSquared(from, to) > 1e-8) {
         ScreenPlane.desired(from, to)
     } else {
         fallbackHeading

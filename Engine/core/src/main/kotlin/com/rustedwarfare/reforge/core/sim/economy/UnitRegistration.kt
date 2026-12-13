@@ -333,13 +333,15 @@ internal object UnitRegistration {
                 if (!MapBounds.containsHull(map, cand, birth.heading, shape)) return false
                 if (!UnitContact.poseFits(shape, cand, birth.heading, terrainGrid)) return false
                 val q = prodR + maxOf(40.0, latStep)
-                val nearby = state.spatialIndex.queryBounds(spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q)
-                for (i in 0 until nearby.size) {
-                    val other = nearby[i]
-                    if (!other.alive || other.carriedBy != null || other.definition.building != null) continue
-                    if (UnitContact.poseClearance(shape, cand, birth.heading, other.definition.movementCollision, other.position, other.heading) < minUnitClearance) {
-                        return false
-                    }
+                state.spatialIndex.forEachInBoundsUnordered(
+                    spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q,
+                ) { occupant ->
+                    if (occupant.alive && occupant.carriedBy == null && occupant.definition.building == null &&
+                        UnitContact.poseClearance(
+                            shape, cand, birth.heading, occupant.definition.movementCollision, occupant.position, occupant.heading,
+                        ) < minUnitClearance
+                    ) return false
+                    false
                 }
                 for (i in 0 until claimedTargets.size) {
                     if (ScreenPlane.distanceSquared(claimedTargets[i], cand) < minClaimSepSq) return false
@@ -419,16 +421,14 @@ internal object UnitRegistration {
 
         fun isUnitClear(cand: Position): Boolean {
             val q = slotSpacing
-            val nearby = state.spatialIndex.queryBounds(
-                spatialLayer,
-                cand.x - q, cand.x + q,
-                cand.y - q, cand.y + q,
-            )
-            for (i in 0 until nearby.size) {
-                val other = nearby[i]
-                if (!other.alive || other.carriedBy != null || other.definition.building != null) continue
-                val minSep = prodR + UnitContact.boundingRadius(other.definition.movementCollision) + 2.5
-                if (ScreenPlane.distanceSquared(other.position, cand) < minSep * minSep) return false
+            state.spatialIndex.forEachInBoundsUnordered(
+                spatialLayer, cand.x - q, cand.x + q, cand.y - q, cand.y + q,
+            ) { occupant ->
+                if (occupant.alive && occupant.carriedBy == null && occupant.definition.building == null) {
+                    val minSep = prodR + UnitContact.boundingRadius(occupant.definition.movementCollision) + 2.5
+                    if (ScreenPlane.distanceSquared(occupant.position, cand) < minSep * minSep) return false
+                }
+                false
             }
             for (i in claimedTargets.indices) {
                 if (ScreenPlane.distanceSquared(claimedTargets[i], cand) < occupiedR2) return false
