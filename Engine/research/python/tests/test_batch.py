@@ -97,6 +97,56 @@ class BatchTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(self.plan, self.root / "copy")
 
+    def test_rejects_old_format_wrong_build_bad_checksum_and_missing_artifacts(self):
+        plan(self.plan, [self.request])
+        base_doc = read_record(self.plan)
+
+        # 1. Valid checksum but unsupported legacy format must be refused before creating destination.
+        legacy_plan = self.root / "legacy-plan.json"
+        batch._write(legacy_plan, dict(format="march/0", samples=base_doc["samples"]))
+        legacy_dest = self.root / "legacy-out"
+        with self.assertRaisesRegex(ValueError, "Plan conflicts"):
+            run(legacy_plan, legacy_dest)
+        self.assertFalse(legacy_dest.exists())
+
+        # 2. Valid checksum and march/1 format but wrong build identity must be refused cleanly.
+        wrong_build_doc = json.loads(json.dumps(base_doc))
+        wrong_build_doc["samples"][0]["input"]["effective"]["gitSha"] = "0" * 40
+        wrong_build_doc["samples"][0]["key"] = batch._key(wrong_build_doc["samples"][0]["input"])
+        wrong_build_plan = self.root / "wrong-build-plan.json"
+        batch._write(wrong_build_plan, wrong_build_doc)
+        wrong_build_dest = self.root / "wrong-build-out"
+        with self.assertRaisesRegex(ValueError, "Plan conflicts"):
+            run(wrong_build_plan, wrong_build_dest)
+        self.assertFalse(wrong_build_dest.exists())
+
+        # 3. Valid JSON with tampered checksum in start.json / end.json must be refused.
+        run(self.plan, self.results)
+        attempt_dir = self.results / "samples/000000/000001"
+        for marker_name in ("start.json", "end.json"):
+            marker_path = attempt_dir / marker_name
+            original = marker_path.read_bytes()
+            tampered = json.loads(original)
+            tampered["checksum"] = "0" * 64
+            marker_path.write_text(json.dumps(tampered), encoding="utf8")
+            try:
+                with self.assertRaisesRegex(ValueError, "Invalid record"):
+                    run(self.plan, self.results)
+            finally:
+                marker_path.write_bytes(original)
+
+        # 4. Missing any required result artifact must be refused on resume.
+        result_dir = attempt_dir / "result"
+        for artifact_name in ("ExperimentManifest.json", "match-0.jsonl.gz", "metrics.jsonl", "summary.csv"):
+            artifact_path = result_dir / artifact_name
+            backup = self.root / f"backup-{artifact_name}"
+            artifact_path.rename(backup)
+            try:
+                with self.assertRaises(FileNotFoundError):
+                    run(self.plan, self.results)
+            finally:
+                backup.rename(artifact_path)
+
 
 class PairedResultsTest(unittest.TestCase):
     def test_paired_reduction_checks_history_and_trace_before_counting(self):
