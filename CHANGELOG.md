@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.40 (2026-12-13 17:08)
+
+### 新增
+
+- **离线 SQLite 样本索引**：在 `Engine/research/python/rwre_client/index.py` 新增纯 Python 标准库 `sqlite3` 离线只读派生索引模块与 CLI（`python -B -m rwre_client.index rebuild|dump|query|paired`），不启动 JVM 也不修改源批次目录。
+  - 从磁盘 `plan.json` 与 `samples/` 原子重建 `plans`、`samples`、`attempts`、`effective_results` 四层表，支持多批次共库隔离，删库后可无损幂等重建，并与 `rwre_client.paired` 配对分位数和缺对统计保持逐项一致。
+  - 区分档案内部自洽与显式传入的预期构建身份（未提供时标 `unverified`），支持只读锁探测区分活写入与已中断、按明确超时错误细分 `timeout`，并在默认严格拒绝与显式 `--audit` 异常隔离两种模式下防止损坏或重复尝试混入有效结果。
+
+### 技术
+
+- **索引测试与套件登记**：新增 `Engine/research/python/tests/test_index.py` 并注册至 `SimulationTest/public/suites/tooling.json`，覆盖空库重建幂等、配对对账、故障重试去重、活写入检测与多批次共库隔离。
+
+---
+
 ## v0.9.39 (2026-12-13 16:41)
 
 ### 技术
