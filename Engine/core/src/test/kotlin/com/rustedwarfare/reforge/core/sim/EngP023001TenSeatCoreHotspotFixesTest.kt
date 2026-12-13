@@ -4,13 +4,27 @@ import com.rustedwarfare.reforge.core.ai.AiCommandSink
 import com.rustedwarfare.reforge.core.ai.AiController
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
-import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import kotlin.test.*
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP023001TenSeatCoreHotspotFixesTest {
+
+    @Test
+    fun allocationMedianRequiresEverySampleAndRespectsStrictBounds() {
+        for (limit in listOf(300_000L, 450_000L)) {
+            val below = longArrayOf(limit + 1, 0, limit - 1)
+            assertEquals(limit - 1, checkedAllocationMedian(below, limit))
+            assertFailsWith<AssertionError> { checkedAllocationMedian(longArrayOf(limit), limit) }
+            assertFailsWith<IllegalStateException> { checkedAllocationMedian(longArrayOf(0, -1, 0), limit) }
+            assertFailsWith<IllegalStateException> { checkedAllocationMedian(longArrayOf(-1, -1, 0), limit) }
+        }
+        assertEquals(0L, benchmarkDelta(1, 1))
+        assertEquals(-1L, benchmarkDelta(-1, -1))
+        assertEquals(-1L, benchmarkDelta(-1, 8))
+        assertEquals(-1L, benchmarkDelta(3, 2))
+    }
 
     private fun tick(index: Long): Step = Step(index, 1.0, "sim-tick")
 
@@ -308,27 +322,16 @@ class EngP023001TenSeatCoreHotspotFixesTest {
             val warmed = BuildingTerrain.fromLive(map350, twoLive, baseBt)
             BuildingTerrain.fromLive(map350, allLive, warmed)
 
-            val threadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-            if (threadBean != null && threadBean.isThreadAllocatedMemorySupported) {
-                if (!threadBean.isThreadAllocatedMemoryEnabled) {
-                    threadBean.isThreadAllocatedMemoryEnabled = true
-                }
-                val samples = LongArray(5)
-                var prev = baseBt
-                for (i in samples.indices) {
-                    val subset = if (i % 2 == 0) twoLive else allLive
-                    val beforeBytes = threadBean.getThreadAllocatedBytes(Thread.currentThread().threadId())
-                    prev = BuildingTerrain.fromLive(map350, subset, prev)
-                    val afterBytes = threadBean.getThreadAllocatedBytes(Thread.currentThread().threadId())
-                    samples[i] = (afterBytes - beforeBytes).coerceAtLeast(0L)
-                }
-                samples.sort()
-                val medianBytes = samples[samples.size / 2]
-                assertTrue(
-                    medianBytes < 300_000L,
-                    "Expected 350x350 BuildingTerrain.fromLive median heap allocation < 300 KB (vs ~2.8 MB baseline), got $medianBytes bytes",
-                )
+            val counter = BenchmarkCounter()
+            val samples = LongArray(5)
+            var prev = baseBt
+            for (i in samples.indices) {
+                val subset = if (i % 2 == 0) twoLive else allLive
+                val beforeBytes = counter.read()
+                prev = BuildingTerrain.fromLive(map350, subset, prev)
+                samples[i] = benchmarkDelta(beforeBytes, counter.read())
             }
+            checkedAllocationMedian(samples, 300_000L)
         } finally {
             sim.close()
         }

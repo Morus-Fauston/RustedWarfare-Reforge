@@ -11,6 +11,39 @@ import com.rustedwarfare.reforge.client.session.*
 
 class EngP023003BattlefieldRenderDeepModulesTest {
 
+    @Test
+    fun fogWindowRejectsUnavailableCountersAndAllocationAtLimit() {
+        val real = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val unsupported = object : com.sun.management.ThreadMXBean by real {
+            override fun isThreadAllocatedMemorySupported() = false
+        }
+        assertFailsWith<IllegalStateException> { requireFogCounter(null) }
+        assertFailsWith<IllegalStateException> { requireFogCounter(unsupported) }
+        checkFogAllocation(4, 4)
+        checkFogAllocation(0, 1_199_999)
+        for ((start, end) in listOf(-1L to -1L, -1L to 0L, 1L to -1L, 2L to 1L)) {
+            assertFailsWith<IllegalStateException> { checkFogAllocation(start, end) }
+        }
+        assertFailsWith<AssertionError> { checkFogAllocation(0, 1_200_000) }
+    }
+
+    private fun requireFogCounter(counter: com.sun.management.ThreadMXBean?): com.sun.management.ThreadMXBean {
+        val threadBean = checkNotNull(counter) {
+            "Fog allocation unverified: missing thread counter"
+        }
+        check(threadBean.isThreadAllocatedMemorySupported) { "Fog allocation unverified: unsupported" }
+        if (!threadBean.isThreadAllocatedMemoryEnabled) threadBean.isThreadAllocatedMemoryEnabled = true
+        check(threadBean.isThreadAllocatedMemoryEnabled) { "Fog allocation unverified: disabled" }
+        return threadBean
+    }
+
+    private fun checkFogAllocation(start: Long, end: Long) {
+        check(start >= 0 && end >= start) { "Fog allocation unverified: start=$start end=$end" }
+        val bytes = end - start
+        println("fog tick + makeFrame threadBytes=$bytes")
+        assertTrue(bytes < 1_200_000L, "Expected fog tick + makeFrame allocation < 1200000 bytes, got $bytes")
+    }
+
     private fun loadCoreUnits(): Pair<Map<String, UnitDefinition>, MaintenanceContract> {
         val pack = when (val res = ContentLoader.loadBuiltInCorePack()) {
             is ContentResult.Success -> res.value
@@ -140,18 +173,14 @@ class EngP023003BattlefieldRenderDeepModulesTest {
                 session.select(scoutStart)
                 assertIs<ActionResult.Accepted>(session.move(Position(3500.0, 3500.0)))
 
-                val threadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-                val tid = Thread.currentThread().threadId()
-                if (threadBean != null && threadBean.isThreadAllocatedMemorySupported && !threadBean.isThreadAllocatedMemoryEnabled) {
-                    threadBean.isThreadAllocatedMemoryEnabled = true
-                }
+                val threadBean = requireFogCounter(ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
 
                 var sawIncrementalEdgeUpdate = false
                 for (step in 1..30) {
                     val prevRev = session.frame.knowledgeRevision
-                    val b0 = threadBean?.takeIf { it.isThreadAllocatedMemorySupported }?.getThreadAllocatedBytes(tid) ?: 0L
+                    val b0 = threadBean.currentThreadAllocatedBytes
                     session.tick(publishRenderFrame = true)
-                    val b1 = threadBean?.takeIf { it.isThreadAllocatedMemorySupported }?.getThreadAllocatedBytes(tid) ?: 0L
+                    val b1 = threadBean.currentThreadAllocatedBytes
                     val curFrame = session.frame
 
                     assertSame(curFrame.unitsById, curFrame.unitsById)
@@ -169,13 +198,7 @@ class EngP023003BattlefieldRenderDeepModulesTest {
                             miniSync.lastScanCellVisits in 1..2500,
                             "Expected incremental minimap sync to visit <= 2500 cells on 350x350 map, got ${miniSync.lastScanCellVisits}",
                         )
-                        if (threadBean != null && threadBean.isThreadAllocatedMemorySupported) {
-                            val stepAllocBytes = (b1 - b0).coerceAtLeast(0L)
-                            assertTrue(
-                                stepAllocBytes < 1_200_000L,
-                                "Expected 350x350 fog tick + makeFrame() to allocate < 1.2 MB (zero 4.5MB TerrainFrameCell list), got $stepAllocBytes bytes",
-                            )
-                        }
+                        checkFogAllocation(b0, b1)
                     }
 
                     if (step % 10 == 0) {

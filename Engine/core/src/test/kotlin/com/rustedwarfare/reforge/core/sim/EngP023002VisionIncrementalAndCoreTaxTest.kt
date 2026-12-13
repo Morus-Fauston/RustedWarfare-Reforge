@@ -3,13 +3,22 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
-import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import kotlin.test.*
 import com.rustedwarfare.reforge.core.sim.combat.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
 class EngP023002VisionIncrementalAndCoreTaxTest {
+
+    @Test
+    fun knowledgeLatencyLimitIsExclusive() {
+        checkVisionLatency(3.999)
+        assertFailsWith<AssertionError> { checkVisionLatency(4.0) }
+    }
+
+    private fun checkVisionLatency(medianMs: Double) {
+        assertTrue(medianMs < 4.0, "Expected prepareAutomaticKnowledge median < 4.0 ms, got $medianMs")
+    }
 
     private fun tick(index: Long): Step = Step(index, 1.0, "sim-tick")
 
@@ -266,39 +275,25 @@ class EngP023002VisionIncrementalAndCoreTaxTest {
             for (step in 1L..6L) {
                 sim.advanceSandbox(tick(step), emptyList(), materializeObservation = false)
             }
-            val threadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
-            val tid = Thread.currentThread().threadId()
-            if (threadBean != null && threadBean.isThreadAllocatedMemorySupported && !threadBean.isThreadAllocatedMemoryEnabled) {
-                threadBean.isThreadAllocatedMemoryEnabled = true
-            }
+            val counter = BenchmarkCounter()
             val visionNanos = LongArray(10)
             val visionBytes = LongArray(10)
             for (i in 0 until 10) {
-                val beforeB = threadBean?.takeIf { it.isThreadAllocatedMemorySupported }?.getThreadAllocatedBytes(tid) ?: 0L
+                val beforeB = counter.read()
                 val t0 = System.nanoTime()
                 val commit = checkNotNull(sim.matchRules.prepareAutomaticKnowledge())
                 val dt = System.nanoTime() - t0
-                val afterB = threadBean?.takeIf { it.isThreadAllocatedMemorySupported }?.getThreadAllocatedBytes(tid) ?: 0L
+                val afterB = counter.read()
                 commit.stores.values.forEach { it.close() }
                 visionNanos[i] = dt
-                visionBytes[i] = (afterB - beforeB).coerceAtLeast(0L)
+                visionBytes[i] = benchmarkDelta(beforeB, afterB)
                 sim.advanceSandbox(tick(7L + i), emptyList(), materializeObservation = false)
             }
             visionNanos.sort()
-            visionBytes.sort()
             val medianVisionMs = visionNanos[visionNanos.size / 2] / 1_000_000.0
-            val medianVisionKb = visionBytes[visionBytes.size / 2] / 1024.0
-            println("ENG-P023-002_VISION_BENCH medianMs=${"%.3f".format(medianVisionMs)} medianBytes=${visionBytes[visionBytes.size / 2]}")
-            assertTrue(
-                medianVisionMs < 4.0,
-                "Expected 350x350 10-seat 157-unit prepareAutomaticKnowledge median < 4.0ms, got ${"%.3f".format(medianVisionMs)}ms (${medianVisionKb.toInt()} KB)",
-            )
-            if (threadBean != null && threadBean.isThreadAllocatedMemorySupported) {
-                assertTrue(
-                    visionBytes[visionBytes.size / 2] < 450_000L,
-                    "Expected 350x350 10-seat 157-unit prepareAutomaticKnowledge median allocation < 450 KB (no 490KB groundGids copy or 30k VisionCell lists), got ${visionBytes[visionBytes.size / 2]} bytes",
-                )
-            }
+            println("ENG-P023-002_VISION_BENCH medianMs=${"%.3f".format(medianVisionMs)}")
+            checkVisionLatency(medianVisionMs)
+            checkedAllocationMedian(visionBytes, 450_000L)
         } finally {
             sim.close()
         }
