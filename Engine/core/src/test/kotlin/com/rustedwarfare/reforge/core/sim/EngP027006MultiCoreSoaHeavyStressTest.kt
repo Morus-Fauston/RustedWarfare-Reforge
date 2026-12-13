@@ -204,6 +204,10 @@ class EngP027006MultiCoreSoaHeavyStressTest {
             )
             assertEquals(500, summary.aliveCount, "$label must keep all 500 units alive")
             assertTrue(summary.movedCount >= 200, "$label must make real fleet progress (moved=${summary.movedCount}/500)")
+            println(
+                "config=$label steps=120 onStepAdvanceAndHashMs=${summary.elapsedMs} " +
+                    "chain=${summary.perTickChainHash} final=${summary.finalHash}",
+            )
             results[label] = summary
         }
         val full = results.getValue("ORCA+Soft(adaptive=true,K=24,1T)")

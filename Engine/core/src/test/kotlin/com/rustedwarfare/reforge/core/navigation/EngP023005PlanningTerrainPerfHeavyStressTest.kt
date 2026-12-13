@@ -137,7 +137,10 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
                 fullAllocBytes = allocFull
             }
             finalFullTerrain = fullTerrain
-            println("terrain round=$round inc=[$allocBeforeInc,$allocAfterInc] full=[$allocBeforeFull,$allocAfterFull]")
+            println(
+                "terrain round=$round incNs=$elapsedInc fullNs=$elapsedFull " +
+                    "inc=[$allocBeforeInc,$allocAfterInc] full=[$allocBeforeFull,$allocAfterFull]",
+            )
             if (allocInc < 0 || allocFull <= 0) invalidRounds.add(round)
         }
 
@@ -150,7 +153,10 @@ class EngP023005PlanningTerrainPerfHeavyStressTest {
             bestIncNs <= bestFullNs * 0.20,
             "Expected 100-step 350x350 incremental update time <= 20% of full rebuild (>= 80% reduction): inc=${bestIncNs / 1_000_000.0}ms vs full=${bestFullNs / 1_000_000.0}ms",
         )
-        println("terrain bestIncNs=$bestIncNs bestFullNs=$bestFullNs")
+        println(
+            "terrain bestIncNs=$bestIncNs bestFullNs=$bestFullNs " +
+                "incBytesAtBestTime=$incAllocBytes fullBytesAtBestTime=$fullAllocBytes",
+        )
         check(invalidRounds.isEmpty()) { "Allocation unverified in rounds $invalidRounds" }
         checkAllocationRatio(incAllocBytes, fullAllocBytes)
     }
