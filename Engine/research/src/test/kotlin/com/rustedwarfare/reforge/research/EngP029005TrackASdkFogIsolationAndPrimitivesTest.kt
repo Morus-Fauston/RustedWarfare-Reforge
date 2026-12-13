@@ -36,7 +36,10 @@ import com.rustedwarfare.reforge.core.sim.enableStepDiagnostics
 import com.rustedwarfare.reforge.core.sim.TimeModel
 import com.rustedwarfare.reforge.core.sim.UnitSpawn
 import com.sun.management.ThreadMXBean
+import java.lang.classfile.ClassFile
+import java.lang.classfile.constantpool.StringEntry
 import java.lang.management.ManagementFactory
+import java.lang.ref.Reference
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -58,6 +61,33 @@ import kotlin.test.assertTrue
  *    and stateless `KinematicGeometryPrimitives`.
  */
 class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
+    // A first C2 request can resolve every string literal of the declaring class on the
+    // calling thread, even for unreachable error branches. Read the compiled constants
+    // so edits to those messages do not require a matching list of test literals.
+    private fun pinAllocationTestLiterals(workload: Class<*>): List<String> {
+        val reader = ClassFile.of()
+        val owners = listOf(
+            javaClass,
+            workload,
+            OrcaLinearProgram::class.java,
+            UnifiedCapsuleKernel::class.java,
+            KinematicGeometryPrimitives::class.java,
+        )
+        return buildList {
+            fun pin(owner: Class<*>, resource: String) {
+                val bytes = checkNotNull(owner.getResourceAsStream(resource)) {
+                    "SP-3 unverified: missing allocation workload class $resource"
+                }.use { it.readBytes() }
+                for (entry in reader.parse(bytes).constantPool()) {
+                    if (entry is StringEntry) add(entry.stringValue().intern())
+                }
+            }
+            for (owner in owners) pin(owner, owner.name.substringAfterLast('.') + ".class")
+            // Kotlin file facade for the top-level LP helpers.
+            pin(OrcaLinearProgram::class.java, "LocomotionOrcaLpKt.class")
+        }
+    }
+
     private fun coreDefinitions(): Map<String, UnitDefinition> =
         (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value.units
 
@@ -587,12 +617,14 @@ class EngP029005TrackASdkFogIsolationAndPrimitivesTest {
             return sink
         }
 
+        val pinned = pinAllocationTestLiterals(workload.javaClass)
         val iterations = 10_000
         repeat(10) { assertTrue(runZeroAllocWorkload(iterations).isFinite()) }
         check(mx.currentThreadAllocatedBytes >= 0L) { "SP-3 unverified: allocation counter unavailable" }
         val beforeBytes = mx.currentThreadAllocatedBytes
         val measured = runZeroAllocWorkload(iterations)
         val afterBytes = mx.currentThreadAllocatedBytes
+        Reference.reachabilityFence(pinned)
 
         check(beforeBytes >= 0L && afterBytes >= beforeBytes) { "SP-3 unverified: invalid allocation counters" }
         assertTrue(measured.isFinite())
