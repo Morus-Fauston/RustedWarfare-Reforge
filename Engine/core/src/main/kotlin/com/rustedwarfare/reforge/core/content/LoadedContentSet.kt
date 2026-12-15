@@ -23,6 +23,23 @@ class LoadedContentSet internal constructor(
     val unitAliases: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(unitAliases))
     val openingPack: LoadedContentPack? = this.packages.singleOrNull { it.opening != null }
 
+    /** Effective order plus the closure of checked bytes, independent of absolute install location. */
+    val fingerprint: String by lazy {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun add(value: String) {
+            digest.update(value.toByteArray(Charsets.UTF_8))
+            digest.update(0.toByte())
+        }
+        for (pack in this.packages) {
+            add(pack.id)
+            for (source in pack.sources.sortedBy { pack.root.relativize(it.path).joinToString("/") }) {
+                add(pack.root.relativize(source.path).joinToString("/"))
+                add(source.sha256)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     fun resolveUnitId(rawId: String): String? =
         CoreModCatalog.resolveUnitId(rawId, units, unitAliases)
 

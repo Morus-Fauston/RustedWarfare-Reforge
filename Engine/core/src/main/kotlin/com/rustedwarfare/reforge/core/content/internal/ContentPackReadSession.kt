@@ -17,7 +17,7 @@ import java.nio.file.Path
  * - Top-level exit still performs one fresh, uncached [LoadedContentPack.verifyStable] /
  *   [LoadedContentSet.verifyStable] TOCTOU pass over all captured sources.
  */
-internal class ContentPackReadSession(val root: Path) : (Path) -> Unit {
+internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
     data class CachedPng(
         val identity: ContentSourceIdentity,
         val decoded: DecodedPngMetadata,
@@ -115,6 +115,7 @@ internal class ContentPackReadSession(val root: Path) : (Path) -> Unit {
             reject(ContentErrorCode.UNSUPPORTED_ENCODING, normalized, reason = "Expected UTF-8 content")
         }
         val cached = CachedUtf8(identity, text)
+        inspection?.sources?.put(normalized, text)
         utf8Cache[normalized] = cached
         return cached
     }

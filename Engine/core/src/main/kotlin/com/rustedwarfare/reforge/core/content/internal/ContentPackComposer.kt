@@ -6,7 +6,7 @@ import java.util.TreeSet
 
 /** Operates only on already parsed immutable declarations; no file or renderer access. */
 internal object ContentPackComposer {
-    fun compose(packs: List<LoadedContentPack>, errorPath: Path): LoadedContentSet {
+    fun compose(packs: List<LoadedContentPack>, errorPath: Path, onFailure: ((ContentError) -> Unit)? = null): LoadedContentSet {
         if (packs.isEmpty()) reject(ContentErrorCode.MISSING_REQUIRED_FIELD, errorPath, field = "contentPacks", reason = "Select at least one package")
         val byId = linkedMapOf<String, LoadedContentPack>()
         for (pack in packs) {
@@ -21,23 +21,9 @@ internal object ContentPackComposer {
                 reject(ContentErrorCode.BAD_REFERENCE, pack.manifest, field = "replacements", ref = contentId,
                     reason = "Target package ${target.targetPackId} does not declare ${target.targetContentId}")
         }
-        val remaining = byId.mapValues { it.value.dependencies.size }.toMutableMap()
-        val consumers = mutableMapOf<String, MutableList<String>>()
-        for (pack in packs) for (dependency in pack.dependencies)
-            consumers.getOrPut(dependency) { mutableListOf() }.add(pack.id)
-        val ready = TreeSet(remaining.filterValues { it == 0 }.keys)
-        val ordered = mutableListOf<LoadedContentPack>()
-        while (ready.isNotEmpty()) {
-            val id = ready.pollFirst()
-            ordered += byId.getValue(id)
-            for (consumer in consumers[id].orEmpty()) {
-                val count = remaining.getValue(consumer) - 1
-                remaining[consumer] = count
-                if (count == 0) ready += consumer
-            }
-        }
+        val ordered = dependencyOrder(byId)
         if (ordered.size != packs.size) {
-            val cyclic = remaining.filterValues { it > 0 }.keys.sorted()
+            val cyclic = (byId.keys - ordered.map { it.id }.toSet()).sorted()
             reject(ContentErrorCode.BAD_REFERENCE, byId.getValue(cyclic.first()).manifest, field = "dependencies",
                 ref = cyclic.joinToString(), reason = "Cyclic enabled package dependencies")
         }
@@ -52,12 +38,7 @@ internal object ContentPackComposer {
         for (pack in ordered) {
             for ((id, unit) in pack.units) {
                 val previous = provenance[id]
-                val target = pack.replacements[id]
-                if (previous != null && (target == null || target.targetPackId != previous.packageId || target.targetContentId != id))
-                    reject(ContentErrorCode.IDENTITY_CONFLICT, pack.manifest, field = "replacements", ref = id,
-                        reason = "Duplicate unit must explicitly replace its current source package ${previous.packageId}")
-                if (target != null && previous == null)
-                    reject(ContentErrorCode.BAD_REFERENCE, pack.manifest, field = "replacements", ref = id, reason = "Replacement target is absent")
+                replacementError(pack, id, previous?.packageId)?.let { throw ContentReadException(it) }
                 units[id] = unit
                 provenance[id] = ContentProvenance(pack.id, pack.unitFiles[id] ?: pack.manifest,
                     previous?.let { it.replacedPackageIds + it.packageId }.orEmpty())
@@ -75,7 +56,39 @@ internal object ContentPackComposer {
                     reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between declarations")
             }
         }
-        val sealedUnits = ContentSetValidator.validateCompositionAndSeal(units, provenance, byId)
+        val sealedUnits = ContentSetValidator.validateCompositionAndSeal(units, provenance, byId, onFailure)
         return LoadedContentSet(ordered, sealedUnits, provenance, sources.values.toList(), unitAliases)
+    }
+
+    fun dependencyOrder(byId: Map<String, LoadedContentPack>): List<LoadedContentPack> {
+        val remaining = byId.mapValues { it.value.dependencies.size }.toMutableMap()
+        val consumers = mutableMapOf<String, MutableList<String>>()
+        for (pack in byId.values) for (dependency in pack.dependencies)
+            consumers.getOrPut(dependency) { mutableListOf() }.add(pack.id)
+        val ready = TreeSet(remaining.filterValues { it == 0 }.keys)
+        val ordered = mutableListOf<LoadedContentPack>()
+        while (ready.isNotEmpty()) {
+            val id = ready.pollFirst()
+            ordered += byId.getValue(id)
+            for (consumer in consumers[id].orEmpty()) {
+                val count = remaining.getValue(consumer) - 1
+                remaining[consumer] = count
+                if (count == 0) ready += consumer
+            }
+        }
+        return ordered
+    }
+
+    fun replacementError(pack: LoadedContentPack, id: String, previous: String?): ContentError? {
+        val target = pack.replacements[id]
+        if (previous != null && (target == null || target.targetPackId != previous || target.targetContentId != id)) {
+            return ContentError(ContentErrorCode.IDENTITY_CONFLICT, pack.manifest.toString(), field = "replacements",
+                objectRef = id, reason = "Duplicate unit must explicitly replace its current source package $previous")
+        }
+        if (target != null && previous == null) {
+            return ContentError(ContentErrorCode.BAD_REFERENCE, pack.manifest.toString(), field = "replacements",
+                objectRef = id, reason = "Replacement target is absent")
+        }
+        return null
     }
 }

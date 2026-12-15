@@ -77,6 +77,7 @@ internal object ContentPackReader {
     fun read(
         path: Path,
         verifyFinalStability: Boolean = true,
+        inspection: PackInspection? = null,
         onSessionStats: ((pngDecodes: Int, realPathCalls: Int) -> Unit)? = null,
     ): LoadedContentPack {
         val manifest = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
@@ -88,7 +89,8 @@ internal object ContentPackReader {
         if (manifest.fileName?.toString() !in manifestNames)
             reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json or pack.hjson")
         val root = manifest.parent
-        val session = ContentPackReadSession(root)
+        inspection?.manifest = manifest
+        val session = ContentPackReadSession(root, inspection)
         session.requireOrdinary(manifest)
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
         fun recordIdentity(identity: ContentSourceIdentity) {
@@ -108,22 +110,40 @@ internal object ContentPackReader {
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest,
                 reason = "Invalid package metadata at ${failure.line}:${failure.column}: ${failure.message}")
         }
+        inspection?.locateFields(manifest, parsed)
+        if (inspection != null && parsed.isObject) {
+            inspection.declaredId = parsed.asObject().singleOrNull { it.name == "id" }?.value
+                ?.takeIf { it.isString }?.asString()?.takeIf(ContentPatterns.PACKAGE_ID_REGEX::matches)
+        }
         val metadata = objectFields(parsed, setOf("format", "id", "name", "units", "dependencies", "replacements", "opening",
-            "singleSelectionButton"), manifest)
+            "singleSelectionButton"), manifest, inspection = inspection)
         fun string(value: JsonValue?, field: String): String {
             if (value == null) reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = field, reason = "Required package field")
             if (!value.isString || value.asString().isBlank() || value.asString().any(Char::isISOControl))
                 reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = field, reason = "Expected nonblank text without control characters")
             return value.asString()
         }
-        val format = string(metadata.get("format"), "format")
-        if (format !in supportedPackFormats)
-            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "format", reason = "Expected rw-reforge.content-pack.v1 or v2")
+        // Independent metadata branches can fail together. Never use missing values to build a package.
+        fun <T : Any> inspect(read: () -> T): T? = try {
+            read()
+        } catch (failure: ContentReadException) {
+            inspection?.record(failure.error) ?: throw failure
+            null
+        }
+        val format = inspect {
+            string(metadata.get("format"), "format").also {
+                if (it !in supportedPackFormats)
+                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "format", reason = "Expected rw-reforge.content-pack.v1 or v2")
+            }
+        }
         val isV2Pack = format == "rw-reforge.content-pack.v2"
-        val id = string(metadata.get("id"), "id")
-        if (!ContentPatterns.PACKAGE_ID_REGEX.matches(id))
-            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "id", reason = "Expected a stable lowercase package ID")
-        val name = string(metadata.get("name"), "name")
+        val id = inspect {
+            string(metadata.get("id"), "id").also {
+                if (!ContentPatterns.PACKAGE_ID_REGEX.matches(it))
+                    reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "id", reason = "Expected a stable lowercase package ID")
+            }
+        }
+        val name = inspect { string(metadata.get("name"), "name") }
         fun packageReferenceId(value: JsonValue?, field: String): String {
             val result = string(value, field)
             if (!ContentPatterns.PACKAGE_ID_REGEX.matches(result))
@@ -155,65 +175,100 @@ internal object ContentPackReader {
             return value.asArray().toList()
         }
         val dependencies = mutableListOf<String>()
-        for ((index, value) in optionalArray("dependencies").withIndex()) {
-            val dependency = packageReferenceId(value, "dependencies[$index]")
-            if (dependency in dependencies) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "dependencies[$index]",
-                ref = dependency, reason = "Duplicate dependency")
-            dependencies += dependency
+        val dependencyEntries = inspect { optionalArray("dependencies") }
+        for ((index, value) in dependencyEntries.orEmpty().withIndex()) {
+            try {
+                val dependency = packageReferenceId(value, "dependencies[$index]")
+                if (dependency in dependencies) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "dependencies[$index]",
+                    ref = dependency, reason = "Duplicate dependency")
+                dependencies += dependency
+            } catch (failure: ContentReadException) {
+                if (inspection == null) throw failure
+                inspection.record(failure.error)
+            }
         }
+        inspection?.dependencies = dependencies
         val replacements = linkedMapOf<String, ContentReplacement>()
-        for ((index, value) in optionalArray("replacements").withIndex()) {
-            val field = "replacements[$index]"
-            val entry = objectFields(value, setOf("contentId", "targetPackId", "targetContentId"), manifest, field)
-            val contentId = unitReferenceId(entry.get("contentId"), "$field.contentId")
-            val targetPack = packageReferenceId(entry.get("targetPackId"), "$field.targetPackId")
-            val targetContent = unitReferenceId(entry.get("targetContentId"), "$field.targetContentId")
-            if (targetPack == id || targetPack !in dependencies)
-                reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.targetPackId", ref = targetPack,
-                    reason = "A replacement target must be a declared direct dependency other than this package")
-            if (targetContent != contentId)
-                reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.targetContentId", ref = targetContent,
-                    reason = "Replacement must retain the runtime content ID")
-            if (replacements.putIfAbsent(contentId, ContentReplacement(targetPack, targetContent)) != null)
-                reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.contentId", ref = contentId,
-                    reason = "Duplicate replacement declaration")
+        for ((index, value) in inspect { optionalArray("replacements") }.orEmpty().withIndex()) {
+            try {
+                val field = "replacements[$index]"
+                val entry = objectFields(value, setOf("contentId", "targetPackId", "targetContentId"), manifest, field, inspection)
+                val contentId = inspect { unitReferenceId(entry.get("contentId"), "$field.contentId") }
+                val targetPack = inspect {
+                    packageReferenceId(entry.get("targetPackId"), "$field.targetPackId").also {
+                        if (it == id || (dependencyEntries != null && it !in dependencies))
+                            reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.targetPackId", ref = it,
+                                reason = "A replacement target must be a declared direct dependency other than this package")
+                    }
+                }
+                val targetContent = inspect {
+                    unitReferenceId(entry.get("targetContentId"), "$field.targetContentId").also {
+                        if (contentId != null && it != contentId)
+                            reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "$field.targetContentId", ref = it,
+                                reason = "Replacement must retain the runtime content ID")
+                    }
+                }
+                if (contentId == null || targetPack == null || targetContent == null) continue
+                if (replacements.putIfAbsent(contentId, ContentReplacement(targetPack, targetContent)) != null)
+                    reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.contentId", ref = contentId,
+                        reason = "Duplicate replacement declaration")
+            } catch (failure: ContentReadException) {
+                if (inspection == null) throw failure
+                inspection.record(failure.error)
+            }
         }
         val entries = metadata.get("units")
             ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
-        if (!entries.isArray || (!isV2Pack && entries.asArray().isEmpty))
+        if (!entries.isArray || (format != null && !isV2Pack && entries.asArray().isEmpty))
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
         val files = mutableSetOf<Path>()
         val units = linkedMapOf<String, UnitDefinition>()
         val unitFiles = linkedMapOf<String, Path>()
         val unitFieldOrigins = linkedMapOf<String, Map<Pair<String, String>, UnitSourceReader.Origin>>()
+        // The default entry capability depends on the format version.
+        if (format == null) throw ContentReadException(checkNotNull(inspection).errors.first())
         for ((index, entry) in entries.asArray().withIndex()) {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
-            val field = "units[$index]"
-            val spec = objectFields(entry, setOf("type", "file"), manifest, field)
-            val capability = if (isV2Pack && spec.get("type") == null) "unit" else string(spec.get("type"), "$field.type")
-            val reader = capabilityReaders[capability]
-                ?: reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.type",
-                    reason = "Expected an implemented unit capability")
-            val reference = string(spec.get("file"), "$field.file")
-            val input = packagePath(reference, "$field.file")
-            if (input.fileName.toString().substringAfterLast('.') !in supportedUnitExtensions)
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
-            if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
-                reason = "Duplicate package entry")
-            val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
-            val definition = loaded.definition
-            for (source in loaded.sources) session.requireOrdinary(source.path)
-            if (units.putIfAbsent(definition.id, definition) != null)
-                reject(ContentErrorCode.IDENTITY_CONFLICT, input, "core", "name", definition.id, "Duplicate logical content ID inside package $id")
-            unitFiles[definition.id] = input
-            if (loaded.fieldOrigins.isNotEmpty()) unitFieldOrigins[definition.id] = loaded.fieldOrigins
-            for (source in loaded.sources) {
-                val previous = sources.putIfAbsent(source.path, source)
-                if (previous != null && previous != source)
-                    reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between entries")
+            try {
+                val field = "units[$index]"
+                val spec = objectFields(entry, setOf("type", "file"), manifest, field, inspection)
+                val reader = inspect {
+                    val capability = if (isV2Pack && spec.get("type") == null) "unit" else string(spec.get("type"), "$field.type")
+                    capabilityReaders[capability]
+                        ?: reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.type",
+                            reason = "Expected an implemented unit capability")
+                }
+                val reference = string(spec.get("file"), "$field.file")
+                val input = packagePath(reference, "$field.file")
+                if (input.fileName.toString().substringAfterLast('.') !in supportedUnitExtensions)
+                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
+                if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
+                    reason = "Duplicate package entry")
+                if (reader == null) continue
+                val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
+                val definition = loaded.definition
+                for (source in loaded.sources) session.requireOrdinary(source.path)
+                if (units.putIfAbsent(definition.id, definition) != null)
+                    reject(ContentErrorCode.IDENTITY_CONFLICT, input, "core", "name", definition.id, "Duplicate logical content ID inside package $id")
+                unitFiles[definition.id] = input
+                if (loaded.fieldOrigins.isNotEmpty()) unitFieldOrigins[definition.id] = loaded.fieldOrigins
+                for (source in loaded.sources) {
+                    val previous = sources.putIfAbsent(source.path, source)
+                    if (previous != null && previous != source)
+                        reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between entries")
+                }
+                validateUnitImages(definition, session, ::recordIdentity)
+            } catch (failure: ContentReadException) {
+                if (inspection == null) throw failure
+                if (failure.error !in inspection.errors) inspection.record(failure.error)
+            } catch (failure: java.io.IOException) {
+                if (inspection == null) throw failure
+                val file = (failure as? java.nio.file.FileSystemException)?.file ?: manifest.toString()
+                inspection.record(ContentError(ContentErrorCode.BAD_REFERENCE, file,
+                    field = "units[$index].file", reason = failure.message ?: "Cannot read unit"))
             }
-            validateUnitImages(definition, session, ::recordIdentity)
         }
+        inspection?.errors?.firstOrNull()?.let { throw ContentReadException(it) }
         for (pngIdentity in session.capturedPngIdentities()) {
             recordIdentity(pngIdentity)
         }
@@ -232,7 +287,7 @@ internal object ContentPackReader {
         val button = metadata.get("singleSelectionButton")?.let { declaration ->
             readSingleSelectionButton(declaration, manifest, units, ::string)
         }
-        val loaded = LoadedContentPack(root, manifest, id, name, units, sources.values.toList(), dependencies, replacements,
+        val loaded = LoadedContentPack(root, manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
             unitFiles, unitFieldOrigins, opening, button)
         onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
         if (verifyFinalStability) {
@@ -399,14 +454,19 @@ internal object ContentPackReader {
         throw ContentReadException(origins[section to field]?.locate(error, "[$section].$field") ?: error)
     }
 
-    private fun objectFields(value: JsonValue, allowed: Set<String>, file: Path, field: String? = null): JsonObject {
+    private fun objectFields(value: JsonValue, allowed: Set<String>, file: Path, field: String? = null,
+        inspection: PackInspection? = null): JsonObject {
         if (!value.isObject) reject(ContentErrorCode.MALFORMED_SYNTAX, file, field = field, reason = "Expected a metadata object")
         val result = value.asObject()
         val seen = mutableSetOf<String>()
         for (member in result) {
             val key = listOfNotNull(field, member.name).joinToString(".")
-            if (!seen.add(member.name)) reject(ContentErrorCode.IDENTITY_CONFLICT, file, field = key, reason = "Duplicate metadata member")
-            if (member.name !in allowed) reject(ContentErrorCode.UNSUPPORTED_FIELD, file, field = key, reason = "Unsupported package metadata member")
+            try {
+                if (!seen.add(member.name)) reject(ContentErrorCode.IDENTITY_CONFLICT, file, field = key, reason = "Duplicate metadata member")
+                if (member.name !in allowed) reject(ContentErrorCode.UNSUPPORTED_FIELD, file, field = key, reason = "Unsupported package metadata member")
+            } catch (failure: ContentReadException) {
+                inspection?.record(failure.error) ?: throw failure
+            }
         }
         return result
     }

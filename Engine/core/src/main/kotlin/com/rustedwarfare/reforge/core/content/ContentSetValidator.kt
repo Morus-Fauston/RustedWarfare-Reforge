@@ -263,17 +263,22 @@ internal object ContentSetValidator {
         rawUnits: Map<String, UnitDefinition>,
         provenance: Map<String, ContentProvenance>,
         packsById: Map<String, LoadedContentPack>,
+        onFailure: ((ContentError) -> Unit)? = null,
     ): SealedUnitDefinitionMap {
         val units = LinkedHashMap<String, UnitDefinition>(rawUnits)
-        for ((id, unit) in units) {
+        var firstFailure: ContentReadException? = null
+        fun collect(failure: ContentReadException) {
+            if (onFailure == null) throw failure
+            onFailure(failure.error)
+            if (firstFailure == null) firstFailure = failure
+        }
+        fun validateUnitReferences(id: String, unit: UnitDefinition) {
             val source = provenance.getValue(id)
-            fun bad(target: String, field: String, reason: String): Nothing = reject(
-                ContentErrorCode.BAD_REFERENCE,
-                source.entryPath,
-                field = field,
-                ref = target,
-                reason = reason,
-            )
+            fun bad(target: String, field: String, reason: String) {
+                val error = ContentError(ContentErrorCode.BAD_REFERENCE, source.entryPath.toString(),
+                    field = field, objectRef = target, reason = reason)
+                collect(ContentReadException(error))
+            }
             if (unit.attachmentLayout != null && !ModularSpiderRules.supportsChassis(unit)) {
                 reject(
                     ContentErrorCode.UNSUPPORTED_FEATURE,
@@ -388,6 +393,7 @@ internal object ContentSetValidator {
                         !product.build.rate.isFinite() || product.build.rate <= 0f
                     ) {
                         bad(target, "productionUnits", "Production target must exist with build metadata in the final set")
+                        return@forEach
                     }
                     if (customMobileFactory) {
                         val media = if (unit.movement.type == MovementType.WATER) {
@@ -423,6 +429,14 @@ internal object ContentSetValidator {
             }
         }
 
+        for ((id, unit) in units) {
+            try {
+                validateUnitReferences(id, unit)
+            } catch (failure: ContentReadException) {
+                collect(failure)
+            }
+        }
+        firstFailure?.let { throw it }
         validateAttachmentSlotRefunds(units, provenance)
 
         val economic = units.values.filter { it.className == "AuthoredEconomicBuilding" }
