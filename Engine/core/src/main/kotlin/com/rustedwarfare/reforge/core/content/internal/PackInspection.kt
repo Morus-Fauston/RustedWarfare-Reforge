@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.content.internal
 
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Source text lives only for the current scan. Never reopen a failed or redirected path for diagnostics. */
 internal class PackInspection(val input: Path) {
@@ -36,7 +37,7 @@ internal class PackInspection(val input: Path) {
             status == PackSeverity.UNSUPPORTED -> "Remove this option or use a supported content format."
             else -> "Correct the declaration and reload the full selection."
         }
-        val file = Path.of(error.file)
+        val file = Paths.get(error.file)
         issues += PackIssue(status, error.code, id, relative(file), error.section, error.field,
             line(file, error), error.objectRef, peer, null, error.reason, hint)
     }

@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.content.internal
 
 import com.rustedwarfare.reforge.core.content.*
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** Graph checks run for every independent component before sealing the complete selection. */
 internal class PackAudit(paths: List<Path>) {
@@ -10,7 +11,7 @@ internal class PackAudit(paths: List<Path>) {
 
     fun run(): PackReport {
         if (scans.isEmpty()) {
-            val empty = PackInspection(Path.of("."))
+            val empty = PackInspection(Paths.get("."))
             empty.problem("contentPacks", "Select at least one package")
             return PackReport(emptyList(), null, empty.issues)
         }
@@ -62,7 +63,7 @@ internal class PackAudit(paths: List<Path>) {
             if (stable is ContentResult.Failure) failures += stable.error
         }
         for (error in failures) {
-            val file = Path.of(error.file)
+            val file = Paths.get(error.file)
             val scan = scans.firstOrNull { file in it.sources || it.manifest == file }
                 ?: scans.firstOrNull { it.pack?.sources?.any { source -> source.path == file } == true }
                 ?: scans.first()
