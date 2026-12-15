@@ -164,6 +164,7 @@ internal class SimulationStepRunner(
                 loopTimers = loopTimers,
             )
             CohortPatrolCoordinator.advanceCohortPatrols(context, candidate.state, currentScenario.map, step.stepIndex)
+            CohortRallyCoordinator.advanceCohortRalliesAndDecoupling(context, candidate.state, currentScenario.map, step.stepIndex)
             runPostUnitStepSettlement(
                 candidate = candidate,
                 currentScenario = currentScenario,

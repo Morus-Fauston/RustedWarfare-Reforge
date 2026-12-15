@@ -333,6 +333,42 @@ data class HoldPositionAction(
     override val atStep: Long? = null,
 ) : Action
 
+enum class RallyThresholdTier(val ratio: Double, val defaultTimeoutSteps: Long?) {
+    FAST_60(0.60, 300L),
+    STANDARD_85(0.85, 450L),
+    FULL_100(1.00, null),
+}
+
+enum class RallyReleaseReason {
+    WAITING,
+    THRESHOLD_REACHED,
+    RELEASED_BY_TIMEOUT,
+    RELEASED_MANUALLY,
+}
+
+data class RallyWaitAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val unitId: String,
+    val target: Position,
+    val tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+    val timeoutSteps: Long? = tier.defaultTimeoutSteps,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    val cohortEscort: Boolean = false,
+    val append: Boolean = false,
+    val cohortBatchId: String? = null,
+) : Action
+
+data class ReleaseRallyAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val missionId: Long,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
 fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
     if (actions.isEmpty()) return emptyList()
     val batchId = if (actions.size > 1) "cohort-batch-${currentStepState.nextObjectId++}" else null
@@ -342,6 +378,7 @@ fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveR
             is MoveAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
             is AttackMoveAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
             is PatrolAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
+            is RallyWaitAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
             else -> act
         }
         val res = when {

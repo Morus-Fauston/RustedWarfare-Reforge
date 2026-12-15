@@ -56,6 +56,45 @@ internal class MovementCommandHandoff(
                 unit.taskQueue = (if (action.append) unit.taskQueue else UnitTaskQueue()).append(task)
                 ActionResult.Accepted(action.actionId)
             }
+            is RallyWaitAction -> {
+                if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
+                    return dispatcher.reject(action, "invalid-target", "Target coordinates must be finite")
+                }
+                if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                    return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
+                }
+                val isQueuedAppend = action.append && unit.tasks.isNotEmpty()
+                val rawTask = UnitTask(
+                    kind = UnitTaskKind.RALLY_WAIT,
+                    actionId = action.actionId,
+                    target = action.target,
+                    atStep = action.atStep,
+                    cohortEscort = action.cohortEscort,
+                    queuedPendingStart = isQueuedAppend,
+                    rallyTier = action.tier,
+                    rallyTimeoutSteps = action.timeoutSteps,
+                )
+                if (!isQueuedAppend) {
+                    clearQueuedTaskGroupsForUnit(unit, stepState)
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    unit.attackCommand = null
+                    unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
+                    unit.bomberApproach = null
+                    unit.cancelRoute()
+                }
+                val task = stepState.cohortMissions.registerUnitTask(
+                    unit = unit,
+                    task = rawTask,
+                    group = null,
+                    cohortBatchId = action.cohortBatchId,
+                    append = isQueuedAppend,
+                    state = stepState,
+                )
+                unit.taskQueue = (if (isQueuedAppend) unit.taskQueue else UnitTaskQueue()).append(task)
+                ActionResult.Accepted(action.actionId)
+            }
             is GuardAction -> {
                 val mapW = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
                 val mapH = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight

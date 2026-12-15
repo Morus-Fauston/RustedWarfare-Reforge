@@ -122,6 +122,20 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             }
             return applyAction(action, group = null)
         }
+        if (action is ReleaseRallyAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            val scheduledStep = action.atStep
+            if (scheduledStep != null) {
+                if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
+                    return reject(action, "past-step", "Scheduled action must belong to a future step")
+                }
+                context.scheduledActions += action
+                return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
+            }
+            return applyAction(action, group = null)
+        }
         if (blueprintCommands.isPlayerBlueprintAction(action)) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -144,7 +158,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction || action is HoldPositionAction) &&
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
             unit.definition.movement.type == MovementType.NONE
         ) {
             return reject(action, "immobile-unit", "Unit cannot move")
@@ -180,6 +194,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             return reject(action, "stale-group-move", "Selection move no longer belongs to this action")
         }
         if (action is PatrolAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
+            return reject(action, "invalid-target", "Target coordinates must be finite")
+        }
+        if (action is RallyWaitAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
             return reject(action, "invalid-target", "Target coordinates must be finite")
         }
         if (action is GuardAction) {
@@ -346,6 +363,24 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             context.invalidateObservation()
             return publishedSurrender
         }
+        if (action is ReleaseRallyAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (executionStep == null) {
+                context.materializeRetainedSnapshotsBeforeInPlaceMutation()
+            }
+            val released = context.currentStepState.cohortMissions.releaseRallyManually(actor.playerId, action.missionId)
+            if (!released) {
+                return reject(action, "invalid-rally-mission", "Rally mission is not active for this player")
+            }
+            val accepted = ActionResult.Accepted(action.actionId, listOf(Event("cohort-rally-manual-release-requested", action.missionId.toString())))
+            context.pendingActionResults += accepted
+            recordActionOwner(action, accepted)
+            context.pendingEvents += accepted.events
+            context.invalidateObservation()
+            return accepted
+        }
         if (blueprintCommands.isPlayerBlueprintAction(action)) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -394,13 +429,13 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
         }
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction || action is HoldPositionAction) &&
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
             unit.definition.movement.type == MovementType.NONE
         ) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val rawResult: ActionResult = when (action) {
-            is SurrenderAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
+            is SurrenderAction, is ReleaseRallyAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
                 error("Player-level action is handled before unit resolution")
             is UnitAction -> applyUnitAction(action, unit, currentScenario, stepState, executionStep)
             is UnloadAction -> applyUnloadAction(action, unit, currentScenario, stepState)
@@ -412,14 +447,14 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CancelUpgradeAction -> context.matchRules.applyUpgrade(action, unit, action.upgradeId, true)
             is ProduceAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, action.unitNonce)
             is CancelProductionAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, null)
-            is PatrolAction, is GuardAction, is AttackAction, is SelectAction, is StopAction, is HoldPositionAction, is MoveAction, is AttackMoveAction ->
+            is PatrolAction, is RallyWaitAction, is GuardAction, is AttackAction, is SelectAction, is StopAction, is HoldPositionAction, is MoveAction, is AttackMoveAction ->
                 movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group)
         }
         val result = when (rawResult) {
             is ActionResult.Accepted -> rawResult
             is ActionResult.Rejected -> return rawResult
         }
-        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction ||
+        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction ||
             action is StopAction || action is BuildAction || action is RepairUnitAction ||
             action is ReclaimUnitAction || action is ResumeConstructionAction || action is LoadAction ||
             (action is UnloadAction && action.unloading && action.target != null)

@@ -58,7 +58,10 @@ internal object CohortCoordinator {
         }
     }
 
-    private const val STALL_DECOUPLE_TICKS = 90L
+    internal const val STALL_DECOUPLE_TICKS = 90L
+
+    internal fun isPeerPacingDecoupled(peer: MutableUnit): Boolean =
+        peer.stalledRouteTicks >= STALL_DECOUPLE_TICKS && !peer.cohortEscortYielding
 
     /**
      * Computes generic, zero-unit-ID longitudinal wavefront escort biases $\Delta \phi_i \ge 0$

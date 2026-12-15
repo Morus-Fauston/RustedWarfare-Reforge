@@ -70,7 +70,13 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
                 val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
                 unit.updateNavigation {
-                    it.bindCommandTarget(target = target, originMoveId = task.actionId, originAtStep = task.atStep, contract = contract)
+                    it.bindCommandTarget(
+                        target = target,
+                        originMoveId = task.actionId,
+                        originAtStep = task.atStep,
+                        contract = contract,
+                        landingMember = null,
+                    )
                 }
                 unit.adoptRoute(
                     listOf(target),
@@ -400,6 +406,15 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
                     return
                 }
+                UnitTaskKind.RALLY_WAIT -> {
+                    if (head.queuedPendingStart) {
+                        unit.taskQueue = unit.taskQueue.replaceHead(head.copy(queuedPendingStart = false))
+                    }
+                    val beforeSize = unit.taskQueue.size
+                    updateRallyWaitRoute(unit, map, step.stepIndex)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
                 UnitTaskKind.ATTACK -> {
                     if (head.queuedPendingStart) {
                         val targetId = head.targetUnitId
@@ -449,6 +464,64 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     if (unit.taskQueue.size < beforeSize) continue
                     return
                 }
+            }
+        }
+    }
+
+    private fun updateRallyWaitRoute(unit: MutableUnit, map: MapDefinition, executionStep: Long) {
+        val task = unit.tasks.firstOrNull() ?: return
+        val target = checkNotNull(task.target)
+        val mission = task.cohortMissionId?.let { context.currentStepState.cohortMissions.missions[it] }
+        if (mission == null) {
+            if (CohortReceptionEvaluator.isUnitInConnectedReceptionZone(context, unit, target, map, 75.0)) {
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                unit.taskQueue = unit.taskQueue.pop()
+                return
+            }
+        } else if (unit.unitId in mission.arrivedUnitIds &&
+            kotlin.math.hypot(unit.position.x - target.x, unit.position.y - target.y) <= 36.0
+        ) {
+            context.currentStepState.movePlanning.cancel(unit.unitId)
+            unit.cancelRoute()
+            return
+        }
+        unit.requestMovement(target)
+        if (unit.moveTarget == target && unit.pathPoints.isNotEmpty()) return
+        val res = context.resolveBudgetedTacticalRoute(
+            unit = unit,
+            map = map,
+            actionId = task.actionId,
+            atStep = task.atStep,
+            target = target,
+            reason = PathSearchReason.USER_MOVE,
+            executionStep = executionStep,
+            isRepair = false,
+        )
+        when (res) {
+            TacticalRouteResolution.Pending -> Unit
+            is TacticalRouteResolution.Unreachable -> {
+                mission?.unreachableUnitIds?.add(unit.unitId)
+                unit.cancelRoute()
+            }
+            is TacticalRouteResolution.Ready -> {
+                val baseContract = task.motionContract ?: MotionContract.patrolLeg(target)
+                val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
+                unit.updateNavigation {
+                    it.bindCommandTarget(
+                        target = target,
+                        originMoveId = task.actionId,
+                        originAtStep = task.atStep,
+                        contract = contract,
+                        landingMember = null,
+                    )
+                }
+                unit.adoptRoute(
+                    res.points,
+                    context.commands.logicalRouteTarget(unit, target),
+                    context.plannedKnowledgeRevision(unit),
+                    context.plannedBuildingRevision(unit),
+                )
             }
         }
     }

@@ -75,6 +75,7 @@ internal class MatchOrderDispatcher(
     private val host: OrderDispatcherHost,
 ) {
     private val productionAndConstruction = MatchProductionAndConstructionDispatcher(host, this)
+    internal val cohortDispatcher = MatchCohortDispatcher(host, this)
 
     var lastCommandBatch: SelectionCommandBatch? = null
         internal set
@@ -935,7 +936,7 @@ internal class MatchOrderDispatcher(
         return results.lastOrNull()?.result
     }
 
-    private fun canMove(unit: UnitObservation): Boolean = host.isControllable(unit) && unit.carriedBy == null &&
+    internal fun canMove(unit: UnitObservation): Boolean = host.isControllable(unit) && unit.carriedBy == null &&
         host.scenario.unitDefinitions.getValue(unit.typeId).movement.type != MovementType.NONE
 
     private fun hasCombatWeapon(unit: UnitObservation): Boolean {

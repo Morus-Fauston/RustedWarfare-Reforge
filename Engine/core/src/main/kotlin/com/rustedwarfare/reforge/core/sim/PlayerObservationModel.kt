@@ -281,6 +281,13 @@ data class CohortMissionSummary(
     val inTransitCount: Int,
     val currentLegIndex: Int = 0,
     val lapIndex: Int = 0,
+    val rallyTier: RallyThresholdTier? = null,
+    val rallyReleaseReason: RallyReleaseReason? = null,
+    val decoupledCount: Int = 0,
+    val unreachableCount: Int = 0,
+    val engagedCount: Int = 0,
+    val missingShortfallCount: Int = 0,
+    val rallyAnchor: Position? = null,
 )
 
 class PlayerObservation internal constructor(

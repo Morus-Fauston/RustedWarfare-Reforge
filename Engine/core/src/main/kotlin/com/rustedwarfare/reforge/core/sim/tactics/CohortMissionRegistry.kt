@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.CohortMissionKind
 import com.rustedwarfare.reforge.core.sim.CohortMissionSummary
 import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.RallyReleaseReason
+import com.rustedwarfare.reforge.core.sim.RallyThresholdTier
 import com.rustedwarfare.reforge.core.sim.UnitTask
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
@@ -34,7 +36,15 @@ internal class CohortMissionRecord(
     val unreachableUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val detachedReasons: LinkedHashMap<String, CohortDetachReason> = LinkedHashMap()
     val decoupledPacingUnitIds: LinkedHashSet<String> = LinkedHashSet()
+    val stragglerLagTicksByUnit: LinkedHashMap<String, Int> = LinkedHashMap()
     val waypoints: MutableList<Position> = ArrayList(waypoints)
+    var rallyTier: RallyThresholdTier = RallyThresholdTier.STANDARD_85
+    var rallyTimeoutSteps: Long? = null
+    var rallyStartedStep: Long = -1L
+    var rallyReleaseReason: RallyReleaseReason = RallyReleaseReason.WAITING
+    var rallyEngagedCount: Int = 0
+    var rallyMissingShortfallCount: Int = 0
+    var rallyAnchor: Position? = waypoints.firstOrNull()
 
     fun recordRealArrival(unitId: String) {
         if (arrivedUnitIds.add(unitId)) {
@@ -54,6 +64,14 @@ internal class CohortMissionRecord(
             copy.unreachableUnitIds.addAll(unreachableUnitIds)
             copy.detachedReasons.putAll(detachedReasons)
             copy.decoupledPacingUnitIds.addAll(decoupledPacingUnitIds)
+            copy.stragglerLagTicksByUnit.putAll(stragglerLagTicksByUnit)
+            copy.rallyTier = rallyTier
+            copy.rallyTimeoutSteps = rallyTimeoutSteps
+            copy.rallyStartedStep = rallyStartedStep
+            copy.rallyReleaseReason = rallyReleaseReason
+            copy.rallyEngagedCount = rallyEngagedCount
+            copy.rallyMissingShortfallCount = rallyMissingShortfallCount
+            copy.rallyAnchor = rallyAnchor
         }
 
     fun toSummary(): CohortMissionSummary {
@@ -71,6 +89,13 @@ internal class CohortMissionRecord(
             inTransitCount = inTransit,
             currentLegIndex = currentLegIndex,
             lapIndex = lapIndex,
+            rallyTier = if (kind == CohortMissionKind.RALLY_WAIT) rallyTier else null,
+            rallyReleaseReason = if (kind == CohortMissionKind.RALLY_WAIT) rallyReleaseReason else null,
+            decoupledCount = decoupledPacingUnitIds.count { it in activeMembers },
+            unreachableCount = unreachableUnitIds.count { it in activeMembers },
+            engagedCount = rallyEngagedCount,
+            missingShortfallCount = rallyMissingShortfallCount,
+            rallyAnchor = if (kind == CohortMissionKind.RALLY_WAIT) rallyAnchor else null,
         )
     }
 }
@@ -103,6 +128,8 @@ internal class CohortMissionRegistry private constructor(
         val actionId: String,
         val target: Position?,
         val append: Boolean,
+        val rallyTier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+        val rallyTimeoutSteps: Long? = null,
     )
 
     fun fork(): CohortMissionRegistry {
@@ -157,6 +184,7 @@ internal class CohortMissionRegistry private constructor(
             UnitTaskKind.MOVE -> CohortMissionKind.MOVE
             UnitTaskKind.ATTACK_MOVE -> CohortMissionKind.ATTACK_MOVE
             UnitTaskKind.PATROL -> CohortMissionKind.PATROL
+            UnitTaskKind.RALLY_WAIT -> CohortMissionKind.RALLY_WAIT
             else -> return task
         }
         if (group == null && cohortBatchId == null) {
@@ -241,6 +269,8 @@ internal class CohortMissionRegistry private constructor(
             actionId = task.actionId,
             target = task.target,
             append = append,
+            rallyTier = task.rallyTier,
+            rallyTimeoutSteps = task.rallyTimeoutSteps,
         )
         return task
     }
@@ -259,10 +289,22 @@ internal class CohortMissionRegistry private constructor(
             kind = first.kind,
             initialMembers = initialMembers,
             waypoints = waypoints,
-        )
+        ).also {
+            it.rallyTier = first.rallyTier
+            it.rallyTimeoutSteps = first.rallyTimeoutSteps
+            it.rallyAnchor = first.target
+        }
         missions[mid] = record
         revision++
         return mid
+    }
+
+    fun releaseRallyManually(playerId: String, missionId: Long): Boolean {
+        val mission = missions[missionId] ?: return false
+        if (mission.actorPlayerId != playerId || mission.kind != CohortMissionKind.RALLY_WAIT) return false
+        mission.rallyReleaseReason = RallyReleaseReason.RELEASED_MANUALLY
+        revision++
+        return true
     }
 
     private fun addMemberToMission(mission: CohortMissionRecord, unitId: String, append: Boolean) {
@@ -310,6 +352,7 @@ internal class CohortMissionRegistry private constructor(
             mission.arrivedUnitIds.remove(unitId)
             mission.unreachableUnitIds.remove(unitId)
             mission.decoupledPacingUnitIds.remove(unitId)
+            mission.stragglerLagTicksByUnit.remove(unitId)
             mission.detachedReasons[unitId] = reason
             revision++
         }

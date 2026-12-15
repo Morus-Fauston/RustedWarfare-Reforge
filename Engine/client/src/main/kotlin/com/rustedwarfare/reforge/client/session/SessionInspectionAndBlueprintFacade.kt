@@ -194,6 +194,7 @@ internal object SessionInspectionAndBlueprintFacade {
         UnitTaskKind.MOVE,
         UnitTaskKind.ATTACK_MOVE,
         UnitTaskKind.PATROL,
+        UnitTaskKind.RALLY_WAIT,
         UnitTaskKind.UNLOAD,
         -> task.target
     }

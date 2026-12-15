@@ -44,7 +44,7 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
                 "Invalid task identity"
             }
             when (task.kind) {
-                UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL -> require(task.target?.let {
+                UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL, UnitTaskKind.RALLY_WAIT -> require(task.target?.let {
                     it.x.isFinite() && it.y.isFinite()
                 } == true && task.targetUnitId == null) { "Invalid point task" }
                 UnitTaskKind.GUARD -> require(
