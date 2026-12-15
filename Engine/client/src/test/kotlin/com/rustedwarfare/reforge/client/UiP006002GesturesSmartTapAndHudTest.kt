@@ -655,11 +655,11 @@ class UiP006002GesturesSmartTapAndHudTest {
             assertEquals(setOf("t1", "t2"), session.selectedIds)
             assertTrue(session.canFormationMove)
 
-            // Touch common bar exposes one-shot `choose-formation-move`; desktop hides it!
+            // Touch common bar exposes `choose-formation-deploy` (without hotkey) and desktop exposes it with `F`.
             val touchActions = HudActionProjection.projectActionList(session, touchControls = true, formationMoveMode = false)
-            assertTrue(touchActions.commonCommands.any { it.id == "choose-formation-move" })
+            assertTrue(touchActions.commonCommands.any { it.id == "choose-formation-deploy" && it.hotkey.isEmpty() })
             val desktopActions = HudActionProjection.projectActionList(session, touchControls = false, formationMoveMode = false)
-            assertTrue(desktopActions.commonCommands.none { it.id == "choose-formation-move" }, "Desktop common bar must not duplicate FormationMove")
+            assertTrue(desktopActions.commonCommands.any { it.id == "choose-formation-deploy" && it.hotkey == "F" })
 
             // Dispatch `choose-formation-move` -> enters FormationMove -> tap ground -> MoveAction(cohortEscort=true) + auto-exits!
             HudCommandDispatcher.dispatchCommonCommand(session, input, null, "choose-formation-move")
