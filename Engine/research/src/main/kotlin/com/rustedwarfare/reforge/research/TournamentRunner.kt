@@ -65,6 +65,7 @@ data class TournamentMatchRecord(
     val seatOneSurvivingValue: Double,
     val seatTwoSurvivingValue: Double,
     val finalStateSha256: String,
+    val scenarioSha256: String,
 )
 
 /** Aggregated standings, Wilson 95% confidence interval, and Elo rating for one [TournamentAgent]. */
@@ -108,7 +109,7 @@ data class TournamentReport(
     fun toMatchesCsv(): String = buildString {
         appendLine(
             "match_index,seed,seat1_player,seat2_player,seat1_agent,seat2_agent,winner_agent," +
-                "termination,steps_played,seat1_value,seat2_value,final_sha256",
+                "termination,steps_played,seat1_value,seat2_value,final_sha256,scenario_sha256",
         )
         for (m in matches) {
             append(m.matchIndex).append(',')
@@ -122,7 +123,8 @@ data class TournamentReport(
             append(m.stepsPlayed).append(',')
             append(fmt(m.seatOneSurvivingValue, 2)).append(',')
             append(fmt(m.seatTwoSurvivingValue, 2)).append(',')
-            appendLine(csvEscape(m.finalStateSha256))
+            append(csvEscape(m.finalStateSha256)).append(',')
+            appendLine(m.scenarioSha256)
         }
     }
 
@@ -329,6 +331,7 @@ object TournamentRunner {
         val seatOneId = aiSeats[0].playerId
         val seatTwoId = aiSeats[1].playerId
 
+        val scenarioHash = ResearchStateHash.scenarioSha256(scenario)
         val init = SimulationContext.initialize(scenario, config.kinematicsConfig)
         require(init is com.rustedwarfare.reforge.core.sim.InitResult.Accepted) {
             "Failed to initialize tournament scenario '${scenario.scenarioId}': $init"
@@ -375,6 +378,7 @@ object TournamentRunner {
                 seatOneSurvivingValue = seatOneVal,
                 seatTwoSurvivingValue = seatTwoVal,
                 finalStateSha256 = digest,
+                scenarioSha256 = scenarioHash,
             )
         } finally {
             ctx.close()

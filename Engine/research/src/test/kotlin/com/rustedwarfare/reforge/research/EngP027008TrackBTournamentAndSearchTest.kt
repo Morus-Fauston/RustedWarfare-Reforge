@@ -89,7 +89,7 @@ class EngP027008TrackBTournamentAndSearchTest {
         )
     }
 
-    private fun buildSymmetricSkirmishScenario(seed: Int): Scenario {
+    internal fun buildSymmetricSkirmishScenario(seed: Int): Scenario {
         val (defs, maintenance) = corePack
         val map = symmetricSkirmishMap()
         val spawns = listOf(

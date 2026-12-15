@@ -18,7 +18,7 @@ import sqlite3
 import tempfile
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from . import batch, paired
+from . import batch, ledgers, paired
 from trace_facts import check_metrics, recompute
 
 INDEX_FORMAT = "rwre-index/1"
@@ -241,6 +241,11 @@ def _inspect_complete_attempt(
         return False, "Executed inputs differ from plan.json", None
 
     try:
+        identity = ledgers.manifest_identity(manifest, receipt)
+    except ValueError as error:
+        return False, str(error), None
+
+    try:
         report = recompute(trace)
         check_metrics(report, result_dir / "metrics.jsonl")
     except Exception as exc:
@@ -250,6 +255,7 @@ def _inspect_complete_attempt(
         return False, "Final state digest differs from end.json", None
 
     return True, None, {
+        "identity": identity,
         "files": hashes,
         "environment": header.get("environment"),
         "source": report["source"],
@@ -551,6 +557,7 @@ def _scan_sample_attempts(
         eff_attempt, verified = valid_complete_payload
         vals = verified["values"]
         effective = {
+            "identity": verified["identity"],
             "status": "complete",
             "effective_attempt": eff_attempt,
             "attempt_count": len(attempt_rows),
@@ -720,6 +727,7 @@ def rebuild_index(
     plan_occurrences: Counter[str] = Counter()
     prepared_batches: List[Dict[str, Any]] = []
 
+    build = None
     for idx, root in enumerate(roots):
         plan_file = root / "plan.json"
         if not plan_file.is_file():
@@ -784,6 +792,9 @@ def rebuild_index(
                 build_mismatch_reason=build_mismatch_reason,
                 audit=audit,
             )
+            identity = effective_row.pop("identity", None)
+            if identity:
+                build = ledgers.same_build(build, identity)
             eff = receipt.get("effective", {})
             sample_entries.append({
                 "sample_row": {
@@ -799,8 +810,8 @@ def rebuild_index(
                     "match_index": int(receipt["match"]),
                     "scene_sha256": receipt["sceneSha256"],
                     "policy": str(eff.get("policy", "")),
-                    "git_sha": build_identity.get("gitSha"),
-                    "engine_version": build_identity.get("release"),
+                    "git_sha": identity[1] if identity else None,
+                    "engine_version": identity[0] if identity else None,
                     "config_json": _canonical_json(eff.get("config", {})),
                     "build_identity_json": _canonical_json(build_identity),
                     "build_match_status": build_match_status,
@@ -966,6 +977,45 @@ def rebuild_index(
         raise
 
     return query_summary(resolved_db)
+
+
+def rebuild_tournament(roots, db_path):
+    """Atomically rebuild a side-swap database and join its two assignments in SQL."""
+    roots = [Path(root).resolve() for root in roots]
+    target = Path(db_path).resolve()
+    if any(target == root or root in target.parents for root in roots):
+        raise ValueError("Tournament index must be outside input reports")
+    build, slots = ledgers.read_slots(roots)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=".rwre-tournament-")
+    os.close(fd)
+    try:
+        conn = sqlite3.connect(name)
+        try:
+            conn.execute("""CREATE TABLE matches (
+                map_id TEXT, seed INTEGER, config_a TEXT, config_b TEXT, reversed INTEGER,
+                engine_version TEXT NOT NULL, git_sha TEXT NOT NULL, result_json TEXT,
+                PRIMARY KEY (map_id, seed, config_a, config_b, reversed))""")
+            conn.executemany("INSERT INTO matches VALUES (?,?,?,?,?,?,?,?)", (
+                (*key, *build, _canonical_json(value) if value is not None else None)
+                for key, value in sorted(slots.items())
+            ))
+            conn.commit()
+            pairs = conn.execute("""
+                SELECT map_id, seed, config_a, config_b, f.result_json, r.result_json
+                FROM matches f JOIN matches r USING (map_id, seed, config_a, config_b)
+                WHERE f.reversed=0 AND r.reversed=1 ORDER BY 1,2,3,4
+            """)
+            report = paired._tournament_summary(build, (
+                (m, s, a, b, json.loads(f) if f else None, json.loads(r) if r else None)
+                for m, s, a, b, f, r in pairs
+            ))
+        finally:
+            conn.close()
+        os.replace(name, target)
+        return report
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def _connect_readonly(db_path: Union[Path, str]) -> sqlite3.Connection:
@@ -1188,7 +1238,7 @@ def paired_summary(
             for r in conn.execute(
                 """
                 SELECT s.sample_key, s.slot_index, s.scene, s.configuration, s.seed, s.round, s.steps,
-                       s.run_id, s.match_index, s.scene_sha256, s.group_identity, s.group_identity_error,
+                       s.engine_version, s.git_sha, s.run_id, s.match_index, s.scene_sha256, s.group_identity, s.group_identity_error,
                        e.status, e.effective_attempt, e.history_json, e.environment_json,
                        e.final_state_sha256, e.trace_source_sha256,
                        e.mobile_units, e.arrived_units, e.arrival_events, e.target_ticks,
@@ -1207,6 +1257,7 @@ def paired_summary(
     slots: Dict[Tuple[str, int, int], Dict[str, Dict[str, Any]]] = defaultdict(dict)
     common: Dict[str, str] = {}
     environments: Dict[str, Any] = {}
+    build = None
     for row in joined:
         scene = row["scene"]
         config = row["configuration"]
@@ -1233,6 +1284,8 @@ def paired_summary(
             "history": json.loads(row["history_json"]),
         }
         if row["status"] == "complete":
+            identity = ledgers.manifest_identity(dict(engineVersion=row["engine_version"], gitSha=row["git_sha"]))
+            build = ledgers.same_build(build, identity)
             env = json.loads(row["environment_json"]) if row["environment_json"] else None
             if environments.setdefault(scene, env) != env:
                 raise ValueError(f"Different runtime environments in {scene}")
@@ -1342,6 +1395,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_rebuild.add_argument("--expected-git-sha", default=None)
     p_rebuild.add_argument("--audit", action="store_true", help="Record corrupt attempts as invalid instead of aborting")
 
+    tournament = sub.add_parser("rebuild-tournament", help="Index native round-robin reports")
+    tournament.add_argument("roots", nargs="+", type=Path)
+    tournament.add_argument("--db", required=True, type=Path)
+
     p_dump = sub.add_parser("dump", help="Export deterministic normalized snapshot from SQLite index")
     p_dump.add_argument("--db", required=True, type=Path)
 
@@ -1368,6 +1425,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             expected_build=expected,
             audit=args.audit,
         )
+    elif args.command == "rebuild-tournament":
+        out = rebuild_tournament(args.roots, args.db)
     elif args.command == "dump":
         out = dump_snapshot(args.db)
     elif args.command == "query":

@@ -43,6 +43,7 @@
     "research": [
       "com.rustedwarfare.reforge.research.EngP027007ResearchPlatformAndTrackATest",
       "com.rustedwarfare.reforge.research.EngP027008TrackBTournamentAndSearchTest",
+      "com.rustedwarfare.reforge.research.TournamentSeatExportTest",
       "com.rustedwarfare.reforge.research.EngP027009TrackCEnvAndRwreBenchTest",
       "com.rustedwarfare.reforge.research.EngP027010Pt1BaselineMatrixTest",
       "com.rustedwarfare.reforge.research.EngP029005TrackASdkFogIsolationAndPrimitivesTest",
@@ -91,6 +92,7 @@
     "Engine/research/python/tests/test_batch.py",
     "Engine/research/python/tests/test_batch_tasks.py",
     "Engine/research/python/tests/test_index.py",
+    "Engine/research/python/tests/test_tournament_pairs.py",
     "Engine/research/python/tests/test_rwre_client.py",
     "Engine/research/python/tests/test_trace_facts.py",
     "Decompile/tools/test_package_portable_windows.py",

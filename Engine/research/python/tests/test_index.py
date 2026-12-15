@@ -68,6 +68,42 @@ class OfflineIndexTest(unittest.TestCase):
         shutil.copytree(self.batch_dir, dest)
         return dest
 
+    def test_manifest_version_is_distinct_from_release_and_mixed_builds_are_rejected(self):
+        source = self._copy_fixture()
+        db = self.tmp / "manifest.sqlite"
+        slot = source / "samples/000000/000001"
+        path = slot / "result/ExperimentManifest.json"
+        original = json.loads(path.read_bytes())
+        before = _tree_hashes(source)
+        sample = index.rebuild_index(source, db)["samples"][0]
+        self.assertEqual(original["engineVersion"], sample["engine_version"])
+        self.assertNotEqual(self.plan_doc["samples"][0]["input"]["release"], sample["engine_version"])
+        self.assertEqual(original["gitSha"], sample["git_sha"])
+        self.assertRegex(sample["git_sha"], "^[0-9a-f]{40}$")
+        self.assertEqual(before, _tree_hashes(source))
+        prior = db.read_bytes()
+        for field, value in (("gitSha", None), ("gitSha", "ab123456"), ("gitSha", "1" * 40),
+                             ("engineVersion", None), ("engineVersion", "  "), ("engineVersion", "v9.8.7")):
+            with self.subTest(field=field, value=value):
+                changed = dict(original)
+                if value is None:
+                    del changed[field]
+                else:
+                    changed[field] = value
+                path.write_text(json.dumps(changed), encoding="utf8")
+                end = slot / "end.json"
+                entry = batch.read_record(end)
+                end.unlink()
+                batch._write(end, dict(entry, files=batch._artifacts(slot / "result")))
+                hashes = _tree_hashes(source)
+                with self.assertRaisesRegex(ValueError, field):
+                    index.rebuild_index(source, db)
+                with self.assertRaisesRegex(ValueError, field):
+                    paired.compare(source, "default", "soft")
+                self.assertEqual(prior, db.read_bytes())
+                self.assertEqual(hashes, _tree_hashes(source))
+
+
     def test_idempotent_rebuild_no_jvm_no_mutation_and_paired_parity(self):
         source = self._copy_fixture("source")
         before = _tree_hashes(source)
