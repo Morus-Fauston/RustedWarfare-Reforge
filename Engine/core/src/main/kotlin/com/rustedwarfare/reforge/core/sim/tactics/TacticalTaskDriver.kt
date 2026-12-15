@@ -848,6 +848,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         }
         if (unit.moveTarget == null && !stepState.movePlanning.pending(unit.unitId) && unit.unitId !in stepState.pendingFlowStart) {
             if (ScreenPlane.distanceSquared(unit.position, goal) <= 256.0) {
+                FormationHoldCoordinator.recordOnTaskComplete(stepState.cohortMissions, unit, task)
                 stepState.queuedTaskGroups.remove(task.actionId)
                 unit.taskQueue = unit.taskQueue.pop()
                 return

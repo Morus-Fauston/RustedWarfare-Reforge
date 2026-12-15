@@ -438,6 +438,7 @@ internal class MovementCommandHandoff(
                     context.currentRecordingStepIndex + BlueprintWorkScheduler.MANUAL_WITHDRAW_COOLDOWN_STEPS,
                 )
             }
+            FormationHoldCoordinator.recordOnTaskComplete(context.currentStepState.cohortMissions, unit, head)
             context.currentStepState.queuedTaskGroups.remove(head.actionId)
             unit.taskQueue = unit.taskQueue.pop()
         }

@@ -280,10 +280,15 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                 if (repair == ManeuverRepair.CONTACT && sameCorridorPath) {
                     // Break repeated terrain-wedge replanning loop once wider-corridor detour & pose search
                     // still reproduce the exact same wedged polyline past the failure threshold (`ENG-P025-003`).
+                    val stallLimit = if (task.formationTargetHeading != null) {
+                        SimulationContext.ROUTE_FAILURE_TICKS * 4L
+                    } else {
+                        SimulationContext.ROUTE_FAILURE_TICKS
+                    }
                     if (unit.terrainOnlyStall &&
                         unit.terrainCorrectionTime > 0.0 &&
                         unit.repairConsecutiveFailures >= 2 &&
-                        unit.stalledRouteTicks >= SimulationContext.ROUTE_FAILURE_TICKS &&
+                        unit.stalledRouteTicks >= stallLimit &&
                         routeContacts(unit).isEmpty()
                     ) {
                         val isPointMarch = task.kind == UnitTaskKind.MOVE ||

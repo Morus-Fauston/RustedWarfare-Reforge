@@ -358,33 +358,7 @@ internal object CohortCoordinator {
         unit: MutableUnit,
         terrain: PlanningTerrain,
         hardR: Double,
-    ): Boolean {
-        if (unit.passageEntry?.entered == true) return true
-        val w = terrain.widthTiles
-        val h = terrain.heightTiles
-        val col = floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
-        val row = floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
-        // Only treat bilateral 1-tile pinches (blocked on BOTH opposite sides) as narrow throats;
-        // never suspend cohort pacing along open shorelines, map borders, or lone rocks.
-        val horizPinch = (col > 0 && terrain.isBlocked(col - 1, row)) && (col + 1 < w && terrain.isBlocked(col + 1, row))
-        val vertPinch = (row > 0 && terrain.isBlocked(col, row - 1)) && (row + 1 < h && terrain.isBlocked(col, row + 1))
-        if (horizPinch || vertPinch) return true
-        val gateMask = terrain.gateThroatMask()
-        if (gateMask[row * w + col]) return true
-        // Clear a 2-tile apron around any gate throat so leading units move completely clear of the
-        // doorway outlet before resuming escort pacing and never plug the throat for trailing peers.
-        val apronTiles = if (hardR * 2.5 >= min(terrain.tileWidth, terrain.tileHeight).toDouble()) 3 else 2
-        for (dy in -apronTiles..apronTiles) {
-            val nr = row + dy
-            if (nr !in 0 until h) continue
-            for (dx in -apronTiles..apronTiles) {
-                val nc = col + dx
-                if (nc !in 0 until w) continue
-                if (gateMask[nr * w + nc]) return true
-            }
-        }
-        return false
-    }
+    ): Boolean = FormationChokepointCoordinator.isInOrExitingNarrowThroat(unit, terrain, hardR)
 
     /**
      * Evaluates centripetal convergence state for a group-move circle unit approaching [goal].

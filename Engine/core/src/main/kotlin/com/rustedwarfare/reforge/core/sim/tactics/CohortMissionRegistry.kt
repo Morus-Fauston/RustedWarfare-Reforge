@@ -100,6 +100,11 @@ internal class CohortMissionRecord(
     }
 }
 
+internal data class FormationHoldEntry(
+    val slot: Position,
+    val headingDeg: Double,
+)
+
 internal class CohortMissionRegistry private constructor(
     var nextMissionId: Long,
     var revision: Long,
@@ -109,6 +114,7 @@ internal class CohortMissionRegistry private constructor(
     private val activeGroupMissions: IdentityHashMap<GroupMoveRequest, Long>,
     private val pendingBatchSingletons: HashMap<String, PendingCohortUnit>,
     private val activeBatchMissions: HashMap<String, Long>,
+    val formationHoldByUnit: LinkedHashMap<String, FormationHoldEntry> = LinkedHashMap(),
 ) {
     constructor() : this(
         nextMissionId = 1L,
@@ -146,10 +152,12 @@ internal class CohortMissionRegistry private constructor(
             activeGroupMissions = IdentityHashMap(activeGroupMissions),
             pendingBatchSingletons = HashMap(pendingBatchSingletons),
             activeBatchMissions = HashMap(activeBatchMissions),
+            formationHoldByUnit = LinkedHashMap(formationHoldByUnit),
         )
     }
 
     fun onReplacementOrder(unit: MutableUnit, state: StepState) {
+        formationHoldByUnit.remove(unit.unitId)
         val existingId = unitToMissionId.remove(unit.unitId)
         if (existingId != null) {
             detachMember(existingId, unit.unitId, CohortDetachReason.REORDERED)
