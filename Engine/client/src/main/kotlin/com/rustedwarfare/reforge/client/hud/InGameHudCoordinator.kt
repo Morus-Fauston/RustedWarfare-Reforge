@@ -270,6 +270,8 @@ internal class InGameHudCoordinator(
                 attackMoveMode = mapInput.attackMoveMode,
                 guardMode = mapInput.guardMode,
                 formationMoveMode = mapInput.formationMoveMode,
+                formationDeployMode = mapInput.formationDeployMode,
+                rallyWaitMode = mapInput.rallyWaitMode,
                 globalBuildPanelOpen = mapInput.globalBuildPanelOpen,
                 blueprintCopyMode = mapInput.blueprintCopyMode,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
@@ -289,6 +291,8 @@ internal class InGameHudCoordinator(
             mapInput.attackMoveMode ||
             mapInput.guardMode ||
             mapInput.formationMoveMode ||
+            mapInput.formationDeployMode ||
+            mapInput.rallyWaitMode ||
             mapInput.groundActionName != null ||
             mapInput.sandboxPick != null
         val targetModeCard = if (hasActiveTargetState && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused && current != null) {
@@ -337,14 +341,22 @@ internal class InGameHudCoordinator(
         val touchPlacementLineActive = mapInput.touchPlacementLineModeActive
         val touchPlacementCanClearRally = mapInput.touchPlacementCanClearRally
         val touchPlacementConfirmValid = mapInput.touchPlacementConfirmValid
-        val targetCardInteractiveSig = targetModeCard?.let { c ->
+        val touchFormationControls = mapInput.isTouchFormationDeployMode
+        val touchFormationSpacingLabel = mapInput.formationDeployState?.spacingTier?.let { tier ->
+            when (tier) {
+                com.rustedwarfare.reforge.core.sim.FormationSpacingTier.TIGHT -> UiStrings.get("hud.formation.spacing.tight", lang)
+                com.rustedwarfare.reforge.core.sim.FormationSpacingTier.STANDARD -> UiStrings.get("hud.formation.spacing.standard", lang)
+                com.rustedwarfare.reforge.core.sim.FormationSpacingTier.LOOSE -> UiStrings.get("hud.formation.spacing.loose", lang)
+            }
+        } ?: ""
+        val targetCardInteractiveSig = (targetModeCard?.let { c ->
             var h = if (c.hasInteractiveTouchRow) 1 else 0
             h = 31 * h + (c.blueprintTierActionLabel?.hashCode() ?: 0)
             h = 31 * h + if (c.blueprintForceBaseTier) 1 else 0
             h = 31 * h + if (c.showRebuildViewportAction) 1 else 0
             h = 31 * h + if (c.rebuildViewportEnabled) 1 else 0
             h
-        } ?: 0
+        } ?: 0) * 31 + (if (touchFormationControls) 1 else 0) * 7 + touchFormationSpacingLabel.hashCode()
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
@@ -421,6 +433,8 @@ internal class InGameHudCoordinator(
                 touchPlacementSupportsContinue, touchPlacementSupportsLine, touchPlacementLineActive, touchPlacementCanClearRally,
                 touchPlacementConfirmValid, compactLayout, minimapDock, feedVisible, safeLeft, safeTop, safeBottom,
                 scratchSysBarRect, hudEvents,
+                touchPlacementSupportsFormationControls = touchFormationControls,
+                touchPlacementFormationSpacingLabel = touchFormationSpacingLabel,
             )
         } else {
             zOrderSync.applyLightweightHudSync(

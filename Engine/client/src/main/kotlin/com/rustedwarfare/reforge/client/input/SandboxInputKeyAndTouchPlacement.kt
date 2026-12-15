@@ -75,6 +75,10 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
             return true
         }
 
+        if (input.formationInput.handleModeKeyDown(keycode)) {
+            return true
+        }
+
         val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode) ?: return false
         when (action) {
             InGameHotkeyAction.BUILD_TURRET_T1, InGameHotkeyAction.BUILD_LASER_DEFENCE -> {
@@ -137,6 +141,8 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 input.notifyChanged()
                 return true
             }
+            InGameHotkeyAction.FORMATION_DEPLOY, InGameHotkeyAction.RALLY_WAIT ->
+                return handleCohortActionHotkey(action, keycode, current)
             InGameHotkeyAction.SELECT_IDLE_BUILDER -> {
                 if (input.control() || input.alt()) return false
                 if (!input.heldActionKeys.add(keycode)) return true
@@ -243,6 +249,17 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
         }
     }
 
+    private fun handleCohortActionHotkey(action: InGameHotkeyAction, keycode: Int, current: SandboxSession): Boolean {
+        if (input.control() || input.alt() || !current.canFormationMove) return false
+        if (!input.heldActionKeys.add(keycode)) return true
+        input.onAudioCue(ClientUiSoundCue.UI_CLICK)
+        return when (action) {
+            InGameHotkeyAction.FORMATION_DEPLOY -> input.formationInput.beginFormationDeploy()
+            InGameHotkeyAction.RALLY_WAIT -> input.formationInput.beginRallyWait()
+            else -> false
+        }
+    }
+
     fun keyUp(keycode: Int): Boolean {
         if (keycode in InGameHotkeyRegistry.reservedModifierKeys) {
             input.heldModifiers.remove(keycode)
@@ -257,6 +274,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
         val st = input.reconciledState()
         val effectiveKeep = keepMode && input.touchPlacementSupportsContinue
         when (st) {
+            is TargetSelectionState.FormationDeploy -> return input.formationInput.confirmTouchFormation()
             is TargetSelectionState.Construction -> {
                 val line = input.touchLinePlacementPreview
                 if (line != null) {

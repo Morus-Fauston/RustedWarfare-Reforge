@@ -175,6 +175,7 @@ data class MoveAction(
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
     val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
 ) : Action
 
 /**
@@ -191,6 +192,7 @@ data class AttackMoveAction(
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
     val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
 ) : Action
 
 /**
@@ -229,6 +231,7 @@ data class PatrolAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
 ) : Action
 
 data class SelectAction(
@@ -368,6 +371,32 @@ data class ReleaseRallyAction(
     override val atStep: Long? = null,
     override val unitId: String = "",
 ) : Action
+
+enum class FormationShape {
+    LINE,
+    COLUMN,
+    RECTANGLE,
+}
+
+enum class FormationSpacingTier(val multiplier: Double) {
+    TIGHT(1.05),
+    STANDARD(1.30),
+    LOOSE(1.75),
+}
+
+enum class FormationAssignmentStrategy {
+    ROLE_LAYERED,
+    NEAREST_MIN_CROSS,
+}
+
+data class FormationSpec(
+    val lineStart: Position,
+    val lineEnd: Position,
+    val shape: FormationShape = FormationShape.RECTANGLE,
+    val spacing: FormationSpacingTier = FormationSpacingTier.STANDARD,
+    val assignment: FormationAssignmentStrategy = FormationAssignmentStrategy.ROLE_LAYERED,
+    val flipFacing: Boolean = false,
+)
 
 fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
     if (actions.isEmpty()) return emptyList()

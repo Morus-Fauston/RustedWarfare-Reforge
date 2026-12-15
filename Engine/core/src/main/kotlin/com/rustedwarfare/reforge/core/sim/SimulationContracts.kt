@@ -242,6 +242,7 @@ data class UnitTask(
     internal val cohortMissionId: Long? = null,
     internal val rallyTier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
     internal val rallyTimeoutSteps: Long? = null,
+    internal val formationTargetHeading: Double? = null,
 ) {
     /**
      * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client

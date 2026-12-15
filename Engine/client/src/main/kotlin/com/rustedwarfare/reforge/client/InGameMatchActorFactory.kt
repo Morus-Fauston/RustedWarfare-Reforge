@@ -207,6 +207,14 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
                 screen.mapInput.clearTouchRally()
                 screen.onHudDirty()
             },
+            onFlip180 = {
+                screen.mapInput.formationInput.flip180()
+                screen.onHudDirty()
+            },
+            onCycleSpacing = {
+                screen.mapInput.formationInput.cycleSpacing()
+                screen.onHudDirty()
+            },
         ).also(stage::addActor)
 
         screen.hudActionPanel = HudActionPanel(

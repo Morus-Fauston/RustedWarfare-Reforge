@@ -520,6 +520,41 @@ class SandboxSession(
     override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
     override val canGuard: Boolean get() = orderDispatcher.canGuard
     override val canFormationMove: Boolean get() = orderDispatcher.canFormationMove
+    override val pendingFullRallyMissionId: Long? get() = pendingFullRallyMissionId()
+    fun previewFormation(
+        spec: FormationSpec,
+        members: Set<String> = selectedIds,
+    ): com.rustedwarfare.reforge.core.sim.tactics.FormationPlanResult =
+        orderDispatcher.cohortDispatcher.previewFormation(spec, members)
+    fun deployFormation(
+        spec: FormationSpec,
+        orderKind: UnitTaskKind = UnitTaskKind.MOVE,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? = orderDispatcher.cohortDispatcher.deployFormation(spec, orderKind, append, cohortEscort, members)
+    fun rallyWait(
+        position: Position,
+        tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? = orderDispatcher.cohortDispatcher.rallyWait(position, tier, append, cohortEscort, members)
+    fun releaseRally(missionId: Long): ActionResult? = orderDispatcher.cohortDispatcher.releaseRally(missionId)
+    fun pendingFullRallyMissionId(): Long? {
+        if (!isOpen) return null
+        val missions = if (selectedIds.isNotEmpty()) {
+            observation.cohortMissionsForSelection(selectedIds)
+        } else {
+            observation.cohortMissions
+        }
+        return missions.firstOrNull {
+            it.kind == CohortMissionKind.RALLY_WAIT &&
+                it.rallyTier == RallyThresholdTier.FULL_100 &&
+                it.rallyReleaseReason == null &&
+                it.missingShortfallCount > 0
+        }?.missionId
+    }
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
     override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
     override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive

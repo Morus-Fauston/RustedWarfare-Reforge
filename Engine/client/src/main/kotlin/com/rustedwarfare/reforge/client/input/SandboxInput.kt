@@ -77,6 +77,9 @@ internal class SandboxInput(
     internal var altRightPress: AltRightPress? = null
     internal var globalBlueprintPress: GlobalBlueprintPress? = null
     internal var stampPastePress: StampPastePress? = null
+    internal var formationDeployPress: FormationDeployPress? = null
+    internal var rallyWaitPress: RallyWaitPress? = null
+    internal val formationInput = FormationInputCoordinator(this)
 
     /** Explicit toggle state for the `B` global build panel (strictly false by default for empty-HUD purity). */
     var globalBuildPanelOpen: Boolean = false
@@ -152,6 +155,20 @@ internal class SandboxInput(
             }
             is TargetSelectionState.FormationMove -> {
                 if (!active() || current !== st.session || current.canFormationMove != true) {
+                    exitCurrentTargetState()
+                }
+            }
+            is TargetSelectionState.FormationDeploy -> {
+                if (!active() || current !== st.session || current.canFormationMove != true ||
+                    current.selectionRevision != st.revision || current.selectedIds != st.members
+                ) {
+                    exitCurrentTargetState()
+                }
+            }
+            is TargetSelectionState.RallyWait -> {
+                if (!active() || current !== st.session || current.canFormationMove != true ||
+                    current.selectionRevision != st.revision || current.selectedIds != st.members
+                ) {
                     exitCurrentTargetState()
                 }
             }
@@ -235,6 +252,8 @@ internal class SandboxInput(
             is TargetSelectionState.AttackMove -> evidence.record("attack-move-mode") { mapOf("active" to false) }
             is TargetSelectionState.Guard -> evidence.record("guard-mode") { mapOf("active" to false) }
             is TargetSelectionState.FormationMove -> evidence.record("formation-move-mode") { mapOf("active" to false) }
+            is TargetSelectionState.FormationDeploy -> evidence.record("formation-deploy-mode") { mapOf("active" to false) }
+            is TargetSelectionState.RallyWait -> evidence.record("rally-wait-mode") { mapOf("active" to false) }
             is TargetSelectionState.Patrol -> evidence.record("patrol-mode") { mapOf("active" to false, "pointCount" to prev.pointCount) }
             is TargetSelectionState.Maintenance -> evidence.record(if (prev.repair) "repair-mode" else "reclaim-mode") { mapOf("active" to false) }
             is TargetSelectionState.GroundAction -> evidence.record("ground-action-mode") { mapOf("active" to false, "actionName" to prev.name) }
@@ -278,10 +297,16 @@ internal class SandboxInput(
         }
 
     val showTouchPlacementBar: Boolean
-        get() = isTouchPlacementMode || isTouchAreaCancelBarMode
+        get() = isTouchPlacementMode || isTouchAreaCancelBarMode || isTouchFormationDeployMode || isTouchRallyWaitMode
+
+    val isTouchFormationDeployMode: Boolean
+        get() = isTouchControls && reconciledState() is TargetSelectionState.FormationDeploy
+
+    val isTouchRallyWaitMode: Boolean
+        get() = isTouchControls && reconciledState() is TargetSelectionState.RallyWait
 
     val touchPlacementSupportsConfirm: Boolean
-        get() = isTouchPlacementMode
+        get() = isTouchPlacementMode || isTouchFormationDeployMode
 
     val touchPlacementSupportsContinue: Boolean
         get() = when (reconciledState()) {
@@ -334,6 +359,7 @@ internal class SandboxInput(
                 is TargetSelectionState.GlobalBlueprintPlacement -> constructionPreview?.let { it.state != PlacementState.BLOCKED } == true
                 is TargetSelectionState.BlueprintStampPaste -> (blueprintStampPreview?.validCount ?: 0) > 0
                 is TargetSelectionState.GroundAction -> groundActionPreview?.valid == true
+                is TargetSelectionState.FormationDeploy -> st.preview?.assignments?.isNotEmpty() == true
                 else -> false
             }
         }
@@ -349,6 +375,9 @@ internal class SandboxInput(
     val attackTargetMode: Boolean get() = reconciledState() is TargetSelectionState.AttackTarget
     val guardMode: Boolean get() = reconciledState() is TargetSelectionState.Guard
     val formationMoveMode: Boolean get() = reconciledState() is TargetSelectionState.FormationMove
+    val formationDeployMode: Boolean get() = reconciledState() is TargetSelectionState.FormationDeploy
+    val formationDeployState: TargetSelectionState.FormationDeploy? get() = reconciledState() as? TargetSelectionState.FormationDeploy
+    val rallyWaitMode: Boolean get() = reconciledState() is TargetSelectionState.RallyWait
     internal val guardMoveModeForSync: Boolean get() = (targetState as? TargetSelectionState.Guard) != null
     internal val formationMoveModeForSync: Boolean get() = (targetState as? TargetSelectionState.FormationMove) != null
     internal val sandboxPick: SandboxPick? get() = (reconciledState() as? TargetSelectionState.SandboxPickMode)?.mode
@@ -827,6 +856,8 @@ internal class SandboxInput(
         altRightPress = null
         globalBlueprintPress = null
         stampPastePress = null
+        formationDeployPress = null
+        rallyWaitPress = null
         ownerButton = null
         ownerPointer = null
         pointerPosition = null

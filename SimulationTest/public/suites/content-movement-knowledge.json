@@ -142,6 +142,7 @@
     ],
     "client": [
       "com.rustedwarfare.reforge.client.CohortAltInputTest",
+      "com.rustedwarfare.reforge.client.EngP032004FormationPlannerAndInputTest",
       "com.rustedwarfare.reforge.client.ControlledScenarioTest",
       "com.rustedwarfare.reforge.client.KnowledgeSandboxSessionTest",
       "com.rustedwarfare.reforge.client.PrivateKnowledgeScenarioIntegrationTest",

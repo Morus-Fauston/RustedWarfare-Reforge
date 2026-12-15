@@ -341,6 +341,9 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
                 input.tacticalPress = TacticalTargetPress(current, current.selectionRevision, current.selectedIds.toSet(), input.modeRevision, append, true, TacticalPressKind.FORMATION_MOVE, null)
                 input.gesture = MapGesture(map).also { check(it.begin(ui.x, ui.y, MapButton.SELECT, SelectionMode.REPLACE, emptySet())) }
             }
+            is TargetSelectionState.FormationDeploy,
+            is TargetSelectionState.RallyWait,
+            -> return input.formationInput.onPointerDown(current, st, pointer, button, world, append)
             is TargetSelectionState.Patrol -> input.patrolPress = PatrolPress(current.selectedIds.toSet(), st.pointCount > 0 || append, cohortEscort = input.alt())
             is TargetSelectionState.GlobalBlueprintPlacement -> input.globalBlueprintPress = GlobalBlueprintPress(st, append)
             is TargetSelectionState.BlueprintStampPaste -> input.stampPastePress = StampPastePress(st, append)
@@ -424,6 +427,15 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
                 }
                 return true
             }
+            if (updated && input.formationDeployPress != null && input.ownerPointer == pointer) {
+                val press = input.formationDeployPress!!
+                val ui = input.toUiPoint(screenX, screenY) ?: return true
+                val map = input.currentProjection() ?: return true
+                input.pointerPosition = ui
+                val world = map.toWorld(ui.x, ui.y) ?: map.clippedWorld(ui.x, ui.y) ?: return true
+                input.formationInput.onPointerDragged(press, world)
+                return true
+            }
             if (updated && input.touchGestures.hasActiveSingleOrDual && input.ownerPointer == pointer) {
                 val ui = input.toUiPoint(screenX, screenY) ?: return true
                 val map = input.currentProjection() ?: return true
@@ -459,6 +471,14 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
             if (!press.dragged && hypot(ui.x - press.uiStart.x, ui.y - press.uiStart.y) >= SandboxInput.BLUEPRINT_DRAG_THRESHOLD_UI) {
                 press.dragged = true
             }
+            return true
+        }
+        input.formationDeployPress?.let { press ->
+            val ui = input.toUiPoint(screenX, screenY) ?: return true
+            input.pointerPosition = ui
+            val map = input.currentProjection() ?: return true
+            val world = map.toWorld(ui.x, ui.y) ?: map.clippedWorld(ui.x, ui.y) ?: return true
+            input.formationInput.onPointerDragged(press, world)
             return true
         }
         val ownsPoint = input.constructionPress != null || input.globalBlueprintPress != null || input.stampPastePress != null ||

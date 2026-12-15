@@ -34,6 +34,7 @@ internal class MovementCommandHandoff(
                     action.target,
                     atStep = action.atStep,
                     cohortEscort = action.cohortEscort,
+                    formationTargetHeading = action.formationTargetHeading,
                 )
                 if (!action.append || unit.tasks.isEmpty()) {
                     if (!action.append) clearQueuedTaskGroupsForUnit(unit, stepState)
@@ -198,6 +199,7 @@ internal class MovementCommandHandoff(
                     return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
                 val isQueuedAppend = append && unit.tasks.isNotEmpty()
                 val batchId = if (action is MoveAction) action.cohortBatchId else (action as AttackMoveAction).cohortBatchId
+                val formationHeading = if (action is MoveAction) action.formationTargetHeading else (action as AttackMoveAction).formationTargetHeading
                 val rawTask = UnitTask(
                     kind = kind,
                     actionId = action.actionId,
@@ -205,6 +207,7 @@ internal class MovementCommandHandoff(
                     atStep = action.atStep,
                     cohortEscort = cohortEscort,
                     queuedPendingStart = isQueuedAppend,
+                    formationTargetHeading = formationHeading,
                 )
                 if (isQueuedAppend) {
                     val task = stepState.cohortMissions.registerUnitTask(

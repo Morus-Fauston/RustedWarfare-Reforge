@@ -28,6 +28,7 @@ internal interface MatchViewSnapshot {
     val canAttackMove: Boolean
     val canGuard: Boolean
     val canFormationMove: Boolean get() = false
+    val pendingFullRallyMissionId: Long? get() = null
     val canHoldPosition: Boolean get() = canPatrol
     val isHoldPositionActive: Boolean get() = false
     val idleBuilderCount: Int get() = 0

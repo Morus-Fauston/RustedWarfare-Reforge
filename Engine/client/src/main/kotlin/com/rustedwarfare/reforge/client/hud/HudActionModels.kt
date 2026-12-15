@@ -288,6 +288,8 @@ internal object HudActionProjection {
         attackMoveMode: Boolean = false,
         guardMode: Boolean = false,
         formationMoveMode: Boolean = false,
+        formationDeployMode: Boolean = false,
+        rallyWaitMode: Boolean = false,
         globalBuildPanelOpen: Boolean = false,
         blueprintCopyMode: Boolean = false,
         blueprintRebuildMode: Boolean = false,
@@ -511,6 +513,8 @@ internal object HudActionProjection {
             patrolMode = patrolMode,
             guardMode = guardMode,
             formationMoveMode = formationMoveMode,
+            formationDeployMode = formationDeployMode,
+            rallyWaitMode = rallyWaitMode,
         )
         val showCommon = commonCommands.isNotEmpty()
 

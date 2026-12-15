@@ -21,6 +21,8 @@ internal object UnitSpecialActionProjector {
         patrolMode: Boolean,
         guardMode: Boolean,
         formationMoveMode: Boolean = false,
+        formationDeployMode: Boolean = false,
+        rallyWaitMode: Boolean = false,
     ): List<HudCommonCommandModel> {
         if (!session.canPatrol) return emptyList()
         return buildList {
@@ -46,17 +48,39 @@ internal object UnitSpecialActionProjector {
                     ),
                 )
             }
-            if (touchControls && session.canFormationMove) {
+            if (session.canFormationMove) {
                 add(
                     HudCommonCommandModel(
-                        id = "choose-formation-move",
+                        id = "choose-formation-deploy",
                         iconName = "rw-rally",
-                        label = UiStrings.get("formationMove", language),
-                        hotkey = "",
-                        active = formationMoveMode,
+                        label = UiStrings.get("hud.formation.deploy", language),
+                        hotkey = if (touchControls) "" else "F",
+                        active = formationDeployMode || formationMoveMode,
                         enabled = true,
                     ),
                 )
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-rally-wait",
+                        iconName = "rw-move",
+                        label = UiStrings.get("hud.formation.rally", language),
+                        hotkey = if (touchControls) "" else "V",
+                        active = rallyWaitMode,
+                        enabled = true,
+                    ),
+                )
+                if (session.pendingFullRallyMissionId != null) {
+                    add(
+                        HudCommonCommandModel(
+                            id = "release-rally",
+                            iconName = "rw-move",
+                            label = UiStrings.get("hud.formation.releaseRally", language),
+                            hotkey = "",
+                            active = false,
+                            enabled = true,
+                        ),
+                    )
+                }
             }
             add(
                 HudCommonCommandModel(

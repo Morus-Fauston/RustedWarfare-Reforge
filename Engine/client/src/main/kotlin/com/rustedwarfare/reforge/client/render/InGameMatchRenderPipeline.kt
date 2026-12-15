@@ -120,6 +120,11 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 blueprintDragBoxKind = screen.mapInput.blueprintDragBoxKind,
                 linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
             )
+            com.rustedwarfare.reforge.client.overlay.FormationDeploymentOverlay.draw(
+                shapes = shapes,
+                projection = g.projection,
+                state = screen.mapInput.formationDeployState,
+            )
             screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
             if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {
                 CollisionBoxView.draw(
