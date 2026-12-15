@@ -458,6 +458,7 @@ class BootstrapScreen(
     }
 
     internal fun collectFontPreloadStrings(): List<String> = buildList {
+        addAll(PackReloadStrings.preload)
         val activeSession = inGameScreen.session
         activeSession?.renderResources?.units?.keys?.forEach(::add)
         activeSession?.actionMenu?.let { menu ->
@@ -606,6 +607,7 @@ class BootstrapScreen(
 
     override fun render() {
         if (!presentationReady || disposed) return
+        packSettings.pollContent(clientEvidence)
         launchCoordinator.refreshContentQualification()
         launchCoordinator.stepLoadingAndPollActivation(
             deltaSeconds = Gdx.graphics.deltaTime,

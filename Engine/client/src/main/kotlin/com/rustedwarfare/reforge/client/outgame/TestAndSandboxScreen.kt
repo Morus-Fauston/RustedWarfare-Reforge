@@ -50,6 +50,10 @@ internal class TestAndSandboxScreen(
     private val onOpenMapPicker: (currentMapId: String, onChosen: (MapPickerEntry) -> Unit) -> Unit,
     private val onLoadCustomTmxPath: (rawPath: String) -> MapPickerEntry?,
     private val onTestSceneMutated: () -> Unit = {},
+    private val rebuilding: () -> Boolean = { false },
+    private val cancelRebuild: () -> Unit = {},
+    private val canRebuild: () -> Boolean = { false },
+    private val onRebuild: (SkirmishLaunchConfig) -> Unit = {},
     private val onEnterFreeSandbox: (SkirmishLaunchConfig) -> Unit,
     private val onLoadTestScene: (followScriptedCamera: Boolean) -> Unit,
     private val onStateMutated: () -> Unit = {},
@@ -253,6 +257,19 @@ internal class TestAndSandboxScreen(
         onClick = { loadPathFromActiveInput() },
     )
 
+    val rebuildButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider,
+        labelProvider = { PackReloadStrings[if (rebuilding()) "cancel" else "sandbox"] },
+        soundSink = soundSink,
+        onClick = {
+            if (editable && rebuilding()) cancelRebuild()
+            else if (editable && canRebuild()) {
+                localErrorNotice = null
+                onRebuild(freeSandboxState.buildLaunchConfig())
+            }
+        },
+    )
+
     val primaryLaunchButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -436,6 +453,7 @@ internal class TestAndSandboxScreen(
         panelShell.addActor(sceneJsonPathInput)
         panelShell.addActor(loadPathButton)
         panelShell.addActor(primaryLaunchButton)
+        panelShell.addActor(rebuildButton)
 
         addActor(panelShell)
         addActor(topBar)
@@ -681,6 +699,7 @@ internal class TestAndSandboxScreen(
         freeTmxPathInput.enabled = editable
         sceneJsonPathInput.enabled = editable
         loadPathButton.enabled = editable
+        rebuildButton.enabled = editable && (canRebuild() || rebuilding())
         primaryLaunchButton.enabled = if (currentMode == TestSandboxMode.TEST_SCENES) {
             canLoadSelectedTestScene()
         } else {
@@ -822,7 +841,9 @@ internal class TestAndSandboxScreen(
 
         val startBtnH = 42f
         val startBtnY = 18f
-        primaryLaunchButton.setBounds(rightPadX, startBtnY, rightInnerW, startBtnH)
+        val half = (rightInnerW - 8f) * .5f
+        primaryLaunchButton.setBounds(rightPadX, startBtnY, half, startBtnH)
+        rebuildButton.setBounds(rightPadX + half + 8f, startBtnY, half, startBtnH)
 
         val pathRowH = 32f
         val pathRowY = startBtnY + startBtnH + 10f
@@ -847,6 +868,7 @@ internal class TestAndSandboxScreen(
     internal fun drawnActions(): List<DrawnAction> {
         if (!isVisible) return emptyList()
         val out = ArrayList<DrawnAction>(48)
+        out += DrawnAction("sandbox-rebuild", rebuildButton, rebuildButton.labelProvider(), enabled = rebuildButton.enabled)
         out += topBar.drawnBackAction()
         if (development && modeSegmented.isVisible) {
             modeSegmented.segmentActors.getOrNull(0)?.let { freeSeg ->

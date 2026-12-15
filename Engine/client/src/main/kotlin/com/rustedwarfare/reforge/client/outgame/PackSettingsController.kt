@@ -39,7 +39,43 @@ internal class PackSettingsController(
     private val onInvalidateAndRefreshHud: () -> Unit,
 ) {
     private var pendingStartupPackReconcile = false
-    private var pendingAutoEnableContentPackId: String? = null
+    private fun canEditPacks() = launch.canEdit && !inGameScreen.inMatchSettingsOpen &&
+        (!outGameShell.screensInitialized || !outGameShell.settingsScreen.inMatchMode)
+
+    val reload = PackReloadController(packState, initialRoot, ::saveStack, ::canEditPacks)
+
+    private fun saveStack(packs: List<com.rustedwarfare.reforge.core.content.LoadedContentPack>) {
+        val store = effectiveSettingsStoreProvider()
+        val paths = packs.associate { it.id to it.root.toString() }
+        val ids = paths.keys.toList() + DefaultBaseContentPack.ID
+        val current = store.effective
+        if (current.enabledContentPacks == ids && paths.all { current.knownContentPackPaths[it.key] == it.value }) return
+        check(store.cliOverrides.enabledContentPacks == null || current.enabledContentPacks == ids)
+        store.update { settings ->
+            settings.copy(knownContentPackPaths = settings.knownContentPackPaths + paths, enabledContentPacks = ids)
+        }
+    }
+
+    fun cancelReload() {
+        if (canEditPacks() && reload.cancel()) {
+            if (outGameShell.screensInitialized) outGameShell.settingsScreen.refreshPackLists()
+            onInvalidateAndRefreshHud()
+        }
+    }
+
+    private var pathError = false
+
+    fun contentNotice(): Pair<String, Boolean> = when {
+        pathError -> PackReloadStrings["invalid"] to true
+        packState.error != null || packState.compositionError != null -> PackReloadStrings["hint"] to true
+        else -> reload.summary() to (packState.reloadError != null)
+    }
+
+    fun pollContent(evidence: ClientEvidence) {
+        if (!reload.pending) return
+        if (!canEditPacks() && packState.reloading) packState.cancel()
+        if (packState.poll() || !packState.busy) onContentPackPanelChanged(evidence)
+    }
 
     fun currentOriginalDirectory(): Path? {
         val explicit = visualState?.selection?.originalDirectory ?: visualSettings?.initialSelection?.originalDirectory
@@ -349,17 +385,13 @@ internal class PackSettingsController(
     }
 
     fun importContentPackPath(rawPath: String) {
-        if (!packState.busy) {
-            runCatching {
-                val p = Paths.get(rawPath).toAbsolutePath().normalize()
-                pendingAutoEnableContentPackId = "*"
-                packState.edit(p)
-                packState.checkPackage()
-            }.onFailure {
-                pendingAutoEnableContentPackId = null
-                packState.fail(it.message ?: it.toString())
-            }
-        }
+        if (!canEditPacks() || packState.busy) return
+        val path = runCatching { Paths.get(rawPath).toAbsolutePath().normalize() }.getOrNull()
+        pathError = path == null || rawPath.isBlank()
+        if (pathError || path == null) return
+        val root = if (Files.isRegularFile(path)) path.parent else path
+        val existing = selectedPaths(selectedIds()) ?: return
+        reload.request(listOf(path) + existing.filter { it != root })
     }
 
     fun onVisualPanelChanged(state: VisualAssetSettingsSession, evidence: ClientEvidence) {
@@ -390,24 +422,16 @@ internal class PackSettingsController(
     }
 
     fun onContentPackPanelChanged(evidence: ClientEvidence) {
-        if (visualState?.busy == true) visualState.cancel()
-        val store = effectiveSettingsStoreProvider()
-        packState.checked?.let { checked ->
-            store.update { cur ->
-                cur.copy(knownContentPackPaths = cur.knownContentPackPaths + (checked.id to checked.root.toString()))
+        if (reload.pending) {
+            reload.finish { packs -> selectRoot(packs.first().root) }
+        } else if (!packState.busy && packState.error == null) {
+            packState.checked?.let { pack ->
+                runCatching {
+                    effectiveSettingsStoreProvider().update {
+                        it.copy(knownContentPackPaths = it.knownContentPackPaths + (pack.id to pack.root.toString()))
+                    }
+                }.onFailure { packState.rejectReload("saveFailed") }
             }
-            val wantedAuto = pendingAutoEnableContentPackId
-            if ((wantedAuto == "*" || wantedAuto == checked.id) && packState.canEnable && !packState.enabled) {
-                pendingAutoEnableContentPackId = null
-                packState.enable(true)
-                store.update { cur ->
-                    val filtered = cur.enabledContentPacks.filter { it != UserSettings.DEFAULT_BASE_CONTENT_PACK_ID && it != checked.id }
-                    cur.copy(enabledContentPacks = listOf(checked.id) + filtered + UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)
-                }
-            }
-        }
-        if (!packState.busy && packState.error != null) {
-            pendingAutoEnableContentPackId = null
         }
         if (outGameShell.screensInitialized) outGameShell.settingsScreen.refreshPackLists()
         evidence.record("content-pack-menu") {
@@ -416,6 +440,7 @@ internal class PackSettingsController(
                 "enabled" to packState.enabled, "canEnable" to packState.canEnable, "canStart" to packState.canStart,
                 "input" to packState.inputPath?.toString(), "checkedId" to packState.checked?.id,
                 "unitId" to packState.selectedUnitId, "availableUnits" to packState.availableUnits.toList(), "error" to packState.error,
+                "fingerprint" to packState.composition?.fingerprint, "reloadError" to packState.reloadError,
                 "enabledIds" to packState.enabledPackages.map { it.id }, "compositionError" to packState.compositionError,
                 "effectiveSources" to packState.composition?.provenance?.mapValues { (_, origin) ->
                     mapOf(
@@ -466,7 +491,7 @@ internal class PackSettingsController(
         for (id in eff.enabledContentPacks) {
             if (id == baseId) continue
             val pkg = checkedById[id]
-            val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { Paths.get(it) } ?: (if (id == sixAId) sixARoot else null)
+            val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { runCatching { Paths.get(it) }.getOrNull() } ?: (if (id == sixAId) sixARoot else null)
             result += DualColumnPackEntry(
                 id = id,
                 title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),
@@ -483,7 +508,7 @@ internal class PackSettingsController(
         for (id in allKnownNonBase) {
             if (id !in enabledSet) {
                 val pkg = checkedById[id]
-                val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { Paths.get(it) } ?: (if (id == sixAId) sixARoot else null)
+                val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { runCatching { Paths.get(it) }.getOrNull() } ?: (if (id == sixAId) sixARoot else null)
                 result += DualColumnPackEntry(
                     id = id,
                     title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),
@@ -495,81 +520,62 @@ internal class PackSettingsController(
         return result
     }
 
-    fun moveSettingsContentPack(packId: String, delta: Int) {
-        if (inGameScreen.inMatchSettingsOpen || packId == DefaultBaseContentPack.ID) return
-        effectiveSettingsStoreProvider().update { cur ->
-            val list = cur.enabledContentPacks.filter { it != DefaultBaseContentPack.ID }.toMutableList()
-            val idx = list.indexOf(packId)
-            val target = idx + delta
-            if (idx >= 0 && target in list.indices) {
-                Collections.swap(list, idx, target)
+    private fun selectedIds() = effectiveSettingsStoreProvider().effective.enabledContentPacks
+        .filter { it != DefaultBaseContentPack.ID }
+
+    private fun selectedPaths(ids: List<String>): List<Path>? {
+        val saved = effectiveSettingsStoreProvider().effective.knownContentPackPaths
+        return ids.map { id ->
+            val path = packState.packages.firstOrNull { it.id == id }?.root
+                ?: saved[id]?.let { runCatching { Paths.get(it).toAbsolutePath().normalize() }.getOrNull() }
+                ?: (if (id == "phase-six-a.json") resolveSixAPackRoot() else null)
+            if (path == null) {
+                pathError = true
+                return null
             }
-            cur.copy(enabledContentPacks = list + DefaultBaseContentPack.ID)
+            path
         }
-        syncPrimaryContentPackFromSettingsStack()
+    }
+
+    fun moveSettingsContentPack(packId: String, delta: Int) {
+        val ids = selectedIds().toMutableList()
+        val index = ids.indexOf(packId)
+        if (index < 0 || index + delta !in ids.indices) return
+        Collections.swap(ids, index, index + delta)
+        changeStack(ids)
     }
 
     fun setSettingsContentPackEnabled(packId: String, enabled: Boolean) {
-        if (inGameScreen.inMatchSettingsOpen || packId == DefaultBaseContentPack.ID) return
-        effectiveSettingsStoreProvider().update { cur ->
-            val filtered = cur.enabledContentPacks.filter { it != DefaultBaseContentPack.ID && it != packId }
-            val next = if (enabled) listOf(packId) + filtered else filtered
-            cur.copy(enabledContentPacks = next + DefaultBaseContentPack.ID)
-        }
-        syncPrimaryContentPackFromSettingsStack()
+        if (packId == DefaultBaseContentPack.ID) return
+        val ids = selectedIds().filter { it != packId }
+        changeStack(if (enabled) listOf(packId) + ids else ids)
     }
 
-    fun syncPrimaryContentPackFromSettingsStack() {
-        val eff = effectiveSettingsStoreProvider().effective
-        val baseId = DefaultBaseContentPack.ID
-        val topId = eff.enabledContentPacks.firstOrNull() ?: baseId
-        if (topId == baseId) {
-            pendingAutoEnableContentPackId = null
-            if (!packState.busy && packState.enabledPackages.isNotEmpty()) {
-                packState.disableAll()
-            }
-            val defaultRoot = initialRoot.toAbsolutePath().normalize()
-            val nextCustomRoot = if (initialContent) defaultRoot.toString() else ""
-            setCustomRootText(nextCustomRoot)
-            if (outGameShell.bridgeControlsInitialized && !testScenes.selected) {
-                outGameShell.rootField.text = nextCustomRoot
-            }
-            if (launch.canEdit) {
-                launch.configure(launch.configuration.copy(root = defaultRoot))
-            }
-            onResetContentQualification()
+    fun syncPrimaryContentPackFromSettingsStack() = changeStack(selectedIds())
+
+    fun reloadEnabled(launchPack: ((TestScenarioChoice) -> Unit)? = null) {
+        if (!canEditPacks() || packState.busy) return
+        pathError = false
+        val paths = selectedPaths(selectedIds()) ?: return
+        reload.request(paths, launchPack)
+    }
+
+    private fun changeStack(ids: List<String>) {
+        if (!canEditPacks() || packState.busy || reload.pending) return
+        pathError = false
+        if (ids.isNotEmpty()) {
+            reload.request(selectedPaths(ids) ?: return)
             return
         }
-        val resolvedRoot = packState.packages.firstOrNull { it.id == topId }?.root
-            ?: eff.knownContentPackPaths[topId]?.let { runCatching { Paths.get(it) }.getOrNull() }?.takeIf { Files.exists(it) }
-            ?: (if (topId == "phase-six-a.json") resolveSixAPackRoot() else null)
-            ?: return
-        val normRoot = resolvedRoot.toAbsolutePath().normalize()
-        val nextCustomRoot = normRoot.toString()
-        setCustomRootText(nextCustomRoot)
-        if (outGameShell.bridgeControlsInitialized && !testScenes.selected) {
-            outGameShell.rootField.text = nextCustomRoot
-        }
-        if (launch.canEdit) {
-            launch.configure(launch.configuration.copy(root = normRoot))
-        }
-        if (!packState.busy) {
-            if (packState.packages.any { it.id == topId }) {
-                runCatching {
-                    packState.disableAll()
-                    packState.selectPackage(topId)
-                    if (packState.canEnable) packState.enable(true)
-                }
-            } else {
-                runCatching {
-                    pendingAutoEnableContentPackId = topId
-                    packState.edit(normRoot)
-                    packState.checkPackage()
-                }.onFailure {
-                    pendingAutoEnableContentPackId = null
-                }
-            }
-        }
+        if (reload.clear()) selectRoot(initialRoot, initialContent)
+    }
+
+    private fun selectRoot(root: Path, show: Boolean = true) {
+        val normalized = root.toAbsolutePath().normalize()
+        val display = if (show) normalized.toString() else ""
+        setCustomRootText(display)
+        if (outGameShell.bridgeControlsInitialized && !testScenes.selected) outGameShell.rootField.text = display
+        if (launch.canEdit) launch.configure(launch.configuration.copy(root = normalized))
         onResetContentQualification()
     }
 

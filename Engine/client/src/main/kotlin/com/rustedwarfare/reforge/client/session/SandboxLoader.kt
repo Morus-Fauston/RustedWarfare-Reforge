@@ -13,6 +13,16 @@ import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.outgame.*
 import com.rustedwarfare.reforge.client.render.*
 
+internal fun validateSandboxPack(root: Path, choice: ContentPackChoice): TestScenarioChoice {
+    val scene = contentPackScenario(root, choice.revalidate())
+    when (val result = SimulationContext.initialize(scene)) {
+        is InitResult.Accepted -> result.context.close()
+        is InitResult.Rejected -> error("${result.error.code}: ${result.error.message}")
+    }
+    choice.revalidate()
+    return TestScenarioChoice.fromPack(root, choice, scene)
+}
+
 internal data class SandboxPreparationTiming(val startedNanos: Long, val scenarioPreparedNanos: Long,
     val visualsPreparedNanos: Long, val completedNanos: Long)
 
@@ -239,7 +249,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             val visualsPreparedNanos = System.nanoTime()
             val resources = SandboxRenderResources.from(scene)
             val renderResources = visuals?.let {
-                resources.bindVisuals(it, useScenarioTerrain = testScenario == null && checked?.content?.openingPack != null)
+                resources.bindVisuals(it, useScenarioTerrain = (testScenario == null || testScenario.isPackScene) && checked?.content?.openingPack != null)
             } ?: resources
             prepared.verifyStable()
             checked?.content?.verifyStable()?.let { stable ->

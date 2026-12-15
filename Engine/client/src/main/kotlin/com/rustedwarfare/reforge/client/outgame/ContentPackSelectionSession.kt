@@ -13,6 +13,7 @@ internal class ContentPackSelectionSession(
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor { job -> Thread(job, "content-pack-check").apply { isDaemon = true } }
     private var pending: Future<Result<LoadedContentPack>>? = null
+    private var saveSelection: ((List<LoadedContentPack>) -> Unit)? = null
     private var reloadJob: Future<Pair<Long, PackReport>>? = null
     var reloadGeneration = 0L
         private set
@@ -70,17 +71,30 @@ internal class ContentPackSelectionSession(
     }
 
     /** Called on the menu thread. All reads and sealing belong to a disposable worker session. */
-    fun reload(paths: List<Path> = enabledPackages.map { it.manifest }) {
+    fun reload(
+        paths: List<Path> = enabledPackages.map { it.manifest },
+        save: ((List<LoadedContentPack>) -> Unit)? = null,
+        validate: ((ContentPackChoice) -> Unit)? = null,
+    ) {
+        val selected = selectedUnitId
         val requested = paths.toList()
         invalidateJobs()
         reloadError = null
+        saveSelection = save
         val generation = reloadGeneration
         reloadJob = executor.submit<Pair<Long, PackReport>> {
-            generation to ContentLoader.diagnoseContentPacks(requested)
+            val report = ContentLoader.diagnoseContentPacks(requested)
+            if (validate != null) report.content?.let { content ->
+                val playable = content.units.filterValues { it.fixedUnderwaterTarget == null && it.attachmentModule == null }.keys
+                val id = selected?.takeIf { it in playable } ?: playable.firstOrNull() ?: error("No playable unit")
+                validate(ContentPackChoice(content, id))
+            }
+            generation to report
         }
     }
 
     private fun invalidateJobs() {
+        saveSelection = null
         reloadGeneration++
         pending?.cancel(true)
         pending = null
@@ -91,17 +105,23 @@ internal class ContentPackSelectionSession(
     internal fun publishReload(generation: Long, report: PackReport): Boolean {
         if (generation != reloadGeneration || !reloading) return false
         reloadJob = null
+        val save = saveSelection
+        saveSelection = null
         lastReport = report
         val next = report.content
         if (next == null) {
-            reloadError = report.issues.firstOrNull()?.reason ?: "Content validation failed"
+            reloadError = report.issues.firstOrNull {
+                it.severity == PackSeverity.ERROR || it.severity == PackSeverity.UNSUPPORTED
+            }?.reason ?: "Content validation failed"
             return false
         }
         val byId = next.packages.associateBy { it.id }
         val ordered = report.selectedOrder.map(byId::getValue)
         val prior = checked?.id
-        val refreshed = imported.filterValues { it.id !in byId }.toMutableMap()
+        val roots = ordered.mapTo(mutableSetOf()) { it.root }
+        val refreshed = imported.filterValues { it.id !in byId && it.root !in roots }.toMutableMap()
         ordered.associateByTo(refreshed) { it.manifest }
+        save?.invoke(ordered)
         imported.clear()
         imported.putAll(refreshed)
         enabledManifests.clear()
@@ -124,9 +144,10 @@ internal class ContentPackSelectionSession(
                 val (generation, report) = job.get()
                 publishReload(generation, report)
             } catch (failure: Exception) {
+                saveSelection = null
                 reloadJob = null
-                lastReport = null
-                reloadError = failure.cause?.message ?: failure.toString()
+                val reason = if (failure is java.util.concurrent.ExecutionException) failure.cause?.message else failure.message
+                rejectReload(reason ?: failure.toString())
             }
             return true
         }
@@ -154,6 +175,11 @@ internal class ContentPackSelectionSession(
         if (value) check(canEnable) { "Check the package before enabling it" }
         checked?.manifest?.let { if (value) enabledManifests.add(it) else enabledManifests.remove(it) }
         compose()
+    }
+
+    fun rejectReload(reason: String) {
+        lastReport = null
+        reloadError = reason
     }
 
     fun disableAll() { invalidateJobs(); enabledManifests.clear(); compose() }
@@ -195,7 +221,7 @@ internal class ContentPackSelectionSession(
         val wasReloading = reloading
         invalidateJobs()
         if (wasReloading) {
-            reloadError = "Content reload cancelled"
+            rejectReload("cancelled")
             return
         }
         fail("Package check cancelled. Check again or disable the package.")

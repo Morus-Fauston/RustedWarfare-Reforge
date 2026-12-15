@@ -119,7 +119,7 @@ internal class MatchLaunchCoordinator(
         }
     }
 
-    fun canStartMatch(): Boolean = visualState?.canStart != false &&
+    fun canStartMatch(): Boolean = visualState?.canStart != false && !packState.reloading &&
         when {
             skirmishMapState.selectedCatalog != null -> true
             skirmishMapState.selected != null -> packState.canStart
@@ -231,13 +231,36 @@ internal class MatchLaunchCoordinator(
         requestLoad()
     }
 
-    fun requestLoad() {
+    fun launchReloadedSandbox(scene: TestScenarioChoice, config: SkirmishLaunchConfig) {
+        val choice = scene.content
+        if (!launch.canEdit || loading || !config.isFreeSandbox || visualState?.canStart == false ||
+            !packState.canStart || packState.composition !== choice.content) return
+        val options = config.packSceneOptions(launch.configuration.options)
+        lastSkirmishLaunchConfig = null
+        launch.configure(launch.configuration.copy(options = options))
+        outGameShell.syncBridgeOptions(options)
+        nextLoadFollowScriptedCamera = false
+        requestLoad(scene)
+    }
+
+    fun requestLoad() = requestLoad(null)
+
+    private fun requestLoad(rebuilt: TestScenarioChoice?) {
         if (loading) {
             evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
             return
         }
         try {
-            val request = if (launch.canEdit) {
+            val request = if (rebuilt != null) {
+                qualification.cancel()
+                launch.configure(launch.configuration.copy(
+                    root = rebuilt.root, contentPack = rebuilt.content,
+                    visuals = visualState?.selection ?: launch.configuration.visuals,
+                    testScenario = rebuilt, skirmishMapPath = null, skirmishMapName = null,
+                    catalogScenarioId = null, skirmishLaunchConfig = null,
+                ))
+                launch.start()
+            } else if (launch.canEdit) {
                 refreshContentQualification()
                 if (!canStartMatch()) return
                 val skirmish = skirmishMapState.selected
@@ -353,7 +376,8 @@ internal class MatchLaunchCoordinator(
                             battlefieldWidth = battlefieldWidth,
                             battlefieldHeight = battlefieldHeight,
                             viewport = viewport,
-                            activeDisplayName = skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
+                            activeDisplayName = request.configuration.testScenario?.takeIf { it.isPackScene }?.name
+                                ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
                             followScriptedCamera = nextLoadFollowScriptedCamera,
                             visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
                             onRememberVisualsAndTheme = { preparedLoaded ->
@@ -368,6 +392,12 @@ internal class MatchLaunchCoordinator(
                             },
                         )
                         appShell.enterMatch()
+                        request.configuration.testScenario?.takeIf { it.isPackScene }?.let { scene ->
+                            evidence.record("sandbox-content-rebuild") {
+                                mapOf("generation" to request.generation, "scenario" to scene.id,
+                                    "fingerprint" to scene.content.content.fingerprint, "unitId" to scene.content.unitId)
+                            }
+                        }
                         loading = false
                         outGameShell.invalidate()
                     } catch (failure: Exception) {

@@ -23,6 +23,7 @@
       "com.rustedwarfare.reforge.client.ContentPackSandboxTest",
       "com.rustedwarfare.reforge.client.ContentPackSelectionTest",
       "com.rustedwarfare.reforge.client.ContentReloadSessionTest",
+      "com.rustedwarfare.reforge.client.ReloadSandboxTest",
       "com.rustedwarfare.reforge.client.ContentPackCompositionSandboxTest"
     ],
     "pc": [
