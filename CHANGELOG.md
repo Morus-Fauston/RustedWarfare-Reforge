@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.59 (2026-12-16 02:56)
+
+### 新增
+
+- **十期 SP2 集群指挥、巡逻集结与阵型部署期末收口**：完成跨特性组合链路、大规模巡逻与双端打包冒烟验证，并同步更新公共术语词汇表。
+  - 验证「过窄桥 → 阵型展开 → 85% 显式集结 → 攻击移动」全链队列与接敌推进，以及多站巡逻中成员抽调与永久受阻剔除的容错推进。
+  - 公开 `CONTEXT.md` 新增「集群任务（Cohort Mission）」「显式集结等待（Explicit Rally Wait）」「阵型部署（Formation Deployment）」稳定术语。
+
+### 技术
+
+- **全矩阵与双端验证**：100 坦双点巡逻与 500 单位多点巡逻基准、`PatrolCommandTest` / `CohortEscortAndAltMoveTest`、`:core/:client/:pc/:android` 全模块 `detekt`、`AndroidMinSdk26BytecodeApiGuardTest`、Windows `.exe` 离屏真 GL 冒烟与 Android `.apk` 打包校验、期末 4 张真 GL 视觉门禁截图全部通过；本机 `public_batch.py` 因 `formal performance window` 锁占用礼让未强占，改由云端 PR CI 与窗口释放后复验覆盖。
+
+---
+
 ## v0.9.58 (2026-12-16 02:49)
 
 ### 新增

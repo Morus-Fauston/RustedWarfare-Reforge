@@ -107,6 +107,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP032002CohortPatrolCoordinationTest",
       "com.rustedwarfare.reforge.core.sim.EngP032003ExplicitRallyAndDecouplingTest",
       "com.rustedwarfare.reforge.core.sim.EngP032005NarrowBridgeAndHeadingAlignmentTest",
+      "com.rustedwarfare.reforge.core.sim.EngP032006CrossFeatureAndMassPatrolTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",
