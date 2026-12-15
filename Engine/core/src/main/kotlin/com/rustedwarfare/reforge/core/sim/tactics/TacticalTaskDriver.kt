@@ -22,15 +22,27 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         val task = unit.tasks.first()
         var target = checkNotNull(task.target)
         val multiple = unit.tasks.size > 1
-        val capture = if (!previousRequest || context.combatFrame == 0 || context.combatFrame == 1)
-            (if (multiple) 70.0 else 80.0) else 30.0
-        val captureX = unit.position.x.toFloat() - target.x.toFloat()
-        val captureY = unit.position.y.toFloat() - target.y.toFloat()
-        if (captureX * captureX + captureY * captureY < capture.toFloat() * capture.toFloat()) {
-            if (multiple) unit.taskQueue = unit.taskQueue.append(task).pop()
-            context.currentStepState.movePlanning.cancel(unit.unitId)
-            unit.cancelRoute()
-            if (multiple || enemy == null) return
+        val cohortMission = if (multiple) {
+            task.cohortMissionId?.let { context.currentStepState.cohortMissions.missions[it] }
+                ?.takeIf { it.kind == CohortMissionKind.PATROL }
+        } else null
+        if (cohortMission != null) {
+            if (unit.unitId in cohortMission.arrivedUnitIds && enemy == null) {
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                return
+            }
+        } else {
+            val capture = if (!previousRequest || context.combatFrame == 0 || context.combatFrame == 1)
+                (if (multiple) 70.0 else 80.0) else 30.0
+            val captureX = unit.position.x.toFloat() - target.x.toFloat()
+            val captureY = unit.position.y.toFloat() - target.y.toFloat()
+            if (captureX * captureX + captureY * captureY < capture.toFloat() * capture.toFloat()) {
+                if (multiple) unit.taskQueue = unit.taskQueue.append(task).pop()
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                if (multiple || enemy == null) return
+            }
         }
         if (enemy != null) {
             val stopRange = UnitCombat.range(unit).toFloat() - 1f
@@ -81,7 +93,12 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         )
         when (res) {
             TacticalRouteResolution.Pending -> Unit
-            is TacticalRouteResolution.Unreachable -> unit.cancelRoute()
+            is TacticalRouteResolution.Unreachable -> {
+                if (cohortMission != null && enemy == null) {
+                    cohortMission.unreachableUnitIds.add(unit.unitId)
+                }
+                unit.cancelRoute()
+            }
             is TacticalRouteResolution.Ready -> {
                 val baseContract = task.motionContract
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)

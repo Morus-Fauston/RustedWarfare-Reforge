@@ -28,11 +28,19 @@ internal class CohortMissionRecord(
     val activeMembers: LinkedHashSet<String> = LinkedHashSet(initialMembers)
     var currentLegIndex: Int = 0
     var lapIndex: Int = 0
+    var lastLegAdvanceStep: Long = -1L
     val arrivedUnitIds: LinkedHashSet<String> = LinkedHashSet()
+    val individualArrivalCountByUnit: LinkedHashMap<String, Int> = LinkedHashMap()
     val unreachableUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val detachedReasons: LinkedHashMap<String, CohortDetachReason> = LinkedHashMap()
     val decoupledPacingUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val waypoints: MutableList<Position> = ArrayList(waypoints)
+
+    fun recordRealArrival(unitId: String) {
+        if (arrivedUnitIds.add(unitId)) {
+            individualArrivalCountByUnit[unitId] = (individualArrivalCountByUnit[unitId] ?: 0) + 1
+        }
+    }
 
     fun copyForFork(): CohortMissionRecord =
         CohortMissionRecord(missionId, actorPlayerId, kind, initialMemberIds, waypoints).also { copy ->
@@ -40,7 +48,9 @@ internal class CohortMissionRecord(
             copy.activeMembers.addAll(activeMembers)
             copy.currentLegIndex = currentLegIndex
             copy.lapIndex = lapIndex
+            copy.lastLegAdvanceStep = lastLegAdvanceStep
             copy.arrivedUnitIds.addAll(arrivedUnitIds)
+            copy.individualArrivalCountByUnit.putAll(individualArrivalCountByUnit)
             copy.unreachableUnitIds.addAll(unreachableUnitIds)
             copy.detachedReasons.putAll(detachedReasons)
             copy.decoupledPacingUnitIds.addAll(decoupledPacingUnitIds)
@@ -305,6 +315,11 @@ internal class CohortMissionRegistry private constructor(
         }
         if (mission.activeMembers.isEmpty()) {
             missions.remove(missionId)
+            activeBatchMissions.entries.removeIf { it.value == missionId }
+            val grpIter = activeGroupMissions.entries.iterator()
+            while (grpIter.hasNext()) {
+                if (grpIter.next().value == missionId) grpIter.remove()
+            }
             revision++
         }
     }
