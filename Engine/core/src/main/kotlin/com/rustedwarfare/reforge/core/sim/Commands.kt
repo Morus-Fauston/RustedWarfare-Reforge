@@ -174,6 +174,7 @@ data class MoveAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
 ) : Action
 
 /**
@@ -189,6 +190,7 @@ data class AttackMoveAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
 ) : Action
 
 /**
@@ -206,6 +208,7 @@ data class GuardAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
 ) : Action
 
 data class StopAction(
@@ -225,6 +228,7 @@ data class PatrolAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
+    val cohortBatchId: String? = null,
 ) : Action
 
 data class SelectAction(
@@ -328,3 +332,24 @@ data class HoldPositionAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
 ) : Action
+
+fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
+    if (actions.isEmpty()) return emptyList()
+    val batchId = if (actions.size > 1) "cohort-batch-${currentStepState.nextObjectId++}" else null
+    val out = ArrayList<ActionResult>(actions.size)
+    for (i in 0 until actions.size) {
+        val tagged = when (val act = actions[i]) {
+            is MoveAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
+            is AttackMoveAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
+            is PatrolAction -> if (act.cohortBatchId == null && batchId != null) act.copy(cohortBatchId = batchId) else act
+            else -> act
+        }
+        val res = when {
+            group != null && tagged is MoveAction -> submitGroupMove(tagged, group)
+            group != null && tagged is AttackMoveAction -> submitGroupAttackMove(tagged, group)
+            else -> submit(tagged)
+        }
+        out.add(res)
+    }
+    return out
+}

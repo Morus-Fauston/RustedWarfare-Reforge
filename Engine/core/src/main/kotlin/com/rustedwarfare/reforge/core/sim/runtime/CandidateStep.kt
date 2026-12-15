@@ -109,6 +109,7 @@ internal data class StepState(
     var fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
     var lastScheduledBlueprintRevision: Long = -1L,
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
+    var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
 ) {
     // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
     private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
@@ -273,6 +274,7 @@ internal data class StepState(
             pendingKnowledgeDiscoveries = forkedDiscoveries,
             matchRuntime = matchRuntime?.fork(),
             wreckDeathSteps = reuseMap(recycleFrom?.wreckDeathSteps, wreckDeathSteps) { LinkedHashMap(wreckDeathSteps.size * 2 + 4) },
+            cohortMissions = cohortMissions.fork(),
             // Motion samples are staged separately and appended only on successful publication.
             // Do not recopy the already committed, potentially long diagnostic history per step.
             // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
@@ -348,6 +350,7 @@ internal data class StepState(
         interceptableIndex = null
         pathDiagnostics = null
         planningWorkDiagnostics = null
+        cohortMissions = CohortMissionRegistry()
         motionDiagnostics = null
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY

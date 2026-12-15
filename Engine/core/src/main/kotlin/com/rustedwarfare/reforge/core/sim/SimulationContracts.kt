@@ -238,6 +238,7 @@ data class UnitTask(
     internal val cohortEscort: Boolean = false,
     internal val guardReturningToAnchor: Boolean = false,
     internal val queuedPendingStart: Boolean = false,
+    internal val cohortMissionId: Long? = null,
 ) {
     /**
      * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client

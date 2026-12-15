@@ -79,7 +79,7 @@ internal object CohortCoordinator {
 
         for (u in members) {
             val def = u.definition
-            val dur = (def.maximumHealth ?: 100.0) + (def.shield?.maximum?.toDouble() ?: 0.0)
+            val dur = unitDurability(def)
             val rng = effectiveMaxWeaponRange(def)
             durabilities[u.unitId] = dur
             ranges[u.unitId] = rng
@@ -140,7 +140,10 @@ internal object CohortCoordinator {
         return result
     }
 
-    private fun effectiveMaxWeaponRange(def: UnitDefinition): Double {
+    internal fun unitDurability(def: UnitDefinition): Double =
+        (def.maximumHealth ?: 100.0) + (def.shield?.maximum?.toDouble() ?: 0.0)
+
+    internal fun effectiveMaxWeaponRange(def: UnitDefinition): Double {
         val combat = def.combat ?: return -1.0
         var maxR = combat.attackRange
         val named = combat.namedWeapons?.ordered

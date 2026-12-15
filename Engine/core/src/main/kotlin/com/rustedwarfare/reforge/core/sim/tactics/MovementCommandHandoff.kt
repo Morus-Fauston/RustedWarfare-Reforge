@@ -28,7 +28,7 @@ internal class MovementCommandHandoff(
             is PatrolAction -> {
                 if (!action.target.x.isFinite() || !action.target.y.isFinite())
                     return dispatcher.reject(action, "invalid-target", "Target coordinates must be finite")
-                val task = UnitTask(
+                val rawTask = UnitTask(
                     UnitTaskKind.PATROL,
                     action.actionId,
                     action.target,
@@ -45,6 +45,14 @@ internal class MovementCommandHandoff(
                     unit.bomberApproach = null
                     unit.cancelRoute()
                 }
+                val task = stepState.cohortMissions.registerUnitTask(
+                    unit = unit,
+                    task = rawTask,
+                    group = null,
+                    cohortBatchId = action.cohortBatchId,
+                    append = action.append && unit.tasks.isNotEmpty(),
+                    state = stepState,
+                )
                 unit.taskQueue = (if (action.append) unit.taskQueue else UnitTaskQueue()).append(task)
                 ActionResult.Accepted(action.actionId)
             }
@@ -150,7 +158,8 @@ internal class MovementCommandHandoff(
                 if (UnitLocomotion.movement(unit).moveSpeed <= 0.0)
                     return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
                 val isQueuedAppend = append && unit.tasks.isNotEmpty()
-                val task = UnitTask(
+                val batchId = if (action is MoveAction) action.cohortBatchId else (action as AttackMoveAction).cohortBatchId
+                val rawTask = UnitTask(
                     kind = kind,
                     actionId = action.actionId,
                     target = target,
@@ -159,10 +168,26 @@ internal class MovementCommandHandoff(
                     queuedPendingStart = isQueuedAppend,
                 )
                 if (isQueuedAppend) {
+                    val task = stepState.cohortMissions.registerUnitTask(
+                        unit = unit,
+                        task = rawTask,
+                        group = group,
+                        cohortBatchId = batchId,
+                        append = true,
+                        state = stepState,
+                    )
                     if (group != null) stepState.queuedTaskGroups[task.actionId] = group
                     unit.taskQueue = unit.taskQueue.append(task)
                 } else {
                     clearQueuedTaskGroupsForUnit(unit, stepState)
+                    val task = stepState.cohortMissions.registerUnitTask(
+                        unit = unit,
+                        task = rawTask,
+                        group = group,
+                        cohortBatchId = batchId,
+                        append = false,
+                        state = stepState,
+                    )
                     if (group != null && kind == UnitTaskKind.ATTACK_MOVE) {
                         stepState.queuedTaskGroups[task.actionId] = group
                     }
@@ -328,6 +353,7 @@ internal class MovementCommandHandoff(
     }
 
     fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) {
+        stepState.cohortMissions.onReplacementOrder(unit, stepState)
         if (stepState.queuedTaskGroups.isEmpty() || unit.tasks.isEmpty()) return
         for (t in unit.tasks) {
             stepState.queuedTaskGroups.remove(t.actionId)

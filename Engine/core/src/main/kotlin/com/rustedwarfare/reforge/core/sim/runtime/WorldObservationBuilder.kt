@@ -205,6 +205,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             ownDestroyedBuildings = destroyedLog.forOwner(playerId),
             fogBuildingGhostRevision = fogBuildingGhostRevision,
             rememberedBuildings = fogGhosts.forViewer(playerId),
+            cohortMissionRevision = context.currentStepState.cohortMissions.revision,
+            ownCohortMissions = context.currentStepState.cohortMissions.summariesForPlayer(playerId),
+            ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
         )
         return projector.observe(frame)
     }
@@ -406,6 +409,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS
             } else {
                 destroyedLog.forOwner(viewerPlayerId)
+            },
+            cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revision,
+            ownCohortMissions = if (isNeutralSpectator) {
+                emptyList()
+            } else {
+                context.currentStepState.cohortMissions.summariesForPlayer(viewerPlayerId)
+            },
+            ownUnitCohortMissionIds = if (isNeutralSpectator) {
+                emptyMap()
+            } else {
+                context.currentStepState.cohortMissions.unitMissionMapForPlayer(viewerPlayerId)
             },
         )
         val projector = if (reuseSpectatorCache) {

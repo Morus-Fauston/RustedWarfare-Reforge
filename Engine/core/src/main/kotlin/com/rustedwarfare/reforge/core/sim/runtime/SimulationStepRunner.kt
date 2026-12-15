@@ -180,6 +180,7 @@ internal class SimulationStepRunner(
             val stagedBld = context.matchRules.prepareBuildings(candidate.vision)
             candidate.stageBuildings(stagedBld)
             fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, currentScenario)
+            candidate.state.cohortMissions.reconcileStep(candidate.state)
             if (prof != null) {
                 prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
             }

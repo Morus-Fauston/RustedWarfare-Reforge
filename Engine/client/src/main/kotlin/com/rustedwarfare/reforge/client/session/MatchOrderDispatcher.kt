@@ -557,8 +557,20 @@ internal class MatchOrderDispatcher(
         append: Boolean,
         members: Set<String> = host.selectedIds,
         cohortEscort: Boolean = false,
-    ): ActionResult? = dispatch(members, ::canMove) { id ->
-        PatrolAction(host.nextActionId(), host.localPlayerId, id, position, append, host.world, cohortEscort = cohortEscort)
+    ): ActionResult? {
+        val batchId = if (members.size > 1) "cohort-patrol-${host.nextActionId()}" else null
+        return dispatch(members, ::canMove) { id ->
+            PatrolAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                unitId = id,
+                target = position,
+                append = append,
+                world = host.world,
+                cohortEscort = cohortEscort,
+                cohortBatchId = batchId,
+            )
+        }
     }
 
     fun stop(): ActionResult? = dispatch { id ->
