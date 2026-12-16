@@ -39,6 +39,7 @@ internal class DualColumnPackManagerView(
     private val onMovePriority: (packId: String, deltaIndex: Int) -> Unit,
     private val onSetPackEnabled: (packId: String, enabled: Boolean) -> Unit,
     private val onOpenPackOptions: (DualColumnPackEntry) -> Unit = {},
+    private val onReload: () -> Unit = {},
     private val onImportPath: (rawPath: String) -> Unit = {},
     private val onExtractOriginalPath: (rawPath: String) -> Unit = {},
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
@@ -51,11 +52,13 @@ internal class DualColumnPackManagerView(
     private val availableEntries = ArrayList<DualColumnPackEntry>()
     private val cardGroups = ArrayList<PackCardGroup>()
 
+    var activeFingerprint: String? = null
     var inMatchMode: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
                 syncCardInteractivity()
+                layoutContent()
             }
         }
 
@@ -67,7 +70,19 @@ internal class DualColumnPackManagerView(
             }
         }
 
+    private var noticePage = 0
+    private var noticePages = emptyList<List<String>>()
+    private var lastWidth = 0f
+    private var measuredFont: BitmapFont? = null
     var statusNotice: String? = null
+        set(value) {
+            if (value != field) {
+                field = value
+                noticePage = 0
+                noticePages = emptyList()
+                measuredFont = null
+            }
+        }
     var statusIsError: Boolean = false
     var showPathImportBar: Boolean = false
         set(value) {
@@ -77,6 +92,54 @@ internal class DualColumnPackManagerView(
                 layoutContent()
             }
         }
+
+    private val contentControls get() = kind == PackManagerKind.CONTENT_PACKS && !inMatchMode
+    val reloadButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { PackReloadStrings[if (busy) "cancel" else "reload"] },
+        soundSink = soundSink, onClick = { if (contentControls) onReload() },
+    )
+    private val previousPage = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { PackReloadStrings["prev"] },
+        soundSink = soundSink,
+        onClick = { if (contentControls && noticePages.isNotEmpty()) noticePage = (noticePage + noticePages.lastIndex) % noticePages.size },
+    )
+    private val nextPage = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider,
+        { PackReloadStrings["next"] + "  " + (noticePage + 1) + "/" + noticePages.size },
+        soundSink = soundSink,
+        onClick = { if (contentControls && noticePages.isNotEmpty()) noticePage = (noticePage + 1) % noticePages.size },
+    )
+
+    private fun measurePages(font: BitmapFont) {
+        if (measuredFont === font && lastWidth == width) return
+        measuredFont = font
+        lastWidth = width
+        val available = (width - 260f).coerceAtLeast(32f)
+        val rows = mutableListOf<String>()
+        for (line in statusNotice.orEmpty().lines()) {
+            var start = 0
+            while (start < line.length) {
+                var end = start
+                var high = minOf(line.length, start + 512)
+                while (end < high) {
+                    val mid = (end + high + 1) / 2
+                    glyphLayout.setText(font, line.substring(start, mid))
+                    if (glyphLayout.width <= available) end = mid else high = mid - 1
+                }
+                if (end < line.length && end > start && !line[end].isWhitespace()) {
+                    val space = line.lastIndexOf(' ', end - 1)
+                    if (space > start) end = space + 1
+                }
+                end = maxOf(end, start + 1)
+                rows += line.substring(start, end)
+                start = end
+            }
+        }
+        noticePages = rows.chunked(4)
+        noticePage = noticePage.coerceAtMost(maxOf(0, noticePages.lastIndex))
+        nextPage.isVisible = contentControls && noticePages.size > 1
+        previousPage.isVisible = nextPage.isVisible
+    }
 
     val pathInput = OutGameTextInput(
         skin = skin,
@@ -172,7 +235,11 @@ internal class DualColumnPackManagerView(
                 cw = colW,
                 ch = colH,
                 title = UiStrings.get("settings.packs.enabled"),
-                rightHint = UiStrings.get("settings.packs.enabledHint"),
+                rightHint = when {
+                    kind != PackManagerKind.CONTENT_PACKS -> UiStrings.get("settings.packs.enabledHint")
+                    inMatchMode && activeFingerprint != null -> PackReloadStrings["fingerprint"] + "  " + activeFingerprint?.take(12)
+                    else -> PackReloadStrings["topology"]
+                },
                 parentAlpha = parentAlpha,
             )
             drawColumnShell(
@@ -194,7 +261,12 @@ internal class DualColumnPackManagerView(
                 val prev = nFont.color.cpy()
                 val col = if (statusIsError) theme.colors.foe else theme.colors.dim
                 nFont.setColor(col.r, col.g, col.b, col.a * parentAlpha)
-                nFont.draw(batch, notice, ox, oy + colY - 6f)
+                if (contentControls) {
+                    measurePages(nFont)
+                    noticePages.getOrNull(noticePage)?.forEachIndexed { index, row ->
+                        nFont.draw(batch, row, ox + 4f, oy + colY - 8f - index * 21f)
+                    }
+                } else nFont.draw(batch, notice, ox, oy + colY - 6f)
                 nFont.color = prev
             }
 
@@ -261,6 +333,10 @@ internal class DualColumnPackManagerView(
         addActor(chromeBackdropActor)
         addActor(pathInput)
         addActor(importButton)
+        addActor(reloadButton)
+        addActor(previousPage)
+        addActor(nextPage)
+        syncCardInteractivity()
         extractButton?.let(::addActor)
     }
 
@@ -326,6 +402,10 @@ internal class DualColumnPackManagerView(
     private fun syncCardInteractivity() {
         val allowEdit = !inMatchMode && !busy
         val showBar = showPathImportBar && !inMatchMode
+        reloadButton.isVisible = contentControls
+        reloadButton.enabled = contentControls && (busy || enabledEntries.any { !it.lockedBottom })
+        nextPage.isVisible = contentControls && noticePages.size > 1
+        previousPage.isVisible = nextPage.isVisible
         pathInput.isVisible = showBar
         importButton.isVisible = showBar
         extractButton?.isVisible = showBar
@@ -359,7 +439,12 @@ internal class DualColumnPackManagerView(
         val showBar = showPathImportBar && !inMatchMode
         val hasNotice = !inMatchMode && !statusNotice.isNullOrBlank()
         val pathBarH = if (showBar) 32f else 0f
-        val noticeGap = if (showBar || hasNotice) 22f else 0f
+        val noticeGap = if (contentControls) 98f else if (showBar || hasNotice) 22f else 0f
+        if (contentControls) {
+            reloadButton.setBounds(width - 126f, pathBarH + 39f, 126f, 32f)
+            previousPage.setBounds(width - 244f, pathBarH + 3f, 112f, 32f)
+            nextPage.setBounds(width - 126f, pathBarH + 3f, 126f, 32f)
+        }
         colY = pathBarH + noticeGap
         colH = max(140f, topAvailY - colY)
 
@@ -424,6 +509,11 @@ internal class DualColumnPackManagerView(
         if (!isVisible) return emptyList()
         val prefix = if (kind == PackManagerKind.RESOURCE_PACKS) "resource" else "content"
         val out = ArrayList<DrawnAction>(32)
+        if (contentControls) {
+            out += DrawnAction("content-reload", reloadButton, reloadButton.labelProvider(), enabled = reloadButton.enabled)
+            if (previousPage.isVisible) out += DrawnAction("content-prev", previousPage, PackReloadStrings["prev"], enabled = true)
+            if (nextPage.isVisible) out += DrawnAction("content-details", nextPage, PackReloadStrings["next"], enabled = true)
+        }
         if (showPathImportBar && !inMatchMode) {
             if (kind == PackManagerKind.RESOURCE_PACKS) {
                 out += DrawnAction("resource-directory", pathInput, pathInput.text, enabled = pathInput.enabled)
@@ -557,7 +647,8 @@ internal class DualColumnPackManagerView(
             titleFont.color = prevT
 
             val subFont = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
-            val rawSub = entry.errorText ?: entry.subtitle
+            val rawSub = entry.errorText ?: if (entry.lockedBottom && kind == PackManagerKind.CONTENT_PACKS &&
+                UiStrings.currentLanguage == com.rustedwarfare.reforge.client.assets.UiLanguage.EN) PackReloadStrings["base"] else entry.subtitle
             val subStr = ellipsizeSingleLine(subFont, rawSub, maxTextW)
             val prevS = subFont.color.cpy()
             val subCol = if (entry.errorText != null) theme.colors.foe else theme.colors.dim

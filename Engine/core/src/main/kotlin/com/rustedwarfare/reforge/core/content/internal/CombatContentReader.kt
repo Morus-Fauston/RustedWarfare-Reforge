@@ -98,7 +98,9 @@ internal object CombatContentReader {
         readWithSources(path, Kind.HOVER_TANK, validatePath)
 
     private fun readWithSources(path: Path, kind: Kind, validatePath: (Path) -> Unit = {}): LoadedUnitContent =
-        UnitSourceReader(schemaForKind(kind), preRead = validatePath).load(path) { loaded ->
+        UnitSourceReader(schemaForKind(kind), preRead = validatePath).load(path, inspectInvalid = { loaded, scan ->
+            CombatReadContext(path, kind, loaded, validatePath).checkFields(scan)
+        }) { loaded ->
             CombatReadContext(path, kind, loaded, validatePath).build()
         }
 
@@ -159,7 +161,22 @@ internal object CombatContentReader {
             if (value != expected) invalid(ContentErrorCode.UNSUPPORTED_FEATURE, s, key, value, "Only $expected is supported")
         }
 
-        private fun number(s: String, key: String, positive: Boolean = false): Double {
+        // Null leaves the range to the capability reader. Some negative values are control tokens.
+        private fun positiveRequirement(key: String): Boolean? =
+            when (key) {
+                "radius", "displayRadius", "imageScale", "turretImageScale", "maxAttackRange", "life", "targetSpeed",
+                "targetSpeedAcceleration", "areaRadius", "shootDelay", "delay" -> true
+                "speed" -> !mech
+                "recoilOutTime", "recoilReturnTime" -> !air
+                "moveSpeed", "moveAccelerationSpeed", "moveDecelerationSpeed", "maxTurnSpeed",
+                "turnAcceleration", "reverseSpeedPercentage", "softCollisionOnAll", "turretSize",
+                "turretTurnSpeed", "limitingRange", "limitingMinRange", "warmup", "warmupCallDownRate",
+                "warmupShootDelayTransfer", "canAttackMaxAngle", "barrelY", "size" -> false
+                else -> null
+            }
+
+        private fun number(s: String, key: String): Double {
+            val positive = positiveRequirement(key) == true
             val value = required(s, key).toDoubleOrNull()
             if (value == null || !value.isFinite() || value < 0.0 || (positive && value == 0.0)) {
                 invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, reason = "Expected finite ${if (positive) "positive" else "nonnegative"} number")
@@ -202,7 +219,44 @@ internal object CombatContentReader {
             }
         }
 
-        fun build(): UnitDefinition {
+        fun build(): UnitDefinition = try {
+            buildChecked()
+        } catch (failure: ContentReadException) {
+            ContentPackReadSession.current()?.inspection?.let { checkFields(it, failure.error) }
+            throw failure
+        }
+
+        fun checkFields(scan: PackInspection, first: ContentError? = null) {
+            val rules = schemaForKind(kind)
+            for ((section, values) in sections) for ((key, value) in values) {
+                if (key !in rules.fields[sectionKind(section)].orEmpty()) continue
+                try {
+                    when {
+                        key == "price" -> readPrice()
+                        key == "reclaimPrice" -> readReclaimPrice()
+                        key == "techLevel" -> readTechLevel()
+                        key == "buildSpeed" -> readBuildRate()
+                        key == "fogOfWarSightRange" -> readSight()
+                        key == "maxHp" || key == "total_frames" -> integer(section, key, true)
+                        key == "transportSlotsNeeded" || (key == "directDamage" && !water) -> integer(section, key)
+                        key in rules.booleanFields -> {
+                            if (key != "canAttackLandUnits" || value !in setOf("notFlying", "if not self.flying"))
+                                optionalBoolean(section, key, false)
+                        }
+                        key in rules.numericFields && key !in rules.timeFields &&
+                            (sectionKind(section) to key) !in rules.timeFieldLocations -> {
+                            if ((water && section.startsWith("projectile_")) || positiveRequirement(key) == null)
+                                signedNumber(section, key)
+                            else number(section, key)
+                        }
+                    }
+                } catch (other: ContentReadException) {
+                    if (other.error != first && other.error !in scan.errors) scan.record(other.error)
+                }
+            }
+        }
+
+        private fun buildChecked(): UnitDefinition {
             if ((authoredAir || stationary) && !loaded.structured)
                 invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "name", reason = "This combat capability requires structured unit content")
             if (death != null && deployedBlink) {
@@ -219,8 +273,8 @@ internal object CombatContentReader {
             val projectileProfiles = readProjectileProfiles(projectiles)
             val turretImage = if ((mech || air || stationary || authorWater || hover) && required("graphics", "image_turret") == "NONE") null else image("image_turret")
             val deadImage = if ((mech || heavy) && required("graphics", "image_wreak") == "NONE") null else image("image_wreak")
-            val imageScale = if ("imageScale" in sections["graphics"].orEmpty()) number("graphics", "imageScale", true) else 1.0
-            val turretScale = if ("turretImageScale" in sections["graphics"].orEmpty()) number("graphics", "turretImageScale", true) else 1.0
+            val imageScale = if ("imageScale" in sections["graphics"].orEmpty()) number("graphics", "imageScale") else 1.0
+            val turretScale = if ("turretImageScale" in sections["graphics"].orEmpty()) number("graphics", "turretImageScale") else 1.0
             val mounts = weapons.map { weapon ->
                 readWeaponMount(weapon, projectileProfiles, turretImage, turretScale, attackFlags)
             }
@@ -249,7 +303,7 @@ internal object CombatContentReader {
             val flight = if (air) HelicopterContentFields.flight(path, loaded) else null
             val rotor = if (helicopter) HelicopterContentFields.rotor(path, loaded, validatePath) else null
             val profile = CombatProfile(
-                integer("core", "maxHp", true).toDouble(), number("attack", "maxAttackRange", true),
+                integer("core", "maxHp", true).toDouble(), number("attack", "maxAttackRange"),
                 primary.shootDelay, primary.turretSize, primary.turnSpeed, primary.turnAcceleration,
                 primary.projectile, turretImage, deadImage, turretScale,
                 mount = primary.mount,
@@ -261,10 +315,10 @@ internal object CombatContentReader {
                 rotateWithBody = !mech && !stationary && optionalBoolean("attack", "turretRotateWithBody", true),
             )
             val nano = if (authorWater) AuthoredRoleContentReader.readWaterNano(path, loaded) else null
-            val radius = number("core", "radius", true)
+            val radius = number("core", "radius")
             return UnitDefinition(coreMeta.identity, if (nano == null) "CustomUnitMetadata" else "AuthoredRoleUnit",
                 radius,
-                number("core", "displayRadius", true), integer("graphics", "total_frames", true),
+                number("core", "displayRadius"), integer("graphics", "total_frames", true),
                 image("image"), imageScale,
                 MovementProfile(movementMeta.movement, number("movement", "moveSpeed"), number("movement", "moveAccelerationSpeed"),
                     number("movement", "moveDecelerationSpeed"), number("movement", "maxTurnSpeed"),
@@ -354,20 +408,32 @@ internal object CombatContentReader {
             }
         }
 
-        private fun readAndValidateCoreMeta(): CoreMeta {
-            val price = required("core", "price").toLongOrNull()?.takeIf { it >= 0L }
-                ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "price", reason = "Expected nonnegative integer cost")
-            val reclaimPrice = sections.getValue("core")["reclaimPrice"]?.let { text ->
+        private fun readPrice(): Long = required("core", "price").toLongOrNull()?.takeIf { it >= 0L }
+            ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "price", reason = "Expected nonnegative integer cost")
+
+        private fun readReclaimPrice(): Long? = sections.getValue("core")["reclaimPrice"]?.let { text ->
                 text.toLongOrNull()?.takeIf { it >= 0L } ?: invalid(ContentErrorCode.MALFORMED_SYNTAX,
                     "core", "reclaimPrice", reason = "Expected nonnegative integer reclaim cost")
             }
-            val buildRate = required("core", "buildSpeed").toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
+
+        private fun readBuildRate(): Float = required("core", "buildSpeed").toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }
                 ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "buildSpeed", reason = "Expected finite positive binary32 build rate")
-            val identity = required("core", "name")
-            val techLevel = sections["core"]?.get("techLevel")?.let { text ->
+
+        private fun readTechLevel(): Int = sections["core"]?.get("techLevel")?.let { text ->
                 text.toIntOrNull()?.takeIf { it in 1..3 } ?: invalid(ContentErrorCode.MALFORMED_SYNTAX,
                     "core", "techLevel", reason = "Expected a tech level from one through three")
             } ?: 1
+
+        private fun readSight(): Int = sections["core"]?.get("fogOfWarSightRange")?.let {
+                it.toIntOrNull() ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "fogOfWarSightRange", reason = "Expected integer sight range")
+            } ?: 15
+
+        private fun readAndValidateCoreMeta(): CoreMeta {
+            val price = readPrice()
+            val reclaimPrice = readReclaimPrice()
+            val buildRate = readBuildRate()
+            val techLevel = readTechLevel()
+            val identity = required("core", "name")
             if (declared) {
                 if (when { hover -> identity != "hoverTank" &&
                     (if (blink != null) !identity.matches(ContentPatterns.UNIT_ID_REGEX)
@@ -388,9 +454,7 @@ internal object CombatContentReader {
                 invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "softCollisionOnAll",
                     reason = "Soft unit collision is not supported by the ordinary combat subset")
             }
-            val sight = sections["core"]?.get("fogOfWarSightRange")?.let {
-                it.toIntOrNull() ?: invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "fogOfWarSightRange", reason = "Expected integer sight range")
-            } ?: 15
+            val sight = readSight()
             return CoreMeta(identity, price, reclaimPrice, buildRate, techLevel, sight)
         }
 
@@ -476,14 +540,14 @@ internal object CombatContentReader {
                 if (!water && ballistic == null && sections.getValue(projectile).keys.any { it in setOf("ballistic_delaymove_height", "ballistic_height") })
                     invalid(ContentErrorCode.MALFORMED_SYNTAX, projectile, "ballistic", reason = "Height fields require an enabled arc")
                 val base = if (water) NavalContentFields.projectile(path, loaded, projectile) else ProjectileProfile(integer(projectile, "directDamage").toDouble(),
-                    number(projectile, "life", true), number(projectile, "speed", !mech),
+                    number(projectile, "life"), number(projectile, "speed"),
                     acceleration = if ((hover || mech || heavy) && ("targetSpeed" in sections.getValue(projectile) ||
                         (hover || mech) && sections.getValue(projectile)["instant"] != "true"))
-                        LinearProjectileAcceleration(number(projectile, "targetSpeed", true),
+                        LinearProjectileAcceleration(number(projectile, "targetSpeed"),
                             if (heavy && "targetSpeedAcceleration" !in sections.getValue(projectile)) .1
-                            else number(projectile, "targetSpeedAcceleration", true)) else null,
+                            else number(projectile, "targetSpeedAcceleration")) else null,
                     splash = if (heavy && "areaDamage" in sections.getValue(projectile))
-                        OrdinarySplashProfile(number(projectile, "areaDamage").toFloat(), number(projectile, "areaRadius", true).toFloat()) else null,
+                        OrdinarySplashProfile(number(projectile, "areaDamage").toFloat(), number(projectile, "areaRadius").toFloat()) else null,
                     retargetOnDeath = optionalBoolean(projectile, "autoTargetingOnDeadTarget", false), ballistic = ballistic)
                 InstantWeaponContent.apply(path, loaded, projectile, base, validatePath)
             }
@@ -532,8 +596,8 @@ internal object CombatContentReader {
             return NamedWeaponDefinition(weapon.removePrefix("turret_"), projectileName,
                 projectileProfiles.getValue("projectile_$projectileName"),
                 TurretMount(signedNumber(weapon, "x"), signedNumber(weapon, "y")),
-                if ("delay" in weaponSection) number(weapon, "delay", true)
-                    else if ("linkDelayWithTurret" in weaponSection) 9000.0 else number("attack", "shootDelay", true),
+                if ("delay" in weaponSection) number(weapon, "delay")
+                    else if ("linkDelayWithTurret" in weaponSection) 9000.0 else number("attack", "shootDelay"),
                 when {
                     "barrelY" in weaponSection -> number(weapon, "barrelY")
                     "size" in weaponSection -> number(weapon, "size")
@@ -548,8 +612,8 @@ internal object CombatContentReader {
                 } else turretImage, turretScale,
                 // Keep the existing ordinary adapter's omitted-field default; explicit values are per weapon.
                 recoil = WeaponRecoil(if ("recoilOffset" in weaponSection) signedNumber(weapon, "recoilOffset") else if (heavy || water) 0.0 else -2.0,
-                    if ("recoilOutTime" in weaponSection) number(weapon, "recoilOutTime", !air) else 4.0,
-                    if ("recoilReturnTime" in weaponSection) number(weapon, "recoilReturnTime", !air) else 7.0),
+                    if ("recoilOutTime" in weaponSection) number(weapon, "recoilOutTime") else 4.0,
+                    if ("recoilReturnTime" in weaponSection) number(weapon, "recoilReturnTime") else 7.0),
                 fireSound = if (hover) FireSoundProfile.HOVER else if (water) NavalContentFields.sound(path, weaponSection, weapon) else if (mech || air || stationary || heavy) null else FireSoundProfile.TANK,
                 minimumRange = if ("limitingMinRange" in weaponSection) number(weapon, "limitingMinRange") else 0.0,
                 maximumRange = if ("limitingRange" in weaponSection) number(weapon, "limitingRange") else null,

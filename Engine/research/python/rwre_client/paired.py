@@ -1,6 +1,7 @@
 """Reduce a finished or paused host batch without launching the worker.
 
 python -B -m rwre_client.paired /tmp/results default delegate > /tmp/paired.json
+python -B -m rwre_client.paired --tournament reports/easy reports/hard
 Keep the source plan and all attempt directories with the output. The sample
 key identifies the exact input in plan.json. Only matched successes contribute
 to distributions. A missing event at cutoff is censored, never step zero.
@@ -14,7 +15,7 @@ import gzip
 import json
 from pathlib import Path
 
-from . import batch
+from . import batch, ledgers
 from trace_facts import check_metrics, recompute
 
 
@@ -117,6 +118,7 @@ def _read_sample(folder, sample):
     manifest = json.loads((directory / "ExperimentManifest.json").read_bytes())
     if header["input"] != receipt or manifest["matchInputs"] != [receipt]:
         raise ValueError(f"Wrong input in {directory}")
+    result["identity"] = ledgers.manifest_identity(manifest, receipt)
     report = recompute(trace)
     check_metrics(report, directory / "metrics.jsonl")
     if report["finalStateSha256"] != last["final"]:
@@ -175,6 +177,7 @@ def _rows(base, plan, left, right):
         raise ValueError("Unexpected sample folder")
     slots = defaultdict(dict)
     common, environments = {}, {}
+    build = None
     for folder, sample in zip(folders, plan["samples"]):
         identity = _group_identity(sample)
         req = sample["request"]
@@ -186,6 +189,7 @@ def _rows(base, plan, left, right):
             raise ValueError(f"Undeclared input difference in {scene}")
         item = _read_sample(folder, sample)
         if item["status"] == "complete":
+            build = ledgers.same_build(build, item.pop("identity"))
             env = item["environment"]
             if environments.setdefault(scene, env) != env:
                 raise ValueError(f"Different runtime environments in {scene}")
@@ -212,13 +216,44 @@ def _rows(base, plan, left, right):
     return rows
 
 
+def _tournament_summary(build, pairs):
+    rows = []
+    games = paired = 0
+    for scenario, seed, a, b, forward, reverse, first, second in pairs:
+        games += int(forward is not None) + int(reverse is not None)
+        complete = forward is not None and reverse is not None
+        paired += int(complete)
+        rows.append(dict(mapId=scenario, seed=seed, configPair=[a, b], forward=forward, reverse=reverse,
+                         attempts=dict(forward=first[0], reverse=second[0]),
+                         failedAttempts=dict(forward=first[1], reverse=second[1]),
+                         status="complete" if complete else "incomplete_pair"))
+    return dict(format="tournament-pairs/1", engineVersion=build[0], gitSha=build[1],
+                units=dict(steps="simulation steps", values="surviving value"),
+                order="outcomes and values follow configPair; players follow physical seats",
+                games=games, paired=paired, missing=len(rows) - paired, rows=rows)
+
+
+def tournament_pairs(roots):
+    """Read native reports directly. Forward assigns the first sorted policy to seat one."""
+    build, slots, attempts = ledgers.read_slots(roots)
+    return _tournament_summary(build, (
+        (*key[:4], slots[key], slots[(*key[:4], 1)], attempts[key], attempts[(*key[:4], 1)])
+        for key in sorted(slots) if key[-1] == 0
+    ))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("root", type=Path)
-    parser.add_argument("left", choices=CONFIGURATIONS)
-    parser.add_argument("right", choices=CONFIGURATIONS)
+    parser.add_argument("--tournament", action="store_true", help="Read TournamentRunner report directories")
+    parser.add_argument("inputs", nargs="+", metavar="INPUT")
     args = parser.parse_args()
-    print(json.dumps(compare(args.root, args.left, args.right), sort_keys=True, allow_nan=False))
+    if args.tournament:
+        result = tournament_pairs([Path(p) for p in args.inputs])
+    elif len(args.inputs) == 3:
+        result = compare(Path(args.inputs[0]), *args.inputs[1:])
+    else:
+        parser.error("Expected ROOT LEFT RIGHT or --tournament REPORT [REPORT ...]")
+    print(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
 if __name__ == "__main__":

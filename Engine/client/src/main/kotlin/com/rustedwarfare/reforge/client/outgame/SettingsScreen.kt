@@ -34,6 +34,8 @@ internal class SettingsScreen(
     private val resourcePacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInResourceEntries() },
     private val contentPacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInContentEntries() },
     private val resourceStatusProvider: () -> Pair<String?, Boolean> = { null to false },
+    private val contentBusyProvider: () -> Boolean = { false },
+    private val onReloadContent: () -> Unit = {},
     private val contentStatusProvider: () -> Pair<String?, Boolean> = { null to false },
     private val onNavigateBack: () -> Unit,
     private val onLanguageChanged: (UiLanguage) -> Unit = {},
@@ -292,20 +294,28 @@ internal class SettingsScreen(
     val contentPackManager = DualColumnPackManagerView(
         skin = skin,
         kind = PackManagerKind.CONTENT_PACKS,
+        onReload = {
+            folderFeedbackNotice = null
+            if (!inMatchMode) onReloadContent()
+            refreshPackLists()
+        },
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
         showExtractOriginalButton = false,
         onMovePriority = { id, delta ->
+            folderFeedbackNotice = null
             onMoveContentPack(id, delta)
             refreshPackLists()
         },
         onSetPackEnabled = { id, enabled ->
+            folderFeedbackNotice = null
             onSetContentPackEnabled(id, enabled)
             refreshPackLists()
         },
         onImportPath = { raw ->
-            onImportContentPackPath(raw)
+            folderFeedbackNotice = null
+            if (!inMatchMode) onImportContentPackPath(raw)
             refreshPackLists()
         },
         soundSink = soundSink,
@@ -495,6 +505,7 @@ internal class SettingsScreen(
 
         val (modMsg, modErr) = contentStatusProvider()
         contentPackManager.statusNotice = folderFeedbackNotice?.takeIf { currentCategory == SettingsCategory.CONTENT_PACKS } ?: modMsg
+        contentPackManager.busy = contentBusyProvider()
         contentPackManager.statusIsError = modErr
         contentPackManager.setEntries(contentPacksProvider())
     }

@@ -210,7 +210,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             fontsProvider = { screen.themeController.fontSet },
             fallbackFontProvider = { screen.themeController.fallbackFont ?: screen.skin.getFont("default") },
             canStartBaseProvider = { screen.visualState?.canStart != false && screen.packState.canStart },
-            canStartTestSceneProvider = { screen.visualState?.canStart != false },
+            canStartTestSceneProvider = { screen.visualState?.canStart != false && !screen.packState.busy },
             statusMessageProvider = { currentLobbyStatusMessage() },
             onNavigateBack = { screen.appShell.handleBackKey(requireMainMenuExitConfirm = false) },
             onOpenMapPicker = { currentId, onChosen ->
@@ -230,8 +230,18 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             },
             onTestSceneMutated = { onTestSceneSelectionChanged() },
             onEnterFreeSandbox = { config -> screen.launchCoordinator.launchFromFreeSandbox(config) },
+            canRebuild = {
+                screen.launch.canEdit && !screen.packState.busy &&
+                    screen.visualState?.canStart != false
+            },
+            rebuilding = { screen.packSettings.reload.rebuilding && screen.packState.reloading },
+            cancelRebuild = { screen.packSettings.cancelReload() },
+            onRebuild = { config ->
+                screen.packSettings.rebuildFree(config, screen.launchCoordinator::launchReloadedSandbox)
+            },
             onLoadTestScene = { followScriptedCamera -> screen.launchCoordinator.launchFromTestScenes(followScriptedCamera) },
             onStateMutated = {
+                screen.packSettings.reload.cancelIfLeft()
                 screen.launchCoordinator.loadError = null
                 screen.outGameShell.invalidate()
                 if (screen.presentationReady) screen.updateHud()
@@ -275,9 +285,11 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                 val msg = err ?: (if (screen.visualState?.busy == true && !screen.visualState.isPreviewBusy) screen.visualState.operationLabel else null)
                 msgOrNull(msg) to (err != null)
             },
-            contentStatusProvider = {
-                val err = screen.packState.error ?: screen.packState.compositionError
-                msgOrNull(err) to (err != null)
+            contentStatusProvider = { screen.packSettings.contentNotice() },
+            contentBusyProvider = { screen.packState.busy },
+            onReloadContent = {
+                if (screen.packState.reloading) screen.packSettings.cancelReload()
+                else screen.packSettings.reloadEnabled()
             },
             onNavigateBack = {
                 if (screen.inGameScreen.inMatchSettingsOpen) {
@@ -503,6 +515,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
     private fun currentLobbyStatusMessage(): String? =
         screen.launchCoordinator.loadError
             ?: screen.skirmishMapState.error
+            ?: screen.packState.reloadError?.let { screen.packSettings.reload.failureDetail().substringBefore('\n') }
             ?: screen.packState.error
             ?: screen.packState.compositionError
             ?: screen.visualState?.error

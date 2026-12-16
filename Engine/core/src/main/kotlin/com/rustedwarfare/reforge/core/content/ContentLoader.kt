@@ -183,6 +183,12 @@ object ContentLoader {
         }
     }
 
+    /** One fresh scan, with no reuse of the built-in or a previous selection's parsed definitions. */
+    fun diagnoseContentPacks(paths: List<Path>): PackReport = PackAudit(paths).run()
+
+    internal fun inspectPack(scan: PackInspection): ContentResult<LoadedContentPack> =
+        load(scan.input) { ContentPackReader.read(it, verifyFinalStability = false, inspection = scan) }
+
     fun loadContentPacks(paths: List<Path>): ContentResult<LoadedContentSet> =
         load(paths.firstOrNull() ?: Paths.get(".")) { errorPath ->
             val packs = paths.map { ContentPackReader.read(it.toAbsolutePath().normalize(), verifyFinalStability = false) }

@@ -11,6 +11,7 @@
       "com.rustedwarfare.reforge.core.content.DeclaredTankContentTest",
       "com.rustedwarfare.reforge.core.content.ContentPackLoadTest",
       "com.rustedwarfare.reforge.core.content.ContentPackCompositionTest",
+      "com.rustedwarfare.reforge.core.content.PackDiagnosticsTest",
       "com.rustedwarfare.reforge.core.sim.SoundAuthorizationTest",
       "com.rustedwarfare.reforge.core.content.NativeBaseContentPackTest",
       "com.rustedwarfare.reforge.core.content.ShieldContentTest"
@@ -21,6 +22,9 @@
       "com.rustedwarfare.reforge.client.ThreeFormatEconomySandboxTest",
       "com.rustedwarfare.reforge.client.ContentPackSandboxTest",
       "com.rustedwarfare.reforge.client.ContentPackSelectionTest",
+      "com.rustedwarfare.reforge.client.ContentReloadSessionTest",
+      "com.rustedwarfare.reforge.client.ReloadSandboxTest",
+      "com.rustedwarfare.reforge.client.FreeSandboxReloadTest",
       "com.rustedwarfare.reforge.client.ContentPackCompositionSandboxTest"
     ],
     "pc": [

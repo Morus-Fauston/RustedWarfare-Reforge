@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.sim.runtime.MapBounds
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.Position
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -57,19 +58,33 @@ internal object PostArrivalSoftHullRelaxation {
         var delta: Double = 0.0
         lateinit var onRelocated: (MutableUnit) -> Unit
         val out4: DoubleArray = DoubleArray(4)
-        val scratchNeighbors: ArrayList<MutableUnit> = ArrayList(16)
+        val scratchNeighbors: ArrayList<Peer> = ArrayList(16)
         val frozenList: ArrayList<FrozenHull> = ArrayList(64)
         val frozenPool: ArrayList<FrozenHull> = ArrayList(64)
-        var frozenBySlot: Array<FrozenHull?> = arrayOfNulls(128)
-        var populatedSlots: IntArray = IntArray(64)
-        var populatedSlotCount: Int = 0
-        val unslottedById: HashMap<String, FrozenHull> = HashMap(4)
+        private val peers = IdentityHashMap<MutableUnit, Peer>()
+        private val pool = ArrayList<Peer>()
+        private val grids = arrayOfNulls<HullTerrainGrid>(MovementType.entries.size)
+        private val circles = ArrayList<CircularTerrain>()
 
-        fun ensureSlotCapacity(required: Int) {
-            if (required <= frozenBySlot.size) return
-            var next = frozenBySlot.size
-            while (next < required) next = next shl 1
-            frozenBySlot = arrayOfNulls(next)
+        fun grid(type: MovementType): HullTerrainGrid =
+            grids[type.ordinal] ?: HullTerrainGrid.authoritative(collisionMap, type).also { grids[type.ordinal] = it }
+
+        fun circle(radius: Double, boundary: Double): CircularTerrain {
+            for (i in circles.indices) {
+                val cached = circles[i]
+                if (cached.radius == radius && cached.boundaryRadius == boundary) return cached
+            }
+            if (circles.size >= 16) circles.clear()
+            return CircularTerrain(radius, boundary).also { circles.add(it) }
+        }
+
+        fun peer(unit: MutableUnit): Peer {
+            peers[unit]?.let { return it }
+            val index = peers.size
+            val entry = if (index < pool.size) pool[index] else Peer().also { pool.add(it) }
+            entry.bind(unit, spatialIndex.navSlotOf(unit.unitId), spatialIndex.soa)
+            peers[unit] = entry
+            return entry
         }
 
         fun acquireFrozen(
@@ -113,45 +128,70 @@ internal object PostArrivalSoftHullRelaxation {
             return f
         }
 
-        fun indexFrozen(f: FrozenHull) {
-            val slot = f.slot
-            if (slot >= 0) {
-                ensureSlotCapacity(slot + 1)
-                if (frozenBySlot[slot] == null) {
-                    if (populatedSlotCount >= populatedSlots.size) {
-                        populatedSlots = populatedSlots.copyOf(populatedSlots.size shl 1)
-                    }
-                    populatedSlots[populatedSlotCount++] = slot
-                }
-                frozenBySlot[slot] = f
-            } else {
-                unslottedById[f.requireUnit().unitId] = f
-            }
-        }
-
-        fun lookupFrozen(peer: MutableUnit): FrozenHull? {
-            val slot = spatialIndex.navSlotOf(peer.unitId)
-            return if (slot >= 0 && slot < frozenBySlot.size) {
-                frozenBySlot[slot]
-            } else if (unslottedById.isNotEmpty()) {
-                unslottedById[peer.unitId]
-            } else {
-                null
-            }
-        }
-
         fun releaseStepRefs() {
-            for (i in 0 until populatedSlotCount) {
-                frozenBySlot[populatedSlots[i]] = null
-            }
-            populatedSlotCount = 0
-            if (unslottedById.isNotEmpty()) unslottedById.clear()
+            for (i in 0 until peers.size) pool[i].clear()
+            peers.clear()
+            grids.fill(null)
             scratchNeighbors.clear()
             for (i in 0 until frozenList.size) {
                 frozenList[i].neighbors.clear()
                 frozenList[i].unit = DUMMY_UNIT_PLACEHOLDER
             }
             frozenList.clear()
+        }
+    }
+
+    // Heading and shape are stable during relaxation. Positions must remain live during commit.
+    private class Peer {
+        private var ref: MutableUnit? = null
+        val unit: MutableUnit get() = checkNotNull(ref)
+        var slot = -1
+        var frozen: FrozenHull? = null
+        var ax = 1.0
+        var ay = 0.0
+        var hs = 0.0
+        var capR = 0.0
+
+        var stationary = false
+        var combat = false
+        var sourceLayer: ContactLayer? = null
+
+        fun bind(u: MutableUnit, navSlot: Int, soa: NavStepSoA?) {
+            stationary = soa != null && u.alive && navSlot >= 0 && u.position.x == soa.posX[navSlot] &&
+                u.position.y == soa.posY[navSlot] && u.heading == soa.heading[navSlot]
+            combat = hasActiveCombatTarget(u)
+            sourceLayer = if (u.alive && !u.reclaimed && u.carriedBy == null && u.attachment == null &&
+                u.definition.building == null && !(u.birthRemaining > 0f) && !u.factoryExitPhasing
+            ) UnitContact.layer(u) else null
+            ref = u
+            slot = navSlot
+            when (val shape = u.definition.movementCollision) {
+                is MovementCollisionShape.Circle -> {
+                    ax = 1.0
+                    ay = 0.0
+                    hs = 0.0
+                    capR = shape.radius
+                }
+                is MovementCollisionShape.Rectangle -> {
+                    ax = CapsuleGeometry.spineAxisX(shape, u.heading)
+                    ay = CapsuleGeometry.spineAxisY(shape, u.heading)
+                    hs = shape.halfSegment
+                    capR = shape.capRadius
+                }
+            }
+        }
+
+        fun clear() {
+            ref = null
+            frozen = null
+        }
+    }
+
+    private val commitOrder = Comparator<FrozenHull> { a, b ->
+        val degree = a.overlapCount.compareTo(b.overlapCount)
+        if (degree != 0) degree else {
+            val length = b.candLen.compareTo(a.candLen)
+            if (length != 0) length else a.requireUnit().updateKey.compareTo(b.requireUnit().updateKey)
         }
     }
 
@@ -172,7 +212,7 @@ internal object PostArrivalSoftHullRelaxation {
         var candDx: Double = 0.0
         var candDy: Double = 0.0
         var candLen: Double = 0.0
-        val neighbors: ArrayList<MutableUnit> = ArrayList(12)
+        val neighbors: ArrayList<Peer> = ArrayList(12)
 
         fun requireUnit(): MutableUnit = checkNotNull(unit)
     }
@@ -203,13 +243,8 @@ internal object PostArrivalSoftHullRelaxation {
         spatialIndex.lastRelaxDelta = delta
         spatialIndex.lastRelaxForceStrict = spatialIndex.forceStrictHardHull
         val soa = if (spatialIndex.frozenValid) spatialIndex.soa else null
-        if (!paramsChanged &&
-            spatialIndex.removedFrozenSlots.isEmpty() &&
-            soa != null &&
-            isGlobalQuietStep(host, orderedUnits, spatialIndex, soa)
-        ) {
-            return
-        }
+        val checkQuiet = !paramsChanged && spatialIndex.removedFrozenSlots.isEmpty() && soa != null
+        if (checkQuiet && isGlobalQuietStep(host, orderedUnits, spatialIndex, checkNotNull(soa))) return
         val ctx = stepContextPool.get()
         ctx.host = host
         ctx.units = units
@@ -222,18 +257,14 @@ internal object PostArrivalSoftHullRelaxation {
         ctx.delta = delta
         ctx.onRelocated = onRelocated
         try {
-            val frozen = collectOverlappingFrozen(ctx, orderedUnits)
+            val frozen = collectOverlappingFrozen(ctx, orderedUnits, checkQuiet)
             if (frozen.isEmpty()) return
 
             evaluateSymmetricProposals(ctx, frozen)
             // Outer-ring-first deterministic commit order: fewest overlapping neighbors first, largest
             // outward step next, updateKey tie-break for 1T == 4T == 8T bit-exact determinism.
             if (frozen.size > 1) {
-                frozen.sortWith(
-                    compareBy<FrozenHull> { it.overlapCount }
-                        .thenByDescending { it.candLen }
-                        .thenBy { it.requireUnit().updateKey },
-                )
+                frozen.sortWith(commitOrder)
             }
             applyProposalsMonotonically(ctx, frozen)
         } finally {
@@ -271,28 +302,65 @@ internal object PostArrivalSoftHullRelaxation {
      *   as read-only repulsion sources so arriving rear teammates gently part parked fronts without
      *   side-sliding movers or letting hostile movers soft-push opposing blockers aside.
      */
-    private fun isRelaxationPeer(unit: MutableUnit, peer: MutableUnit, layer: ContactLayer): Boolean {
-        if (peer === unit || !peer.alive || peer.reclaimed || peer.carriedBy != null || peer.attachment != null) {
-            return false
+    private fun collectNeighbors(
+        ctx: StepContext,
+        u: MutableUnit,
+        layer: ContactLayer,
+        self: Peer,
+        scanPad: Double,
+    ): Boolean {
+        val radius = u.definition.movementCollision.boundingRadius
+        val scan = radius + scanPad
+        val x = u.position.x
+        val y = u.position.y
+        var stationary = self.stationary && u.speed == 0.0 && !ctx.buildingGridChanged &&
+            ctx.spatialIndex.removedFrozenSlots.isEmpty()
+        val near = ctx.scratchNeighbors
+        near.clear()
+        ctx.spatialIndex.forEachInBoundsUnordered(
+            SpatialLayer.fromContact(layer), x - scan, x + scan, y - scan, y + scan,
+        ) { peer ->
+            if (peer !== u) {
+                val sum = radius + peer.definition.movementCollision.boundingRadius
+                val dx = peer.position.x - x
+                val dy = peer.position.y - y
+                val distSq = dx * dx + dy * dy
+                val reach = sum + 5.0
+                val wake = sum + 8.0
+                if (distSq <= reach * reach || (stationary && distSq <= wake * wake)) {
+                    val p = ctx.peer(peer)
+                    if (!p.stationary) stationary = false
+                    if (distSq <= reach * reach && p.sourceLayer == layer &&
+                        (peer.moveTarget == null || (isSameSide(u, peer) && isSlowApproachingPeer(peer)))
+                    ) near.add(p)
+                }
+            }
+            false
         }
-        if (peer.definition.building != null || peer.birthRemaining > 0f || peer.factoryExitPhasing) return false
-        if (UnitContact.layer(peer) != layer) return false
-        return peer.moveTarget == null || (isSameSide(unit, peer) && isSlowApproachingPeer(peer))
+        return stationary
+    }
+
+    private fun allClamped(peers: ArrayList<Peer>): Boolean {
+        for (i in peers.indices) {
+            val p = peers[i]
+            if (!p.unit.softRelaxationClamped || p.combat) return false
+        }
+        return true
     }
 
     private fun collectOverlappingFrozen(
         ctx: StepContext,
         orderedUnits: Collection<MutableUnit>,
+        resetIneligible: Boolean,
     ): ArrayList<FrozenHull> {
         val result = ctx.frozenList
         result.clear()
-        val soa = if (ctx.spatialIndex.frozenValid) ctx.spatialIndex.soa else null
-        val anyRemoved = ctx.spatialIndex.removedFrozenSlots.isNotEmpty()
-        if (soa != null) {
-            ctx.ensureSlotCapacity(soa.count + 8)
-        }
         var maxPeerBr = 16.0
         for (u in orderedUnits) {
+            // Preserve the old quiet pass's invalidation before the first peer scan.
+            if (resetIneligible && u.softRelaxationClamped && !isEligible(ctx.host, u)) {
+                u.softRelaxationClamped = false
+            }
             if (u.alive && !u.reclaimed && u.definition.building == null) {
                 val br = u.definition.movementCollision.boundingRadius
                 if (br > maxPeerBr) maxPeerBr = br
@@ -305,91 +373,24 @@ internal object PostArrivalSoftHullRelaxation {
                 continue
             }
             val layer = UnitContact.layer(u) ?: continue
-            val shape = u.definition.movementCollision
-            val ax: Double
-            val ay: Double
-            val hs: Double
-            val capR: Double
-            when (shape) {
-                is MovementCollisionShape.Circle -> {
-                    ax = 1.0
-                    ay = 0.0
-                    hs = 0.0
-                    capR = shape.radius
-                }
-                is MovementCollisionShape.Rectangle -> {
-                    ax = CapsuleGeometry.spineAxisX(shape, u.heading)
-                    ay = CapsuleGeometry.spineAxisY(shape, u.heading)
-                    hs = shape.halfSegment
-                    capR = shape.capRadius
-                }
-            }
-            val uSlot = ctx.spatialIndex.navSlotOf(u.unitId)
-            val selfClamped = u.softRelaxationClamped && !hasActiveCombatTarget(u)
-            var neighborhoodStationary = !ctx.buildingGridChanged &&
-                !anyRemoved &&
-                soa != null &&
-                uSlot >= 0 &&
-                u.speed == 0.0 &&
-                u.position.x == soa.posX[uSlot] &&
-                u.position.y == soa.posY[uSlot] &&
-                u.heading == soa.heading[uSlot]
-            var allPeersClamped = selfClamped
-            var hasOverlap = false
-            val uBr = shape.boundingRadius
+            val entry = ctx.peer(u)
+            val ax = entry.ax
+            val ay = entry.ay
+            val hs = entry.hs
+            val capR = entry.capR
+            val uSlot = entry.slot
+            val neighborhoodStationary = collectNeighbors(ctx, u, layer, entry, dynamicScanPad)
             val nearPeers = ctx.scratchNeighbors
-            nearPeers.clear()
-            val scan = uBr + dynamicScanPad
-            ctx.spatialIndex.forEachInBoundsUnordered(
-                SpatialLayer.fromContact(layer),
-                u.position.x - scan, u.position.x + scan,
-                u.position.y - scan, u.position.y + scan,
-            ) { peer ->
-                if (peer !== u) {
-                    val pBr = peer.definition.movementCollision.boundingRadius
-                    val pdx = peer.position.x - u.position.x
-                    val pdy = peer.position.y - u.position.y
-                    val distSq = pdx * pdx + pdy * pdy
-                    val wakeReach = uBr + pBr + 8.0
-                    if (neighborhoodStationary && soa != null && distSq <= wakeReach * wakeReach) {
-                        val pSlot = ctx.spatialIndex.navSlotOf(peer.unitId)
-                        if (!peer.alive ||
-                            pSlot < 0 ||
-                            peer.position.x != soa.posX[pSlot] ||
-                            peer.position.y != soa.posY[pSlot] ||
-                            peer.heading != soa.heading[pSlot]
-                        ) {
-                            neighborhoodStationary = false
-                        }
-                    }
-                    val contactReach = uBr + pBr + 5.0
-                    if (distSq <= contactReach * contactReach && isRelaxationPeer(u, peer, layer)) {
-                        nearPeers.add(peer)
-                        if (allPeersClamped && (!peer.softRelaxationClamped || hasActiveCombatTarget(peer))) {
-                            allPeersClamped = false
-                        }
-                        if (!hasOverlap && !(selfClamped && neighborhoodStationary && allPeersClamped) &&
-                            signedClearanceAgainstPeer(u.position.x, u.position.y, ax, ay, hs, capR, peer) < -DEADZONE
-                        ) {
-                            hasOverlap = true
-                        }
-                    }
-                }
-                false
-            }
             if (!neighborhoodStationary) {
                 u.softRelaxationClamped = false
-            }
-            if (selfClamped && neighborhoodStationary && allPeersClamped) {
+            } else if (u.softRelaxationClamped && !entry.combat && allClamped(nearPeers)) {
                 continue
             }
-            if (!hasOverlap) {
-                for (ni in 0 until nearPeers.size) {
-                    val peer = nearPeers[ni]
-                    if (signedClearanceAgainstPeer(u.position.x, u.position.y, ax, ay, hs, capR, peer) < -DEADZONE) {
-                        hasOverlap = true
-                        break
-                    }
+            var hasOverlap = false
+            for (ni in nearPeers.indices) {
+                if (signedClearanceAgainstPeer(u.position.x, u.position.y, ax, ay, hs, capR, nearPeers[ni]) < -DEADZONE) {
+                    hasOverlap = true
+                    break
                 }
             }
             if (!hasOverlap) {
@@ -414,8 +415,8 @@ internal object PostArrivalSoftHullRelaxation {
                 maxStep = maxStep,
                 neighborhoodStationary = neighborhoodStationary,
             )
-            fh.neighbors.addAll(nearPeers)
-            ctx.indexFrozen(fh)
+            for (ni in nearPeers.indices) fh.neighbors.add(nearPeers[ni])
+            entry.frozen = fh
         }
         return result
     }
@@ -429,9 +430,9 @@ internal object PostArrivalSoftHullRelaxation {
             var overlapCount = 0
             val nearPeers = self.neighbors
             for (ni in 0 until nearPeers.size) {
-                val peer = nearPeers[ni]
+                val peer = nearPeers[ni].unit
                 if (!peer.alive) continue
-                val peerFrozen = ctx.lookupFrozen(peer)
+                val peerFrozen = nearPeers[ni].frozen
                 val clearance = if (peerFrozen != null) {
                     UnifiedCapsuleKernel.closestSpinePairInto(
                         self.posX, self.posY, self.ax, self.ay, self.hs, self.capR,
@@ -439,7 +440,7 @@ internal object PostArrivalSoftHullRelaxation {
                         ctx.out4,
                     )
                 } else {
-                    closestSpinePairLive(self, peer, ctx.out4)
+                    closestSpinePairLive(self, nearPeers[ni], ctx.out4)
                 }
                 if (clearance < -DEADZONE) {
                     val pen = -(clearance + DEADZONE)
@@ -482,10 +483,10 @@ internal object PostArrivalSoftHullRelaxation {
                 }
                 // Standing firing range-arc tangential clamp: never push an in-range firing unit
                 // past its effective weapon range; preserve full tangential firing-arc spread & inward motion.
-                val clamped = clampToCombatRangeArc(ctx, u, rawDx, rawDy)
-                self.candDx = clamped.x
-                self.candDy = clamped.y
-                self.candLen = hypot(clamped.x, clamped.y)
+                self.candDx = rawDx
+                self.candDy = rawDy
+                clampToCombatRangeArc(ctx, u, self)
+                self.candLen = hypot(self.candDx, self.candDy)
             }
         }
     }
@@ -493,26 +494,25 @@ internal object PostArrivalSoftHullRelaxation {
     private fun clampToCombatRangeArc(
         ctx: StepContext,
         unit: MutableUnit,
-        dx: Double,
-        dy: Double,
-    ): Position {
+        proposal: FrozenHull,
+    ) {
         val targetId = unit.attackCommand?.targetUnitId
             ?: unit.primaryCombatTargetId
             ?: unit.tacticalCombatTargetId
             ?: unit.sharedWeaponTargetId
-            ?: return Position(dx, dy)
-        val target = ctx.units[targetId]?.takeIf { it.alive && !it.reclaimed } ?: return Position(dx, dy)
-        val weaponRange = ctx.host.combatWeaponRange(unit) ?: return Position(dx, dy)
-        if (!weaponRange.isFinite() || weaponRange <= 1e-3) return Position(dx, dy)
+            ?: return
+        val target = ctx.units[targetId]?.takeIf { it.alive && !it.reclaimed } ?: return
+        val weaponRange = ctx.host.combatWeaponRange(unit) ?: return
+        if (!weaponRange.isFinite() || weaponRange <= 1e-3) return
 
         val rx = unit.position.x - target.position.x
         val ry = unit.position.y - target.position.y
         val curDist = hypot(rx, ry)
-        if (curDist > weaponRange + 1e-6 || curDist <= 1e-6) return Position(dx, dy)
+        if (curDist > weaponRange + 1e-6 || curDist <= 1e-6) return
 
         val safeMaxDist = min(weaponRange, max(curDist, weaponRange - RANGE_ARC_SAFETY_MARGIN))
-        var adjDx = dx
-        var adjDy = dy
+        var adjDx = proposal.candDx
+        var adjDy = proposal.candDy
         val radX = rx / curDist
         val radY = ry / curDist
         val outDot = adjDx * radX + adjDy * radY
@@ -531,7 +531,8 @@ internal object PostArrivalSoftHullRelaxation {
             adjDx = target.position.x + nx * scale - unit.position.x
             adjDy = target.position.y + ny * scale - unit.position.y
         }
-        return Position(adjDx, adjDy)
+        proposal.candDx = adjDx
+        proposal.candDy = adjDy
     }
 
     private fun isGlobalQuietStep(
@@ -540,48 +541,22 @@ internal object PostArrivalSoftHullRelaxation {
         spatialIndex: WorldSpatialIndex,
         soa: NavStepSoA,
     ): Boolean {
-        var quiet = true
-        val soaCount = soa.count
         for (u in orderedUnits) {
-            if (!u.alive || u.reclaimed || u.carriedBy != null || u.attachment != null || u.definition.building != null) {
-                if (u.softRelaxationClamped) {
-                    u.softRelaxationClamped = false
-                    quiet = false
-                }
-                continue
-            }
-            if (u.birthRemaining > 0f) {
-                if (u.softRelaxationClamped) {
-                    u.softRelaxationClamped = false
-                    quiet = false
-                }
+            if (!u.alive || u.reclaimed || u.carriedBy != null || u.attachment != null ||
+                u.definition.building != null || u.birthRemaining > 0f
+            ) {
+                if (u.softRelaxationClamped) return false
                 continue
             }
             val eligible = isEligible(host, u)
-            if (!eligible) {
-                if (u.softRelaxationClamped) {
-                    u.softRelaxationClamped = false
-                    quiet = false
-                }
-            } else if (!u.softRelaxationClamped || hasActiveCombatTarget(u)) {
-                quiet = false
-            }
-            if (quiet) {
-                val slot = spatialIndex.navSlotOf(u.unitId)
-                val soaPhasing = slot in 0 until soaCount &&
-                    (soa.flags[slot] and NavStepSoA.FLAG_FACTORY_EXIT_PHASING) != 0
-                if (slot !in 0 until soaCount ||
-                    u.position.x != soa.posX[slot] ||
-                    u.position.y != soa.posY[slot] ||
-                    u.heading != soa.heading[slot] ||
-                    u.speed != soa.speed[slot] ||
-                    u.factoryExitPhasing != soaPhasing
-                ) {
-                    quiet = false
-                }
-            }
+            if (eligible != u.softRelaxationClamped || (eligible && hasActiveCombatTarget(u))) return false
+            val slot = spatialIndex.navSlotOf(u.unitId)
+            if (slot !in 0 until soa.count || u.position.x != soa.posX[slot] || u.position.y != soa.posY[slot] ||
+                u.heading != soa.heading[slot] || u.speed != soa.speed[slot] ||
+                u.factoryExitPhasing != ((soa.flags[slot] and NavStepSoA.FLAG_FACTORY_EXIT_PHASING) != 0)
+            ) return false
         }
-        return quiet
+        return true
     }
 
     private fun hasActiveCombatTarget(unit: MutableUnit): Boolean =
@@ -602,7 +577,7 @@ internal object PostArrivalSoftHullRelaxation {
             if (u.softRelaxationClamped && item.neighborhoodStationary && !hasActiveCombatTarget(u)) {
                 continue
             }
-            val energyBefore = localOverlapEnergy(ctx, item, u.position)
+            val energyBefore = localOverlapEnergy(item, u.position)
             if (energyBefore <= ENERGY_DECREASE_EPS) {
                 u.softRelaxationClamped = !hasActiveCombatTarget(u)
                 continue
@@ -617,25 +592,25 @@ internal object PostArrivalSoftHullRelaxation {
                 continue
             }
 
-            val energyAfter = localOverlapEnergy(ctx, item, resolved)
+            val energyAfter = localOverlapEnergy(item, resolved)
             if (energyAfter < energyBefore - ENERGY_DECREASE_EPS) {
                 u.position = resolved
                 u.softRelaxationClamped = false
                 ctx.onRelocated(u)
-                wakeRelaxationNeighbors(ctx, item)
+                wakeRelaxationNeighbors(item)
             } else {
                 u.softRelaxationClamped = true
             }
         }
     }
 
-    private fun wakeRelaxationNeighbors(ctx: StepContext, movedItem: FrozenHull) {
+    private fun wakeRelaxationNeighbors(movedItem: FrozenHull) {
         val nearPeers = movedItem.neighbors
         for (ni in 0 until nearPeers.size) {
-            val peer = nearPeers[ni]
+            val peer = nearPeers[ni].unit
             if (peer.alive) {
                 peer.softRelaxationClamped = false
-                ctx.lookupFrozen(peer)?.let { it.neighborhoodStationary = false }
+                nearPeers[ni].frozen?.let { it.neighborhoodStationary = false }
             }
         }
     }
@@ -650,10 +625,7 @@ internal object PostArrivalSoftHullRelaxation {
         val movement = UnitLocomotion.movement(unit)
         val shape = UnitLocomotion.terrainHull(unit, ctx.map)
         val hull = shape as? MovementCollisionShape.Rectangle
-        val circle = (shape as? MovementCollisionShape.Circle)?.let {
-            CircularTerrain(it.radius, max(it.radius, UnitLocomotion.boundaryRadius(unit)))
-        }
-        val hullTerrain = shape?.let { HullTerrainGrid.authoritative(ctx.collisionMap, movement.type) }
+        val hullTerrain = shape?.let { ctx.grid(movement.type) }
         val fullHull = unit.definition.movementCollision
         val pad = if (shape != null) max(shape.boundingRadius, UnitLocomotion.boundaryRadius(unit)) else 0.0
         val openFieldClear = hullTerrain != null &&
@@ -680,7 +652,9 @@ internal object PostArrivalSoftHullRelaxation {
                         rect.resolve(checkNotNull(hullTerrain), unit.position, candidate)
                     }
                 }
-                circle != null -> circle.resolveWithSlide(checkNotNull(hullTerrain), unit.position, candidate)
+                shape is MovementCollisionShape.Circle -> ctx.circle(
+                    shape.radius, max(shape.radius, UnitLocomotion.boundaryRadius(unit)),
+                ).resolveWithSlide(checkNotNull(hullTerrain), unit.position, candidate)
                 else -> TerrainMotion.resolve(
                     ctx.collisionMap, unit.position, candidate,
                     ctx.map.takeIf { ctx.hasBuildingTerrain }, movement.type, unit.nativeTransportPlacement,
@@ -753,16 +727,15 @@ internal object PostArrivalSoftHullRelaxation {
     }
 
     private fun localOverlapEnergy(
-        ctx: StepContext,
         item: FrozenHull,
         probePos: Position,
     ): Double {
         var energy = 0.0
         val nearPeers = item.neighbors
         for (ni in 0 until nearPeers.size) {
-            val peer = nearPeers[ni]
+            val peer = nearPeers[ni].unit
             if (!peer.alive) continue
-            val pf = ctx.lookupFrozen(peer)
+            val pf = nearPeers[ni].frozen
             val clearance = if (pf != null) {
                 UnifiedCapsuleKernel.signedClearance(
                     probePos.x - peer.position.x, probePos.y - peer.position.y,
@@ -770,7 +743,7 @@ internal object PostArrivalSoftHullRelaxation {
                     pf.ax, pf.ay, pf.hs, pf.capR,
                 )
             } else {
-                signedClearanceAgainstPeer(probePos.x, probePos.y, item.ax, item.ay, item.hs, item.capR, peer)
+                signedClearanceAgainstPeer(probePos.x, probePos.y, item.ax, item.ay, item.hs, item.capR, nearPeers[ni])
             }
             if (clearance < -DEADZONE) {
                 val pen = -(clearance + DEADZONE)
@@ -798,58 +771,17 @@ internal object PostArrivalSoftHullRelaxation {
         ay1: Double,
         hs1: Double,
         r1: Double,
-        peer: MutableUnit,
-    ): Double {
-        val pShape = peer.definition.movementCollision
-        val ax2: Double
-        val ay2: Double
-        val hs2: Double
-        val r2: Double
-        when (pShape) {
-            is MovementCollisionShape.Circle -> {
-                ax2 = 1.0
-                ay2 = 0.0
-                hs2 = 0.0
-                r2 = pShape.radius
-            }
-            is MovementCollisionShape.Rectangle -> {
-                ax2 = CapsuleGeometry.spineAxisX(pShape, peer.heading)
-                ay2 = CapsuleGeometry.spineAxisY(pShape, peer.heading)
-                hs2 = pShape.halfSegment
-                r2 = pShape.capRadius
-            }
-        }
-        return UnifiedCapsuleKernel.signedClearance(
-            x1 - peer.position.x, y1 - peer.position.y,
-            ax1, ay1, hs1, r1,
-            ax2, ay2, hs2, r2,
-        )
-    }
+        peer: Peer,
+    ): Double = UnifiedCapsuleKernel.signedClearance(
+        x1 - peer.unit.position.x, y1 - peer.unit.position.y,
+        ax1, ay1, hs1, r1,
+        peer.ax, peer.ay, peer.hs, peer.capR,
+    )
 
-    private fun closestSpinePairLive(self: FrozenHull, peer: MutableUnit, out4: DoubleArray): Double {
-        val pShape = peer.definition.movementCollision
-        val ax2: Double
-        val ay2: Double
-        val hs2: Double
-        val r2: Double
-        when (pShape) {
-            is MovementCollisionShape.Circle -> {
-                ax2 = 1.0
-                ay2 = 0.0
-                hs2 = 0.0
-                r2 = pShape.radius
-            }
-            is MovementCollisionShape.Rectangle -> {
-                ax2 = CapsuleGeometry.spineAxisX(pShape, peer.heading)
-                ay2 = CapsuleGeometry.spineAxisY(pShape, peer.heading)
-                hs2 = pShape.halfSegment
-                r2 = pShape.capRadius
-            }
-        }
-        return UnifiedCapsuleKernel.closestSpinePairInto(
+    private fun closestSpinePairLive(self: FrozenHull, peer: Peer, out4: DoubleArray): Double =
+        UnifiedCapsuleKernel.closestSpinePairInto(
             self.posX, self.posY, self.ax, self.ay, self.hs, self.capR,
-            peer.position.x, peer.position.y, ax2, ay2, hs2, r2,
+            peer.unit.position.x, peer.unit.position.y, peer.ax, peer.ay, peer.hs, peer.capR,
             out4,
         )
-    }
 }

@@ -119,7 +119,7 @@ internal class MatchLaunchCoordinator(
         }
     }
 
-    fun canStartMatch(): Boolean = visualState?.canStart != false &&
+    fun canStartMatch(): Boolean = visualState?.canStart != false && !packState.reloading &&
         when {
             skirmishMapState.selectedCatalog != null -> true
             skirmishMapState.selected != null -> packState.canStart
@@ -231,23 +231,44 @@ internal class MatchLaunchCoordinator(
         requestLoad()
     }
 
-    fun requestLoad() {
+    private var rebuildGeneration: Long? = null
+
+    fun launchReloadedSandbox(choice: ContentPackChoice, config: SkirmishLaunchConfig) {
+        if (!launch.canEdit || loading || !config.isFreeSandbox || visualState?.canStart == false || !packState.canStart) return
+        if (packState.enabledPackages.isNotEmpty() && packState.composition !== choice.content) return
+        if (config.catalogSceneId != null) {
+            if (!skirmishMapState.selectCatalog(config.catalogSceneId)) return
+            catalogSelectedByFreeSandbox = true
+        } else {
+            if (!skirmishMapState.select(config.tmxPath ?: return, currentOriginalDirectory(), config.mapDisplayName)) return
+            catalogSelectedByFreeSandbox = false
+        }
+        if (testScenes.selected) testScenes.useCustomContent()
+        nextLoadFollowScriptedCamera = true
+        recordSkirmishLaunch(config)
+        recordSkirmishLaunchConfigEvidence(config, isFreeSandbox = true)
+        requestLoad(choice)
+    }
+
+    fun requestLoad() = requestLoad(null)
+
+    private fun requestLoad(rebuilt: ContentPackChoice?) {
         if (loading) {
             evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
             return
         }
         try {
             val request = if (launch.canEdit) {
-                refreshContentQualification()
+                if (rebuilt == null) refreshContentQualification() else qualification.cancel()
                 if (!canStartMatch()) return
                 val skirmish = skirmishMapState.selected
                 val catalog = skirmishMapState.selectedCatalog
                 val scene = if (skirmish != null || catalog != null) null else testScenes.choice
-                val content = contentCandidate
+                val content = contentCandidate.takeIf { rebuilt == null }
                 launch.configure(launch.configuration.copy(
-                    root = scene?.root ?: content?.root ?: activeRoot,
+                    root = rebuilt?.pack?.root ?: scene?.root ?: content?.root ?: activeRoot,
                     visuals = visualState?.selection ?: launch.configuration.visuals,
-                    contentPack = scene?.content ?: content?.content ?: packState.choice(),
+                    contentPack = rebuilt ?: scene?.content ?: content?.content ?: packState.choice(),
                     testScenario = scene,
                     skirmishMapPath = skirmish?.path,
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
@@ -261,6 +282,7 @@ internal class MatchLaunchCoordinator(
             val acceptedNanos = System.nanoTime()
             closeMatchResources()
             resetMenuDrawn()
+            rebuildGeneration = request.generation.takeIf { rebuilt != null }
             pendingLoad = request
             generation = request.generation
             activeRoot = request.configuration.root
@@ -299,7 +321,7 @@ internal class MatchLaunchCoordinator(
                 ?: catalogId?.let(ScenarioCatalog::byId)
             val testScenario = request.configuration.testScenario
             if (catalogEntry != null) {
-                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare)
+                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare, request.configuration.skirmishLaunchConfig)
             } else if (skirmishMapPath != null) {
                 val origDir = request.configuration.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
                     ?: currentOriginalDirectory()
@@ -353,7 +375,8 @@ internal class MatchLaunchCoordinator(
                             battlefieldWidth = battlefieldWidth,
                             battlefieldHeight = battlefieldHeight,
                             viewport = viewport,
-                            activeDisplayName = skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
+                            activeDisplayName = request.configuration.testScenario?.takeIf { it.isPackScene }?.name
+                                ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
                             followScriptedCamera = nextLoadFollowScriptedCamera,
                             visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
                             onRememberVisualsAndTheme = { preparedLoaded ->
@@ -368,6 +391,18 @@ internal class MatchLaunchCoordinator(
                             },
                         )
                         appShell.enterMatch()
+                        val activated = loaded.contentPack
+                        if (outGameShell.screensInitialized) {
+                            outGameShell.settingsScreen.contentPackManager.activeFingerprint = activated?.content?.fingerprint
+                        }
+                        if (activated != null && (request.generation == rebuildGeneration ||
+                                request.configuration.testScenario?.isPackScene == true)
+                        ) {
+                            evidence.record("sandbox-content-rebuild") {
+                                mapOf("generation" to request.generation, "scenario" to loaded.scenario.scenarioId,
+                                    "fingerprint" to activated.content.fingerprint, "unitId" to activated.unitId)
+                            }
+                        }
                         loading = false
                         outGameShell.invalidate()
                     } catch (failure: Exception) {

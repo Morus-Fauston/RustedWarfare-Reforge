@@ -15,7 +15,8 @@ import com.rustedwarfare.reforge.client.assets.*
 class TestScenarioChoice private constructor(val seed: Path, val root: Path, val id: String,
     val name: String, val content: ContentPackChoice, val scenario: Scenario,
     val cameraCues: List<OfflineCameraCue>,
-    private val identities: Map<Path, String>) {
+    private val identities: Map<Path, String>,
+    internal val isPackScene: Boolean = false) {
     fun verifyStable() {
         for ((path, expected) in identities) require(ordinaryHash(path) == expected) {
             "TEST_SCENE_CHANGED: $path: Check the scenario again after repairing its files"
@@ -24,6 +25,10 @@ class TestScenarioChoice private constructor(val seed: Path, val root: Path, val
     }
 
     companion object {
+        internal fun fromPack(root: Path, choice: ContentPackChoice, scenario: Scenario) =
+            TestScenarioChoice(choice.pack.manifest, root, scenario.scenarioId,
+                choice.pack.id + " / " + choice.content.fingerprint.take(12), choice, scenario, emptyList(), emptyMap(), true)
+
         /** inputOverride is the bounded input snapshot made by the headless adapter. */
         fun open(path: Path, inputOverride: Path? = null): TestScenarioChoice {
             val seed = path.toAbsolutePath().normalize()

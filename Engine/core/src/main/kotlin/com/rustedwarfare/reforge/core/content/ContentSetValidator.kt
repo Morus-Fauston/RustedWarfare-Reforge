@@ -263,19 +263,27 @@ internal object ContentSetValidator {
         rawUnits: Map<String, UnitDefinition>,
         provenance: Map<String, ContentProvenance>,
         packsById: Map<String, LoadedContentPack>,
+        onFailure: ((ContentError) -> Unit)? = null,
     ): SealedUnitDefinitionMap {
         val units = LinkedHashMap<String, UnitDefinition>(rawUnits)
-        for ((id, unit) in units) {
+        var firstFailure: ContentReadException? = null
+        fun collect(failure: ContentReadException) {
+            if (onFailure == null) throw failure
+            onFailure(failure.error)
+            if (firstFailure == null) firstFailure = failure
+        }
+        fun report(code: ContentErrorCode, path: Path, section: String? = null, field: String, ref: String, reason: String) {
+            collect(ContentReadException(ContentError(code, path.toString(), section, field, ref, reason)))
+        }
+        fun validateUnitReferences(id: String, unit: UnitDefinition) {
             val source = provenance.getValue(id)
-            fun bad(target: String, field: String, reason: String): Nothing = reject(
-                ContentErrorCode.BAD_REFERENCE,
-                source.entryPath,
-                field = field,
-                ref = target,
-                reason = reason,
-            )
+            fun bad(target: String, field: String, reason: String) {
+                val error = ContentError(ContentErrorCode.BAD_REFERENCE, source.entryPath.toString(),
+                    field = field, objectRef = target, reason = reason)
+                collect(ContentReadException(error))
+            }
             if (unit.attachmentLayout != null && !ModularSpiderRules.supportsChassis(unit)) {
-                reject(
+                report(
                     ContentErrorCode.UNSUPPORTED_FEATURE,
                     source.entryPath,
                     field = "attachmentLayout",
@@ -284,7 +292,7 @@ internal object ContentSetValidator {
                 )
             }
             if (unit.attachmentModule != null && !ModularSpiderRules.supportsModule(unit)) {
-                reject(
+                report(
                     ContentErrorCode.UNSUPPORTED_FEATURE,
                     source.entryPath,
                     field = "attachmentModule",
@@ -294,17 +302,18 @@ internal object ContentSetValidator {
             }
             ModularSpiderRules.missingReference(unit, units)?.let { reference ->
                 val origins = packsById.getValue(source.packageId).unitFieldOrigins[id].orEmpty()
-                ContentPackReader.rejectMissingAttachmentReference(
-                    source.entryPath,
-                    origins,
-                    reference,
-                    "Expected the referenced qualified attachment form in the final set",
-                )
+                try {
+                    ContentPackReader.rejectMissingAttachmentReference(
+                        source.entryPath, origins, reference, "Expected the referenced qualified attachment form in the final set",
+                    )
+                } catch (failure: ContentReadException) {
+                    collect(failure)
+                }
             }
             unit.combat?.namedWeapons?.let { catalog ->
                 when (val issue = validateWeaponDelayLinks(catalog.ordered, catalog.byName)) {
                     is WeaponDelayLinkIssue.UnknownTarget ->
-                        reject(
+                        report(
                             ContentErrorCode.BAD_REFERENCE,
                             source.entryPath,
                             section = "turret_${issue.weaponName}",
@@ -313,7 +322,7 @@ internal object ContentSetValidator {
                             reason = "Unknown linked weapon '${issue.targetName}'",
                         )
                     is WeaponDelayLinkIssue.CyclicLink ->
-                        reject(
+                        report(
                             ContentErrorCode.UNSUPPORTED_FEATURE,
                             source.entryPath,
                             section = "turret_${issue.weaponName}",
@@ -374,7 +383,7 @@ internal object ContentSetValidator {
                     unit.building == null &&
                     production.exitProfile == FactoryExitProfile.AUTHORED_MOBILE
                 if (customMobileFactory && production.speedMultiplier !in .01f..20f) {
-                    reject(
+                    report(
                         ContentErrorCode.UNSUPPORTED_FEATURE,
                         source.entryPath,
                         field = "speedMultiplier",
@@ -388,6 +397,7 @@ internal object ContentSetValidator {
                         !product.build.rate.isFinite() || product.build.rate <= 0f
                     ) {
                         bad(target, "productionUnits", "Production target must exist with build metadata in the final set")
+                        return@forEach
                     }
                     if (customMobileFactory) {
                         val media = if (unit.movement.type == MovementType.WATER) {
@@ -423,8 +433,16 @@ internal object ContentSetValidator {
             }
         }
 
-        validateAttachmentSlotRefunds(units, provenance)
+        for ((id, unit) in units) {
+            try {
+                validateUnitReferences(id, unit)
+            } catch (failure: ContentReadException) {
+                collect(failure)
+            }
+        }
+        validateAttachmentSlotRefunds(units, provenance, ::collect)
 
+        val reported = mutableSetOf<ContentError>()
         val economic = units.values.filter { it.className == "AuthoredEconomicBuilding" }
         for (checkReturn in listOf(false, true)) for (unit in economic) {
             val invalid = AuthorEconomicRules.invalidAction(unit, units, checkReturn) ?: continue
@@ -440,8 +458,10 @@ internal object ContentSetValidator {
                 invalid.targetId,
                 "Expected compatible resource-pool forms with valid paired conversion actions",
             )
-            throw ContentReadException(origin?.locate(error, "[$section].${invalid.field}") ?: error)
+            val located = origin?.locate(error, "[$section].${invalid.field}") ?: error
+            if (reported.add(located)) collect(ContentReadException(located))
         }
+        firstFailure?.let { throw it }
 
         val upgradeSummary = evaluateUpgradeGraphForComposition(units, provenance)
         val seal = ValidatedContentSeal.issue(
@@ -458,6 +478,7 @@ internal object ContentSetValidator {
     private fun validateAttachmentSlotRefunds(
         units: Map<String, UnitDefinition>,
         provenance: Map<String, ContentProvenance>,
+        collect: (ContentReadException) -> Unit,
     ) {
         val minCost = HashMap<String, Long>()
         for (unit in units.values) {
@@ -499,13 +520,11 @@ internal object ContentSetValidator {
             val refund = maxOf(mod.cancel?.refund ?: 0L, mod.reclaim?.refund ?: 0L)
             if (refund > cost) {
                 val source = provenance.getValue(unit.id)
-                reject(
-                    ContentErrorCode.UNSUPPORTED_FEATURE,
-                    source.entryPath,
-                    field = "refundCredits",
-                    ref = unit.id,
+                collect(ContentReadException(ContentError(
+                    ContentErrorCode.UNSUPPORTED_FEATURE, source.entryPath.toString(),
+                    field = "refundCredits", objectRef = unit.id,
                     reason = "Attachment module refund ($refund) exceeds minimum install/upgrade cost ($cost)",
-                )
+                )))
             }
         }
     }

@@ -9,13 +9,25 @@ object StructuredNumberLexemes {
 
     fun read(text: String, root: JsonValue): Map<JsonValue, String> = Cursor(text).read(root)
 
-    private class Cursor(val text: String) {
+    /** Walk the already parsed tree so repeated keys in separate entries cannot share a location. */
+    internal fun memberLines(text: String, root: JsonValue): Map<String, Int> {
+        val offsets = linkedMapOf<String, Int>()
+        Cursor(text, offsets).read(root)
+        var index = 0
+        var line = 1
+        return offsets.entries.sortedBy { it.value }.associate { (name, offset) ->
+            while (index < offset) if (text[index++] == '\n') line++
+            name to line
+        }
+    }
+
+    private class Cursor(val text: String, val offsets: MutableMap<String, Int>? = null) {
         var offset = 0
         // JsonNumber equality compares rounded doubles, so equal values must remain distinct nodes.
         val numbers = IdentityHashMap<JsonValue, String>()
 
         fun read(root: JsonValue): Map<JsonValue, String> {
-            value(root, rootObject = true)
+            value(root, rootObject = true, path = offsets?.let { "" })
             trivia()
             if (offset != text.length) mismatch()
             return numbers
@@ -63,7 +75,7 @@ object StructuredNumberLexemes {
             mismatch()
         }
 
-        fun value(node: JsonValue, rootObject: Boolean = false) {
+        fun value(node: JsonValue, rootObject: Boolean = false, path: String? = null) {
             trivia()
             when {
                 node.isObject -> {
@@ -71,11 +83,13 @@ object StructuredNumberLexemes {
                     if (braces) offset++ else if (!rootObject) mismatch()
                     for (member in node.asObject()) {
                         trivia()
+                        val key = path?.let { if (it.isEmpty()) member.name else "$it.${member.name}" }
+                        if (key != null) offsets?.put(key, offset)
                         if (text.getOrNull(offset) in listOf('"', '\'')) quoted()
                         else while (offset < text.length && text[offset] != ':') offset++
                         trivia()
                         expect(':')
-                        value(member.value)
+                        value(member.value, path = key)
                         trivia()
                         if (text.getOrNull(offset) == ',') offset++
                     }
@@ -84,8 +98,15 @@ object StructuredNumberLexemes {
                 }
                 node.isArray -> {
                     expect('[')
+                    var index = 0
                     for (entry in node.asArray()) {
-                        value(entry)
+                        val key = path?.let { "$it[$index]" }
+                        if (key != null) {
+                            trivia()
+                            offsets?.put(key, offset)
+                        }
+                        value(entry, path = key)
+                        index++
                         trivia()
                         if (text.getOrNull(offset) == ',') offset++
                     }

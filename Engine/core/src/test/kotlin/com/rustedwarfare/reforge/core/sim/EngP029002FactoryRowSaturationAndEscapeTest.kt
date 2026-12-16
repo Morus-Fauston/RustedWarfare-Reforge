@@ -149,6 +149,9 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
         val ctx = assertIs<InitResult.Accepted>(init, init.toString()).context
         try {
             ctx.configureKinematics(KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = 1))
+            // Exercise the profiled branches from the first spawn in all three independent worlds.
+            val collector = SimHotspotCollector()
+            ctx.hotspotCollector = collector
             var nonceSeq = 1
             // Track monotonic S_overlap shrink once a post-birth unit's center has exited its own producer footprint.
             val prevExitedOverlaps = HashMap<String, Pair<Set<Pair<Int, Int>>, String>>(256)
@@ -208,12 +211,9 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             )
             // Warm up before measuring the same 200 saturated steps on every host.
             repeat(120) { stepSilent(ctx, step++) }
-            ctx.hotspotCollector = SimHotspotCollector()
+            assertEquals(step, collector.stepsRecorded.toLong())
+            collector.reset()
             val profiledSteps = 200
-            if (warmup) {
-                repeat(profiledSteps) { stepSilent(ctx, step++) }
-                return
-            }
             var factoryExitNanos = 0L
             val startNanos = System.nanoTime()
             repeat(profiledSteps) {
@@ -222,7 +222,9 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             }
             val meanMspt = (System.nanoTime() - startNanos) / 1_000_000.0 / profiledSteps
             val meanFactoryExitMs = factoryExitNanos / 1_000_000.0 / profiledSteps
-            val stageSnap = checkNotNull(ctx.hotspotCollector).snapshotNanos()
+            assertEquals(profiledSteps, collector.stepsRecorded)
+            if (warmup) return
+            val stageSnap = collector.snapshotNanos()
             val stageBreakdown = SimHotspotStage.ALL.joinToString(", ") { st ->
                 "${st.key}=${"%.3f".format(stageSnap[st.ordinal] / 1_000_000.0 / profiledSteps)}ms"
             }

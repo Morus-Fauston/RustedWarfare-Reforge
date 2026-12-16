@@ -4,6 +4,13 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.outgame.*
 
+/** A package opening owns its players and spawn points, independently of the map picker. */
+internal fun SkirmishLaunchConfig.packSceneOptions(base: SandboxOptions): SandboxOptions =
+    applyToSandboxOptions(base, allowSandboxDeployment = true).copy(
+        localPlayerId = null, playerColorOverrides = emptyMap(), matchRulesContract = null,
+        seatDisplayNames = emptyMap(), seatAiDifficulties = emptyMap(), spectatorMode = false,
+    )
+
 internal data class SandboxConfiguration(val root: Path, val options: SandboxOptions,
     val visuals: VisualAssetSelection = VisualAssetSelection(), val contentPack: ContentPackChoice? = null,
     val testScenario: TestScenarioChoice? = null,
