@@ -85,7 +85,7 @@ class EngP018007HotkeysWireframesSettlementAndFeedTest {
     fun hotkeyRegistryHasZeroConflictsAndTargetSelectionStatePreservesShiftBuildQueueOnRightClickExit() {
         // 1. Static conflict check on unified hotkey registry
         val bindings = InGameHotkeyRegistry.bindingsSnapshot()
-        assertEquals(21, bindings.size)
+        assertEquals(23, bindings.size)
         assertFalse(Input.Keys.W in bindings.keys, "W must not be occupied")
         assertEquals(InGameHotkeyAction.HOLD_POSITION, bindings[Input.Keys.D], "D must bind to HOLD_POSITION")
         assertEquals(InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL, bindings[Input.Keys.B], "B must bind to TOGGLE_GLOBAL_BUILD_PANEL")

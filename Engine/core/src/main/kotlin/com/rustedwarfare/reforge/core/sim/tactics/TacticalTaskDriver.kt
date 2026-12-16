@@ -19,18 +19,55 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
     private val reachability = TacticalEngagementReachability(context)
     fun updatePatrolRoute(unit: MutableUnit, map: MapDefinition, executionStep: Long, previousRequest: Boolean) {
         val enemy = context.combat.retainedPatrolTarget(unit)
-        val task = unit.tasks.first()
-        var target = checkNotNull(task.target)
+        var task = unit.tasks.first()
         val multiple = unit.tasks.size > 1
-        val capture = if (!previousRequest || context.combatFrame == 0 || context.combatFrame == 1)
-            (if (multiple) 70.0 else 80.0) else 30.0
-        val captureX = unit.position.x.toFloat() - target.x.toFloat()
-        val captureY = unit.position.y.toFloat() - target.y.toFloat()
-        if (captureX * captureX + captureY * captureY < capture.toFloat() * capture.toFloat()) {
-            if (multiple) unit.taskQueue = unit.taskQueue.append(task).pop()
-            context.currentStepState.movePlanning.cancel(unit.unitId)
-            unit.cancelRoute()
-            if (multiple || enemy == null) return
+        val leadingPatrolLegs = run {
+            var c = 0
+            for (t in unit.tasks) {
+                if (t.kind == UnitTaskKind.PATROL && t.cohortMissionId == task.cohortMissionId) c++ else break
+            }
+            c
+        }
+        val cohortMission = if (leadingPatrolLegs > 1) {
+            task.cohortMissionId?.let { context.currentStepState.cohortMissions.missionByPlayerAndId(unit.ownerPlayerId, it) }
+                ?.takeIf { it.kind == CohortMissionKind.PATROL }
+        } else null
+        if (cohortMission != null) {
+            val currentLegId = cohortMission.currentPatrolLeg()?.legId
+            if (currentLegId != null && task.patrolLegId != null && task.patrolLegId != currentLegId) {
+                val aligned = unit.taskQueue.rotatePatrolSegmentToLeg(cohortMission.missionId, currentLegId)
+                if (aligned !== unit.taskQueue) {
+                    unit.taskQueue = aligned
+                    context.currentStepState.movePlanning.cancel(unit.unitId)
+                    unit.cancelRoute()
+                    task = unit.tasks.first()
+                }
+            }
+        }
+        var target = checkNotNull(task.target)
+        if (cohortMission != null) {
+            if (unit.unitId in cohortMission.currentlyInZoneUnitIds && enemy == null) {
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                return
+            }
+        } else {
+            val rotateTrailingNonPatrol = leadingPatrolLegs == 1 && multiple &&
+                (unit.tasks[1].kind != UnitTaskKind.PATROL || unit.tasks[1].cohortMissionId != task.cohortMissionId)
+            val hasRotation = leadingPatrolLegs > 1 || rotateTrailingNonPatrol
+            val capture = if (!previousRequest || context.combatFrame == 0 || context.combatFrame == 1)
+                (if (hasRotation) 70.0 else 80.0) else 30.0
+            val captureX = unit.position.x.toFloat() - target.x.toFloat()
+            val captureY = unit.position.y.toFloat() - target.y.toFloat()
+            if (captureX * captureX + captureY * captureY < capture.toFloat() * capture.toFloat()) {
+                when {
+                    leadingPatrolLegs > 1 -> unit.taskQueue = unit.taskQueue.rotatePatrolSegment(null)
+                    rotateTrailingNonPatrol -> unit.taskQueue = unit.taskQueue.rotateHeadToTail()
+                }
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                if (hasRotation || enemy == null) return
+            }
         }
         if (enemy != null) {
             val stopRange = UnitCombat.range(unit).toFloat() - 1f
@@ -58,7 +95,13 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
                 val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
                 unit.updateNavigation {
-                    it.bindCommandTarget(target = target, originMoveId = task.actionId, originAtStep = task.atStep, contract = contract)
+                    it.bindCommandTarget(
+                        target = target,
+                        originMoveId = task.actionId,
+                        originAtStep = task.atStep,
+                        contract = contract,
+                        landingMember = null,
+                    )
                 }
                 unit.adoptRoute(
                     listOf(target),
@@ -81,17 +124,29 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         )
         when (res) {
             TacticalRouteResolution.Pending -> Unit
-            is TacticalRouteResolution.Unreachable -> unit.cancelRoute()
+            is TacticalRouteResolution.Unreachable -> {
+                if (cohortMission != null && enemy == null) {
+                    cohortMission.unreachableUnitIds.add(unit.unitId)
+                    cohortMission.tempBlockedRevisionByUnit[unit.unitId] =
+                        CohortReceptionEvaluator.terrainRevisionKey(context, unit)
+                }
+                unit.cancelRoute()
+            }
             is TacticalRouteResolution.Ready -> {
                 val baseContract = task.motionContract
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
                 val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
+                val queuedGroup = if (enemy == null) context.currentStepState.queuedTaskGroups[task.actionId] else null
+                val landingMember = queuedGroup?.let { g ->
+                    unit.landingMember?.takeIf { it.group === g && !it.parked } ?: LandingMember(g)
+                }
                 unit.updateNavigation {
                     it.bindCommandTarget(
                         target = target,
                         originMoveId = task.actionId,
                         originAtStep = task.atStep,
                         contract = contract,
+                        landingMember = landingMember,
                     )
                 }
                 unit.adoptRoute(
@@ -383,6 +438,15 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     if (loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
                     return
                 }
+                UnitTaskKind.RALLY_WAIT -> {
+                    if (head.queuedPendingStart) {
+                        unit.taskQueue = unit.taskQueue.replaceHead(head.copy(queuedPendingStart = false))
+                    }
+                    val beforeSize = unit.taskQueue.size
+                    updateRallyWaitRoute(unit, map, step.stepIndex)
+                    if (unit.taskQueue.size < beforeSize) continue
+                    return
+                }
                 UnitTaskKind.ATTACK -> {
                     if (head.queuedPendingStart) {
                         val targetId = head.targetUnitId
@@ -432,6 +496,78 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     if (unit.taskQueue.size < beforeSize) continue
                     return
                 }
+            }
+        }
+    }
+
+    private fun updateRallyWaitRoute(unit: MutableUnit, map: MapDefinition, executionStep: Long) {
+        val task = unit.tasks.firstOrNull() ?: return
+        val target = checkNotNull(task.target)
+        val mission = task.cohortMissionId?.let {
+            context.currentStepState.cohortMissions.missionByPlayerAndId(unit.ownerPlayerId, it)
+        }
+        if (mission == null) {
+            if (CohortReceptionEvaluator.isUnitInConnectedReceptionZone(context, unit, target, map, 75.0)) {
+                context.currentStepState.movePlanning.cancel(unit.unitId)
+                unit.cancelRoute()
+                unit.taskQueue = unit.taskQueue.pop()
+                return
+            }
+        } else if (unit.unitId in mission.currentlyInZoneUnitIds &&
+            kotlin.math.hypot(unit.position.x - target.x, unit.position.y - target.y) <= 36.0
+        ) {
+            context.currentStepState.movePlanning.cancel(unit.unitId)
+            unit.cancelRoute()
+            return
+        }
+        unit.requestMovement(target)
+        if (unit.moveTarget == target && unit.pathPoints.isNotEmpty()) return
+        val res = context.resolveBudgetedTacticalRoute(
+            unit = unit,
+            map = map,
+            actionId = task.actionId,
+            atStep = task.atStep,
+            target = target,
+            reason = PathSearchReason.USER_MOVE,
+            executionStep = executionStep,
+            isRepair = false,
+        )
+        when (res) {
+            TacticalRouteResolution.Pending -> Unit
+            is TacticalRouteResolution.Unreachable -> {
+                if (mission != null) {
+                    mission.unreachableUnitIds.add(unit.unitId)
+                    mission.tempBlockedRevisionByUnit[unit.unitId] =
+                        CohortReceptionEvaluator.terrainRevisionKey(context, unit)
+                }
+                unit.cancelRoute()
+            }
+            is TacticalRouteResolution.Ready -> {
+                val queuedGroup = context.currentStepState.queuedTaskGroups[task.actionId]
+                val landingMember = queuedGroup?.let { g ->
+                    unit.landingMember?.takeIf { it.group === g && !it.parked } ?: LandingMember(g)
+                }
+                val baseContract = task.motionContract ?: if (queuedGroup != null && task.cohortEscort) {
+                    MotionContract.sharedCluster(target, traversalMode = TraversalMode.COHORT_ESCORT)
+                } else {
+                    MotionContract.patrolLeg(target)
+                }
+                val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
+                unit.updateNavigation {
+                    it.bindCommandTarget(
+                        target = target,
+                        originMoveId = task.actionId,
+                        originAtStep = task.atStep,
+                        contract = contract,
+                        landingMember = landingMember,
+                    )
+                }
+                unit.adoptRoute(
+                    res.points,
+                    context.commands.logicalRouteTarget(unit, target),
+                    context.plannedKnowledgeRevision(unit),
+                    context.plannedBuildingRevision(unit),
+                )
             }
         }
     }
@@ -758,6 +894,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         }
         if (unit.moveTarget == null && !stepState.movePlanning.pending(unit.unitId) && unit.unitId !in stepState.pendingFlowStart) {
             if (ScreenPlane.distanceSquared(unit.position, goal) <= 256.0) {
+                FormationHoldCoordinator.recordOnTaskComplete(stepState.cohortMissions, unit, task)
                 stepState.queuedTaskGroups.remove(task.actionId)
                 unit.taskQueue = unit.taskQueue.pop()
                 return

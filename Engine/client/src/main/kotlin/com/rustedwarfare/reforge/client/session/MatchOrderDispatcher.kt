@@ -61,6 +61,7 @@ internal interface OrderDispatcherHost {
     fun clearBlueprintSelection()
     fun nextActionId(): String
     fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest?
+    fun requestFormationGroupMove(slotsByUnit: Map<String, Position>, midpoint: Position, cohortEscort: Boolean): GroupMoveRequest? = null
     fun submitAction(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult
     fun publishFrameNow()
     fun updateFeedback(message: String, rejected: Boolean = false)
@@ -75,6 +76,7 @@ internal class MatchOrderDispatcher(
     private val host: OrderDispatcherHost,
 ) {
     private val productionAndConstruction = MatchProductionAndConstructionDispatcher(host, this)
+    internal val cohortDispatcher = MatchCohortDispatcher(host, this)
 
     var lastCommandBatch: SelectionCommandBatch? = null
         internal set
@@ -295,19 +297,9 @@ internal class MatchOrderDispatcher(
             canMove(unit)
         }
 
-    val canFormationMove: Boolean
-        get() {
-            if (!host.isOpen || host.selectedIds.size < 2) return false
-            var count = 0
-            for (id in host.selectedIds) {
-                val unit = host.frame.unitsById[id] ?: continue
-                if (canMove(unit) && hasCombatWeapon(unit)) {
-                    count++
-                    if (count >= 2) return true
-                }
-            }
-            return false
-        }
+    val canFormationMove: Boolean get() = cohortDispatcher.canFormationMove
+
+    val canCohortCommand: Boolean get() = cohortDispatcher.canCohortCommand
 
     fun hasControllableSelection(): Boolean = host.isOpen && host.selectedIds.any { id ->
         val unit = host.frame.unitsById[id] ?: return@any false
@@ -326,24 +318,11 @@ internal class MatchOrderDispatcher(
 
     fun hasRallyCapableFactorySelected(): Boolean = selectedRallyCapableFactoryIds().isNotEmpty()
 
-    fun canBoardOwnTransport(transport: UnitObservation): Boolean {
-        if (!host.isOpen || transport.transport == null) return false
-        if (transport.unitId in host.selectedIds) return false
-        return host.selectedIds.any { id ->
-            val u = host.frame.unitsById[id] ?: return@any false
-            canMove(u) && host.scenario.unitDefinitions[u.typeId]?.building == null
-        }
-    }
+    fun canBoardOwnTransport(transport: UnitObservation): Boolean =
+        cohortDispatcher.canBoardOwnTransport(transport)
 
-    fun hasSelectedTransportForUnit(target: UnitObservation): Boolean {
-        if (!host.isOpen || target.unitId in host.selectedIds) return false
-        val targetDef = host.scenario.unitDefinitions[target.typeId] ?: return false
-        if (targetDef.building != null || targetDef.movement.type == MovementType.NONE) return false
-        return host.selectedIds.any { id ->
-            val u = host.frame.unitsById[id] ?: return@any false
-            host.isControllable(u) && u.transport != null
-        }
-    }
+    fun hasSelectedTransportForUnit(target: UnitObservation): Boolean =
+        cohortDispatcher.hasSelectedTransportForUnit(target)
 
     fun canMaintainOrResumeTarget(target: UnitObservation): Boolean {
         if (!host.isOpen || target.unitId in host.selectedIds) return false
@@ -557,9 +536,7 @@ internal class MatchOrderDispatcher(
         append: Boolean,
         members: Set<String> = host.selectedIds,
         cohortEscort: Boolean = false,
-    ): ActionResult? = dispatch(members, ::canMove) { id ->
-        PatrolAction(host.nextActionId(), host.localPlayerId, id, position, append, host.world, cohortEscort = cohortEscort)
-    }
+    ): ActionResult? = cohortDispatcher.patrol(position, append, members, cohortEscort)
 
     fun stop(): ActionResult? = dispatch { id ->
         StopAction(host.nextActionId(), host.localPlayerId, id, host.world)
@@ -865,6 +842,10 @@ internal class MatchOrderDispatcher(
         immobileMoveMembers.clear()
     }
 
+    internal fun clearLastCommandBatch() {
+        lastCommandBatch = null
+    }
+
     internal fun dispatch(
         selectionAtPress: Set<String> = host.selectedIds,
         applicable: (UnitObservation) -> Boolean = host::isControllable,
@@ -923,10 +904,10 @@ internal class MatchOrderDispatcher(
         return results.lastOrNull()?.result
     }
 
-    private fun canMove(unit: UnitObservation): Boolean = host.isControllable(unit) && unit.carriedBy == null &&
+    internal fun canMove(unit: UnitObservation): Boolean = host.isControllable(unit) && unit.carriedBy == null &&
         host.scenario.unitDefinitions.getValue(unit.typeId).movement.type != MovementType.NONE
 
-    private fun hasCombatWeapon(unit: UnitObservation): Boolean {
+    internal fun hasCombatWeapon(unit: UnitObservation): Boolean {
         val def = host.scenario.unitDefinitions.getValue(unit.typeId)
         if (def.combat != null) return true
         val slots = unit.attachmentOverview?.slots ?: return false

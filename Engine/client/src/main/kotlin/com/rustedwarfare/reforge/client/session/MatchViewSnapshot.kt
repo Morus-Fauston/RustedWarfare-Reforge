@@ -28,6 +28,10 @@ internal interface MatchViewSnapshot {
     val canAttackMove: Boolean
     val canGuard: Boolean
     val canFormationMove: Boolean get() = false
+    val canCohortCommand: Boolean get() = canFormationMove
+    val pendingFullRallyMissionId: Long? get() = null
+    val activeCohortMissionSummary: com.rustedwarfare.reforge.core.sim.CohortMissionSummary? get() = null
+    val latestCohortMissionEvent: com.rustedwarfare.reforge.core.sim.CohortMissionEvent? get() = null
     val canHoldPosition: Boolean get() = canPatrol
     val isHoldPositionActive: Boolean get() = false
     val idleBuilderCount: Int get() = 0

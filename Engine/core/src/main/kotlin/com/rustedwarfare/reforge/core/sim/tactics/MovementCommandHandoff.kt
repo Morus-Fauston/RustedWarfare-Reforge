@@ -23,19 +23,28 @@ internal class MovementCommandHandoff(
         currentScenario: Scenario,
         stepState: StepState,
         group: GroupMoveRequest?,
+        cohortBatchToken: String? = null,
     ): ActionResult =
         when (action) {
             is PatrolAction -> {
                 if (!action.target.x.isFinite() || !action.target.y.isFinite())
                     return dispatcher.reject(action, "invalid-target", "Target coordinates must be finite")
-                val task = UnitTask(
+                if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
+                    return dispatcher.reject(action, "invalid-heading", "Formation target heading must be finite")
+                }
+                if (action.append && unit.taskQueue.size >= 29) {
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
+                }
+                val rawTask = UnitTask(
                     UnitTaskKind.PATROL,
                     action.actionId,
                     action.target,
                     atStep = action.atStep,
                     cohortEscort = action.cohortEscort,
+                    formationTargetHeading = action.formationTargetHeading,
                 )
-                if (!action.append || unit.tasks.isEmpty()) {
+                val queuedBehindPrior = action.append && unit.tasks.isNotEmpty()
+                if (!queuedBehindPrior) {
                     if (!action.append) clearQueuedTaskGroupsForUnit(unit, stepState)
                     stepState.movePlanning.cancel(unit.unitId)
                     stepState.pendingFlowStart.remove(unit.unitId)
@@ -45,7 +54,69 @@ internal class MovementCommandHandoff(
                     unit.bomberApproach = null
                     unit.cancelRoute()
                 }
+                val task = stepState.cohortMissions.registerUnitTask(
+                    unit = unit,
+                    task = rawTask,
+                    group = group,
+                    cohortBatchId = cohortBatchToken ?: action.cohortBatchId,
+                    batchAppend = action.append,
+                    queuedBehindPrior = queuedBehindPrior,
+                    state = stepState,
+                )
+                if (group != null) stepState.queuedTaskGroups[task.actionId] = group
                 unit.taskQueue = (if (action.append) unit.taskQueue else UnitTaskQueue()).append(task)
+                ActionResult.Accepted(action.actionId)
+            }
+            is RallyWaitAction -> {
+                val mapW = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
+                val mapH = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
+                if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
+                    !MapBounds.contains(mapW, mapH, action.target, 0.0)
+                ) {
+                    return dispatcher.reject(action, "invalid-target", "Rally target must be finite and within the map")
+                }
+                if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                    return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
+                }
+                if (action.timeoutSteps != null && action.timeoutSteps <= 0L) {
+                    return dispatcher.reject(action, "invalid-rally-timeout", "Rally timeout must be positive")
+                }
+                if (action.append && unit.taskQueue.size >= 29) {
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
+                }
+                val isQueuedAppend = action.append && unit.tasks.isNotEmpty()
+                val rawTask = UnitTask(
+                    kind = UnitTaskKind.RALLY_WAIT,
+                    actionId = action.actionId,
+                    target = action.target,
+                    atStep = action.atStep,
+                    cohortEscort = action.cohortEscort,
+                    queuedPendingStart = isQueuedAppend,
+                    rallyTier = action.tier,
+                    rallyTimeoutSteps = action.timeoutSteps,
+                    rallyApproachLinkId = action.rallyApproachLinkId?.takeIf { it.isNotBlank() },
+                )
+                if (!isQueuedAppend) {
+                    clearQueuedTaskGroupsForUnit(unit, stepState)
+                    stepState.movePlanning.cancel(unit.unitId)
+                    stepState.pendingFlowStart.remove(unit.unitId)
+                    unit.attackCommand = null
+                    unit.tacticalCombatTargetId = null
+                    unit.lastAttackPathAttemptStep = null
+                    unit.bomberApproach = null
+                    unit.cancelRoute()
+                }
+                val task = stepState.cohortMissions.registerUnitTask(
+                    unit = unit,
+                    task = rawTask,
+                    group = group,
+                    cohortBatchId = cohortBatchToken ?: action.cohortBatchId,
+                    batchAppend = action.append,
+                    queuedBehindPrior = isQueuedAppend,
+                    state = stepState,
+                )
+                if (group != null) stepState.queuedTaskGroups[task.actionId] = group
+                unit.taskQueue = (if (isQueuedAppend) unit.taskQueue else UnitTaskQueue()).append(task)
                 ActionResult.Accepted(action.actionId)
             }
             is GuardAction -> {
@@ -149,20 +220,46 @@ internal class MovementCommandHandoff(
                 ) return dispatcher.reject(action, "invalid-target", "Target is outside the map")
                 if (UnitLocomotion.movement(unit).moveSpeed <= 0.0)
                     return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
+                if (append && unit.taskQueue.size >= 29)
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
                 val isQueuedAppend = append && unit.tasks.isNotEmpty()
-                val task = UnitTask(
+                val batchId = if (action is MoveAction) action.cohortBatchId else (action as AttackMoveAction).cohortBatchId
+                val formationHeading = if (action is MoveAction) action.formationTargetHeading else (action as AttackMoveAction).formationTargetHeading
+                val rallyLink = (if (action is MoveAction) action.rallyApproachLinkId else (action as AttackMoveAction).rallyApproachLinkId)
+                    ?.takeIf { it.isNotBlank() }
+                val rawTask = UnitTask(
                     kind = kind,
                     actionId = action.actionId,
                     target = target,
                     atStep = action.atStep,
                     cohortEscort = cohortEscort,
                     queuedPendingStart = isQueuedAppend,
+                    formationTargetHeading = formationHeading,
+                    rallyApproachLinkId = rallyLink,
                 )
                 if (isQueuedAppend) {
+                    val task = stepState.cohortMissions.registerUnitTask(
+                        unit = unit,
+                        task = rawTask,
+                        group = group,
+                        cohortBatchId = cohortBatchToken ?: batchId,
+                        batchAppend = append,
+                        queuedBehindPrior = true,
+                        state = stepState,
+                    )
                     if (group != null) stepState.queuedTaskGroups[task.actionId] = group
                     unit.taskQueue = unit.taskQueue.append(task)
                 } else {
                     clearQueuedTaskGroupsForUnit(unit, stepState)
+                    val task = stepState.cohortMissions.registerUnitTask(
+                        unit = unit,
+                        task = rawTask,
+                        group = group,
+                        cohortBatchId = cohortBatchToken ?: batchId,
+                        batchAppend = append,
+                        queuedBehindPrior = false,
+                        state = stepState,
+                    )
                     if (group != null && kind == UnitTaskKind.ATTACK_MOVE) {
                         stepState.queuedTaskGroups[task.actionId] = group
                     }
@@ -294,9 +391,15 @@ internal class MovementCommandHandoff(
                 )
             }
             val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            val isFormationSlots = group.formationSlotsByUnit.isNotEmpty()
+            val motionContract = if (isFormationSlots) {
+                MotionContract.pointMove(target, traversalMode = effectiveMode)
+            } else {
+                MotionContract.sharedCluster(group.click, traversalMode = effectiveMode)
+            }
             unit.updateNavigation {
                 it.withLandingMember(existingLanding ?: LandingMember(group))
-                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+                    .withMotionContract(motionContract)
             }
             val goalBlocked = terrain.isBlocked(gCol, gRow)
             val immobilePocket = srcComp != 0 &&
@@ -309,9 +412,15 @@ internal class MovementCommandHandoff(
             }
         } else if (group != null && unit.birthRemaining <= 0f && optMovement.type != MovementType.AIR) {
             val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            val isFormationSlots = group.formationSlotsByUnit.isNotEmpty()
+            val motionContract = if (isFormationSlots) {
+                MotionContract.pointMove(target, traversalMode = effectiveMode)
+            } else {
+                MotionContract.sharedCluster(group.click, traversalMode = effectiveMode)
+            }
             unit.updateNavigation {
                 it.withLandingMember(existingLanding ?: LandingMember(group))
-                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+                    .withMotionContract(motionContract)
             }
             stepState.movePlanning.enqueue(syntheticMove, selectionSize = group.members.size)
         } else if (group != null && effectiveMode == TraversalMode.COHORT_ESCORT && unit.birthRemaining <= 0f && optMovement.type == MovementType.AIR) {
@@ -328,6 +437,7 @@ internal class MovementCommandHandoff(
     }
 
     fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) {
+        stepState.cohortMissions.onReplacementOrder(unit)
         if (stepState.queuedTaskGroups.isEmpty() || unit.tasks.isEmpty()) return
         for (t in unit.tasks) {
             stepState.queuedTaskGroups.remove(t.actionId)
@@ -370,6 +480,7 @@ internal class MovementCommandHandoff(
                     context.currentRecordingStepIndex + BlueprintWorkScheduler.MANUAL_WITHDRAW_COOLDOWN_STEPS,
                 )
             }
+            FormationHoldCoordinator.recordOnTaskComplete(context.currentStepState.cohortMissions, unit, head)
             context.currentStepState.queuedTaskGroups.remove(head.actionId)
             unit.taskQueue = unit.taskQueue.pop()
         }

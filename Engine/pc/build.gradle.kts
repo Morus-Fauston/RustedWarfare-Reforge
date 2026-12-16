@@ -89,7 +89,13 @@ tasks.test {
         System.getProperty("repo.root") ?: repoRoot.absolutePath,
     )
     System.getProperties().stringPropertyNames()
-        .filter { it.startsWith("eng.p026.") || it.startsWith("eng.p025.") || it.startsWith("eng.p024.") || it.startsWith("eng.p023.") }
+        .filter {
+            it.startsWith("eng.p026.") ||
+                it.startsWith("eng.p025.") ||
+                it.startsWith("eng.p024.") ||
+                it.startsWith("eng.p023.") ||
+                it.startsWith("cohort.visual.")
+        }
         .forEach { key ->
             System.getProperty(key)?.takeIf { it.isNotBlank() }?.let { systemProperty(key, it) }
         }

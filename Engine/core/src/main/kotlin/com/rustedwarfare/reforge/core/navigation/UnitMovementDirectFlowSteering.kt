@@ -104,8 +104,10 @@ internal fun UnitMovementOrchestrator.steerDirectOrFlowUnit(
     val preciseSlide = sliding && finalPoint && unit.nearestMoveTarget != null && steeringTarget == target
     val closingAnchor = usesPreparedJoin && !canHandOff &&
         unit.pathPoints.size > 1 && steeringTarget == unit.pathPoints.first()
+    val isSharedClusterLanding = unit.landingMember != null &&
+        unit.landingMember?.group?.formationSlotsByUnit?.isEmpty() != false
     val zeroStopGate = ((approachingBuilding || approachingRangeBand || approachingBoarding || rangeGoal?.zeroStopOnFinalLeg == true) && finalPoint) ||
-        preciseSlide || closingAnchor || unit.landingMember != null
+        preciseSlide || closingAnchor || isSharedClusterLanding
     val effectiveStopRadius = if (zeroStopGate) 0.0 else contract.targetRadius
     val hardR = maxOf(1.0, unit.definition.movementCollision.boundingRadius)
     val isExactDockingGoal = unit.nearestMoveTarget != null || unit.landingMember?.claimed != null

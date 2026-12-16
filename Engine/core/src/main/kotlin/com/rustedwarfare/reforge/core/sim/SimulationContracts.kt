@@ -207,6 +207,7 @@ enum class UnitTaskKind {
     ATTACK_MOVE,
     ATTACK,
     PATROL,
+    RALLY_WAIT,
     GUARD,
     BUILD,
     CONSTRUCT,
@@ -238,6 +239,12 @@ data class UnitTask(
     internal val cohortEscort: Boolean = false,
     internal val guardReturningToAnchor: Boolean = false,
     internal val queuedPendingStart: Boolean = false,
+    internal val cohortMissionId: Long? = null,
+    internal val patrolLegId: Int? = null,
+    internal val rallyTier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+    internal val rallyTimeoutSteps: Long? = null,
+    internal val formationTargetHeading: Double? = null,
+    internal val rallyApproachLinkId: String? = null,
 ) {
     /**
      * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client

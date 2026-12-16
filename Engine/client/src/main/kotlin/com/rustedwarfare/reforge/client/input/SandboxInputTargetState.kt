@@ -1,7 +1,13 @@
 package com.rustedwarfare.reforge.client.input
 import com.rustedwarfare.reforge.core.sim.ActionResult
+import com.rustedwarfare.reforge.core.sim.FormationAssignmentStrategy
+import com.rustedwarfare.reforge.core.sim.FormationShape
+import com.rustedwarfare.reforge.core.sim.FormationSpacingTier
 import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.RallyThresholdTier
 import com.rustedwarfare.reforge.core.sim.SandboxCommandReceipt
+import com.rustedwarfare.reforge.core.sim.UnitTaskKind
+import com.rustedwarfare.reforge.core.sim.tactics.FormationPlanResult
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
@@ -53,6 +59,27 @@ internal sealed interface TargetSelectionState {
         val session: SandboxSession,
         val revision: Long,
         val members: Set<String>,
+    ) : TargetSelectionState
+
+    data class FormationDeploy(
+        val session: SandboxSession,
+        val revision: Long,
+        val members: Set<String>,
+        val shape: FormationShape = FormationShape.LINE,
+        val spacingTier: FormationSpacingTier = FormationSpacingTier.STANDARD,
+        val assignmentStrategy: FormationAssignmentStrategy = FormationAssignmentStrategy.ROLE_LAYERED,
+        val orderKind: UnitTaskKind = UnitTaskKind.MOVE,
+        val flipped180: Boolean = false,
+        val anchorWorld: Position? = null,
+        val dragEndWorld: Position? = null,
+        val preview: FormationPlanResult? = null,
+    ) : TargetSelectionState
+
+    data class RallyWait(
+        val session: SandboxSession,
+        val revision: Long,
+        val members: Set<String>,
+        val tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
     ) : TargetSelectionState
 
     data class Patrol(
@@ -177,6 +204,25 @@ internal data class GlobalBlueprintPress(
 
 internal data class StampPastePress(
     val stateAtPress: TargetSelectionState.BlueprintStampPaste,
+    val append: Boolean,
+)
+
+internal data class FormationDeployPress(
+    val session: SandboxSession,
+    val revision: Long,
+    val members: Set<String>,
+    val modeRevision: Long,
+    val append: Boolean,
+    val anchorWorld: Position,
+    var currentWorld: Position,
+    var dragged: Boolean = false,
+)
+
+internal data class RallyWaitPress(
+    val session: SandboxSession,
+    val revision: Long,
+    val members: Set<String>,
+    val modeRevision: Long,
     val append: Boolean,
 )
 

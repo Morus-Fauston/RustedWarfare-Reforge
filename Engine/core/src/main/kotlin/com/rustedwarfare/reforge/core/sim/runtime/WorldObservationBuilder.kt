@@ -162,6 +162,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val blueprintRevision = blueprintPool.revision
         val destroyedBuildingRevision = destroyedLog.revision
         val fogBuildingGhostRevision = fogGhosts.revision
+        val cohortMissionRevision = context.currentStepState.cohortMissions.revisionForPlayer(playerId)
         val existingProjector = playerObservationProjectors[playerId]
         if (existingProjector != null) {
             existingProjector.cachedIfUnchanged(
@@ -176,6 +177,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 blueprintRevision = blueprintRevision,
                 destroyedBuildingRevision = destroyedBuildingRevision,
                 fogBuildingGhostRevision = fogBuildingGhostRevision,
+                cohortMissionRevision = cohortMissionRevision,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
@@ -205,6 +207,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             ownDestroyedBuildings = destroyedLog.forOwner(playerId),
             fogBuildingGhostRevision = fogBuildingGhostRevision,
             rememberedBuildings = fogGhosts.forViewer(playerId),
+            cohortMissionRevision = cohortMissionRevision,
+            ownCohortMissions = context.currentStepState.cohortMissions.summariesForPlayer(playerId),
+            ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
         )
         return projector.observe(frame)
     }
@@ -361,6 +366,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val destroyedLog = context.currentStepState.destroyedBuildingLog
         val blueprintRevision = if (isNeutralSpectator) 0L else blueprintPool.revision
         val destroyedBuildingRevision = if (isNeutralSpectator) 0L else destroyedLog.revision
+        val cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revisionForPlayer(viewerPlayerId)
 
         if (reuseSpectatorCache) {
             val existing = spectatorFullMapProjector
@@ -376,6 +382,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     actionRevision = actionRevision,
                     blueprintRevision = blueprintRevision,
                     destroyedBuildingRevision = destroyedBuildingRevision,
+                    cohortMissionRevision = cohortMissionRevision,
                 )?.let { return it }
             }
         }
@@ -406,6 +413,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS
             } else {
                 destroyedLog.forOwner(viewerPlayerId)
+            },
+            cohortMissionRevision = cohortMissionRevision,
+            ownCohortMissions = if (isNeutralSpectator) {
+                emptyList()
+            } else {
+                context.currentStepState.cohortMissions.summariesForPlayer(viewerPlayerId)
+            },
+            ownUnitCohortMissionIds = if (isNeutralSpectator) {
+                emptyMap()
+            } else {
+                context.currentStepState.cohortMissions.unitMissionMapForPlayer(viewerPlayerId)
             },
         )
         val projector = if (reuseSpectatorCache) {
@@ -465,6 +483,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val wasDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
         if (wasDeferredPlaceholder) {
             val hasBetweenStepPending = context.pendingEvents.isNotEmpty() ||
+                state.pendingCohortMissionEvents.isNotEmpty() ||
                 context.pendingActionResults.isNotEmpty() ||
                 context.pendingProjectileEvents.isNotEmpty() ||
                 state.pendingSoundTriggers.isNotEmpty()
@@ -519,6 +538,11 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 if (drainDeferredWindow) capturedState.deferredWindowActionResults.clear()
             }
         } else emptyList()
+        val deferredCohortEvents = if (includeDeferredWindow && capturedState.deferredWindowCohortMissionEvents.isNotEmpty()) {
+            capturedState.deferredWindowCohortMissionEvents.toList().also {
+                if (drainDeferredWindow) capturedState.deferredWindowCohortMissionEvents.clear()
+            }
+        } else emptyList()
         val deferredProjEvents = if (includeDeferredWindow && capturedState.deferredWindowProjectileEvents.isNotEmpty()) {
             capturedState.deferredWindowProjectileEvents.toList().also {
                 if (drainDeferredWindow) capturedState.deferredWindowProjectileEvents.clear()
@@ -534,6 +558,11 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             deferredResults.isEmpty() -> if (includeCurrentPending) context.pendingActionResults.toList() else emptyList()
             !includeCurrentPending || context.pendingActionResults.isEmpty() -> deferredResults
             else -> deferredResults + context.pendingActionResults
+        }
+        val mergedCohortEvents = when {
+            deferredCohortEvents.isEmpty() -> if (includeCurrentPending) capturedState.pendingCohortMissionEvents.toList() else emptyList()
+            !includeCurrentPending || capturedState.pendingCohortMissionEvents.isEmpty() -> deferredCohortEvents
+            else -> deferredCohortEvents + capturedState.pendingCohortMissionEvents
         }
         val mergedProjectileEvents = when {
             deferredProjEvents.isEmpty() -> if (includeCurrentPending) context.pendingProjectileEvents.toList() else emptyList()
@@ -607,6 +636,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             construction = lazyConstruction,
             timedSoundTriggers = timedSounds,
             matchOutcome = capturedState.matchRuntime?.observe(),
+            cohortMissionEvents = mergedCohortEvents,
         ) {
             buildWorldObservationPayload(currentScenario, capturedState, observedTime)
         }

@@ -174,6 +174,9 @@ data class MoveAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
+    val rallyApproachLinkId: String? = null,
 ) : Action
 
 /**
@@ -189,6 +192,9 @@ data class AttackMoveAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
+    val rallyApproachLinkId: String? = null,
 ) : Action
 
 /**
@@ -206,6 +212,7 @@ data class GuardAction(
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
+    val cohortBatchId: String? = null,
 ) : Action
 
 data class StopAction(
@@ -225,6 +232,8 @@ data class PatrolAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     val cohortEscort: Boolean = false,
+    val cohortBatchId: String? = null,
+    val formationTargetHeading: Double? = null,
 ) : Action
 
 data class SelectAction(
@@ -328,3 +337,318 @@ data class HoldPositionAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
 ) : Action
+
+enum class RallyThresholdTier(val ratio: Double, val defaultTimeoutSteps: Long?) {
+    FAST_60(0.60, 300L),
+    STANDARD_85(0.85, 450L),
+    FULL_100(1.00, null),
+}
+
+enum class RallyReleaseReason {
+    WAITING,
+    THRESHOLD_REACHED,
+    RELEASED_BY_TIMEOUT,
+    RELEASED_MANUALLY,
+}
+
+data class RallyWaitAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    override val unitId: String,
+    val target: Position,
+    val tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+    val timeoutSteps: Long? = tier.defaultTimeoutSteps,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    val cohortEscort: Boolean = false,
+    val append: Boolean = false,
+    val cohortBatchId: String? = null,
+    val rallyApproachLinkId: String? = null,
+) : Action
+
+data class ReleaseRallyAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val missionId: Long,
+    override val world: WorldHandle,
+    override val atStep: Long? = null,
+    override val unitId: String = "",
+) : Action
+
+enum class FormationShape {
+    LINE,
+    COLUMN,
+    RECTANGLE,
+}
+
+enum class FormationSpacingTier(val multiplier: Double) {
+    TIGHT(1.05),
+    STANDARD(1.30),
+    LOOSE(1.75),
+}
+
+enum class FormationAssignmentStrategy {
+    ROLE_LAYERED,
+    NEAREST_MIN_CROSS,
+}
+
+data class FormationSpec(
+    val lineStart: Position,
+    val lineEnd: Position,
+    val shape: FormationShape = FormationShape.RECTANGLE,
+    val spacing: FormationSpacingTier = FormationSpacingTier.STANDARD,
+    val assignment: FormationAssignmentStrategy = FormationAssignmentStrategy.ROLE_LAYERED,
+    val flipFacing: Boolean = false,
+)
+
+fun SimulationContext.requestFormationGroupMove(
+    actor: String,
+    slotsByUnit: Map<String, Position>,
+    midpoint: Position,
+    cohortEscort: Boolean = false,
+): GroupMoveRequest? = commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
+
+fun SimulationContext.submitGroupPatrol(action: PatrolAction, plan: GroupMoveRequest): ActionResult =
+    commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+
+fun SimulationContext.submitGroupRallyWait(action: RallyWaitAction, plan: GroupMoveRequest): ActionResult =
+    commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+
+fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
+    if (actions.isEmpty()) return emptyList()
+    val batchError = validateCohortBatchEnvelope(actions, group)
+    if (batchError != null) {
+        return actions.map { ActionResult.Rejected(it.actionId, batchError) }
+    }
+    val actor = actions[0].actorPlayerId
+    val instanceToken = currentStepState.cohortMissions.allocateSubmissionBatchToken(actor)
+    val effectiveGroup = group ?: buildImplicitCohortGroup(actor, actions)
+    val out = ArrayList<ActionResult>(actions.size)
+    val isImmediate = actions[0].atStep == null
+    try {
+        for (i in 0 until actions.size) {
+            val act = actions[i]
+            val useGroup = effectiveGroup != null && act.unitId in effectiveGroup.members &&
+                (act is MoveAction || act is AttackMoveAction || act is PatrolAction || act is RallyWaitAction)
+            val res = if (useGroup) {
+                commands.submit(act, effectiveGroup, cohortBatchToken = instanceToken).also {
+                    stepDiagnostics?.submitted(act, effectiveGroup, it)
+                }
+            } else {
+                commands.submit(act, null, cohortBatchToken = instanceToken).also {
+                    stepDiagnostics?.submitted(act, null, it)
+                }
+            }
+            out.add(res)
+        }
+    } finally {
+        if (isImmediate) {
+            currentStepState.cohortMissions.sealBatchKey(actor, instanceToken, currentStepState)
+        }
+    }
+    return out
+}
+
+private fun cohortBatchIdOf(action: Action): String? = when (action) {
+    is MoveAction -> action.cohortBatchId
+    is AttackMoveAction -> action.cohortBatchId
+    is PatrolAction -> action.cohortBatchId
+    is RallyWaitAction -> action.cohortBatchId
+    else -> null
+}
+
+private fun rallyApproachLinkIdOf(action: Action): String? = when (action) {
+    is MoveAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    is AttackMoveAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    is RallyWaitAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    else -> null
+}
+
+private fun SimulationContext.validateCohortBatchEnvelope(
+    actions: List<Action>,
+    group: GroupMoveRequest?,
+): SimulationError? {
+    if (isClosed) return SimulationError("closed", "Simulation is closed")
+    val scenario = currentScenario ?: return SimulationError("closed", "Simulation is closed")
+    val first = actions[0]
+    val expectedActor = first.actorPlayerId
+    val actorPlayer = scenario.players.firstOrNull { it.playerId == expectedActor }
+        ?: return SimulationError("unknown-actor", "Actor is not a declared player")
+    if (matchRules.isMatchFinished) {
+        return SimulationError("match-finished", "Match has already finished")
+    }
+    if (matchRules.isPlayerEliminated(expectedActor)) {
+        return SimulationError("player-eliminated", "Player has been eliminated")
+    }
+    if (!actorPlayer.control.isCommandCapable) {
+        return SimulationError("actor-not-controlled", "Player has no active control")
+    }
+    val expectedClass = first::class
+    if (first !is MoveAction && first !is AttackMoveAction && first !is PatrolAction && first !is RallyWaitAction) {
+        return SimulationError("invalid-cohort-batch", "Cohort batch only supports movement, patrol, and rally-wait orders")
+    }
+    val expectedAppend = when (first) {
+        is MoveAction -> first.append
+        is AttackMoveAction -> first.append
+        is PatrolAction -> first.append
+        is RallyWaitAction -> first.append
+    }
+    val expectedAtStep = first.atStep
+    if (expectedAtStep != null && (expectedAtStep < 0 || (hasAdvanced && expectedAtStep <= stepIndex))) {
+        return SimulationError("past-step", "Scheduled action must belong to a future step")
+    }
+    val expectedTier = (first as? RallyWaitAction)?.tier
+    val expectedTimeout = (first as? RallyWaitAction)?.timeoutSteps
+    val expectedRallyAnchor = (first as? RallyWaitAction)?.target
+    val expectedExplicitBatch = cohortBatchIdOf(first)
+    val expectedRallyApproachLink = rallyApproachLinkIdOf(first)
+    if (group != null && (
+            group.world !== world ||
+                group.completedStep != stepIndex.takeIf { hasAdvanced } ||
+                group.actor != expectedActor
+            )
+    ) {
+        return SimulationError("stale-group-move", "Selection move no longer belongs to this action")
+    }
+    val mapW = scenario.map.widthTiles.toDouble() * scenario.map.tileWidth
+    val mapH = scenario.map.heightTiles.toDouble() * scenario.map.tileHeight
+    val seenUnits = HashSet<String>(actions.size * 2)
+    val seenActionIds = HashSet<String>(actions.size * 2)
+    for (i in 0 until actions.size) {
+        val act = actions[i]
+        if (act::class != expectedClass) {
+            return SimulationError("mixed-cohort-batch", "Cohort batch cannot mix different action kinds")
+        }
+        if (act.actorPlayerId != expectedActor) {
+            return SimulationError("mixed-cohort-actor", "Cohort batch actions must belong to a single player")
+        }
+        if (act.world !== activeWorldOrNull) {
+            return SimulationError("stale-world", "Action belongs to a different world")
+        }
+        if (act.atStep != expectedAtStep) {
+            return SimulationError("mixed-cohort-step", "Cohort batch actions must target the same execution step")
+        }
+        if (!SimulationContext.isValidActionId(act.actionId) || !seenActionIds.add(act.actionId)) {
+            return SimulationError("invalid-id", "Duplicate or invalid action ID in cohort batch")
+        }
+        if (act.actionId in actionIds) {
+            return SimulationError("duplicate-action", "Action ID has already been submitted")
+        }
+        if (!seenUnits.add(act.unitId)) {
+            return SimulationError("duplicate-cohort-unit", "Cohort batch cannot target the same unit twice")
+        }
+        val actAppend = when (act) {
+            is MoveAction -> act.append
+            is AttackMoveAction -> act.append
+            is PatrolAction -> act.append
+            is RallyWaitAction -> act.append
+            else -> false
+        }
+        if (actAppend != expectedAppend) {
+            return SimulationError("mixed-cohort-append", "Cohort batch actions must share the same append mode")
+        }
+        if (cohortBatchIdOf(act) != expectedExplicitBatch) {
+            return SimulationError("mixed-cohort-batch", "Cohort batch actions must share consistent batch identifiers")
+        }
+        if (rallyApproachLinkIdOf(act) != expectedRallyApproachLink) {
+            return SimulationError("mixed-rally-link", "Cohort batch actions must share consistent rally approach link IDs")
+        }
+        val target = when (act) {
+            is MoveAction -> act.target
+            is AttackMoveAction -> act.target
+            is PatrolAction -> act.target
+            is RallyWaitAction -> act.target
+            else -> null
+        }
+        if (target == null || !target.x.isFinite() || !target.y.isFinite()) {
+            return SimulationError("invalid-target", "Target coordinates must be finite")
+        }
+        if (act !is PatrolAction && !com.rustedwarfare.reforge.core.sim.runtime.MapBounds.contains(mapW, mapH, target, 0.0)) {
+            return SimulationError("invalid-target", "Target is outside the map")
+        }
+        val heading = when (act) {
+            is MoveAction -> act.formationTargetHeading
+            is AttackMoveAction -> act.formationTargetHeading
+            is PatrolAction -> act.formationTargetHeading
+            else -> null
+        }
+        if (heading != null && !heading.isFinite()) {
+            return SimulationError("invalid-heading", "Formation target heading must be finite")
+        }
+        if (act is RallyWaitAction) {
+            if (act.tier != expectedTier || act.timeoutSteps != expectedTimeout) {
+                return SimulationError("mixed-rally-config", "Rally-wait batch actions must share tier and timeout")
+            }
+            if (act.timeoutSteps != null && act.timeoutSteps <= 0L) {
+                return SimulationError("invalid-rally-timeout", "Rally timeout must be positive")
+            }
+            if (act.target != expectedRallyAnchor) {
+                return SimulationError("mixed-rally-anchor", "Rally-wait batch actions must share the same rally anchor")
+            }
+        }
+        if (group != null) {
+            val matchesGroupTarget = group.click == target || group.formationSlotsByUnit[act.unitId] == target
+            if (act.unitId !in group.members || !matchesGroupTarget) {
+                return SimulationError("stale-group-move", "Selection move no longer belongs to this action")
+            }
+        }
+        commands.preValidateCohortBatchUnit(act, actorPlayer, actAppend)?.let { return it }
+    }
+    return null
+}
+
+private fun SimulationContext.buildImplicitCohortGroup(
+    actor: String,
+    actions: List<Action>,
+): GroupMoveRequest? {
+    if (actions.size < 2) return null
+    val first = actions[0]
+    if (first is RallyWaitAction) {
+        val escort = actions.any { (it as RallyWaitAction).cohortEscort }
+        if (!escort) return null
+        return requestGroupMove(actor, actions.map { it.unitId }, first.target, cohortEscort = true)
+    }
+    val slots = LinkedHashMap<String, Position>(actions.size * 2)
+    var sumX = 0.0
+    var sumY = 0.0
+    var cohortEscort = false
+    var anyFormationHeading = false
+    var firstTarget: Position? = null
+    var distinctTargets = false
+    for (i in 0 until actions.size) {
+        val act = actions[i]
+        val pt = when (act) {
+            is MoveAction -> {
+                cohortEscort = cohortEscort || act.cohortEscort
+                anyFormationHeading = anyFormationHeading || act.formationTargetHeading != null
+                act.target
+            }
+            is AttackMoveAction -> {
+                cohortEscort = cohortEscort || act.cohortEscort
+                anyFormationHeading = anyFormationHeading || act.formationTargetHeading != null
+                act.target
+            }
+            is PatrolAction -> {
+                cohortEscort = cohortEscort || act.cohortEscort
+                anyFormationHeading = anyFormationHeading || act.formationTargetHeading != null
+                act.target
+            }
+            else -> return null
+        }
+        if (firstTarget == null) firstTarget = pt else if (firstTarget != pt) distinctTargets = true
+        slots[act.unitId] = pt
+        sumX += pt.x
+        sumY += pt.y
+    }
+    if (!anyFormationHeading && !distinctTargets) return null
+    val sortedIds = slots.keys.sorted()
+    var canonicalSumX = 0.0
+    var canonicalSumY = 0.0
+    for (i in 0 until sortedIds.size) {
+        val pt = slots.getValue(sortedIds[i])
+        canonicalSumX += pt.x
+        canonicalSumY += pt.y
+    }
+    val midpoint = Position(canonicalSumX / sortedIds.size, canonicalSumY / sortedIds.size)
+    return requestFormationGroupMove(actor, slots, midpoint, cohortEscort)
+}

@@ -201,6 +201,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             )
         }
         advanceUnitPosesAndPostWork(unit, currentScenario, step, economicBuilding, factoryWork, avoidPoseT0, loopTimers)
+        FormationHoldCoordinator.stepHoldReturn(context, unit, currentScenario, step, candidate.state)
     }
 
     private fun advanceAttachedChildUnit(
