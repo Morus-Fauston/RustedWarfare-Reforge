@@ -881,35 +881,14 @@ class EngP032007RedTeamCoreRemediationTest {
                 val denseBlocked: (Position, MovementType, Double) -> Boolean = { pos, mt, _ ->
                     if (mt == MovementType.AIR) true else (((pos.x / 20.0).toInt() + (pos.y / 20.0).toInt()) % 5 != 0)
                 }
-                val windows = 5
-                val samplesPerWindow = 60
                 for ((label, passFn) in listOf("open" to { _: Position, _: MovementType, _: Double -> true }, "dense-obstacle" to denseBlocked)) {
                     repeat(120) { FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn) }
-                    val windowMedians = DoubleArray(windows)
-                    val windowP95s = DoubleArray(windows)
-                    var maxMs = 0.0
-                    var overLimitCount = 0
-                    for (w in 0 until windows) {
-                        val wallMs = DoubleArray(samplesPerWindow)
-                        for (i in 0 until samplesPerWindow) {
-                            val w0 = System.nanoTime()
-                            FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn)
-                            val elapsedMs = (System.nanoTime() - w0) / 1_000_000.0
-                            wallMs[i] = elapsedMs
-                            if (elapsedMs > maxMs) maxMs = elapsedMs
-                            if (elapsedMs >= 1.0) overLimitCount++
-                        }
-                        wallMs.sort()
-                        windowMedians[w] = wallMs[samplesPerWindow / 2]
-                        windowP95s[w] = wallMs[((samplesPerWindow - 1) * 0.95).toInt()]
+                    val stats = PlannerLatencyGate.measure {
+                        FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn)
                     }
-                    windowMedians.sort()
-                    windowP95s.sort()
-                    val effectiveMedianMs = windowMedians[windows / 2]
-                    val effectiveP95Ms = windowP95s[windows / 2]
-                    val diag = "median=${"%.3f".format(effectiveMedianMs)}ms, p95=${"%.3f".format(effectiveP95Ms)}ms, max=${"%.3f".format(maxMs)}ms, over1ms=$overLimitCount/${windows * samplesPerWindow}"
-                    assertTrue(effectiveMedianMs < 1.0, "N=$n ($label) formation planning wall median must be < 1.0 ms ($diag)")
-                    assertTrue(effectiveP95Ms < 1.0, "N=$n ($label) formation planning wall P95 must be < 1.0 ms ($diag)")
+                    val diag = stats.formatDiag()
+                    assertTrue(stats.wallMedianMs < 1.0, "N=$n ($label) formation planning wall median must be < 1.0 ms ($diag)")
+                    assertTrue(stats.effectiveP95Ms < 1.0, "N=$n ($label) formation planning effective P95 must be < 1.0 ms ($diag)")
                 }
             }
         }

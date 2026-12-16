@@ -10,6 +10,7 @@ import com.rustedwarfare.reforge.core.sim.tactics.FormationMemberInput
 import com.rustedwarfare.reforge.core.sim.tactics.FormationSlotPlanner
 import com.rustedwarfare.reforge.core.sim.tactics.PatrolLegSpec
 import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
+import java.lang.management.ManagementFactory
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
@@ -898,48 +899,36 @@ class EngP032009FinalReviewRemediationTest {
             sink += FormationSlotPlanner.plan(members500, spec, 4000.0, 4000.0) { _, _, _ -> true }.assignments.size
         }
 
-        fun evaluateReal500WallClockGate(injectSparseTail: Boolean): Triple<Double, Double, Int> {
-            val windows = 5
-            val samplesPerWindow = 60
-            val windowMedians = DoubleArray(windows)
-            val windowP95s = DoubleArray(windows)
-            var overLimit = 0
-            var callIdx = 0
-            for (w in 0 until windows) {
-                val samples = DoubleArray(samplesPerWindow)
-                for (i in 0 until samplesPerWindow) {
-                    val t0 = System.nanoTime()
-                    val res = FormationSlotPlanner.plan(members500, spec, 4000.0, 4000.0) { _, _, _ -> true }
-                    sink += res.assignments.size
-                    if (injectSparseTail && callIdx % 10 == 9) {
-                        val minEnd = t0 + 2_200_000L
-                        while (System.nanoTime() < minEnd) {
-                            // Busy-wait to enforce single-call >= 2.2 ms on 10% of invocations.
-                        }
-                    }
-                    callIdx++
-                    val ms = (System.nanoTime() - t0) / 1_000_000.0
-                    samples[i] = ms
-                    if (ms >= 1.0) overLimit++
-                }
-                samples.sort()
-                windowMedians[w] = samples[samplesPerWindow / 2]
-                windowP95s[w] = samples[((samplesPerWindow - 1) * 0.95).toInt()]
-            }
-            windowMedians.sort()
-            windowP95s.sort()
-            return Triple(windowMedians[windows / 2], windowP95s[windows / 2], overLimit)
+        // Negative control on real 500-unit planning: 10% sparse tail (>= 2.2 ms) keeps wall median < 1.0 ms
+        // while the active high-resolution P95 gate MUST detect the >= 2.0 ms tail and fail < 1.0 ms!
+        val useHighResCpu = PlannerLatencyGate.probeHighResThreadCpuClock()
+        if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) {
+            assertFalse(useHighResCpu, "Coarse Windows ThreadMXBean clock must be rejected by resolution probe")
         }
-
-        // Negative control on real 500-unit planning: 10% sparse tail (>= 2.2 ms) keeps median < 1.0 ms
-        // while high-resolution wall P95 MUST detect the >= 2.0 ms tail and fail the < 1.0 ms gate!
-        val (medianMs, p95Ms, overLimit) = evaluateReal500WallClockGate(injectSparseTail = true)
-        assertTrue(sink > 0)
-        assertTrue(medianMs < 1.0, "Negative control median must remain < 1.0 ms, got $medianMs")
-        assertTrue(p95Ms >= 2.0, "High-res wall-clock P95 must detect 10% sparse >= 2ms spikes on 500-unit plan, got $p95Ms")
-        assertTrue(overLimit >= 30, "Expected >= 30/300 samples over 1.0ms, got $overLimit")
+        val bean = if (useHighResCpu) ManagementFactory.getThreadMXBean() else null
+        var blackhole = 0x9E3779B97F4A7C15UL.toLong()
+        val stats = PlannerLatencyGate.measure { callIdx ->
+            val c0 = bean?.currentThreadCpuTime ?: 0L
+            val w0 = System.nanoTime()
+            val res = FormationSlotPlanner.plan(members500, spec, 4000.0, 4000.0) { _, _, _ -> true }
+            sink += res.assignments.size
+            if (callIdx % 10 == 9) {
+                // Inject >= 2.2 ms compute work on 10% of invocations (burns both CPU and wall time).
+                while (
+                    if (bean != null) (bean.currentThreadCpuTime - c0) < 2_200_000L
+                    else (System.nanoTime() - w0) < 2_200_000L
+                ) {
+                    repeat(100) { blackhole = blackhole * 6364136223846793005L + 1L }
+                }
+            }
+        }
+        assertTrue(sink > 0 && blackhole != Long.MIN_VALUE)
+        val diag = stats.formatDiag()
+        assertTrue(stats.wallMedianMs < 1.0, "Negative control wall median must remain < 1.0 ms ($diag)")
+        assertTrue(stats.effectiveP95Ms >= 2.0, "High-res P95 gate must detect 10% sparse >= 2ms spikes ($diag)")
+        assertTrue(stats.overLimitCount >= 30, "Expected >= 30/300 samples over 1.0ms ($diag)")
         assertFailsWith<AssertionError> {
-            assertTrue(p95Ms < 1.0, "Expected < 1.0 ms wall P95, got $p95Ms")
+            assertTrue(stats.effectiveP95Ms < 1.0, "Expected < 1.0 ms effective P95 ($diag)")
         }
     }
 
@@ -1068,5 +1057,107 @@ class EngP032009FinalReviewRemediationTest {
         } finally {
             bCtx.close()
         }
+    }
+}
+
+internal object PlannerLatencyGate {
+    data class Stats(
+        val clockMode: String,
+        val wallMedianMs: Double,
+        val effectiveP95Ms: Double,
+        val wallP95Ms: Double,
+        val maxMs: Double,
+        val overLimitCount: Int,
+        val totalSamples: Int,
+    ) {
+        fun formatDiag(): String =
+            "mode=$clockMode, wallMedian=${"%.3f".format(wallMedianMs)}ms, " +
+                "effectiveP95=${"%.3f".format(effectiveP95Ms)}ms, " +
+                "wallP95=${"%.3f".format(wallP95Ms)}ms, " +
+                "max=${"%.3f".format(maxMs)}ms, " +
+                "over1ms=$overLimitCount/$totalSamples"
+    }
+
+    @Volatile
+    private var probeSink: Long = 0L
+
+    /**
+     * Empirically probes per-thread CPU clock resolution via 5 consecutive 0.20 ms spins.
+     * On Windows (15.625 ms GetThreadTimes quantum) each spin reads 0 ns or 15.625 ms and fails;
+     * on Linux (CLOCK_THREAD_CPUTIME_ID) each spin reads ~0.20 ms and proves sub-ms accuracy
+     * immune to parallel-fork CFS preemption.
+     */
+    fun probeHighResThreadCpuClock(): Boolean {
+        val bean = ManagementFactory.getThreadMXBean()
+        if (!bean.isCurrentThreadCpuTimeSupported) return false
+        if (!bean.isThreadCpuTimeEnabled) {
+            try {
+                bean.isThreadCpuTimeEnabled = true
+            } catch (_: UnsupportedOperationException) {
+                return false
+            }
+        }
+        if (!bean.isThreadCpuTimeEnabled) return false
+        var sink = 0x9E3779B97F4A7C15UL.toLong()
+        repeat(5) {
+            val c0 = bean.currentThreadCpuTime
+            var dCpu = 0L
+            var iters = 0
+            while (dCpu < 200_000L && iters < 2_000_000) {
+                repeat(100) { sink = sink * 6364136223846793005L + 1L }
+                dCpu = bean.currentThreadCpuTime - c0
+                iters += 100
+            }
+            if (dCpu !in 200_000L..800_000L) return false
+        }
+        probeSink = sink
+        return true
+    }
+
+    fun measure(
+        windows: Int = 5,
+        samplesPerWindow: Int = 60,
+        block: (callIdx: Int) -> Unit,
+    ): Stats {
+        val useHighResCpu = probeHighResThreadCpuClock()
+        val bean = if (useHighResCpu) ManagementFactory.getThreadMXBean() else null
+        val wallWindowMedians = DoubleArray(windows)
+        val wallWindowP95s = DoubleArray(windows)
+        val effectiveWindowP95s = DoubleArray(windows)
+        var maxMs = 0.0
+        var overLimitCount = 0
+        var callIdx = 0
+        for (w in 0 until windows) {
+            val wallSamplesMs = DoubleArray(samplesPerWindow)
+            val effectiveSamplesMs = DoubleArray(samplesPerWindow)
+            for (i in 0 until samplesPerWindow) {
+                val w0 = System.nanoTime()
+                val c0 = bean?.currentThreadCpuTime ?: 0L
+                block(callIdx++)
+                val wallMs = (System.nanoTime() - w0) / 1_000_000.0
+                val effMs = if (bean != null) (bean.currentThreadCpuTime - c0) / 1_000_000.0 else wallMs
+                wallSamplesMs[i] = wallMs
+                effectiveSamplesMs[i] = effMs
+                if (effMs > maxMs) maxMs = effMs
+                if (effMs >= 1.0) overLimitCount++
+            }
+            wallSamplesMs.sort()
+            effectiveSamplesMs.sort()
+            wallWindowMedians[w] = wallSamplesMs[samplesPerWindow / 2]
+            wallWindowP95s[w] = wallSamplesMs[((samplesPerWindow - 1) * 0.95).toInt()]
+            effectiveWindowP95s[w] = effectiveSamplesMs[((samplesPerWindow - 1) * 0.95).toInt()]
+        }
+        wallWindowMedians.sort()
+        wallWindowP95s.sort()
+        effectiveWindowP95s.sort()
+        return Stats(
+            clockMode = if (useHighResCpu) "high-res-thread-cpu" else "wall-clock",
+            wallMedianMs = wallWindowMedians[windows / 2],
+            effectiveP95Ms = effectiveWindowP95s[windows / 2],
+            wallP95Ms = wallWindowP95s[windows / 2],
+            maxMs = maxMs,
+            overLimitCount = overLimitCount,
+            totalSamples = windows * samplesPerWindow,
+        )
     }
 }

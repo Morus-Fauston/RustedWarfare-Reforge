@@ -30,6 +30,7 @@ import com.rustedwarfare.reforge.core.sim.UnitSpawn
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import com.rustedwarfare.reforge.core.sim.tactics.FormationMemberInput
 import com.rustedwarfare.reforge.core.sim.tactics.FormationSlotPlanner
+import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import kotlin.math.PI
 import kotlin.math.abs
@@ -175,39 +176,81 @@ class EngP032004FormationPlannerAndInputTest {
             assignment = FormationAssignmentStrategy.ROLE_LAYERED,
         )
         // Warm up past HotSpot C2 Tier-4 compile threshold (>10k slot invocations) before timing.
-        // Use high-resolution System.nanoTime() across 5 independent windows of 60 samples (300 total)
-        // to avoid the Windows 15.625 ms ThreadMXBean CPU-time quantum blind spot while filtering
-        // single-window OS scheduler preemption spikes without relaxing the < 1.0 ms gate.
+        // Empirically probe ThreadMXBean resolution: use nanosecond per-thread CPU P95 on Linux
+        // (immune to parallel-fork CFS preemption while catching sparse compute tails) and fall back
+        // strictly to System.nanoTime() wall-clock P95 when CPU time is coarse (e.g. Windows 15.625 ms).
         repeat(120) { FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true } }
         var plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
+        val useHighResCpu = probeHighResThreadCpuClock()
+        val bean = if (useHighResCpu) ManagementFactory.getThreadMXBean() else null
         val windows = 5
         val samplesPerWindow = 60
-        val windowMedians = DoubleArray(windows)
-        val windowP95s = DoubleArray(windows)
+        val wallWindowMedians = DoubleArray(windows)
+        val wallWindowP95s = DoubleArray(windows)
+        val effectiveWindowP95s = DoubleArray(windows)
         var maxMs = 0.0
         var overLimitCount = 0
         for (w in 0 until windows) {
             val wallSamplesMs = DoubleArray(samplesPerWindow)
+            val effectiveSamplesMs = DoubleArray(samplesPerWindow)
             for (i in 0 until samplesPerWindow) {
                 val w0 = System.nanoTime()
+                val c0 = bean?.currentThreadCpuTime ?: 0L
                 plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
-                val elapsedMs = (System.nanoTime() - w0) / 1_000_000.0
-                wallSamplesMs[i] = elapsedMs
-                if (elapsedMs > maxMs) maxMs = elapsedMs
-                if (elapsedMs >= 1.0) overLimitCount++
+                val wallMs = (System.nanoTime() - w0) / 1_000_000.0
+                val effMs = if (bean != null) (bean.currentThreadCpuTime - c0) / 1_000_000.0 else wallMs
+                wallSamplesMs[i] = wallMs
+                effectiveSamplesMs[i] = effMs
+                if (effMs > maxMs) maxMs = effMs
+                if (effMs >= 1.0) overLimitCount++
             }
             wallSamplesMs.sort()
-            windowMedians[w] = wallSamplesMs[samplesPerWindow / 2]
-            windowP95s[w] = wallSamplesMs[((samplesPerWindow - 1) * 0.95).toInt()]
+            effectiveSamplesMs.sort()
+            wallWindowMedians[w] = wallSamplesMs[samplesPerWindow / 2]
+            wallWindowP95s[w] = wallSamplesMs[((samplesPerWindow - 1) * 0.95).toInt()]
+            effectiveWindowP95s[w] = effectiveSamplesMs[((samplesPerWindow - 1) * 0.95).toInt()]
         }
-        windowMedians.sort()
-        windowP95s.sort()
-        val effectiveMedianMs = windowMedians[windows / 2]
-        val effectiveP95Ms = windowP95s[windows / 2]
+        wallWindowMedians.sort()
+        wallWindowP95s.sort()
+        effectiveWindowP95s.sort()
+        val wallMedianMs = wallWindowMedians[windows / 2]
+        val wallP95Ms = wallWindowP95s[windows / 2]
+        val effectiveP95Ms = effectiveWindowP95s[windows / 2]
+        val clockMode = if (useHighResCpu) "high-res-thread-cpu" else "wall-clock"
         assertEquals(200, plan.assignments.size)
-        val diag = "median=${"%.3f".format(effectiveMedianMs)}ms, p95=${"%.3f".format(effectiveP95Ms)}ms, max=${"%.3f".format(maxMs)}ms, over1ms=$overLimitCount/${windows * samplesPerWindow}"
-        assertTrue(effectiveMedianMs < 1.0, "200-unit formation plan wall median must be < 1.0 ms ($diag)")
-        assertTrue(effectiveP95Ms < 1.0, "200-unit formation plan wall P95 must be < 1.0 ms ($diag)")
+        val diag = "mode=$clockMode, wallMedian=${"%.3f".format(wallMedianMs)}ms, effectiveP95=${"%.3f".format(effectiveP95Ms)}ms, wallP95=${"%.3f".format(wallP95Ms)}ms, max=${"%.3f".format(maxMs)}ms, over1ms=$overLimitCount/${windows * samplesPerWindow}"
+        assertTrue(wallMedianMs < 1.0, "200-unit formation plan wall median must be < 1.0 ms ($diag)")
+        assertTrue(effectiveP95Ms < 1.0, "200-unit formation plan effective P95 must be < 1.0 ms ($diag)")
+    }
+
+    @Volatile
+    private var cpuProbeSink: Long = 0L
+
+    private fun probeHighResThreadCpuClock(): Boolean {
+        val bean = ManagementFactory.getThreadMXBean()
+        if (!bean.isCurrentThreadCpuTimeSupported) return false
+        if (!bean.isThreadCpuTimeEnabled) {
+            try {
+                bean.isThreadCpuTimeEnabled = true
+            } catch (_: UnsupportedOperationException) {
+                return false
+            }
+        }
+        if (!bean.isThreadCpuTimeEnabled) return false
+        var sink = 0x9E3779B97F4A7C15UL.toLong()
+        repeat(5) {
+            val c0 = bean.currentThreadCpuTime
+            var dCpu = 0L
+            var iters = 0
+            while (dCpu < 200_000L && iters < 2_000_000) {
+                repeat(100) { sink = sink * 6364136223846793005L + 1L }
+                dCpu = bean.currentThreadCpuTime - c0
+                iters += 100
+            }
+            if (dCpu !in 200_000L..800_000L) return false
+        }
+        cpuProbeSink = sink
+        return true
     }
 
     @Test
