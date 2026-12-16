@@ -4,6 +4,10 @@ import itertools
 import json
 import math
 import re
+import threading
+
+
+_csv_lock = threading.Lock()
 
 
 def manifest_identity(manifest, receipt=None):
@@ -33,10 +37,56 @@ def _read(path, required):
         fields = reader.fieldnames or []
         if len(set(fields)) != len(fields) or not set(required).issubset(fields):
             raise ValueError(f"Invalid columns in {path}")
-        for row in reader:
+        # Per-step timings for continuous controllers may exceed the default 128 KiB.
+        # Restore the process-wide setting before handing a row back to the caller.
+        size = path.stat().st_size
+        while True:
+            with _csv_lock:
+                previous = csv.field_size_limit()
+                try:
+                    csv.field_size_limit(max(size, previous))
+                    row = next(reader, None)
+                finally:
+                    csv.field_size_limit(previous)
+            if row is None:
+                return
             if None in row or None in row.values():
                 raise ValueError(f"Truncated or extra fields in {path}")
             yield row
+
+
+def seat_metrics(stats, steps):
+    if not isinstance(stats, dict):
+        raise ValueError("Invalid tournament seat")
+    setup = stats.get("setup")
+    if (not isinstance(setup, dict) or type(setup.get("cohorts")) is not bool
+            or any(not isinstance(setup.get(k), str) or not setup[k].strip()
+                   for k in ("controller", "personality", "difficulty"))):
+        raise ValueError("Invalid seat configuration")
+    credit = stats.get("income")
+    if (type(credit) not in (float, int) or not math.isfinite(credit) or credit < 0
+            or any(type(stats.get(k)) is not int or stats[k] < 0
+                   for k in ("killed", "lost", "fielded", "engaged", "reorders"))
+            or stats["engaged"] > stats["fielded"]):
+        raise ValueError("Invalid tournament counters")
+    times = stats.get("decisionNs")
+    if (not isinstance(times, dict) or any(not re.fullmatch("0|[1-9][0-9]*", k) or int(k) >= steps
+                                           or type(v) is not int or v < 0 for k, v in times.items())):
+        raise ValueError("Invalid decision times")
+    return setup
+
+
+def _unique(items):
+    data = dict(items)
+    if len(data) != len(items):
+        raise ValueError("Duplicate result key")
+    return data
+
+
+def _facts(result):
+    if "seats" not in result:
+        return result
+    return dict(result, seats=[dict(s, decisionNs=sorted(s["decisionNs"])) for s in result["seats"]])
 
 
 def _result(row, agents, limit):
@@ -56,8 +106,21 @@ def _result(row, agents, limit):
     if agents[0] > agents[1]:
         outcomes.reverse()
         values.reverse()
-    return dict(outcomes=outcomes, values=values, steps=steps, termination=row["termination"],
-                final=row["final_sha256"].lower(), players=[row["seat1_player"], row["seat2_player"]])
+    result = dict(outcomes=outcomes, values=values, steps=steps, termination=row["termination"],
+                  final=row["final_sha256"].lower(), players=[row["seat1_player"], row["seat2_player"]])
+    columns = ("seat1_stats", "seat2_stats")
+    if any(k in row for k in columns):
+        if row["termination"] == "step-limit-value" or (
+                row["termination"] == "step-limit-draw" and (winner != "DRAW" or steps != limit)):
+            raise ValueError("Invalid measured cutoff")
+        if not all(k in row for k in columns):
+            raise ValueError("Missing seat metrics")
+        result["seats"] = [json.loads(row[k], object_pairs_hook=_unique) for k in columns]
+        for stats in result["seats"]:
+            seat_metrics(stats, steps)
+        if agents[0] > agents[1]:
+            result["seats"].reverse()
+    return result
 
 
 def _check_scene(scenes, scenario, seed, digest):
@@ -121,9 +184,10 @@ def read_slots(roots):
             attempts[key][0] += 1
             attempts[key][1] += int(result is None)
             if result is not None:
-                if slots[key] is not None and slots[key] != result:
+                if slots[key] is not None and _facts(slots[key]) != _facts(result):
                     raise ValueError(f"Conflicting successful retries for {key}")
-                slots[key] = result
+                if slots[key] is None:
+                    slots[key] = result
     if not slots:
         raise ValueError("No tournament inputs")
     return build, slots, attempts

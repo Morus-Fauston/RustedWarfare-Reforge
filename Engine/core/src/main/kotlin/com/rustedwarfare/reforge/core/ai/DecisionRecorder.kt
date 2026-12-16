@@ -138,6 +138,9 @@ class DecisionRecorder(
         return receipts
     }
 
+    fun scoutAttackMove(ids: Collection<String>, target: Position): List<ActionResult> =
+        group(ids, DecisionReason.SCOUT, target) { delegate.submitGroupAttackMove(ids, target) }
+
     fun moveFor(ids: Collection<String>, target: Position, reason: DecisionReason): List<ActionResult> =
         group(ids, reason, target) { delegate.submitGroupMove(ids, target) }
 

@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.foundationMovementType
 import com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain
+import com.rustedwarfare.reforge.core.navigation.NavigationTopologyMasks
 import com.rustedwarfare.reforge.core.sim.ConstructionPlacement
 import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
@@ -157,6 +158,13 @@ internal object AiPlacementTerrainPredicates {
         return halo
     }
 
+    // AI receives base tiles. Apply the same two navigation predicates to those few cells without
+    // materializing an entire new throat mask every time a seat discovers more terrain.
+    fun isGate(terrain: AuthorizedNavigationTerrain, c: Int, r: Int): Boolean =
+        c in 1 until (terrain.widthTiles - 1) && r in 1 until (terrain.heightTiles - 1) &&
+            !terrain.isBlocked(c, r) && (NavigationTopologyMasks.isVerticallyBoundedThroat(terrain, c, r) ||
+            NavigationTopologyMasks.isHorizontallyBoundedThroat(terrain, c, r))
+
     fun touchesGateThroat(
         terrain: AuthorizedNavigationTerrain,
         observation: PlayerObservation,
@@ -165,7 +173,7 @@ internal object AiPlacementTerrainPredicates {
         val w = terrain.widthTiles
         val h = terrain.heightTiles
         for ((c, r) in footprintCells) {
-            if (c in 0 until w && r in 0 until h && observation.isCellKnown(c, r) && terrain.isGateThroat(c, r)) {
+            if (c in 0 until w && r in 0 until h && observation.isCellKnown(c, r) && isGate(terrain, c, r)) {
                 return true
             }
             for (d in 0 until 4) {

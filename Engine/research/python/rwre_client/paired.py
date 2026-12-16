@@ -216,6 +216,46 @@ def _rows(base, plan, left, right):
     return rows
 
 
+def _seat_matrix(rows):
+    """Pool numerators within each map and matchup. Retain both raw sides even for incomplete pairs."""
+    setups, totals = {}, {}
+    for row in rows:
+        a, b = row["configPair"]
+        for result in (row["forward"], row["reverse"]):
+            if result is None:
+                continue
+            seats = result.get("seats", [None, None])
+            if not isinstance(seats, list) or len(seats) != 2:
+                raise ValueError("Invalid seat count")
+            for i, agent in enumerate((a, b)):
+                stats = seats[i]
+                setup = ledgers.seat_metrics(stats, result["steps"]) if "seats" in result else None
+                if setups.setdefault(agent, setup) != setup:
+                    raise ValueError(f"Inconsistent setup for {agent}")
+                if setup is None or row["status"] != "complete":
+                    continue
+                key = (row["mapId"], a, b, agent)
+                if key not in totals:
+                    totals[key] = dict(mapId=key[0], configPair=[a, b], agent=agent, setup=setup,
+                                       wins=0, losses=0, draws=0, games=0, steps=0, income=0, killed=0,
+                                       lost=0, engaged=0, fielded=0, reorders=0, times=[])
+                counts = totals[key]
+                counts[dict(win="wins", loss="losses", draw="draws")[result["outcomes"][i]]] += 1
+                counts["games"] += 1
+                counts["steps"] += result["steps"]
+                for name in ("income", "killed", "lost", "engaged", "fielded", "reorders"):
+                    counts[name] += stats[name]
+                counts["times"].extend(stats["decisionNs"].values())
+    for counts in totals.values():
+        times = sorted(counts.pop("times"))
+        steps, fielded = counts["steps"], counts["fielded"]
+        counts.update(engagementRate=counts["engaged"] / fielded if fielded else None,
+                      reordersPerStep=counts["reorders"] / steps if steps else None,
+                      decisionNsPerStep=sum(times) / steps if steps else None, decisions=len(times),
+                      decisionP95Ns=times[(95 * len(times) - 1) // 100] if times else None)
+    return list(totals.values())
+
+
 def _tournament_summary(build, pairs):
     rows = []
     games = paired = 0
@@ -229,7 +269,8 @@ def _tournament_summary(build, pairs):
                          status="complete" if complete else "incomplete_pair"))
     return dict(format="tournament-pairs/1", engineVersion=build[0], gitSha=build[1],
                 units=dict(steps="simulation steps", values="surviving value"),
-                order="outcomes and values follow configPair; players follow physical seats",
+                order="outcomes, values and seats follow configPair; players follow physical seats",
+                matrix=_seat_matrix(rows),
                 games=games, paired=paired, missing=len(rows) - paired, rows=rows)
 
 

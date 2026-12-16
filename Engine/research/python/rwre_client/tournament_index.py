@@ -44,6 +44,11 @@ def query_tournament(db_path, *, engine_version=None, git_sha=None, map_id=None,
         build = ledgers.manifest_identity(dict(engineVersion=meta.get("engine_version"), gitSha=meta.get("git_sha")))
         if conn.execute("SELECT 1 FROM matches WHERE engine_version<>? OR git_sha<>? LIMIT 1", build).fetchone():
             raise ValueError("Mixed tournament builds, rebuild from original inputs")
+        if conn.execute("""
+                SELECT 1 FROM matches GROUP BY map_id, seed, config_a, config_b
+                HAVING count(*)<>2 OR min(reversed)<>0 OR max(reversed)<>1 LIMIT 1
+        """).fetchone():
+            raise ValueError("Corrupt schedule, rebuild from original inputs")
         return _report(conn, build, engine_version, git_sha, map_id, config)
     except sqlite3.DatabaseError as exc:
         raise ValueError("Invalid tournament database, rebuild from original inputs") from exc

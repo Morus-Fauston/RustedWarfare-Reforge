@@ -182,7 +182,6 @@ internal class AiSquadMissions(
         context: AiMatchContext, observation: PlayerObservation, units: List<UnitObservation>,
         objective: Position, sink: AiCommandSink,
     ): Boolean {
-        if (sink is DecisionRecorder && !sink.hasRoom(3)) return false
         if (units.size !in 4..47 || units.any { orders[it.unitId]?.isDefenseOrder == false }) return false
         val origin = reachability.averagePosition(units) ?: return false
         val length = hypot(objective.x - origin.x, objective.y - origin.y)
@@ -191,6 +190,10 @@ internal class AiSquadMissions(
         val uy = (objective.y - origin.y) / length
         val map = intel.sectors
         val leader = units.first()
+        // One chassis can converge directly. Mixed ranks line up before the wait so the escort
+        // governs the approach as well as the march to the front.
+        val mixed = units.any { it.typeId != leader.typeId }
+        if (sink is DecisionRecorder && !sink.hasRoom(if (mixed) 3 else 2)) return false
         val movement = context.unitDefinitions.getValue(leader.typeId).movement.type
         fun sample(distance: Double): Position? {
             if (!map.takeCandidate() || !map.takeQuery()) return null
@@ -210,16 +213,16 @@ internal class AiSquadMissions(
         val half = (sqrt(units.size.toDouble()) * 17.0).coerceAtMost(130.0)
         fun line(p: Position) = FormationSpec(Position(p.x - uy * half, p.y + ux * half), Position(p.x + uy * half, p.y - ux * half))
         val ids = units.map { it.unitId }
-        val link = sink.nextActionId("approach")
-        val move = sink.submitFormationDeploy(ids, line(approach), UnitTaskKind.MOVE, rallyApproachLinkId = link)
-        if (!accepted(move, ids.size)) return false
-        val wait = sink.submitGroupRallyWait(ids, rally, rallyTier, append = true, rallyApproachLinkId = link)
+        val link = if (mixed) sink.nextActionId("approach") else null
+        val move = link?.let { sink.submitFormationDeploy(ids, line(approach), UnitTaskKind.MOVE, rallyApproachLinkId = it) }
+        if (move != null && !accepted(move, ids.size)) return false
+        val wait = sink.submitGroupRallyWait(ids, rally, rallyTier, append = mixed, rallyApproachLinkId = link)
         if (!accepted(wait, ids.size)) return false
         val deploy = sink.submitFormationDeploy(ids, line(front), UnitTaskKind.ATTACK_MOVE, append = true)
         if (!accepted(deploy, ids.size)) return false
         val step = observation.stepIndex
         for ((i, u) in units.withIndex()) {
-            val actions = listOf(move[i].actionId, wait[i].actionId, deploy[i].actionId)
+            val actions = listOfNotNull(move?.get(i)?.actionId, wait[i].actionId, deploy[i].actionId)
             active[u.unitId] = March(front, actions, u.position, step, SquadPhase.RALLYING)
             orders[u.unitId] = SquadOrderRecord(front, step, false, objective)
             roles[u.unitId] = SquadStatus(u.unitId, SquadPhase.RALLYING, null, rally)

@@ -105,7 +105,13 @@ class OffensiveRouteTest {
         battle(false, memory = true)
     }
 
-    private fun battle(ambush: Boolean, cross: Boolean = false, spawn: Boolean = true, fog: Boolean = true, memory: Boolean = false): Pair<List<Order>, List<RouteEvent>> {
+    internal fun reroute(adapt: (Scenario) -> Scenario) {
+        battle(false, cross = true, adapt = adapt)
+    }
+
+    private fun battle(ambush: Boolean, cross: Boolean = false, spawn: Boolean = true, fog: Boolean = true, memory: Boolean = false,
+        adapt: (Scenario) -> Scenario = { it },
+    ): Pair<List<Order>, List<RouteEvent>> {
         fun tile(x: Int, y: Int) = Position(x * 20.0 + 10, y * 20.0 + 10)
         val strait = (52..56).flatMap { x ->
             (0..79).filter { it !in 20..28 && it !in 36..44 }.map { y -> x to y }
@@ -117,7 +123,7 @@ class OffensiveRouteTest {
         }
         val hidden = if (ambush) listOf(UnitSpawn("secret", "p2", "c_turret_t1", tile(70, 23), 0.0)) else emptyList()
         val scout = UnitSpawn("a-recon", "p1", "c_tank", tile(30, 40), 0.0)
-        val input = TacticalBattle.scenario(128, 80, listOf(10 to 40, 110 to 40), listOf(scout) + army + wall + hidden, strait)
+        val input = adapt(TacticalBattle.scenario(128, 80, listOf(10 to 40, 110 to 40), listOf(scout) + army + wall + hidden, strait))
         val sim = TacticalBattle.open(if (!fog) input.copy(automaticVision = null) else if (memory) {
             input.copy(automaticVision = input.automaticVision!!.copy(
                 retention = com.rustedwarfare.reforge.core.knowledge.TerrainRetention.MEMORY, initialTerrainKnown = true,
@@ -157,6 +163,9 @@ class OffensiveRouteTest {
                 tactics.onTacticalStep(seat, roster, BasicAiProfile.NORMAL, observation, audit)
                 audit.tacticalSummary(tactics, true)
                 val log = audit.finish(observation, observation.units.count { it.ownerPlayerId == "p1" }, 0, BasicAiProfile.NORMAL)
+                if (step == 1L && fog && !memory) {
+                    assertTrue(DecisionReason.SCOUT in log.reasons, "$log")
+                }
                 for (event in tactics.routeEvents) {
                     assertTrue(DecisionReason.valueOf(event.reason.name) in log.reasons)
                     if (event.reason == RouteReason.FLANK_ADVANCE) assertTrue(log.candidates.size >= 2)

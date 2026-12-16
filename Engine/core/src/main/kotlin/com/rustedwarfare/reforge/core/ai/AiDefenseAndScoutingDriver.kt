@@ -245,6 +245,7 @@ internal class AiDefenseAndScoutingDriver(
             fun order(target: Position, attack: Boolean, recon: Boolean = false): Boolean {
                 val ids = listOf(scout.unitId)
                 val results = when {
+                    attack && sink is DecisionRecorder -> sink.scoutAttackMove(ids, target)
                     attack -> sink.submitGroupAttackMove(ids, target)
                     sink is DecisionRecorder -> sink.moveFor(ids, target, if (recon) DecisionReason.SCOUT_FLANK else DecisionReason.SCOUT)
                     else -> sink.submitGroupMove(ids, target)

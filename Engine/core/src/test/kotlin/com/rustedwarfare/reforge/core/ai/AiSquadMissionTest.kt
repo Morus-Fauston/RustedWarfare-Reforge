@@ -48,12 +48,16 @@ class AiSquadMissionTest {
 
     @Test
     fun narrowBridgeAndOriginalOrdersReplayEveryStepOnAllThreadCounts() {
+        bridge({ it }, "heavyTank", "c_artillery", allModes = true)
+    }
+
+    internal fun bridge(adapt: (Scenario) -> Scenario, frontType: String, rearType: String, allModes: Boolean = false) {
         val water = (32..34).flatMap { x -> (0..59).filter { it !in 28..31 }.map { y -> x to y } }.toSet()
         val army = List(10) {
             val type = if (it < 5) "heavyTank" else "c_artillery"
             UnitSpawn("unit$it", "p1", type, Position(350.0 + it / 5 * 55, 510.0 + (it % 5) * 48), 0.0)
         }
-        val input = TacticalBattle.scenario(90, 60, listOf(9 to 30, 81 to 30), army, water)
+        val input = adapt(TacticalBattle.scenario(90, 60, listOf(9 to 30, 81 to 30), army, water))
         fun run(threads: Int, coordinated: Boolean): String {
             val sim = TacticalBattle.open(input, threads)
             val chain = MessageDigest.getInstance("SHA-256")
@@ -106,8 +110,8 @@ class AiSquadMissionTest {
                     }
                     if (tactics.squadStatus.any { it.missionId != null }) bound = true
                     if (march.size == army.size && march.all { it.position.x > 770.0 }) {
-                        val front = march.filter { it.typeId == "heavyTank" }
-                        val rear = march.filter { it.typeId == "c_artillery" }
+                        val front = march.filter { it.typeId == frontType }
+                        val rear = march.filter { it.typeId == rearType }
                         if (front.map { it.position.x }.average() > rear.map { it.position.x }.average() + 15 &&
                             march.maxOf { it.position.y } - march.minOf { it.position.y } > 95) expanded = true
                     }
@@ -125,6 +129,7 @@ class AiSquadMissionTest {
         }
         for (mode in listOf(true, false)) {
             val reference = run(1, mode)
+            if (!allModes) return
             assertEquals(reference, run(4, mode))
             assertEquals(reference, run(8, mode))
         }
@@ -200,7 +205,9 @@ class AiSquadMissionTest {
                 val frame = sim.advance(Step(s, 1.0, "sim-tick"))
                 val u = frame.units.first { it.unitId == "heavy0" }
                 if (s == 4L) {
-                    assertTrue(u.tasks.any { it.kind == UnitTaskKind.RALLY_WAIT })
+                    assertEquals(listOf(UnitTaskKind.RALLY_WAIT, UnitTaskKind.ATTACK_MOVE), u.tasks.map { it.kind })
+                    assertTrue(u.tasks.all { it.cohortEscort })
+                    assertNotNull(u.tasks.last().formationTargetHeading)
                     sim.currentStepState.units.getValue("heavy0").health = u.maxHealth!! * 0.35
                     reject = true
                 }

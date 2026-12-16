@@ -82,7 +82,7 @@ class AiSkirmishVisualTest {
         Gdx.input.inputProcessor.touchUp(coords.getValue("x"), coords.getValue("y"), 0, Input.Buttons.LEFT)
     }
 
-    private fun buildMap(w: Int, h: Int, withBridge: Boolean, wallCol: Int = 40, bridgeRowStart: Int = 28, bridgeRows: Int = 3): MapDefinition {
+    private fun buildMap(w: Int, h: Int, withBridge: Boolean, wallCol: Int = 40, bridgeRowStart: Int = 28, bridgeRows: Int = 3, flank: Boolean = false): MapDefinition {
         val biomeTiles = checkNotNull(ScenarioCatalog.byId(PathfindingCorridor.SCENE_ID)).buildMap().tileSets
         val total = w * h
         val gids = IntArray(total) { 1 }
@@ -90,7 +90,7 @@ class AiSkirmishVisualTest {
         val waterBlocked = BlockingGrid(w, h, BooleanArray(total) { true })
         if (withBridge) {
             for (r in 0 until h) {
-                if (r !in bridgeRowStart until (bridgeRowStart + bridgeRows)) {
+                if (r !in bridgeRowStart until (bridgeRowStart + bridgeRows) && (!flank || r !in 20..28)) {
                     blocked[r * w + wallCol] = true
                     blocked[r * w + wallCol + 1] = true
                     gids[r * w + wallCol] = 3
@@ -137,6 +137,57 @@ class AiSkirmishVisualTest {
                 )
             },
         )
+    }
+
+    private fun crossing(): ScenarioCatalogEntry {
+        val map = buildMap(128, 80, withBridge = true, wallCol = 52, bridgeRowStart = 36, bridgeRows = 9, flank = true)
+        fun tile(x: Int, y: Int) = Position(x * 20.0 + 10, y * 20.0 + 10)
+        return ScenarioCatalogEntry(
+            id = "ai-crossing", displayName = "Two crossings", category = ScenarioCategory.SANDBOX_PRESET,
+            family = "squads", group = "A", seed = 90901L, description = "Scout the second crossing",
+            defaultSteps = 1600, playerCount = 2, startingUnitCount = 32, buildMap = { map },
+            buildScenario = { defs ->
+                val vanguard = List(28) {
+                    val x = if (it < 16) 44 + it % 4 * 2 else 34 + it % 4 * 2
+                    UnitSpawn("tank$it", "p1", "c_tank", tile(x, 37 + it / 4 % 4 * 2), 0.0)
+                }
+                val defenders = List(3) {
+                    UnitSpawn("guard$it", "p2", "c_experimentalTank", tile(58, 37 + 3 * it), 180.0)
+                }
+                val units = vanguard + defenders + UnitSpawn("a-scout", "p1", "c_tank", tile(30, 40), 0.0)
+                Scenario(
+                    scenarioId = "ai-crossing", map = map,
+                    players = listOf(Player("p1", PlayerControl.AI, "a"), Player("p2", PlayerControl.AI, "b")),
+                    unitDefinitions = defs, units = units, coordinateModel = coordModel, timeModel = timeModel,
+                    movementContract = MovementContract(16.0, 4.0),
+                    matchRulesContract = MatchRulesContract(MatchWinMode.SANDBOX, 1f),
+                    combatContract = CombatContract(90901, -1, units.mapIndexed { i, u -> u.unitId to i + 1L }.toMap(), 10000L),
+                )
+            },
+        )
+    }
+
+    private fun captureFlank(screen: BootstrapScreen, session: SandboxSession, shot: (String, String) -> Unit) {
+        var last = ""
+        val trace = mutableListOf<String>()
+        for (i in 1..1600) {
+            session.tick(publishRenderFrame = i % 5 == 0)
+            if (i % 5 != 0) continue
+            val army = session.observation.units.filter { it.ownerPlayerId == "p1" && it.alive }
+            val line = assertNotNull(session.aiSummary.line(null))
+            val north = army.count { (it.tasks.firstOrNull()?.target?.y ?: 900.0) < 590.0 }
+            if (line != last) {
+                trace.add("$i $line units=${army.size} north=$north")
+                last = line
+            }
+            if ("flank push" in line && north > 1) {
+                screen.setCameraForAutomation(957.0, 600.0, 1.05)
+                screen.inGameScreen.debugLayerState = screen.inGameScreen.debugLayerState.copy(showRoutes = true)
+                shot("flank", "trigger=${session.observation.stepIndex} north=$north $line")
+                return
+            }
+        }
+        error("No flank: $trace")
     }
 
     private fun lobby(screen: BootstrapScreen, shot: (String, String) -> Unit) {
@@ -203,7 +254,7 @@ class AiSkirmishVisualTest {
         assertTrue(rally && deployed, "rally=$rally deployment=$deployed")
     }
 
-    private fun window(width: Int, height: Int, capture: Path?, manifest: MutableList<String>) {
+    private fun window(width: Int, height: Int, capture: Path?, manifest: MutableList<String>, flank: Boolean = false) {
         val root = repoRoot()
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
         val source = System.getenv("RTS_ORIGINAL_ASSETS")?.let { Path.of(it) }
@@ -236,7 +287,7 @@ class AiSkirmishVisualTest {
                 val screen = BootstrapScreen(
                     initialRoot = core, evidence = ClientEvidence.NONE, touchControls = false, visualSettings = settings,
                     soundFactory = sounds, development = true, initialContent = true, openSetup = true,
-                    userSettingsStore = store, initialCatalogEntryOverride = bridge(),
+                    userSettingsStore = store, initialCatalogEntryOverride = if (flank) crossing() else bridge(),
                 )
                 val failure = AtomicReference<Throwable?>(null)
                 val cfg = Lwjgl3ApplicationConfiguration().apply {
@@ -281,7 +332,7 @@ class AiSkirmishVisualTest {
                             if (!launched) {
                                 val st = screen.automationStatus()
                                 if (frames < 6 || st["canStart"] != true) return
-                                lobby(screen, ::shot)
+                                if (!flank) lobby(screen, ::shot)
                                 if (width < 1200) {
                                     done = true
                                     Gdx.app.exit()
@@ -293,7 +344,7 @@ class AiSkirmishVisualTest {
                                 state.assignSeatAiDifficulty(0, SkirmishAiDifficulty.NORMAL)
                                 state.assignSeatAiDifficulty(1, SkirmishAiDifficulty.IDLE)
                                 state.assignSeatAiPersonality(0, SkirmishAiPersonality.DEFENSIVE)
-                                state.fogMode = SkirmishFogMode.NONE
+                                state.fogMode = if (flank) SkirmishFogMode.MEMORY else SkirmishFogMode.NONE
                                 state.applyFreeForAllTeams()
                                 screen.launchCoordinator.launchFromSkirmishLobby(state.buildLaunchConfig().copy(randomSeed = 90901L))
                                 launched = true
@@ -314,7 +365,7 @@ class AiSkirmishVisualTest {
                                 screen.inGameScreen.debugLayerState = screen.inGameScreen.debugLayerState.copy(
                                     enabled = true, showBoxes = false, showRoutes = false,
                                 )
-                                captureBridge(screen, session, ::shot)
+                                if (flank) captureFlank(screen, session, ::shot) else captureBridge(screen, session, ::shot)
                                 done = true
                                 Gdx.app.exit()
                             }
@@ -345,6 +396,7 @@ class AiSkirmishVisualTest {
         val manifest = mutableListOf(if (clean) "candidate_sha=$sha" else "base_sha=$sha")
         window(960, 640, dir, manifest)
         window(1280, 720, dir, manifest)
+        window(1280, 720, dir, manifest, flank = true)
         if (dir != null) Files.write(dir.resolve("capture.txt"), manifest)
     }
 }

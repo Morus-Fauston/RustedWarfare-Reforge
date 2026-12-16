@@ -243,15 +243,14 @@ data class WaterBodyAssessment(
  */
 internal class KnownWaterPocketCache(
     private val waterTerrain: AuthorizedNavigationTerrain,
-    knownHostileWaterCells: List<Pair<Int, Int>> = emptyList(),
     private val bfsCap: Int = WaterBodyAssessment.BOUNDED_WATER_BFS_CAP,
+    hostileSeeds: () -> List<Pair<Int, Int>>,
 ) {
     private val w: Int = waterTerrain.widthTiles
     private val h: Int = waterTerrain.heightTiles
-    private val hostileWaterIndices: Set<Int> = if (knownHostileWaterCells.isEmpty() || w <= 0) {
-        emptySet()
-    } else {
-        knownHostileWaterCells.mapTo(HashSet(knownHostileWaterCells.size * 2)) { (c, r) -> r * w + c }
+    // Resolve hostile coastal anchors once and only if we actually encounter navigable water.
+    private val hostileWaterIndices by lazy(LazyThreadSafetyMode.NONE) {
+        hostileSeeds().mapTo(HashSet()) { (c, r) -> r * w + c }
     }
     private val pocketIdByCellIndex = HashMap<Int, Int>(256)
     private val assessmentsByPocketId = LinkedHashMap<Int, WaterBodyAssessment>()
@@ -438,16 +437,16 @@ data class AiDomainProfile(
             val hostileLandCells = hostileWorldAnchors.mapNotNull { pos ->
                 nearestPassableTile(landTerrain, worldToCol(pos.x, tw, w), worldToRow(pos.y, th, h), maxRing = 5)
             }
-            val hostileWaterCells = hostileWorldAnchors.mapNotNull { pos ->
-                nearestKnownPassableWaterTile(
-                    waterTerrain,
-                    worldToCol(pos.x, tw, w),
-                    worldToRow(pos.y, th, h),
-                    maxRing = min(36, max(18, max(w, h) / 4)),
-                )
+            val pocketCache = KnownWaterPocketCache(waterTerrain) {
+                hostileWorldAnchors.mapNotNull { pos ->
+                    nearestKnownPassableWaterTile(
+                        waterTerrain,
+                        worldToCol(pos.x, tw, w),
+                        worldToRow(pos.y, th, h),
+                        maxRing = min(36, max(18, max(w, h) / 4)),
+                    )
+                }
             }
-
-            val pocketCache = KnownWaterPocketCache(waterTerrain, hostileWaterCells)
             for (anchor in ownWorldAnchors) {
                 val ac = worldToCol(anchor.x, tw, w)
                 val ar = worldToRow(anchor.y, th, h)

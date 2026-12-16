@@ -20,7 +20,7 @@ internal data class AiTacticalIntelSnapshot(
 
 /**
  * Deep module owning remembered enemy contacts, hostile spawn clearance tracking, deterministic
- * adaptive sector sweep cursors, and smoothed AA/anti-sub production threat hints (`ENG-P024-002`).
+ * adaptive sector sweep cursors, and smoothed AA/anti-sub production threat hints.
  */
 internal class AiIntelAndThreatTracker(
     private val reachability: AiReachabilityAndGeometry,
