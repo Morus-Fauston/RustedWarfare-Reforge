@@ -91,6 +91,36 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         )
     }
 
+    fun requestFormationGroupMove(
+        actor: String,
+        slotsByUnit: Map<String, Position>,
+        midpoint: Position,
+        cohortEscort: Boolean = false,
+    ): GroupMoveRequest? {
+        if (slotsByUnit.size < 2) return null
+        val base = requestGroupMove(actor, slotsByUnit.keys, midpoint, cohortEscort) ?: return null
+        val filteredSlots = LinkedHashMap<String, Position>(base.members.size * 2)
+        for (id in base.members) {
+            slotsByUnit[id]?.let { filteredSlots[id] = it }
+        }
+        if (filteredSlots.size < 2) return null
+        return GroupMoveRequest(
+            world = base.world,
+            completedStep = base.completedStep,
+            actor = base.actor,
+            click = base.click,
+            members = base.members,
+            maxRadiusByMovement = base.maxRadiusByMovement,
+            dynamicCluster = base.dynamicCluster,
+            noParkingCorridor = base.noParkingCorridor,
+            traversalMode = base.traversalMode,
+            sharedCorridorRadiusByMovement = base.sharedCorridorRadiusByMovement,
+            cohortEscortBiasByUnit = base.cohortEscortBiasByUnit,
+            cohortStartDistances = base.cohortStartDistances,
+            formationSlotsByUnit = filteredSlots,
+        )
+    }
+
     fun submit(action: Action, group: GroupMoveRequest?): ActionResult {
         if (context.isClosed) return ActionResult.Rejected(action.actionId, SimulationError("closed", "Simulation is closed"))
         if (action.world !== context.activeWorldOrNull) return reject(action, "stale-world", "Action belongs to a different world")
@@ -167,37 +197,70 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val mapHeight = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
         if (action is MoveAction || action is AttackMoveAction) {
             val pt = if (action is MoveAction) action.target else (action as AttackMoveAction).target
+            val heading = if (action is MoveAction) action.formationTargetHeading else (action as AttackMoveAction).formationTargetHeading
+            val append = if (action is MoveAction) action.append else (action as AttackMoveAction).append
             if (!pt.x.isFinite() || !pt.y.isFinite()) {
                 return reject(action, "invalid-target", "Target coordinates must be finite")
             }
             if (!MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
                 return reject(action, "invalid-target", "Target is outside the map")
             }
+            if (heading != null && !heading.isFinite()) {
+                return reject(action, "invalid-heading", "Formation target heading must be finite")
+            }
             if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                 return reject(action, "immobile-unit", "Unit cannot move")
+            }
+            if (append && unit.taskQueue.size >= 29) {
+                return reject(action, "queue-full", "Task queue is full")
             }
         }
         val groupClick = when (action) {
             is MoveAction -> action.target
             is AttackMoveAction -> action.target
+            is PatrolAction -> action.target
             else -> null
         }
+        val groupTargetMatches = group != null && groupClick != null && (
+            group.click == groupClick ||
+                group.formationSlotsByUnit[action.unitId] == groupClick
+            )
         if (group != null && (
-                groupClick == null ||
+                !groupTargetMatches ||
                     group.world !== context.world ||
                     group.completedStep != context.stepIndex.takeIf { context.hasAdvanced } ||
                     group.actor != action.actorPlayerId ||
-                    group.click != groupClick ||
                     action.unitId !in group.members
                 )
         ) {
             return reject(action, "stale-group-move", "Selection move no longer belongs to this action")
         }
-        if (action is PatrolAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
-            return reject(action, "invalid-target", "Target coordinates must be finite")
+        if (action is PatrolAction) {
+            if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
+                return reject(action, "invalid-target", "Target coordinates must be finite")
+            }
+            if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
+                return reject(action, "invalid-heading", "Formation target heading must be finite")
+            }
+            if (action.append && unit.taskQueue.size >= 29) {
+                return reject(action, "queue-full", "Task queue is full")
+            }
         }
-        if (action is RallyWaitAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
-            return reject(action, "invalid-target", "Target coordinates must be finite")
+        if (action is RallyWaitAction) {
+            if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
+                !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
+            ) {
+                return reject(action, "invalid-target", "Rally target must be finite and within the map")
+            }
+            if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                return reject(action, "immobile-unit", "Unit cannot move")
+            }
+            if (action.timeoutSteps != null && action.timeoutSteps <= 0L) {
+                return reject(action, "invalid-rally-timeout", "Rally timeout must be positive")
+            }
+            if (action.append && unit.taskQueue.size >= 29) {
+                return reject(action, "queue-full", "Task queue is full")
+            }
         }
         if (action is GuardAction) {
             validateGuard(action, unit, currentScenario, mapWidth, mapHeight)?.let {
@@ -370,14 +433,19 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (executionStep == null) {
                 context.materializeRetainedSnapshotsBeforeInPlaceMutation()
             }
-            val released = context.currentStepState.cohortMissions.releaseRallyManually(actor.playerId, action.missionId)
-            if (!released) {
-                return reject(action, "invalid-rally-mission", "Rally mission is not active for this player")
-            }
-            val accepted = ActionResult.Accepted(action.actionId, listOf(Event("cohort-rally-manual-release-requested", action.missionId.toString())))
+            val releasedRecord = context.currentStepState.cohortMissions.releaseRallyManually(actor.playerId, action.missionId)
+                ?: return reject(action, "invalid-rally-mission", "Rally mission is not active for this player")
+            context.currentStepState.pendingCohortMissionEvents += CohortMissionEvent(
+                kind = CohortMissionEventKind.RALLY_RELEASE_REQUESTED,
+                ownerPlayerId = actor.playerId,
+                missionId = releasedRecord.missionId,
+                stepIndex = executionStep ?: context.stepIndex,
+                rallyTier = releasedRecord.rallyTier,
+                releaseReason = RallyReleaseReason.RELEASED_MANUALLY,
+            )
+            val accepted = ActionResult.Accepted(action.actionId)
             context.pendingActionResults += accepted
             recordActionOwner(action, accepted)
-            context.pendingEvents += accepted.events
             context.invalidateObservation()
             return accepted
         }
@@ -460,6 +528,13 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             (action is UnloadAction && action.unloading && action.target != null)
         ) {
             unit.holdPosition = false
+        }
+        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction ||
+            action is GuardAction || action is StopAction || action is HoldPositionAction || action is AttackAction ||
+            action is BuildAction || action is RepairUnitAction || action is ReclaimUnitAction ||
+            action is ResumeConstructionAction || action is LoadAction || action is UnloadAction
+        ) {
+            FormationHoldCoordinator.clearOnNewOrder(stepState.cohortMissions, unit.unitId)
         }
         if (unit.definition.builder != null) {
             if (action is StopAction || action is MoveAction || action is AttackMoveAction ||

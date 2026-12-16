@@ -154,8 +154,8 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
                 ),
             )
             var prevHeading = ctx.observe().units.single { it.unitId == "u-inplace" }.heading
-            val maxPerStep = scene.unitDefinitions.getValue("tank").movement.maxTurnSpeed.coerceAtLeast(1.0) * 60.0 + 0.05
-            for (s in 0L until 60L) {
+            val maxPerStep = scene.unitDefinitions.getValue("tank").movement.maxTurnSpeed + 1e-6
+            for (s in 0L until 120L) {
                 ctx.advance(Step(s, 1.0, "sim-tick"))
                 val h = ctx.observe().units.single { it.unitId == "u-inplace" }.heading
                 val stepDelta = abs(ScreenPlane.difference(h, prevHeading))

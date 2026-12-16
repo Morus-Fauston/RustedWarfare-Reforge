@@ -91,7 +91,7 @@ class EngP032006CrossFeatureAndMassPatrolTest {
             var rallyReleased = false
             for (s in 0L until 1800L) {
                 val obs = ctx.advance(Step(s, 1.0, "sim-tick"))
-                if (obs.events.any { it.kind.startsWith("cohort-rally-released:") }) {
+                if (obs.cohortMissionEvents.any { it.kind == CohortMissionEventKind.RALLY_RELEASED }) {
                     rallyReleased = true
                 }
             }

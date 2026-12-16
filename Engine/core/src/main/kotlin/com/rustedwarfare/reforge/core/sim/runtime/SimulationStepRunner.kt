@@ -375,7 +375,9 @@ internal class SimulationStepRunner(
                 }
                 val uTerrain = context.planningTerrainFor(u, currentScenario.map)
                 val field = candidate.state.flowFields.fieldForUnit(u, uTerrain)
-                val matchesGroupGoal = headTask.target == lm.group.click ||
+                val isFormationSlot = lm.group.formationSlotsByUnit[u.unitId] == headTask.target
+                val matchesGroupGoal = isFormationSlot ||
+                    headTask.target == lm.group.click ||
                     (field != null && field.goalWasNearestFallback && headTask.target == field.effectiveGoalWorld)
                 if (!matchesGroupGoal) {
                     candidate.state.pendingFlowStart.remove(uid)
@@ -383,21 +385,29 @@ internal class SimulationStepRunner(
                 }
                 if (field == null) {
                     candidate.state.pendingFlowStart.remove(uid)
+                    val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
-                            headTask.actionId, u.ownerPlayerId, u.unitId, lm.group.click, context.world, headTask.atStep,
+                            headTask.actionId, u.ownerPlayerId, u.unitId, fallbackTarget, context.world, headTask.atStep,
                             cohortEscort = lm.group.traversalMode == TraversalMode.COHORT_ESCORT,
                         ),
                         selectionSize = lm.group.members.size,
                     )
                 } else if (candidate.state.flowFields.hasValidGuidanceFor(u, uTerrain)) {
                     candidate.state.pendingFlowStart.remove(uid)
-                    val effectiveTarget = if (field.goalWasNearestFallback) field.effectiveGoalWorld else lm.group.click
-                    if (field.goalWasNearestFallback && headTask.target != effectiveTarget) {
+                    val effectiveTarget = when {
+                        isFormationSlot -> checkNotNull(headTask.target)
+                        field.goalWasNearestFallback -> field.effectiveGoalWorld
+                        else -> lm.group.click
+                    }
+                    if (!isFormationSlot && field.goalWasNearestFallback && headTask.target != effectiveTarget) {
                         u.taskQueue = u.taskQueue.replaceHead(headTask.copy(target = effectiveTarget))
                     }
-                    val flowContract = headTask.motionContract
-                        ?: MotionContract.sharedCluster(lm.group.click, traversalMode = lm.group.traversalMode)
+                    val flowContract = headTask.motionContract ?: if (isFormationSlot) {
+                        MotionContract.pointMove(effectiveTarget, traversalMode = lm.group.traversalMode)
+                    } else {
+                        MotionContract.sharedCluster(lm.group.click, traversalMode = lm.group.traversalMode)
+                    }
                     u.updateNavigation {
                         it.bindCommandTarget(
                             target = effectiveTarget,
@@ -405,8 +415,8 @@ internal class SimulationStepRunner(
                             originAtStep = headTask.atStep,
                             contract = flowContract,
                             followsManeuverRoute = false,
-                            nearestMoveTarget = if (field.goalWasNearestFallback) lm.group.click else it.nearestMoveTarget,
-                            nearestMoveIsGroup = if (field.goalWasNearestFallback) true else it.nearestMoveIsGroup,
+                            nearestMoveTarget = if (!isFormationSlot && field.goalWasNearestFallback) lm.group.click else it.nearestMoveTarget,
+                            nearestMoveIsGroup = if (!isFormationSlot && field.goalWasNearestFallback) true else it.nearestMoveIsGroup,
                             nearTargetTime = 0.0,
                         )
                     }
@@ -422,9 +432,10 @@ internal class SimulationStepRunner(
                     started.add(u)
                 } else if (candidate.state.flowFields.isUnreachableInCompletedField(u, uTerrain)) {
                     candidate.state.pendingFlowStart.remove(uid)
+                    val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
-                            headTask.actionId, u.ownerPlayerId, u.unitId, lm.group.click, context.world, headTask.atStep,
+                            headTask.actionId, u.ownerPlayerId, u.unitId, fallbackTarget, context.world, headTask.atStep,
                             cohortEscort = lm.group.traversalMode == TraversalMode.COHORT_ESCORT,
                         ),
                         selectionSize = lm.group.members.size,

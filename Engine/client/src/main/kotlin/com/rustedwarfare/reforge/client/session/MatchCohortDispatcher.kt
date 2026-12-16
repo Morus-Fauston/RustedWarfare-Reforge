@@ -84,9 +84,18 @@ internal class MatchCohortDispatcher(
         if (!host.isOpen) return null
         val plan = previewFormation(spec, members)
         if (plan.assignments.isEmpty()) return null
-        val byId = plan.assignments.associateBy { it.unitId }
+        val reachableAssignments = plan.assignments.filter { it.reachable }
+        if (reachableAssignments.isEmpty()) return null
+        val byId = reachableAssignments.associateBy { it.unitId }
         val batchId = if (byId.size > 1) "cohort-form-${host.nextActionId()}" else null
-        val res = orders.dispatch(byId.keys, orders::canMove) { id ->
+        val moveGroup = if (byId.size >= 2) {
+            host.requestFormationGroupMove(
+                slotsByUnit = byId.mapValues { it.value.slotPosition },
+                midpoint = plan.midpoint,
+                cohortEscort = cohortEscort,
+            )
+        } else null
+        val res = orders.dispatch(byId.keys, orders::canMove, moveGroup = moveGroup) { id ->
             val slot = byId.getValue(id)
             when (orderKind) {
                 UnitTaskKind.ATTACK_MOVE -> AttackMoveAction(

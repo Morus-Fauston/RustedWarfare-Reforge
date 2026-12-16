@@ -27,6 +27,41 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
         return UnitTaskQueue(next, size)
     }
 
+    /**
+     * Rotates the leading contiguous patrol segment (matching [missionId] when non-null) by one leg
+     * in place without dropping the head at full capacity (29 active tasks) or disturbing trailing non-patrol tasks.
+     */
+    fun rotatePatrolSegment(missionId: Long? = null): UnitTaskQueue {
+        check(size > 0)
+        var segLen = 0
+        while (segLen < size) {
+            val t = slots[segLen] ?: break
+            if (t.kind != UnitTaskKind.PATROL) break
+            if (t.cohortMissionId != missionId) break
+            segLen++
+        }
+        if (segLen <= 1) return this
+        val next = slots.toMutableList()
+        val first = next[0]
+        for (i in 0 until segLen - 1) {
+            next[i] = next[i + 1]
+        }
+        next[segLen - 1] = first
+        return UnitTaskQueue(next, size)
+    }
+
+    /** Losslessly moves the head task to the tail of the active queue (preserves all 29 tasks at capacity). */
+    fun rotateHeadToTail(): UnitTaskQueue {
+        if (size <= 1) return this
+        val next = slots.toMutableList()
+        val first = next[0]
+        for (i in 0 until size - 1) {
+            next[i] = next[i + 1]
+        }
+        next[size - 1] = first
+        return UnitTaskQueue(next, size)
+    }
+
     fun validateCandidate() {
         require(slots.size == 30 && size in 0..29) {
             "Invalid task queue capacity"
@@ -42,6 +77,12 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
             }
             require(task.actionId.isNotEmpty() && (task.atStep == null || task.atStep >= 0)) {
                 "Invalid task identity"
+            }
+            require(task.formationTargetHeading == null || task.formationTargetHeading.isFinite()) {
+                "Invalid formation target heading"
+            }
+            require(task.rallyTimeoutSteps == null || task.rallyTimeoutSteps > 0L) {
+                "Invalid rally timeout steps"
             }
             when (task.kind) {
                 UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL, UnitTaskKind.RALLY_WAIT -> require(task.target?.let {

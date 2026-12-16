@@ -346,6 +346,7 @@ internal object CohortCoordinator {
     private fun isActiveCohortPeer(peer: MutableUnit, group: GroupMoveRequest): Boolean {
         if (!peer.alive || peer.carriedBy != null || peer.attachment != null) return false
         if (peer.moveTarget == null) return false
+        if (peer.cohortPacingDecoupled) return false
         if (peer.motionContract?.traversalMode != TraversalMode.COHORT_ESCORT) return false
         val lm = peer.landingMember ?: return false
         if (lm.group !== group || lm.parked) return false

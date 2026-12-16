@@ -61,6 +61,7 @@ internal interface OrderDispatcherHost {
     fun clearBlueprintSelection()
     fun nextActionId(): String
     fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest?
+    fun requestFormationGroupMove(slotsByUnit: Map<String, Position>, midpoint: Position, cohortEscort: Boolean): GroupMoveRequest? = null
     fun submitAction(action: Action, moveGroup: GroupMoveRequest? = null, deferPublish: Boolean = false): ActionResult
     fun publishFrameNow()
     fun updateFeedback(message: String, rejected: Boolean = false)

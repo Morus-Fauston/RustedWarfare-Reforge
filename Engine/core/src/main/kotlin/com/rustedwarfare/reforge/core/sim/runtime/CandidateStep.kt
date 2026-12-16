@@ -58,10 +58,12 @@ internal data class StepState(
     var hasAdvanced: Boolean = false,
     var revision: Long = 0L,
     var pendingEvents: MutableList<Event> = mutableListOf(),
+    var pendingCohortMissionEvents: MutableList<CohortMissionEvent> = mutableListOf(),
     var pendingProjectileEvents: MutableList<ProjectileEventObservation> = mutableListOf(),
     var pendingSoundTriggers: MutableList<SoundTriggerObservation> = mutableListOf(),
     var pendingActionResults: MutableList<ActionResult> = mutableListOf(),
     var deferredWindowEvents: MutableList<Event> = mutableListOf(),
+    var deferredWindowCohortMissionEvents: MutableList<CohortMissionEvent> = mutableListOf(),
     var deferredWindowProjectileEvents: MutableList<ProjectileEventObservation> = mutableListOf(),
     var deferredWindowActionResults: MutableList<ActionResult> = mutableListOf(),
     var deferredWindowSoundTriggers: MutableList<Pair<Long, SoundTriggerObservation>> = mutableListOf(),
@@ -246,10 +248,12 @@ internal data class StepState(
             forkEpoch = nextEpoch,
             hasVisibilityMetadataUnits = anyVisMeta,
             pendingEvents = reuseList(recycleFrom?.pendingEvents, pendingEvents),
+            pendingCohortMissionEvents = reuseList(recycleFrom?.pendingCohortMissionEvents, pendingCohortMissionEvents),
             pendingProjectileEvents = reuseList(recycleFrom?.pendingProjectileEvents, pendingProjectileEvents),
             pendingSoundTriggers = reuseList(recycleFrom?.pendingSoundTriggers, pendingSoundTriggers),
             pendingActionResults = reuseList(recycleFrom?.pendingActionResults, pendingActionResults),
             deferredWindowEvents = reuseList(recycleFrom?.deferredWindowEvents, deferredWindowEvents),
+            deferredWindowCohortMissionEvents = reuseList(recycleFrom?.deferredWindowCohortMissionEvents, deferredWindowCohortMissionEvents),
             deferredWindowProjectileEvents = reuseList(recycleFrom?.deferredWindowProjectileEvents, deferredWindowProjectileEvents),
             deferredWindowActionResults = reuseList(recycleFrom?.deferredWindowActionResults, deferredWindowActionResults),
             deferredWindowSoundTriggers = reuseList(recycleFrom?.deferredWindowSoundTriggers, deferredWindowSoundTriggers),
@@ -317,10 +321,12 @@ internal data class StepState(
         drainActiveBeamMapsInto(beamMapPool)
         clearTemporaryVisionRollback()
         pendingEvents.clear()
+        pendingCohortMissionEvents.clear()
         pendingProjectileEvents.clear()
         pendingSoundTriggers.clear()
         pendingActionResults.clear()
         deferredWindowEvents.clear()
+        deferredWindowCohortMissionEvents.clear()
         deferredWindowProjectileEvents.clear()
         deferredWindowActionResults.clear()
         deferredWindowSoundTriggers.clear()
@@ -554,6 +560,10 @@ internal class CandidateStep(
                 state.pendingEvents.addAll(0, state.deferredWindowEvents)
                 state.deferredWindowEvents.clear()
             }
+            if (state.deferredWindowCohortMissionEvents.isNotEmpty()) {
+                state.pendingCohortMissionEvents.addAll(0, state.deferredWindowCohortMissionEvents)
+                state.deferredWindowCohortMissionEvents.clear()
+            }
             if (state.deferredWindowProjectileEvents.isNotEmpty()) {
                 state.pendingProjectileEvents.addAll(0, state.deferredWindowProjectileEvents)
                 state.deferredWindowProjectileEvents.clear()
@@ -567,6 +577,9 @@ internal class CandidateStep(
             for (result in observation.actionResults) state.actionResultOwners[result]?.let { owners[result] = it }
         } else {
             if (state.pendingEvents.isNotEmpty()) state.deferredWindowEvents.addAll(state.pendingEvents)
+            if (state.pendingCohortMissionEvents.isNotEmpty()) {
+                state.deferredWindowCohortMissionEvents.addAll(state.pendingCohortMissionEvents)
+            }
             if (state.pendingProjectileEvents.isNotEmpty()) state.deferredWindowProjectileEvents.addAll(state.pendingProjectileEvents)
             state.deferredWindowActionResults.clear()
             if (state.pendingActionResults.isNotEmpty()) state.deferredWindowActionResults.addAll(state.pendingActionResults)
@@ -640,6 +653,7 @@ internal class CandidateStep(
         // Retain only the committed result window and subsequent immediate results.
         state.actionResultOwners = owners
         state.pendingEvents.clear()
+        state.pendingCohortMissionEvents.clear()
         state.pendingProjectileEvents.clear()
         state.pendingSoundTriggers.clear()
         state.pendingActionResults.clear()

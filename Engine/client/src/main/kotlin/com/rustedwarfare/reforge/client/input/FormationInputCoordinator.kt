@@ -337,9 +337,9 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
         val (lineStart, lineEnd) = if (dragEnd != null && hypot(dragEnd.x - anchor.x, dragEnd.y - anchor.y) >= DRAG_HEADING_MIN_WORLD) {
             anchor to dragEnd
         } else {
-            val heading = defaultHeadingFromSquadCentroid(st.session, st.members, anchor)
-            val rightX = -kotlin.math.sin(heading)
-            val rightY = kotlin.math.cos(heading)
+            val headingRad = Math.toRadians(defaultHeadingFromSquadCentroid(st.session, st.members, anchor))
+            val rightX = kotlin.math.cos(headingRad)
+            val rightY = kotlin.math.sin(headingRad)
             val halfSpan = 60.0
             Position(anchor.x - rightX * halfSpan, anchor.y - rightY * halfSpan) to
                 Position(anchor.x + rightX * halfSpan, anchor.y + rightY * halfSpan)
@@ -369,7 +369,8 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
         val cx = sx / count
         val cy = sy / count
         return if (hypot(anchor.x - cx, anchor.y - cy) >= 4.0) {
-            atan2(anchor.y - cy, anchor.x - cx)
+            // ScreenPlane heading in degrees: 0° = North (0,-1), 90° = East (1,0).
+            ((Math.toDegrees(atan2(anchor.x - cx, -(anchor.y - cy))) % 360.0) + 360.0) % 360.0
         } else {
             0.0
         }

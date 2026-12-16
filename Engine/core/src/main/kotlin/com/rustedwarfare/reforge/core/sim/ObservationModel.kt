@@ -474,6 +474,7 @@ class Observation private constructor(
     lazySupplier: (() -> LazyObservationPayload)?,
     internal val timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
     val matchOutcome: MatchOutcomeObservation? = null,
+    cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
 ) {
     constructor(
         sampleId: String,
@@ -495,6 +496,7 @@ class Observation private constructor(
         reclaimedUnitIds: List<String>? = null,
         soundTriggers: List<SoundTriggerObservation> = emptyList(),
         matchOutcome: MatchOutcomeObservation? = null,
+        cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
     ) : this(
         sampleId = sampleId,
         worldId = worldId,
@@ -523,6 +525,7 @@ class Observation private constructor(
         ),
         lazySupplier = null,
         matchOutcome = matchOutcome,
+        cohortMissionEvents = cohortMissionEvents,
     )
 
     internal constructor(
@@ -542,6 +545,7 @@ class Observation private constructor(
         construction: ConstructionObservation? = null,
         timedSoundTriggers: List<Pair<Long, SoundTriggerObservation>>? = null,
         matchOutcome: MatchOutcomeObservation? = null,
+        cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
         payloadSupplier: () -> LazyObservationPayload,
     ) : this(
         sampleId = sampleId,
@@ -562,6 +566,7 @@ class Observation private constructor(
         lazySupplier = payloadSupplier,
         timedSoundTriggers = timedSoundTriggers,
         matchOutcome = matchOutcome,
+        cohortMissionEvents = cohortMissionEvents,
     )
 
     @Volatile
@@ -587,6 +592,8 @@ class Observation private constructor(
     val events: List<Event> = immutable(events)
     val actionResults: List<ActionResult> = immutable(actionResults)
     val projectileEvents: List<ProjectileEventObservation> = immutable(projectileEvents)
+    val cohortMissionEvents: List<CohortMissionEvent> =
+        if (cohortMissionEvents.isEmpty()) emptyList() else immutable(cohortMissionEvents)
 
     val units: List<UnitObservation> get() = ensureMaterialized().units
     val projectiles: List<ProjectileObservation> get() = ensureMaterialized().projectiles

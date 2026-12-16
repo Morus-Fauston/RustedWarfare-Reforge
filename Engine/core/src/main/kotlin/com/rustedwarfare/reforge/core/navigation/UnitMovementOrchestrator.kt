@@ -205,6 +205,9 @@ internal object UnitMovementOrchestrator {
         ) {
             return false
         }
+        if (movement.canTurnInPlace && host.terminalDesiredHeading(unit) != null) {
+            return false
+        }
         val pad = maxOf(unit.definition.movementCollision.boundingRadius, UnitLocomotion.boundaryRadius(unit))
         if (!MapBounds.contains(
                 map.widthTiles.toDouble() * map.tileWidth,
@@ -326,7 +329,9 @@ internal object UnitMovementOrchestrator {
 
         val approachingBoarding = motionContract?.isBoardingApproach == true
         if (target != null && !air && unit.birthRemaining == 0f && !approachingBuilding && !approachingRangeBand && !approachingBoarding) {
-            val fogLogicalGoal = unit.nearestMoveTarget ?: unit.landingMember?.group?.click
+            val fogLogicalGoal = unit.nearestMoveTarget ?: unit.landingMember?.group?.let {
+                it.formationSlotsByUnit[unit.unitId] ?: it.click
+            }
             if (fogLogicalGoal != null && terrainSlot.get().isClosedKnownIslandToFogPosition(unit.position, fogLogicalGoal)) {
                 val completedMoveId = unit.originMoveId
                 unit.cancelRoute()
@@ -420,6 +425,14 @@ internal object UnitMovementOrchestrator {
             return steerOptimisticTarget(
                 host, unit, map, movement, optimisticTarget, maximumSpeed, delta, normalCompleted, terrainSlot,
             )
+        }
+        if (target == null && optimisticTarget == null && abs(unit.speed) <= 1e-9 && movement.canTurnInPlace) {
+            val desiredHeading = host.terminalDesiredHeading(unit)
+            if (desiredHeading != null) {
+                return FormationChokepointCoordinator.steerStationaryTerminalHeading(
+                    host, unit, desiredHeading, delta, normalCompleted,
+                )
+            }
         }
 
         return SteeringIntent(
@@ -815,8 +828,9 @@ internal object UnitMovementOrchestrator {
         if (commandDistanceSquared < 1681.0) {
             unit.mutateNavHot { it.nearTargetTime += delta }
         }
+        val isFormationSlotMember = unit.landingMember?.group?.formationSlotsByUnit?.isNotEmpty() == true
         val completionRadius = when {
-            !air && unit.landingMember != null -> 0.000001
+            !air && unit.landingMember != null && !isFormationSlotMember -> 0.000001
             unit.nearestMoveTarget != null -> 0.000001
             followsManeuver -> 7.0
             unit.nearTargetTime > 340.0 -> 36.0
@@ -851,7 +865,7 @@ internal object UnitMovementOrchestrator {
                 unit.stalledRouteTicks >= 16L ||
                 unit.hardContactLimitedTicks >= 16L) &&
             !hasStationaryRigidCoreOverlap(host, unit)
-        val captured = !hasParallelBerth && (saturatedFactoryGatherCaptured || (linearBrakingGate && (air || unit.landingMember == null || unit.landingMember?.claimed != null ||
+        val captured = !hasParallelBerth && (saturatedFactoryGatherCaptured || (linearBrakingGate && (air || unit.landingMember == null || isFormationSlotMember || unit.landingMember?.claimed != null ||
             (unit.nearestMoveTarget != null && unit.definition.movementCollision is MovementCollisionShape.Circle)) &&
             (StrictCapture.inside(commandDistanceSquared, completionRadius) || airRallyCaptured)))
         if (!approachingBuilding && !approachingRangeBand &&

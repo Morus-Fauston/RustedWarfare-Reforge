@@ -28,9 +28,10 @@ internal object FormationDeploymentOverlay {
         val plan = state.preview ?: return
         if (plan.assignments.isEmpty()) return
 
+        // ScreenPlane heading: 0° = North (0,-1), 90° = East (1,0), 180° = South (0,1), 270° = West (-1,0).
         val heading = Math.toRadians(plan.facingAngle)
-        val fwdX = cos(heading)
-        val fwdY = sin(heading)
+        val fwdX = sin(heading)
+        val fwdY = -cos(heading)
         val anchor = plan.midpoint
 
         when (state.orderKind) {
@@ -56,10 +57,10 @@ internal object FormationDeploymentOverlay {
         val headLen = 14.0
         val leftWingAngle = heading + PI * 0.78
         val rightWingAngle = heading - PI * 0.78
-        val lx = projection.x(tip.x + cos(leftWingAngle) * headLen)
-        val ly = projection.y(tip.y + sin(leftWingAngle) * headLen)
-        val rx = projection.x(tip.x + cos(rightWingAngle) * headLen)
-        val ry = projection.y(tip.y + sin(rightWingAngle) * headLen)
+        val lx = projection.x(tip.x + sin(leftWingAngle) * headLen)
+        val ly = projection.y(tip.y - cos(leftWingAngle) * headLen)
+        val rx = projection.x(tip.x + sin(rightWingAngle) * headLen)
+        val ry = projection.y(tip.y - cos(rightWingAngle) * headLen)
         shapes.line(tx, ty, lx, ly)
         shapes.line(tx, ty, rx, ry)
 
@@ -78,8 +79,8 @@ internal object FormationDeploymentOverlay {
             shapes.circle(cx, cy, rPx, 20)
             if (hypot(slot.slotPosition.x - anchor.x, slot.slotPosition.y - anchor.y) >= 0.0) {
                 val slotRad = Math.toRadians(slot.facingAngle)
-                val ux = projection.x(slot.slotPosition.x + cos(slotRad) * radiusWorld * 0.85)
-                val uy = projection.y(slot.slotPosition.y + sin(slotRad) * radiusWorld * 0.85)
+                val ux = projection.x(slot.slotPosition.x + sin(slotRad) * radiusWorld * 0.85)
+                val uy = projection.y(slot.slotPosition.y - cos(slotRad) * radiusWorld * 0.85)
                 shapes.line(cx, cy, ux, uy)
             }
         }

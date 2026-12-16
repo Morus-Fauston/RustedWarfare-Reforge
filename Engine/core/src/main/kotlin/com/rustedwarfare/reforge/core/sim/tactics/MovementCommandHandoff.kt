@@ -28,6 +28,12 @@ internal class MovementCommandHandoff(
             is PatrolAction -> {
                 if (!action.target.x.isFinite() || !action.target.y.isFinite())
                     return dispatcher.reject(action, "invalid-target", "Target coordinates must be finite")
+                if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
+                    return dispatcher.reject(action, "invalid-heading", "Formation target heading must be finite")
+                }
+                if (action.append && unit.taskQueue.size >= 29) {
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
+                }
                 val rawTask = UnitTask(
                     UnitTaskKind.PATROL,
                     action.actionId,
@@ -49,20 +55,31 @@ internal class MovementCommandHandoff(
                 val task = stepState.cohortMissions.registerUnitTask(
                     unit = unit,
                     task = rawTask,
-                    group = null,
+                    group = group,
                     cohortBatchId = action.cohortBatchId,
                     append = action.append && unit.tasks.isNotEmpty(),
                     state = stepState,
                 )
+                if (group != null) stepState.queuedTaskGroups[task.actionId] = group
                 unit.taskQueue = (if (action.append) unit.taskQueue else UnitTaskQueue()).append(task)
                 ActionResult.Accepted(action.actionId)
             }
             is RallyWaitAction -> {
-                if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
-                    return dispatcher.reject(action, "invalid-target", "Target coordinates must be finite")
+                val mapW = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
+                val mapH = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
+                if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
+                    !MapBounds.contains(mapW, mapH, action.target, 0.0)
+                ) {
+                    return dispatcher.reject(action, "invalid-target", "Rally target must be finite and within the map")
                 }
                 if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                     return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
+                }
+                if (action.timeoutSteps != null && action.timeoutSteps <= 0L) {
+                    return dispatcher.reject(action, "invalid-rally-timeout", "Rally timeout must be positive")
+                }
+                if (action.append && unit.taskQueue.size >= 29) {
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
                 }
                 val isQueuedAppend = action.append && unit.tasks.isNotEmpty()
                 val rawTask = UnitTask(
@@ -88,7 +105,7 @@ internal class MovementCommandHandoff(
                 val task = stepState.cohortMissions.registerUnitTask(
                     unit = unit,
                     task = rawTask,
-                    group = null,
+                    group = group,
                     cohortBatchId = action.cohortBatchId,
                     append = isQueuedAppend,
                     state = stepState,
@@ -361,9 +378,15 @@ internal class MovementCommandHandoff(
                 )
             }
             val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            val isFormationSlots = group.formationSlotsByUnit.isNotEmpty()
+            val motionContract = if (isFormationSlots) {
+                MotionContract.pointMove(target, traversalMode = effectiveMode)
+            } else {
+                MotionContract.sharedCluster(group.click, traversalMode = effectiveMode)
+            }
             unit.updateNavigation {
                 it.withLandingMember(existingLanding ?: LandingMember(group))
-                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+                    .withMotionContract(motionContract)
             }
             val goalBlocked = terrain.isBlocked(gCol, gRow)
             val immobilePocket = srcComp != 0 &&
@@ -376,9 +399,15 @@ internal class MovementCommandHandoff(
             }
         } else if (group != null && unit.birthRemaining <= 0f && optMovement.type != MovementType.AIR) {
             val existingLanding = unit.landingMember?.takeIf { it.group === group && !it.parked }
+            val isFormationSlots = group.formationSlotsByUnit.isNotEmpty()
+            val motionContract = if (isFormationSlots) {
+                MotionContract.pointMove(target, traversalMode = effectiveMode)
+            } else {
+                MotionContract.sharedCluster(group.click, traversalMode = effectiveMode)
+            }
             unit.updateNavigation {
                 it.withLandingMember(existingLanding ?: LandingMember(group))
-                    .withMotionContract(MotionContract.sharedCluster(group.click, traversalMode = effectiveMode))
+                    .withMotionContract(motionContract)
             }
             stepState.movePlanning.enqueue(syntheticMove, selectionSize = group.members.size)
         } else if (group != null && effectiveMode == TraversalMode.COHORT_ESCORT && unit.birthRemaining <= 0f && optMovement.type == MovementType.AIR) {
@@ -395,7 +424,7 @@ internal class MovementCommandHandoff(
     }
 
     fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) {
-        stepState.cohortMissions.onReplacementOrder(unit, stepState)
+        stepState.cohortMissions.onReplacementOrder(unit)
         if (stepState.queuedTaskGroups.isEmpty() || unit.tasks.isEmpty()) return
         for (t in unit.tasks) {
             stepState.queuedTaskGroups.remove(t.actionId)

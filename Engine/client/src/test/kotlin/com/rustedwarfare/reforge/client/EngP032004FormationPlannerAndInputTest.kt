@@ -97,8 +97,8 @@ class EngP032004FormationPlannerAndInputTest {
         assertEquals(planA.assignments, planB.assignments, "Selection order must not alter slot assignment")
 
         val headingRad = Math.toRadians(planA.facingAngle)
-        val fwdX = cos(headingRad)
-        val fwdY = sin(headingRad)
+        val fwdX = sin(headingRad)
+        val fwdY = -cos(headingRad)
         val tankAvgProj = planA.assignments.filter { it.unitId.startsWith("tank") }
             .map { it.slotPosition.x * fwdX + it.slotPosition.y * fwdY }.average()
         val artAvgProj = planA.assignments.filter { it.unitId.startsWith("art") }
@@ -174,11 +174,16 @@ class EngP032004FormationPlannerAndInputTest {
             spacing = FormationSpacingTier.STANDARD,
             assignment = FormationAssignmentStrategy.ROLE_LAYERED,
         )
-        val t0 = System.nanoTime()
-        val plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
-        val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+        repeat(5) { FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true } }
+        var plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
+        val samplesMs = DoubleArray(20) {
+            val t0 = System.nanoTime()
+            plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
+            (System.nanoTime() - t0) / 1_000_000.0
+        }.sorted()
+        val p95Ms = samplesMs[((samplesMs.size - 1) * 0.95).toInt()]
         assertEquals(200, plan.assignments.size)
-        assertTrue(elapsedMs < 200.0, "200-unit formation plan took too long: ${elapsedMs}ms")
+        assertTrue(p95Ms < 1.0, "200-unit formation plan P95 must be < 1.0 ms, got ${"%.3f".format(p95Ms)}ms")
     }
 
     @Test

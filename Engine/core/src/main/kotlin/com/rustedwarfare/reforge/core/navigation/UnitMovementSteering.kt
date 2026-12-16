@@ -186,6 +186,20 @@ internal fun UnitMovementOrchestrator.steerAirUnit(
         }
     } else if (airSepVec != null && unit.birthRemaining == 0f) {
         avoidanceApplied = true
+    } else if (abs(unit.speed) <= 1e-9 && movement.canTurnInPlace) {
+        val desiredHeading = host.terminalDesiredHeading(unit)
+        if (desiredHeading != null) {
+            val diff = ScreenPlane.difference(desiredHeading, unit.heading)
+            if (abs(diff) > 0.5) {
+                val offset = ScreenPlane.displacement(desiredHeading, 100.0)
+                val virtualAim = Position(unit.position.x + offset.x, unit.position.y + offset.y)
+                differenceForSample = AcceleratedSteering.turn(unit, virtualAim, delta, faultHook)
+                aimForSample = virtualAim
+                finalForSample = true
+            } else {
+                unit.angularVelocity = 0.0
+            }
+        }
     }
     return SteeringIntent(
         target = target,

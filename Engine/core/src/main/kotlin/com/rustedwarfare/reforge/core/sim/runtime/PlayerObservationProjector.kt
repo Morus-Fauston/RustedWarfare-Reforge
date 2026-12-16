@@ -109,6 +109,7 @@ internal class PlayerObservationProjector(
         val fogBuildingGhosts: List<FogBuildingGhost>,
         val cohortMissions: List<CohortMissionSummary>,
         val ownUnitCohortMissionIds: Map<String, Long>,
+        val cohortMissionEvents: List<CohortMissionEvent>,
     )
 
     private data class CachedPlayerObservation(
@@ -131,6 +132,7 @@ internal class PlayerObservationProjector(
         blueprintRevision: Long,
         destroyedBuildingRevision: Long,
         fogBuildingGhostRevision: Long = 0L,
+        cohortMissionRevision: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
         val keyEpoch = cached.key.epoch
@@ -146,6 +148,7 @@ internal class PlayerObservationProjector(
             cached.key.blueprintRevision == blueprintRevision &&
             cached.key.destroyedBuildingRevision == destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == fogBuildingGhostRevision &&
+            cached.key.cohortMissionRevision == cohortMissionRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -379,6 +382,9 @@ internal class PlayerObservationProjector(
         ownBlueprints: List<ConstructionBlueprint>,
         ownDestroyed: List<DestroyedBuildingRecord>,
         rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
+        cohortMissions: List<CohortMissionSummary> = emptyList(),
+        ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
+        cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
     ): PlayerObservation {
         fun filterEvents(events: List<Event>): List<Event> {
             if (events.isEmpty()) return emptyList()
@@ -469,6 +475,9 @@ internal class PlayerObservationProjector(
             constructionBlueprints = ownBlueprints,
             destroyedBuildings = ownDestroyed,
             fogBuildingGhosts = filterHiddenFogGhosts(vision, rememberedBuildings, visibleIds),
+            cohortMissions = cohortMissions,
+            ownUnitCohortMissionIds = ownUnitCohortMissionIds,
+            cohortMissionEvents = cohortMissionEvents,
         )
     }
 
@@ -516,6 +525,16 @@ internal class PlayerObservationProjector(
             else -> committed.events + observation.events
         }
         val events = projectVisibleEvents(combinedEvents, frame, ids, visibleById)
+        val combinedCohortEvents = when {
+            committed == null || committed.cohortMissionEvents.isEmpty() -> observation.cohortMissionEvents
+            observation.cohortMissionEvents.isEmpty() -> committed.cohortMissionEvents
+            else -> committed.cohortMissionEvents + observation.cohortMissionEvents
+        }
+        val ownCohortMissionEvents = if (combinedCohortEvents.isEmpty()) {
+            emptyList()
+        } else {
+            combinedCohortEvents.filter { it.ownerPlayerId == playerId }
+        }
         val combinedResults = when {
             committed == null || committed.actionResults.isEmpty() -> observation.actionResults
             observation.actionResults.isEmpty() -> committed.actionResults
@@ -552,7 +571,7 @@ internal class PlayerObservationProjector(
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
             ownBlueprints, ownDestroyed, hiddenFogGhosts,
-            frame.ownCohortMissions, frame.ownUnitCohortMissionIds,
+            frame.ownCohortMissions, frame.ownUnitCohortMissionIds, ownCohortMissionEvents,
         )
         // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
         if (cached != null && cachedKey != null &&
@@ -584,6 +603,7 @@ internal class PlayerObservationProjector(
             fogBuildingGhosts = hiddenFogGhosts,
             cohortMissions = frame.ownCohortMissions,
             ownUnitCohortMissionIds = frame.ownUnitCohortMissionIds,
+            cohortMissionEvents = ownCohortMissionEvents,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result

@@ -71,7 +71,11 @@ class EngP032003ExplicitRallyAndDecouplingTest {
             var rallyReleased = false
             for (step in 0L..800L) {
                 val obs = ctx.advance(Step(step, 1.0, "sim-tick"))
-                if (obs.events.any { it.kind == "cohort-rally-released:threshold_reached" }) {
+                if (obs.cohortMissionEvents.any {
+                        it.kind == CohortMissionEventKind.RALLY_RELEASED &&
+                            it.releaseReason == RallyReleaseReason.THRESHOLD_REACHED
+                    }
+                ) {
                     rallyReleased = true
                     break
                 }
@@ -128,7 +132,11 @@ class EngP032003ExplicitRallyAndDecouplingTest {
             var timedOut = false
             for (step in 0L..20L) {
                 val obs = ctxTimeout.advance(Step(step, 1.0, "sim-tick"))
-                if (obs.events.any { it.kind == "cohort-rally-released:released_by_timeout" }) {
+                if (obs.cohortMissionEvents.any {
+                        it.kind == CohortMissionEventKind.RALLY_RELEASED &&
+                            it.releaseReason == RallyReleaseReason.RELEASED_BY_TIMEOUT
+                    }
+                ) {
                     timedOut = true
                     break
                 }
@@ -171,7 +179,13 @@ class EngP032003ExplicitRallyAndDecouplingTest {
                 ctxFull.submit(ReleaseRallyAction("rel-1", "p1", rallySummary.missionId, ctxFull.world)),
             )
             val obsRel = ctxFull.advance(Step(81L, 1.0, "sim-tick"))
-            assertTrue(obsRel.events.any { it.kind == "cohort-rally-released:released_manually" })
+            assertTrue(
+                obsRel.cohortMissionEvents.any {
+                    it.kind == CohortMissionEventKind.RALLY_RELEASED &&
+                        it.releaseReason == RallyReleaseReason.RELEASED_MANUALLY
+                },
+            )
+            assertTrue(obsRel.events.none { it.kind.startsWith("cohort-rally-") })
             assertTrue(ctxFull.observe().units.filter { it.unitId != "u4" }.all { it.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE })
         } finally {
             ctxFull.close()
@@ -240,7 +254,12 @@ class EngP032003ExplicitRallyAndDecouplingTest {
                 for (step in 180L until 750L) {
                     val obs = ctx.advance(Step(step, 1.0, "sim-tick"))
                     val m = ctx.observePlayer(ctx.world, "p1").cohortMissions.firstOrNull { it.kind == CohortMissionKind.RALLY_WAIT }
-                    if ((m != null && m.decoupledCount == 0) || obs.events.any { it.kind == "cohort-rally-released:threshold_reached" }) {
+                    if ((m != null && m.decoupledCount == 0) ||
+                        obs.cohortMissionEvents.any {
+                            it.kind == CohortMissionEventKind.RALLY_RELEASED &&
+                                it.releaseReason == RallyReleaseReason.THRESHOLD_REACHED
+                        }
+                    ) {
                         recoupledOrReleased = true
                         break
                     }
@@ -300,11 +319,15 @@ class EngP032003ExplicitRallyAndDecouplingTest {
                 val othersStillMoving = obs.units.count { it.unitId != "u1" && it.tasks.firstOrNull()?.kind == UnitTaskKind.MOVE }
                 if (u1Head == UnitTaskKind.RALLY_WAIT && othersStillMoving >= 2) {
                     u1ReachedRallyWhileOthersMoving = true
-                    if (obs.events.any { it.kind.startsWith("cohort-rally-released:") }) {
+                    if (obs.cohortMissionEvents.any { it.kind == CohortMissionEventKind.RALLY_RELEASED }) {
                         releasedEarly = true
                     }
                 }
-                if (obs.events.any { it.kind == "cohort-rally-released:threshold_reached" }) {
+                if (obs.cohortMissionEvents.any {
+                        it.kind == CohortMissionEventKind.RALLY_RELEASED &&
+                            it.releaseReason == RallyReleaseReason.THRESHOLD_REACHED
+                    }
+                ) {
                     releasedAtFull = true
                     break
                 }

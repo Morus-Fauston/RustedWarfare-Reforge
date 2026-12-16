@@ -1,8 +1,8 @@
 package com.rustedwarfare.reforge.core.navigation
 
-import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
+import com.rustedwarfare.reforge.core.sim.tactics.AcceleratedSteering
 import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import kotlin.math.abs
 import kotlin.math.floor
@@ -10,8 +10,8 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * Navigation-layer narrow-throat coordination & real-turn-rate terminal heading alignment
- * (`ENG-P032-005` / `ADR-016` / `ADR-026`).
+ * Navigation-layer narrow-throat folding coordination and real-physics stationary terminal
+ * heading alignment (`ADR-016` / `ADR-026`).
  *
  * Strictly zero tactical/content dependencies (`NavigationModuleArchitectureGuardTest` compliant).
  */
@@ -46,28 +46,63 @@ internal object FormationChokepointCoordinator {
     }
 
     /**
-     * Smoothly aligns [unit]'s body heading toward [targetHeadingDeg] using its real
-     * `maxTurnSpeed` and `canTurnInPlace` physics — never instantaneously snapping angles.
-     * Returns `true` when within `0.5°` of [targetHeadingDeg].
+     * Decides whether a formation member should fold into the shared chokepoint flow field toward
+     * [groupClick] (approaching/traversing/evacuating a narrow bridge or obstacle throat) vs
+     * peeling off directly to its individual [slotTarget] in open ground.
      */
-    fun stepTerminalHeadingAlignment(
+    fun shouldUseSharedThroatFlow(
         unit: MutableUnit,
-        targetHeadingDeg: Double,
-        dt: Double,
+        terrain: PlanningTerrain,
+        slotTarget: Position,
+        groupClick: Position,
+        hardR: Double,
     ): Boolean {
-        if (!targetHeadingDeg.isFinite() || dt <= 0.0) return true
-        val mv = UnitLocomotion.movement(unit)
-        if (mv.type == MovementType.NONE) return true
-        val diff = ScreenPlane.difference(targetHeadingDeg, unit.heading)
+        val distToSlot = hypot(slotTarget.x - unit.position.x, slotTarget.y - unit.position.y)
+        val hasDirectLosToSlot = PlanningSegmentClearance.allows(terrain, unit.position, slotTarget, hardR)
+        if (hasDirectLosToSlot && distToSlot <= maxOf(56.0, hardR * 3.5)) return false
+        if (isInOrExitingNarrowThroat(unit, terrain, hardR)) return true
+        if (hasDirectLosToSlot) return false
+        val distToClick = hypot(groupClick.x - unit.position.x, groupClick.y - unit.position.y)
+        return distToClick > maxOf(64.0, hardR * 4.0)
+    }
+
+    /**
+     * Produces a stationary terminal heading-alignment [SteeringIntent] routed through the real
+     * [UnitMovementOrchestrator] turn/collision/turret pipeline:
+     * - Strictly obeys `maxTurnSpeed` & `turnAcceleration` via [AcceleratedSteering.turn];
+     * - Enforces `canTurnInPlace = false` zero-speed = `0°` rotation;
+     * - Leaves rectangular capsule terrain/contact sweep and attachment clamping to
+     *   [UnitMovementOrchestrator.resolveHeadingAndTurn] & [UnitMovementOrchestrator.integrateAndResolveContact].
+     */
+    fun steerStationaryTerminalHeading(
+        host: UnitMovementHost,
+        unit: MutableUnit,
+        desiredHeadingDeg: Double,
+        delta: Double,
+        normalCompleted: Boolean,
+    ): SteeringIntent {
+        val movement = UnitLocomotion.movement(unit)
+        if (!desiredHeadingDeg.isFinite() || delta <= 0.0 || !movement.canTurnInPlace) {
+            unit.angularVelocity = 0.0
+            return SteeringIntent(null, 0.0, 0.0, null, null, false, 0.0, normalCompleted)
+        }
+        val diff = ScreenPlane.difference(desiredHeadingDeg, unit.heading)
         if (abs(diff) <= 0.5) {
             unit.angularVelocity = 0.0
-            return true
+            return SteeringIntent(null, 0.0, 0.0, null, null, false, 0.0, normalCompleted)
         }
-        val maxTurnDegPerSec = mv.maxTurnSpeed.coerceAtLeast(1.0) * 60.0
-        val maxStepDeg = maxTurnDegPerSec * dt
-        val stepDeg = diff.coerceIn(-maxStepDeg, maxStepDeg)
-        unit.heading = ScreenPlane.normalize(unit.heading + stepDeg)
-        unit.angularVelocity = stepDeg / dt
-        return abs(ScreenPlane.difference(targetHeadingDeg, unit.heading)) <= 0.5
+        val offset = ScreenPlane.displacement(desiredHeadingDeg, 100.0)
+        val virtualAim = Position(unit.position.x + offset.x, unit.position.y + offset.y)
+        val diffSample = AcceleratedSteering.turn(unit, virtualAim, delta, host.steeringFaultHook)
+        return SteeringIntent(
+            target = null,
+            speedTarget = 0.0,
+            requestedFraction = 0.0,
+            maneuverLeg = null,
+            aimForSample = virtualAim,
+            finalForSample = true,
+            differenceForSample = diffSample,
+            normalCompleted = normalCompleted,
+        )
     }
 }

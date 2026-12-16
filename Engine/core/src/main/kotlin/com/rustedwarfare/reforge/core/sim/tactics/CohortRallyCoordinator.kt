@@ -2,8 +2,10 @@ package com.rustedwarfare.reforge.core.sim.tactics
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.navigation.CohortCoordinator
+import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
+import com.rustedwarfare.reforge.core.sim.CohortMissionEvent
+import com.rustedwarfare.reforge.core.sim.CohortMissionEventKind
 import com.rustedwarfare.reforge.core.sim.CohortMissionKind
-import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.RallyReleaseReason
 import com.rustedwarfare.reforge.core.sim.RallyThresholdTier
 import com.rustedwarfare.reforge.core.sim.SimulationContext
@@ -14,11 +16,12 @@ import kotlin.math.hypot
 
 /**
  * Evaluates explicit rally wait queue nodes (`FAST_60`, `STANDARD_85`, `FULL_100`) and
- * maintains double-layer straggler decoupling (`decoupledPacingUnitIds` vs `activeMembers`)
- * across cohort missions (`ENG-P032-003` / `ADR-026`).
+ * maintains double-layer straggler decoupling wired into [CohortCoordinator] escort pacing.
  */
 internal object CohortRallyCoordinator {
     private const val RECOUPLE_RADIUS = 180.0
+    private const val STRAGGLER_LAG_DISTANCE = 220.0
+    private const val STRAGGLER_DECOUPLE_TICKS = 90
 
     fun advanceCohortRalliesAndDecoupling(
         context: SimulationContext,
@@ -41,48 +44,97 @@ internal object CohortRallyCoordinator {
         state: StepState,
         registry: CohortMissionRegistry,
     ) {
-        var anchorUnit: MutableUnit? = null
+        // Only evaluate straggler lag among members whose active head task is THIS mission.
+        val headUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
         for (uid in mission.activeMembers) {
             val u = state.units[uid] ?: continue
-            if (!u.alive || u.carriedBy != null) continue
-            if (!CohortCoordinator.isPeerPacingDecoupled(u) && uid !in mission.decoupledPacingUnitIds) {
-                anchorUnit = u
-                break
+            if (!u.alive || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
+            val head = u.taskQueue.head
+            if (head?.cohortMissionId == mission.missionId) {
+                headUnits.add(u)
             }
         }
-        for (uid in mission.activeMembers) {
-            val u = state.units[uid] ?: continue
-            if (!u.alive || u.carriedBy != null) continue
-            val farBehind = anchorUnit != null && hypot(
-                u.position.x - anchorUnit.position.x,
-                u.position.y - anchorUnit.position.y,
-            ) > 220.0
-            val isLagging = !u.cohortEscortYielding &&
-                u.moveTarget != null &&
-                (u.stalledRouteTicks > 0L || u.speed < 0.15 || farBehind)
-            val lagTicks = if (isLagging) {
+        if (headUnits.size < 2) {
+            for (i in 0 until headUnits.size) {
+                val u = headUnits[i]
+                if (mission.decoupledPacingUnitIds.remove(u.unitId)) {
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
+                }
+                mission.stragglerLagTicksByUnit.remove(u.unitId)
+                u.cohortPacingDecoupled = false
+            }
+            return
+        }
+
+        // Choose the active vanguard (smallest remaining distance to its head target) among non-decoupled peers.
+        var vanguardUnit: MutableUnit? = null
+        var bestRemaining = Double.POSITIVE_INFINITY
+        for (i in 0 until headUnits.size) {
+            val u = headUnits[i]
+            if (CohortCoordinator.isPeerPacingDecoupled(u) || u.unitId in mission.decoupledPacingUnitIds) continue
+            val goal = u.moveTarget ?: u.taskQueue.head?.target ?: continue
+            val rem = if (u.unitId in mission.currentlyInZoneUnitIds && u.moveTarget == null) {
+                0.0
+            } else {
+                hypot(goal.x - u.position.x, goal.y - u.position.y)
+            }
+            if (rem < bestRemaining) {
+                bestRemaining = rem
+                vanguardUnit = u
+            }
+        }
+
+        for (i in 0 until headUnits.size) {
+            val u = headUnits[i]
+            val uid = u.unitId
+            val goal = u.moveTarget ?: u.taskQueue.head?.target
+            if (goal == null || (u.moveTarget == null && uid in mission.currentlyInZoneUnitIds)) {
+                u.cohortPacingDecoupled = false
+                mission.stragglerLagTicksByUnit.remove(uid)
+                if (mission.decoupledPacingUnitIds.remove(uid)) {
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
+                }
+                continue
+            }
+            if (u.moveTarget == null) {
+                u.cohortPacingDecoupled = false
+                continue
+            }
+            val ownRem = hypot(goal.x - u.position.x, goal.y - u.position.y)
+            val progressLag = if (vanguardUnit != null && vanguardUnit !== u) {
+                (ownRem - bestRemaining) > STRAGGLER_LAG_DISTANCE
+            } else {
+                false
+            }
+            val genuinelyLagging = !u.cohortEscortYielding && (u.stalledRouteTicks > 0L || progressLag)
+            val lagTicks = if (genuinelyLagging) {
                 ((mission.stragglerLagTicksByUnit[uid] ?: 0) + 1).also {
                     mission.stragglerLagTicksByUnit[uid] = it
                 }
             } else {
-                if (u.stalledRouteTicks == 0L && !farBehind) {
+                if (u.stalledRouteTicks == 0L && !progressLag) {
                     mission.stragglerLagTicksByUnit.remove(uid)
                 }
                 mission.stragglerLagTicksByUnit[uid] ?: 0
             }
-            val isStalledDecoupled = CohortCoordinator.isPeerPacingDecoupled(u) || lagTicks >= 90
-            if (isStalledDecoupled) {
+            val shouldDecouple = CohortCoordinator.isPeerPacingDecoupled(u) || lagTicks >= STRAGGLER_DECOUPLE_TICKS
+            if (shouldDecouple) {
+                u.cohortPacingDecoupled = true
                 if (mission.decoupledPacingUnitIds.add(uid)) {
-                    registry.revision++
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
                 }
             } else if (uid in mission.decoupledPacingUnitIds && u.stalledRouteTicks == 0L && lagTicks == 0) {
-                val caughtUp = anchorUnit == null || hypot(
-                    u.position.x - anchorUnit.position.x,
-                    u.position.y - anchorUnit.position.y,
-                ) <= RECOUPLE_RADIUS
-                if (caughtUp && mission.decoupledPacingUnitIds.remove(uid)) {
-                    registry.revision++
+                val caughtUp = vanguardUnit == null ||
+                    hypot(u.position.x - vanguardUnit.position.x, u.position.y - vanguardUnit.position.y) <= RECOUPLE_RADIUS ||
+                    (ownRem - bestRemaining) <= RECOUPLE_RADIUS
+                if (caughtUp) {
+                    u.cohortPacingDecoupled = false
+                    if (mission.decoupledPacingUnitIds.remove(uid)) {
+                        registry.bumpPlayerRevision(mission.actorPlayerId)
+                    }
                 }
+            } else if (uid !in mission.decoupledPacingUnitIds) {
+                u.cohortPacingDecoupled = false
             }
         }
     }
@@ -99,7 +151,7 @@ internal object CohortRallyCoordinator {
         val rallyHeadUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
         for (uid in mission.activeMembers) {
             val u = state.units[uid] ?: continue
-            if (!u.alive || u.carriedBy != null) continue
+            if (!u.alive || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
             if (!hasRallyTask(u, mission.missionId)) continue
             allActiveUnits.add(u)
             val head = u.taskQueue.head
@@ -110,7 +162,16 @@ internal object CohortRallyCoordinator {
         if (allActiveUnits.isEmpty()) return
 
         if (mission.rallyReleaseReason == RallyReleaseReason.RELEASED_MANUALLY) {
-            releaseMission(allActiveUnits, mission, RallyReleaseReason.RELEASED_MANUALLY, state, registry)
+            releaseMission(
+                units = allActiveUnits,
+                mission = mission,
+                reason = RallyReleaseReason.RELEASED_MANUALLY,
+                executionStep = executionStep,
+                arrivedCount = mission.currentlyInZoneUnitIds.count { it in mission.activeMembers },
+                effectiveCount = (allActiveUnits.size - mission.unreachableUnitIds.count { it in mission.activeMembers }).coerceAtLeast(0),
+                state = state,
+                registry = registry,
+            )
             return
         }
 
@@ -118,28 +179,52 @@ internal object CohortRallyCoordinator {
 
         if (mission.rallyStartedStep < 0L) {
             mission.rallyStartedStep = executionStep
-            registry.revision++
+            registry.bumpPlayerRevision(mission.actorPlayerId)
         }
 
         val anchor = mission.rallyAnchor ?: rallyHeadUnits[0].taskQueue.head?.target ?: return
-        val radius = CohortReceptionEvaluator.computeReceptionRadius(allActiveUnits)
         val effectiveMembers = ArrayList<MutableUnit>(allActiveUnits.size)
-        var arrivedEffectiveCount = 0
+        val unreachableNow = HashSet<String>()
         for (i in 0 until allActiveUnits.size) {
             val u = allActiveUnits[i]
-            if (u.unitId in mission.unreachableUnitIds) continue
-            if (CohortReceptionEvaluator.isUnitGloballyDisconnected(context, u, anchor, map)) {
-                mission.unreachableUnitIds.add(u.unitId)
-                continue
+            val revKey = context.plannedKnowledgeRevision(u) xor (context.plannedBuildingRevision(u) shl 16)
+            val prevTempRev = mission.tempBlockedRevisionByUnit[u.unitId]
+            if (prevTempRev != null && prevTempRev != revKey) {
+                mission.tempBlockedRevisionByUnit.remove(u.unitId)
+                mission.unreachableUnitIds.remove(u.unitId)
             }
-            effectiveMembers.add(u)
+            val disconnected = CohortReceptionEvaluator.isUnitGloballyDisconnected(context, u, anchor, map)
+            if (disconnected || u.unitId in mission.tempBlockedRevisionByUnit) {
+                unreachableNow.add(u.unitId)
+                mission.unreachableUnitIds.add(u.unitId)
+                mission.currentlyInZoneUnitIds.remove(u.unitId)
+            } else {
+                mission.unreachableUnitIds.remove(u.unitId)
+                effectiveMembers.add(u)
+            }
+        }
+
+        val radius = CohortReceptionEvaluator.computeReceptionRadius(effectiveMembers)
+        var arrivedEffectiveCount = 0
+        var currentlyInZoneEffectiveCount = 0
+        for (i in 0 until effectiveMembers.size) {
+            val u = effectiveMembers[i]
             val isHead = u.taskQueue.head?.let {
                 it.kind == UnitTaskKind.RALLY_WAIT && it.cohortMissionId == mission.missionId
             } == true
             val alreadyArrived = u.unitId in mission.arrivedUnitIds
             val inZone = isHead && CohortReceptionEvaluator.isUnitInConnectedReceptionZone(context, u, anchor, map, radius)
-            if (inZone && !alreadyArrived) {
-                mission.recordRealArrival(u.unitId)
+            if (inZone) {
+                mission.currentlyInZoneUnitIds.add(u.unitId)
+                currentlyInZoneEffectiveCount++
+                if (!alreadyArrived) {
+                    mission.recordRealArrival(u.unitId)
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
+                }
+            } else {
+                if (mission.currentlyInZoneUnitIds.remove(u.unitId)) {
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
+                }
             }
             if (alreadyArrived || inZone) {
                 arrivedEffectiveCount++
@@ -155,27 +240,28 @@ internal object CohortRallyCoordinator {
         }
         if (mission.rallyEngagedCount != engagedCount) {
             mission.rallyEngagedCount = engagedCount
-            registry.revision++
+            registry.bumpPlayerRevision(mission.actorPlayerId)
         }
 
         val reachedThreshold = when (mission.rallyTier) {
             RallyThresholdTier.FULL_100 -> {
                 val allInHead = rallyHeadUnits.size == allActiveUnits.size
-                val allReachable = mission.unreachableUnitIds.isEmpty()
-                val allArrived = allInHead && allReachable && arrivedEffectiveCount == allActiveUnits.size
-                val shortfall = if (allArrived) 0 else (allActiveUnits.size - arrivedEffectiveCount).coerceAtLeast(0)
+                val allReachable = unreachableNow.isEmpty()
+                // FULL_100 strictly requires ALL active members currently inside the zone simultaneously.
+                val allPresent = allInHead && allReachable && currentlyInZoneEffectiveCount == allActiveUnits.size
+                val shortfall = if (allPresent) 0 else (allActiveUnits.size - currentlyInZoneEffectiveCount).coerceAtLeast(0)
                 if (mission.rallyMissingShortfallCount != shortfall) {
                     mission.rallyMissingShortfallCount = shortfall
-                    registry.revision++
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
                 }
-                allArrived
+                allPresent
             }
             RallyThresholdTier.FAST_60, RallyThresholdTier.STANDARD_85 -> {
                 val eff = effectiveMembers.size
-                val shortfall = mission.unreachableUnitIds.size
+                val shortfall = unreachableNow.size
                 if (mission.rallyMissingShortfallCount != shortfall) {
                     mission.rallyMissingShortfallCount = shortfall
-                    registry.revision++
+                    registry.bumpPlayerRevision(mission.actorPlayerId)
                 }
                 eff > 0 && arrivedEffectiveCount >= 1 &&
                     arrivedEffectiveCount.toDouble() / eff >= mission.rallyTier.ratio
@@ -183,16 +269,40 @@ internal object CohortRallyCoordinator {
         }
 
         if (reachedThreshold) {
-            releaseMission(allActiveUnits, mission, RallyReleaseReason.THRESHOLD_REACHED, state, registry)
+            val reportedArrived = if (mission.rallyTier == RallyThresholdTier.FULL_100) {
+                currentlyInZoneEffectiveCount
+            } else {
+                arrivedEffectiveCount
+            }
+            releaseMission(
+                units = allActiveUnits,
+                mission = mission,
+                reason = RallyReleaseReason.THRESHOLD_REACHED,
+                executionStep = executionStep,
+                arrivedCount = reportedArrived,
+                effectiveCount = effectiveMembers.size,
+                state = state,
+                registry = registry,
+            )
             return
         }
 
-        val timeout = mission.rallyTimeoutSteps
-        if (mission.rallyTier != RallyThresholdTier.FULL_100 &&
-            timeout != null &&
-            executionStep - mission.rallyStartedStep >= timeout
-        ) {
-            releaseMission(allActiveUnits, mission, RallyReleaseReason.RELEASED_BY_TIMEOUT, state, registry)
+        val effectiveTimeout = if (mission.rallyTier == RallyThresholdTier.FULL_100) {
+            null
+        } else {
+            mission.rallyTimeoutSteps ?: mission.rallyTier.defaultTimeoutSteps
+        }
+        if (effectiveTimeout != null && executionStep - mission.rallyStartedStep >= effectiveTimeout) {
+            releaseMission(
+                units = allActiveUnits,
+                mission = mission,
+                reason = RallyReleaseReason.RELEASED_BY_TIMEOUT,
+                executionStep = executionStep,
+                arrivedCount = arrivedEffectiveCount,
+                effectiveCount = effectiveMembers.size,
+                state = state,
+                registry = registry,
+            )
         }
     }
 
@@ -205,33 +315,62 @@ internal object CohortRallyCoordinator {
         return false
     }
 
+    private fun isPreRallyPointMarch(kind: UnitTaskKind): Boolean =
+        kind == UnitTaskKind.MOVE || kind == UnitTaskKind.ATTACK_MOVE
+
     private fun releaseMission(
         units: List<MutableUnit>,
         mission: CohortMissionRecord,
         reason: RallyReleaseReason,
+        executionStep: Long,
+        arrivedCount: Int,
+        effectiveCount: Int,
         state: StepState,
         registry: CohortMissionRegistry,
     ) {
         mission.rallyReleaseReason = reason
         for (i in 0 until units.size) {
             val u = units[i]
-            val head = u.taskQueue.head
-            val wasHead = head?.kind == UnitTaskKind.RALLY_WAIT && head.cohortMissionId == mission.missionId
+            if (u.ownerPlayerId != mission.actorPlayerId) continue
+            u.cohortPacingDecoupled = false
             val tasks = u.taskQueue.tasks
+            val rallyIdx = tasks.indexOfFirst { it.kind == UnitTaskKind.RALLY_WAIT && it.cohortMissionId == mission.missionId }
+            if (rallyIdx < 0) continue
+
+            // Skip stale pre-rally point-march legs ONLY when all preceding tasks before this rally are pure point marches;
+            // never falsify independent BUILD / CONSTRUCT / RECLAIM / LOAD / UNLOAD / GUARD / ATTACK work.
+            val skipPrecedingPointMarches = rallyIdx > 0 && (0 until rallyIdx).all { isPreRallyPointMarch(tasks[it].kind) }
+            val affectedHead = rallyIdx == 0 || skipPrecedingPointMarches
+
             var rebuilt = UnitTaskQueue()
             for (ti in 0 until tasks.size) {
-                val t = tasks[ti]
-                if (!(t.kind == UnitTaskKind.RALLY_WAIT && t.cohortMissionId == mission.missionId)) {
-                    rebuilt = rebuilt.append(t)
+                if (ti == rallyIdx) continue
+                if (skipPrecedingPointMarches && ti < rallyIdx) {
+                    state.queuedTaskGroups.remove(tasks[ti].actionId)
+                    continue
                 }
+                rebuilt = rebuilt.append(tasks[ti])
             }
             u.taskQueue = rebuilt
-            if (wasHead) {
+            if (affectedHead) {
                 state.movePlanning.cancel(u.unitId)
+                state.pendingFlowStart.remove(u.unitId)
                 u.cancelRoute()
             }
         }
-        state.pendingEvents.add(Event("cohort-rally-released:${reason.name.lowercase()}", mission.missionId.toString()))
-        registry.revision++
+        state.pendingCohortMissionEvents.add(
+            CohortMissionEvent(
+                kind = CohortMissionEventKind.RALLY_RELEASED,
+                missionId = mission.missionId,
+                ownerPlayerId = mission.actorPlayerId,
+                stepIndex = executionStep,
+                rallyTier = mission.rallyTier,
+                releaseReason = reason,
+                arrivedCount = arrivedCount,
+                effectiveCount = effectiveCount,
+                missingShortfallCount = mission.rallyMissingShortfallCount,
+            ),
+        )
+        registry.bumpPlayerRevision(mission.actorPlayerId)
     }
 }

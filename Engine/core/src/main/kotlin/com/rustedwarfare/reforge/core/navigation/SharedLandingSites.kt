@@ -56,11 +56,13 @@ class GroupMoveRequest internal constructor(
     internal val sharedCorridorRadiusByMovement: Map<MovementType, Double> = emptyMap(),
     internal val cohortEscortBiasByUnit: Map<String, Double> = emptyMap(),
     internal val cohortStartDistances: Map<String, Double> = emptyMap(),
+    internal val formationSlotsByUnit: Map<String, Position> = emptyMap(),
 ) {
     internal val trafficOrder: List<String> = members.sorted()
     internal val flowFieldEligible: Boolean
         get() = members.size >= ChunkedFlowFieldAdapter.MIN_GROUP_SIZE ||
             (dynamicCluster && noParkingCorridor == null) ||
+            (formationSlotsByUnit.isNotEmpty() && members.size >= 2) ||
             (traversalMode == TraversalMode.COHORT_ESCORT && members.size >= 2 && sharedCorridorRadiusByMovement.isNotEmpty())
 
     internal fun repairDue(step: Long): Boolean = (step - (completedStep ?: -1L) - 1L) % ROUTE_RETRY_TICKS == 0L

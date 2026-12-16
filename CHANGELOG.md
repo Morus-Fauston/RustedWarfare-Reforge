@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.60 (2026-12-16 14:08)
+
+### 修复
+
+- **集群任务所有权隔离、专用任务事件与搜索分支克隆安全**：按 `(ownerPlayerId, missionId)` 与 `(ownerPlayerId, batchId)` 严格隔离跨席位建组与同拍批次封闭，各席位独立维护任务编号与观测修订号，消除敌方黑雾集群活动对己方 `sampleId` 与编号的隐式泄漏。
+  - 废除将 `missionId` 塞入普通 `Event.unitId` 的旧实现，改由按席投影的专用 `CohortMissionEvent` 通道投递集结放行与手动请求事件，并同步接入 AI 直连观测器。
+  - 在 `FogSafeSearchFork` 中按授权视角清洗克隆 `cohortMissions` 与 `formationHoldByUnit`；命令提交前置校验 `formationTargetHeading.isFinite()` 及集结目标图界、移动速率与正超时，批量入口拒绝混种/跨席/重复单位批次且不再消耗权威 `nextObjectId`。
+- **宽阵多站巡逻、29 满队列无损轮转与集结/掉队真闭环**：巡逻路线按 `PatrolLegSpec` 独立记录共同锚点与逐成员槽位/朝向，纠正宽阵按首人坐标充当质心的假到达缺陷；支持 29 满队列原地无损轮转、越容量返回 `queue-full`、`Move/RallyWait + Shift+Patrol` 尾段归并及中圈/混选追加循环序对齐。
+  - 修正单人及筛剩单人 `RALLY_WAIT` 未建任务导致 `FAST_60`/`STANDARD_85` 超时不触发及 `timeoutSteps = null` 绕过默认超时的问题；`FULL_100` 严格按实时在圈人数判定，临时受阻支持地形/建筑修订变更后重判恢复。
+  - 将严重掉队标志 `cohortPacingDecoupled` 真实接入 `CohortCoordinator`，使掉队脱钩后主队真正恢复行军配速；集结放行时跳过过期前置移动段并完整保留独立建造/修理/驻守等非行军工单；阵型保持在阵亡、回收、新令或回槽不可达时即时清理。
+- **统一 `ScreenPlane` 朝向约定、物理转向合流与真窄桥咽喉折叠**：纠正初版 `FormationSlotPlanner` 与预览叠加层误用数学平面角导致的 90° 偏转问题，全链统一至 `ScreenPlane`（0°=北、90°=东）；更正初版关于终端转向“按真实速率”的不实描述，废除 `×60` 角速度直写后门，合流回 `UnitMovementOrchestrator` 真实物理转向、矩形胶囊防穿墙扫掠与 `canTurnInPlace=false` 零速禁转向。
+  - 解锁多槽位阵型共享 `GroupMoveRequest`，真正在窄桥咽喉接入共享流场单列引导折叠、清离出口停机坪后再分流展开，并将 4× 滞留宽限收敛至真实窄咽喉区域。
+  - 阵型迷雾预检升级为完整外包络覆盖检查，为空军启用独立同层空间哈希间距并标注 `blocked-no-valid-slot`；零装箱原始数组空间哈希将 200/500 单位开阔与密集障碍阵型规划 P95 压至 `< 1.0 ms`。
+
+### 技术
+
+- **回归验证与限制**：新增核心与导航不变量对抗回归套件并同步既有巡逻及队列测试；全量 `:core:test`、受影响 `:client:test`、`:core/:client` `detekt` 与架构/行数/版本守卫全部通过；本版本仅覆盖核心与导航层修复，双端 HUD/触控交互与全矩阵真 GL 复拍将在下一版本收口。
+
+---
+
 ## v0.9.59 (2026-12-16 02:56)
 
 ### 新增

@@ -319,6 +319,12 @@ class SandboxSession(
             override fun nextActionId(): String = "click-${++actionNumber}"
             override fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest? =
                 context.requestGroupMove(localPlayerId, members, target, cohortEscort = cohortEscort)
+            override fun requestFormationGroupMove(
+                slotsByUnit: Map<String, Position>,
+                midpoint: Position,
+                cohortEscort: Boolean,
+            ): GroupMoveRequest? =
+                context.requestFormationGroupMove(localPlayerId, slotsByUnit, midpoint, cohortEscort = cohortEscort)
             override fun submitAction(action: Action, moveGroup: GroupMoveRequest?, deferPublish: Boolean): ActionResult =
                 apply(action, moveGroup, deferPublish)
             override fun publishFrameNow() = publishFrame()
@@ -760,6 +766,7 @@ class SandboxSession(
             moveGroup == null -> context.submit(action)
             action is MoveAction -> context.submitGroupMove(action, moveGroup)
             action is AttackMoveAction -> context.submitGroupAttackMove(action, moveGroup)
+            action is PatrolAction -> context.submitGroupPatrol(action, moveGroup)
             else -> context.submit(action)
         }
         if (!deferPublish) publishFrame()

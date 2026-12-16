@@ -54,6 +54,7 @@ internal interface UnitMovementHost {
     val steeringFaultHook: ((MutableUnit) -> Unit)? get() = null
 
     fun unitActionHead(unit: MutableUnit): PendingUnitAction?
+    fun terminalDesiredHeading(unit: MutableUnit): Double? = null
     fun logicalRouteTarget(unit: MutableUnit, fallback: Position): Position
     fun planningTerrainFor(unit: MutableUnit, map: MapDefinition): PlanningTerrain
     fun authorizedPlanningTerrainForUnit(unitId: String): PlanningTerrain? = null

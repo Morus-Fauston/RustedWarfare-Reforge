@@ -280,17 +280,19 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                 if (repair == ManeuverRepair.CONTACT && sameCorridorPath) {
                     // Break repeated terrain-wedge replanning loop once wider-corridor detour & pose search
                     // still reproduce the exact same wedged polyline past the failure threshold (`ENG-P025-003`).
-                    val stallLimit = if (task.formationTargetHeading != null) {
-                        SimulationContext.ROUTE_FAILURE_TICKS * 4L
-                    } else {
-                        SimulationContext.ROUTE_FAILURE_TICKS
-                    }
+                    val curMap = checkNotNull(context.currentScenario).map
+                    val inNarrowThroat = task.formationTargetHeading != null &&
+                        FormationChokepointCoordinator.isInOrExitingNarrowThroat(unit, planningTerrainFor(unit, curMap), routeRadius(unit))
+                    val stallLimit = if (inNarrowThroat) SimulationContext.ROUTE_FAILURE_TICKS * 4L else SimulationContext.ROUTE_FAILURE_TICKS
                     if (unit.terrainOnlyStall &&
                         unit.terrainCorrectionTime > 0.0 &&
                         unit.repairConsecutiveFailures >= 2 &&
                         unit.stalledRouteTicks >= stallLimit &&
                         routeContacts(unit).isEmpty()
                     ) {
+                        if (task.actionId.startsWith("form-return:")) {
+                            context.currentStepState.cohortMissions.formationHoldByUnit.remove(unit.unitId)
+                        }
                         val isPointMarch = task.kind == UnitTaskKind.MOVE ||
                             (task.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)
                         if (isPointMarch && !task.factoryExit) {
@@ -343,6 +345,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         val isActivePointMarch = task.kind == UnitTaskKind.MOVE ||
             (task.kind == UnitTaskKind.ATTACK_MOVE && unit.tacticalCombatTargetId == null)
         if (route == null) {
+            if (task.actionId.startsWith("form-return:")) {
+                context.currentStepState.cohortMissions.formationHoldByUnit.remove(unit.unitId)
+            }
             val amphibiousPaused = repair == ManeuverRepair.CONNECTION && unit.amphibiousState != null && isActivePointMarch
             if (!amphibiousPaused && isActivePointMarch) {
                 unit.taskQueue = unit.taskQueue.pop()
@@ -677,6 +682,9 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
 
         override fun unitActionHead(unit: MutableUnit): PendingUnitAction? =
             context.matchRules.unitActionHead(unit)
+
+        override fun terminalDesiredHeading(unit: MutableUnit): Double? =
+            FormationHoldCoordinator.desiredTerminalHeading(unit, context.currentStepState)
 
         override fun logicalRouteTarget(unit: MutableUnit, fallback: Position): Position =
             context.commands.logicalRouteTarget(unit, fallback)

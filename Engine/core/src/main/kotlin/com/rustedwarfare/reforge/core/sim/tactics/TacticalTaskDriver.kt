@@ -22,26 +22,38 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         val task = unit.tasks.first()
         var target = checkNotNull(task.target)
         val multiple = unit.tasks.size > 1
-        val cohortMission = if (multiple) {
-            task.cohortMissionId?.let { context.currentStepState.cohortMissions.missions[it] }
+        val leadingPatrolLegs = run {
+            var c = 0
+            for (t in unit.tasks) {
+                if (t.kind == UnitTaskKind.PATROL && t.cohortMissionId == task.cohortMissionId) c++ else break
+            }
+            c
+        }
+        val cohortMission = if (leadingPatrolLegs > 1) {
+            task.cohortMissionId?.let { context.currentStepState.cohortMissions.missionByPlayerAndId(unit.ownerPlayerId, it) }
                 ?.takeIf { it.kind == CohortMissionKind.PATROL }
         } else null
         if (cohortMission != null) {
-            if (unit.unitId in cohortMission.arrivedUnitIds && enemy == null) {
+            if (unit.unitId in cohortMission.currentlyInZoneUnitIds && enemy == null) {
                 context.currentStepState.movePlanning.cancel(unit.unitId)
                 unit.cancelRoute()
                 return
             }
         } else {
+            val rotateTrailingNonPatrol = leadingPatrolLegs == 1 && multiple && unit.tasks[1].kind != UnitTaskKind.PATROL
+            val hasRotation = leadingPatrolLegs > 1 || rotateTrailingNonPatrol
             val capture = if (!previousRequest || context.combatFrame == 0 || context.combatFrame == 1)
-                (if (multiple) 70.0 else 80.0) else 30.0
+                (if (hasRotation) 70.0 else 80.0) else 30.0
             val captureX = unit.position.x.toFloat() - target.x.toFloat()
             val captureY = unit.position.y.toFloat() - target.y.toFloat()
             if (captureX * captureX + captureY * captureY < capture.toFloat() * capture.toFloat()) {
-                if (multiple) unit.taskQueue = unit.taskQueue.append(task).pop()
+                when {
+                    leadingPatrolLegs > 1 -> unit.taskQueue = unit.taskQueue.rotatePatrolSegment(null)
+                    rotateTrailingNonPatrol -> unit.taskQueue = unit.taskQueue.rotateHeadToTail()
+                }
                 context.currentStepState.movePlanning.cancel(unit.unitId)
                 unit.cancelRoute()
-                if (multiple || enemy == null) return
+                if (hasRotation || enemy == null) return
             }
         }
         if (enemy != null) {
@@ -102,6 +114,8 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
             is TacticalRouteResolution.Unreachable -> {
                 if (cohortMission != null && enemy == null) {
                     cohortMission.unreachableUnitIds.add(unit.unitId)
+                    cohortMission.tempBlockedRevisionByUnit[unit.unitId] =
+                        CohortReceptionEvaluator.terrainRevisionKey(context, unit)
                 }
                 unit.cancelRoute()
             }
@@ -109,12 +123,17 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 val baseContract = task.motionContract
                     ?: if (enemy == null) MotionContract.patrolLeg(target) else MotionContract.pursuitPoint(target)
                 val contract = if (task.cohortEscort) baseContract.copy(traversalMode = TraversalMode.COHORT_ESCORT) else baseContract
+                val queuedGroup = if (enemy == null) context.currentStepState.queuedTaskGroups[task.actionId] else null
+                val landingMember = queuedGroup?.let { g ->
+                    unit.landingMember?.takeIf { it.group === g && !it.parked } ?: LandingMember(g)
+                }
                 unit.updateNavigation {
                     it.bindCommandTarget(
                         target = target,
                         originMoveId = task.actionId,
                         originAtStep = task.atStep,
                         contract = contract,
+                        landingMember = landingMember,
                     )
                 }
                 unit.adoptRoute(
@@ -471,7 +490,9 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
     private fun updateRallyWaitRoute(unit: MutableUnit, map: MapDefinition, executionStep: Long) {
         val task = unit.tasks.firstOrNull() ?: return
         val target = checkNotNull(task.target)
-        val mission = task.cohortMissionId?.let { context.currentStepState.cohortMissions.missions[it] }
+        val mission = task.cohortMissionId?.let {
+            context.currentStepState.cohortMissions.missionByPlayerAndId(unit.ownerPlayerId, it)
+        }
         if (mission == null) {
             if (CohortReceptionEvaluator.isUnitInConnectedReceptionZone(context, unit, target, map, 75.0)) {
                 context.currentStepState.movePlanning.cancel(unit.unitId)
@@ -479,7 +500,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                 unit.taskQueue = unit.taskQueue.pop()
                 return
             }
-        } else if (unit.unitId in mission.arrivedUnitIds &&
+        } else if (unit.unitId in mission.currentlyInZoneUnitIds &&
             kotlin.math.hypot(unit.position.x - target.x, unit.position.y - target.y) <= 36.0
         ) {
             context.currentStepState.movePlanning.cancel(unit.unitId)
@@ -501,7 +522,11 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         when (res) {
             TacticalRouteResolution.Pending -> Unit
             is TacticalRouteResolution.Unreachable -> {
-                mission?.unreachableUnitIds?.add(unit.unitId)
+                if (mission != null) {
+                    mission.unreachableUnitIds.add(unit.unitId)
+                    mission.tempBlockedRevisionByUnit[unit.unitId] =
+                        CohortReceptionEvaluator.terrainRevisionKey(context, unit)
+                }
                 unit.cancelRoute()
             }
             is TacticalRouteResolution.Ready -> {
