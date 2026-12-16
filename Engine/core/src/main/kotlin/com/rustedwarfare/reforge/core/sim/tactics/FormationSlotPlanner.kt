@@ -96,27 +96,35 @@ object FormationSlotPlanner {
             head[b] = idx
         }
 
-        fun overlaps(pos: Position, radius: Double): Boolean {
-            val px = pos.x
-            val py = pos.y
+        fun overlaps(px: Double, py: Double, radius: Double): Boolean {
             val cx = floor(px * invCellSize).toInt()
             val cy = floor(py * invCellSize).toInt()
-            val span = max(1, ceil((radius * 2.0) * invCellSize).toInt())
+            val twoR = radius * 2.0
+            val span = if (twoR <= cellSize) 1 else ceil(twoR * invCellSize).toInt()
+            val mask = bucketMask
+            val headArr = head
+            val cellXArr = cellXs
+            val cellYArr = cellYs
+            val xArr = xs
+            val yArr = ys
+            val rArr = rs
+            val nextArr = next
             var dy = -span
             while (dy <= span) {
                 val qy = cy + dy
+                val hy = qy * 19349663
                 var dx = -span
                 while (dx <= span) {
                     val qx = cx + dx
-                    var idx = head[bucketOf(qx, qy)]
+                    var idx = headArr[((qx * 73856093) xor hy) and mask]
                     while (idx >= 0) {
-                        if (cellXs[idx] == qx && cellYs[idx] == qy) {
-                            val minD = radius + rs[idx]
-                            val ddx = px - xs[idx]
-                            val ddy = py - ys[idx]
+                        if (cellXArr[idx] == qx && cellYArr[idx] == qy) {
+                            val minD = radius + rArr[idx]
+                            val ddx = px - xArr[idx]
+                            val ddy = py - yArr[idx]
                             if (ddx * ddx + ddy * ddy < minD * minD) return true
                         }
-                        idx = next[idx]
+                        idx = nextArr[idx]
                     }
                     dx++
                 }
@@ -586,13 +594,18 @@ object FormationSlotPlanner {
         return slots
     }
 
-    private fun isSlotFree(
-        p: Position,
+    private fun tryCandidateSlot(
+        px: Double,
+        py: Double,
         mt: MovementType,
         radius: Double,
         isPassable: (Position, MovementType, Double) -> Boolean,
         occupancy: SlotSpatialHash,
-    ): Boolean = isPassable(p, mt, radius) && !occupancy.overlaps(p, radius)
+    ): Position? {
+        if (occupancy.overlaps(px, py, radius)) return null
+        val candidate = Position(px, py)
+        return if (isPassable(candidate, mt, radius)) candidate else null
+    }
 
     private fun resolvePassableSlot(
         ideal: Position,
@@ -606,21 +619,21 @@ object FormationSlotPlanner {
         isPassable: (Position, MovementType, Double) -> Boolean,
         occupancy: SlotSpatialHash,
     ): Position? {
-        if (isSlotFree(ideal, mt, radius, isPassable, occupancy)) return ideal
+        if (!occupancy.overlaps(ideal.x, ideal.y, radius) && isPassable(ideal, mt, radius)) return ideal
+        val ix = ideal.x
+        val iy = ideal.y
         for (ring in 1..6) {
             val d = ring * step
-            val c1 = Position(ideal.x - nx * d, ideal.y - ny * d)
-            if (isSlotFree(c1, mt, radius, isPassable, occupancy)) return c1
-            val c2 = Position(ideal.x + tx * d, ideal.y + ty * d)
-            if (isSlotFree(c2, mt, radius, isPassable, occupancy)) return c2
-            val c3 = Position(ideal.x - tx * d, ideal.y - ty * d)
-            if (isSlotFree(c3, mt, radius, isPassable, occupancy)) return c3
-            val c4 = Position(ideal.x - nx * d + tx * d, ideal.y - ny * d + ty * d)
-            if (isSlotFree(c4, mt, radius, isPassable, occupancy)) return c4
-            val c5 = Position(ideal.x - nx * d - tx * d, ideal.y - ny * d - ty * d)
-            if (isSlotFree(c5, mt, radius, isPassable, occupancy)) return c5
-            val c6 = Position(ideal.x + nx * d, ideal.y + ny * d)
-            if (isSlotFree(c6, mt, radius, isPassable, occupancy)) return c6
+            val ndx = nx * d
+            val ndy = ny * d
+            val tdx = tx * d
+            val tdy = ty * d
+            tryCandidateSlot(ix - ndx, iy - ndy, mt, radius, isPassable, occupancy)?.let { return it }
+            tryCandidateSlot(ix + tdx, iy + tdy, mt, radius, isPassable, occupancy)?.let { return it }
+            tryCandidateSlot(ix - tdx, iy - tdy, mt, radius, isPassable, occupancy)?.let { return it }
+            tryCandidateSlot(ix - ndx + tdx, iy - ndy + tdy, mt, radius, isPassable, occupancy)?.let { return it }
+            tryCandidateSlot(ix - ndx - tdx, iy - ndy - tdy, mt, radius, isPassable, occupancy)?.let { return it }
+            tryCandidateSlot(ix + ndx, iy + ndy, mt, radius, isPassable, occupancy)?.let { return it }
         }
         return null
     }
