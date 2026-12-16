@@ -53,16 +53,17 @@ private enum class SquadMobilityCohort {
  */
 class AiTacticalSquadCoordinator(
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
+    val useCohorts: Boolean = true,
 ) : AiTacticalModule {
 
     private val reachability = AiReachabilityAndGeometry()
-    private val intelTracker = AiIntelAndThreatTracker(reachability)
+    private val intelTracker = AiIntelAndThreatTracker(reachability, useCohorts)
     internal val sectors get() = intelTracker.sectors
     private val routes = OffensiveRoutePlanner(intelTracker, reachability)
     internal val routeEvents: List<RouteEvent> get() = routes.waves.events
-    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes)
+    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes, useCohorts)
     private val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
-    private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability)
+    private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability, useCohorts)
 
     private val fallbackUnitPartition = AiStepUnitPartition()
     private val ownAliveGrid = AiCoarseUnitGrid()
@@ -72,6 +73,9 @@ class AiTacticalSquadCoordinator(
     private val armedHostileGrid = AiCoarseUnitGrid()
 
     private val squadOrdersByUnitId = LinkedHashMap<String, SquadOrderRecord>()
+
+    private val missions = AiSquadMissions(reachability, intelTracker, squadOrdersByUnitId)
+    internal val squadStatus: Collection<SquadStatus> get() = missions.status
 
     private var lastStagingCount: Int = 0
     private var stagingUnchangedSinceStep: Long = 0L
@@ -94,6 +98,7 @@ class AiTacticalSquadCoordinator(
         reachability.reset()
         intelTracker.reset()
         routes.waves.reset()
+        missions.reset()
         specialOrdnance.reset()
         fieldMaintenance.reset()
         fallbackUnitPartition.resetForMatch()
@@ -135,8 +140,11 @@ class AiTacticalSquadCoordinator(
             it.populate(context, roster, observation)
         }
 
-        sectors.update(observation, partition.ownAlive, partition.visibleHostiles)
-        routes.waves.update(partition.ownAlive, squadOrdersByUnitId)
+        if (useCohorts) {
+            sectors.update(observation, partition.ownAlive, partition.visibleHostiles)
+            routes.waves.update(partition.ownAlive, squadOrdersByUnitId)
+            missions.observe(context, observation, partition.ownMobileCombat, sink)
+        }
         val ownAlive = partition.ownAliveNonAttached
         val ownBuildings = partition.ownBuildings
         val ownMobileBuilders = partition.ownBuilders
@@ -279,7 +287,7 @@ class AiTacticalSquadCoordinator(
             observation = observation,
             ownBuildings = ownBuildings,
             ownMobileCombat = ownMobileCombat,
-            reservedUnitIds = exitingFactoryIds + reservedRetreatingIds,
+            reservedUnitIds = exitingFactoryIds + reservedRetreatingIds + missions.reserved,
             visibleHostiles = visibleHostiles,
             homeAnchor = homeAnchor,
             sink = sink,
@@ -314,6 +322,28 @@ class AiTacticalSquadCoordinator(
             },
         )
 
+        val resumedIds = HashSet<String>()
+        if (useCohorts) {
+            missions.interrupt(reservedRetreatingIds, SquadPhase.REPAIRING)
+            missions.interrupt(activeDefenderIds, SquadPhase.RECALLING)
+            val busy = activeDefenderIds + reservedRetreatingIds + exitingFactoryIds + activeScoutIds
+            if (activeDefenderIds.isEmpty()) {
+                missions.patrol(context, observation, ownMobileCombat, partition.ownExtractors, busy, homeAnchor, sink)
+            }
+            val returning = missions.returningUnits(ownMobileCombat, busy)
+            if (returning.isNotEmpty()) {
+                for ((_, group) in groupUnitsByMobilityCohort(defs, returning)) {
+                    val target = selectBestOffensiveObjective(
+                        context, roster, observation, group, visibleHostiles, visibleHostileBuildings, homeAnchor, nowStep,
+                    ) ?: continue
+                    if (dispatchSingleCohortAttackMove(context, observation, group, target, false, sink)) {
+                        // The baseline observation still shows the pre-dispatch queue until next step.
+                        group.mapTo(resumedIds) { it.unitId }
+                    }
+                }
+            }
+        }
+
         // 6. 2v2 human-ally follow-up detection (lowers staging threshold without pulling committed squads off-map)
         val allyEngagementZone = defenseAndScouting.detectHumanAllyCombatZone(
             context = context,
@@ -329,7 +359,7 @@ class AiTacticalSquadCoordinator(
             observation = observation,
             ownBuildings = ownBuildings,
             ownMobileCombat = ownMobileCombat,
-            excludedUnitIds = exitingFactoryIds + reservedRetreatingIds + activeScoutIds + activeDefenderIds,
+            excludedUnitIds = exitingFactoryIds + reservedRetreatingIds + activeScoutIds + activeDefenderIds + resumedIds,
             visibleHostiles = visibleHostiles,
             visibleHostileBuildings = visibleHostileBuildings,
             maxOwnCombatSightTiles = max(partition.maxOwnCombatSightTiles, partition.maxOwnAliveSightTiles),
@@ -375,6 +405,10 @@ class AiTacticalSquadCoordinator(
 
         for (u in ownMobileCombat) {
             if (u.unitId in excludedUnitIds) continue
+            if (u.unitId in missions.reserved) {
+                if (!missions.isPatrolling(u.unitId)) committedFieldAttackers++
+                continue
+            }
             val entry = roster.combatEntry(u.typeId) ?: continue
             if (entry.isDedicatedScout) continue
 
@@ -685,6 +719,12 @@ class AiTacticalSquadCoordinator(
             }
         if (eligibleUnits.isEmpty()) return false
 
+        if (useCohorts && !afterTurn && !isDefenseOrder && approach == rawObjective &&
+            missions.launch(context, observation, eligibleUnits, resolvedTarget, sink)
+        ) {
+            routes.waves.launch(context, eligibleUnits, resolvedTarget)
+            return true
+        }
         val dispatchBuckets = if (afterTurn || approach != rawObjective) {
             listOf(WideFrontDispatchBucket(resolvedTarget, eligibleUnits.map { it.unitId }))
         } else AiWideFrontAnchorPlanner.planDispatchBuckets(
@@ -707,7 +747,7 @@ class AiTacticalSquadCoordinator(
                 append = false,
             )
             for ((index, uid) in bucket.unitIds.withIndex()) {
-                if (results.getOrNull(index) !is ActionResult.Accepted) continue
+                if (useCohorts && results.getOrNull(index) !is ActionResult.Accepted) continue
                 accepted.add(uid)
                 squadOrdersByUnitId[uid] = SquadOrderRecord(
                     target = bucket.anchor,
@@ -723,7 +763,7 @@ class AiTacticalSquadCoordinator(
             routes.waves.release(accepted)
         } else {
             if (approach != rawObjective) routes.waves.event(RouteReason.FLANK_ADVANCE, resolvedTarget)
-            routes.waves.launch(context, eligibleUnits.filter { it.unitId in accepted }, resolvedTarget)
+            if (useCohorts) routes.waves.launch(context, eligibleUnits.filter { it.unitId in accepted }, resolvedTarget)
         }
         return true
     }

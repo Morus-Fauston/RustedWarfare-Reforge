@@ -21,6 +21,7 @@ internal class AiDefenseAndScoutingDriver(
     private val reachability: AiReachabilityAndGeometry,
     private val intelTracker: AiIntelAndThreatTracker,
     private val routes: OffensiveRoutePlanner = OffensiveRoutePlanner(intelTracker, reachability),
+    private val coordinated: Boolean = true,
 ) {
     private val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
 
@@ -127,7 +128,8 @@ internal class AiDefenseAndScoutingDriver(
             val prev = squadOrdersByUnitId[u.unitId]
             val alreadyResponding = prev != null && prev.isDefenseOrder &&
                 aiDistSq(prev.target, targetForUnit) <= 130.0 * 130.0 &&
-                nowStep - prev.issuedStep < defenseReissueCooldownSteps &&
+                (nowStep - prev.issuedStep < defenseReissueCooldownSteps ||
+                    (coordinated && u.tasks.firstOrNull()?.target == prev.target)) &&
                 u.tasks.isNotEmpty()
             if (!alreadyResponding) {
                 needsCommandUnits += u
@@ -233,11 +235,11 @@ internal class AiDefenseAndScoutingDriver(
         val resultIds = LinkedHashSet<String>()
         for ((idx, scout) in activeScouts.withIndex()) {
             val prev = scoutOrdersByUnitId[scout.unitId]
-            if (prev != null && scout.tasks.any { it.target == prev.target }) resultIds += scout.unitId
+            if (!coordinated || (prev != null && scout.tasks.any { it.target == prev.target })) resultIds += scout.unitId
             fun order(target: Position, attack: Boolean, recon: Boolean = false): Boolean {
                 val ids = listOf(scout.unitId)
                 val results = if (attack) sink.submitGroupAttackMove(ids, target) else sink.submitGroupMove(ids, target)
-                if (results.firstOrNull() !is ActionResult.Accepted) return false
+                if (coordinated && results.firstOrNull() !is ActionResult.Accepted) return false
                 resultIds += scout.unitId
                 scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(target, nowStep, recon)
                 return true

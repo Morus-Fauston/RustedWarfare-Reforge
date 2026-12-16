@@ -108,6 +108,38 @@ class TacticalSectorIntegrationTest {
                         assertFalse(observation.units.any { it.unitId.startsWith("hidden") })
                         trace.add(observation.stepIndex)
                         ai.onStep(observation, object : AiCommandSink by sink {
+                            override fun submitFormationDeploy(
+                                unitIds: Collection<String>, spec: FormationSpec, orderKind: UnitTaskKind, cohortEscort: Boolean,
+                                append: Boolean, rallyApproachLinkId: String?, atStep: Long?,
+                            ): List<ActionResult> {
+                                orders++
+                                trace.add(listOf("form", unitIds.toList(), spec, orderKind, cohortEscort, append, rallyApproachLinkId, atStep))
+                                return sink.submitFormationDeploy(unitIds, spec, orderKind, cohortEscort, append, rallyApproachLinkId, atStep)
+                            }
+
+                            override fun submitGroupRallyWait(
+                                unitIds: Collection<String>, target: Position, tier: RallyThresholdTier, cohortEscort: Boolean,
+                                append: Boolean, rallyApproachLinkId: String?, atStep: Long?, timeoutSteps: Long?,
+                            ): List<ActionResult> {
+                                orders++
+                                trace.add(listOf("rally", unitIds.toList(), target, tier, cohortEscort, append, rallyApproachLinkId, atStep, timeoutSteps))
+                                return sink.submitGroupRallyWait(unitIds, target, tier, cohortEscort, append, rallyApproachLinkId, atStep, timeoutSteps)
+                            }
+
+                            override fun submitGroupPatrol(
+                                unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean, atStep: Long?,
+                            ): List<ActionResult> {
+                                orders++
+                                trace.add(listOf("patrol", unitIds.toList(), target, cohortEscort, append, atStep))
+                                return sink.submitGroupPatrol(unitIds, target, cohortEscort, append, atStep)
+                            }
+
+                            override fun submitReleaseRally(missionId: Long): ActionResult {
+                                orders++
+                                trace.add(listOf("release", missionId))
+                                return sink.submitReleaseRally(missionId)
+                            }
+
                             override fun submit(action: Action): ActionResult {
                                 orders++
                                 trace.add(action.toString().replace(action.world.toString(), "world"))
@@ -129,6 +161,8 @@ class TacticalSectorIntegrationTest {
                         val map = (ai.tacticalModule as AiTacticalSquadCoordinator).sectors
                         if (map.step == observation.stepIndex) ticks++
                         trace.add(List(map.size) { map.at(it) })
+                        trace.add(ai.tacticalModule.routeEvents.toList())
+                        trace.add(ai.tacticalModule.squadStatus.toList())
                     }
                 })
                 repeat(600) { sim.advance(Step(it.toLong(), 1.0, "sim-tick")) }

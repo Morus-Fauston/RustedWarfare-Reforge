@@ -24,6 +24,7 @@ internal data class AiTacticalIntelSnapshot(
  */
 internal class AiIntelAndThreatTracker(
     private val reachability: AiReachabilityAndGeometry,
+    private val adaptive: Boolean = true,
 ) {
     private val rememberedContacts = LinkedHashMap<Long, RememberedEnemyContact>()
     private val clearedSpawnCooldownUntil = LinkedHashMap<Long, Long>()
@@ -38,8 +39,8 @@ internal class AiIntelAndThreatTracker(
 
     fun onMatchStart(context: AiMatchContext) {
         reset()
-        sectorMap = TacticalSectorMap(context)
-        sectorSweepCursor = Math.floorMod(context.playerId.hashCode(), sectors.size)
+        if (adaptive) sectorMap = TacticalSectorMap(context)
+        sectorSweepCursor = Math.floorMod(context.playerId.hashCode(), if (adaptive) sectors.size else SECTOR_GRID_DIM * SECTOR_GRID_DIM)
     }
 
     fun reset() {
@@ -262,6 +263,7 @@ internal class AiIntelAndThreatTracker(
         unit: UnitObservation,
         nowStep: Long,
     ): Position? {
+        if (!adaptive) return classicSweep(context, observation, unit, nowStep)
         val map = sectors
         val known = ArrayList<Int>()
         val start = sectorSweepCursor
@@ -287,6 +289,44 @@ internal class AiIntelAndThreatTracker(
         known.sortByDescending { map.staleness(it) }
         for (i in known) trySector(i)?.let { return it }
         if (sectorSweepCursor == start) sectorSweepCursor = (start + 1) % map.size
+        return null
+    }
+
+    private fun classicSweep(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+        unit: UnitObservation,
+        nowStep: Long,
+    ): Position? {
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        val tw = observation.tileWidth
+        val th = observation.tileHeight
+        if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return null
+
+        val gridN = SECTOR_GRID_DIM
+        val totalSectors = gridN * gridN
+
+        // Pass 1: prefer unexplored non-cooldown sectors; Pass 2: any non-cooldown sector; Pass 3: ignore cooldown
+        for ((requireUnexplored, ignoreCooldown) in listOf(true to false, false to false, false to true)) {
+            for (offset in 0 until totalSectors) {
+                val secIdx = (sectorSweepCursor + offset) % totalSectors
+                if (!ignoreCooldown && (sectorVisitedUntilStep[secIdx] ?: 0L) > nowStep) continue
+                val gx = secIdx % gridN
+                val gy = secIdx / gridN
+                val col = ((gx * 2 + 1) * w) / (gridN * 2)
+                val row = ((gy * 2 + 1) * h) / (gridN * 2)
+                if (requireUnexplored && observation.isCellKnown(col, row)) continue
+
+                val rawPos = Position(col * tw + tw * 0.5, row * th + th * 0.5)
+                val snapped = reachability.resolveReachableCombatTarget(context, observation, unit, rawPos)
+                if (snapped != null) {
+                    sectorSweepCursor = (secIdx + 1) % totalSectors
+                    sectorVisitedUntilStep[secIdx] = nowStep + SECTOR_REVISIT_COOLDOWN_STEPS
+                    return snapped
+                }
+            }
+        }
         return null
     }
 
@@ -316,7 +356,7 @@ internal class AiIntelAndThreatTracker(
                 val (dx, dy) = dirs[(startDir + i) % dirs.size]
                 val tc = (homeCol + dx * ring).coerceIn(1, max(1, w - 2))
                 val tr = (homeRow + dy * ring).coerceIn(1, max(1, h - 2))
-                if (!observation.isCellKnown(tc, tr) && sectors.takeQuery()) {
+                if (!observation.isCellKnown(tc, tr) && (!adaptive || sectors.takeQuery())) {
                     val candidatePos = Position(tc * tw + tw * 0.5, tr * th + th * 0.5)
                     val reachable = reachability.resolveReachableCombatTarget(context, observation, scout, candidatePos)
                     if (reachable != null) return reachable
@@ -333,7 +373,7 @@ internal class AiIntelAndThreatTracker(
         } else {
             hostileSpawns
         }
-        if (filteredSpawns.isNotEmpty() && sectors.takeQuery()) {
+        if (filteredSpawns.isNotEmpty() && (!adaptive || sectors.takeQuery())) {
             val pick = filteredSpawns[scoutOrdinal % filteredSpawns.size]
             val reachable = reachability.resolveReachableCombatTarget(context, observation, scout, pick)
             if (reachable != null) return reachable
@@ -361,7 +401,22 @@ internal class AiIntelAndThreatTracker(
         return out
     }
 
+    private fun classicSample(observation: PlayerObservation): Boolean {
+        val w = observation.mapWidthTiles
+        val h = observation.mapHeightTiles
+        val gridN = SECTOR_GRID_DIM
+        for (gy in 0 until gridN) {
+            val r = ((gy * 2 + 1) * h) / (gridN * 2)
+            for (gx in 0 until gridN) {
+                val c = ((gx * 2 + 1) * w) / (gridN * 2)
+                if (!observation.isCellKnown(c, r)) return true
+            }
+        }
+        return false
+    }
+
     fun sampleMapHasUnexploredCells(observation: PlayerObservation): Boolean {
+        if (!adaptive) return classicSample(observation)
         val map = sectors
         repeat(minOf(map.size, 32)) {
             if (!map.takeCandidate()) return false
@@ -377,6 +432,7 @@ internal class AiIntelAndThreatTracker(
         private const val MOBILE_CONTACT_EXPIRY_STEPS: Long = 1_200L
         private const val BUILDING_CONTACT_EXPIRY_STEPS: Long = 24_000L
         private const val CLEARED_SPAWN_COOLDOWN_STEPS: Long = 7_200L
+        private const val SECTOR_GRID_DIM = 5
         private const val SECTOR_REVISIT_COOLDOWN_STEPS: Long = 900L
     }
 }

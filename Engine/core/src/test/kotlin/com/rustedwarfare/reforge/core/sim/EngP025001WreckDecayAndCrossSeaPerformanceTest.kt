@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.ai.AiMatchContext
 import com.rustedwarfare.reforge.core.ai.AiReachabilityAndGeometry
 import com.rustedwarfare.reforge.core.ai.AiRosterIndex
+import com.rustedwarfare.reforge.core.ai.IsolatedCommandSink
 import com.rustedwarfare.reforge.core.ai.AiTacticalSquadCoordinator
 import com.rustedwarfare.reforge.core.ai.BasicAiControllerFactory
 import com.rustedwarfare.reforge.core.ai.BasicAiDifficulty
@@ -494,7 +495,7 @@ class EngP025001WreckDecayAndCrossSeaPerformanceTest {
             coord.onMatchStart(aiCtx, roster)
             val t0 = System.nanoTime()
             var seq = 0L
-            coord.onTacticalStep(aiCtx, roster, BasicAiProfile.forDifficulty(BasicAiDifficulty.NORMAL), obs, object : com.rustedwarfare.reforge.core.ai.AiCommandSink {
+            coord.onTacticalStep(aiCtx, roster, BasicAiProfile.forDifficulty(BasicAiDifficulty.NORMAL), obs, object : IsolatedCommandSink() {
                 override val world: WorldHandle = ctx.world
                 override val playerId: String = "p1"
                 override fun nextActionId(prefix: String): String = "$prefix-${++seq}"

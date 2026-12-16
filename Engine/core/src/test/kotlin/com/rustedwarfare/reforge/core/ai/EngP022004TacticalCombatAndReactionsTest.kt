@@ -29,7 +29,7 @@ private class RecordingAiControllerProxy(
     override fun shouldRun(stepIndex: Long): Boolean = delegate.shouldRun(stepIndex)
 
     override fun onStep(observation: PlayerObservation, sink: AiCommandSink) {
-        val wrappedSink = object : AiCommandSink {
+        val wrappedSink = object : AiCommandSink by sink {
             override val world: WorldHandle get() = sink.world
             override val playerId: String get() = sink.playerId
             override fun nextActionId(prefix: String): String = sink.nextActionId(prefix)

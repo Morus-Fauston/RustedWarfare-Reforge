@@ -92,7 +92,8 @@ interface AiTacticalModule {
 class BasicSkirmishAiController(
     val profile: BasicAiProfile = BasicAiProfile.NORMAL,
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
-    val tacticalModule: AiTacticalModule? = AiTacticalSquadCoordinator(placementAdvisor),
+    val useCohorts: Boolean = true,
+    val tacticalModule: AiTacticalModule? = AiTacticalSquadCoordinator(placementAdvisor, useCohorts),
 ) : AiController {
 
     constructor(difficulty: BasicAiDifficulty) : this(BasicAiProfile.forDifficulty(difficulty))

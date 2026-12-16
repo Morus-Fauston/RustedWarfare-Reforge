@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.runtime
+import com.rustedwarfare.reforge.core.ai.AiCohortOrders
 import com.rustedwarfare.reforge.core.ai.AiCommandSink
 import com.rustedwarfare.reforge.core.ai.AiController
 import com.rustedwarfare.reforge.core.ai.AiMatchContext
@@ -20,7 +21,7 @@ import com.rustedwarfare.reforge.core.sim.economy.*
 internal class AiSessionHost(private val context: SimulationContext) {
     private val aiControllers = linkedMapOf<String, AiController>()
     private val unitSkillPoliciesByPlayer = linkedMapOf<String, LinkedHashMap<String, UnitSkillPolicy>>()
-    private var aiActionSequence: Long = 0L
+    private val actionSequenceBySeat = HashMap<String, Long>()
     private var aiStaticIntrospections: Map<String, AiUnitIntrospection> = emptyMap()
     private var aiInitialSpawnPointsByPlayer: Map<String, List<Position>> = emptyMap()
     internal var inAiBatchSubmission: Boolean = false
@@ -30,7 +31,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
     internal fun onWorldInitializing(nextScenario: Scenario) {
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
-        aiActionSequence = 0L
+        actionSequenceBySeat.clear()
         inAiBatchSubmission = false
         aiBatchDirtiedObservation = false
         aiStaticIntrospections = Collections.unmodifiableMap(
@@ -54,7 +55,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
         aiControllers.values.forEach { runCatching { it.onMatchEnd() } }
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
-        aiActionSequence = 0L
+        actionSequenceBySeat.clear()
         aiStaticIntrospections = emptyMap()
         aiInitialSpawnPointsByPlayer = emptyMap()
         inAiBatchSubmission = false
@@ -285,17 +286,20 @@ internal class AiSessionHost(private val context: SimulationContext) {
                 val pid = seat.playerId
                 if (context.matchRules.isPlayerEliminated(pid)) continue
                 val obs = checkNotNull(seat.baselineObservation)
-                val sink = object : AiCommandSink {
+                fun allocateId(prefix: String): String {
+                    val sanitized = prefix.filter {
+                        (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '_' || it == '-'
+                    }.ifEmpty { "ai" }
+                    val aiActionSequence = Math.incrementExact(actionSequenceBySeat[pid] ?: 0L)
+                    actionSequenceBySeat[pid] = aiActionSequence
+                    return "$sanitized:$pid:${context.stepIndex}:$aiActionSequence"
+                }
+
+                val commands = AiCohortDispatcher(context, obs, ::allocateId)
+                val sink = object : AiCommandSink, AiCohortOrders by commands {
                     override val world: WorldHandle get() = handle
                     override val playerId: String get() = pid
-
-                    override fun nextActionId(prefix: String): String {
-                        val sanitized = prefix.filter {
-                            (it in 'A'..'Z') || (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '_' || it == ':' || it == '-'
-                        }.ifEmpty { "ai" }
-                        aiActionSequence = Math.incrementExact(aiActionSequence)
-                        return "$sanitized:$pid:${context.stepIndex}:$aiActionSequence"
-                    }
+                    override fun nextActionId(prefix: String) = allocateId(prefix)
 
                     override fun submit(action: Action): ActionResult {
                         if (action.actorPlayerId != pid) {
