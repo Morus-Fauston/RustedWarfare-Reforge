@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.ai
 
+import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.UnitObservation
@@ -19,6 +20,7 @@ internal data class AllyCombatZone(
 internal class AiDefenseAndScoutingDriver(
     private val reachability: AiReachabilityAndGeometry,
     private val intelTracker: AiIntelAndThreatTracker,
+    private val routes: OffensiveRoutePlanner = OffensiveRoutePlanner(intelTracker, reachability),
 ) {
     private val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
 
@@ -170,11 +172,15 @@ internal class AiDefenseAndScoutingDriver(
         val rememberedContacts = intelTracker.snapshot().rememberedContacts
         val hasKnownEnemyBase = visibleHostiles.any { context.unitDefinitions[it.typeId]?.building != null } ||
             rememberedContacts.any { it.isBuilding }
-        val desiredScouts = when {
+        val ordinaryScouts = when {
             hasAnyFog && !hasKnownEnemyBase -> profile.scoutCount
             hasAnyFog || (visibleHostiles.isEmpty() && rememberedContacts.isEmpty()) -> min(1, profile.scoutCount)
             else -> 0
         }
+        val reconOnly = ordinaryScouts == 0
+        val targeted = !baseUnderArmedRaid && observation.vision != null &&
+            (routes.waves.pendingRecon != null || scoutOrdersByUnitId.values.any { it.recon })
+        val desiredScouts = if (targeted) max(1, ordinaryScouts) else ordinaryScouts
         if (desiredScouts <= 0) {
             scoutOrdersByUnitId.clear()
             return emptySet()
@@ -226,8 +232,16 @@ internal class AiDefenseAndScoutingDriver(
         val scoutWaypointTimeoutSteps = (SCOUT_WAYPOINT_TIMEOUT_STEPS * mapScale) / 100L
         val resultIds = LinkedHashSet<String>()
         for ((idx, scout) in activeScouts.withIndex()) {
-            resultIds += scout.unitId
             val prev = scoutOrdersByUnitId[scout.unitId]
+            if (prev != null && scout.tasks.any { it.target == prev.target }) resultIds += scout.unitId
+            fun order(target: Position, attack: Boolean, recon: Boolean = false): Boolean {
+                val ids = listOf(scout.unitId)
+                val results = if (attack) sink.submitGroupAttackMove(ids, target) else sink.submitGroupMove(ids, target)
+                if (results.firstOrNull() !is ActionResult.Accepted) return false
+                resultIds += scout.unitId
+                scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(target, nowStep, recon)
+                return true
+            }
             val reachedPrev = prev != null &&
                 hypot(scout.position.x - prev.target.x, scout.position.y - prev.target.y) <= 130.0
             val idle = scout.tasks.isEmpty()
@@ -237,12 +251,20 @@ internal class AiDefenseAndScoutingDriver(
             val threatenedClose = scoutIntro?.canAttackUnits == false && visibleHostiles.any { h ->
                 hypot(h.position.x - scout.position.x, h.position.y - scout.position.y) <= 230.0
             }
-            if (threatenedClose) {
-                sink.submitGroupMove(listOf(scout.unitId), homeAnchor)
-                scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(homeAnchor, nowStep)
+            if (threatenedClose && (!reconOnly || prev?.recon == true)) {
+                order(homeAnchor, false)
                 continue
             }
 
+            val flank = if (baseUnderArmedRaid) null else routes.scout(context, observation, scout)
+            if (flank != null) {
+                if (order(flank, false, recon = true)) routes.waves.event(RouteReason.SCOUT_FLANK, flank)
+                continue
+            }
+            if (reconOnly) {
+                if (prev?.recon != true || reachedPrev || idle || timedOut) resultIds.remove(scout.unitId)
+                continue
+            }
             if (prev == null || reachedPrev || idle || timedOut) {
                 val nextWaypoint = intelTracker.selectNextScoutWaypoint(
                     context = context,
@@ -252,15 +274,7 @@ internal class AiDefenseAndScoutingDriver(
                     scoutOrdinal = idx,
                     nowStep = nowStep,
                 )
-                if (nextWaypoint != null) {
-                    val canFight = scoutIntro?.canAttackUnits == true
-                    if (canFight) {
-                        sink.submitGroupAttackMove(listOf(scout.unitId), nextWaypoint)
-                    } else {
-                        sink.submitGroupMove(listOf(scout.unitId), nextWaypoint)
-                    }
-                    scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(nextWaypoint, nowStep)
-                }
+                if (nextWaypoint != null) order(nextWaypoint, scoutIntro?.canAttackUnits == true)
             }
         }
         scoutOrdersByUnitId.keys.retainAll(resultIds)

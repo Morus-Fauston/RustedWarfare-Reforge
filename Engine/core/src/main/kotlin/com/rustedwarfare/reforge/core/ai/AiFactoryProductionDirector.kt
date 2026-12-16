@@ -660,6 +660,7 @@ internal class AiFactoryProductionDirector(
             weight *= if (ownSiegeDeficit && entry.introspection.effectiveMaxAttackRange >= 245.0) 1.55 else 0.42
         }
         if (entry.domain == AiCombatDomain.NAVAL && entry.introspection.maxHp <= 180.0 && entry.introspection.effectiveMaxAttackRange <= 125.0) weight *= 0.18
+        if (entry.canAttackLand && entry.introspection.effectiveMaxAttackRange >= 245.0) weight *= hints.assaultStrengthMultiplier
         if (isPureAntiAir) weight *= 0.45
         if (entry.tier.level >= 2) {
             val facDepth = roster.factoryEntry(factoryDef.id)?.upgradeDepth ?: 0

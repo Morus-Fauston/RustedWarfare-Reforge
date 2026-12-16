@@ -151,6 +151,7 @@
       "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
     ],
     "core": [
+      "com.rustedwarfare.reforge.core.ai.OffensiveRouteTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorBudgetTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorIntegrationTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorMapTest",

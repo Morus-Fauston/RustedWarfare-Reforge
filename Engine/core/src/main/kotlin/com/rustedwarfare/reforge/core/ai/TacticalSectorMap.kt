@@ -35,6 +35,7 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
     // Clear only occupied cells, even on maps much larger than the scan quota.
     private val occupied = IntArray(MAX_CONTACTS)
     private var occupiedCount = 0
+    private val defenses = arrayOfNulls<Position>(size)
     private val ground = DoubleArray(size)
     private val air = DoubleArray(size)
     private val water = DoubleArray(size)
@@ -56,6 +57,8 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
         private set
     var candidates = 0
         private set
+    var routeSamples = 0
+        private set
     var queries = 0
         private set
 
@@ -74,6 +77,21 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
     fun at(position: Position) = at(index(position))
     fun at(i: Int) = TacticalSector(ground[i], air[i], water[i], heat(i), resistance(i), staleness(i))
 
+    fun closestDefense(from: Position, corridor: List<Int>, movement: MovementType): Position? {
+        if (!reserveSamples(corridor.size)) return null
+        var bestDistance = 560.0 * 560.0
+        var result: Position? = null
+        for (i in corridor) {
+            val point = defenses[i] ?: continue
+            val distance = aiDistSq(point, from)
+            if (distance < bestDistance && at(i).threat(movement) > 0.0) {
+                result = point
+                bestDistance = distance
+            }
+        }
+        return result
+    }
+
     fun recordSetback(point: Position) {
         val i = index(point)
         resistance[i] = minOf(4.0, resistance(i) + 1.0)
@@ -87,6 +105,12 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
         contested.add(i)
         setbackTile[i] = point
         defenseAtSetback[i] = ground[i] + air[i] + water[i]
+    }
+
+    fun reserveSamples(count: Int): Boolean {
+        if (count <= 0 || count > MAX_ROUTE_SAMPLES - routeSamples) return false
+        routeSamples += count
+        return true
     }
 
     fun takeCandidate(): Boolean {
@@ -111,6 +135,7 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
         step = obs.stepIndex
         candidates = 0
         queries = 0
+        routeSamples = 0
         projectedTiles = 0
         trackLosses(own)
         refreshContacts(obs, hostiles)
@@ -198,6 +223,7 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
         }
         for (n in 0 until occupiedCount) {
             val cell = occupied[n]
+            defenses[cell] = null
             ground[cell] = 0.0
             air[cell] = 0.0
             water[cell] = 0.0
@@ -218,6 +244,7 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
             val info = context.unitIntrospections[c.type] ?: continue
             if (!info.canAttackUnits) continue
             occupied[occupiedCount++] = i
+            if (defenses[i] == null) defenses[i] = c.point
             val strength = maxOf(1.0, info.cost.toDouble()) * remaining(c.step, MEMORY)
             if (info.canAttackLandUnits) ground[i] += strength
             if (info.canAttackFlyingUnits) air[i] += strength
@@ -229,6 +256,7 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
         const val MAX_VISIBLE_TILES = 4_194_304
         const val MAX_CANDIDATES = 128
         const val MAX_QUERIES = 32
+        const val MAX_ROUTE_SAMPLES = 4096
         private const val MAX_UNITS = 4096
         private const val MAX_CONTACTS = 1024
         private const val MEMORY = 3600L

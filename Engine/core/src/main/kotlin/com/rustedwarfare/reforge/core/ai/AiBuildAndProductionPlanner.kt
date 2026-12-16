@@ -12,6 +12,7 @@ data class AiTacticalProductionHints(
     val enemySubThreatWeight: Double = 0.0,
     val preferredCounterDomain: AiCombatDomain? = null,
     val primaryFrontTarget: Position? = null,
+    val assaultStrengthMultiplier: Double = 1.0,
     val rememberedHostileBuildingAnchors: List<Pair<Position, String?>> = emptyList(),
 ) {
     fun activeRememberedHostileBuildingPositions(

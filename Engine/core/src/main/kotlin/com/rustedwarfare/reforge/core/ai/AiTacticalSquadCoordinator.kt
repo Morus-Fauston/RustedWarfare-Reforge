@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.ai
 
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.UnitObservation
@@ -23,11 +24,13 @@ internal data class SquadOrderRecord(
     val issuedStep: Long,
     val isDefenseOrder: Boolean,
     val objectiveTarget: Position = target,
+    val flanking: Boolean = false,
 )
 
 internal data class ScoutOrderRecord(
     val target: Position,
     val issuedStep: Long,
+    val recon: Boolean = false,
 )
 
 private enum class SquadMobilityCohort {
@@ -55,7 +58,9 @@ class AiTacticalSquadCoordinator(
     private val reachability = AiReachabilityAndGeometry()
     private val intelTracker = AiIntelAndThreatTracker(reachability)
     internal val sectors get() = intelTracker.sectors
-    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker)
+    private val routes = OffensiveRoutePlanner(intelTracker, reachability)
+    internal val routeEvents: List<RouteEvent> get() = routes.waves.events
+    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes)
     private val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
     private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability)
 
@@ -82,11 +87,13 @@ class AiTacticalSquadCoordinator(
         resetState()
     }
 
-    override fun currentProductionHints(): AiTacticalProductionHints = intelTracker.currentProductionHints()
+    override fun currentProductionHints(): AiTacticalProductionHints =
+        intelTracker.currentProductionHints().copy(assaultStrengthMultiplier = routes.strengthMultiplier)
 
     private fun resetState() {
         reachability.reset()
         intelTracker.reset()
+        routes.waves.reset()
         specialOrdnance.reset()
         fieldMaintenance.reset()
         fallbackUnitPartition.resetForMatch()
@@ -129,6 +136,7 @@ class AiTacticalSquadCoordinator(
         }
 
         sectors.update(observation, partition.ownAlive, partition.visibleHostiles)
+        routes.waves.update(partition.ownAlive, squadOrdersByUnitId)
         val ownAlive = partition.ownAliveNonAttached
         val ownBuildings = partition.ownBuildings
         val ownMobileBuilders = partition.ownBuilders
@@ -277,6 +285,10 @@ class AiTacticalSquadCoordinator(
             sink = sink,
         )
 
+        routes.waves.release(activeScoutIds)
+        routes.waves.release(exitingFactoryIds)
+        routes.waves.release(reservedRetreatingIds)
+
         // 5. Base & extractor perimeter defense recall (`submitGroupAttackMove`)
         val activeDefenderIds = defenseAndScouting.runBaseDefenseRecallStep(
             context = context,
@@ -358,6 +370,7 @@ class AiTacticalSquadCoordinator(
         val hasAnyProductionBuilding = ownBuildings.any { defs[it.typeId]?.production != null }
         val stagingUnits = ArrayList<UnitObservation>()
         val forwardPressUnits = ArrayList<UnitObservation>()
+        val completedTurns = LinkedHashMap<Position, MutableList<UnitObservation>>()
         var committedFieldAttackers = 0
 
         for (u in ownMobileCombat) {
@@ -371,6 +384,16 @@ class AiTacticalSquadCoordinator(
                 continue
             }
 
+            if (prev.flanking && nowStep - prev.issuedStep < SQUAD_LONG_MARCH_TIMEOUT_STEPS &&
+                u.tasks.isNotEmpty() && aiDistSq(u.position, prev.target) > 45.0 * 45.0
+            ) {
+                committedFieldAttackers++
+                continue
+            }
+            if (prev.flanking && aiDistSq(u.position, prev.target) <= 165.0 * 165.0 && routes.waves.blocked.isNotEmpty()) {
+                completedTurns.getOrPut(prev.objectiveTarget) { ArrayList() }.add(u)
+                continue
+            }
             val effectiveRange = max(95.0, entry.introspection.effectiveMaxAttackRange * 0.85)
             val activelyFiring = u.attackTargetId != null || hostileGrid.anyWithinRadius(u.position.x, u.position.y, effectiveRange) { h ->
                 reachability.canUnitEngageTarget(context, entry, u, h, defs[h.typeId])
@@ -415,6 +438,13 @@ class AiTacticalSquadCoordinator(
                 stagingUnits += u
             } else {
                 committedFieldAttackers += 1
+            }
+        }
+
+        // Once through the passage, commit to the saved objective. Do not select another flank.
+        for ((target, members) in completedTurns) {
+            for (group in groupUnitsByMobilityCohort(defs, members).values) {
+                dispatchSingleCohortAttackMove(context, observation, group, target, false, sink, afterTurn = true)
             }
         }
 
@@ -501,7 +531,7 @@ class AiTacticalSquadCoordinator(
             !hasAnyProductionBuilding || stalledStagingTooLong -> 0.0
             allyZoneAssistableByStaging -> profile.squadMinTotalValue * 0.45
             hasActiveFrontArmy -> max(2_400.0, profile.squadMinTotalValue * 0.85)
-            else -> escalatedBaseValue
+            else -> escalatedBaseValue * routes.strengthMultiplier
         }
 
         // Require BOTH sufficient combat mass (`totalStagingValue >= minValueRequired`) AND unit count
@@ -626,11 +656,15 @@ class AiTacticalSquadCoordinator(
         rawObjective: Position,
         isDefenseOrder: Boolean,
         sink: AiCommandSink,
+        afterTurn: Boolean = false,
     ): Boolean {
         if (cohortUnits.isEmpty()) return false
         val nowStep = observation.stepIndex
+        val plan = if (isDefenseOrder || afterTurn) AttackApproach(rawObjective)
+        else routes.target(context, observation, cohortUnits, rawObjective)
+        val approach = plan.point
         val resolvedTarget = cohortUnits.firstNotNullOfOrNull { u ->
-            reachability.resolveReachableCombatTarget(context, observation, u, rawObjective)
+            reachability.resolveReachableCombatTarget(context, observation, u, approach)
         } ?: cohortUnits.firstNotNullOfOrNull { u ->
             intelTracker.selectNextSweepSectorPosition(context, observation, u, nowStep)
         } ?: return false
@@ -642,7 +676,7 @@ class AiTacticalSquadCoordinator(
                     hypot(prev.target.x - resolvedTarget.x, prev.target.y - resolvedTarget.y) <= 130.0 ||
                         hypot(prev.objectiveTarget.x - resolvedTarget.x, prev.objectiveTarget.y - resolvedTarget.y) <= 130.0
                     )
-                val alreadyExecutingSameOrder = prev != null &&
+                val alreadyExecutingSameOrder = !afterTurn && prev != null &&
                     prev.isDefenseOrder == isDefenseOrder &&
                     sameTargetOrObjective &&
                     (nowStep - prev.issuedStep) < DEFENSE_REISSUE_COOLDOWN_STEPS &&
@@ -651,7 +685,9 @@ class AiTacticalSquadCoordinator(
             }
         if (eligibleUnits.isEmpty()) return false
 
-        val dispatchBuckets = AiWideFrontAnchorPlanner.planDispatchBuckets(
+        val dispatchBuckets = if (afterTurn || approach != rawObjective) {
+            listOf(WideFrontDispatchBucket(resolvedTarget, eligibleUnits.map { it.unitId }))
+        } else AiWideFrontAnchorPlanner.planDispatchBuckets(
             context = context,
             observation = observation,
             eligibleUnits = eligibleUnits,
@@ -660,21 +696,34 @@ class AiTacticalSquadCoordinator(
             squadOrdersByUnitId = squadOrdersByUnitId,
         )
 
+        val flanking = plan.onward != null
+        val accepted = HashSet<String>()
         for (bucket in dispatchBuckets) {
-            sink.submitGroupAttackMove(
+            // Attack-move acquires the failed line before the turn. Clear the flank first.
+            val results = if (flanking) sink.submitGroupMove(bucket.unitIds, bucket.anchor) else sink.submitGroupAttackMove(
                 unitIds = bucket.unitIds,
                 target = bucket.anchor,
                 cohortEscort = false,
                 append = false,
             )
-            for (uid in bucket.unitIds) {
+            for ((index, uid) in bucket.unitIds.withIndex()) {
+                if (results.getOrNull(index) !is ActionResult.Accepted) continue
+                accepted.add(uid)
                 squadOrdersByUnitId[uid] = SquadOrderRecord(
                     target = bucket.anchor,
                     issuedStep = nowStep,
                     isDefenseOrder = isDefenseOrder,
-                    objectiveTarget = resolvedTarget,
+                    objectiveTarget = plan.onward ?: resolvedTarget,
+                    flanking = flanking,
                 )
             }
+        }
+        if (accepted.isEmpty()) return false
+        if (isDefenseOrder) {
+            routes.waves.release(accepted)
+        } else {
+            if (approach != rawObjective) routes.waves.event(RouteReason.FLANK_ADVANCE, resolvedTarget)
+            routes.waves.launch(context, eligibleUnits.filter { it.unitId in accepted }, resolvedTarget)
         }
         return true
     }
@@ -741,6 +790,7 @@ class AiTacticalSquadCoordinator(
 
         // 1. Visible hostile buildings (destroy unit-producing factories & low-HP structures first to cut reinforcements, then Command Center)
         val commandBaseIds = roster.commandBaseTypeIds
+        val movement = defs.getValue(squadSampleUnits.first().typeId).movement.type
         val bestVisibleBld = visibleHostileBuildings
             .filter { b ->
                 val bDef = defs[b.typeId]
@@ -760,7 +810,8 @@ class AiTacticalSquadCoordinator(
                 }
                 val hpRatio = if ((b.maxHealth ?: 0.0) > 0.0) ((b.health ?: b.maxHealth!!) / b.maxHealth!!).coerceIn(0.0, 1.0) else 1.0
                 val finishOffBonus = -(1.0 - hpRatio) * 220.0
-                hypot(b.position.x - squadCenter.x, b.position.y - squadCenter.y) + pivotBonus + finishOffBonus
+                hypot(b.position.x - squadCenter.x, b.position.y - squadCenter.y) + pivotBonus + finishOffBonus +
+                    routes.objectivePenalty(squadCenter, b.position, movement)
             }
         if (bestVisibleBld != null) return bestVisibleBld.position
 
@@ -777,7 +828,8 @@ class AiTacticalSquadCoordinator(
             .minByOrNull { h ->
                 val hDef = defs[h.typeId]
                 val pivotBonus = if (hDef?.builder != null || hDef?.production != null) -180.0 else 0.0
-                hypot(h.position.x - squadCenter.x, h.position.y - squadCenter.y) + pivotBonus
+                hypot(h.position.x - squadCenter.x, h.position.y - squadCenter.y) + pivotBonus +
+                    routes.objectivePenalty(squadCenter, h.position, movement)
             }
         if (bestVisibleUnit != null) return bestVisibleUnit.position
 
