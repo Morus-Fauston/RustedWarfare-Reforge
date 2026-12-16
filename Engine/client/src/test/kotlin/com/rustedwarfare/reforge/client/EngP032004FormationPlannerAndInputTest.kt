@@ -174,9 +174,10 @@ class EngP032004FormationPlannerAndInputTest {
             spacing = FormationSpacingTier.STANDARD,
             assignment = FormationAssignmentStrategy.ROLE_LAYERED,
         )
-        repeat(5) { FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true } }
+        // Warm up HotSpot C2 JIT thoroughly before timing so 2-vCPU virtual runners do not spike mid-sample.
+        repeat(40) { FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true } }
         var plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
-        val samplesMs = DoubleArray(20) {
+        val samplesMs = DoubleArray(40) {
             val t0 = System.nanoTime()
             plan = FormationSlotPlanner.plan(members, spec, 3200.0, 3200.0) { _, _, _ -> true }
             (System.nanoTime() - t0) / 1_000_000.0

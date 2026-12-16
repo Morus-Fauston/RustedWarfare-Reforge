@@ -236,12 +236,15 @@ class EngP018006HudAdaptiveAndTooltipTest {
             assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard", "hold-position"), tankBounds.map { it.first })
             assertTrue(tankBounds.all { (_, rect) -> rect.width >= 56f })
 
-            // 4. Mixed selection (builder + tank) -> union of capabilities -> 5 keys + localized owner subtitle
+            // 4. Mixed selection (builder + tank) -> union of capabilities + multi-unit cohort deploy/rally -> 7 keys + localized owner subtitle
             session.selectBox(Position(240.0, 120.0), Position(360.0, 160.0))
             assertEquals(setOf("b-1", "t-1"), session.selectedIds)
             assertTrue(session.selectPrimary("b-1"))
             val mixedSnap = HudActionProjection.projectActionList(session, null, false, false, false, null, false, UiLanguage.ZH)
-            assertEquals(listOf("stop", "choose-attack-move", "choose-patrol", "choose-guard", "hold-position"), mixedSnap.commonCommands.map { it.id })
+            assertEquals(
+                listOf("stop", "choose-attack-move", "choose-formation-deploy", "choose-rally-wait", "choose-patrol", "choose-guard", "hold-position"),
+                mixedSnap.commonCommands.map { it.id },
+            )
             assertNotNull(mixedSnap.ownerSubtitle)
             assertTrue(mixedSnap.ownerSubtitle!!.endsWith("的动作"))
 
