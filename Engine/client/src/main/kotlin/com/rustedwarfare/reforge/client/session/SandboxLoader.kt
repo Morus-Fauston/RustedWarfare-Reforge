@@ -66,11 +66,12 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         begin(choice.root, choice.content, prepareVisuals, choice)
     }
 
-    fun requestCatalogScenario(
+    internal fun requestCatalogScenario(
         entry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry,
         root: Path,
         contentPack: ContentPackChoice?,
         prepareVisuals: (() -> PreparedVisualAssets)? = null,
+        config: SkirmishLaunchConfig? = null,
     ) {
         cancel()
         pending = executor.submit<Result<LoadedSandbox>> { runCatching {
@@ -85,16 +86,12 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             val effectivePack = checked ?: autoPack ?: fallbackCatalogPack(root)
             val baseDefs = effectivePack?.content?.units
                 ?: ControlledScenario.prepare(root).scenario.unitDefinitions
-            val definitions = com.rustedwarfare.reforge.core.sim.ScenarioCatalog.deriveBenchmarkDefinitions(baseDefs)
-            val builtScene = entry.buildScenario(definitions)
-            val usedTypes = builtScene.units.mapTo(linkedSetOf()) { it.typeId }
-            val scene = builtScene.copy(
-                unitDefinitions = builtScene.unitDefinitions.filterKeys { it in usedTypes },
-            )
+            val launch = catalogLaunch(entry, baseDefs, config)
+            val scene = launch.scenario
             val scenarioPreparedNanos = System.nanoTime()
             val visuals = prepareVisuals?.invoke()?.let { before -> effectivePack?.let { contentPackVisuals(before, it) } ?: before }
             val visualsPreparedNanos = System.nanoTime()
-            val resources = SandboxRenderResources.from(scene)
+            val resources = SandboxRenderResources.from(scene).withPlayerColorOverrides(launch.colors, launch.local)
             val catalogVisualAliases = mapOf(
                 "c_tank" to listOf("c_tank", "tank"),
                 "fast_scout" to listOf("c_tank", "tank"),
@@ -119,6 +116,10 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
                 startupNotices = notices,
                 catalogEntry = entry,
+                resolvedLocalPlayerId = launch.local,
+                playerColorOverrides = launch.colors,
+                seatDisplayNames = launch.names,
+                seatAiDifficulties = launch.difficulties,
             )
         } }
     }

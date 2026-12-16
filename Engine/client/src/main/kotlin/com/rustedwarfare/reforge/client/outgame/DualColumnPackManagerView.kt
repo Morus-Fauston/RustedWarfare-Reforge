@@ -52,6 +52,7 @@ internal class DualColumnPackManagerView(
     private val availableEntries = ArrayList<DualColumnPackEntry>()
     private val cardGroups = ArrayList<PackCardGroup>()
 
+    var activeFingerprint: String? = null
     var inMatchMode: Boolean = false
         set(value) {
             if (field != value) {
@@ -78,6 +79,7 @@ internal class DualColumnPackManagerView(
             if (value != field) {
                 field = value
                 noticePage = 0
+                noticePages = emptyList()
                 measuredFont = null
             }
         }
@@ -96,6 +98,11 @@ internal class DualColumnPackManagerView(
         skin, themeProvider, fontsProvider, fallbackFontProvider, { PackReloadStrings[if (busy) "cancel" else "reload"] },
         soundSink = soundSink, onClick = { if (contentControls) onReload() },
     )
+    private val previousPage = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { PackReloadStrings["prev"] },
+        soundSink = soundSink,
+        onClick = { if (contentControls && noticePages.isNotEmpty()) noticePage = (noticePage + noticePages.lastIndex) % noticePages.size },
+    )
     private val nextPage = OutGameButton(
         skin, themeProvider, fontsProvider, fallbackFontProvider,
         { PackReloadStrings["next"] + "  " + (noticePage + 1) + "/" + noticePages.size },
@@ -107,7 +114,7 @@ internal class DualColumnPackManagerView(
         if (measuredFont === font && lastWidth == width) return
         measuredFont = font
         lastWidth = width
-        val available = (width - 144f).coerceAtLeast(32f)
+        val available = (width - 260f).coerceAtLeast(32f)
         val rows = mutableListOf<String>()
         for (line in statusNotice.orEmpty().lines()) {
             var start = 0
@@ -128,9 +135,10 @@ internal class DualColumnPackManagerView(
                 start = end
             }
         }
-        noticePages = rows.chunked(3)
+        noticePages = rows.chunked(4)
         noticePage = noticePage.coerceAtMost(maxOf(0, noticePages.lastIndex))
         nextPage.isVisible = contentControls && noticePages.size > 1
+        previousPage.isVisible = nextPage.isVisible
     }
 
     val pathInput = OutGameTextInput(
@@ -227,7 +235,11 @@ internal class DualColumnPackManagerView(
                 cw = colW,
                 ch = colH,
                 title = UiStrings.get("settings.packs.enabled"),
-                rightHint = if (kind == PackManagerKind.CONTENT_PACKS) PackReloadStrings["topology"] else UiStrings.get("settings.packs.enabledHint"),
+                rightHint = when {
+                    kind != PackManagerKind.CONTENT_PACKS -> UiStrings.get("settings.packs.enabledHint")
+                    inMatchMode && activeFingerprint != null -> PackReloadStrings["fingerprint"] + "  " + activeFingerprint?.take(12)
+                    else -> PackReloadStrings["topology"]
+                },
                 parentAlpha = parentAlpha,
             )
             drawColumnShell(
@@ -322,6 +334,7 @@ internal class DualColumnPackManagerView(
         addActor(pathInput)
         addActor(importButton)
         addActor(reloadButton)
+        addActor(previousPage)
         addActor(nextPage)
         syncCardInteractivity()
         extractButton?.let(::addActor)
@@ -392,6 +405,7 @@ internal class DualColumnPackManagerView(
         reloadButton.isVisible = contentControls
         reloadButton.enabled = contentControls && (busy || enabledEntries.any { !it.lockedBottom })
         nextPage.isVisible = contentControls && noticePages.size > 1
+        previousPage.isVisible = nextPage.isVisible
         pathInput.isVisible = showBar
         importButton.isVisible = showBar
         extractButton?.isVisible = showBar
@@ -425,9 +439,10 @@ internal class DualColumnPackManagerView(
         val showBar = showPathImportBar && !inMatchMode
         val hasNotice = !inMatchMode && !statusNotice.isNullOrBlank()
         val pathBarH = if (showBar) 32f else 0f
-        val noticeGap = if (contentControls) 76f else if (showBar || hasNotice) 22f else 0f
+        val noticeGap = if (contentControls) 98f else if (showBar || hasNotice) 22f else 0f
         if (contentControls) {
             reloadButton.setBounds(width - 126f, pathBarH + 39f, 126f, 32f)
+            previousPage.setBounds(width - 244f, pathBarH + 3f, 112f, 32f)
             nextPage.setBounds(width - 126f, pathBarH + 3f, 126f, 32f)
         }
         colY = pathBarH + noticeGap
@@ -496,6 +511,7 @@ internal class DualColumnPackManagerView(
         val out = ArrayList<DrawnAction>(32)
         if (contentControls) {
             out += DrawnAction("content-reload", reloadButton, reloadButton.labelProvider(), enabled = reloadButton.enabled)
+            if (previousPage.isVisible) out += DrawnAction("content-prev", previousPage, PackReloadStrings["prev"], enabled = true)
             if (nextPage.isVisible) out += DrawnAction("content-details", nextPage, PackReloadStrings["next"], enabled = true)
         }
         if (showPathImportBar && !inMatchMode) {

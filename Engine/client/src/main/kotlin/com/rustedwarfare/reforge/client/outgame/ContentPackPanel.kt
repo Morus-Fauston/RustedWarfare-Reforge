@@ -147,7 +147,8 @@ internal class ContentPackPanel(private val state: ContentPackSelectionSession, 
     }
 
     override fun act(delta: Float) {
-        if (state.poll()) { refresh(); changed() }
+        // Full reloads must pass the menu's page and generation checks before publication.
+        if (!state.reloading && state.poll()) { refresh(); changed() }
         super.act(delta)
     }
 

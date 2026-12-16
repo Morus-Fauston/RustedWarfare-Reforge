@@ -10,6 +10,8 @@ internal class PackInspection(val input: Path) {
     var declaredId: String? = null
     val id get() = declaredId ?: input.fileName?.toString().orEmpty()
     var dependencies: List<String> = emptyList()
+    val orphanTargets = linkedMapOf<String, String>()
+    val replacementRows = mutableMapOf<String, Int>()
     var pack: LoadedContentPack? = null
     val sources = mutableMapOf<Path, String>()
     val arraySections = mutableMapOf<Pair<Path, String>, String>()
@@ -40,6 +42,12 @@ internal class PackInspection(val input: Path) {
         val file = Paths.get(error.file)
         issues += PackIssue(status, error.code, id, relative(file), error.section, error.field,
             line(file, error), error.objectRef, peer, null, error.reason, hint)
+    }
+
+    fun missingDeclaration(unit: String, peer: String) {
+        val field = "replacements[${replacementRows.getValue(unit)}].contentId"
+        record(ContentError(ContentErrorCode.BAD_REFERENCE, manifest.toString(), field = field, objectRef = unit,
+            reason = "Replacement content is not declared by this package"), peer)
     }
 
     fun problem(field: String, reason: String, peer: String? = null, ref: String? = peer) {
@@ -78,14 +86,16 @@ internal class PackInspection(val input: Path) {
         }
         val key = field.substringAfterLast('.').substringBefore('[')
         val keyPattern = Regex("""(?:^|[,{])\s*["']?${Regex.escape(key)}["']?\s*[:=]""")
-        val lines = text.lines()
+        val lines = if (path.fileName.toString().endsWith(".ini", ignoreCase = true)) {
+            text.lines().map { it.substringBefore('#') }
+        } else text.lines()
         val matches = lines.indices.filter { keyPattern.containsMatchIn(lines[it]) }
         if (matches.size == 1) return matches.single() + 1
         val section = error.section ?: return null
         var active = false
         for ((index, raw) in lines.withIndex()) {
             val value = raw.trim()
-            if (value.startsWith("[")) active = value == "[$section]"
+            if (value.startsWith("[")) active = value.equals("[$section]", ignoreCase = true)
             if (active && index in matches) return index + 1
         }
         return null

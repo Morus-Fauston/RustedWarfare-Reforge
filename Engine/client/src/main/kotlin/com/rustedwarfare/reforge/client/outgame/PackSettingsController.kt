@@ -73,6 +73,8 @@ internal class PackSettingsController(
 
     fun pollContent(evidence: ClientEvidence) {
         if (!reload.pending) return
+        reload.cancelIfLeft()
+        if (!reload.pending) return
         if (!canEditPacks() && packState.reloading) packState.cancel()
         if (packState.poll() || !packState.busy) onContentPackPanelChanged(evidence)
     }
@@ -423,7 +425,7 @@ internal class PackSettingsController(
 
     fun onContentPackPanelChanged(evidence: ClientEvidence) {
         if (reload.pending) {
-            reload.finish { packs -> selectRoot(packs.first().root) }
+            reload.finish { packs -> packs.firstOrNull()?.let { selectRoot(it.root) } }
         } else if (!packState.busy && packState.error == null) {
             packState.checked?.let { pack ->
                 runCatching {
@@ -496,7 +498,7 @@ internal class PackSettingsController(
                 id = id,
                 title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),
                 subtitle = LocalizedMetadata.contentPackDescription(id, id, root, lang),
-                enabled = true, lockedBottom = false, canEnable = true, badgeStyle = PackIconBadgeStyle.CUSTOM_CONTENT,
+                enabled = true, lockedBottom = false, canEnable = true, canReorder = false, badgeStyle = PackIconBadgeStyle.CUSTOM_CONTENT,
             )
         }
         result += DualColumnPackEntry(
@@ -513,7 +515,7 @@ internal class PackSettingsController(
                     id = id,
                     title = LocalizedMetadata.contentPackName(id, pkg?.name ?: id, root, lang),
                     subtitle = LocalizedMetadata.contentPackDescription(id, id, root, lang),
-                    enabled = false, lockedBottom = false, canEnable = true, badgeStyle = PackIconBadgeStyle.CUSTOM_CONTENT,
+                    enabled = false, lockedBottom = false, canEnable = true, canReorder = false, badgeStyle = PackIconBadgeStyle.CUSTOM_CONTENT,
                 )
             }
         }
@@ -537,12 +539,18 @@ internal class PackSettingsController(
         }
     }
 
-    fun moveSettingsContentPack(packId: String, delta: Int) {
-        val ids = selectedIds().toMutableList()
-        val index = ids.indexOf(packId)
-        if (index < 0 || index + delta !in ids.indices) return
-        Collections.swap(ids, index, index + delta)
-        changeStack(ids)
+    // Content precedence is dependency-driven. Never write a cosmetic order or trigger an ineffective reload.
+    @Suppress("UNUSED_PARAMETER")
+    fun moveSettingsContentPack(packId: String, delta: Int) = Unit
+
+    fun rebuildFree(config: SkirmishLaunchConfig, start: (com.rustedwarfare.reforge.client.assets.ContentPackChoice, SkirmishLaunchConfig) -> Unit) {
+        pathError = false
+        val paths = selectedPaths(selectedIds()) ?: return packState.rejectReload("invalid")
+        reload.requestFree(paths, config, currentOriginalDirectory(), {
+            val screen = outGameShell.testAndSandboxScreen
+            screen.isVisible && screen.currentMode == TestSandboxMode.FREE_SANDBOX &&
+                visualState?.canStart != false && freeSandboxLobbyState.buildLaunchConfig() == config
+        }, start)
     }
 
     fun setSettingsContentPackEnabled(packId: String, enabled: Boolean) {

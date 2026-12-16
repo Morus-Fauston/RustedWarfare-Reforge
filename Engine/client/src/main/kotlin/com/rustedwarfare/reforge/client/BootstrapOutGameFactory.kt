@@ -231,20 +231,17 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onTestSceneMutated = { onTestSceneSelectionChanged() },
             onEnterFreeSandbox = { config -> screen.launchCoordinator.launchFromFreeSandbox(config) },
             canRebuild = {
-                screen.launch.canEdit && !screen.packState.busy && screen.packState.enabledPackages.isNotEmpty() &&
+                screen.launch.canEdit && !screen.packState.busy &&
                     screen.visualState?.canStart != false
             },
-            rebuilding = { screen.packSettings.reload.pending && screen.packState.reloading },
+            rebuilding = { screen.packSettings.reload.rebuilding && screen.packState.reloading },
             cancelRebuild = { screen.packSettings.cancelReload() },
             onRebuild = { config ->
-                screen.packSettings.reloadEnabled { scene ->
-                    if (screen.testAndSandboxScreen.isVisible) {
-                        screen.launchCoordinator.launchReloadedSandbox(scene, config)
-                    }
-                }
+                screen.packSettings.rebuildFree(config, screen.launchCoordinator::launchReloadedSandbox)
             },
             onLoadTestScene = { followScriptedCamera -> screen.launchCoordinator.launchFromTestScenes(followScriptedCamera) },
             onStateMutated = {
+                screen.packSettings.reload.cancelIfLeft()
                 screen.launchCoordinator.loadError = null
                 screen.outGameShell.invalidate()
                 if (screen.presentationReady) screen.updateHud()
@@ -518,7 +515,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
     private fun currentLobbyStatusMessage(): String? =
         screen.launchCoordinator.loadError
             ?: screen.skirmishMapState.error
-            ?: screen.packState.reloadError?.let { PackReloadStrings["sandboxFail"] }
+            ?: screen.packState.reloadError?.let { screen.packSettings.reload.failureDetail().substringBefore('\n') }
             ?: screen.packState.error
             ?: screen.packState.compositionError
             ?: screen.visualState?.error

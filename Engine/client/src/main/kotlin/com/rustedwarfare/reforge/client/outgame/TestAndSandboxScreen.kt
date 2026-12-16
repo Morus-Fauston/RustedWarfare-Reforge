@@ -88,6 +88,7 @@ internal class TestAndSandboxScreen(
         fallbackFontProvider = fallbackFontProvider,
         soundSink = soundSink,
         onBack = {
+            if (rebuilding()) cancelRebuild()
             UnifiedDropdown.closeAllOpenDropdowns(stage)
             stage?.unfocusAll()
             onNavigateBack()
@@ -425,7 +426,8 @@ internal class TestAndSandboxScreen(
                     val prevN = noteFont.color.cpy()
                     val col = if (localErrorNotice != null) theme.colors.foe else theme.colors.amber
                     noteFont.setColor(col.r, col.g, col.b, col.a * parentAlpha)
-                    noteFont.draw(batch, errMsg, ox + rightPadX + 8f, oy + freePreviewActor.y + 18f)
+                    noteFont.draw(batch, errMsg, ox + rightPadX + 8f, oy + freePreviewActor.y + 18f,
+                        0, errMsg.length, freePreviewActor.width - 16f, com.badlogic.gdx.utils.Align.left, false, "...")
                     noteFont.color = prevN
                 }
             }
@@ -575,6 +577,7 @@ internal class TestAndSandboxScreen(
         UnifiedDropdown.closeAllOpenDropdowns(stage)
         stage?.unfocusAll()
         localErrorNotice = null
+        if (rebuilding()) cancelRebuild()
         currentMode = target
         modeSegmented.setSelectedSilently(target)
         syncModeVisibility()
@@ -699,7 +702,8 @@ internal class TestAndSandboxScreen(
         freeTmxPathInput.enabled = editable
         sceneJsonPathInput.enabled = editable
         loadPathButton.enabled = editable
-        rebuildButton.enabled = editable && (canRebuild() || rebuilding())
+        rebuildButton.isVisible = currentMode == TestSandboxMode.FREE_SANDBOX
+        rebuildButton.enabled = rebuildButton.isVisible && editable && (canRebuild() || rebuilding())
         primaryLaunchButton.enabled = if (currentMode == TestSandboxMode.TEST_SCENES) {
             canLoadSelectedTestScene()
         } else {
@@ -842,7 +846,7 @@ internal class TestAndSandboxScreen(
         val startBtnH = 42f
         val startBtnY = 18f
         val half = (rightInnerW - 8f) * .5f
-        primaryLaunchButton.setBounds(rightPadX, startBtnY, half, startBtnH)
+        primaryLaunchButton.setBounds(rightPadX, startBtnY, if (currentMode == TestSandboxMode.FREE_SANDBOX) half else rightInnerW, startBtnH)
         rebuildButton.setBounds(rightPadX + half + 8f, startBtnY, half, startBtnH)
 
         val pathRowH = 32f
@@ -868,7 +872,7 @@ internal class TestAndSandboxScreen(
     internal fun drawnActions(): List<DrawnAction> {
         if (!isVisible) return emptyList()
         val out = ArrayList<DrawnAction>(48)
-        out += DrawnAction("sandbox-rebuild", rebuildButton, rebuildButton.labelProvider(), enabled = rebuildButton.enabled)
+        if (rebuildButton.isVisible) out += DrawnAction("sandbox-rebuild", rebuildButton, rebuildButton.labelProvider(), enabled = rebuildButton.enabled)
         out += topBar.drawnBackAction()
         if (development && modeSegmented.isVisible) {
             modeSegmented.segmentActors.getOrNull(0)?.let { freeSeg ->

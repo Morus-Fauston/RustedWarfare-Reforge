@@ -93,6 +93,7 @@
     "Engine/research/python/tests/test_batch_tasks.py",
     "Engine/research/python/tests/test_index.py",
     "Engine/research/python/tests/test_tournament_pairs.py",
+    "Engine/research/python/tests/test_archive_schema.py",
     "Engine/research/python/tests/test_rwre_client.py",
     "Engine/research/python/tests/test_trace_facts.py",
     "Decompile/tools/test_package_portable_windows.py",

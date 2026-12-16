@@ -194,4 +194,59 @@ class PackDiagnosticsTest {
         assertEquals(3, fields.getValue("name").line)
         assertTrue(issues.any { it.file == "units/error.hjson" && it.line != null })
     }
+
+    @Test
+    fun duplicatePackageDoesNotHideCycleAndAllOrphanRowsHaveExactLines() {
+        val cycle = pack("first", extra = depends("second"))
+        val second = pack("second", extra = depends("first"))
+        val other = pack("other")
+        val manifest = other.resolve("pack.json")
+        Files.writeString(manifest, Files.readString(manifest).replace("\"other\"", "\"first\""))
+        val graph = ContentLoader.diagnoseContentPacks(listOf(cycle, second, other)).issues
+        assertEquals(setOf("first", "second"), graph.filter { it.reason.contains("Cyclic") }.map { it.packId }.toSet())
+        val broken = pack("broken", extra = depends("base") + ""","replacements":[
+{"contentId":"lost1","targetPackId":"base","targetContentId":"lost1"},
+{"contentId":"lost2","targetPackId":"base","targetContentId":"lost2"}]""")
+        val bad = ContentLoader.diagnoseContentPacks(listOf(pack("base"), broken)).issues
+        val fields = bad.filter { it.field?.endsWith(".contentId") == true }
+        assertEquals(listOf("replacements[0].contentId", "replacements[1].contentId"), fields.map { it.field })
+        assertEquals(listOf(6, 7), fields.map { it.line })
+        val file = broken.resolve("pack.json")
+        Files.writeString(file, Files.readString(file).replace("\"replacements\"", "\"opening\":{},\"replacements\""))
+        val combined = ContentLoader.diagnoseContentPacks(listOf(temp.resolve("base"), broken)).issues
+        assertTrue(combined.any { it.field == "opening" })
+        assertEquals(fields, combined.filter { it.field?.endsWith(".contentId") == true })
+    }
+
+    @Test
+    fun referencesRefundAndEconomicErrorsAreCollectedBeforeThrowingFirst() {
+        val data = assertNotNull(ContentLoader.diagnoseContentPacks(listOf(pack("pay"))).content)
+        val u = data.units.values.single()
+        fun form(id: String, module: AttachmentModuleProfile? = null, type: String = u.className) =
+            UnitDefinition(id, type, u.radius, u.displayRadius, u.totalFrames, u.imagePath, u.imageScale,
+                u.movement, emptySet(), attachmentModule = module,
+                production = if (id == "prod") ProductionProfile(listOf("missing")) else null)
+        val units = listOf(form("prod"),
+            form("empty", AttachmentModuleProfile(true, installs = listOf(AttachmentInstall("add", "gun", 1)))),
+            form("gun", AttachmentModuleProfile(false, cancel = AttachmentRemoval("empty", 99, 1f))),
+            form("eco", type = "AuthoredEconomicBuilding")).associateBy { it.id }
+        val failures = mutableListOf<ContentError>()
+        val thrown = assertFailsWith<ContentReadException> {
+            ContentSetValidator.validateCompositionAndSeal(units, units.mapValues { data.provenance.getValue(u.id) },
+                data.packages.associateBy { it.id }, failures::add)
+        }
+        assertEquals(failures.first(), thrown.error)
+        assertTrue(failures.any { it.field == "productionUnits" })
+        assertTrue(failures.any { it.field == "refundCredits" })
+        assertEquals(1, failures.count { it.field == "name" && it.objectRef == "eco" })
+    }
+
+    @Test
+    fun iniLineLookupSkipsCommentsAndFoldsSectionCase() {
+        val input = temp.resolve("case.ini")
+        val scan = com.rustedwarfare.reforge.core.content.internal.PackInspection(input)
+        scan.sources[input] = "[left]\nname: first\n[CoRe] # selected\n# name: disabled\nname: second"
+        scan.record(ContentError(ContentErrorCode.IDENTITY_CONFLICT, input.toString(), "core", "name", "second", "duplicate"))
+        assertEquals(5, scan.issues.single().line)
+    }
 }

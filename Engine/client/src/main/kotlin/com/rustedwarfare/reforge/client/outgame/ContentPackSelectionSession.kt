@@ -14,6 +14,7 @@ internal class ContentPackSelectionSession(
     private val executor = Executors.newSingleThreadExecutor { job -> Thread(job, "content-pack-check").apply { isDaemon = true } }
     private var pending: Future<Result<LoadedContentPack>>? = null
     private var saveSelection: ((List<LoadedContentPack>) -> Unit)? = null
+    private var loadingCore = false
     private var reloadJob: Future<Pair<Long, PackReport>>? = null
     var reloadGeneration = 0L
         private set
@@ -74,16 +75,26 @@ internal class ContentPackSelectionSession(
     fun reload(
         paths: List<Path> = enabledPackages.map { it.manifest },
         save: ((List<LoadedContentPack>) -> Unit)? = null,
+        builtIn: Boolean = false,
         validate: ((ContentPackChoice) -> Unit)? = null,
     ) {
         val selected = selectedUnitId
         val requested = paths.toList()
         invalidateJobs()
         reloadError = null
+        loadingCore = builtIn
         saveSelection = save
         val generation = reloadGeneration
         reloadJob = executor.submit<Pair<Long, PackReport>> {
-            val report = ContentLoader.diagnoseContentPacks(requested)
+            val inputs = if (!builtIn) requested else {
+                check(requested.isEmpty())
+                // Use the packaged manifest path only. Parse and validate every file again.
+                when (val core = ContentLoader.loadBuiltInCorePack()) {
+                    is ContentResult.Success -> listOf(core.value.manifest)
+                    is ContentResult.Failure -> error(core.error.describe())
+                }
+            }
+            val report = ContentLoader.diagnoseContentPacks(inputs)
             if (validate != null) report.content?.let { content ->
                 val playable = content.units.filterValues { it.fixedUnderwaterTarget == null && it.attachmentModule == null }.keys
                 val id = selected?.takeIf { it in playable } ?: playable.firstOrNull() ?: error("No playable unit")
@@ -114,6 +125,11 @@ internal class ContentPackSelectionSession(
                 it.severity == PackSeverity.ERROR || it.severity == PackSeverity.UNSUPPORTED
             }?.reason ?: "Content validation failed"
             return false
+        }
+        if (loadingCore) {
+            check(enabledManifests.isEmpty())
+            reloadError = null
+            return true
         }
         val byId = next.packages.associateBy { it.id }
         val ordered = report.selectedOrder.map(byId::getValue)

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,33 @@ class OfflineIndexTest(unittest.TestCase):
         dest = self.tmp / name
         shutil.copytree(self.batch_dir, dest)
         return dest
+
+    def test_legacy_database_rejected_and_archive_is_filterable(self):
+        other = self._copy_fixture()
+        for manifest in other.glob("samples/*/*/result/ExperimentManifest.json"):
+            manifest.write_text(json.dumps(dict(json.loads(manifest.read_bytes()), engineVersion="v9.8.7")), "utf8")
+            end = manifest.parent.parent / "end.json"
+            entry = batch.read_record(end)
+            end.unlink()
+            batch._write(end, dict(entry, files=batch._artifacts(manifest.parent)))
+        db = self.tmp / "versions.sqlite"
+        for audit in (False, True):
+            index.rebuild_index([self.batch_dir, other], db, audit=audit)
+            self.assertEqual(8, index.query_summary(db, engine_version="v9.8.7")["completeCount"])
+            with self.assertRaises(ValueError):
+                index.paired_summary(db, "default", "soft")
+        for sql in ("UPDATE meta SET value='1' WHERE key='schema_version'",
+                    "UPDATE samples SET engine_version='one context per match, close in finally'"):
+            index.rebuild_index(self.batch_dir, db)
+            conn = sqlite3.connect(db)
+            try:
+                conn.execute(sql)
+                conn.commit()
+            finally:
+                conn.close()
+            for fn in (index.dump_snapshot, index.query_summary, lambda p: index.paired_summary(p, "default", "soft")):
+                with self.assertRaisesRegex(ValueError, "rebuild"):
+                    fn(db)
 
     def test_manifest_version_is_distinct_from_release_and_mixed_builds_are_rejected(self):
         source = self._copy_fixture()

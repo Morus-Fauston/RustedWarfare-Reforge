@@ -231,46 +231,44 @@ internal class MatchLaunchCoordinator(
         requestLoad()
     }
 
-    fun launchReloadedSandbox(scene: TestScenarioChoice, config: SkirmishLaunchConfig) {
-        val choice = scene.content
-        if (!launch.canEdit || loading || !config.isFreeSandbox || visualState?.canStart == false ||
-            !packState.canStart || packState.composition !== choice.content) return
-        val options = config.packSceneOptions(launch.configuration.options)
-        lastSkirmishLaunchConfig = null
-        launch.configure(launch.configuration.copy(options = options))
-        outGameShell.syncBridgeOptions(options)
-        nextLoadFollowScriptedCamera = false
-        requestLoad(scene)
+    private var rebuildGeneration: Long? = null
+
+    fun launchReloadedSandbox(choice: ContentPackChoice, config: SkirmishLaunchConfig) {
+        if (!launch.canEdit || loading || !config.isFreeSandbox || visualState?.canStart == false || !packState.canStart) return
+        if (packState.enabledPackages.isNotEmpty() && packState.composition !== choice.content) return
+        if (config.catalogSceneId != null) {
+            if (!skirmishMapState.selectCatalog(config.catalogSceneId)) return
+            catalogSelectedByFreeSandbox = true
+        } else {
+            if (!skirmishMapState.select(config.tmxPath ?: return, currentOriginalDirectory(), config.mapDisplayName)) return
+            catalogSelectedByFreeSandbox = false
+        }
+        if (testScenes.selected) testScenes.useCustomContent()
+        nextLoadFollowScriptedCamera = true
+        recordSkirmishLaunch(config)
+        recordSkirmishLaunchConfigEvidence(config, isFreeSandbox = true)
+        requestLoad(choice)
     }
 
     fun requestLoad() = requestLoad(null)
 
-    private fun requestLoad(rebuilt: TestScenarioChoice?) {
+    private fun requestLoad(rebuilt: ContentPackChoice?) {
         if (loading) {
             evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
             return
         }
         try {
-            val request = if (rebuilt != null) {
-                qualification.cancel()
-                launch.configure(launch.configuration.copy(
-                    root = rebuilt.root, contentPack = rebuilt.content,
-                    visuals = visualState?.selection ?: launch.configuration.visuals,
-                    testScenario = rebuilt, skirmishMapPath = null, skirmishMapName = null,
-                    catalogScenarioId = null, skirmishLaunchConfig = null,
-                ))
-                launch.start()
-            } else if (launch.canEdit) {
-                refreshContentQualification()
+            val request = if (launch.canEdit) {
+                if (rebuilt == null) refreshContentQualification() else qualification.cancel()
                 if (!canStartMatch()) return
                 val skirmish = skirmishMapState.selected
                 val catalog = skirmishMapState.selectedCatalog
                 val scene = if (skirmish != null || catalog != null) null else testScenes.choice
-                val content = contentCandidate
+                val content = contentCandidate.takeIf { rebuilt == null }
                 launch.configure(launch.configuration.copy(
-                    root = scene?.root ?: content?.root ?: activeRoot,
+                    root = rebuilt?.pack?.root ?: scene?.root ?: content?.root ?: activeRoot,
                     visuals = visualState?.selection ?: launch.configuration.visuals,
-                    contentPack = scene?.content ?: content?.content ?: packState.choice(),
+                    contentPack = rebuilt ?: scene?.content ?: content?.content ?: packState.choice(),
                     testScenario = scene,
                     skirmishMapPath = skirmish?.path,
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
@@ -284,6 +282,7 @@ internal class MatchLaunchCoordinator(
             val acceptedNanos = System.nanoTime()
             closeMatchResources()
             resetMenuDrawn()
+            rebuildGeneration = request.generation.takeIf { rebuilt != null }
             pendingLoad = request
             generation = request.generation
             activeRoot = request.configuration.root
@@ -322,7 +321,7 @@ internal class MatchLaunchCoordinator(
                 ?: catalogId?.let(ScenarioCatalog::byId)
             val testScenario = request.configuration.testScenario
             if (catalogEntry != null) {
-                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare)
+                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare, request.configuration.skirmishLaunchConfig)
             } else if (skirmishMapPath != null) {
                 val origDir = request.configuration.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
                     ?: currentOriginalDirectory()
@@ -392,10 +391,16 @@ internal class MatchLaunchCoordinator(
                             },
                         )
                         appShell.enterMatch()
-                        request.configuration.testScenario?.takeIf { it.isPackScene }?.let { scene ->
+                        val activated = loaded.contentPack
+                        if (outGameShell.screensInitialized) {
+                            outGameShell.settingsScreen.contentPackManager.activeFingerprint = activated?.content?.fingerprint
+                        }
+                        if (activated != null && (request.generation == rebuildGeneration ||
+                                request.configuration.testScenario?.isPackScene == true)
+                        ) {
                             evidence.record("sandbox-content-rebuild") {
-                                mapOf("generation" to request.generation, "scenario" to scene.id,
-                                    "fingerprint" to scene.content.content.fingerprint, "unitId" to scene.content.unitId)
+                                mapOf("generation" to request.generation, "scenario" to loaded.scenario.scenarioId,
+                                    "fingerprint" to activated.content.fingerprint, "unitId" to activated.unitId)
                             }
                         }
                         loading = false

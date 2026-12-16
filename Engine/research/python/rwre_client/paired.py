@@ -219,11 +219,13 @@ def _rows(base, plan, left, right):
 def _tournament_summary(build, pairs):
     rows = []
     games = paired = 0
-    for scenario, seed, a, b, forward, reverse in pairs:
+    for scenario, seed, a, b, forward, reverse, first, second in pairs:
         games += int(forward is not None) + int(reverse is not None)
         complete = forward is not None and reverse is not None
         paired += int(complete)
         rows.append(dict(mapId=scenario, seed=seed, configPair=[a, b], forward=forward, reverse=reverse,
+                         attempts=dict(forward=first[0], reverse=second[0]),
+                         failedAttempts=dict(forward=first[1], reverse=second[1]),
                          status="complete" if complete else "incomplete_pair"))
     return dict(format="tournament-pairs/1", engineVersion=build[0], gitSha=build[1],
                 units=dict(steps="simulation steps", values="surviving value"),
@@ -233,9 +235,10 @@ def _tournament_summary(build, pairs):
 
 def tournament_pairs(roots):
     """Read native reports directly. Forward assigns the first sorted policy to seat one."""
-    build, slots = ledgers.read_slots(roots)
+    build, slots, attempts = ledgers.read_slots(roots)
     return _tournament_summary(build, (
-        (*key[:4], slots[key], slots[(*key[:4], 1)]) for key in sorted(slots) if key[-1] == 0
+        (*key[:4], slots[key], slots[(*key[:4], 1)], attempts[key], attempts[(*key[:4], 1)])
+        for key in sorted(slots) if key[-1] == 0
     ))
 
 

@@ -17,7 +17,7 @@ from .locks import (
 def __getattr__(name):
     # Keep package exports without preloading executable modules under python -m.
     if name in {"INDEX_FORMAT", "INDEX_SCHEMA_VERSION", "dump_snapshot",
-                "paired_summary", "query_summary", "rebuild_index"}:
+                "paired_summary", "query_summary", "rebuild_index", "rebuild_tournament", "query_tournament"}:
         from . import index
         return getattr(index, name)
     if name in {"OutputDirectoryLockedError", "read_resources", "read_status", "request_cancel", "run_task"}:
@@ -40,6 +40,8 @@ __all__ = [
     "managed_heavy_resources",
     "paired_summary",
     "query_summary",
+    "query_tournament",
+    "rebuild_tournament",
     "read_resources",
     "read_status",
     "rebuild_index",

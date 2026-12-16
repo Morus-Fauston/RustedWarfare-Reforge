@@ -7,7 +7,6 @@ import java.nio.file.Paths
 /** Graph checks run for every independent component before sealing the complete selection. */
 internal class PackAudit(paths: List<Path>) {
     private val scans = paths.map { PackInspection(it.toAbsolutePath().normalize()) }
-    private val byId get() = scans.filter { it.declaredId != null }.associateBy { it.id }
 
     fun run(): PackReport {
         if (scans.isEmpty()) {
@@ -24,8 +23,8 @@ internal class PackAudit(paths: List<Path>) {
                 }
             }
         }
-        val index = byId
         val unique = scans.filter { it.declaredId != null }.groupBy { it.id }
+        val index = unique.mapValues { it.value.first() }
         for ((id, duplicates) in unique) if (duplicates.size > 1) {
             duplicates.forEach { it.problem("id", "Duplicate package ID", id) }
         }
@@ -38,11 +37,12 @@ internal class PackAudit(paths: List<Path>) {
         for (scan in scans) {
             if (scan.id in ready) continue
             for (dep in scan.dependencies.filter { it in index && it !in ready }) {
-                if (reaches(dep, scan.id, index)) scan.problem("dependencies", "Cyclic enabled dependencies", dep)
+                if (reaches(dep, scan.id, unique)) scan.problem("dependencies", "Cyclic enabled dependencies", dep)
                 else scan.skipped(dep)
             }
             if (scan.errors.isNotEmpty()) scan.skipped()
         }
+        for (scan in scans) for ((unit, peer) in scan.orphanTargets) scan.missingDeclaration(unit, peer)
         checkOverrides(ordered, index)
         if (scans.any { it.errors.isNotEmpty() }) {
             // References use the global winner map, including undeclared cross-package consumers.
@@ -83,14 +83,14 @@ internal class PackAudit(paths: List<Path>) {
     private fun report(content: LoadedContentSet?) =
         PackReport(scans.map { it.id }, content, scans.flatMap { it.issues })
 
-    private fun reaches(start: String, target: String, index: Map<String, PackInspection>): Boolean {
+    private fun reaches(start: String, target: String, index: Map<String, List<PackInspection>>): Boolean {
         val pending = ArrayDeque<String>()
         val seen = mutableSetOf<String>()
         pending.add(start)
         while (pending.isNotEmpty()) {
             val id = pending.removeFirst()
             if (id == target) return true
-            if (seen.add(id)) pending.addAll(index[id]?.dependencies.orEmpty())
+            if (seen.add(id)) for (scan in index[id].orEmpty()) pending.addAll(scan.dependencies)
         }
         return false
     }
@@ -116,7 +116,7 @@ internal class PackAudit(paths: List<Path>) {
                     val location = if (target == null) {
                         error.copy(file = pack.unitFiles.getValue(unit).toString(), section = "core", field = "name")
                     } else {
-                        val row = pack.replacements.keys.indexOf(unit)
+                        val row = scan.replacementRows.getValue(unit)
                         error.copy(field = "replacements[$row].targetPackId")
                     }
                     scan.record(location, previous ?: target?.targetPackId)

@@ -45,6 +45,42 @@ class TournamentPairTest(unittest.TestCase):
         self.assertEqual(before, hashes())
         return result
 
+    def test_query_counts_and_filters(self):
+        import rwre_client
+        failed = self.forward[:6] + [""] * 6 + ["timeout"]
+        self.write([failed])
+        result = self.reconcile()
+        row, = result["rows"]
+        self.assertEqual({"forward": 0, "reverse": 1}, row["attempts"])
+        self.assertEqual(row["attempts"], row["failedAttempts"])
+        self.write([failed, self.forward + ["complete"], self.reverse + ["complete"]])
+        self.assertIs(index.rebuild_tournament, rwre_client.rebuild_tournament)
+        result = self.reconcile()
+        before = self.db.read_bytes()
+        self.assertEqual(2, result["rows"][0]["attempts"]["reverse"])
+        self.assertEqual(1, result["rows"][0]["failedAttempts"]["reverse"])
+        self.assertEqual(result, rwre_client.query_tournament(self.db, map_id="mirror", config="blue",
+                                                            git_sha="A"*40, engine_version="v1.0.0"))
+        for filters in (dict(config="other"), dict(map_id="missing"), dict(git_sha="b"*40),
+                        dict(engine_version="v9.0.0")):
+            self.assertEqual([], index.query_tournament(self.db, **filters)["rows"])
+        output = subprocess.check_output(
+            [sys.executable, "-B", "-W", "error", "-m", "rwre_client.index", "query-tournament",
+             "--db", self.db, "--config", "red"], cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual(result, json.loads(output))
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_bad_manifest_and_duplicate_seeds(self):
+        for bad in (dict(seeds=[7, 7]), dict(policyName=1), dict(engineVersion="one context per match"),
+                    dict(config=None), dict(contentSha256="bad")):
+            self.write([])
+            (self.root / "ExperimentManifest.json").write_text(json.dumps(dict(self.manifest, **bad)), "utf8")
+            with self.assertRaises(ValueError):
+                paired.tournament_pairs([self.root])
+        (self.root / "ExperimentManifest.json").write_text("{}", "utf8")
+        with self.assertRaises(ValueError):
+            paired.tournament_pairs([self.root])
+
     def test_module_entry_points_and_package_exports(self):
         from rwre_client import rebuild_index
         self.assertIs(index.rebuild_index, rebuild_index)

@@ -212,6 +212,7 @@ internal object ContentPackReader {
                 if (replacements.putIfAbsent(contentId, ContentReplacement(targetPack, targetContent)) != null)
                     reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.contentId", ref = contentId,
                         reason = "Duplicate replacement declaration")
+                inspection?.replacementRows?.put(contentId, index)
             } catch (failure: ContentReadException) {
                 if (inspection == null) throw failure
                 inspection.record(failure.error)
@@ -268,11 +269,17 @@ internal object ContentPackReader {
                     field = "units[$index].file", reason = failure.message ?: "Cannot read unit"))
             }
         }
+        // Record independent declaration failures even if opening/button parsing later aborts the pack.
+        if (inspection != null && units.size == entries.asArray().size()) {
+            for ((unit, target) in replacements) if (unit !in units) {
+                inspection.orphanTargets[unit] = target.targetPackId
+            }
+        }
         inspection?.errors?.firstOrNull()?.let { throw ContentReadException(it) }
         for (pngIdentity in session.capturedPngIdentities()) {
             recordIdentity(pngIdentity)
         }
-        for (contentId in replacements.keys) if (contentId !in units)
+        if (inspection == null) for (contentId in replacements.keys) if (contentId !in units)
             reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "replacements", ref = contentId,
                 reason = "Replacement content is not declared by this package")
         if (dependencies.isEmpty()) for ((id, unit) in units) {

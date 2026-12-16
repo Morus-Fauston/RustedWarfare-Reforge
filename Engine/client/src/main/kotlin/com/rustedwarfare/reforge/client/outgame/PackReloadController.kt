@@ -31,6 +31,39 @@ internal class PackReloadController(
         return true
     }
 
+    private var keepPage: (() -> Boolean)? = null
+    val rebuilding get() = pending && keepPage != null
+
+    fun requestFree(
+        paths: List<Path>,
+        config: SkirmishLaunchConfig,
+        original: Path?,
+        stillHere: () -> Boolean,
+        launch: (ContentPackChoice, SkirmishLaunchConfig) -> Unit,
+    ): Boolean {
+        if (!config.isFreeSandbox || !editable() || !stillHere() || state.busy || pending) return false
+        val coreOnly = paths.isEmpty()
+        if (coreOnly && state.enabledPackages.isNotEmpty()) return false
+        var prepared: ContentPackChoice? = null
+        val publish: (List<LoadedContentPack>) -> Unit = { packs ->
+            check(stillHere()) { "cancelled" }
+            persist(packs)
+        }
+        state.reload(paths, save = if (coreOnly) null else publish, builtIn = coreOnly) { choice ->
+            check(coreOnly || choice.content.packages.none { it.id == DefaultBaseContentPack.ID }) { "reserved" }
+            validateFreeSandbox(config, choice, original)
+            prepared = choice
+        }
+        generation = state.reloadGeneration
+        keepPage = stillHere
+        onLaunch = { if (stillHere()) launch(checkNotNull(prepared), config) }
+        return true
+    }
+
+    fun cancelIfLeft() {
+        if (keepPage?.invoke() == false) cancel()
+    }
+
     fun cancel(): Boolean {
         if (!pending || !state.reloading || generation != state.reloadGeneration) return false
         state.cancel()
@@ -84,6 +117,7 @@ internal class PackReloadController(
         if (state.busy) return
         val launch = onLaunch
         generation = null
+        keepPage = null
         onLaunch = null
         if (!editable() || expected != state.reloadGeneration || state.reloadError != null) return
         publish(state.enabledPackages)
@@ -99,15 +133,10 @@ internal class PackReloadController(
         if (state.reloadError != null) {
             val first = issues.firstOrNull { it.severity == PackSeverity.ERROR || it.severity == PackSeverity.UNSUPPORTED }
             val reason = when (val error = state.reloadError) {
-                "reserved", "saveFailed", "cancelled" -> text[error]
-                else -> first?.let { describe(it) } ?: text["invalid"]
+                "reserved", "saveFailed", "cancelled", "invalid" -> text[error]
+                else -> first?.let { describe(it) } ?: failureDetail()
             }
             lines += if (state.reloadError == "cancelled") reason else text["kept"] + "  " + reason
-            lines += when {
-                first?.field == "dependencies" -> text["missing"]
-                first?.otherPackId != null -> text["resolve"]
-                else -> text["hint"]
-            }
             if (active != null) lines += text["fingerprint"] + "  " + active.fingerprint.take(12)
             issues.filter { it !== first }.forEach { lines += describe(it) }
         }
@@ -135,9 +164,42 @@ internal class PackReloadController(
         }
         val field = listOfNotNull(issue.section, issue.field).joinToString(".")
         val file = issue.file + (issue.line?.let { ":$it" } ?: "")
-        return listOfNotNull(PackReloadStrings[key], issue.packId, issue.otherPackId, file, field,
-            issue.code?.name?.takeUnless { key == "conflict" && it == "IDENTITY_CONFLICT" },
-            issue.reference?.takeIf { it != issue.otherPackId && it.length <= 80 && !it.any(Char::isISOControl) })
-            .joinToString("  ")
+        val text = PackReloadStrings
+        val ownerConflict = issue.reason.startsWith("Duplicate unit must explicitly replace")
+        val peer = if (ownerConflict || issue.severity == PackSeverity.WARNING) "owner" else "other"
+        val title = listOfNotNull(text[key], text["incoming"] + " " + issue.packId,
+            issue.otherPackId?.let { text[peer] + " " + it },
+            issue.winningSourcePackId?.let { text["winner"] + " " + it },
+            file, field, issue.reference?.takeUnless { it == issue.otherPackId }?.let(::safe)).joinToString("  ")
+        val reason = if (ownerConflict) text["duplicate"] else safe(issue.reason)
+        val advice = if (ownerConflict) text["replaceHint"] else safe(issue.suggestion)
+        return title + "\n" + text["reason"] + "  " + reason + "\n" + text["suggest"] + "  " + advice
+    }
+
+    fun failureDetail(): String {
+        val text = PackReloadStrings
+        val raw = state.reloadError ?: return ""
+        if (raw in listOf("invalid", "reserved", "saveFailed", "cancelled")) return text[raw]
+        val reason = when {
+            raw == "Select a sandbox map" -> text["mapMissing"]
+            raw.startsWith("TMX file not found") -> text["missingMap"]
+            raw.contains("; reason=") -> {
+                val cause = safe(raw.substringAfter("; reason="))
+                raw.substringBefore(';').removePrefix("code=") + "  " + cause
+            }
+            else -> safe(raw)
+        }
+        return text["preflight"] + "  " + text["reason"] + "  " + reason + "\n" + text["suggest"] + "  " + text["invalid"]
+    }
+
+    private fun safe(raw: String): String {
+        val clean = raw.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+        val path = absolute.find(clean)
+        val detail = if (path == null) clean else clean.take(path.range.first) + "[" + PackReloadStrings["hiddenPath"] + "]"
+        return detail.take(512)
+    }
+
+    companion object {
+        private val absolute = Regex("""(?i)(?:file:|[a-z]:[\\/]|\\\\|(?<![\w.])/|(?:users|home)[\\/])""")
     }
 }

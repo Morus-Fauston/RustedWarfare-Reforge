@@ -8,12 +8,15 @@ import re
 
 def manifest_identity(manifest, receipt=None):
     """Only the executed manifest identifies the build. Release describes context lifetime."""
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid experiment manifest")
     version, sha = manifest.get("engineVersion"), manifest.get("gitSha")
-    if not isinstance(version, str) or not version.strip():
-        raise ValueError("Missing engineVersion in ExperimentManifest.json")
+    if not isinstance(version, str) or not re.fullmatch(r"v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", version):
+        raise ValueError("Missing or invalid engineVersion in ExperimentManifest.json")
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
         raise ValueError("Expected full 40-digit gitSha in ExperimentManifest.json")
-    if receipt is not None and sha != receipt["effective"].get("gitSha"):
+    sha = sha.lower()
+    if receipt is not None and sha != str(receipt["effective"].get("gitSha")).lower():
         raise ValueError("Manifest gitSha differs from executed input")
     return version, sha
 
@@ -54,10 +57,11 @@ def _result(row, agents, limit):
         outcomes.reverse()
         values.reverse()
     return dict(outcomes=outcomes, values=values, steps=steps, termination=row["termination"],
-                final=row["final_sha256"], players=[row["seat1_player"], row["seat2_player"]])
+                final=row["final_sha256"].lower(), players=[row["seat1_player"], row["seat2_player"]])
 
 
 def _check_scene(scenes, scenario, seed, digest):
+    digest = digest.lower() if isinstance(digest, str) else digest
     if (not isinstance(digest, str) or not re.fullmatch("[0-9a-fA-F]{64}", digest)
             or scenes.setdefault((scenario, seed), digest) != digest):
         raise ValueError(f"Incompatible scenario digest for {scenario} seed {seed}")
@@ -66,15 +70,22 @@ def _check_scene(scenes, scenario, seed, digest):
 def read_slots(roots):
     """Recover both sides from the declared schedule, even if both are missing."""
     build = None
+    attempts = {}
     slots, maps, seats, scenes = {}, {}, {}, {}
     for root in roots:
         doc = json.loads((root / "ExperimentManifest.json").read_bytes())
         build = same_build(build, manifest_identity(doc))
+        if not all(k in doc for k in ("scenarioId", "seeds", "stepsPerSeed", "policyName", "scenarioSha256",
+                                      "contentSha256", "config")) or not isinstance(doc["config"], dict):
+            raise ValueError("Missing or invalid tournament metadata")
+        if not isinstance(doc["contentSha256"], str) or not re.fullmatch("[a-fA-F0-9]{64}", doc["contentSha256"]):
+            raise ValueError("Invalid content digest")
         scenario, seeds, limit = doc["scenarioId"], doc["seeds"], doc["stepsPerSeed"]
         order = doc["policyName"]
         ids = [r["agent_id"] for r in _read(root / "standings.csv", ["agent_id"])]
         if (not isinstance(scenario, str) or not scenario or type(limit) is not int or limit <= 0
                 or not isinstance(seeds, list) or not seeds or any(type(s) is not int for s in seeds)
+                or len(seeds) != len(set(seeds)) or not isinstance(order, str)
                 or len(ids) < 2 or len(ids) != len(set(ids)) or any(not a or a == "DRAW" or "," in a for a in ids)
                 or not order.startswith("RoundRobin(") or not order.endswith(")")):
             raise ValueError("Invalid round-robin schedule")
@@ -83,7 +94,7 @@ def read_slots(roots):
             raise ValueError("Standings differ from declared policies")
         # The manifest hashes its first seed only. A retry can start at a different seed.
         _check_scene(scenes, scenario, seeds[0], doc["scenarioSha256"])
-        fingerprint = (doc["contentSha256"], doc["config"], limit)
+        fingerprint = (doc["contentSha256"].lower(), doc["config"], limit)
         if maps.setdefault(scenario, fingerprint) != fingerprint:
             raise ValueError("Incompatible scenario or configuration")
         schedule = []
@@ -91,7 +102,9 @@ def read_slots(roots):
             for a, b in itertools.combinations(agents, 2):
                 for first, second in ((a, b), (b, a)):
                     schedule.append((seed, first, second))
-                    slots.setdefault((scenario, seed, min(a, b), max(a, b), int(first > second)), None)
+                    key = scenario, seed, min(a, b), max(a, b), int(first > second)
+                    slots.setdefault(key, None)
+                    attempts.setdefault(key, [0, 0])
         required = ("match_index seed seat1_player seat2_player seat1_agent seat2_agent winner_agent "
                     "termination steps_played seat1_value seat2_value final_sha256 scenario_sha256").split()
         for row in _read(root / "matches.csv", required):
@@ -105,10 +118,12 @@ def read_slots(roots):
             if result is not None or row["scenario_sha256"]:
                 _check_scene(scenes, scenario, seed, row["scenario_sha256"])
             key = scenario, seed, min(a, b), max(a, b), int(a > b)
+            attempts[key][0] += 1
+            attempts[key][1] += int(result is None)
             if result is not None:
                 if slots[key] is not None and slots[key] != result:
                     raise ValueError(f"Conflicting successful retries for {key}")
                 slots[key] = result
     if not slots:
         raise ValueError("No tournament inputs")
-    return build, slots
+    return build, slots, attempts

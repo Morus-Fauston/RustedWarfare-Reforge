@@ -83,6 +83,8 @@ class ReloadSandboxTest {
             finish()
             assertSame(current, state.composition)
             val message = reload.summary()
+            assertTrue(message.contains(PackReloadStrings["reason"]) && message.contains(PackReloadStrings["suggest"]))
+            assertTrue(message.contains(PackReloadStrings["owner"]) && message.contains(PackReloadStrings["incoming"]))
             assertTrue(listOf("demo", "extra", "scout.json", "name", "7").all(message::contains), message)
             val badMap = PackReloadController(state, temp.resolve("absent")) { true }
             assertTrue(badMap.request(listOf(base), ::rebuild))
@@ -90,6 +92,8 @@ class ReloadSandboxTest {
             badMap.finish()
             assertNotNull(state.reloadError)
             assertSame(current, state.composition)
+            assertTrue(badMap.summary().contains(PackReloadStrings["reason"]), badMap.summary())
+            assertFalse(badMap.summary().contains(temp.toString()))
             assertEquals(2, starts.size)
         }
     }

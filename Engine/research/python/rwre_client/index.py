@@ -19,10 +19,11 @@ import tempfile
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from . import batch, ledgers, paired
+from .tournament_index import INDEX_SCHEMA_VERSION, check_metadata, query_tournament, rebuild_tournament
 from trace_facts import check_metrics, recompute
 
 INDEX_FORMAT = "rwre-index/1"
-INDEX_SCHEMA_VERSION = 1
+
 
 _ARTIFACT_NAMES = ("ExperimentManifest.json", "match-0.jsonl.gz", "metrics.jsonl", "summary.csv")
 _BUILD_FIELD_PATHS = {
@@ -727,8 +728,8 @@ def rebuild_index(
     plan_occurrences: Counter[str] = Counter()
     prepared_batches: List[Dict[str, Any]] = []
 
-    build = None
     for idx, root in enumerate(roots):
+        build = None
         plan_file = root / "plan.json"
         if not plan_file.is_file():
             raise ValueError(f"Missing bound plan: {plan_file}")
@@ -979,50 +980,22 @@ def rebuild_index(
     return query_summary(resolved_db)
 
 
-def rebuild_tournament(roots, db_path):
-    """Atomically rebuild a side-swap database and join its two assignments in SQL."""
-    roots = [Path(root).resolve() for root in roots]
-    target = Path(db_path).resolve()
-    if any(target == root or root in target.parents for root in roots):
-        raise ValueError("Tournament index must be outside input reports")
-    build, slots = ledgers.read_slots(roots)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(dir=target.parent, prefix=".rwre-tournament-")
-    os.close(fd)
-    try:
-        conn = sqlite3.connect(name)
-        try:
-            conn.execute("""CREATE TABLE matches (
-                map_id TEXT, seed INTEGER, config_a TEXT, config_b TEXT, reversed INTEGER,
-                engine_version TEXT NOT NULL, git_sha TEXT NOT NULL, result_json TEXT,
-                PRIMARY KEY (map_id, seed, config_a, config_b, reversed))""")
-            conn.executemany("INSERT INTO matches VALUES (?,?,?,?,?,?,?,?)", (
-                (*key, *build, _canonical_json(value) if value is not None else None)
-                for key, value in sorted(slots.items())
-            ))
-            conn.commit()
-            pairs = conn.execute("""
-                SELECT map_id, seed, config_a, config_b, f.result_json, r.result_json
-                FROM matches f JOIN matches r USING (map_id, seed, config_a, config_b)
-                WHERE f.reversed=0 AND r.reversed=1 ORDER BY 1,2,3,4
-            """)
-            report = paired._tournament_summary(build, (
-                (m, s, a, b, json.loads(f) if f else None, json.loads(r) if r else None)
-                for m, s, a, b, f, r in pairs
-            ))
-        finally:
-            conn.close()
-        os.replace(name, target)
-        return report
-    finally:
-        Path(name).unlink(missing_ok=True)
-
-
 def _connect_readonly(db_path: Union[Path, str]) -> sqlite3.Connection:
     resolved = Path(db_path).resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Index database not found: {resolved}")
     conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
+    try:
+        check_metadata(conn, INDEX_FORMAT)
+        for version, sha in conn.execute("""
+            SELECT DISTINCT s.engine_version, s.git_sha FROM samples s
+            LEFT JOIN effective_results e USING (batch_id, sample_key)
+            WHERE e.status='complete' OR s.engine_version IS NOT NULL OR s.git_sha IS NOT NULL
+        """):
+            ledgers.manifest_identity(dict(engineVersion=version, gitSha=sha))
+    except (ValueError, sqlite3.DatabaseError) as exc:
+        conn.close()
+        raise ValueError("Invalid or obsolete index, rebuild from original inputs") from exc
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -1103,6 +1076,7 @@ def query_summary(
     scene: Optional[str] = None,
     configuration: Optional[str] = None,
     status: Optional[str] = None,
+    engine_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Query indexed batches, filtered samples, attempt counts, and distinct completed trajectories."""
     conn = _connect_readonly(db_path)
@@ -1118,6 +1092,9 @@ def query_summary(
         if configuration is not None:
             clauses.append("s.configuration = ?")
             params.append(configuration)
+        if engine_version is not None:
+            clauses.append("s.engine_version = ?")
+            params.append(engine_version)
         if status is not None:
             clauses.append("e.status = ?")
             params.append(status)
@@ -1399,6 +1376,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     tournament.add_argument("roots", nargs="+", type=Path)
     tournament.add_argument("--db", required=True, type=Path)
 
+    lookup = sub.add_parser("query-tournament", help="Filter paired results from a read-only tournament index")
+    lookup.add_argument("--db", required=True, type=Path)
+    for flag in ("--engine-version", "--git-sha", "--map-id", "--config"):
+        lookup.add_argument(flag)
+
     p_dump = sub.add_parser("dump", help="Export deterministic normalized snapshot from SQLite index")
     p_dump.add_argument("--db", required=True, type=Path)
 
@@ -1407,6 +1389,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_query.add_argument("--batch-id", default=None)
     p_query.add_argument("--scene", default=None)
     p_query.add_argument("--configuration", default=None)
+    p_query.add_argument("--engine-version")
     p_query.add_argument("--status", default=None)
 
     p_paired = sub.add_parser("paired", help="Compute paired reduction from SQLite index (read-only)")
@@ -1427,6 +1410,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
     elif args.command == "rebuild-tournament":
         out = rebuild_tournament(args.roots, args.db)
+    elif args.command == "query-tournament":
+        out = query_tournament(args.db, engine_version=args.engine_version, git_sha=args.git_sha,
+                               map_id=args.map_id, config=args.config)
     elif args.command == "dump":
         out = dump_snapshot(args.db)
     elif args.command == "query":
@@ -1435,7 +1421,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             batch_id=args.batch_id,
             scene=args.scene,
             configuration=args.configuration,
-            status=args.status,
+            status=args.status, engine_version=args.engine_version,
         )
     else:
         out = paired_summary(args.db, args.left, args.right, batch_id=args.batch_id)
