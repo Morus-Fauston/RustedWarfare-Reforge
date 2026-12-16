@@ -46,6 +46,21 @@ internal object CohortPatrolCoordinator {
             if (activeUnits.isEmpty()) continue
 
             val currentLeg = mission.currentPatrolLeg()
+            val targetLegId = currentLeg?.legId
+            if (targetLegId != null) {
+                for (i in 0 until activeUnits.size) {
+                    val u = activeUnits[i]
+                    val head = u.taskQueue.head ?: continue
+                    if (head.patrolLegId != null && head.patrolLegId != targetLegId) {
+                        val aligned = u.taskQueue.rotatePatrolSegmentToLeg(mission.missionId, targetLegId)
+                        if (aligned !== u.taskQueue) {
+                            u.taskQueue = aligned
+                            state.movePlanning.cancel(u.unitId)
+                            u.cancelRoute()
+                        }
+                    }
+                }
+            }
             val sharedAnchor: Position = currentLeg?.commonAnchor ?: activeUnits[0].taskQueue.head?.target ?: continue
             val perUnitAnchors: Map<String, Position>? = if (currentLeg != null && currentLeg.hasDistinctSlots) {
                 val mapSlots = HashMap<String, Position>(activeUnits.size * 2)
@@ -80,7 +95,7 @@ internal object CohortPatrolCoordinator {
                 }
             }
             val majorityEngaged = engagedCount.toDouble() / effectiveCount >= ENGAGED_HOLD_RATIO
-            if (majorityEngaged && arrivedCount < effectiveCount) continue
+            if (majorityEngaged && status.currentlyInZoneEffectiveCount < effectiveCount) continue
 
             val legCount = maxOf(
                 2,

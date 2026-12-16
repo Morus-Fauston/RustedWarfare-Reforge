@@ -842,6 +842,10 @@ internal class MatchOrderDispatcher(
         immobileMoveMembers.clear()
     }
 
+    internal fun clearLastCommandBatch() {
+        lastCommandBatch = null
+    }
+
     internal fun dispatch(
         selectionAtPress: Set<String> = host.selectedIds,
         applicable: (UnitObservation) -> Boolean = host::isControllable,

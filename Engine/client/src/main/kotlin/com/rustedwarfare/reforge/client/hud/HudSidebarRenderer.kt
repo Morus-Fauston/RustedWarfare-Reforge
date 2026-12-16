@@ -604,7 +604,7 @@ internal class HudSidebarRenderer(
 
         if (card.statBars.isNotEmpty()) {
             val rowLeft = rect.x + leftPad
-            val rowRight = rightEdge
+            val rowRight = rightEdge - 4f
             val labelColW = if (lang == UiLanguage.EN) 40f else 30f
             val colGap = if (lang == UiLanguage.EN) 6f else 8f
             val measuredValW = card.statBars.maxOfOrNull { b ->

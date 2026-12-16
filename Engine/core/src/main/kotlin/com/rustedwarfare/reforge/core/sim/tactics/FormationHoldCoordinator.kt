@@ -23,6 +23,10 @@ internal object FormationHoldCoordinator {
     private const val RETURN_TO_SLOT_THRESHOLD = 18.0
 
     fun recordOnTaskComplete(registry: CohortMissionRegistry, unit: MutableUnit, completedTask: UnitTask) {
+        if (completedTask.actionId.startsWith("form-return:")) {
+            // Preserve the original formation hold anchor even if a return route snapped to a nearby point.
+            return
+        }
         val heading = completedTask.formationTargetHeading?.takeIf { it.isFinite() } ?: return
         val target = completedTask.target ?: return
         if (unit.tasks.size > 1) {
@@ -88,6 +92,21 @@ internal object FormationHoldCoordinator {
         if (CohortReceptionEvaluator.isUnitGloballyDisconnected(context, unit, hold.slot, currentScenario.map)) {
             stepState.cohortMissions.formationHoldByUnit.remove(unit.unitId)
             return
+        }
+        val ownRadius = unit.definition.movementCollision.boundingRadius.coerceAtLeast(6.0)
+        val unitIsAir = unit.definition.movement.type == com.rustedwarfare.reforge.core.content.MovementType.AIR
+        for (other in stepState.units.values) {
+            if (other.unitId == unit.unitId || !other.alive || other.carriedBy != null || other.reclaimed) continue
+            val otherIsAir = other.definition.movement.type == com.rustedwarfare.reforge.core.content.MovementType.AIR
+            if (otherIsAir != unitIsAir) continue
+            val otherRadius = other.definition.movementCollision.boundingRadius.coerceAtLeast(6.0)
+            val minClear = (ownRadius + otherRadius) * 0.85
+            val dx = other.position.x - hold.slot.x
+            val dy = other.position.y - hold.slot.y
+            if (dx * dx + dy * dy < minClear * minClear) {
+                // Slot is temporarily occupied by another unit; wait for it to vacate instead of snapping off-slot.
+                return
+            }
         }
         val returnTask = UnitTask(
             actionId = "form-return:${step.stepIndex}:${unit.unitId}",

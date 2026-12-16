@@ -512,4 +512,127 @@ class EngP032008ClientHudAndTouchRemediationTest {
             assertTrue(misaligned.isEmpty(), "Units failed to align 90° East:\n$diag")
         }
     }
+
+    @Test
+    fun mc2_all_unreachable_formation_preview_disables_touch_confirm_preserves_state_and_ignores_stale_batch() {
+        val defs = ScenarioCatalog.deriveBenchmarkDefinitions(loadPack())
+        val baseMap = ScenarioCatalog.buildCohortVanguardMap()
+        val w = baseMap.widthTiles
+        val h = baseMap.heightTiles
+        val blocked = BooleanArray(w * h) { idx ->
+            val col = idx % w
+            // Block the entire eastern half (col >= w/2) so dragging there yields 100% unreachable gray slots!
+            baseMap.blocking.isBlocked(col, idx / w) || col >= w / 2
+        }
+        val map = MapDefinition(
+            widthTiles = w,
+            heightTiles = h,
+            tileWidth = baseMap.tileWidth,
+            tileHeight = baseMap.tileHeight,
+            tileSets = baseMap.tileSets,
+            groundGids = baseMap.groundGids,
+            blocking = BlockingGrid(w, h, blocked),
+        )
+        val worldW = w.toDouble() * map.tileWidth
+        val worldH = h.toDouble() * map.tileHeight
+        val spawns = listOf(
+            UnitSpawn("t1", "p1", "heavy_vanguard", Position(160.0, 220.0), 0.0),
+            UnitSpawn("t2", "p1", "heavy_vanguard", Position(160.0, 280.0), 0.0),
+        )
+        val scene = ScenarioCatalog.baseScenario("mc2-all-gray", map, defs, spawns)
+        SandboxSession(scene, ClientEvidence.NONE).use { session ->
+            session.selectBox(Position(120.0, 180.0), Position(220.0, 320.0))
+            // First execute ONE valid move so session.lastCommandBatch.accepted > 0 (stale success trap!).
+            assertNotNull(session.move(Position(220.0, 250.0), append = false))
+            assertTrue((session.lastCommandBatch?.accepted ?: 0) >= 2)
+
+            // 1) PC mode: drag entirely inside blocked eastern zone -> must fail, keep preview, NOT exit mode, NOT consume stale accepted!
+            val pcInput = buildInput(session, worldW, worldH, touchControlsProvider = { false })
+            val pcSounds = mutableListOf<String>()
+            val pcInputWithSound = SandboxInput(
+                session = { session },
+                projection = { MapProjection(worldW, worldH, MapArea(0.0, 0.0, worldW, worldH)) },
+                uiPoint = { sx, sy -> Position(sx.toDouble(), worldH - sy.toDouble()) },
+                active = { true },
+                editing = { false },
+                pressed = { false },
+                touchControlsProvider = { false },
+                onAudioCue = { pcSounds += it.name },
+            )
+            assertTrue(pcInputWithSound.keyDown(Input.Keys.F))
+            pcInputWithSound.keyUp(Input.Keys.F)
+            val blockedX = (worldW * 0.80).toInt()
+            assertTrue(pcInputWithSound.touchDown(blockedX, 200, 0, Input.Buttons.LEFT))
+            assertTrue(pcInputWithSound.touchDragged(blockedX, 340, 0))
+            assertTrue(pcInputWithSound.formationDeployState?.preview?.assignments?.none { it.reachable } == true)
+            pcSounds.clear()
+            assertTrue(pcInputWithSound.touchUp(blockedX, 340, 0, Input.Buttons.LEFT))
+            assertTrue(pcInputWithSound.formationDeployMode, "All-unreachable PC deploy must keep FormationDeploy mode open")
+            assertNotNull(pcInputWithSound.formationDeployState?.preview, "All-unreachable PC deploy must keep preview visible")
+            assertTrue("UI_ERROR" in pcSounds && "ORDER_MOVE" !in pcSounds, "All-unreachable PC deploy must play UI_ERROR only: $pcSounds")
+
+            // 2) Touch mode: confirm button validity must be false, and attempting confirm must preserve preview & queueActive!
+            val touchSounds = mutableListOf<String>()
+            val touchInput = SandboxInput(
+                session = { session },
+                projection = { MapProjection(worldW, worldH, MapArea(0.0, 0.0, worldW, worldH)) },
+                uiPoint = { sx, sy -> Position(sx.toDouble(), worldH - sy.toDouble()) },
+                active = { true },
+                editing = { false },
+                pressed = { false },
+                touchControlsProvider = { true },
+                onAudioCue = { touchSounds += it.name },
+            )
+            assertTrue(touchInput.formationInput.beginFormationDeploy())
+            assertTrue(touchInput.touchGestures.onQueueCapsuleDown(9))
+            touchInput.touchGestures.onQueueCapsuleUp(9, inside = true, cancelled = false)
+            assertTrue(touchInput.touchGestures.queueActive)
+            assertTrue(touchInput.touchDown(blockedX, 200, 0, Input.Buttons.LEFT))
+            assertTrue(touchInput.touchDragged(blockedX, 340, 0))
+            assertTrue(touchInput.touchUp(blockedX, 340, 0, Input.Buttons.LEFT))
+            assertFalse(touchInput.touchPlacementConfirmValid, "All-unreachable touch preview must disable confirm button")
+            touchSounds.clear()
+            assertFalse(touchInput.confirmTouchPlacement(keepMode = false), "All-unreachable touch confirm must return false")
+            assertTrue(touchInput.formationDeployMode, "All-unreachable touch confirm must keep FormationDeploy mode")
+            assertTrue(touchInput.touchGestures.queueActive, "All-unreachable touch confirm must NOT consume queueActive")
+            assertTrue("UI_ERROR" in touchSounds && "ORDER_MOVE" !in touchSounds, "Touch confirm failure must play UI_ERROR only: $touchSounds")
+            assertNotNull(pcInput)
+        }
+    }
+
+    @Test
+    fun mc3_building_selection_prioritizes_income_subtitle_over_recent_rally_release_status() {
+        val defs = ScenarioCatalog.deriveBenchmarkDefinitions(loadPack())
+        val map = ScenarioCatalog.buildCohortVanguardMap()
+        val incomeBuildingType = defs.entries.firstOrNull { (_, d) ->
+            d.building != null && (d.income?.credits ?: 0f) > 0.01f
+        }?.key
+        assertNotNull(incomeBuildingType, "Pack must include an income-generating building (e.g. extractor)")
+        val spawns = listOf(
+            UnitSpawn("t1", "p1", "heavy_vanguard", Position(180.0, 220.0), 0.0),
+            UnitSpawn("t2", "p1", "heavy_vanguard", Position(180.0, 280.0), 0.0),
+            UnitSpawn("ext-1", "p1", incomeBuildingType, Position(440.0, 240.0), 0.0),
+        )
+        val scene = ScenarioCatalog.baseScenario("mc3-building-income-priority", map, defs, spawns)
+        SandboxSession(scene, ClientEvidence.NONE).use { session ->
+            // Trigger a fresh rally release event (within the 180-tick display window).
+            session.selectBox(Position(140.0, 180.0), Position(240.0, 320.0))
+            session.rallyWait(Position(180.0, 250.0), tier = RallyThresholdTier.FAST_60, append = false)
+            repeat(5) { session.tick() }
+
+            // Now select the income-generating building immediately (< 180 ticks after release)!
+            session.select(Position(440.0, 240.0))
+            assertEquals(setOf("ext-1"), session.selectedIds)
+            val snap = HudSidebarProjection.project(
+                session = session,
+                menuOpen = false,
+                simPaused = false,
+                activeRate = OfflineRate.entries.first(),
+                language = UiLanguage.ZH,
+            )
+            val card = assertNotNull(snap.selectionCard)
+            assertTrue(card.subtitleIsIncome, "Selected income building must show income subtitle, not rally release status: $card")
+            assertTrue(card.subtitleText?.startsWith("+$") == true, "Expected +$ income subtitle, got ${card.subtitleText}")
+        }
+    }
 }

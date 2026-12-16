@@ -23,6 +23,7 @@ internal class MovementCommandHandoff(
         currentScenario: Scenario,
         stepState: StepState,
         group: GroupMoveRequest?,
+        cohortBatchToken: String? = null,
     ): ActionResult =
         when (action) {
             is PatrolAction -> {
@@ -42,7 +43,8 @@ internal class MovementCommandHandoff(
                     cohortEscort = action.cohortEscort,
                     formationTargetHeading = action.formationTargetHeading,
                 )
-                if (!action.append || unit.tasks.isEmpty()) {
+                val queuedBehindPrior = action.append && unit.tasks.isNotEmpty()
+                if (!queuedBehindPrior) {
                     if (!action.append) clearQueuedTaskGroupsForUnit(unit, stepState)
                     stepState.movePlanning.cancel(unit.unitId)
                     stepState.pendingFlowStart.remove(unit.unitId)
@@ -56,8 +58,9 @@ internal class MovementCommandHandoff(
                     unit = unit,
                     task = rawTask,
                     group = group,
-                    cohortBatchId = action.cohortBatchId,
-                    append = action.append && unit.tasks.isNotEmpty(),
+                    cohortBatchId = cohortBatchToken ?: action.cohortBatchId,
+                    batchAppend = action.append,
+                    queuedBehindPrior = queuedBehindPrior,
                     state = stepState,
                 )
                 if (group != null) stepState.queuedTaskGroups[task.actionId] = group
@@ -106,10 +109,12 @@ internal class MovementCommandHandoff(
                     unit = unit,
                     task = rawTask,
                     group = group,
-                    cohortBatchId = action.cohortBatchId,
-                    append = isQueuedAppend,
+                    cohortBatchId = cohortBatchToken ?: action.cohortBatchId,
+                    batchAppend = action.append,
+                    queuedBehindPrior = isQueuedAppend,
                     state = stepState,
                 )
+                if (group != null) stepState.queuedTaskGroups[task.actionId] = group
                 unit.taskQueue = (if (isQueuedAppend) unit.taskQueue else UnitTaskQueue()).append(task)
                 ActionResult.Accepted(action.actionId)
             }
@@ -214,6 +219,8 @@ internal class MovementCommandHandoff(
                 ) return dispatcher.reject(action, "invalid-target", "Target is outside the map")
                 if (UnitLocomotion.movement(unit).moveSpeed <= 0.0)
                     return dispatcher.reject(action, "immobile-unit", "Unit cannot move")
+                if (append && unit.taskQueue.size >= 29)
+                    return dispatcher.reject(action, "queue-full", "Task queue is full")
                 val isQueuedAppend = append && unit.tasks.isNotEmpty()
                 val batchId = if (action is MoveAction) action.cohortBatchId else (action as AttackMoveAction).cohortBatchId
                 val formationHeading = if (action is MoveAction) action.formationTargetHeading else (action as AttackMoveAction).formationTargetHeading
@@ -231,8 +238,9 @@ internal class MovementCommandHandoff(
                         unit = unit,
                         task = rawTask,
                         group = group,
-                        cohortBatchId = batchId,
-                        append = true,
+                        cohortBatchId = cohortBatchToken ?: batchId,
+                        batchAppend = append,
+                        queuedBehindPrior = true,
                         state = stepState,
                     )
                     if (group != null) stepState.queuedTaskGroups[task.actionId] = group
@@ -243,8 +251,9 @@ internal class MovementCommandHandoff(
                         unit = unit,
                         task = rawTask,
                         group = group,
-                        cohortBatchId = batchId,
-                        append = false,
+                        cohortBatchId = cohortBatchToken ?: batchId,
+                        batchAppend = append,
+                        queuedBehindPrior = false,
                         state = stepState,
                     )
                     if (group != null && kind == UnitTaskKind.ATTACK_MOVE) {
@@ -806,6 +815,72 @@ internal class MovementCommandHandoff(
                 )
             }
         }
+    }
+
+    internal fun preValidateCohortBatchUnit(
+        action: Action,
+        actor: Player,
+        append: Boolean,
+        includeScheduled: Boolean = true,
+    ): SimulationError? {
+        val unit = when (val access = dispatcher.resolveCommandActor(action, actor)) {
+            is CommandDispatcher.CommandActor.Available -> access.unit
+            is CommandDispatcher.CommandActor.Denied -> return access.error
+        }
+        if (!unit.alive) return SimulationError("inactive-unit", "Unit is not active")
+        if (unit.carriedBy != null) return SimulationError("unit-unavailable", "Unit is not available")
+        if (unit.attachment != null) return SimulationError("attached-unit", "Use the chassis to control its slot")
+        if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+            return SimulationError("immobile-unit", "Unit cannot move")
+        }
+        if (append) {
+            var depth = unit.taskQueue.size
+            val targetStep = action.atStep
+            if (includeScheduled && targetStep != null) {
+                for (sched in context.currentStepState.scheduledActions) {
+                    if (sched.unitId != action.unitId) continue
+                    val schedStep = sched.atStep ?: continue
+                    if (schedStep > targetStep) continue
+                    depth = when (sched) {
+                        is StopAction -> 0
+                        is MoveAction -> if (sched.append) depth + 1 else 1
+                        is AttackMoveAction -> if (sched.append) depth + 1 else 1
+                        is PatrolAction -> if (sched.append) depth + 1 else 1
+                        is RallyWaitAction -> if (sched.append) depth + 1 else 1
+                        is GuardAction -> if (sched.append) depth + 1 else 1
+                        is AttackAction -> if (sched.append) depth + 1 else 1
+                        is BuildAction -> if (sched.append) depth + 1 else 1
+                        is RepairUnitAction -> if (sched.append) depth + 1 else 1
+                        is ReclaimUnitAction -> if (sched.append) depth + 1 else 1
+                        is LoadAction -> if (sched.append) depth + 1 else 1
+                        else -> depth
+                    }
+                }
+            }
+            if (depth >= 29) return SimulationError("queue-full", "Task queue is full")
+        }
+        return null
+    }
+
+    internal fun preValidateScheduledCohortBatch(batchActions: List<Action>, scenario: Scenario): SimulationError? {
+        if (batchActions.isEmpty()) return null
+        if (context.matchRules.isMatchFinished) return SimulationError("match-finished", "Match has already finished")
+        val firstActorId = batchActions[0].actorPlayerId
+        if (context.matchRules.isPlayerEliminated(firstActorId)) return SimulationError("player-eliminated", "Player has been eliminated")
+        val actor = scenario.players.firstOrNull { it.playerId == firstActorId }
+            ?: return SimulationError("unknown-actor", "Actor is not a declared player")
+        for (i in 0 until batchActions.size) {
+            val act = batchActions[i]
+            val append = when (act) {
+                is MoveAction -> act.append
+                is AttackMoveAction -> act.append
+                is PatrolAction -> act.append
+                is RallyWaitAction -> act.append
+                else -> false
+            }
+            preValidateCohortBatchUnit(act, actor, append, includeScheduled = false)?.let { return it }
+        }
+        return null
     }
 
     private fun isSlenderNonInPlaceHull(unit: MutableUnit): Boolean =

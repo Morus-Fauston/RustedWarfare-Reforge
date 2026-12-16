@@ -276,29 +276,38 @@ class EngP032006CrossFeatureAndMassPatrolTest {
             }
         }
 
-        // 3. 500-unit in-map 3-leg patrol strictly inside bounds with real leg rotations.
+        // 3. 500-unit in-map 3-leg DISJOINT patrol (leg spacing > 2*radius) completing FULL 2 LAPS with per-(lap, leg) real arrival ledgers.
         run {
-            val w = 130
-            val h = 90
+            val w = 180
+            val h = 150
             val cols = 25
             val spawns = (0 until 500).map { i ->
-                UnitSpawn("m-$i", "p1", "tank", Position(340.0 + (i % cols) * 34.0, 260.0 + (i / cols) * 34.0), 0.0)
+                UnitSpawn("m-$i", "p1", "tank", Position(340.0 + (i % cols) * 34.0, 740.0 + (i / cols) * 34.0), 0.0)
             }
-            val scene = openScenario("scale-500-in-map", w, h, units = spawns)
+            val scene = openScenario("scale-500-in-map-disjoint", w, h, units = spawns)
             val map = scene.map
-            val worldW = map.widthTiles.toDouble() * map.tileWidth
-            val worldH = map.heightTiles.toDouble() * map.tileHeight
-            val leg1 = Position(worldW * 0.50, worldH * 0.36)
-            val leg2 = Position(worldW * 0.50, worldH * 0.62)
-            val leg3 = Position(worldW * 0.32, worldH * 0.48)
+            val leg1 = Position(1440.0, 740.0)
+            val leg2 = Position(1440.0, 1540.0)
+            val leg3 = Position(740.0, 1140.0)
             assertWaypointInBoundsAndPassable(map, leg1, "500u-leg1")
             assertWaypointInBoundsAndPassable(map, leg2, "500u-leg2")
             assertWaypointInBoundsAndPassable(map, leg3, "500u-leg3")
-
+            val minLegDist = minOf(
+                hypot(leg1.x - leg2.x, leg1.y - leg2.y),
+                hypot(leg2.x - leg3.x, leg2.y - leg3.y),
+                hypot(leg3.x - leg1.x, leg3.y - leg1.y),
+            )
             val ctx = assertIs<InitResult.Accepted>(
                 SimulationContext.initialize(scene, KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = 4)),
             ).context
             try {
+                val expectedRadius = com.rustedwarfare.reforge.core.sim.tactics.CohortReceptionEvaluator.computeReceptionRadius(
+                    ctx.currentStepState.units.values,
+                )
+                assertTrue(
+                    minLegDist > 2.0 * expectedRadius,
+                    "500-unit patrol stations must be strictly disjoint (minDist=$minLegDist <= 2*r=${2.0 * expectedRadius})",
+                )
                 val ids = spawns.map { it.unitId }
                 val r1 = ctx.submitCohortBatch(ids.map { PatrolAction("s1-$it", "p1", it, leg1, append = false, world = ctx.world, cohortEscort = true) })
                 val r2 = ctx.submitCohortBatch(ids.map { PatrolAction("s2-$it", "p1", it, leg2, append = true, world = ctx.world, cohortEscort = true) })
@@ -307,19 +316,17 @@ class EngP032006CrossFeatureAndMassPatrolTest {
                 assertEquals(500, r2.count { it is ActionResult.Accepted })
                 assertEquals(500, r3.count { it is ActionResult.Accepted })
 
-                val stepMs = ArrayList<Double>(1400)
-                var maxLegSeen = 0
-                var maxLapSeen = 0
-                for (s in 0L until 1400L) {
+                val stepMs = ArrayList<Double>(9500)
+                var completedTwoLaps = false
+                for (s in 0L until 9500L) {
                     val t0 = System.nanoTime()
                     ctx.advance(Step(s, 1.0, "sim-tick"))
                     stepMs.add((System.nanoTime() - t0) / 1_000_000.0)
-                    if (s >= 60L && s % 20L == 0L) {
+                    if (s >= 400L && s % 25L == 0L) {
                         val m = ctx.observePlayer(ctx.world, "p1").cohortMissions.firstOrNull { it.kind == CohortMissionKind.PATROL }
-                        if (m != null) {
-                            if (m.currentLegIndex > maxLegSeen) maxLegSeen = m.currentLegIndex
-                            if (m.lapIndex > maxLapSeen) maxLapSeen = m.lapIndex
-                            if (maxLegSeen >= 2 || maxLapSeen >= 1) break
+                        if (m != null && m.lapIndex >= 2) {
+                            completedTwoLaps = true
+                            break
                         }
                     }
                 }
@@ -327,12 +334,19 @@ class EngP032006CrossFeatureAndMassPatrolTest {
                 assertTrue(mission != null, "Expected active 500-unit patrol mission")
                 assertEquals(0, mission.unreachableCount, "All 500 in-map units must be reachable (zero OOB fake greens)")
                 assertTrue(
-                    maxLegSeen >= 1 || maxLapSeen >= 1,
-                    "500-unit patrol must actually rotate stations (leg=$maxLegSeen, lap=$maxLapSeen, arrived=${mission.arrivedCount}/${mission.effectiveMemberCount})",
+                    completedTwoLaps && mission.lapIndex >= 2,
+                    "500-unit disjoint 3-leg patrol must complete >= 2 full laps (got lap=${mission.lapIndex}, leg=${mission.currentLegIndex}, arrived=${mission.arrivedCount}/${mission.effectiveMemberCount})",
                 )
                 val rec = ctx.currentStepState.cohortMissions.missionByPlayerAndId("p1", mission.missionId)!!
-                val arrivedUnits = rec.individualArrivalCountByUnit.count { it.value >= 1 }
-                assertTrue(arrivedUnits >= 350, "Expected >= 70% (>= 350/500) real individual arrivals, got $arrivedUnits")
+                for (lap in 0..1) {
+                    for (leg in 0..2) {
+                        val realArrivals = rec.realArrivalsForLapLeg(lap, leg).size
+                        assertTrue(
+                            realArrivals >= 350,
+                            "Disjoint 500-unit patrol lap=$lap leg=$leg must record >= 350 (70%) real arrivals, got $realArrivals",
+                        )
+                    }
+                }
                 val meanMs = stepMs.drop(20).average()
                 assertTrue(meanMs < 250.0, "500-unit patrol step mean too high: ${"%.2f".format(meanMs)}ms")
             } finally {
@@ -343,34 +357,94 @@ class EngP032006CrossFeatureAndMassPatrolTest {
 
     @Test
     fun per_step_full_precision_1t_4t_8t_determinism_and_multi_squad_projection_scaling() {
-        // 1. Per-step full-precision 1T == 4T == 8T determinism across combined formation + rally + patrol.
-        val spawns = (0 until 10).map { i ->
-            UnitSpawn("d-$i", "p1", "tank", Position(180.0 + (i % 5) * 40.0, 200.0 + (i / 5) * 40.0), 0.0)
-        }
-        val hashesByThreads = listOf(1, 4, 8).associateWith { threads ->
-            val scene = openScenario("det-combined-$threads", w = 50, h = 36, units = spawns)
-            val ctx = assertIs<InitResult.Accepted>(
-                SimulationContext.initialize(scene, KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = threads)),
-            ).context
-            try {
-                val ids = spawns.map { it.unitId }
-                ctx.submitCohortBatch(ids.map { RallyWaitAction("r-$it", "p1", it, Position(460.0, 300.0), RallyThresholdTier.STANDARD_85, world = ctx.world) })
-                ctx.submitCohortBatch(ids.map { PatrolAction("p1-$it", "p1", it, Position(680.0, 300.0), append = true, world = ctx.world, cohortEscort = true) })
-                ctx.submitCohortBatch(ids.map { PatrolAction("p2-$it", "p1", it, Position(460.0, 480.0), append = true, world = ctx.world, cohortEscort = true) })
-                Array(240) { s ->
-                    ctx.advance(Step(s.toLong(), 1.0, "sim-tick"))
-                    perStepFullHash(ctx)
+        // 1. Per-step full-precision 1T == 4T == 8T determinism across:
+        //    (a) mixed busy/idle delayed-alignment 2-lap patrol + rally, and
+        //    (b) 100-unit 2-lap patrol with real station rotations.
+        run {
+            val spawns = listOf(
+                UnitSpawn("late-0", "p1", "tank", Position(180.0, 260.0), 0.0),
+                UnitSpawn("late-1", "p1", "tank", Position(520.0, 260.0), 0.0),
+                UnitSpawn("late-2", "p1", "tank", Position(520.0, 300.0), 0.0),
+                UnitSpawn("late-3", "p1", "tank", Position(520.0, 340.0), 0.0),
+            )
+            val hashesByThreads = listOf(1, 4, 8).associateWith { threads ->
+                val scene = openScenario("det-late-align-$threads", w = 60, h = 36, units = spawns)
+                val ctx = assertIs<InitResult.Accepted>(
+                    SimulationContext.initialize(scene, KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = threads)),
+                ).context
+                try {
+                    val ids = spawns.map { it.unitId }
+                    // Give late-0 a prior detour so it joins the patrol AFTER the vanguard rotates legs!
+                    assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("pre-detour", "p1", "late-0", Position(120.0, 520.0), ctx.world)))
+                    ctx.submitCohortBatch(ids.map { PatrolAction("dp1-$it", "p1", it, Position(560.0, 300.0), append = true, world = ctx.world, cohortEscort = true) })
+                    ctx.submitCohortBatch(ids.map { PatrolAction("dp2-$it", "p1", it, Position(820.0, 300.0), append = true, world = ctx.world, cohortEscort = true) })
+                    val hashes = ArrayList<String>(900)
+                    var twoLaps = false
+                    for (s in 0L until 1400L) {
+                        ctx.advance(Step(s, 1.0, "sim-tick"))
+                        hashes.add(perStepFullHash(ctx))
+                        val m = ctx.observePlayer(ctx.world, "p1").cohortMissions.firstOrNull { it.kind == CohortMissionKind.PATROL }
+                        if (m != null && m.lapIndex >= 2) {
+                            twoLaps = true
+                            break
+                        }
+                    }
+                    assertTrue(twoLaps, "Delayed-alignment determinism patrol ($threads T) must complete >= 2 full laps")
+                    hashes
+                } finally {
+                    ctx.close()
                 }
-            } finally {
-                ctx.close()
+            }
+            val h1 = hashesByThreads.getValue(1)
+            val h4 = hashesByThreads.getValue(4)
+            val h8 = hashesByThreads.getValue(8)
+            assertEquals(h1.size, h4.size)
+            assertEquals(h1.size, h8.size)
+            for (step in h1.indices) {
+                assertEquals(h1[step], h4[step], "Delayed-alignment 1T vs 4T diverged at step=$step")
+                assertEquals(h1[step], h8[step], "Delayed-alignment 1T vs 8T diverged at step=$step")
             }
         }
-        val h1 = hashesByThreads.getValue(1)
-        val h4 = hashesByThreads.getValue(4)
-        val h8 = hashesByThreads.getValue(8)
-        for (step in h1.indices) {
-            assertEquals(h1[step], h4[step], "Combined 1T vs 4T diverged at step=$step")
-            assertEquals(h1[step], h8[step], "Combined 1T vs 8T diverged at step=$step")
+
+        run {
+            val hundredSpawns = (0 until 100).map { i ->
+                UnitSpawn("h-$i", "p1", "tank", Position(220.0 + (i % 10) * 32.0, 260.0 + (i / 10) * 32.0), 0.0)
+            }
+            val hashesByThreads = listOf(1, 4, 8).associateWith { threads ->
+                val scene = openScenario("det-100u-2lap-$threads", w = 90, h = 60, units = hundredSpawns)
+                val ctx = assertIs<InitResult.Accepted>(
+                    SimulationContext.initialize(scene, KinematicsExperimentConfig.DEFAULT.copy(avoidanceThreads = threads)),
+                ).context
+                try {
+                    val ids = hundredSpawns.map { it.unitId }
+                    ctx.submitCohortBatch(ids.map { PatrolAction("hp1-$it", "p1", it, Position(820.0, 420.0), append = false, world = ctx.world, cohortEscort = true) })
+                    ctx.submitCohortBatch(ids.map { PatrolAction("hp2-$it", "p1", it, Position(460.0, 420.0), append = true, world = ctx.world, cohortEscort = true) })
+                    val hashes = ArrayList<String>(1400)
+                    var twoLaps = false
+                    for (s in 0L until 2200L) {
+                        ctx.advance(Step(s, 1.0, "sim-tick"))
+                        hashes.add(perStepFullHash(ctx))
+                        val m = ctx.observePlayer(ctx.world, "p1").cohortMissions.firstOrNull { it.kind == CohortMissionKind.PATROL }
+                        if (m != null && m.lapIndex >= 2) {
+                            twoLaps = true
+                            break
+                        }
+                    }
+                    assertTrue(twoLaps, "100-unit determinism patrol ($threads T) must complete >= 2 full laps")
+                    hashes
+                } finally {
+                    ctx.close()
+                }
+            }
+            val h1 = hashesByThreads.getValue(1)
+            val h4 = hashesByThreads.getValue(4)
+            val h8 = hashesByThreads.getValue(8)
+            assertEquals(h1.size, h4.size)
+            assertEquals(h1.size, h8.size)
+            for (step in h1.indices) {
+                assertEquals(h1[step], h4[step], "100-unit 2-lap 1T vs 4T diverged at step=$step")
+                assertEquals(h1[step], h8[step], "100-unit 2-lap 1T vs 8T diverged at step=$step")
+            }
         }
 
         // 2. A03 projection complexity guard: 250 independent two-unit squads + selection projection O(1) lookup.

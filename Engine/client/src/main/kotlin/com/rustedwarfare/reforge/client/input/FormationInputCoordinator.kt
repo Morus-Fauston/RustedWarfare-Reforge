@@ -201,7 +201,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
         val st = input.reconciledState() as? TargetSelectionState.FormationDeploy ?: return false
         val preview = st.preview ?: return false
         val anchor = st.anchorWorld ?: return false
-        if (preview.assignments.isEmpty()) {
+        if (preview.assignments.none { it.reachable }) {
             input.onAudioCue(ClientUiSoundCue.UI_ERROR)
             return false
         }
@@ -214,7 +214,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
             cohortEscort = true,
             members = st.members,
         )
-        val accepted = st.session.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+        val accepted = if (res == null) 0 else (st.session.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0)
         if (accepted > 0) {
             if (input.isTouchControls && append) input.touchGestures.markQueueConsumed()
             input.onAudioCue(
@@ -321,7 +321,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
             return true
         }
         val preview = updated.preview
-        if (preview != null && preview.assignments.isNotEmpty()) {
+        if (preview != null && preview.assignments.any { it.reachable }) {
             val spec = buildSpec(updated, press.anchorWorld)
             val res = current.deployFormation(
                 spec = spec,
@@ -330,7 +330,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
                 cohortEscort = true,
                 members = press.members,
             )
-            val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+            val accepted = if (res == null) 0 else (current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0)
             if (accepted > 0) {
                 input.onAudioCue(
                     if (updated.orderKind == UnitTaskKind.ATTACK_MOVE) ClientUiSoundCue.ORDER_ATTACK_ALT else ClientUiSoundCue.ORDER_MOVE,
@@ -366,7 +366,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
                 cohortEscort = true,
                 members = press.members,
             )
-            val accepted = current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0
+            val accepted = if (res == null) 0 else (current.lastCommandBatch?.accepted ?: if (res is ActionResult.Accepted) 1 else 0)
             if (accepted > 0) {
                 if (input.isTouchControls && press.append) input.touchGestures.markQueueConsumed()
                 input.onAudioCue(ClientUiSoundCue.ORDER_MOVE)

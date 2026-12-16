@@ -730,7 +730,10 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stats.eliminationReason = reason
         stats.eliminatedAtStep = stepIndex
         val removedScheduled = stepRuntime.currentStepState.scheduledActions.filter { it.actorPlayerId == playerId }
-        for (act in removedScheduled) stepRuntime.currentStepState.scheduledActionGroups.remove(act)
+        for (act in removedScheduled) {
+            stepRuntime.currentStepState.scheduledActionGroups.remove(act)
+            stepRuntime.currentStepState.scheduledActionBatchTokens.remove(act)
+        }
         stepRuntime.currentStepState.scheduledActions.removeAll { it.actorPlayerId == playerId }
         stepRuntime.currentStepState.blueprintPool = stepRuntime.currentStepState.blueprintPool.removeOwner(playerId)
         stepRuntime.currentStepState.destroyedBuildingLog = stepRuntime.currentStepState.destroyedBuildingLog.removeOwner(playerId)

@@ -100,7 +100,10 @@ internal class MatchCohortDispatcher(
         members: Set<String> = host.selectedIds,
     ): ActionResult? {
         val batchId = if (members.size > 1) "cohort-rally-${host.nextActionId()}" else null
-        val res = orders.dispatch(members, orders::canMove) { id ->
+        val moveGroup = if (cohortEscort && members.size >= 2) {
+            host.requestGroupMove(members, position, cohortEscort = true)
+        } else null
+        val res = orders.dispatch(members, orders::canMove, moveGroup = moveGroup) { id ->
             RallyWaitAction(
                 actionId = host.nextActionId(),
                 actorPlayerId = host.localPlayerId,
@@ -153,9 +156,13 @@ internal class MatchCohortDispatcher(
     ): ActionResult? {
         if (!host.isOpen) return null
         val plan = previewFormation(spec, members)
-        if (plan.assignments.isEmpty()) return null
+        if (plan.assignments.isEmpty()) {
+            orders.clearLastCommandBatch()
+            return null
+        }
         val reachableAssignments = plan.assignments.filter { it.reachable }
         if (reachableAssignments.isEmpty()) {
+            orders.clearLastCommandBatch()
             host.updateFeedback("path-unreachable", rejected = true)
             return null
         }

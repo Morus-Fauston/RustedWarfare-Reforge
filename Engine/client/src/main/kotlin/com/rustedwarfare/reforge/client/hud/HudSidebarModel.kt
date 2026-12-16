@@ -342,7 +342,8 @@ internal object HudSidebarProjection {
             subtitle = "▲ ${UiStrings.get("charging", language)}"
             subWarn = true
         } else {
-            val cohortStatus = resolveCohortMissionSubtitle(session, language)
+            val isBuilding = session.isBuilding(primary.typeId)
+            val cohortStatus = if (isBuilding) null else resolveCohortMissionSubtitle(session, language)
             if (cohortStatus != null) {
                 subtitle = cohortStatus.first
                 subWarn = cohortStatus.second

@@ -99,6 +99,7 @@ internal data class StepState(
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
+    var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
     var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
     var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
     var interceptableDirty: Boolean = true,
@@ -218,6 +219,9 @@ internal data class StepState(
         val forkedScheduledGroups = (recycleFrom?.scheduledActionGroups?.also { it.clear() } ?: IdentityHashMap(scheduledActionGroups.size)).also {
             if (scheduledActionGroups.isNotEmpty()) it.putAll(scheduledActionGroups)
         }
+        val forkedScheduledBatchTokens = (recycleFrom?.scheduledActionBatchTokens?.also { it.clear() } ?: IdentityHashMap(scheduledActionBatchTokens.size)).also {
+            if (scheduledActionBatchTokens.isNotEmpty()) it.putAll(scheduledActionBatchTokens)
+        }
         val forkedQueuedGroups = (recycleFrom?.queuedTaskGroups?.also { it.clear() } ?: HashMap(queuedTaskGroups.size)).also {
             if (queuedTaskGroups.isNotEmpty()) it.putAll(queuedTaskGroups)
         }
@@ -260,6 +264,7 @@ internal data class StepState(
             unmaterializedObservations = forkedUnmaterialized,
             scheduledActions = reuseList(recycleFrom?.scheduledActions, scheduledActions),
             scheduledActionGroups = forkedScheduledGroups,
+            scheduledActionBatchTokens = forkedScheduledBatchTokens,
             queuedTaskGroups = forkedQueuedGroups,
             movePlanning = movePlanning.fork(planningRollback),
             flowFields = flowFields.fork(planningRollback),
@@ -333,6 +338,7 @@ internal data class StepState(
         unmaterializedObservations.clear()
         scheduledActions.clear()
         scheduledActionGroups.clear()
+        scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
         passageTracker.clear()
@@ -634,7 +640,10 @@ internal class CandidateStep(
         }
         if (actions.isNotEmpty()) {
             state.scheduledActions.removeAll(actions.toSet())
-            for (act in actions) state.scheduledActionGroups.remove(act)
+            for (act in actions) {
+                state.scheduledActionGroups.remove(act)
+                state.scheduledActionBatchTokens.remove(act)
+            }
         }
         if (state.queuedTaskGroups.isNotEmpty()) {
             val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)

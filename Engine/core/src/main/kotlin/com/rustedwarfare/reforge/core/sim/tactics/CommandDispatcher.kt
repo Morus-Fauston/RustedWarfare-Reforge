@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.core.sim.units.*
  * [SandboxCommandExecutor].
  */
 internal class CommandDispatcher(private val context: SimulationContext) {
-    private sealed interface CommandActor {
+    internal sealed interface CommandActor {
         data class Available(val unit: MutableUnit) : CommandActor
         data class Denied(val error: SimulationError) : CommandActor
     }
@@ -121,7 +121,17 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         )
     }
 
-    fun submit(action: Action, group: GroupMoveRequest?): ActionResult {
+    internal fun preValidateCohortBatchUnit(
+        action: Action,
+        actor: Player,
+        append: Boolean,
+        includeScheduled: Boolean = true,
+    ): SimulationError? = movementHandoff.preValidateCohortBatchUnit(action, actor, append, includeScheduled)
+
+    internal fun preValidateScheduledCohortBatch(batchActions: List<Action>, scenario: Scenario): SimulationError? =
+        movementHandoff.preValidateScheduledCohortBatch(batchActions, scenario)
+
+    fun submit(action: Action, group: GroupMoveRequest?, cohortBatchToken: String? = null): ActionResult {
         if (context.isClosed) return ActionResult.Rejected(action.actionId, SimulationError("closed", "Simulation is closed"))
         if (action.world !== context.activeWorldOrNull) return reject(action, "stale-world", "Action belongs to a different world")
         if (!SimulationContext.isValidActionId(action.actionId)) return reject(action, "invalid-id", "Invalid action ID")
@@ -219,6 +229,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is MoveAction -> action.target
             is AttackMoveAction -> action.target
             is PatrolAction -> action.target
+            is RallyWaitAction -> action.target
             else -> null
         }
         val groupTargetMatches = group != null && groupClick != null && (
@@ -290,12 +301,15 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (group != null) {
                 context.currentStepState.scheduledActionGroups[action] = group
             }
+            if (cohortBatchToken != null) {
+                context.currentStepState.scheduledActionBatchTokens[action] = cohortBatchToken
+            }
             return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
         }
-        return applyAction(action, group = group)
+        return applyAction(action, group = group, cohortBatchToken = cohortBatchToken)
     }
 
-    private fun resolveCommandActor(action: Action, actor: Player): CommandActor {
+    internal fun resolveCommandActor(action: Action, actor: Player): CommandActor {
         fun denied(code: String, message: String) = CommandActor.Denied(SimulationError(code, message))
         fun unavailable() = denied("unit-unavailable", "Unit is not available")
         val input = checkNotNull(context.currentScenario)
@@ -393,7 +407,12 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         } else null
     }
 
-    fun applyAction(action: Action, executionStep: Long? = null, group: GroupMoveRequest? = null): ActionResult {
+    fun applyAction(
+        action: Action,
+        executionStep: Long? = null,
+        group: GroupMoveRequest? = null,
+        cohortBatchToken: String? = null,
+    ): ActionResult {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
@@ -516,7 +535,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is ProduceAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, action.unitNonce)
             is CancelProductionAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, null)
             is PatrolAction, is RallyWaitAction, is GuardAction, is AttackAction, is SelectAction, is StopAction, is HoldPositionAction, is MoveAction, is AttackMoveAction ->
-                movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group)
+                movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group, cohortBatchToken)
         }
         val result = when (rawResult) {
             is ActionResult.Accepted -> rawResult

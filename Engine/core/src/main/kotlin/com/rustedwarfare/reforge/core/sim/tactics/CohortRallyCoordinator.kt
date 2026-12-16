@@ -9,6 +9,7 @@ import com.rustedwarfare.reforge.core.sim.CohortMissionKind
 import com.rustedwarfare.reforge.core.sim.RallyReleaseReason
 import com.rustedwarfare.reforge.core.sim.RallyThresholdTier
 import com.rustedwarfare.reforge.core.sim.SimulationContext
+import com.rustedwarfare.reforge.core.sim.UnitTask
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
@@ -161,28 +162,20 @@ internal object CohortRallyCoordinator {
         }
         if (allActiveUnits.isEmpty()) return
 
-        if (mission.rallyReleaseReason == RallyReleaseReason.RELEASED_MANUALLY) {
-            releaseMission(
-                units = allActiveUnits,
-                mission = mission,
-                reason = RallyReleaseReason.RELEASED_MANUALLY,
-                executionStep = executionStep,
-                arrivedCount = mission.currentlyInZoneUnitIds.count { it in mission.activeMembers },
-                effectiveCount = (allActiveUnits.size - mission.unreachableUnitIds.count { it in mission.activeMembers }).coerceAtLeast(0),
-                state = state,
-                registry = registry,
-            )
-            return
-        }
+        val manualReleasePending = mission.rallyReleaseReason == RallyReleaseReason.RELEASED_MANUALLY
+        if (!manualReleasePending && rallyHeadUnits.isEmpty()) return
 
-        if (rallyHeadUnits.isEmpty()) return
-
-        if (mission.rallyStartedStep < 0L) {
+        if (!manualReleasePending && mission.rallyStartedStep < 0L) {
             mission.rallyStartedStep = executionStep
             registry.bumpPlayerRevision(mission.actorPlayerId)
         }
 
-        val anchor = mission.rallyAnchor ?: rallyHeadUnits[0].taskQueue.head?.target ?: return
+        val anchor = mission.rallyAnchor
+            ?: rallyHeadUnits.firstOrNull()?.taskQueue?.head?.target
+            ?: allActiveUnits.firstOrNull()?.taskQueue?.tasks?.firstOrNull {
+                it.kind == UnitTaskKind.RALLY_WAIT && it.cohortMissionId == mission.missionId
+            }?.target
+            ?: return
         val effectiveMembers = ArrayList<MutableUnit>(allActiveUnits.size)
         val unreachableNow = HashSet<String>()
         for (i in 0 until allActiveUnits.size) {
@@ -268,6 +261,25 @@ internal object CohortRallyCoordinator {
             }
         }
 
+        if (manualReleasePending) {
+            val reportedArrived = if (mission.rallyTier == RallyThresholdTier.FULL_100) {
+                currentlyInZoneEffectiveCount
+            } else {
+                arrivedEffectiveCount
+            }
+            releaseMission(
+                units = allActiveUnits,
+                mission = mission,
+                reason = RallyReleaseReason.RELEASED_MANUALLY,
+                executionStep = executionStep,
+                arrivedCount = reportedArrived,
+                effectiveCount = effectiveMembers.size,
+                state = state,
+                registry = registry,
+            )
+            return
+        }
+
         if (reachedThreshold) {
             val reportedArrived = if (mission.rallyTier == RallyThresholdTier.FULL_100) {
                 currentlyInZoneEffectiveCount
@@ -315,8 +327,17 @@ internal object CohortRallyCoordinator {
         return false
     }
 
-    private fun isPreRallyPointMarch(kind: UnitTaskKind): Boolean =
-        kind == UnitTaskKind.MOVE || kind == UnitTaskKind.ATTACK_MOVE
+    private fun isSameCohortPreRallyMove(
+        task: UnitTask,
+        rallyMission: CohortMissionRecord,
+        registry: CohortMissionRegistry,
+    ): Boolean {
+        if (task.kind != UnitTaskKind.MOVE && task.kind != UnitTaskKind.ATTACK_MOVE) return false
+        val preMid = task.cohortMissionId ?: return false
+        val preMission = registry.missionByPlayerAndId(rallyMission.actorPlayerId, preMid) ?: return false
+        return preMission.initialMemberIds.size >= 2 &&
+            preMission.initialMemberIds == rallyMission.initialMemberIds
+    }
 
     private fun releaseMission(
         units: List<MutableUnit>,
@@ -337,14 +358,19 @@ internal object CohortRallyCoordinator {
             val rallyIdx = tasks.indexOfFirst { it.kind == UnitTaskKind.RALLY_WAIT && it.cohortMissionId == mission.missionId }
             if (rallyIdx < 0) continue
 
-            // Skip stale pre-rally point-march legs ONLY when all preceding tasks before this rally are pure point marches;
-            // never falsify independent BUILD / CONSTRUCT / RECLAIM / LOAD / UNLOAD / GUARD / ATTACK work.
-            val skipPrecedingPointMarches = rallyIdx > 0 && (0 until rallyIdx).all { isPreRallyPointMarch(tasks[it].kind) }
+            // Skip stale pre-rally point-march legs ONLY when all preceding tasks belong to the exact same
+            // cohort approach; never delete independent solo/foreign Move or Guard/Build/Repair/Load work.
+            val skipPrecedingPointMarches = rallyIdx > 0 && (0 until rallyIdx).all {
+                isSameCohortPreRallyMove(tasks[it], mission, registry)
+            }
             val affectedHead = rallyIdx == 0 || skipPrecedingPointMarches
 
             var rebuilt = UnitTaskQueue()
             for (ti in 0 until tasks.size) {
-                if (ti == rallyIdx) continue
+                if (ti == rallyIdx) {
+                    state.queuedTaskGroups.remove(tasks[ti].actionId)
+                    continue
+                }
                 if (skipPrecedingPointMarches && ti < rallyIdx) {
                     state.queuedTaskGroups.remove(tasks[ti].actionId)
                     continue

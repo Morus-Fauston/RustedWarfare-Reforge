@@ -366,6 +366,7 @@ internal object FogSafeSearchFork {
             pendingKnowledgeDiscoveries = mutableMapOf(),
             matchRuntime = forkMatchRuntime,
             scheduledActionGroups = IdentityHashMap(),
+            scheduledActionBatchTokens = IdentityHashMap(),
             queuedTaskGroups = HashMap(),
             activeBeamsBySource = projectileResult.activeBeams,
             interceptableDirty = true,

@@ -160,7 +160,7 @@ class EngP032005GlNarrowBridgeFormationCaptureTest {
                     add(UnitSpawn("p2-dummy", "p2", heavyId, Position(1720.0, 1120.0), 180.0))
                 }
                 Scenario(
-                    scenarioId = "eng_p032_005_bridge_visual",
+                    scenarioId = "narrow_bridge_formation_visual",
                     map = map,
                     players = listOf(
                         Player("p1", PlayerControl.LOCAL, "team-1"),
@@ -202,7 +202,7 @@ class EngP032005GlNarrowBridgeFormationCaptureTest {
                 val options = WindowsLaunchOptions.parse(launchArgs, root)
                 val backend = PcVisualAssetSettings(fixture.store, fixture.cache, root, options)
                 if (hasSteam) backend.prepare(backend.initialSelection)
-                val settingsStore = UserSettingsStore(fixture.root.resolve("user-settings-p032-005.json"))
+                val settingsStore = UserSettingsStore(fixture.root.resolve("user-settings-bridge-formation.json"))
                 settingsStore.update {
                     it.copy(
                         language = UiLanguage.ZH,

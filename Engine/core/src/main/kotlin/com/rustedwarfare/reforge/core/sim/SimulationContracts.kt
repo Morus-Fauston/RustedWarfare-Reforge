@@ -240,6 +240,7 @@ data class UnitTask(
     internal val guardReturningToAnchor: Boolean = false,
     internal val queuedPendingStart: Boolean = false,
     internal val cohortMissionId: Long? = null,
+    internal val patrolLegId: Int? = null,
     internal val rallyTier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
     internal val rallyTimeoutSteps: Long? = null,
     internal val formationTargetHeading: Double? = null,

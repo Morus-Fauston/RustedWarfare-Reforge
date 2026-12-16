@@ -359,7 +359,7 @@ internal class SandboxInput(
                 is TargetSelectionState.GlobalBlueprintPlacement -> constructionPreview?.let { it.state != PlacementState.BLOCKED } == true
                 is TargetSelectionState.BlueprintStampPaste -> (blueprintStampPreview?.validCount ?: 0) > 0
                 is TargetSelectionState.GroundAction -> groundActionPreview?.valid == true
-                is TargetSelectionState.FormationDeploy -> st.preview?.assignments?.isNotEmpty() == true
+                is TargetSelectionState.FormationDeploy -> st.preview?.assignments?.any { it.reachable } == true
                 else -> false
             }
         }

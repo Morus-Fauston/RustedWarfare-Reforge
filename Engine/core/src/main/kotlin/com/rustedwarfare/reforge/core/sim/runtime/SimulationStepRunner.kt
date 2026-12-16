@@ -101,9 +101,44 @@ internal class SimulationStepRunner(
         context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
         deploy()
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
-        actions.forEach { act ->
-            val grp = context.currentStepState.scheduledActionGroups.remove(act)
-            context.commands.applyAction(act, step.stepIndex, grp)
+        val executed = BooleanArray(actions.size)
+        for (idx in 0 until actions.size) {
+            if (executed[idx]) continue
+            val act = actions[idx]
+            val batchToken = context.currentStepState.scheduledActionBatchTokens[act]
+            if (batchToken == null) {
+                executed[idx] = true
+                val grp = context.currentStepState.scheduledActionGroups.remove(act)
+                context.commands.applyAction(act, step.stepIndex, grp, null)
+                continue
+            }
+            val groupActs = ArrayList<Action>()
+            val groupGrps = ArrayList<GroupMoveRequest?>()
+            for (j in idx until actions.size) {
+                if (executed[j]) continue
+                val candidateAct = actions[j]
+                if (context.currentStepState.scheduledActionBatchTokens[candidateAct] == batchToken) {
+                    executed[j] = true
+                    context.currentStepState.scheduledActionBatchTokens.remove(candidateAct)
+                    groupActs.add(candidateAct)
+                    groupGrps.add(context.currentStepState.scheduledActionGroups.remove(candidateAct))
+                }
+            }
+            val batchErr = context.commands.preValidateScheduledCohortBatch(groupActs, currentScenario)
+            if (batchErr != null) {
+                for (k in 0 until groupActs.size) {
+                    context.commands.reject(groupActs[k], batchErr.code, batchErr.message)
+                }
+            } else {
+                for (k in 0 until groupActs.size) {
+                    context.commands.applyAction(groupActs[k], step.stepIndex, groupGrps[k], batchToken)
+                }
+                context.currentStepState.cohortMissions.sealBatchKey(
+                    groupActs[0].actorPlayerId,
+                    batchToken,
+                    context.currentStepState,
+                )
+            }
         }
         if (prof != null) {
             val now = System.nanoTime()

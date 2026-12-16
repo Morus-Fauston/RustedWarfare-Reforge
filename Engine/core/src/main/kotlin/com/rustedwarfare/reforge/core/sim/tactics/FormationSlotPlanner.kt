@@ -253,8 +253,16 @@ object FormationSlotPlanner {
         val rawLen = hypot(dx, dy)
         val mid = Position((spec.lineStart.x + spec.lineEnd.x) * 0.5, (spec.lineStart.y + spec.lineEnd.y) * 0.5)
 
-        // Sum in canonical unitId order only for degenerate zero-length clicks where (cx, cy) enters tx/ty directly.
-        val sourceMembers = if (rawLen < 1e-3 && memberCount > 1) {
+        // Always reduce centroid and domain buckets in canonical ascending unitId order so floating-point
+        // summation never flips normal orientation or slot assignments across arbitrary input permutations.
+        var alreadySorted = true
+        for (i in 1 until memberCount) {
+            if (members[i - 1].unitId > members[i].unitId) {
+                alreadySorted = false
+                break
+            }
+        }
+        val sourceMembers = if (!alreadySorted) {
             members.toTypedArray().also { arr -> java.util.Arrays.sort(arr) { a, b -> a.unitId.compareTo(b.unitId) } }
         } else null
         var cx = 0.0

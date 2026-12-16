@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim
 import com.rustedwarfare.reforge.core.content.BlockingGrid
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
+import com.rustedwarfare.reforge.core.navigation.UnitContact
 import com.rustedwarfare.reforge.core.sim.tactics.FormationSlotPlanner
 import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 import java.security.MessageDigest
@@ -67,6 +68,9 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
     private fun cloneUnitDef(
         source: com.rustedwarfare.reforge.core.content.UnitDefinition,
         id: String = source.id,
+        radius: Double = source.radius,
+        movement: com.rustedwarfare.reforge.core.content.MovementProfile = source.movement,
+        mass: Double? = source.mass,
         movementCollision: MovementCollisionShape = source.movementCollision,
         durability: com.rustedwarfare.reforge.core.content.DurabilityProfile? = source.durability,
         combat: com.rustedwarfare.reforge.core.content.CombatProfile? = source.combat,
@@ -74,16 +78,17 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
         com.rustedwarfare.reforge.core.content.UnitDefinition(
             id = id,
             className = source.className,
-            radius = source.radius,
+            radius = radius,
             displayRadius = source.displayRadius,
             totalFrames = source.totalFrames,
             imagePath = source.imagePath,
             imageScale = source.imageScale,
-            movement = source.movement,
+            movement = movement,
             retainedUnconsumed = source.retainedUnconsumed,
             fogOfWarSightRange = source.fogOfWarSightRange,
             combat = combat,
             durability = durability,
+            mass = mass,
             movementCollision = movementCollision,
             explicitMovementCollision = true,
         )
@@ -151,10 +156,11 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
             ctx.submitCohortBatch(actions)
 
             var wallIntrusions = 0
-            var severeCoreOverlaps = 0
+            var rigidCoreOverlaps = 0
             for (s in 0L until 3000L) {
                 val stepObs = ctx.advance(Step(s, 1.0, "sim-tick"))
-                // Continuous trajectory check across every step: no blocked bridge-wall intrusion, no rigid-core collapse.
+                // Continuous trajectory check across every step: zero blocked bridge-wall intrusion and
+                // zero rigid-core pose overlap verified via authoritative UnitContact.posesOverlap.
                 val units = stepObs.units
                 for (i in 0 until units.size) {
                     val u = units[i]
@@ -164,20 +170,33 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
                     if (scene.map.blocking.isBlocked(col, row)) {
                         wallIntrusions++
                     }
-                    val rA = when (val sh = scene.unitDefinitions.getValue(u.typeId).movementCollision) {
-                        is MovementCollisionShape.Rectangle -> sh.capRadius
-                        is MovementCollisionShape.Circle -> sh.radius
+                    val shapeA = scene.unitDefinitions.getValue(u.typeId).hardCoreCollision
+                    val hardR = when (shapeA) {
+                        is MovementCollisionShape.Circle -> shapeA.radius
+                        is MovementCollisionShape.Rectangle -> shapeA.capRadius
+                    } * 0.85
+                    if (hardR > 0.5) {
+                        val probes = arrayOf(
+                            u.position.x + hardR to u.position.y,
+                            u.position.x - hardR to u.position.y,
+                            u.position.x to u.position.y + hardR,
+                            u.position.x to u.position.y - hardR,
+                        )
+                        for ((px, py) in probes) {
+                            val pc = (px / tileW).toInt().coerceIn(0, scene.map.widthTiles - 1)
+                            val pr = (py / tileH).toInt().coerceIn(0, scene.map.heightTiles - 1)
+                            if (scene.map.blocking.isBlocked(pc, pr)) {
+                                wallIntrusions++
+                                break
+                            }
+                        }
                     }
                     for (j in i + 1 until units.size) {
                         val v = units[j]
                         if (!v.alive) continue
-                        val rB = when (val sh = scene.unitDefinitions.getValue(v.typeId).movementCollision) {
-                            is MovementCollisionShape.Rectangle -> sh.capRadius
-                            is MovementCollisionShape.Circle -> sh.radius
-                        }
-                        val d = hypot(u.position.x - v.position.x, u.position.y - v.position.y)
-                        if (d < (rA + rB) * 0.45) {
-                            severeCoreOverlaps++
+                        val shapeB = scene.unitDefinitions.getValue(v.typeId).hardCoreCollision
+                        if (UnitContact.posesOverlap(shapeA, u.position, u.heading, shapeB, v.position, v.heading)) {
+                            rigidCoreOverlaps++
                         }
                     }
                 }
@@ -192,7 +211,7 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
             }
 
             assertEquals(0, wallIntrusions, "Units must never intrude into blocked bridge walls across continuous trajectory")
-            assertEquals(0, severeCoreOverlaps, "Units must never collapse into rigid-core overlap across continuous trajectory")
+            assertEquals(0, rigidCoreOverlaps, "Units must have ZERO UnitContact.posesOverlap rigid-core collisions on every tick")
             val obsEnd = ctx.observe()
             val bridgeWallX = 24.0 * tileW
             val eastOfBridge = obsEnd.units.count { it.position.x >= bridgeWallX + tileW * 3.0 }
@@ -260,7 +279,17 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
             id = "capsule_artillery",
             movementCollision = MovementCollisionShape.Capsule(length = 38.0, width = 18.0),
         )
-        // Fragile enemy target placed outside initial slot so artillery engages and eliminates it, then returns.
+        // Heavy allied vanguard marches straight through the artillery's slot while artillery engages & destroys
+        // an enemy target, physically displacing art-1 > 25px off-slot so real `form-return:` triggers afterward!
+        val heavyAlliedVanguard = cloneUnitDef(
+            source = tankSrc,
+            id = "heavy_vanguard_push",
+            radius = 28.0,
+            mass = 30000.0,
+            movement = tankSrc.movement.copy(moveSpeed = 2.6),
+            movementCollision = MovementCollisionShape.Circle(radius = 28.0),
+            combat = null,
+        )
         val weakEnemy = cloneUnitDef(
             source = tankSrc,
             id = "fragile_enemy",
@@ -282,12 +311,16 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
             scenarioId = "capsule-combat-hold-return",
             map = map,
             players = listOf(Player("p1", PlayerControl.LOCAL, "t1"), Player("p2", PlayerControl.LOCAL, "t2")),
-            unitDefinitions = base.unitDefinitions + ("capsule_artillery" to capsuleArt) + ("fragile_enemy" to weakEnemy),
+            unitDefinitions = base.unitDefinitions +
+                ("capsule_artillery" to capsuleArt) +
+                ("heavy_vanguard_push" to heavyAlliedVanguard) +
+                ("fragile_enemy" to weakEnemy),
             units = listOf(
                 UnitSpawn("art-1", "p1", "capsule_artillery", Position(200.0, 260.0), 0.0),
-                UnitSpawn("foe-1", "p2", "fragile_enemy", Position(420.0, 320.0), 180.0),
+                UnitSpawn("ally-push", "p1", "heavy_vanguard_push", Position(120.0, 262.0), 90.0),
+                UnitSpawn("foe-1", "p2", "fragile_enemy", Position(420.0, 320.0), 270.0),
             ),
-            combatContract = CombatContract(320052, -1, mapOf("art-1" to 1L, "foe-1" to 2L), 600L),
+            combatContract = CombatContract(320052, -1, mapOf("art-1" to 1L, "ally-push" to 2L, "foe-1" to 3L), 600L),
         )
         val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
         try {
@@ -306,26 +339,52 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
                 ),
             )
             // Reach slot & establish formation hold.
-            for (s in 0L until 160L) ctx.advance(Step(s, 1.0, "sim-tick"))
+            for (s in 0L until 140L) ctx.advance(Step(s, 1.0, "sim-tick"))
             val settled = ctx.observe().units.single { it.unitId == "art-1" }
-            assertTrue(hypot(settled.position.x - slot.x, settled.position.y - slot.y) <= 24.0)
+            assertTrue(hypot(settled.position.x - slot.x, settled.position.y - slot.y) <= 18.0)
 
-            // Displace artillery by manually nudging enemy closer into engagement / attack displacement via AttackMove?
-            // Move enemy into range so artillery engages and turns/shifts, then verify post-kill automatic return to slot & heading!
+            // Simultaneous battlefield event: enemy enters firing range while heavy vanguard temporarily moves
+            // directly onto art-1's slot (physically displacing art-1 > 25px via soft-hull/collision push),
+            // then advances to (460, 260) so art-1 genuinely triggers `form-return:` back to its slot!
             assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("foe-close", "p2", "foe-1", Position(295.0, 295.0), ctx.world)))
+            assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("ally-take-slot", "p1", "ally-push", Position(240.0, 260.0), ctx.world)))
+            var allyCleared = false
             var foeDiedStep = -1L
-            for (s in 160L until 520L) {
+            var maxDisplacementFromSlot = 0.0
+            var observedFormReturn = false
+            for (s in 140L until 900L) {
+                if (s == 280L && !allyCleared) {
+                    allyCleared = true
+                    assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("ally-clear", "p1", "ally-push", Position(100.0, 260.0), ctx.world)))
+                }
                 ctx.advance(Step(s, 1.0, "sim-tick"))
+                val artUnit = ctx.currentStepState.units.getValue("art-1")
+                val distFromSlot = hypot(artUnit.position.x - slot.x, artUnit.position.y - slot.y)
+                if (distFromSlot > maxDisplacementFromSlot) maxDisplacementFromSlot = distFromSlot
+                if (artUnit.tasks.any { it.actionId.startsWith("form-return:") }) {
+                    observedFormReturn = true
+                }
                 val foeAlive = ctx.observe().units.any { it.unitId == "foe-1" && it.alive }
                 if (!foeAlive && foeDiedStep < 0L) {
                     foeDiedStep = s
                 }
             }
-            assertTrue(foeDiedStep >= 0L, "Capsule artillery must engage and destroy approaching enemy")
+            assertTrue(foeDiedStep >= 0L, "Capsule artillery must engage and destroy bait enemy")
+            assertTrue(
+                maxDisplacementFromSlot > 25.0,
+                "Combat engagement must genuinely displace artillery > 25px from slot (got $maxDisplacementFromSlot)",
+            )
+            assertTrue(
+                observedFormReturn,
+                "Post-combat return must genuinely dispatch a `form-return:` task after >25px displacement",
+            )
 
-            // After combat ends, artillery must remain/return to its formation slot and re-align toward 90° East.
+            // After form-return completes, artillery must be back on its formation slot and re-aligned to 90° East.
             val afterCombat = ctx.observe().units.single { it.unitId == "art-1" }
-            assertTrue(hypot(afterCombat.position.x - slot.x, afterCombat.position.y - slot.y) <= 30.0)
+            assertTrue(
+                hypot(afterCombat.position.x - slot.x, afterCombat.position.y - slot.y) <= 22.0,
+                "Artillery failed to return to formation slot (pos=${afterCombat.position}, slot=$slot)",
+            )
             assertTrue(abs(ScreenPlane.difference(targetHeading, afterCombat.heading)) <= 5.0)
 
             // Issuing a brand-new order must immediately release the formation hold without pulling back.
@@ -333,7 +392,8 @@ class EngP032005NarrowBridgeAndHeadingAlignmentTest {
             ctx.submitCohortBatch(
                 listOf(MoveAction("release-move", "p1", "art-1", newTarget, ctx.world)),
             )
-            for (s in 520L until 920L) ctx.advance(Step(s, 1.0, "sim-tick"))
+            assertTrue("art-1" !in ctx.currentStepState.cohortMissions.formationHoldByUnit, "New order must immediately clear hold entry")
+            for (s in 900L until 1300L) ctx.advance(Step(s, 1.0, "sim-tick"))
             val artEnd = ctx.observe().units.single { it.unitId == "art-1" }
             assertTrue(hypot(artEnd.position.x - newTarget.x, artEnd.position.y - newTarget.y) <= 45.0, "New order must release formation hold")
         } finally {
