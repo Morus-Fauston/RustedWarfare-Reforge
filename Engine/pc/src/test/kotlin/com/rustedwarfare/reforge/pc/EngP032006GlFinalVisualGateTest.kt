@@ -548,7 +548,7 @@ class EngP032006GlFinalVisualGateTest {
                 }
             }
             enableF3BoxesVerified(bootstrap)
-            bootstrap.setCameraForAutomation(740.0, 620.0, zoom = 1.05)
+            bootstrap.setCameraForAutomation(660.0, 560.0, zoom = 0.92)
             snap("02b_android_classic_confirmed_formation_f3b.png", "Android CLASSIC touch: confirmed via real [✓] button & settled in formation (F3+B ON)")
         }
 
