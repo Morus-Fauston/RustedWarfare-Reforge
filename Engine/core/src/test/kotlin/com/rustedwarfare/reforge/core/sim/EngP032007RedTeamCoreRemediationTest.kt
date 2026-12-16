@@ -882,8 +882,8 @@ class EngP032007RedTeamCoreRemediationTest {
                     if (mt == MovementType.AIR) true else (((pos.x / 20.0).toInt() + (pos.y / 20.0).toInt()) % 5 != 0)
                 }
                 for ((label, passFn) in listOf("open" to { _: Position, _: MovementType, _: Double -> true }, "dense-obstacle" to denseBlocked)) {
-                    repeat(5) { FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn) }
-                    val timesMs = DoubleArray(20) {
+                    repeat(40) { FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn) }
+                    val timesMs = DoubleArray(40) {
                         val t0 = System.nanoTime()
                         FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn)
                         (System.nanoTime() - t0) / 1_000_000.0

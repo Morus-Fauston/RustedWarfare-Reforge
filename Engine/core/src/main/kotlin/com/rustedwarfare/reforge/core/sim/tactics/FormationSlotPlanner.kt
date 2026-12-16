@@ -62,7 +62,7 @@ object FormationSlotPlanner {
             p
         }
         private val bucketMask = bucketCount - 1
-        private val head = IntArray(bucketCount) { -1 }
+        private val head = IntArray(bucketCount).apply { fill(-1) }
         private var xs = DoubleArray(max(32, expectedCount))
         private var ys = DoubleArray(max(32, expectedCount))
         private var rs = DoubleArray(max(32, expectedCount))
@@ -239,23 +239,34 @@ object FormationSlotPlanner {
             val mid = Position((spec.lineStart.x + spec.lineEnd.x) * 0.5, (spec.lineStart.y + spec.lineEnd.y) * 0.5)
             return FormationPlanResult(spec.lineStart, spec.lineEnd, mid, 0.0, emptyList())
         }
-        val sortedMembers = members.sortedBy { it.unitId }
-        var cx = 0.0
-        var cy = 0.0
-        var maxRadius = 8.0
-        for (i in 0 until sortedMembers.size) {
-            val m = sortedMembers[i]
-            cx += m.position.x
-            cy += m.position.y
-            if (m.outerRadius > maxRadius) maxRadius = m.outerRadius
-        }
-        cx /= sortedMembers.size
-        cy /= sortedMembers.size
-
+        val memberCount = members.size
         val dx = spec.lineEnd.x - spec.lineStart.x
         val dy = spec.lineEnd.y - spec.lineStart.y
         val rawLen = hypot(dx, dy)
         val mid = Position((spec.lineStart.x + spec.lineEnd.x) * 0.5, (spec.lineStart.y + spec.lineEnd.y) * 0.5)
+
+        // Sum in canonical unitId order only for degenerate zero-length clicks where (cx, cy) enters tx/ty directly.
+        val sourceMembers = if (rawLen < 1e-3 && memberCount > 1) {
+            members.toTypedArray().also { arr -> java.util.Arrays.sort(arr) { a, b -> a.unitId.compareTo(b.unitId) } }
+        } else null
+        var cx = 0.0
+        var cy = 0.0
+        var maxRadius = 8.0
+        val byDomain = arrayOfNulls<ArrayList<FormationMemberInput>>(MovementType.entries.size)
+        var groundCount = 0
+        var airCount = 0
+        for (i in 0 until memberCount) {
+            val m = if (sourceMembers != null) sourceMembers[i] else members[i]
+            cx += m.position.x
+            cy += m.position.y
+            if (m.outerRadius > maxRadius) maxRadius = m.outerRadius
+            val ord = m.movementType.ordinal
+            val bucket = byDomain[ord] ?: ArrayList<FormationMemberInput>(minOf(memberCount, 64)).also { byDomain[ord] = it }
+            bucket.add(m)
+            if (m.movementType == MovementType.AIR) airCount++ else groundCount++
+        }
+        cx /= memberCount
+        cy /= memberCount
 
         val tx: Double
         val ty: Double
@@ -291,22 +302,18 @@ object FormationSlotPlanner {
         val facingAngle = ScreenPlane.normalize(Math.toDegrees(atan2(nx, -ny)))
 
         val baseSpacingStep = max(12.0, maxRadius * 2.0 * spec.spacing.multiplier)
-        val effectiveWidth = max(rawLen, baseSpacingStep * max(1.0, sqrt(sortedMembers.size.toDouble())))
+        val effectiveWidth = max(rawLen, baseSpacingStep * max(1.0, sqrt(memberCount.toDouble())))
 
-        val byDomain = LinkedHashMap<MovementType, MutableList<FormationMemberInput>>()
-        for (i in 0 until sortedMembers.size) {
-            val m = sortedMembers[i]
-            byDomain.getOrPut(m.movementType) { mutableListOf() }.add(m)
-        }
-
-        val allAssignments = ArrayList<FormationSlotAssignment>(sortedMembers.size)
+        val allAssignments = ArrayList<FormationSlotAssignment>(memberCount)
         val cellSize = max(24.0, maxRadius * 2.5)
-        val occupiedGround = SlotSpatialHash(cellSize, sortedMembers.size)
-        val occupiedAir = SlotSpatialHash(cellSize, sortedMembers.size)
+        val occupiedGround = if (groundCount > 0) SlotSpatialHash(cellSize, groundCount) else null
+        val occupiedAir = if (airCount > 0) SlotSpatialHash(cellSize, airCount) else null
 
-        for ((mt, domainMembers) in byDomain) {
-            val occupancy = if (mt == MovementType.AIR) occupiedAir else occupiedGround
-            val domainAssignments = planDomain(
+        for (ord in byDomain.indices) {
+            val domainMembers = byDomain[ord] ?: continue
+            val mt = domainMembers[0].movementType
+            val occupancy = checkNotNull(if (mt == MovementType.AIR) occupiedAir else occupiedGround)
+            planDomain(
                 domainMembers = domainMembers,
                 mid = mid,
                 tx = tx,
@@ -322,8 +329,8 @@ object FormationSlotPlanner {
                 mapHeight = mapHeight,
                 isPassable = isPassable,
                 occupancy = occupancy,
+                outAssignments = allAssignments,
             )
-            allAssignments.addAll(domainAssignments)
         }
 
         return FormationPlanResult(
@@ -359,7 +366,8 @@ object FormationSlotPlanner {
         mapHeight: Double,
         isPassable: (Position, MovementType, Double) -> Boolean,
         occupancy: SlotSpatialHash,
-    ): List<FormationSlotAssignment> {
+        outAssignments: ArrayList<FormationSlotAssignment>,
+    ) {
         val count = domainMembers.size
         val mt = domainMembers[0].movementType
         var domainMaxR = 6.0
@@ -374,6 +382,8 @@ object FormationSlotPlanner {
         }
 
         if (strategy == FormationAssignmentStrategy.NEAREST_MIN_CROSS && count < 64) {
+            val sortedSmall = domainMembers.toTypedArray()
+            java.util.Arrays.sort(sortedSmall) { a, b -> a.unitId.compareTo(b.unitId) }
             val slots = generateUniformSlots(
                 count = count,
                 mt = mt,
@@ -391,9 +401,8 @@ object FormationSlotPlanner {
                 occupancy = occupancy,
             )
             val usedSlots = BooleanArray(count)
-            val result = ArrayList<FormationSlotAssignment>(count)
             for (i in 0 until count) {
-                val m = domainMembers[i]
+                val m = sortedSmall[i]
                 var bestIdx = -1
                 var bestDist2 = Double.POSITIVE_INFINITY
                 for (si in 0 until count) {
@@ -409,7 +418,7 @@ object FormationSlotPlanner {
                 }
                 usedSlots[bestIdx] = true
                 val chosen = slots[bestIdx]
-                result.add(
+                outAssignments.add(
                     FormationSlotAssignment(
                         unitId = m.unitId,
                         slotPosition = chosen.position,
@@ -420,58 +429,68 @@ object FormationSlotPlanner {
                     ),
                 )
             }
-            return result
+            return
         }
 
-        // O(N log N) row-by-row geometric assignment:
+        // Zero-boxing O(N log N) row-by-row geometric assignment:
         // Front-to-back sort by roleRank (ROLE_LAYERED) -> depth projection descending -> unitId tie-break;
-        // within each row slice, sort by lateral projection ascending -> unitId tie-break.
-        val depthOrdered = if (strategy == FormationAssignmentStrategy.ROLE_LAYERED) {
-            domainMembers.sortedWith(
-                compareBy<FormationMemberInput> { it.roleRank }
-                    .thenByDescending { (it.position.x - mid.x) * nx + (it.position.y - mid.y) * ny }
-                    .thenBy { it.unitId },
-            )
-        } else {
-            domainMembers.sortedWith(
-                compareByDescending<FormationMemberInput> { (it.position.x - mid.x) * nx + (it.position.y - mid.y) * ny }
-                    .thenBy { it.unitId },
-            )
+        // within each row slice, in-place sort by lateral projection ascending -> unitId tie-break.
+        val depthOrdered = domainMembers.toTypedArray()
+        val roleLayered = strategy == FormationAssignmentStrategy.ROLE_LAYERED
+        val midX = mid.x
+        val midY = mid.y
+        java.util.Arrays.sort(depthOrdered) { a, b ->
+            if (roleLayered) {
+                val rc = Integer.compare(a.roleRank, b.roleRank)
+                if (rc != 0) return@sort rc
+            }
+            val da = (a.position.x - midX) * nx + (a.position.y - midY) * ny
+            val db = (b.position.x - midX) * nx + (b.position.y - midY) * ny
+            val dc = java.lang.Double.compare(db, da)
+            if (dc != 0) return@sort dc
+            a.unitId.compareTo(b.unitId)
+        }
+        val lateralComparator = Comparator<FormationMemberInput> { a, b ->
+            val la = (a.position.x - midX) * tx + (a.position.y - midY) * ty
+            val lb = (b.position.x - midX) * tx + (b.position.y - midY) * ty
+            val lc = java.lang.Double.compare(la, lb)
+            if (lc != 0) return@Comparator lc
+            a.unitId.compareTo(b.unitId)
         }
 
-        val result = ArrayList<FormationSlotAssignment>(count)
+        val laterals = DoubleArray(colsPerRow)
         var cursor = 0
         var depthOffset = 0.0
         var prevRowMaxR = 0.0
         while (cursor < count) {
             val rowSize = minOf(colsPerRow, count - cursor)
-            val rowMembers = depthOrdered.subList(cursor, cursor + rowSize).sortedWith(
-                compareBy<FormationMemberInput> { (it.position.x - mid.x) * tx + (it.position.y - mid.y) * ty }
-                    .thenBy { it.unitId },
-            )
+            if (rowSize > 1) {
+                java.util.Arrays.sort(depthOrdered, cursor, cursor + rowSize, lateralComparator)
+            }
             var rowMaxR = 6.0
             for (i in 0 until rowSize) {
-                if (rowMembers[i].outerRadius > rowMaxR) rowMaxR = rowMembers[i].outerRadius
+                val r = depthOrdered[cursor + i].outerRadius
+                if (r > rowMaxR) rowMaxR = r
             }
             if (cursor > 0) {
                 depthOffset += max(12.0, (prevRowMaxR + rowMaxR) * spacingMultiplier)
             }
-            val laterals = DoubleArray(rowSize)
+            laterals[0] = 0.0
             var totalRowWidth = 0.0
             for (i in 1 until rowSize) {
-                val gap = max(12.0, (rowMembers[i - 1].outerRadius + rowMembers[i].outerRadius) * spacingMultiplier)
+                val gap = max(12.0, (depthOrdered[cursor + i - 1].outerRadius + depthOrdered[cursor + i].outerRadius) * spacingMultiplier)
                 totalRowWidth += gap
                 laterals[i] = totalRowWidth
             }
             val halfW = totalRowWidth * 0.5
             for (i in 0 until rowSize) {
-                val m = rowMembers[i]
+                val m = depthOrdered[cursor + i]
                 val lat = laterals[i] - halfW
                 val rad = m.outerRadius.coerceAtLeast(6.0)
                 val step = max(12.0, rad * 2.0 * spacingMultiplier)
                 val ideal = Position(
-                    (mid.x + tx * lat - nx * depthOffset).coerceIn(rad + 2.0, max(rad + 2.0, mapWidth - rad - 2.0)),
-                    (mid.y + ty * lat - ny * depthOffset).coerceIn(rad + 2.0, max(rad + 2.0, mapHeight - rad - 2.0)),
+                    (midX + tx * lat - nx * depthOffset).coerceIn(rad + 2.0, max(rad + 2.0, mapWidth - rad - 2.0)),
+                    (midY + ty * lat - ny * depthOffset).coerceIn(rad + 2.0, max(rad + 2.0, mapHeight - rad - 2.0)),
                 )
                 val resolved = resolvePassableSlot(
                     ideal = ideal,
@@ -487,7 +506,7 @@ object FormationSlotPlanner {
                 )
                 if (resolved != null) {
                     occupancy.add(resolved, rad)
-                    result.add(
+                    outAssignments.add(
                         FormationSlotAssignment(
                             unitId = m.unitId,
                             slotPosition = resolved,
@@ -498,7 +517,7 @@ object FormationSlotPlanner {
                         ),
                     )
                 } else {
-                    result.add(
+                    outAssignments.add(
                         FormationSlotAssignment(
                             unitId = m.unitId,
                             slotPosition = ideal,
@@ -513,7 +532,6 @@ object FormationSlotPlanner {
             prevRowMaxR = rowMaxR
             cursor += rowSize
         }
-        return result
     }
 
     private fun generateUniformSlots(
@@ -568,6 +586,14 @@ object FormationSlotPlanner {
         return slots
     }
 
+    private fun isSlotFree(
+        p: Position,
+        mt: MovementType,
+        radius: Double,
+        isPassable: (Position, MovementType, Double) -> Boolean,
+        occupancy: SlotSpatialHash,
+    ): Boolean = isPassable(p, mt, radius) && !occupancy.overlaps(p, radius)
+
     private fun resolvePassableSlot(
         ideal: Position,
         mt: MovementType,
@@ -580,22 +606,21 @@ object FormationSlotPlanner {
         isPassable: (Position, MovementType, Double) -> Boolean,
         occupancy: SlotSpatialHash,
     ): Position? {
-        fun isFree(p: Position): Boolean = isPassable(p, mt, radius) && !occupancy.overlaps(p, radius)
-        if (isFree(ideal)) return ideal
+        if (isSlotFree(ideal, mt, radius, isPassable, occupancy)) return ideal
         for (ring in 1..6) {
             val d = ring * step
             val c1 = Position(ideal.x - nx * d, ideal.y - ny * d)
-            if (isFree(c1)) return c1
+            if (isSlotFree(c1, mt, radius, isPassable, occupancy)) return c1
             val c2 = Position(ideal.x + tx * d, ideal.y + ty * d)
-            if (isFree(c2)) return c2
+            if (isSlotFree(c2, mt, radius, isPassable, occupancy)) return c2
             val c3 = Position(ideal.x - tx * d, ideal.y - ty * d)
-            if (isFree(c3)) return c3
+            if (isSlotFree(c3, mt, radius, isPassable, occupancy)) return c3
             val c4 = Position(ideal.x - nx * d + tx * d, ideal.y - ny * d + ty * d)
-            if (isFree(c4)) return c4
+            if (isSlotFree(c4, mt, radius, isPassable, occupancy)) return c4
             val c5 = Position(ideal.x - nx * d - tx * d, ideal.y - ny * d - ty * d)
-            if (isFree(c5)) return c5
+            if (isSlotFree(c5, mt, radius, isPassable, occupancy)) return c5
             val c6 = Position(ideal.x + nx * d, ideal.y + ny * d)
-            if (isFree(c6)) return c6
+            if (isSlotFree(c6, mt, radius, isPassable, occupancy)) return c6
         }
         return null
     }
