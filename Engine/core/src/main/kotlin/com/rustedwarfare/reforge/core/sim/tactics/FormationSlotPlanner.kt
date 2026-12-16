@@ -57,7 +57,7 @@ object FormationSlotPlanner {
         private val invCellSize = 1.0 / cellSize
         private val bucketCount: Int = run {
             var p = 64
-            val target = max(64, expectedCount * 2)
+            val target = max(64, expectedCount * 4)
             while (p < target) p = p shl 1
             p
         }
@@ -66,10 +66,9 @@ object FormationSlotPlanner {
         private var xs = DoubleArray(max(32, expectedCount))
         private var ys = DoubleArray(max(32, expectedCount))
         private var rs = DoubleArray(max(32, expectedCount))
-        private var cellXs = IntArray(max(32, expectedCount))
-        private var cellYs = IntArray(max(32, expectedCount))
         private var next = IntArray(max(32, expectedCount))
         private var size = 0
+        private var maxStoredRadius = 0.0
 
         private fun bucketOf(cx: Int, cy: Int): Int = ((cx * 73856093) xor (cy * 19349663)) and bucketMask
 
@@ -79,56 +78,52 @@ object FormationSlotPlanner {
                 xs = xs.copyOf(n)
                 ys = ys.copyOf(n)
                 rs = rs.copyOf(n)
-                cellXs = cellXs.copyOf(n)
-                cellYs = cellYs.copyOf(n)
                 next = next.copyOf(n)
             }
             val idx = size++
-            val cx = floor(pos.x * invCellSize).toInt()
-            val cy = floor(pos.y * invCellSize).toInt()
-            xs[idx] = pos.x
-            ys[idx] = pos.y
+            val px = pos.x
+            val py = pos.y
+            val cx = floor(px * invCellSize).toInt()
+            val cy = floor(py * invCellSize).toInt()
+            xs[idx] = px
+            ys[idx] = py
             rs[idx] = radius
-            cellXs[idx] = cx
-            cellYs[idx] = cy
+            if (radius > maxStoredRadius) maxStoredRadius = radius
             val b = bucketOf(cx, cy)
             next[idx] = head[b]
             head[b] = idx
         }
 
         fun overlaps(px: Double, py: Double, radius: Double): Boolean {
-            val cx = floor(px * invCellSize).toInt()
-            val cy = floor(py * invCellSize).toInt()
-            val twoR = radius * 2.0
-            val span = if (twoR <= cellSize) 1 else ceil(twoR * invCellSize).toInt()
+            if (size == 0) return false
+            val reach = radius + maxStoredRadius
+            val inv = invCellSize
+            val minCx = floor((px - reach) * inv).toInt()
+            val maxCx = floor((px + reach) * inv).toInt()
+            val minCy = floor((py - reach) * inv).toInt()
+            val maxCy = floor((py + reach) * inv).toInt()
             val mask = bucketMask
             val headArr = head
-            val cellXArr = cellXs
-            val cellYArr = cellYs
             val xArr = xs
             val yArr = ys
             val rArr = rs
             val nextArr = next
-            var dy = -span
-            while (dy <= span) {
-                val qy = cy + dy
+            var qy = minCy
+            while (qy <= maxCy) {
                 val hy = qy * 19349663
-                var dx = -span
-                while (dx <= span) {
-                    val qx = cx + dx
+                var qx = minCx
+                while (qx <= maxCx) {
                     var idx = headArr[((qx * 73856093) xor hy) and mask]
                     while (idx >= 0) {
-                        if (cellXArr[idx] == qx && cellYArr[idx] == qy) {
-                            val minD = radius + rArr[idx]
-                            val ddx = px - xArr[idx]
-                            val ddy = py - yArr[idx]
-                            if (ddx * ddx + ddy * ddy < minD * minD) return true
-                        }
+                        val minD = radius + rArr[idx]
+                        val ddx = px - xArr[idx]
+                        val ddy = py - yArr[idx]
+                        if (ddx * ddx + ddy * ddy < minD * minD) return true
                         idx = nextArr[idx]
                     }
-                    dx++
+                    qx++
                 }
-                dy++
+                qy++
             }
             return false
         }
@@ -321,7 +316,7 @@ object FormationSlotPlanner {
         val effectiveWidth = max(rawLen, baseSpacingStep * max(1.0, sqrt(memberCount.toDouble())))
 
         val allAssignments = ArrayList<FormationSlotAssignment>(memberCount)
-        val cellSize = max(24.0, maxRadius * 2.5)
+        val cellSize = max(24.0, maxRadius * 3.5)
         val occupiedGround = if (groundCount > 0) SlotSpatialHash(cellSize, groundCount) else null
         val occupiedAir = if (airCount > 0) SlotSpatialHash(cellSize, airCount) else null
 
@@ -449,30 +444,26 @@ object FormationSlotPlanner {
         }
 
         // Zero-boxing O(N log N) row-by-row geometric assignment:
-        // Front-to-back sort by roleRank (ROLE_LAYERED) -> depth projection descending -> unitId tie-break;
-        // within each row slice, in-place sort by lateral projection ascending -> unitId tie-break.
-        val depthOrdered = domainMembers.toTypedArray()
+        // domainMembers is already canonicalized in ascending unitId order, so index order is the exact unitId tie-break.
+        // Precompute depth/lateral projections once and sort primitive IntArray indices with merge+insertion sort.
         val roleLayered = strategy == FormationAssignmentStrategy.ROLE_LAYERED
         val midX = mid.x
         val midY = mid.y
-        java.util.Arrays.sort(depthOrdered) { a, b ->
-            if (roleLayered) {
-                val rc = Integer.compare(a.roleRank, b.roleRank)
-                if (rc != 0) return@sort rc
-            }
-            val da = (a.position.x - midX) * nx + (a.position.y - midY) * ny
-            val db = (b.position.x - midX) * nx + (b.position.y - midY) * ny
-            val dc = java.lang.Double.compare(db, da)
-            if (dc != 0) return@sort dc
-            a.unitId.compareTo(b.unitId)
+        val order = IntArray(count)
+        val scratch = IntArray(count)
+        val depthKeys = DoubleArray(count)
+        val latKeys = DoubleArray(count)
+        val ranks = if (roleLayered) IntArray(count) else null
+        for (i in 0 until count) {
+            order[i] = i
+            val m = domainMembers[i]
+            val rx = m.position.x - midX
+            val ry = m.position.y - midY
+            depthKeys[i] = rx * nx + ry * ny
+            latKeys[i] = rx * tx + ry * ty
+            if (ranks != null) ranks[i] = m.roleRank
         }
-        val lateralComparator = Comparator<FormationMemberInput> { a, b ->
-            val la = (a.position.x - midX) * tx + (a.position.y - midY) * ty
-            val lb = (b.position.x - midX) * tx + (b.position.y - midY) * ty
-            val lc = java.lang.Double.compare(la, lb)
-            if (lc != 0) return@Comparator lc
-            a.unitId.compareTo(b.unitId)
-        }
+        sortIndicesByDepth(order, scratch, 0, count, ranks, depthKeys)
 
         val laterals = DoubleArray(colsPerRow)
         var cursor = 0
@@ -481,11 +472,11 @@ object FormationSlotPlanner {
         while (cursor < count) {
             val rowSize = minOf(colsPerRow, count - cursor)
             if (rowSize > 1) {
-                java.util.Arrays.sort(depthOrdered, cursor, cursor + rowSize, lateralComparator)
+                sortIndicesByLateral(order, scratch, cursor, cursor + rowSize, latKeys)
             }
             var rowMaxR = 6.0
             for (i in 0 until rowSize) {
-                val r = depthOrdered[cursor + i].outerRadius
+                val r = domainMembers[order[cursor + i]].outerRadius
                 if (r > rowMaxR) rowMaxR = r
             }
             if (cursor > 0) {
@@ -494,13 +485,16 @@ object FormationSlotPlanner {
             laterals[0] = 0.0
             var totalRowWidth = 0.0
             for (i in 1 until rowSize) {
-                val gap = max(12.0, (depthOrdered[cursor + i - 1].outerRadius + depthOrdered[cursor + i].outerRadius) * spacingMultiplier)
+                val gap = max(
+                    12.0,
+                    (domainMembers[order[cursor + i - 1]].outerRadius + domainMembers[order[cursor + i]].outerRadius) * spacingMultiplier,
+                )
                 totalRowWidth += gap
                 laterals[i] = totalRowWidth
             }
             val halfW = totalRowWidth * 0.5
             for (i in 0 until rowSize) {
-                val m = depthOrdered[cursor + i]
+                val m = domainMembers[order[cursor + i]]
                 val lat = laterals[i] - halfW
                 val rad = m.outerRadius.coerceAtLeast(6.0)
                 val step = max(12.0, rad * 2.0 * spacingMultiplier)
@@ -548,6 +542,99 @@ object FormationSlotPlanner {
             prevRowMaxR = rowMaxR
             cursor += rowSize
         }
+    }
+
+    private fun compareDepthIndex(a: Int, b: Int, ranks: IntArray?, depthKeys: DoubleArray): Int {
+        if (ranks != null) {
+            val rc = Integer.compare(ranks[a], ranks[b])
+            if (rc != 0) return rc
+        }
+        val dc = java.lang.Double.compare(depthKeys[b], depthKeys[a])
+        return if (dc != 0) dc else Integer.compare(a, b)
+    }
+
+    private fun sortIndicesByDepth(
+        indices: IntArray,
+        scratch: IntArray,
+        from: Int,
+        to: Int,
+        ranks: IntArray?,
+        depthKeys: DoubleArray,
+    ) {
+        val len = to - from
+        if (len <= 16) {
+            for (i in from + 1 until to) {
+                val key = indices[i]
+                var j = i - 1
+                while (j >= from && compareDepthIndex(indices[j], key, ranks, depthKeys) > 0) {
+                    indices[j + 1] = indices[j]
+                    j--
+                }
+                indices[j + 1] = key
+            }
+            return
+        }
+        val midIdx = (from + to) ushr 1
+        sortIndicesByDepth(indices, scratch, from, midIdx, ranks, depthKeys)
+        sortIndicesByDepth(indices, scratch, midIdx, to, ranks, depthKeys)
+        if (compareDepthIndex(indices[midIdx - 1], indices[midIdx], ranks, depthKeys) <= 0) return
+        var l = from
+        var r = midIdx
+        var k = from
+        while (l < midIdx && r < to) {
+            if (compareDepthIndex(indices[l], indices[r], ranks, depthKeys) <= 0) {
+                scratch[k++] = indices[l++]
+            } else {
+                scratch[k++] = indices[r++]
+            }
+        }
+        while (l < midIdx) scratch[k++] = indices[l++]
+        while (r < to) scratch[k++] = indices[r++]
+        System.arraycopy(scratch, from, indices, from, len)
+    }
+
+    private fun compareLateralIndex(a: Int, b: Int, latKeys: DoubleArray): Int {
+        val lc = java.lang.Double.compare(latKeys[a], latKeys[b])
+        return if (lc != 0) lc else Integer.compare(a, b)
+    }
+
+    private fun sortIndicesByLateral(
+        indices: IntArray,
+        scratch: IntArray,
+        from: Int,
+        to: Int,
+        latKeys: DoubleArray,
+    ) {
+        val len = to - from
+        if (len <= 16) {
+            for (i in from + 1 until to) {
+                val key = indices[i]
+                var j = i - 1
+                while (j >= from && compareLateralIndex(indices[j], key, latKeys) > 0) {
+                    indices[j + 1] = indices[j]
+                    j--
+                }
+                indices[j + 1] = key
+            }
+            return
+        }
+        val midIdx = (from + to) ushr 1
+        sortIndicesByLateral(indices, scratch, from, midIdx, latKeys)
+        sortIndicesByLateral(indices, scratch, midIdx, to, latKeys)
+        if (compareLateralIndex(indices[midIdx - 1], indices[midIdx], latKeys) <= 0) return
+        var l = from
+        var r = midIdx
+        var k = from
+        while (l < midIdx && r < to) {
+            if (compareLateralIndex(indices[l], indices[r], latKeys) <= 0) {
+                scratch[k++] = indices[l++]
+            } else {
+                scratch[k++] = indices[r++]
+            }
+        }
+        while (l < midIdx) scratch[k++] = indices[l++]
+        while (r < to) scratch[k++] = indices[r++]
+        System.arraycopy(scratch, from, indices, from, len)
     }
 
     private fun generateUniformSlots(
