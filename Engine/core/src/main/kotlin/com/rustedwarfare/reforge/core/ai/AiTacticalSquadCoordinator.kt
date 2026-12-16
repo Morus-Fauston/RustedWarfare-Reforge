@@ -54,6 +54,7 @@ class AiTacticalSquadCoordinator(
 
     private val reachability = AiReachabilityAndGeometry()
     private val intelTracker = AiIntelAndThreatTracker(reachability)
+    internal val sectors get() = intelTracker.sectors
     private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker)
     private val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
     private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability)
@@ -127,6 +128,7 @@ class AiTacticalSquadCoordinator(
             it.populate(context, roster, observation)
         }
 
+        sectors.update(observation, partition.ownAlive, partition.visibleHostiles)
         val ownAlive = partition.ownAliveNonAttached
         val ownBuildings = partition.ownBuildings
         val ownMobileBuilders = partition.ownBuilders

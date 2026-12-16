@@ -161,51 +161,25 @@ internal class AiSessionHost(private val context: SimulationContext) {
 
     private fun computeInitialSpawnPointsByPlayer(input: Scenario): Map<String, List<Position>> {
         val participantPlayers = input.players.filter { MatchRuleEngine.isParticipantPlayer(it) }
-        val clusterRadiusSq = 160.0 * 160.0
+        // Disclose one starting headquarters, never secondary clusters or hidden mobile units.
+        // Without an unambiguous economic base this seat must be discovered by scouting.
+        fun isHeadquarters(typeId: String): Boolean {
+            val def = input.unitDefinitions[typeId] ?: return false
+            return def.building != null && def.income != null &&
+                def.production?.unitTypeIds?.any { input.unitDefinitions[it]?.builder != null } == true
+        }
         val out = LinkedHashMap<String, List<Position>>(participantPlayers.size)
         for ((seatIdx, player) in participantPlayers.withIndex()) {
             val pid = player.playerId
-            val seatSpawns = input.units.filter { it.ownerPlayerId == pid }
-            val candidatePositions: List<Position> = if (seatSpawns.isNotEmpty()) {
-                // Only expose static starting base buildings as public spawn anchors when any building exists,
-                // so scattered non-building mobile units (e.g. ambush units in black fog) are never leaked to AI.
-                val anchorSpawns = seatSpawns
-                    .filter { input.unitDefinitions[it.typeId]?.building != null }
-                    .ifEmpty { seatSpawns }
-                anchorSpawns.sortedWith(
-                    compareBy<UnitSpawn> { spawn ->
-                        val def = input.unitDefinitions[spawn.typeId]
-                        when {
-                            def?.building != null && def.production != null -> 0
-                            def?.building != null -> 1
-                            def?.builder != null -> 2
-                            else -> 3
-                        }
-                    }.thenBy { it.unitId },
-                ).map { it.position }
+            val spawns = input.units.filter { it.ownerPlayerId == pid }
+            val start = if (spawns.isNotEmpty()) {
+                spawns.firstOrNull { isHeadquarters(it.typeId) }?.position
             } else {
-                val parsedZeroBased = pid.removePrefix("p").toIntOrNull()?.minus(1)?.takeIf { it >= 0 }
-                val primaryTag = (parsedZeroBased ?: seatIdx).toString()
-                val matched = input.map.startingUnits.filter { it.team == primaryTag }.ifEmpty {
-                    val fallbackTag = seatIdx.toString()
-                    if (fallbackTag != primaryTag) input.map.startingUnits.filter { it.team == fallbackTag } else emptyList()
-                }
-                matched
-                    .sortedWith(compareBy<com.rustedwarfare.reforge.core.content.MapStartingUnit>({ it.row }, { it.col }))
-                    .map { Position(it.worldX, it.worldY) }
+                val tag = (pid.removePrefix("p").toIntOrNull()?.minus(1)?.takeIf { it >= 0 } ?: seatIdx).toString()
+                input.map.startingUnits.firstOrNull { it.team == tag && isHeadquarters(it.unitType) }
+                    ?.let { Position(it.worldX, it.worldY) }
             }
-            val anchors = ArrayList<Position>()
-            for (pos in candidatePositions) {
-                val nearExisting = anchors.any { anchor ->
-                    val dx = pos.x - anchor.x
-                    val dy = pos.y - anchor.y
-                    dx * dx + dy * dy <= clusterRadiusSq
-                }
-                if (!nearExisting) {
-                    anchors += pos
-                }
-            }
-            out[pid] = Collections.unmodifiableList(anchors)
+            out[pid] = listOfNotNull(start)
         }
         return Collections.unmodifiableMap(out)
     }
