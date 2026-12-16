@@ -41,6 +41,18 @@ class OffensiveRouteTest {
             sample(1, listOf(member), defenses)
             tracker.launch(context, listOf(member), target)
         }
+        for (difficulty in BasicAiDifficulty.entries) {
+            launch()
+            val limit = BasicAiProfile.forDifficulty(difficulty).maxSquads
+            for (i in 1 until limit) {
+                val fresh = listOf(member.copy(unitId = "group$i"))
+                assertTrue(tracker.canDispatch(fresh, limit))
+                tracker.launch(context, fresh, target)
+            }
+            assertEquals(limit, tracker.activeCount)
+            assertFalse(tracker.canDispatch(listOf(member.copy(unitId = "extra")), limit))
+            assertTrue(tracker.canDispatch(listOf(member), limit))
+        }
         launch()
         tracker.release(listOf("unit"))
         sample(2, emptyList(), defenses)
@@ -141,7 +153,14 @@ class OffensiveRouteTest {
                         return sink.submitGroupAttackMove(unitIds, target, cohortEscort, append)
                     }
                 }
-                tactics.onTacticalStep(seat, roster, BasicAiProfile.NORMAL, observation, record)
+                val audit = DecisionRecorder(record, BasicAiProfile.NORMAL.maxCommands)
+                tactics.onTacticalStep(seat, roster, BasicAiProfile.NORMAL, observation, audit)
+                audit.tacticalSummary(tactics, true)
+                val log = audit.finish(observation, observation.units.count { it.ownerPlayerId == "p1" }, 0, BasicAiProfile.NORMAL)
+                for (event in tactics.routeEvents) {
+                    assertTrue(DecisionReason.valueOf(event.reason.name) in log.reasons)
+                    if (event.reason == RouteReason.FLANK_ADVANCE) assertTrue(log.candidates.size >= 2)
+                }
                 events.addAll(tactics.routeEvents)
             }
         }

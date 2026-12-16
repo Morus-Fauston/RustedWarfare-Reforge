@@ -52,7 +52,20 @@ data class BasicAiProfile(
     val maxFactoryUpgradeDepth: Int = 2,
     val maxUpgradedFactories: Int = Int.MAX_VALUE,
     val maxCombatUnitCost: Long = Long.MAX_VALUE,
+    val personality: AiPersonality = AiPersonality.BALANCED,
 ) {
+    /** One whole group order is one dispatch, regardless of how many members receive it. */
+    val maxCommands: Int get() = when (difficulty) {
+        BasicAiDifficulty.EASY -> 12
+        BasicAiDifficulty.NORMAL -> 24
+        BasicAiDifficulty.HARD -> 48
+    }
+    val maxSquads: Int get() = when (difficulty) {
+        BasicAiDifficulty.EASY -> 3
+        BasicAiDifficulty.NORMAL -> 6
+        BasicAiDifficulty.HARD -> 10
+    }
+
     init {
         require(economyCadenceSeconds > 0.0 && economyCadenceSeconds.isFinite()) { "economyCadenceSeconds must be positive" }
         require(tacticalCadenceSeconds > 0.0 && tacticalCadenceSeconds.isFinite()) { "tacticalCadenceSeconds must be positive" }
@@ -184,6 +197,9 @@ data class BasicAiProfile(
             maxUpgradedFactories = Int.MAX_VALUE,
             maxCombatUnitCost = Long.MAX_VALUE,
         )
+
+        fun forMatch(difficulty: BasicAiDifficulty, personality: AiPersonality): BasicAiProfile =
+            personality.applyTo(forDifficulty(difficulty))
 
         fun forDifficulty(difficulty: BasicAiDifficulty): BasicAiProfile = when (difficulty) {
             BasicAiDifficulty.EASY -> EASY

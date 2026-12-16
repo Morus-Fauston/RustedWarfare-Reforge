@@ -7,6 +7,7 @@ import kotlin.test.*
 class AiSquadMissionTest {
     private fun tactical(
         sim: SimulationContext, coordinated: Boolean = true, hard: Boolean = false,
+        blocked: () -> Boolean = { false },
         onAttack: (Long, Collection<String>) -> Unit = { _, _ -> },
     ): AiTacticalSquadCoordinator {
         val tactics = AiTacticalSquadCoordinator(useCohorts = coordinated)
@@ -22,15 +23,25 @@ class AiSquadMissionTest {
                 tactics.onMatchStart(context, roster)
             }
             override fun shouldRun(stepIndex: Long) = stepIndex % 30L == 2L
-            override fun onStep(observation: PlayerObservation, sink: AiCommandSink) =
-                tactics.onTacticalStep(seat, roster, profile, observation, object : AiCommandSink by sink {
+            override fun onStep(observation: PlayerObservation, sink: AiCommandSink) {
+                val recorder = DecisionRecorder(object : AiCommandSink by sink {
                     override fun submitGroupAttackMove(
                         unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean,
                     ): List<ActionResult> {
                         onAttack(observation.stepIndex, unitIds)
                         return sink.submitGroupAttackMove(unitIds, target, cohortEscort, append)
                     }
-                })
+                }, if (blocked()) 0 else profile.maxCommands)
+                tactics.onTacticalStep(seat, roster, profile, observation, recorder)
+                recorder.tacticalSummary(tactics, true)
+                val log = recorder.finish(observation, observation.units.count { it.ownerPlayerId == "p1" }, 0, profile)
+                if (SquadPhase.REPAIRING in log.phases) {
+                    assertTrue(DecisionReason.REPAIR in log.reasons)
+                    assertFalse(DecisionReason.SCOUT in log.reasons)
+                    assertNotNull(log.target)
+                }
+                if (SquadPhase.RECALLING in log.phases) assertTrue(DecisionReason.RECALL in log.reasons)
+            }
         })
         return tactics
     }
@@ -129,7 +140,8 @@ class AiSquadMissionTest {
         val raid = UnitSpawn("raid", "p2", "heavyTank", Position(2050.0, 750.0), 0.0)
         val sim = TacticalBattle.open(TacticalBattle.scenario(128, 64, listOf(9 to 30, 116 to 30), army + mine + raid, pools = setOf(25 to 30)))
         try {
-            val ai = tactical(sim)
+            var reject = false
+            val ai = tactical(sim, blocked = { reject })
             var step = 0L
             fun tick() { sim.advance(Step(step++, 1.0, "sim-tick")) }
             repeat(5) { tick() }
@@ -150,7 +162,12 @@ class AiSquadMissionTest {
             }
             assertTrue(switched)
             sim.currentStepState.units.getValue("raid").position = Position(438.0, 425.0)
-            repeat(35) { tick() }
+            reject = true
+            repeat(30) { tick() }
+            assertTrue(ai.squadStatus.none { it.phase == SquadPhase.RECALLING })
+            assertTrue(tasks().all { it.firstOrNull()?.kind == UnitTaskKind.PATROL })
+            reject = false
+            repeat(30) { tick() }
             val recalled = ai.squadStatus.filter { it.member in patrol && it.phase == SquadPhase.RECALLING }
             assertTrue(recalled.size >= 2, "expected patrol recall $recalled")
             assertTrue(tasks().any { it.firstOrNull()?.kind == UnitTaskKind.ATTACK_MOVE })
@@ -174,7 +191,8 @@ class AiSquadMissionTest {
         val sim = TacticalBattle.open(TacticalBattle.scenario(128, 60, listOf(8 to 20, 116 to 20), army + bay, pools = emptySet()))
         try {
             val attacks = mutableListOf<Long>()
-            val ai = tactical(sim, hard = true) { step, ids -> if ("heavy0" in ids) attacks.add(step) }
+            var reject = false
+            val ai = tactical(sim, hard = true, blocked = { reject }) { step, ids -> if ("heavy0" in ids) attacks.add(step) }
             val retreatOrders = mutableSetOf<String>()
             var healed = false
             var rejoined = false
@@ -184,6 +202,12 @@ class AiSquadMissionTest {
                 if (s == 4L) {
                     assertTrue(u.tasks.any { it.kind == UnitTaskKind.RALLY_WAIT })
                     sim.currentStepState.units.getValue("heavy0").health = u.maxHealth!! * 0.35
+                    reject = true
+                }
+                if (s == 33L) {
+                    assertTrue(ai.squadStatus.none { it.phase == SquadPhase.REPAIRING })
+                    assertTrue(u.tasks.any { it.kind == UnitTaskKind.RALLY_WAIT })
+                    reject = false
                 }
                 if (ai.squadStatus.any { it.member == "heavy0" && it.phase == SquadPhase.REPAIRING }) {
                     u.tasks.firstOrNull()?.let { retreatOrders.add(it.actionId) }

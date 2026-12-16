@@ -59,6 +59,7 @@ class AiTacticalSquadCoordinator(
     private val reachability = AiReachabilityAndGeometry()
     private val intelTracker = AiIntelAndThreatTracker(reachability, useCohorts)
     internal val sectors get() = intelTracker.sectors
+    private var squadLimit = 0
     private val routes = OffensiveRoutePlanner(intelTracker, reachability)
     internal val routeEvents: List<RouteEvent> get() = routes.waves.events
     private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes, useCohorts)
@@ -141,6 +142,9 @@ class AiTacticalSquadCoordinator(
         }
 
         if (useCohorts) {
+            missions.rallyTier = profile.personality.weights.rally
+            routes.flanking = profile.personality.weights.flanking
+            squadLimit = profile.maxSquads
             sectors.update(observation, partition.ownAlive, partition.visibleHostiles)
             routes.waves.update(partition.ownAlive, squadOrdersByUnitId)
             missions.observe(context, observation, partition.ownMobileCombat, sink)
@@ -327,14 +331,14 @@ class AiTacticalSquadCoordinator(
             missions.interrupt(reservedRetreatingIds, SquadPhase.REPAIRING)
             missions.interrupt(activeDefenderIds, SquadPhase.RECALLING)
             val busy = activeDefenderIds + reservedRetreatingIds + exitingFactoryIds + activeScoutIds
-            if (activeDefenderIds.isEmpty()) {
+            if (activeDefenderIds.isEmpty() && (missions.patrolling || routes.waves.activeCount < squadLimit)) {
                 missions.patrol(context, observation, ownMobileCombat, partition.ownExtractors, busy, homeAnchor, sink)
             }
             val returning = missions.returningUnits(ownMobileCombat, busy)
             if (returning.isNotEmpty()) {
                 for ((_, group) in groupUnitsByMobilityCohort(defs, returning)) {
                     val target = selectBestOffensiveObjective(
-                        context, roster, observation, group, visibleHostiles, visibleHostileBuildings, homeAnchor, nowStep,
+                        sink as? DecisionRecorder, context, roster, observation, group, visibleHostiles, visibleHostileBuildings, homeAnchor, nowStep,
                     ) ?: continue
                     if (dispatchSingleCohortAttackMove(context, observation, group, target, false, sink)) {
                         // The baseline observation still shows the pre-dispatch queue until next step.
@@ -488,6 +492,7 @@ class AiTacticalSquadCoordinator(
             val pressByCohort = groupUnitsByMobilityCohort(defs, forwardPressUnits)
             for ((_, cohortUnits) in pressByCohort) {
                 val pressTarget = selectBestOffensiveObjective(
+                    audit = sink as? DecisionRecorder,
                     context = context,
                     roster = roster,
                     observation = observation,
@@ -612,6 +617,7 @@ class AiTacticalSquadCoordinator(
 
             val cohortObjective = cohortAllyTarget
                 ?: selectBestOffensiveObjective(
+                    audit = sink as? DecisionRecorder,
                     context = context,
                     roster = roster,
                     observation = observation,
@@ -695,7 +701,7 @@ class AiTacticalSquadCoordinator(
         if (cohortUnits.isEmpty()) return false
         val nowStep = observation.stepIndex
         val plan = if (isDefenseOrder || afterTurn) AttackApproach(rawObjective)
-        else routes.target(context, observation, cohortUnits, rawObjective)
+        else routes.target(context, observation, cohortUnits, rawObjective, sink as? DecisionRecorder)
         val approach = plan.point
         val resolvedTarget = cohortUnits.firstNotNullOfOrNull { u ->
             reachability.resolveReachableCombatTarget(context, observation, u, approach)
@@ -718,6 +724,14 @@ class AiTacticalSquadCoordinator(
                 !alreadyExecutingSameOrder
             }
         if (eligibleUnits.isEmpty()) return false
+        if (useCohorts && !isDefenseOrder &&
+            !routes.waves.canDispatch(eligibleUnits, squadLimit - if (missions.patrolling) 1 else 0)
+        ) return false
+        if (sink is DecisionRecorder && !sink.hasScores) {
+            val center = reachability.averagePosition(eligibleUnits) ?: eligibleUnits.first().position
+            val distance = hypot(center.x - resolvedTarget.x, center.y - resolvedTarget.y)
+            sink.score(resolvedTarget, distance)
+        }
 
         if (useCohorts && !afterTurn && !isDefenseOrder && approach == rawObjective &&
             missions.launch(context, observation, eligibleUnits, resolvedTarget, sink)
@@ -736,6 +750,7 @@ class AiTacticalSquadCoordinator(
             squadOrdersByUnitId = squadOrdersByUnitId,
         )
 
+        if (sink is DecisionRecorder && !sink.hasRoom(dispatchBuckets.size)) return false
         val flanking = plan.onward != null
         val accepted = HashSet<String>()
         for (bucket in dispatchBuckets) {
@@ -815,6 +830,7 @@ class AiTacticalSquadCoordinator(
     }
 
     private fun selectBestOffensiveObjective(
+        audit: DecisionRecorder?,
         context: AiMatchContext,
         roster: AiRosterIndex,
         observation: PlayerObservation,
@@ -850,8 +866,9 @@ class AiTacticalSquadCoordinator(
                 }
                 val hpRatio = if ((b.maxHealth ?: 0.0) > 0.0) ((b.health ?: b.maxHealth!!) / b.maxHealth!!).coerceIn(0.0, 1.0) else 1.0
                 val finishOffBonus = -(1.0 - hpRatio) * 220.0
-                hypot(b.position.x - squadCenter.x, b.position.y - squadCenter.y) + pivotBonus + finishOffBonus +
+                val cost = hypot(b.position.x - squadCenter.x, b.position.y - squadCenter.y) + pivotBonus + finishOffBonus +
                     routes.objectivePenalty(squadCenter, b.position, movement)
+                audit?.score(b.position, cost) ?: cost
             }
         if (bestVisibleBld != null) return bestVisibleBld.position
 
@@ -868,8 +885,9 @@ class AiTacticalSquadCoordinator(
             .minByOrNull { h ->
                 val hDef = defs[h.typeId]
                 val pivotBonus = if (hDef?.builder != null || hDef?.production != null) -180.0 else 0.0
-                hypot(h.position.x - squadCenter.x, h.position.y - squadCenter.y) + pivotBonus +
+                val cost = hypot(h.position.x - squadCenter.x, h.position.y - squadCenter.y) + pivotBonus +
                     routes.objectivePenalty(squadCenter, h.position, movement)
+                audit?.score(h.position, cost) ?: cost
             }
         if (bestVisibleUnit != null) return bestVisibleUnit.position
 

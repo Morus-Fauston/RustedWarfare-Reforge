@@ -150,10 +150,6 @@ internal class AiFieldMaintenanceAndRetreatDirector(
                 continue
             }
 
-            if (startedStep == null) bestRepairRatio[u.unitId] = ratio
-            retreatingUnitsSinceStep.putIfAbsent(u.unitId, nowStep)
-            activeRetreating += u.unitId
-
             val distToBaySq = aiDistSq(u.position, bayAnchor)
             val lastMove = lastRetreatMoveStep[u.unitId] ?: -10_000L
             val sameOrder = u.tasks.firstOrNull()?.let {
@@ -162,9 +158,16 @@ internal class AiFieldMaintenanceAndRetreatDirector(
             val disengage = coordinated && startedStep == null && u.tasks.isNotEmpty()
             val needsMove = distToBaySq > 165.0 * 165.0 && (nowStep - lastMove >= 75L || u.tasks.isEmpty())
             if ((disengage || needsMove) && (!coordinated || !sameOrder)) {
-                val result = sink.submitGroupMove(listOf(u.unitId), reachablePark)
-                if (!coordinated || result.firstOrNull() is ActionResult.Accepted) lastRetreatMoveStep[u.unitId] = nowStep
+                val result = if (sink is DecisionRecorder) {
+                    sink.moveFor(listOf(u.unitId), reachablePark, DecisionReason.REPAIR)
+                } else sink.submitGroupMove(listOf(u.unitId), reachablePark)
+                if (coordinated && result.firstOrNull() !is ActionResult.Accepted) continue
+                lastRetreatMoveStep[u.unitId] = nowStep
             }
+            if (startedStep == null) bestRepairRatio[u.unitId] = ratio
+            retreatingUnitsSinceStep.putIfAbsent(u.unitId, nowStep)
+            activeRetreating += u.unitId
+            if (sink is DecisionRecorder) sink.note(DecisionReason.REPAIR, reachablePark)
         }
         return activeRetreating
     }

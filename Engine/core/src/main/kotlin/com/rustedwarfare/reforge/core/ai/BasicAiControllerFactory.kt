@@ -10,11 +10,13 @@ package com.rustedwarfare.reforge.core.ai
  *   corresponding zero-cheat [BasicAiProfile].
  */
 object BasicAiControllerFactory {
-    fun create(difficulty: BasicAiDifficulty?): AiController =
+    fun create(
+        difficulty: BasicAiDifficulty?, personality: AiPersonality = AiPersonality.BALANCED, useCohorts: Boolean = true,
+    ): AiController =
         if (difficulty == null) {
             NoOpAiController
         } else {
-            BasicSkirmishAiController(BasicAiProfile.forDifficulty(difficulty))
+            BasicSkirmishAiController(BasicAiProfile.forMatch(difficulty, personality), useCohorts = useCohorts)
         }
 
     fun createForProfile(profile: BasicAiProfile): BasicSkirmishAiController =

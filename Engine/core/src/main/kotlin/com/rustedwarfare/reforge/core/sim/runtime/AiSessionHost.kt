@@ -139,18 +139,9 @@ internal class AiSessionHost(private val context: SimulationContext) {
     ) : AuthorizedNavigationTerrain by delegate
 
     private fun createDeterministicAiRandom(input: Scenario, playerId: String): kotlin.random.Random {
-        val baseSeed = input.combatContract?.worldSeed?.toLong() ?: fnv1a64(input.scenarioId)
+        val baseSeed = input.aiWorldSeed()
         val combined = baseSeed xor (fnv1a64(playerId) * -7046029254386353131L)
         return kotlin.random.Random(splitMix64(combined))
-    }
-
-    private fun fnv1a64(text: String): Long {
-        var h = -3750763034362895579L
-        for (i in 0 until text.length) {
-            h = h xor text[i].code.toLong()
-            h *= 1099511628211L
-        }
-        return h
     }
 
     private fun splitMix64(value: Long): Long {

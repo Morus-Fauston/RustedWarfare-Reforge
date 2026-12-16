@@ -25,8 +25,8 @@ import com.rustedwarfare.reforge.client.hud.*
  *
  * Structure & invariants:
  * - Top section header: left `参战席位` title + right `混战` (FFA) & `双队平分` (2 Teams) quick buttons.
- * - Fixed 7-column headerless-index table:
- *   `[01..10 (no header text)] | 颜色 | 名称 | AI 强度 | 队伍 | 出生点 | 操作`
+ * - Fixed 8-column headerless-index table:
+ *   `[01..10 (no header text)] | 颜色 | 名称 | AI 强度 | 性格 | 队伍 | 出生点 | 操作`
  * - Local host row uses `theme.outGame.selfRowBg`; all player names use `theme.outGame.textStrong` (never colored).
  * - Color swatch + `P1..P10` clicks cycle & swap colors across the 10-color palette.
  * - `队伍` dropdown uses semantic team tinting; `出生点` dropdown uses semantic player-color tinting (swaps on collision).
@@ -105,6 +105,8 @@ internal class MatchSlotTableView(
     private var colColorW = 58f
     private var colNameX = 98f
     private var colNameW = 140f
+    private var colStyleX = 0f
+    private var colStyleW = 96f
     private var colAiX = 244f
     private var colAiW = 78f
     private var colTeamX = 328f
@@ -173,6 +175,7 @@ internal class MatchSlotTableView(
             val row = rowGroups[idx]
             row.seatIndex = idx
             row.aiDropdown?.setOptionsAndSelection(aiOptions, seat.aiDifficulty)
+            row.styleDropdown?.setOptionsAndSelection(SkirmishAiPersonality.entries, seat.aiPersonality)
             row.teamDropdown.setOptionsAndSelection(teamOptions, seat.teamIndex)
             row.spawnDropdown.setOptionsAndSelection(spawnOptions, seat.spawnPoint)
             row.actionButton?.enabled = enabled && (seat.kind != MatchSeatKind.AI || allowRemoveAi)
@@ -192,22 +195,23 @@ internal class MatchSlotTableView(
 
     private fun layoutTable() {
         if (width <= 0f || height <= 0f) return
-        val gap = 6f
-        colIdxW = 28f
-        colColorW = 58f
-        colAiW = 78f
-        colTeamW = 54f
-        colSpawnW = 58f
-        colActionW = 56f
-
-        val fixedSum = colIdxW + colColorW + colAiW + colTeamW + colSpawnW + colActionW + gap * 6f
-        colNameW = max(84f, width - fixedSum)
+        val compact = width < 522f
+        val gap = if (compact) 3f else 6f
+        colIdxW = if (compact) 20f else 25f
+        colColorW = if (compact) 46f else 52f
+        colAiW = if (compact) 78f else 83f
+        colStyleW = if (compact) 91f else 106f
+        colTeamW = if (compact) 39f else 47f
+        colSpawnW = if (compact) 43f else 50f
+        colActionW = if (compact) 61f else 66f
+        colNameW = width - (colIdxW + colColorW + colAiW + colStyleW + colTeamW + colSpawnW + colActionW + gap * 7f)
 
         colIdxX = 0f
         colColorX = colIdxX + colIdxW + gap
         colNameX = colColorX + colColorW + gap
         colAiX = colNameX + colNameW + gap
-        colTeamX = colAiX + colAiW + gap
+        colStyleX = colAiX + colAiW + gap
+        colTeamX = colStyleX + colStyleW + gap
         colSpawnX = colTeamX + colTeamW + gap
         colActionX = colSpawnX + colSpawnW + gap
 
@@ -282,6 +286,7 @@ internal class MatchSlotTableView(
         hdrFont.draw(batch, UiStrings.get("lobby.col.color"), x + colColorX, hdrBaselineY)
         hdrFont.draw(batch, UiStrings.get("lobby.col.name"), x + colNameX, hdrBaselineY)
         hdrFont.draw(batch, UiStrings.get("lobby.col.ai"), x + colAiX, hdrBaselineY)
+        hdrFont.draw(batch, UiStrings.get("lobby.col.personality"), x + colStyleX, hdrBaselineY)
         hdrFont.draw(batch, UiStrings.get("lobby.col.team"), x + colTeamX, hdrBaselineY)
         hdrFont.draw(batch, UiStrings.get("lobby.col.spawn"), x + colSpawnX, hdrBaselineY)
         hdrFont.draw(batch, UiStrings.get("lobby.col.action"), x + colActionX, hdrBaselineY)
@@ -322,6 +327,9 @@ internal class MatchSlotTableView(
             out += DrawnAction("$prefix-seat-$num-color", r.colorCellActor, seat.colorSlotLabel, enabled = enabled)
             r.aiDropdown?.let { dd ->
                 out += DrawnAction("$prefix-seat-$num-ai", dd, seat.aiDifficulty.localizedLabel(), enabled = dd.enabled)
+            }
+            r.styleDropdown?.let { dd ->
+                out += DrawnAction("$prefix-seat-$num-personality", dd, seat.aiPersonality.label(), enabled = dd.enabled)
             }
             out += DrawnAction("$prefix-seat-$num-team", r.teamDropdown, seat.teamLabel, enabled = r.teamDropdown.enabled)
             out += DrawnAction("$prefix-seat-$num-spawn", r.spawnDropdown, seat.spawnPoint.toString(), enabled = r.spawnDropdown.enabled)
@@ -415,6 +423,19 @@ internal class MatchSlotTableView(
                 null
             }
 
+        val styleDropdown = aiDropdown?.let {
+            UnifiedDropdown(
+                skin = skin, themeProvider = themeProvider, iconsProvider = iconsProvider,
+                fontsProvider = fontsProvider, fallbackFontProvider = fallbackFontProvider,
+                options = SkirmishAiPersonality.entries, initialSelected = lobbyState.seats[seatIndex].aiPersonality,
+                labelOf = SkirmishAiPersonality::label, soundSink = soundSink,
+                onSelected = { chosen ->
+                    lobbyState.assignSeatAiPersonality(seatIndex, chosen)
+                    onStateChanged()
+                },
+            )
+        }
+
         val teamDropdown = UnifiedDropdown(
             skin = skin,
             themeProvider = themeProvider,
@@ -501,6 +522,7 @@ internal class MatchSlotTableView(
             setTransform(false)
             addActor(colorCellActor)
             if (aiDropdown != null) addActor(aiDropdown)
+            if (styleDropdown != null) addActor(styleDropdown)
             addActor(teamDropdown)
             addActor(spawnDropdown)
             if (actionButton != null) addActor(actionButton)
@@ -508,6 +530,7 @@ internal class MatchSlotTableView(
 
         fun setInteractive(active: Boolean) {
             aiDropdown?.enabled = active
+            styleDropdown?.enabled = active
             teamDropdown.enabled = active
             spawnDropdown.enabled = active
             val seat = lobbyState.seats.getOrNull(seatIndex)
@@ -520,6 +543,7 @@ internal class MatchSlotTableView(
             val cy = (height - cellH) * 0.5f
             colorCellActor.setBounds(colColorX, 0f, colColorW, height)
             aiDropdown?.setBounds(colAiX, cy, colAiW, cellH)
+            styleDropdown?.setBounds(colStyleX, cy, colStyleW, cellH)
             teamDropdown.setBounds(colTeamX, cy, colTeamW, cellH)
             spawnDropdown.setBounds(colSpawnX, cy, colSpawnW, cellH)
             actionButton?.setBounds(colActionX, cy, colActionW, cellH)
@@ -555,10 +579,15 @@ internal class MatchSlotTableView(
             }
             val nameStr = seat.displayName()
             rowGlyph.setText(nameFont, nameStr)
+            val label = if (rowGlyph.width > colNameW && seat.sandboxDummyName) {
+                UiStrings.format("lobby.seat.aiN", "N" to seat.ordinalInKind)
+            } else nameStr
+            rowGlyph.setText(nameFont, label)
             val prevName = nameFont.color.cpy()
             val strong = theme.outGame.textStrong
             nameFont.setColor(strong.r, strong.g, strong.b, strong.a * parentAlpha)
-            nameFont.draw(batch, nameStr, x + colNameX, y + (height + rowGlyph.height) * 0.5f)
+            nameFont.draw(batch, label, x + colNameX, y + (height + rowGlyph.height) * 0.5f, 0, label.length,
+                colNameW, com.badlogic.gdx.utils.Align.left, false, "")
             nameFont.color = prevName
 
             // Dash placeholders for human `AI 强度` (`—`) and local host `操作` (`—`)
@@ -568,6 +597,7 @@ internal class MatchSlotTableView(
             bodyFont.setColor(dim.r, dim.g, dim.b, dim.a * parentAlpha)
             rowGlyph.setText(bodyFont, dashStr)
             if (aiDropdown == null) {
+                bodyFont.draw(batch, dashStr, x + colStyleX + 2f, y + (height + rowGlyph.height) * 0.5f)
                 bodyFont.draw(batch, dashStr, x + colAiX + 2f, y + (height + rowGlyph.height) * 0.5f)
             }
             if (actionButton == null) {

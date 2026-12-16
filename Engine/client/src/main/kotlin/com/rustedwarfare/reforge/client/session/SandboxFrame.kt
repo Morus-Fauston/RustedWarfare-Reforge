@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.client.outgame.SeatPersonality
 import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.sim.MatchRulesContract
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
@@ -31,6 +32,7 @@ data class SandboxOptions internal constructor(
     val matchRulesContract: MatchRulesContract? = null,
     val seatDisplayNames: Map<String, String> = emptyMap(),
     internal val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
+    internal val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
     internal val unitLocalizedTexts: Map<String, LocalizedUnitText> = emptyMap(),
     val spectatorMode: Boolean = false,
     val developerMode: Boolean = false,

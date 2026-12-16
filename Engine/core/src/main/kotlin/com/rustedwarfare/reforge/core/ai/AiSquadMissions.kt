@@ -12,7 +12,6 @@ import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
-internal enum class SquadPhase { STAGING, RALLYING, ADVANCING, ENGAGING, PATROLLING, REPAIRING, RECALLING }
 internal data class SquadStatus(val member: String, val phase: SquadPhase, val missionId: Long?, val goal: Position?)
 
 /** Seat-private commitments. Only actions acknowledged by the host can reserve a member. */
@@ -26,6 +25,8 @@ internal class AiSquadMissions(
         var phase: SquadPhase, var mission: Long? = null, val secondStation: Position? = null,
     )
 
+    var rallyTier = RallyThresholdTier.STANDARD_85
+    val patrolling get() = guards.any(::isPatrolling)
     private val returning = LinkedHashSet<String>()
     private val guards = LinkedHashSet<String>()
     private val active = LinkedHashMap<String, March>()
@@ -157,6 +158,7 @@ internal class AiSquadMissions(
             if (selected.size == 4) break
         }
         if (selected.size < 2) return
+        if (sink is DecisionRecorder && !sink.hasRoom(2)) return
         val ids = selected.map { it.unitId }
         val one = sink.submitGroupPatrol(ids, a)
         if (!accepted(one, ids.size)) return
@@ -180,6 +182,7 @@ internal class AiSquadMissions(
         context: AiMatchContext, observation: PlayerObservation, units: List<UnitObservation>,
         objective: Position, sink: AiCommandSink,
     ): Boolean {
+        if (sink is DecisionRecorder && !sink.hasRoom(3)) return false
         if (units.size !in 4..47 || units.any { orders[it.unitId]?.isDefenseOrder == false }) return false
         val origin = reachability.averagePosition(units) ?: return false
         val length = hypot(objective.x - origin.x, objective.y - origin.y)
@@ -210,7 +213,7 @@ internal class AiSquadMissions(
         val link = sink.nextActionId("approach")
         val move = sink.submitFormationDeploy(ids, line(approach), UnitTaskKind.MOVE, rallyApproachLinkId = link)
         if (!accepted(move, ids.size)) return false
-        val wait = sink.submitGroupRallyWait(ids, rally, RallyThresholdTier.STANDARD_85, append = true, rallyApproachLinkId = link)
+        val wait = sink.submitGroupRallyWait(ids, rally, rallyTier, append = true, rallyApproachLinkId = link)
         if (!accepted(wait, ids.size)) return false
         val deploy = sink.submitFormationDeploy(ids, line(front), UnitTaskKind.ATTACK_MOVE, append = true)
         if (!accepted(deploy, ids.size)) return false

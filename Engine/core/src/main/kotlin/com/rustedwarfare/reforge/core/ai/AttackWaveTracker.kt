@@ -79,6 +79,15 @@ internal class AttackWaveTracker(private val intel: AiIntelAndThreatTracker) {
     private fun UnitObservation.hpFraction(): Double =
         ((health ?: maxHealth ?: 1.0) / (maxHealth ?: 1.0).coerceAtLeast(1.0)).coerceIn(0.0, 1.0)
 
+    val activeCount get() = waves.count { it.members.isNotEmpty() }
+
+    // A full roster may redirect an existing wave, but may not split off a new one.
+    fun canDispatch(units: List<UnitObservation>, limit: Int): Boolean {
+        if (activeCount < limit) return true
+        val ids = units.mapTo(HashSet()) { it.unitId }
+        return waves.any { it.members.isNotEmpty() && ids.containsAll(it.members.keys) }
+    }
+
     fun launch(context: AiMatchContext, units: List<UnitObservation>, target: Position) {
         if (units.isEmpty()) return
         val members = units.associateTo(LinkedHashMap()) {

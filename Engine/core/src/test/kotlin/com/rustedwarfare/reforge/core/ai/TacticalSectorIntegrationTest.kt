@@ -161,6 +161,7 @@ class TacticalSectorIntegrationTest {
                         val map = (ai.tacticalModule as AiTacticalSquadCoordinator).sectors
                         if (map.step == observation.stepIndex) ticks++
                         trace.add(List(map.size) { map.at(it) })
+                        trace.add(assertNotNull(ai.latestDecision))
                         trace.add(ai.tacticalModule.routeEvents.toList())
                         trace.add(ai.tacticalModule.squadStatus.toList())
                     }

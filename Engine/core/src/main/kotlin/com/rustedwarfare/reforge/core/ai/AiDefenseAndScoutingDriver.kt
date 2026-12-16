@@ -117,6 +117,7 @@ internal class AiDefenseAndScoutingDriver(
 
         val defenders = ArrayList<UnitObservation>()
         val needsCommandUnits = ArrayList<UnitObservation>()
+        val responding = LinkedHashSet<String>()
         var recalledValue = 0.0
 
         for (u in candidateDefenders) {
@@ -133,13 +134,18 @@ internal class AiDefenseAndScoutingDriver(
                 u.tasks.isNotEmpty()
             if (!alreadyResponding) {
                 needsCommandUnits += u
-            }
+            } else responding += u.unitId
         }
 
         if (needsCommandUnits.isNotEmpty()) {
             dispatchDefenders(needsCommandUnits, threat.position)
         }
-        return defenders.mapTo(LinkedHashSet()) { it.unitId }
+        // A rejected recall leaves the previous mission intact.
+        for (u in needsCommandUnits) {
+            val order = squadOrdersByUnitId[u.unitId]
+            if (!coordinated || (order?.isDefenseOrder == true && order.issuedStep == nowStep)) responding += u.unitId
+        }
+        return responding
     }
 
     fun runFogScoutingStep(
@@ -238,7 +244,11 @@ internal class AiDefenseAndScoutingDriver(
             if (!coordinated || (prev != null && scout.tasks.any { it.target == prev.target })) resultIds += scout.unitId
             fun order(target: Position, attack: Boolean, recon: Boolean = false): Boolean {
                 val ids = listOf(scout.unitId)
-                val results = if (attack) sink.submitGroupAttackMove(ids, target) else sink.submitGroupMove(ids, target)
+                val results = when {
+                    attack -> sink.submitGroupAttackMove(ids, target)
+                    sink is DecisionRecorder -> sink.moveFor(ids, target, if (recon) DecisionReason.SCOUT_FLANK else DecisionReason.SCOUT)
+                    else -> sink.submitGroupMove(ids, target)
+                }
                 if (coordinated && results.firstOrNull() !is ActionResult.Accepted) return false
                 resultIds += scout.unitId
                 scoutOrdersByUnitId[scout.unitId] = ScoutOrderRecord(target, nowStep, recon)

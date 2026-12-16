@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.core.ai.AiPersonality
 import com.rustedwarfare.reforge.core.ai.BasicAiControllerFactory
+import com.rustedwarfare.reforge.core.ai.BasicSkirmishAiController
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.SingleSelectionButton
 import com.rustedwarfare.reforge.core.content.siteConstruction
@@ -395,6 +397,9 @@ class SandboxSession(
     override fun nominalIncome(typeId: String): Float? = actionCatalogue.nominalIncome(typeId)
     val totalNominalIncome: Float get() = actionMenu.totalNominalIncome
 
+    private val activeAi = linkedMapOf<String, BasicSkirmishAiController>()
+    internal val aiSummary = AiSummary(this, activeAi)
+
     private val registeredAiControllers: LinkedHashMap<String, String> = LinkedHashMap()
     val registeredAiControllerIds: Map<String, String>
         get() = java.util.Collections.unmodifiableMap(registeredAiControllers)
@@ -404,9 +409,17 @@ class SandboxSession(
             for (player in this.scenario.players) {
                 if (player.control != PlayerControl.AI) continue
                 val difficulty = options.seatAiDifficulties[player.playerId]?.toCoreAiDifficulty()
-                val controller = BasicAiControllerFactory.create(difficulty)
+                val style = options.seatAiPersonalities[player.playerId]?.resolve(this.scenario.aiWorldSeed()) ?: AiPersonality.BALANCED
+                val controller = BasicAiControllerFactory.create(difficulty, style)
                 context.registerAiController(commandWorld, player.playerId, controller)
                 registeredAiControllers[player.playerId] = controller.id
+                if (controller is BasicSkirmishAiController) activeAi[player.playerId] = controller
+            }
+            if (activeAi.isNotEmpty()) evidence.record("ai-seats") {
+                mapOf(
+                    "worldSeed" to this.scenario.aiWorldSeed(),
+                    "seats" to activeAi.mapValues { (_, ai) -> ai.profile.difficulty.name + "/" + ai.profile.personality.name },
+                )
             }
             if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
                 catalogAutoDrive.issueOrders(context)

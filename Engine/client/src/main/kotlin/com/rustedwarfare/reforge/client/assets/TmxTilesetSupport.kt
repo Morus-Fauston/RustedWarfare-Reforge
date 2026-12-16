@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.client.outgame.SeatPersonality
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Files
@@ -29,6 +30,7 @@ internal object TmxSkirmishScenarioBuilder {
         val playerColorOverrides: Map<String, Int> = emptyMap(),
         val seatDisplayNames: Map<String, String> = emptyMap(),
         val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
+        val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
     )
 
     private val originalUnitAliases: Map<String, String> = mapOf(
@@ -464,7 +466,7 @@ internal object TmxSkirmishScenarioBuilder {
             automaticVision = config.fogMode.toCurrentSandboxMode().let { sbMode ->
                 SandboxOptions(mode = sbMode, shareAlliedVision = config.moreRules.sharedVision).knowledgeRules()
             },
-            combatContract = CombatContract(12345, -1, objectIds, 8L + spawns.size),
+            combatContract = CombatContract(config.combatSeed, -1, objectIds, 8L + spawns.size),
             economyContract = EconomyContract(credits),
             maintenanceContract = buildDefaultMaintenanceContract(definitions),
             nukesEnabled = !config.moreRules.noNukes,
@@ -498,6 +500,7 @@ internal object TmxSkirmishScenarioBuilder {
             playerColorOverrides = Collections.unmodifiableMap(colorOverrides),
             seatDisplayNames = Collections.unmodifiableMap(seatNames),
             seatAiDifficulties = Collections.unmodifiableMap(seatAiDifficulties),
+            seatAiPersonalities = resolvedSeats.associate { it.playerId to it.seat }.personalityChoices(),
         )
     }
 

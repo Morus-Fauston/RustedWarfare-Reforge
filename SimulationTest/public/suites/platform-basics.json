@@ -5,6 +5,7 @@
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "client": [
+      "com.rustedwarfare.reforge.client.AiSeatSelectionTest",
       "com.rustedwarfare.reforge.client.VisualAssetBindingTest",
       "com.rustedwarfare.reforge.client.VisualAssetSelectionTest",
       "com.rustedwarfare.reforge.client.ActionMenuTest",
@@ -153,6 +154,8 @@
     "core": [
       "com.rustedwarfare.reforge.core.ai.AiCohortCommandTest",
       "com.rustedwarfare.reforge.core.ai.AiSquadMissionTest",
+      "com.rustedwarfare.reforge.core.ai.AiPersonalityTest",
+      "com.rustedwarfare.reforge.core.ai.DecisionAuditTest",
       "com.rustedwarfare.reforge.core.ai.OffensiveRouteTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorBudgetTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorIntegrationTest",

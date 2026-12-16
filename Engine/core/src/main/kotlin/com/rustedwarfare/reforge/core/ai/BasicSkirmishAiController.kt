@@ -94,7 +94,13 @@ class BasicSkirmishAiController(
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
     val useCohorts: Boolean = true,
     val tacticalModule: AiTacticalModule? = AiTacticalSquadCoordinator(placementAdvisor, useCohorts),
-) : AiController {
+) : AuditedAiController {
+    private val history = DecisionHistory()
+    override val latestDecision get() = history.latest
+    override fun decisionHistory() = history.snapshot()
+
+    fun phaseFor(unitId: String): SquadPhase? =
+        (tacticalModule as? AiTacticalSquadCoordinator)?.squadStatus?.firstOrNull { it.member == unitId }?.phase
 
     constructor(difficulty: BasicAiDifficulty) : this(BasicAiProfile.forDifficulty(difficulty))
 
@@ -118,6 +124,7 @@ class BasicSkirmishAiController(
     internal fun activeCooldownSiteCount(): Int = buildPlanner?.activeCooldownCellCount() ?: 0
 
     override fun onMatchStart(context: AiMatchContext) {
+        history.clear()
         matchContext = context
         val builtRoster = AiRosterIndex.build(context)
         rosterIndex = builtRoster
@@ -186,6 +193,8 @@ class BasicSkirmishAiController(
         stepUnitPartition.populate(ctx, roster, observation)
         if (stepUnitPartition.ownAlive.isEmpty()) return
 
+        // The reference strategy retains its original dispatch policy in paired evaluations.
+        val recorder = DecisionRecorder(sink, if (useCohorts) profile.maxCommands else Int.MAX_VALUE)
         var stepContext: AiStepExecutionContext? = null
         val ranEconomy = if (willRunEconomy) {
             stepContext = planner.runEconomyAndBuildStep(
@@ -193,7 +202,7 @@ class BasicSkirmishAiController(
                 roster = roster,
                 profile = profile,
                 observation = observation,
-                sink = sink,
+                sink = recorder,
                 hints = hints,
                 unitPartition = stepUnitPartition,
             )
@@ -209,7 +218,7 @@ class BasicSkirmishAiController(
                     roster = roster,
                     profile = profile,
                     observation = observation,
-                    sink = sink,
+                    sink = recorder,
                     hints = hints,
                     unitPartition = stepUnitPartition,
                 )
@@ -223,13 +232,16 @@ class BasicSkirmishAiController(
                 roster = roster,
                 profile = profile,
                 observation = observation,
-                sink = sink,
+                sink = recorder,
                 stepContext = tacticalStepContext,
             )
         }
+        if (tacticalModule is AiTacticalSquadCoordinator) recorder.tacticalSummary(tacticalModule, willRunTactical)
+        history.add(recorder.finish(observation, stepUnitPartition.ownAlive.size, stepUnitPartition.visibleHostiles.size, profile, scheduledStep))
     }
 
     override fun onMatchEnd() {
+        history.clear()
         tacticalModule?.onMatchEnd()
         stepUnitPartition.resetForMatch()
         matchContext = null

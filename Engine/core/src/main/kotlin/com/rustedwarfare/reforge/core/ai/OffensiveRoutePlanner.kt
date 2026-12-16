@@ -15,6 +15,7 @@ internal class OffensiveRoutePlanner(
     private val reachability: AiReachabilityAndGeometry,
     val waves: AttackWaveTracker = AttackWaveTracker(intel),
 ) {
+    var flanking = 0.5
     private val grid get() = intel.sectors
     val strengthMultiplier get() = if (waves.blocked.isEmpty()) 1.0 else 1.2
 
@@ -78,6 +79,7 @@ internal class OffensiveRoutePlanner(
 
     fun target(
         context: AiMatchContext, obs: PlayerObservation, units: List<UnitObservation>, objective: Position,
+        audit: DecisionRecorder? = null,
     ): AttackApproach {
         val original = AttackApproach(objective)
         if (waves.blocked.isEmpty() || !grid.takeCandidate()) return original
@@ -90,6 +92,7 @@ internal class OffensiveRoutePlanner(
         var best = original
         var cost = distance(from, objective) + penalty(path, movement)
         if (!cost.isFinite()) return original
+        audit?.score(objective, cost)
         // Consider the base behind the line when the nearest objective is itself the bottleneck.
         val base = if (grid.index(approach.point) == grid.index(objective)) {
             intel.unvisitedHostileSpawns(context, obs, from).firstOrNull { grid.index(it) != grid.index(objective) }
@@ -99,6 +102,7 @@ internal class OffensiveRoutePlanner(
         } else objective
         if (next != objective) {
             val direct = distance(from, next) + penalty(grid.corridor(from, next), movement) - 180.0
+            audit?.score(next, direct)
             if (direct < cost) {
                 cost = direct
                 best = AttackApproach(next)
@@ -109,7 +113,8 @@ internal class OffensiveRoutePlanner(
             if (distance(from, p) <= 165.0) continue
             val approachCost = distance(from, p) + penalty(grid.corridor(from, p), movement)
             val onwardCost = distance(p, next) + penalty(grid.corridor(p, next).dropLast(1), movement)
-            val flank = approachCost + onwardCost - if (next != objective) 180.0 else 0.0
+            val flank = approachCost + onwardCost + (0.5 - flanking) * 420.0 - if (next != objective) 180.0 else 0.0
+            audit?.score(p, flank)
             if (flank < cost) {
                 cost = flank
                 best = AttackApproach(p, onward = next)

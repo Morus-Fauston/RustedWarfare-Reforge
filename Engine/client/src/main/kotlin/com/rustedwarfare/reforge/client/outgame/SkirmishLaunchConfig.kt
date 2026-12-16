@@ -244,6 +244,7 @@ internal data class MatchSeatConfig(
     val teamIndex: Int = 0,
     val spawnPoint: Int = 1,
     val sandboxDummyName: Boolean = false,
+    val aiPersonality: SkirmishAiPersonality = SkirmishAiPersonality.BALANCED,
 ) {
     init {
         require(colorIndex in 0 until MAX_PALETTE_COLORS) { "colorIndex out of 0..9: $colorIndex" }
@@ -362,6 +363,7 @@ internal class SkirmishLaunchConfig private constructor(
             ),
             seatDisplayNames = fixedNames,
             seatAiDifficulties = fixedAiDifficulties.toMap(),
+            seatAiPersonalities = seats.associateBy { "p${it.spawnPoint}" }.personalityChoices(),
             spectatorMode = allAiSpectator,
             developerMode = matchDeveloperMode,
         )
@@ -848,6 +850,13 @@ internal class SkirmishLobbyState(
         seatsCustomized = true
         val clamped = Math.floorMod(teamIndex, MatchSeatConfig.MAX_TEAMS)
         mutableSeats[seatIndex] = mutableSeats[seatIndex].copy(teamIndex = clamped)
+    }
+
+    fun assignSeatAiPersonality(seatIndex: Int, personality: SkirmishAiPersonality) {
+        val seat = mutableSeats.getOrNull(seatIndex) ?: return
+        if (seat.kind != MatchSeatKind.AI) return
+        seatsCustomized = true
+        mutableSeats[seatIndex] = seat.copy(aiPersonality = personality)
     }
 
     fun assignSeatAiDifficulty(seatIndex: Int, difficulty: SkirmishAiDifficulty) {
