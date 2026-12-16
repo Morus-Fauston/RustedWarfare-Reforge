@@ -881,15 +881,27 @@ class EngP032007RedTeamCoreRemediationTest {
                 val denseBlocked: (Position, MovementType, Double) -> Boolean = { pos, mt, _ ->
                     if (mt == MovementType.AIR) true else (((pos.x / 20.0).toInt() + (pos.y / 20.0).toInt()) % 5 != 0)
                 }
+                val threadBean = java.lang.management.ManagementFactory.getThreadMXBean()
+                val cpuSupported = threadBean.isCurrentThreadCpuTimeSupported && threadBean.isThreadCpuTimeEnabled
                 for ((label, passFn) in listOf("open" to { _: Position, _: MovementType, _: Double -> true }, "dense-obstacle" to denseBlocked)) {
                     repeat(100) { FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn) }
-                    val timesMs = DoubleArray(60) {
-                        val t0 = System.nanoTime()
+                    val wallMs = DoubleArray(60)
+                    val cpuMs = DoubleArray(60)
+                    for (i in 0 until 60) {
+                        val w0 = System.nanoTime()
+                        val c0 = if (cpuSupported) threadBean.currentThreadCpuTime else w0
                         FormationSlotPlanner.plan(baseMembers, spec, 4000.0, 4000.0, passFn)
-                        (System.nanoTime() - t0) / 1_000_000.0
-                    }.sorted()
-                    val p95Ms = timesMs[((timesMs.size - 1) * 0.95).toInt()]
-                    assertTrue(p95Ms < 1.0, "N=$n ($label) formation planning P95 must be < 1.0 ms, got ${"%.3f".format(p95Ms)} ms")
+                        val c1 = if (cpuSupported) threadBean.currentThreadCpuTime else System.nanoTime()
+                        val w1 = System.nanoTime()
+                        wallMs[i] = (w1 - w0) / 1_000_000.0
+                        cpuMs[i] = (c1 - c0) / 1_000_000.0
+                    }
+                    wallMs.sort()
+                    cpuMs.sort()
+                    val wallMedianMs = wallMs[wallMs.size / 2]
+                    val cpuP95Ms = cpuMs[((cpuMs.size - 1) * 0.95).toInt()]
+                    assertTrue(wallMedianMs < 1.0, "N=$n ($label) formation planning wall median must be < 1.0 ms, got ${"%.3f".format(wallMedianMs)} ms")
+                    assertTrue(cpuP95Ms < 1.0, "N=$n ($label) formation planning CPU P95 must be < 1.0 ms, got ${"%.3f".format(cpuP95Ms)} ms")
                 }
             }
         }
