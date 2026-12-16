@@ -784,6 +784,7 @@ class SandboxSession(
             action is MoveAction -> context.submitGroupMove(action, moveGroup)
             action is AttackMoveAction -> context.submitGroupAttackMove(action, moveGroup)
             action is PatrolAction -> context.submitGroupPatrol(action, moveGroup)
+            action is RallyWaitAction -> context.submitGroupRallyWait(action, moveGroup)
             else -> context.submit(action)
         }
         if (!deferPublish) publishFrame()

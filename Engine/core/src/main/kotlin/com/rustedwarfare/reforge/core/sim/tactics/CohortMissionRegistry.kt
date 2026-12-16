@@ -346,6 +346,7 @@ internal class CohortMissionRegistry private constructor(
             it.rallyTier = normalizedTask.rallyTier
             it.rallyTimeoutSteps = resolvedTimeout
             it.rallyAnchor = normalizedTask.target
+            it.rallyApproachLinkId = normalizedTask.rallyApproachLinkId?.takeIf { link -> link.isNotBlank() }
         }
         missions[record.key] = record
         if (!queuedBehindPrior || unit.taskQueue.size == 0) {

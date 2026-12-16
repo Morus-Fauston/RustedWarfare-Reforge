@@ -176,6 +176,7 @@ data class MoveAction(
     val append: Boolean = false,
     val cohortBatchId: String? = null,
     val formationTargetHeading: Double? = null,
+    val rallyApproachLinkId: String? = null,
 ) : Action
 
 /**
@@ -193,6 +194,7 @@ data class AttackMoveAction(
     val append: Boolean = false,
     val cohortBatchId: String? = null,
     val formationTargetHeading: Double? = null,
+    val rallyApproachLinkId: String? = null,
 ) : Action
 
 /**
@@ -361,6 +363,7 @@ data class RallyWaitAction(
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
     val cohortBatchId: String? = null,
+    val rallyApproachLinkId: String? = null,
 ) : Action
 
 data class ReleaseRallyAction(
@@ -408,6 +411,9 @@ fun SimulationContext.requestFormationGroupMove(
 fun SimulationContext.submitGroupPatrol(action: PatrolAction, plan: GroupMoveRequest): ActionResult =
     commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
 
+fun SimulationContext.submitGroupRallyWait(action: RallyWaitAction, plan: GroupMoveRequest): ActionResult =
+    commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+
 fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
     if (actions.isEmpty()) return emptyList()
     val batchError = validateCohortBatchEnvelope(actions, group)
@@ -451,6 +457,13 @@ private fun cohortBatchIdOf(action: Action): String? = when (action) {
     else -> null
 }
 
+private fun rallyApproachLinkIdOf(action: Action): String? = when (action) {
+    is MoveAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    is AttackMoveAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    is RallyWaitAction -> action.rallyApproachLinkId?.takeIf { it.isNotBlank() }
+    else -> null
+}
+
 private fun SimulationContext.validateCohortBatchEnvelope(
     actions: List<Action>,
     group: GroupMoveRequest?,
@@ -488,6 +501,7 @@ private fun SimulationContext.validateCohortBatchEnvelope(
     val expectedTimeout = (first as? RallyWaitAction)?.timeoutSteps
     val expectedRallyAnchor = (first as? RallyWaitAction)?.target
     val expectedExplicitBatch = cohortBatchIdOf(first)
+    val expectedRallyApproachLink = rallyApproachLinkIdOf(first)
     if (group != null && (
             group.world !== world ||
                 group.completedStep != stepIndex.takeIf { hasAdvanced } ||
@@ -535,6 +549,9 @@ private fun SimulationContext.validateCohortBatchEnvelope(
         }
         if (cohortBatchIdOf(act) != expectedExplicitBatch) {
             return SimulationError("mixed-cohort-batch", "Cohort batch actions must share consistent batch identifiers")
+        }
+        if (rallyApproachLinkIdOf(act) != expectedRallyApproachLink) {
+            return SimulationError("mixed-rally-link", "Cohort batch actions must share consistent rally approach link IDs")
         }
         val target = when (act) {
             is MoveAction -> act.target

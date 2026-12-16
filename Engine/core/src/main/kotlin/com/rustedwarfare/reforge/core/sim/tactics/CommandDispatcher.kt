@@ -38,7 +38,8 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         ) return null
         val requested = unitIds.toHashSet()
         val members = context.orderedUnits().filter {
-            it.unitId in requested && it.ownerPlayerId == actor && it.alive &&
+            it.unitId in requested && it.ownerPlayerId == actor &&
+                ScheduledCommandCapacityValidator.isUnitCommandActive(it) &&
                 it.carriedBy == null && it.attachment == null && it.definition.movement.type != MovementType.NONE
         }
         if (members.size < 2) return null
@@ -126,10 +127,12 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         actor: Player,
         append: Boolean,
         includeScheduled: Boolean = true,
-    ): SimulationError? = movementHandoff.preValidateCohortBatchUnit(action, actor, append, includeScheduled)
+    ): SimulationError? = ScheduledCommandCapacityValidator.preValidateCohortBatchUnit(
+        context, this, action, actor, append, includeScheduled,
+    )
 
     internal fun preValidateScheduledCohortBatch(batchActions: List<Action>, scenario: Scenario): SimulationError? =
-        movementHandoff.preValidateScheduledCohortBatch(batchActions, scenario)
+        ScheduledCommandCapacityValidator.preValidateScheduledCohortBatch(context, this, batchActions, scenario)
 
     fun submit(action: Action, group: GroupMoveRequest?, cohortBatchToken: String? = null): ActionResult {
         if (context.isClosed) return ActionResult.Rejected(action.actionId, SimulationError("closed", "Simulation is closed"))
@@ -195,7 +198,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
         }
-        if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
+        if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
+            return reject(action, "inactive-unit", "Unit is not active")
+        }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
         if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
@@ -221,7 +226,10 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                 return reject(action, "immobile-unit", "Unit cannot move")
             }
-            if (append && unit.taskQueue.size >= 29) {
+            if (append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
                 return reject(action, "queue-full", "Task queue is full")
             }
         }
@@ -253,7 +261,10 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
                 return reject(action, "invalid-heading", "Formation target heading must be finite")
             }
-            if (action.append && unit.taskQueue.size >= 29) {
+            if (action.append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
                 return reject(action, "queue-full", "Task queue is full")
             }
         }
@@ -269,7 +280,10 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (action.timeoutSteps != null && action.timeoutSteps <= 0L) {
                 return reject(action, "invalid-rally-timeout", "Rally timeout must be positive")
             }
-            if (action.append && unit.taskQueue.size >= 29) {
+            if (action.append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
                 return reject(action, "queue-full", "Task queue is full")
             }
         }
@@ -491,7 +505,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
         }
-        if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
+        if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
+            return reject(action, "inactive-unit", "Unit is not active")
+        }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         BuildingWork.validateEnvelope(action)?.let { return reject(action, it.code, it.message) }
         // Preserve snapshot isolation for any retained lazy Observation from the prior commit boundary

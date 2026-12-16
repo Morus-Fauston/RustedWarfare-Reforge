@@ -111,6 +111,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP032007RedTeamExtendedVerificationTest",
       "com.rustedwarfare.reforge.core.sim.EngP032006CrossFeatureAndMassPatrolTest",
       "com.rustedwarfare.reforge.core.sim.EngP032009FinalReviewRemediationTest",
+      "com.rustedwarfare.reforge.core.sim.EngP032010R03CrossSeamRemediationTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015002CollisionTerrainAndSchedulerTest",
       "com.rustedwarfare.reforge.core.sim.EngTest015004FactoryEjectionAndAiOutletTest",
       "com.rustedwarfare.reforge.core.sim.ExhibitionAndBayStressContractTest",

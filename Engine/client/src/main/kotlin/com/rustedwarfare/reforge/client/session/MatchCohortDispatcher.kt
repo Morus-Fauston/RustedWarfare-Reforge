@@ -99,9 +99,12 @@ internal class MatchCohortDispatcher(
         cohortEscort: Boolean = false,
         members: Set<String> = host.selectedIds,
     ): ActionResult? {
-        val batchId = if (members.size > 1) "cohort-rally-${host.nextActionId()}" else null
-        val moveGroup = if (cohortEscort && members.size >= 2) {
-            host.requestGroupMove(members, position, cohortEscort = true)
+        val eligible = members.filterTo(LinkedHashSet()) { id ->
+            host.frame.unitsById[id]?.let(orders::canMove) == true
+        }
+        val batchId = if (eligible.size > 1) "cohort-rally-${host.nextActionId()}" else null
+        val moveGroup = if (cohortEscort && eligible.size >= 2) {
+            host.requestGroupMove(eligible, position, cohortEscort = true)
         } else null
         val res = orders.dispatch(members, orders::canMove, moveGroup = moveGroup) { id ->
             RallyWaitAction(

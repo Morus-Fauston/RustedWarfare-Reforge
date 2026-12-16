@@ -706,18 +706,21 @@ class EngP032009FinalReviewRemediationTest {
                 "Explicit RallyWait(cohortEscort=true) must pace vanguard before decouple (${slowedSum / slowedSamples}) and accelerate after (${accelSum / accelSamples})",
             )
 
-            // Bring slow-3 close to fast-1 so it naturally catches up on open ground and recouples!
-            val f1Pos = ctx.currentStepState.units.getValue("fast-1").position
-            ctx.currentStepState.units.getValue("slow-3").position = Position((f1Pos.x - 40.0).coerceAtLeast(300.0), f1Pos.y)
+            // Let slow-3 naturally finish the detour around the wall, catch up, recouple, and release FULL_100 (zero teleport!).
             var recoupled = false
-            for (s in 320L until 380L) {
-                ctx.advance(Step(s, 1.0, "sim-tick"))
+            var released = false
+            for (s in 320L until 1800L) {
+                val obs = ctx.advance(Step(s, 1.0, "sim-tick"))
                 if (!ctx.currentStepState.units.getValue("slow-3").cohortPacingDecoupled) {
                     recoupled = true
+                }
+                if (obs.cohortMissionEvents.any { it.kind == CohortMissionEventKind.RALLY_RELEASED }) {
+                    released = true
                     break
                 }
             }
-            assertTrue(recoupled, "Caught-up straggler must recouple")
+            assertTrue(recoupled, "Naturally caught-up straggler must recouple without artificial teleport")
+            assertTrue(released, "FULL_100 rally must naturally release once straggler catches up")
         } finally {
             ctx.close()
         }
@@ -863,7 +866,8 @@ class EngP032009FinalReviewRemediationTest {
             assertEquals(baseline.assignments, actual.assignments, "Assignments differed for perm=$p")
         }
 
-        // MC5: PatrolLegSpec 500-unit anchor reduction is lazy O(N) & bit-identical across forward/reversed insertion.
+        // MC5: PatrolLegSpec 500-unit anchor reduction is O(N) dirty-marked insertion + single O(N log N)
+        // canonical sort on first read/seal & bit-identical across forward/reversed insertion.
         val legFwd = PatrolLegSpec(legId = 0)
         val legRev = PatrolLegSpec(legId = 0)
         val pts = (0 until 500).map { i -> "u-%04d".format(i) to Position(100.1234567 * (i % 17), 200.9876543 * (i / 17)) }

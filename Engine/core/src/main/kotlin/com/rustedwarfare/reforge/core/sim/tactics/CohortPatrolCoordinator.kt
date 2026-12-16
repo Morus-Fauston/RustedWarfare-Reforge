@@ -37,7 +37,7 @@ internal object CohortPatrolCoordinator {
             val activeUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
             for (uid in mission.activeMembers) {
                 val u = state.units[uid] ?: continue
-                if (!u.alive || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
+                if (!ScheduledCommandCapacityValidator.isUnitCommandActive(u) || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
                 val head = u.taskQueue.head ?: continue
                 if (head.kind != UnitTaskKind.PATROL || head.cohortMissionId != mission.missionId) continue
                 if (leadingPatrolLegCount(u, mission.missionId) <= 1) continue
@@ -104,7 +104,7 @@ internal object CohortPatrolCoordinator {
             mission.lastLegAdvanceStep = executionStep
             val nextLeg = (mission.currentLegIndex + 1) % legCount
             if (nextLeg == 0) {
-                mission.lapIndex++
+                mission.sealCurrentLapAndAdvance()
             }
             mission.currentLegIndex = nextLeg
             mission.arrivedUnitIds.clear()

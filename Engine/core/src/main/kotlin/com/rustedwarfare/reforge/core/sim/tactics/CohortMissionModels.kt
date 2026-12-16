@@ -25,9 +25,10 @@ internal data class BatchScopeKey(
 )
 
 /**
- * Per-leg patrol anchor & formation-slot map with lazy canonical (`unitId`-sorted) anchor reduction
- * so adding N members during batch creation stays O(N) instead of O(N^2) and yields bit-identical
- * anchors regardless of member insertion order.
+ * Per-leg patrol anchor & formation-slot map with O(N) dirty-marked member insertion during
+ * batch creation and a single lazy canonical (`unitId`-sorted, O(N log N)) anchor reduction
+ * on first read/seal (eliminating O(N^2) repeated rescans and guaranteeing bit-identical
+ * anchors regardless of member insertion order).
  */
 internal class PatrolLegSpec(
     val legId: Int = 0,
@@ -111,6 +112,15 @@ internal class PatrolLegSpec(
     }
 }
 
+/**
+ * Immutable historical arrival snapshot for one completed lap, shared by reference across
+ * [CohortMissionRecord.copyForFork] so long patrols never deep-copy past laps on every step.
+ */
+internal class SealedLapLedger(
+    val visitedLegIds: List<Int>,
+    val arrivalsByLegId: Map<Int, Set<String>>,
+)
+
 internal class CohortMissionRecord(
     val missionId: Long,
     val actorPlayerId: String,
@@ -128,7 +138,9 @@ internal class CohortMissionRecord(
     val arrivedUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val currentlyInZoneUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val individualArrivalCountByUnit: LinkedHashMap<String, Int> = LinkedHashMap()
-    val realArrivalsByLapLeg: LinkedHashMap<Pair<Int, Int>, LinkedHashSet<String>> = LinkedHashMap()
+    val sealedLaps: LinkedHashMap<Int, SealedLapLedger> = LinkedHashMap()
+    val activeLapVisitedLegIds: ArrayList<Int> = ArrayList()
+    val activeLapArrivalsByLegId: LinkedHashMap<Int, LinkedHashSet<String>> = LinkedHashMap()
     val unreachableUnitIds: LinkedHashSet<String> = LinkedHashSet()
     val tempBlockedRevisionByUnit: LinkedHashMap<String, Long> = LinkedHashMap()
     val detachedReasons: LinkedHashMap<String, CohortDetachReason> = LinkedHashMap()
@@ -143,12 +155,15 @@ internal class CohortMissionRecord(
     var rallyEngagedCount: Int = 0
     var rallyMissingShortfallCount: Int = 0
     var rallyAnchor: Position? = waypoints.firstOrNull()
+    var rallyApproachLinkId: String? = null
     var hasFormationSlots: Boolean = false
 
     fun allocatePatrolLegId(): Int = nextPatrolLegId++
 
     fun currentPatrolLeg(): PatrolLegSpec? =
         if (patrolLegs.isEmpty()) null else patrolLegs[currentLegIndex.coerceIn(0, patrolLegs.lastIndex)]
+
+    fun currentStableLegId(): Int = currentPatrolLeg()?.legId ?: currentLegIndex
 
     fun syncWaypointsFromLegs() {
         if (patrolLegs.isEmpty()) return
@@ -161,12 +176,46 @@ internal class CohortMissionRecord(
     fun recordRealArrival(unitId: String) {
         if (arrivedUnitIds.add(unitId)) {
             individualArrivalCountByUnit[unitId] = (individualArrivalCountByUnit[unitId] ?: 0) + 1
-            realArrivalsByLapLeg.getOrPut(lapIndex to currentLegIndex) { LinkedHashSet() }.add(unitId)
+            val stableLegId = currentStableLegId()
+            if (stableLegId !in activeLapVisitedLegIds) {
+                activeLapVisitedLegIds.add(stableLegId)
+            }
+            activeLapArrivalsByLegId.getOrPut(stableLegId) { LinkedHashSet() }.add(unitId)
         }
     }
 
-    fun realArrivalsForLapLeg(lap: Int, leg: Int): Set<String> =
-        realArrivalsByLapLeg[lap to leg]?.toSet().orEmpty()
+    fun sealCurrentLapAndAdvance() {
+        val frozenArrivals = LinkedHashMap<Int, Set<String>>(activeLapArrivalsByLegId.size * 2)
+        for ((lid, units) in activeLapArrivalsByLegId) {
+            frozenArrivals[lid] = java.util.Collections.unmodifiableSet(LinkedHashSet(units))
+        }
+        sealedLaps[lapIndex] = SealedLapLedger(
+            visitedLegIds = java.util.Collections.unmodifiableList(ArrayList(activeLapVisitedLegIds)),
+            arrivalsByLegId = java.util.Collections.unmodifiableMap(frozenArrivals),
+        )
+        activeLapVisitedLegIds.clear()
+        activeLapArrivalsByLegId.clear()
+        lapIndex++
+    }
+
+    fun visitedLegIdsForLap(lap: Int): List<Int> =
+        if (lap == lapIndex) activeLapVisitedLegIds.toList() else sealedLaps[lap]?.visitedLegIds.orEmpty()
+
+    fun realArrivalsForLapAndLegId(lap: Int, legId: Int): Set<String> =
+        if (lap == lapIndex) {
+            activeLapArrivalsByLegId[legId]?.toSet().orEmpty()
+        } else {
+            sealedLaps[lap]?.arrivalsByLegId?.get(legId).orEmpty()
+        }
+
+    fun realArrivalsForLapLeg(lap: Int, leg: Int): Set<String> {
+        val stableLegId = if (patrolLegs.isNotEmpty()) {
+            patrolLegs.getOrNull(leg)?.legId ?: return emptySet()
+        } else {
+            leg
+        }
+        return realArrivalsForLapAndLegId(lap, stableLegId)
+    }
 
     fun copyForFork(): CohortMissionRecord =
         CohortMissionRecord(missionId, actorPlayerId, kind, initialMemberIds, waypoints).also { copy ->
@@ -179,8 +228,11 @@ internal class CohortMissionRecord(
             copy.arrivedUnitIds.addAll(arrivedUnitIds)
             copy.currentlyInZoneUnitIds.addAll(currentlyInZoneUnitIds)
             copy.individualArrivalCountByUnit.putAll(individualArrivalCountByUnit)
-            for ((lapLeg, units) in realArrivalsByLapLeg) {
-                copy.realArrivalsByLapLeg[lapLeg] = LinkedHashSet(units)
+            // Sealed historical laps are strictly immutable and shared by reference across CoW forks.
+            copy.sealedLaps.putAll(sealedLaps)
+            copy.activeLapVisitedLegIds.addAll(activeLapVisitedLegIds)
+            for ((lid, units) in activeLapArrivalsByLegId) {
+                copy.activeLapArrivalsByLegId[lid] = LinkedHashSet(units)
             }
             copy.unreachableUnitIds.addAll(unreachableUnitIds)
             copy.tempBlockedRevisionByUnit.putAll(tempBlockedRevisionByUnit)
@@ -197,6 +249,7 @@ internal class CohortMissionRecord(
             copy.rallyEngagedCount = rallyEngagedCount
             copy.rallyMissingShortfallCount = rallyMissingShortfallCount
             copy.rallyAnchor = rallyAnchor
+            copy.rallyApproachLinkId = rallyApproachLinkId
             copy.hasFormationSlots = hasFormationSlots
         }
 

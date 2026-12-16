@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.9.65 (2026-12-16 21:42)
+
+### 修复
+
+- **排期队列容量单源折算与待死过渡态双阶段原子拒单**：抽离同包 `ScheduledCommandCapacityValidator` 统一 `CommandDispatcher.submit`、`submitCohortBatch` 与 `SimulationStepRunner` 的容量与活性口径，彻底消除批量预约因提交拍旧队列长度触发二次拒单导致的双人批次半批下令。
+  - 按 `(atStep, 入表序)` 稳定折算未来排期深度（`StopAction` / `HoldPositionAction` 清零、非追加替换令重置为 1、追加令加 1，即时令 `atStep == null` 不提前计入未来排期），并将 `!alive || deathPending || (health != null && health <= 0.0)` 待死过渡态纳入提交期与执行期整批原子拒单（绝不删坏成员缩容，拒单后 `actionIds`、队列、注册表、预约表与 `nextObjectId` 零污染，支持原动作号重试）。
+- **巡逻途中插站稳定站身份账本与不可变历史圈共享**：将逐圈站真实到达账本绑定至稳定 `patrolLegId` 并记录每圈实际到访站序 `visitedLegIds`，使行军途中 `Shift` 插入新站递增 `currentLegIndex` 时不再将当前物理站的到达拆裂或错记至新站；已封口历史圈包装为不可变 `SealedLapLedger`，在 `CandidateStep.fork` 中按引用共享以消除长局每拍深拷贝膨胀，同时保持回滚与真子集拆分隔离。
+- **全三档显式集结手动放行实时在圈缺员结算**：`CohortRallyCoordinator` 排除待死成员，并将 `FAST_60`、`STANDARD_85`、`FULL_100` 全三档接收 `ReleaseRallyAction` 的手动提前放行统一按当拍有效性与当拍实时在圈（`currentlyInZone`）冻结结算缺员（退圈成员不计在场，存活不可达队友继续计入缺员，请求与结算事件各发一次），原有 `FAST_60 / STANDARD_85` 自动阈值与超时放行行为不变。
+- **客户端 `V`/触控集结配速组跨层贯通与显式关联跳前移**：
+  - 修复 `SandboxSession.apply` 对 `RallyWaitAction` 落入兜底分支丢弃共享 `GroupMoveRequest` 的跨层断链（新增 `submitGroupRallyWait` 并在 `MatchCohortDispatcher.rallyWait` 先按可移动成员过滤生成共享组），使 PC `V` 键与 Android 触控「集结」入口均完整贯通至核心 `queuedTaskGroups` 与 `landingMember`，真实跑通快慢混编限速、受阻脱钩与自然追回重接。
+  - 彻底废除 `CohortRallyCoordinator` 仅凭初始成员集合相等推断跳过前置移动的做法，改为仅略过通过非空显式 `rallyApproachLinkId` 与该集结绑定的已过期前移段；同一选区无显式关联分批下达的独立移动及 `Guard / 建造 / 维修 / 装载` 工单在手放、超时与达标三种放行下均 100% 完整保留。
+
+### 技术
+
+- **对抗回归补强、注释口径校准与版本同步**：新增覆盖排期容量折算/待死双阶段原子拒单、途中插站稳定账本与回滚/真子集拆分、全三档当拍手放缺员、同选区独立移动保护以及客户端 `V`/触控集结混选建筑与自然追回的端到端回归单测并登记入 `content-movement-knowledge.json`；同步校准接收区标准轮廓上限注释、`PatrolLegSpec` `O(N)` 插入 + `O(N log N)` 排序归约注释及单源版本号至 `v0.9.65`。
+
+### 已知限制
+
+- **物理真机手势手感待补测**：Android 触控双预设与集结/布阵跨层链路已通过无头自动化、真 OpenGL 渲染与公开 APK 打包验证，物理真机多指实操手感仍留待实体设备窗口补测。
+
+---
+
 ## v0.9.64 (2026-12-16 19:47)
 
 ### 技术

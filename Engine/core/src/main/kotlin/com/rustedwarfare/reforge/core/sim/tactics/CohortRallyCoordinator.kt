@@ -49,7 +49,7 @@ internal object CohortRallyCoordinator {
         val headUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
         for (uid in mission.activeMembers) {
             val u = state.units[uid] ?: continue
-            if (!u.alive || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
+            if (!ScheduledCommandCapacityValidator.isUnitCommandActive(u) || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
             val head = u.taskQueue.head
             if (head?.cohortMissionId == mission.missionId) {
                 headUnits.add(u)
@@ -152,7 +152,7 @@ internal object CohortRallyCoordinator {
         val rallyHeadUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
         for (uid in mission.activeMembers) {
             val u = state.units[uid] ?: continue
-            if (!u.alive || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
+            if (!ScheduledCommandCapacityValidator.isUnitCommandActive(u) || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
             if (!hasRallyTask(u, mission.missionId)) continue
             allActiveUnits.add(u)
             val head = u.taskQueue.head
@@ -262,17 +262,17 @@ internal object CohortRallyCoordinator {
         }
 
         if (manualReleasePending) {
-            val reportedArrived = if (mission.rallyTier == RallyThresholdTier.FULL_100) {
-                currentlyInZoneEffectiveCount
-            } else {
-                arrivedEffectiveCount
+            val liveShortfall = (allActiveUnits.size - currentlyInZoneEffectiveCount).coerceAtLeast(0)
+            if (mission.rallyMissingShortfallCount != liveShortfall) {
+                mission.rallyMissingShortfallCount = liveShortfall
+                registry.bumpPlayerRevision(mission.actorPlayerId)
             }
             releaseMission(
                 units = allActiveUnits,
                 mission = mission,
                 reason = RallyReleaseReason.RELEASED_MANUALLY,
                 executionStep = executionStep,
-                arrivedCount = reportedArrived,
+                arrivedCount = currentlyInZoneEffectiveCount,
                 effectiveCount = effectiveMembers.size,
                 state = state,
                 registry = registry,
@@ -327,16 +327,13 @@ internal object CohortRallyCoordinator {
         return false
     }
 
-    private fun isSameCohortPreRallyMove(
+    private fun isExplicitlyLinkedPreRallyMove(
         task: UnitTask,
         rallyMission: CohortMissionRecord,
-        registry: CohortMissionRegistry,
     ): Boolean {
         if (task.kind != UnitTaskKind.MOVE && task.kind != UnitTaskKind.ATTACK_MOVE) return false
-        val preMid = task.cohortMissionId ?: return false
-        val preMission = registry.missionByPlayerAndId(rallyMission.actorPlayerId, preMid) ?: return false
-        return preMission.initialMemberIds.size >= 2 &&
-            preMission.initialMemberIds == rallyMission.initialMemberIds
+        val linkId = rallyMission.rallyApproachLinkId?.takeIf { it.isNotBlank() } ?: return false
+        return task.rallyApproachLinkId == linkId
     }
 
     private fun releaseMission(
@@ -358,20 +355,18 @@ internal object CohortRallyCoordinator {
             val rallyIdx = tasks.indexOfFirst { it.kind == UnitTaskKind.RALLY_WAIT && it.cohortMissionId == mission.missionId }
             if (rallyIdx < 0) continue
 
-            // Skip stale pre-rally point-march legs ONLY when all preceding tasks belong to the exact same
-            // cohort approach; never delete independent solo/foreign Move or Guard/Build/Repair/Load work.
-            val skipPrecedingPointMarches = rallyIdx > 0 && (0 until rallyIdx).all {
-                isSameCohortPreRallyMove(tasks[it], mission, registry)
-            }
-            val affectedHead = rallyIdx == 0 || skipPrecedingPointMarches
-
+            // Skip ONLY stale pre-rally Move/AttackMove tasks explicitly linked via non-blank
+            // rallyApproachLinkId to this rally mission; never remove unlinked independent Move,
+            // AttackMove, Guard, Build, Repair, or Load orders even for identical unit selections.
+            var affectedHead = rallyIdx == 0
             var rebuilt = UnitTaskQueue()
             for (ti in 0 until tasks.size) {
                 if (ti == rallyIdx) {
                     state.queuedTaskGroups.remove(tasks[ti].actionId)
                     continue
                 }
-                if (skipPrecedingPointMarches && ti < rallyIdx) {
+                if (ti < rallyIdx && isExplicitlyLinkedPreRallyMove(tasks[ti], mission)) {
+                    if (ti == 0) affectedHead = true
                     state.queuedTaskGroups.remove(tasks[ti].actionId)
                     continue
                 }

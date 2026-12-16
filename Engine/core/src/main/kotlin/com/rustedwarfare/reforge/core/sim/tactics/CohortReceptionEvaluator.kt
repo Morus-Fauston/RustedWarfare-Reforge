@@ -31,8 +31,9 @@ internal data class CohortReceptionStatus(
  */
 internal object CohortReceptionEvaluator {
     private const val MIN_RECEPTION_RADIUS = 75.0
-    // Must scale cleanly for 500-unit mass cohorts (500 tanks occupy ~380-420 px radius with spacing)
-    // while keeping small/medium cohorts completely unaffected via area-derived `eqRadius * 1.45 + 28`.
+    // Must scale cleanly for 500-unit mass cohorts (500 standard-hull tanks occupy ~380-420 px radius)
+    // while keeping small/medium standard-hull cohorts (r ~ 11-12) below this cap via `eqRadius * 1.45 + 28`;
+    // large hulls (e.g. r = 36) scale proportionally with boundingRadius under the same area formula.
     private const val MAX_RECEPTION_RADIUS = 480.0
 
     fun computeReceptionRadius(members: Collection<MutableUnit>): Double {

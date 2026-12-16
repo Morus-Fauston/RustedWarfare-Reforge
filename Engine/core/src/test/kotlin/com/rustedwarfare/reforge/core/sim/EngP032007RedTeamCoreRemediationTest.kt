@@ -687,9 +687,17 @@ class EngP032007RedTeamCoreRemediationTest {
             val gCtx = assertIs<InitResult.Accepted>(SimulationContext.initialize(gScene)).context
             try {
                 val gIds = listOf("a1", "a2")
-                gCtx.submitCohortBatch(gIds.map { MoveAction("pre-$it", "p1", it, Position(240.0, 200.0), gCtx.world) })
+                val linkId = "b09-rally-approach"
                 gCtx.submitCohortBatch(
-                    gIds.map { RallyWaitAction("rl-$it", "p1", it, Position(300.0, 200.0), RallyThresholdTier.FAST_60, 2L, gCtx.world, append = true) },
+                    gIds.map { MoveAction("pre-$it", "p1", it, Position(240.0, 200.0), gCtx.world, rallyApproachLinkId = linkId) },
+                )
+                gCtx.submitCohortBatch(
+                    gIds.map {
+                        RallyWaitAction(
+                            "rl-$it", "p1", it, Position(300.0, 200.0), RallyThresholdTier.FAST_60, 2L, gCtx.world,
+                            append = true, rallyApproachLinkId = linkId,
+                        )
+                    },
                 )
                 gCtx.submitCohortBatch(gIds.map { AttackMoveAction("post-$it", "p1", it, Position(620.0, 200.0), gCtx.world, append = true) })
 
