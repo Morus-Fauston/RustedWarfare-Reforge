@@ -27,6 +27,110 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
         return UnitTaskQueue(next, size)
     }
 
+    /**
+     * Rotates the leading contiguous patrol segment matching [missionId] (including null for
+     * solo patrol chains) by one leg in place without dropping the head at full capacity (29 active tasks)
+     * or disturbing trailing non-patrol tasks.
+     */
+    fun rotatePatrolSegment(missionId: Long? = null): UnitTaskQueue {
+        check(size > 0)
+        var segLen = 0
+        while (segLen < size) {
+            val t = slots[segLen] ?: break
+            if (t.kind != UnitTaskKind.PATROL) break
+            if (t.cohortMissionId != missionId) break
+            segLen++
+        }
+        if (segLen <= 1) return this
+        val next = slots.toMutableList()
+        val first = next[0]
+        for (i in 0 until segLen - 1) {
+            next[i] = next[i + 1]
+        }
+        next[segLen - 1] = first
+        return UnitTaskQueue(next, size)
+    }
+
+    /**
+     * Rotates the leading contiguous patrol segment matching [missionId] in place so the leg
+     * bearing [targetLegId] becomes the head task (preserving all 29 tasks at capacity).
+     */
+    fun rotatePatrolSegmentToLeg(missionId: Long, targetLegId: Int): UnitTaskQueue {
+        if (size <= 1) return this
+        var segLen = 0
+        var targetIdx = -1
+        while (segLen < size) {
+            val t = slots[segLen] ?: break
+            if (t.kind != UnitTaskKind.PATROL || t.cohortMissionId != missionId) break
+            if (targetIdx < 0 && t.patrolLegId == targetLegId) targetIdx = segLen
+            segLen++
+        }
+        if (segLen <= 1 || targetIdx <= 0) return this
+        val next = slots.toMutableList()
+        for (i in 0 until segLen) {
+            next[i] = slots[(i + targetIdx) % segLen]
+        }
+        return UnitTaskQueue(next, size)
+    }
+
+    /**
+     * Strips cohort patrol binding from the trailing contiguous PATROL tasks matching [missionId]
+     * when a single member is independently appended a new personal patrol waypoint.
+     */
+    /**
+     * Re-tags a trailing contiguous cohort `PATROL` segment belonging to [oldMissionId] with [newMissionId]
+     * and aligned [newLegIds] when a multi-unit subset splits off into an independent cohort patrol.
+     */
+    fun retagTrailingPatrolMission(oldMissionId: Long, newMissionId: Long, newLegIds: List<Int>): UnitTaskQueue {
+        if (size == 0) return this
+        var start = size
+        while (start > 0) {
+            val t = slots[start - 1]
+            if (t != null && t.kind == UnitTaskKind.PATROL && t.cohortMissionId == oldMissionId) {
+                start--
+            } else {
+                break
+            }
+        }
+        if (start == size) return this
+        val next = slots.toMutableList()
+        var legIdx = 0
+        for (i in start until size) {
+            val t = next[i] ?: continue
+            val assignedLegId = newLegIds.getOrNull(legIdx) ?: t.patrolLegId
+            next[i] = t.copy(cohortMissionId = newMissionId, patrolLegId = assignedLegId)
+            legIdx++
+        }
+        return UnitTaskQueue(next, size)
+    }
+
+    fun detachTrailingPatrolMission(missionId: Long): UnitTaskQueue {
+        if (size == 0) return this
+        var idx = size - 1
+        var changed = false
+        val next = slots.toMutableList()
+        while (idx >= 0) {
+            val t = next[idx] ?: break
+            if (t.kind != UnitTaskKind.PATROL || t.cohortMissionId != missionId) break
+            next[idx] = t.copy(cohortMissionId = null, patrolLegId = null)
+            changed = true
+            idx--
+        }
+        return if (changed) UnitTaskQueue(next, size) else this
+    }
+
+    /** Losslessly moves the head task to the tail of the active queue (preserves all 29 tasks at capacity). */
+    fun rotateHeadToTail(): UnitTaskQueue {
+        if (size <= 1) return this
+        val next = slots.toMutableList()
+        val first = next[0]
+        for (i in 0 until size - 1) {
+            next[i] = next[i + 1]
+        }
+        next[size - 1] = first
+        return UnitTaskQueue(next, size)
+    }
+
     fun validateCandidate() {
         require(slots.size == 30 && size in 0..29) {
             "Invalid task queue capacity"
@@ -43,8 +147,14 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
             require(task.actionId.isNotEmpty() && (task.atStep == null || task.atStep >= 0)) {
                 "Invalid task identity"
             }
+            require(task.formationTargetHeading == null || task.formationTargetHeading.isFinite()) {
+                "Invalid formation target heading"
+            }
+            require(task.rallyTimeoutSteps == null || task.rallyTimeoutSteps > 0L) {
+                "Invalid rally timeout steps"
+            }
             when (task.kind) {
-                UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL -> require(task.target?.let {
+                UnitTaskKind.MOVE, UnitTaskKind.ATTACK_MOVE, UnitTaskKind.PATROL, UnitTaskKind.RALLY_WAIT -> require(task.target?.let {
                     it.x.isFinite() && it.y.isFinite()
                 } == true && task.targetUnitId == null) { "Invalid point task" }
                 UnitTaskKind.GUARD -> require(

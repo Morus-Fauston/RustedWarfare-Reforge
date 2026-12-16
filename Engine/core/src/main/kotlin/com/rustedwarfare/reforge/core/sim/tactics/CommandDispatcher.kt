@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.core.sim.units.*
  * [SandboxCommandExecutor].
  */
 internal class CommandDispatcher(private val context: SimulationContext) {
-    private sealed interface CommandActor {
+    internal sealed interface CommandActor {
         data class Available(val unit: MutableUnit) : CommandActor
         data class Denied(val error: SimulationError) : CommandActor
     }
@@ -38,7 +38,8 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         ) return null
         val requested = unitIds.toHashSet()
         val members = context.orderedUnits().filter {
-            it.unitId in requested && it.ownerPlayerId == actor && it.alive &&
+            it.unitId in requested && it.ownerPlayerId == actor &&
+                ScheduledCommandCapacityValidator.isUnitCommandActive(it) &&
                 it.carriedBy == null && it.attachment == null && it.definition.movement.type != MovementType.NONE
         }
         if (members.size < 2) return null
@@ -91,7 +92,49 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         )
     }
 
-    fun submit(action: Action, group: GroupMoveRequest?): ActionResult {
+    fun requestFormationGroupMove(
+        actor: String,
+        slotsByUnit: Map<String, Position>,
+        midpoint: Position,
+        cohortEscort: Boolean = false,
+    ): GroupMoveRequest? {
+        if (slotsByUnit.size < 2) return null
+        val base = requestGroupMove(actor, slotsByUnit.keys, midpoint, cohortEscort) ?: return null
+        val filteredSlots = LinkedHashMap<String, Position>(base.members.size * 2)
+        for (id in base.members) {
+            slotsByUnit[id]?.let { filteredSlots[id] = it }
+        }
+        if (filteredSlots.size < 2) return null
+        return GroupMoveRequest(
+            world = base.world,
+            completedStep = base.completedStep,
+            actor = base.actor,
+            click = base.click,
+            members = base.members,
+            maxRadiusByMovement = base.maxRadiusByMovement,
+            dynamicCluster = base.dynamicCluster,
+            noParkingCorridor = base.noParkingCorridor,
+            traversalMode = base.traversalMode,
+            sharedCorridorRadiusByMovement = base.sharedCorridorRadiusByMovement,
+            cohortEscortBiasByUnit = base.cohortEscortBiasByUnit,
+            cohortStartDistances = base.cohortStartDistances,
+            formationSlotsByUnit = filteredSlots,
+        )
+    }
+
+    internal fun preValidateCohortBatchUnit(
+        action: Action,
+        actor: Player,
+        append: Boolean,
+        includeScheduled: Boolean = true,
+    ): SimulationError? = ScheduledCommandCapacityValidator.preValidateCohortBatchUnit(
+        context, this, action, actor, append, includeScheduled,
+    )
+
+    internal fun preValidateScheduledCohortBatch(batchActions: List<Action>, scenario: Scenario): SimulationError? =
+        ScheduledCommandCapacityValidator.preValidateScheduledCohortBatch(context, this, batchActions, scenario)
+
+    fun submit(action: Action, group: GroupMoveRequest?, cohortBatchToken: String? = null): ActionResult {
         if (context.isClosed) return ActionResult.Rejected(action.actionId, SimulationError("closed", "Simulation is closed"))
         if (action.world !== context.activeWorldOrNull) return reject(action, "stale-world", "Action belongs to a different world")
         if (!SimulationContext.isValidActionId(action.actionId)) return reject(action, "invalid-id", "Invalid action ID")
@@ -122,6 +165,20 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             }
             return applyAction(action, group = null)
         }
+        if (action is ReleaseRallyAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            val scheduledStep = action.atStep
+            if (scheduledStep != null) {
+                if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
+                    return reject(action, "past-step", "Scheduled action must belong to a future step")
+                }
+                context.scheduledActions += action
+                return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
+            }
+            return applyAction(action, group = null)
+        }
         if (blueprintCommands.isPlayerBlueprintAction(action)) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -141,10 +198,12 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
         }
-        if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
+        if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
+            return reject(action, "inactive-unit", "Unit is not active")
+        }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction || action is HoldPositionAction) &&
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
             unit.definition.movement.type == MovementType.NONE
         ) {
             return reject(action, "immobile-unit", "Unit cannot move")
@@ -153,34 +212,80 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val mapHeight = currentScenario.map.heightTiles.toDouble() * currentScenario.map.tileHeight
         if (action is MoveAction || action is AttackMoveAction) {
             val pt = if (action is MoveAction) action.target else (action as AttackMoveAction).target
+            val heading = if (action is MoveAction) action.formationTargetHeading else (action as AttackMoveAction).formationTargetHeading
+            val append = if (action is MoveAction) action.append else (action as AttackMoveAction).append
             if (!pt.x.isFinite() || !pt.y.isFinite()) {
                 return reject(action, "invalid-target", "Target coordinates must be finite")
             }
             if (!MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
                 return reject(action, "invalid-target", "Target is outside the map")
             }
+            if (heading != null && !heading.isFinite()) {
+                return reject(action, "invalid-heading", "Formation target heading must be finite")
+            }
             if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                 return reject(action, "immobile-unit", "Unit cannot move")
+            }
+            if (append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
+                return reject(action, "queue-full", "Task queue is full")
             }
         }
         val groupClick = when (action) {
             is MoveAction -> action.target
             is AttackMoveAction -> action.target
+            is PatrolAction -> action.target
+            is RallyWaitAction -> action.target
             else -> null
         }
+        val groupTargetMatches = group != null && groupClick != null && (
+            group.click == groupClick ||
+                group.formationSlotsByUnit[action.unitId] == groupClick
+            )
         if (group != null && (
-                groupClick == null ||
+                !groupTargetMatches ||
                     group.world !== context.world ||
                     group.completedStep != context.stepIndex.takeIf { context.hasAdvanced } ||
                     group.actor != action.actorPlayerId ||
-                    group.click != groupClick ||
                     action.unitId !in group.members
                 )
         ) {
             return reject(action, "stale-group-move", "Selection move no longer belongs to this action")
         }
-        if (action is PatrolAction && (!action.target.x.isFinite() || !action.target.y.isFinite())) {
-            return reject(action, "invalid-target", "Target coordinates must be finite")
+        if (action is PatrolAction) {
+            if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
+                return reject(action, "invalid-target", "Target coordinates must be finite")
+            }
+            if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
+                return reject(action, "invalid-heading", "Formation target heading must be finite")
+            }
+            if (action.append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
+                return reject(action, "queue-full", "Task queue is full")
+            }
+        }
+        if (action is RallyWaitAction) {
+            if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
+                !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
+            ) {
+                return reject(action, "invalid-target", "Rally target must be finite and within the map")
+            }
+            if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
+                return reject(action, "immobile-unit", "Unit cannot move")
+            }
+            if (action.timeoutSteps != null && action.timeoutSteps <= 0L) {
+                return reject(action, "invalid-rally-timeout", "Rally timeout must be positive")
+            }
+            if (action.append && ScheduledCommandCapacityValidator.projectedQueueDepth(
+                    unit, action.atStep, context.currentStepState.scheduledActions,
+                ) >= ScheduledCommandCapacityValidator.MAX_ACTIVE_TASK_QUEUE
+            ) {
+                return reject(action, "queue-full", "Task queue is full")
+            }
         }
         if (action is GuardAction) {
             validateGuard(action, unit, currentScenario, mapWidth, mapHeight)?.let {
@@ -210,12 +315,15 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (group != null) {
                 context.currentStepState.scheduledActionGroups[action] = group
             }
+            if (cohortBatchToken != null) {
+                context.currentStepState.scheduledActionBatchTokens[action] = cohortBatchToken
+            }
             return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
         }
-        return applyAction(action, group = group)
+        return applyAction(action, group = group, cohortBatchToken = cohortBatchToken)
     }
 
-    private fun resolveCommandActor(action: Action, actor: Player): CommandActor {
+    internal fun resolveCommandActor(action: Action, actor: Player): CommandActor {
         fun denied(code: String, message: String) = CommandActor.Denied(SimulationError(code, message))
         fun unavailable() = denied("unit-unavailable", "Unit is not available")
         val input = checkNotNull(context.currentScenario)
@@ -313,7 +421,12 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         } else null
     }
 
-    fun applyAction(action: Action, executionStep: Long? = null, group: GroupMoveRequest? = null): ActionResult {
+    fun applyAction(
+        action: Action,
+        executionStep: Long? = null,
+        group: GroupMoveRequest? = null,
+        cohortBatchToken: String? = null,
+    ): ActionResult {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
@@ -346,6 +459,29 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             context.invalidateObservation()
             return publishedSurrender
         }
+        if (action is ReleaseRallyAction) {
+            if (!actor.control.isCommandCapable) {
+                return reject(action, "actor-not-controlled", "Player has no active control")
+            }
+            if (executionStep == null) {
+                context.materializeRetainedSnapshotsBeforeInPlaceMutation()
+            }
+            val releasedRecord = context.currentStepState.cohortMissions.releaseRallyManually(actor.playerId, action.missionId)
+                ?: return reject(action, "invalid-rally-mission", "Rally mission is not active for this player")
+            context.currentStepState.pendingCohortMissionEvents += CohortMissionEvent(
+                kind = CohortMissionEventKind.RALLY_RELEASE_REQUESTED,
+                ownerPlayerId = actor.playerId,
+                missionId = releasedRecord.missionId,
+                stepIndex = executionStep ?: context.stepIndex,
+                rallyTier = releasedRecord.rallyTier,
+                releaseReason = RallyReleaseReason.RELEASED_MANUALLY,
+            )
+            val accepted = ActionResult.Accepted(action.actionId)
+            context.pendingActionResults += accepted
+            recordActionOwner(action, accepted)
+            context.invalidateObservation()
+            return accepted
+        }
         if (blueprintCommands.isPlayerBlueprintAction(action)) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -369,7 +505,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CommandActor.Available -> access.unit
             is CommandActor.Denied -> return reject(action, access.error.code, access.error.message)
         }
-        if (!unit.alive) return reject(action, "inactive-unit", "Unit is not active")
+        if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
+            return reject(action, "inactive-unit", "Unit is not active")
+        }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         BuildingWork.validateEnvelope(action)?.let { return reject(action, it.code, it.message) }
         // Preserve snapshot isolation for any retained lazy Observation from the prior commit boundary
@@ -394,13 +532,13 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
         }
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction || action is HoldPositionAction) &&
+        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
             unit.definition.movement.type == MovementType.NONE
         ) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val rawResult: ActionResult = when (action) {
-            is SurrenderAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
+            is SurrenderAction, is ReleaseRallyAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
                 error("Player-level action is handled before unit resolution")
             is UnitAction -> applyUnitAction(action, unit, currentScenario, stepState, executionStep)
             is UnloadAction -> applyUnloadAction(action, unit, currentScenario, stepState)
@@ -412,19 +550,26 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             is CancelUpgradeAction -> context.matchRules.applyUpgrade(action, unit, action.upgradeId, true)
             is ProduceAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, action.unitNonce)
             is CancelProductionAction -> context.matchRules.applyProduction(action, unit, action.productionTypeId, null)
-            is PatrolAction, is GuardAction, is AttackAction, is SelectAction, is StopAction, is HoldPositionAction, is MoveAction, is AttackMoveAction ->
-                movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group)
+            is PatrolAction, is RallyWaitAction, is GuardAction, is AttackAction, is SelectAction, is StopAction, is HoldPositionAction, is MoveAction, is AttackMoveAction ->
+                movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group, cohortBatchToken)
         }
         val result = when (rawResult) {
             is ActionResult.Accepted -> rawResult
             is ActionResult.Rejected -> return rawResult
         }
-        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is GuardAction ||
+        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction ||
             action is StopAction || action is BuildAction || action is RepairUnitAction ||
             action is ReclaimUnitAction || action is ResumeConstructionAction || action is LoadAction ||
             (action is UnloadAction && action.unloading && action.target != null)
         ) {
             unit.holdPosition = false
+        }
+        if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction ||
+            action is GuardAction || action is StopAction || action is HoldPositionAction || action is AttackAction ||
+            action is BuildAction || action is RepairUnitAction || action is ReclaimUnitAction ||
+            action is ResumeConstructionAction || action is LoadAction || action is UnloadAction
+        ) {
+            FormationHoldCoordinator.clearOnNewOrder(stepState.cohortMissions, unit.unitId)
         }
         if (unit.definition.builder != null) {
             if (action is StopAction || action is MoveAction || action is AttackMoveAction ||

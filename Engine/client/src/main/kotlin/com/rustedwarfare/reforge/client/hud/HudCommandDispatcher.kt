@@ -27,6 +27,9 @@ internal object HudCommandDispatcher {
             }
             "choose-attack-move" -> if (mapInput?.attackMoveMode == true) mapInput.cancelAttackMove() else mapInput?.beginAttackMove()
             "choose-formation-move" -> if (mapInput?.formationMoveMode == true) mapInput.cancelFormationMove() else mapInput?.beginFormationMove()
+            "choose-formation-deploy" -> if (mapInput?.formationDeployMode == true) mapInput.formationInput.cancelFormationDeploy() else mapInput?.formationInput?.beginFormationDeploy()
+            "choose-rally-wait" -> if (mapInput?.rallyWaitMode == true) mapInput.formationInput.cancelRallyWait() else mapInput?.formationInput?.beginRallyWait()
+            "release-rally" -> mapInput?.formationInput?.releasePendingFullRally()
             "choose-patrol" -> if (mapInput?.patrolMode == true) mapInput.cancelPatrol() else mapInput?.beginPatrol()
             "choose-guard" -> if (mapInput?.guardMode == true) mapInput.cancelGuard() else mapInput?.beginGuard()
             "hold-position" -> {

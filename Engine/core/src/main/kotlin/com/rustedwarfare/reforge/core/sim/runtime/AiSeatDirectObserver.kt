@@ -203,6 +203,7 @@ internal class AiSeatDirectObserver(
         val credits = ledger?.rawPreciseBalances?.get(playerId)
         val balance = credits?.toLong() ?: ledger?.balances?.get(playerId)
         val matchOutcome = state.matchRuntime?.observe()
+        val cohortEvents = collectAiCohortMissionEvents(playerId)
         return projector.observeDirectForAi(
             stepIndex = context.stepIndex,
             simulationTime = observedTime,
@@ -226,7 +227,42 @@ internal class AiSeatDirectObserver(
             ownBlueprints = state.blueprintPool.forOwner(playerId),
             ownDestroyed = state.destroyedBuildingLog.forOwner(playerId),
             rememberedBuildings = state.fogBuildingGhosts.forViewer(playerId),
+            cohortMissions = state.cohortMissions.summariesForPlayer(playerId),
+            ownUnitCohortMissionIds = state.cohortMissions.unitMissionMapForPlayer(playerId),
+            cohortMissionEvents = cohortEvents,
         )
+    }
+
+    private fun collectAiCohortMissionEvents(playerId: String): List<CohortMissionEvent> {
+        val state = context.currentStepState
+        val isDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
+        var out: ArrayList<CohortMissionEvent>? = null
+        fun appendFiltered(list: List<CohortMissionEvent>?) {
+            if (list.isNullOrEmpty()) return
+            for (i in 0 until list.size) {
+                val ev = list[i]
+                if (ev.ownerPlayerId == playerId) {
+                    val dst = out ?: ArrayList<CohortMissionEvent>(4).also { out = it }
+                    dst.add(ev)
+                }
+            }
+        }
+        if (isDeferredPlaceholder) {
+            appendFiltered(state.deferredWindowCohortMissionEvents)
+            appendFiltered(state.pendingCohortMissionEvents)
+        } else {
+            val committed = context.committedObservation
+            val latest = context.latestObservation
+            if (latest != null) {
+                if (committed !== latest) appendFiltered(committed?.cohortMissionEvents)
+                appendFiltered(latest.cohortMissionEvents)
+            } else {
+                appendFiltered(committed?.cohortMissionEvents)
+                appendFiltered(state.deferredWindowCohortMissionEvents)
+                appendFiltered(state.pendingCohortMissionEvents)
+            }
+        }
+        return out ?: emptyList()
     }
 
     private fun buildForeignVisibleUnitObservation(

@@ -58,7 +58,10 @@ internal object CohortCoordinator {
         }
     }
 
-    private const val STALL_DECOUPLE_TICKS = 90L
+    internal const val STALL_DECOUPLE_TICKS = 90L
+
+    internal fun isPeerPacingDecoupled(peer: MutableUnit): Boolean =
+        peer.stalledRouteTicks >= STALL_DECOUPLE_TICKS && !peer.cohortEscortYielding
 
     /**
      * Computes generic, zero-unit-ID longitudinal wavefront escort biases $\Delta \phi_i \ge 0$
@@ -79,7 +82,7 @@ internal object CohortCoordinator {
 
         for (u in members) {
             val def = u.definition
-            val dur = (def.maximumHealth ?: 100.0) + (def.shield?.maximum?.toDouble() ?: 0.0)
+            val dur = unitDurability(def)
             val rng = effectiveMaxWeaponRange(def)
             durabilities[u.unitId] = dur
             ranges[u.unitId] = rng
@@ -140,7 +143,10 @@ internal object CohortCoordinator {
         return result
     }
 
-    private fun effectiveMaxWeaponRange(def: UnitDefinition): Double {
+    internal fun unitDurability(def: UnitDefinition): Double =
+        (def.maximumHealth ?: 100.0) + (def.shield?.maximum?.toDouble() ?: 0.0)
+
+    internal fun effectiveMaxWeaponRange(def: UnitDefinition): Double {
         val combat = def.combat ?: return -1.0
         var maxR = combat.attackRange
         val named = combat.namedWeapons?.ordered
@@ -191,6 +197,10 @@ internal object CohortCoordinator {
 
         val ownMoveType = UnitLocomotion.movement(unit).type
         val ownBias = group.cohortEscortBiasByUnit[unit.unitId] ?: 0.0
+        // For multi-slot formation deployments, evaluate all peers' wavefront progress against the
+        // shared group anchor (`group.click`) rather than `unit`'s individual slot, so rear-row
+        // slots never compare local slot distance against peers' flow-field distance to `group.click`.
+        val pacingAnchor = if (group.formationSlotsByUnit.isNotEmpty()) group.click else goal
 
         // Cross-layer air-ground escort: air units pace against active surface/water/hover ground peers.
         if (isAir) {
@@ -206,7 +216,7 @@ internal object CohortCoordinator {
                 val peerMove = UnitLocomotion.movement(peer)
                 if (peerMove.type == MovementType.AIR || peerMove.type == MovementType.NONE) continue
                 activeSurfaceCount++
-                val peerDist = hypot(goal.x - peer.position.x, goal.y - peer.position.y)
+                val peerDist = hypot(pacingAnchor.x - peer.position.x, pacingAnchor.y - peer.position.y)
                 val peerStart = max(60.0, group.cohortStartDistances[peerId] ?: peerDist)
                 val remRatio = (peerDist / peerStart).coerceIn(0.0, 1.5)
                 if (remRatio > slowestGroundRemRatio) slowestGroundRemRatio = remRatio
@@ -220,7 +230,7 @@ internal object CohortCoordinator {
                 // Ground force died, arrived, or decoupled: air escort immediately resumes full speed!
                 return EscortPacingAdvice.NONE
             }
-            val ownDist = hypot(goal.x - unit.position.x, goal.y - unit.position.y)
+            val ownDist = hypot(pacingAnchor.x - unit.position.x, pacingAnchor.y - unit.position.y)
             val ownStart = max(60.0, group.cohortStartDistances[unit.unitId] ?: ownDist)
             val ownRatio = (ownDist / ownStart).coerceIn(0.0, 1.5)
             val ratioLead = slowestGroundRemRatio - ownRatio
@@ -242,16 +252,16 @@ internal object CohortCoordinator {
         val th = terrain.tileHeight
         val wTiles = terrain.widthTiles
         val hTiles = terrain.heightTiles
-        val gCol = floor(goal.x / tw).toInt().coerceIn(0, wTiles - 1)
-        val gRow = floor(goal.y / th).toInt().coerceIn(0, hTiles - 1)
+        val gCol = floor(pacingAnchor.x / tw).toInt().coerceIn(0, wTiles - 1)
+        val gRow = floor(pacingAnchor.y / th).toInt().coerceIn(0, hTiles - 1)
 
         var activePeerCount = 0
         var anchorEffectivePhi = Double.NEGATIVE_INFINITY
         var anchorCruiseSpeed = Double.POSITIVE_INFINITY
-        val ownGeo = if (remainingDistance.isFinite() && remainingDistance > 0.0) {
+        val ownGeo = if (group.formationSlotsByUnit.isEmpty() && remainingDistance.isFinite() && remainingDistance > 0.0) {
             remainingDistance
         } else {
-            host.navigationGuidance.sampleGeodesicDistance(host, unit, terrain, unit.position, goal)
+            host.navigationGuidance.sampleGeodesicDistance(host, unit, terrain, unit.position, pacingAnchor)
         }
 
         for (peerId in group.trafficOrder) {
@@ -272,7 +282,15 @@ internal object CohortCoordinator {
                 if (pComp == 0 || gComp == 0 || pComp != gComp) continue
             }
             activePeerCount++
-            val peerPhi = host.navigationGuidance.sampleGeodesicDistance(host, peer, terrain, peer.position, goal)
+            val peerPhi = host.navigationGuidance.sampleGeodesicDistance(host, peer, terrain, peer.position, pacingAnchor)
+            // Never let a peer currently queuing/passing through a narrow chokepoint brake lead units
+            // that have already cleared the bridge — otherwise the outlet apron clogs and backs up the throat.
+            if (ownGeo + 16.0 < peerPhi) {
+                val peerHardR = max(1.0, peer.definition.movementCollision.boundingRadius)
+                if (isInsideOrExitingNarrowThroat(peer, terrain, peerHardR)) {
+                    continue
+                }
+            }
             val peerBias = group.cohortEscortBiasByUnit[peerId] ?: 0.0
             val peerEffPhi = peerPhi - peerBias
             if (peerEffPhi > anchorEffectivePhi) {
@@ -340,6 +358,7 @@ internal object CohortCoordinator {
     private fun isActiveCohortPeer(peer: MutableUnit, group: GroupMoveRequest): Boolean {
         if (!peer.alive || peer.carriedBy != null || peer.attachment != null) return false
         if (peer.moveTarget == null) return false
+        if (peer.cohortPacingDecoupled) return false
         if (peer.motionContract?.traversalMode != TraversalMode.COHORT_ESCORT) return false
         val lm = peer.landingMember ?: return false
         if (lm.group !== group || lm.parked) return false
@@ -352,33 +371,7 @@ internal object CohortCoordinator {
         unit: MutableUnit,
         terrain: PlanningTerrain,
         hardR: Double,
-    ): Boolean {
-        if (unit.passageEntry?.entered == true) return true
-        val w = terrain.widthTiles
-        val h = terrain.heightTiles
-        val col = floor(unit.position.x / terrain.tileWidth).toInt().coerceIn(0, w - 1)
-        val row = floor(unit.position.y / terrain.tileHeight).toInt().coerceIn(0, h - 1)
-        // Only treat bilateral 1-tile pinches (blocked on BOTH opposite sides) as narrow throats;
-        // never suspend cohort pacing along open shorelines, map borders, or lone rocks.
-        val horizPinch = (col > 0 && terrain.isBlocked(col - 1, row)) && (col + 1 < w && terrain.isBlocked(col + 1, row))
-        val vertPinch = (row > 0 && terrain.isBlocked(col, row - 1)) && (row + 1 < h && terrain.isBlocked(col, row + 1))
-        if (horizPinch || vertPinch) return true
-        val gateMask = terrain.gateThroatMask()
-        if (gateMask[row * w + col]) return true
-        // Clear a 2-tile apron around any gate throat so leading units move completely clear of the
-        // doorway outlet before resuming escort pacing and never plug the throat for trailing peers.
-        val apronTiles = if (hardR * 2.5 >= min(terrain.tileWidth, terrain.tileHeight).toDouble()) 3 else 2
-        for (dy in -apronTiles..apronTiles) {
-            val nr = row + dy
-            if (nr !in 0 until h) continue
-            for (dx in -apronTiles..apronTiles) {
-                val nc = col + dx
-                if (nc !in 0 until w) continue
-                if (gateMask[nr * w + nc]) return true
-            }
-        }
-        return false
-    }
+    ): Boolean = FormationChokepointCoordinator.isInOrExitingNarrowThroat(unit, terrain, hardR)
 
     /**
      * Evaluates centripetal convergence state for a group-move circle unit approaching [goal].

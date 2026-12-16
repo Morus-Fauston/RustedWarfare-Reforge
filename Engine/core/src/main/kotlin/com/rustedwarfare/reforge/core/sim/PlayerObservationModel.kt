@@ -265,6 +265,50 @@ data class VisibleUnitWeapon(val unitId: String, val weaponName: String, val tur
     val pivot: Position, val muzzle: Position, val cooldown: Double?,
     val warmup: Double? = null, val targetUnitId: String? = null)
 
+enum class CohortMissionKind {
+    MOVE,
+    ATTACK_MOVE,
+    PATROL,
+    RALLY_WAIT,
+    FORMATION_DEPLOY,
+}
+
+enum class CohortMissionEventKind {
+    RALLY_RELEASE_REQUESTED,
+    RALLY_RELEASED,
+}
+
+data class CohortMissionEvent(
+    val kind: CohortMissionEventKind,
+    val missionId: Long,
+    val ownerPlayerId: String,
+    val stepIndex: Long,
+    val rallyTier: RallyThresholdTier? = null,
+    val releaseReason: RallyReleaseReason? = null,
+    val arrivedCount: Int = 0,
+    val effectiveCount: Int = 0,
+    val missingShortfallCount: Int = 0,
+)
+
+data class CohortMissionSummary(
+    val missionId: Long,
+    val kind: CohortMissionKind,
+    val activeMemberCount: Int,
+    val arrivedCount: Int,
+    val inTransitCount: Int,
+    val currentLegIndex: Int = 0,
+    val lapIndex: Int = 0,
+    val rallyTier: RallyThresholdTier? = null,
+    val rallyReleaseReason: RallyReleaseReason? = null,
+    val decoupledCount: Int = 0,
+    val unreachableCount: Int = 0,
+    val engagedCount: Int = 0,
+    val missingShortfallCount: Int = 0,
+    val rallyAnchor: Position? = null,
+    val effectiveMemberCount: Int = (activeMemberCount - unreachableCount).coerceAtLeast(0),
+    val isFormationDeployment: Boolean = false,
+)
+
 class PlayerObservation internal constructor(
     val sampleId: String,
     val worldId: String,
@@ -289,6 +333,9 @@ class PlayerObservation internal constructor(
     constructionBlueprints: List<ConstructionBlueprint> = emptyList(),
     destroyedBuildings: List<DestroyedBuildingRecord> = emptyList(),
     fogBuildingGhosts: List<FogBuildingGhost> = emptyList(),
+    cohortMissions: List<CohortMissionSummary> = emptyList(),
+    ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
+    cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
@@ -307,6 +354,41 @@ class PlayerObservation internal constructor(
     val fogBuildingGhosts: List<FogBuildingGhost> =
         if (fogBuildingGhosts.isEmpty()) FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
         else immutable(fogBuildingGhosts)
+    val cohortMissions: List<CohortMissionSummary> =
+        if (cohortMissions.isEmpty()) emptyList()
+        else immutable(cohortMissions)
+    val cohortMissionEvents: List<CohortMissionEvent> =
+        if (cohortMissionEvents.isEmpty()) emptyList()
+        else immutable(cohortMissionEvents)
+    private val cohortMissionsById: Map<Long, CohortMissionSummary> =
+        if (this.cohortMissions.isEmpty()) emptyMap()
+        else HashMap<Long, CohortMissionSummary>(this.cohortMissions.size * 2).also { map ->
+            for (i in 0 until this.cohortMissions.size) {
+                val m = this.cohortMissions[i]
+                map[m.missionId] = m
+            }
+        }
+    private val ownUnitCohortMissionIds: Map<String, Long> =
+        if (ownUnitCohortMissionIds.isEmpty()) emptyMap()
+        else Collections.unmodifiableMap(LinkedHashMap(ownUnitCohortMissionIds))
+
+    fun cohortMissionForUnit(unitId: String): CohortMissionSummary? {
+        val missionId = ownUnitCohortMissionIds[unitId] ?: return null
+        return cohortMissionsById[missionId]
+    }
+
+    fun cohortMissionsForSelection(unitIds: Collection<String>): List<CohortMissionSummary> {
+        if (unitIds.isEmpty() || cohortMissions.isEmpty()) return emptyList()
+        val seenIds = LinkedHashSet<Long>()
+        val result = ArrayList<CohortMissionSummary>()
+        for (uid in unitIds) {
+            val mid = ownUnitCohortMissionIds[uid] ?: continue
+            if (seenIds.add(mid)) {
+                cohortMissionsById[mid]?.let { result.add(it) }
+            }
+        }
+        return result
+    }
 
     val mapWidthTiles: Int get() = authorizedTerrain?.widthTiles ?: (knowledge?.width ?: 0)
     val mapHeightTiles: Int get() = authorizedTerrain?.heightTiles ?: (knowledge?.height ?: 0)

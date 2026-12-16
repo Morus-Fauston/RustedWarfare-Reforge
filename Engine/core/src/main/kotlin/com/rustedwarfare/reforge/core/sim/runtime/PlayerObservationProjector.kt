@@ -29,6 +29,9 @@ internal class PlayerObservationFrame(
     val ownDestroyedBuildings: List<DestroyedBuildingRecord> = DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS,
     val fogBuildingGhostRevision: Long = 0L,
     val rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
+    val cohortMissionRevision: Long = 0L,
+    val ownCohortMissions: List<CohortMissionSummary> = emptyList(),
+    val ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -89,6 +92,7 @@ internal class PlayerObservationProjector(
         val blueprintRevision: Long,
         val destroyedBuildingRevision: Long,
         val fogBuildingGhostRevision: Long,
+        val cohortMissionRevision: Long,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -103,6 +107,9 @@ internal class PlayerObservationProjector(
         val constructionBlueprints: List<ConstructionBlueprint>,
         val destroyedBuildings: List<DestroyedBuildingRecord>,
         val fogBuildingGhosts: List<FogBuildingGhost>,
+        val cohortMissions: List<CohortMissionSummary>,
+        val ownUnitCohortMissionIds: Map<String, Long>,
+        val cohortMissionEvents: List<CohortMissionEvent>,
     )
 
     private data class CachedPlayerObservation(
@@ -125,6 +132,7 @@ internal class PlayerObservationProjector(
         blueprintRevision: Long,
         destroyedBuildingRevision: Long,
         fogBuildingGhostRevision: Long = 0L,
+        cohortMissionRevision: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
         val keyEpoch = cached.key.epoch
@@ -140,6 +148,7 @@ internal class PlayerObservationProjector(
             cached.key.blueprintRevision == blueprintRevision &&
             cached.key.destroyedBuildingRevision == destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == fogBuildingGhostRevision &&
+            cached.key.cohortMissionRevision == cohortMissionRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -373,6 +382,9 @@ internal class PlayerObservationProjector(
         ownBlueprints: List<ConstructionBlueprint>,
         ownDestroyed: List<DestroyedBuildingRecord>,
         rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
+        cohortMissions: List<CohortMissionSummary> = emptyList(),
+        ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
+        cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
     ): PlayerObservation {
         fun filterEvents(events: List<Event>): List<Event> {
             if (events.isEmpty()) return emptyList()
@@ -463,6 +475,9 @@ internal class PlayerObservationProjector(
             constructionBlueprints = ownBlueprints,
             destroyedBuildings = ownDestroyed,
             fogBuildingGhosts = filterHiddenFogGhosts(vision, rememberedBuildings, visibleIds),
+            cohortMissions = cohortMissions,
+            ownUnitCohortMissionIds = ownUnitCohortMissionIds,
+            cohortMissionEvents = cohortMissionEvents,
         )
     }
 
@@ -485,6 +500,7 @@ internal class PlayerObservationProjector(
             cached.key.blueprintRevision == frame.blueprintRevision &&
             cached.key.destroyedBuildingRevision == frame.destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
+            cached.key.cohortMissionRevision == frame.cohortMissionRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -509,6 +525,16 @@ internal class PlayerObservationProjector(
             else -> committed.events + observation.events
         }
         val events = projectVisibleEvents(combinedEvents, frame, ids, visibleById)
+        val combinedCohortEvents = when {
+            committed == null || committed.cohortMissionEvents.isEmpty() -> observation.cohortMissionEvents
+            observation.cohortMissionEvents.isEmpty() -> committed.cohortMissionEvents
+            else -> committed.cohortMissionEvents + observation.cohortMissionEvents
+        }
+        val ownCohortMissionEvents = if (combinedCohortEvents.isEmpty()) {
+            emptyList()
+        } else {
+            combinedCohortEvents.filter { it.ownerPlayerId == playerId }
+        }
         val combinedResults = when {
             committed == null || committed.actionResults.isEmpty() -> observation.actionResults
             observation.actionResults.isEmpty() -> committed.actionResults
@@ -541,10 +567,11 @@ internal class PlayerObservationProjector(
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
-            frame.fogBuildingGhostRevision,
+            frame.fogBuildingGhostRevision, frame.cohortMissionRevision,
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
             ownBlueprints, ownDestroyed, hiddenFogGhosts,
+            frame.ownCohortMissions, frame.ownUnitCohortMissionIds, ownCohortMissionEvents,
         )
         // Cheap scalar revision short-circuit before deep list structural equality (`ENG-P024-003` Top 5)
         if (cached != null && cachedKey != null &&
@@ -557,6 +584,7 @@ internal class PlayerObservationProjector(
             cachedKey.blueprintRevision == key.blueprintRevision &&
             cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
             cachedKey.fogBuildingGhostRevision == key.fogBuildingGhostRevision &&
+            cachedKey.cohortMissionRevision == key.cohortMissionRevision &&
             cachedKey.balance == key.balance &&
             cachedKey.credits == key.credits &&
             cachedKey.matchOutcome == key.matchOutcome &&
@@ -573,6 +601,9 @@ internal class PlayerObservationProjector(
             matchOutcome = matchOutcome, authorizedTerrain = terrainMask,
             constructionBlueprints = ownBlueprints, destroyedBuildings = ownDestroyed,
             fogBuildingGhosts = hiddenFogGhosts,
+            cohortMissions = frame.ownCohortMissions,
+            ownUnitCohortMissionIds = frame.ownUnitCohortMissionIds,
+            cohortMissionEvents = ownCohortMissionEvents,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result

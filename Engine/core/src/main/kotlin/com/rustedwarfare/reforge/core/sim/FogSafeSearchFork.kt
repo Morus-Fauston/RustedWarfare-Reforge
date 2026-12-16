@@ -193,7 +193,9 @@ internal object FogSafeSearchFork {
         }
         allCandidates.addAll(hypothesized)
 
-        val (forkBlueprintPool, blueprintIdRemap) = parentState.blueprintPool.retainOwnersCanonical(authorizedOwners)
+        val forkBlueprintPoolPair = parentState.blueprintPool.retainOwnersCanonical(authorizedOwners)
+        val forkBlueprintPool = forkBlueprintPoolPair.first
+        val blueprintIdRemap = forkBlueprintPoolPair.second
         val forkDestroyedLog = parentState.destroyedBuildingLog.retainOwnersCanonical(authorizedOwners)
 
         val survivingIds = HashSet<String>((allCandidates.size * 4) / 3 + 2)
@@ -298,6 +300,10 @@ internal object FogSafeSearchFork {
         } else {
             -1
         }
+        val forkCohortMissions = parentState.cohortMissions.scrubForPerspective(
+            authorizedOwners = authorizedOwners,
+            survivingUnits = canonicalUnits,
+        )
         val forkedState = StepState(
             units = canonicalUnits,
             projectiles = projectileResult.projectiles,
@@ -360,6 +366,7 @@ internal object FogSafeSearchFork {
             pendingKnowledgeDiscoveries = mutableMapOf(),
             matchRuntime = forkMatchRuntime,
             scheduledActionGroups = IdentityHashMap(),
+            scheduledActionBatchTokens = IdentityHashMap(),
             queuedTaskGroups = HashMap(),
             activeBeamsBySource = projectileResult.activeBeams,
             interceptableDirty = true,
@@ -371,6 +378,7 @@ internal object FogSafeSearchFork {
             destroyedBuildingLog = forkDestroyedLog,
             lastScheduledBlueprintRevision = -1L,
             wreckDeathSteps = forkWreckSteps,
+            cohortMissions = forkCohortMissions,
         )
 
         val singleThreadConfig = parent.kinematicsConfig.copy(avoidanceThreads = 1)

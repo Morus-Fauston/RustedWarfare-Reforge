@@ -75,6 +75,22 @@ internal class SandboxInputReleaseHandler(
                 input.notifyChanged()
                 return true
             }
+            if (bfRelease.released && input.formationDeployPress != null && input.ownerPointer == pointer) {
+                val press = input.formationDeployPress!!
+                val ui = input.toUiPoint(screenX, screenY) ?: input.pointerPosition
+                if (ui != null) return input.formationInput.onPointerUp(press, screenX, screenY, ui)
+                input.cancelGesture()
+                input.notifyChanged()
+                return true
+            }
+            if (bfRelease.released && input.rallyWaitPress != null && input.ownerPointer == pointer) {
+                val press = input.rallyWaitPress!!
+                val ui = input.toUiPoint(screenX, screenY) ?: input.pointerPosition
+                if (ui != null) return input.formationInput.onRallyUp(press, screenX, screenY, ui)
+                input.cancelGesture()
+                input.notifyChanged()
+                return true
+            }
             if (bfRelease.released && input.touchGestures.hasActiveSingleOrDual && input.ownerPointer == pointer) {
                 val current = input.currentSession()
                 val map = input.currentProjection()
@@ -149,6 +165,12 @@ internal class SandboxInputReleaseHandler(
         }
         input.constructionPress?.let { press ->
             return commitConstructionRelease(current, press, ui, screenX, screenY)
+        }
+        input.formationDeployPress?.let { press ->
+            return input.formationInput.onPointerUp(press, screenX, screenY, ui)
+        }
+        input.rallyWaitPress?.let { press ->
+            return input.formationInput.onRallyUp(press, screenX, screenY, ui)
         }
         input.tacticalPress?.let { press ->
             return commitTacticalRelease(current, press, ui, screenX, screenY)

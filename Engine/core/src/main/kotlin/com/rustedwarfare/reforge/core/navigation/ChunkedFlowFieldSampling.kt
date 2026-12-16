@@ -33,6 +33,14 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
     if (unit.nav.flowBypassActive && unit.pathPoints.size > 1) {
         return WaypointRouteAdapter.sampleGuidance(host, unit, terrain, fallbackAim, finalPoint, executionStep)
     }
+    val formationSlot = lm.group.formationSlotsByUnit[unit.unitId]
+    val isFormationSlotMode = formationSlot != null
+    if (formationSlot != null) {
+        val checkRadius = max(1.0, ChunkedFlowFieldAdapter.flowPassabilityRadius(unit, terrain.tileWidth, terrain.tileHeight))
+        if (!FormationChokepointCoordinator.shouldUseSharedThroatFlow(unit, terrain, formationSlot, lm.group.click, checkRadius)) {
+            return WaypointRouteAdapter.sampleGuidance(host, unit, terrain, fallbackAim, finalPoint, executionStep)
+        }
+    }
     val field = fieldForUnit(unit, terrain)
         ?: return WaypointRouteAdapter.sampleGuidance(host, unit, terrain, fallbackAim, finalPoint, executionStep)
 
@@ -224,7 +232,7 @@ internal fun ChunkedFlowFieldAdapter.sampleGuidanceImpl(
         dirY = vy,
         remainingDistance = remainingWorld,
         corridorClearanceWorld = clearWorld,
-        finalApproach = directGoalClear && goalDist <= minTile,
+        finalApproach = !isFormationSlotMode && directGoalClear && goalDist <= minTile,
         fromFlowField = true,
     )
 }

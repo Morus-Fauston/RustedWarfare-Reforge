@@ -101,9 +101,44 @@ internal class SimulationStepRunner(
         context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
         deploy()
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
-        actions.forEach { act ->
-            val grp = context.currentStepState.scheduledActionGroups.remove(act)
-            context.commands.applyAction(act, step.stepIndex, grp)
+        val executed = BooleanArray(actions.size)
+        for (idx in 0 until actions.size) {
+            if (executed[idx]) continue
+            val act = actions[idx]
+            val batchToken = context.currentStepState.scheduledActionBatchTokens[act]
+            if (batchToken == null) {
+                executed[idx] = true
+                val grp = context.currentStepState.scheduledActionGroups.remove(act)
+                context.commands.applyAction(act, step.stepIndex, grp, null)
+                continue
+            }
+            val groupActs = ArrayList<Action>()
+            val groupGrps = ArrayList<GroupMoveRequest?>()
+            for (j in idx until actions.size) {
+                if (executed[j]) continue
+                val candidateAct = actions[j]
+                if (context.currentStepState.scheduledActionBatchTokens[candidateAct] == batchToken) {
+                    executed[j] = true
+                    context.currentStepState.scheduledActionBatchTokens.remove(candidateAct)
+                    groupActs.add(candidateAct)
+                    groupGrps.add(context.currentStepState.scheduledActionGroups.remove(candidateAct))
+                }
+            }
+            val batchErr = context.commands.preValidateScheduledCohortBatch(groupActs, currentScenario)
+            if (batchErr != null) {
+                for (k in 0 until groupActs.size) {
+                    context.commands.reject(groupActs[k], batchErr.code, batchErr.message)
+                }
+            } else {
+                for (k in 0 until groupActs.size) {
+                    context.commands.applyAction(groupActs[k], step.stepIndex, groupGrps[k], batchToken)
+                }
+                context.currentStepState.cohortMissions.sealBatchKey(
+                    groupActs[0].actorPlayerId,
+                    batchToken,
+                    context.currentStepState,
+                )
+            }
         }
         if (prof != null) {
             val now = System.nanoTime()
@@ -163,6 +198,8 @@ internal class SimulationStepRunner(
                 hasMultipleAliveOwners = hasMultipleAliveOwners,
                 loopTimers = loopTimers,
             )
+            CohortPatrolCoordinator.advanceCohortPatrols(context, candidate.state, currentScenario.map, step.stepIndex)
+            CohortRallyCoordinator.advanceCohortRalliesAndDecoupling(context, candidate.state, currentScenario.map, step.stepIndex)
             runPostUnitStepSettlement(
                 candidate = candidate,
                 currentScenario = currentScenario,
@@ -180,6 +217,7 @@ internal class SimulationStepRunner(
             val stagedBld = context.matchRules.prepareBuildings(candidate.vision)
             candidate.stageBuildings(stagedBld)
             fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, currentScenario)
+            candidate.state.cohortMissions.reconcileStep(candidate.state)
             if (prof != null) {
                 prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
             }
@@ -372,7 +410,9 @@ internal class SimulationStepRunner(
                 }
                 val uTerrain = context.planningTerrainFor(u, currentScenario.map)
                 val field = candidate.state.flowFields.fieldForUnit(u, uTerrain)
-                val matchesGroupGoal = headTask.target == lm.group.click ||
+                val isFormationSlot = lm.group.formationSlotsByUnit[u.unitId] == headTask.target
+                val matchesGroupGoal = isFormationSlot ||
+                    headTask.target == lm.group.click ||
                     (field != null && field.goalWasNearestFallback && headTask.target == field.effectiveGoalWorld)
                 if (!matchesGroupGoal) {
                     candidate.state.pendingFlowStart.remove(uid)
@@ -380,21 +420,29 @@ internal class SimulationStepRunner(
                 }
                 if (field == null) {
                     candidate.state.pendingFlowStart.remove(uid)
+                    val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
-                            headTask.actionId, u.ownerPlayerId, u.unitId, lm.group.click, context.world, headTask.atStep,
+                            headTask.actionId, u.ownerPlayerId, u.unitId, fallbackTarget, context.world, headTask.atStep,
                             cohortEscort = lm.group.traversalMode == TraversalMode.COHORT_ESCORT,
                         ),
                         selectionSize = lm.group.members.size,
                     )
                 } else if (candidate.state.flowFields.hasValidGuidanceFor(u, uTerrain)) {
                     candidate.state.pendingFlowStart.remove(uid)
-                    val effectiveTarget = if (field.goalWasNearestFallback) field.effectiveGoalWorld else lm.group.click
-                    if (field.goalWasNearestFallback && headTask.target != effectiveTarget) {
+                    val effectiveTarget = when {
+                        isFormationSlot -> checkNotNull(headTask.target)
+                        field.goalWasNearestFallback -> field.effectiveGoalWorld
+                        else -> lm.group.click
+                    }
+                    if (!isFormationSlot && field.goalWasNearestFallback && headTask.target != effectiveTarget) {
                         u.taskQueue = u.taskQueue.replaceHead(headTask.copy(target = effectiveTarget))
                     }
-                    val flowContract = headTask.motionContract
-                        ?: MotionContract.sharedCluster(lm.group.click, traversalMode = lm.group.traversalMode)
+                    val flowContract = headTask.motionContract ?: if (isFormationSlot) {
+                        MotionContract.pointMove(effectiveTarget, traversalMode = lm.group.traversalMode)
+                    } else {
+                        MotionContract.sharedCluster(lm.group.click, traversalMode = lm.group.traversalMode)
+                    }
                     u.updateNavigation {
                         it.bindCommandTarget(
                             target = effectiveTarget,
@@ -402,8 +450,8 @@ internal class SimulationStepRunner(
                             originAtStep = headTask.atStep,
                             contract = flowContract,
                             followsManeuverRoute = false,
-                            nearestMoveTarget = if (field.goalWasNearestFallback) lm.group.click else it.nearestMoveTarget,
-                            nearestMoveIsGroup = if (field.goalWasNearestFallback) true else it.nearestMoveIsGroup,
+                            nearestMoveTarget = if (!isFormationSlot && field.goalWasNearestFallback) lm.group.click else it.nearestMoveTarget,
+                            nearestMoveIsGroup = if (!isFormationSlot && field.goalWasNearestFallback) true else it.nearestMoveIsGroup,
                             nearTargetTime = 0.0,
                         )
                     }
@@ -419,9 +467,10 @@ internal class SimulationStepRunner(
                     started.add(u)
                 } else if (candidate.state.flowFields.isUnreachableInCompletedField(u, uTerrain)) {
                     candidate.state.pendingFlowStart.remove(uid)
+                    val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
-                            headTask.actionId, u.ownerPlayerId, u.unitId, lm.group.click, context.world, headTask.atStep,
+                            headTask.actionId, u.ownerPlayerId, u.unitId, fallbackTarget, context.world, headTask.atStep,
                             cohortEscort = lm.group.traversalMode == TraversalMode.COHORT_ESCORT,
                         ),
                         selectionSize = lm.group.members.size,

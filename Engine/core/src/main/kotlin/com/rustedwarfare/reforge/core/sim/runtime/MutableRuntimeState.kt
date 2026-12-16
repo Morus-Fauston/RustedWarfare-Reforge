@@ -164,6 +164,13 @@ internal data class MutableUnit(
             stateFlags = if (value) stateFlags or FLAG_SOFT_RELAXATION_CLAMPED else stateFlags and FLAG_SOFT_RELAXATION_CLAMPED.inv()
         }
 
+    /** True when severe straggler decoupling released this unit from pacing drag on its cohort. */
+    var cohortPacingDecoupled: Boolean
+        get() = (stateFlags and FLAG_COHORT_PACING_DECOUPLED) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_COHORT_PACING_DECOUPLED else stateFlags and FLAG_COHORT_PACING_DECOUPLED.inv()
+        }
+
     private fun ensureSubmersible(): SubmersibleRuntime {
         val cur = submersibleRuntime
         if (cur == null) {
@@ -334,6 +341,7 @@ internal data class MutableUnit(
         const val FLAG_PHASING_FRIENDLY_CLEARANCE: Int = 1 shl 12
         const val SHIFT_PHASING_CLEARANCE_TICKS: Int = 13
         const val MASK_PHASING_CLEARANCE_TICKS: Int = 0xFF
+        const val FLAG_COHORT_PACING_DECOUPLED: Int = 1 shl 21
     }
 
     var submarineSurfaceIntent: Boolean

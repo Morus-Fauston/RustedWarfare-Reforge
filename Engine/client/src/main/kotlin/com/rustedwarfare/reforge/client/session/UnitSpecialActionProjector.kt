@@ -21,6 +21,8 @@ internal object UnitSpecialActionProjector {
         patrolMode: Boolean,
         guardMode: Boolean,
         formationMoveMode: Boolean = false,
+        formationDeployMode: Boolean = false,
+        rallyWaitMode: Boolean = false,
     ): List<HudCommonCommandModel> {
         if (!session.canPatrol) return emptyList()
         return buildList {
@@ -50,10 +52,44 @@ internal object UnitSpecialActionProjector {
                 add(
                     HudCommonCommandModel(
                         id = "choose-formation-move",
-                        iconName = "rw-rally",
+                        iconName = "rw-move",
                         label = UiStrings.get("formationMove", language),
                         hotkey = "",
                         active = formationMoveMode,
+                        enabled = true,
+                    ),
+                )
+            }
+            if (session.canCohortCommand || session.canFormationMove) {
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-formation-deploy",
+                        iconName = "rw-rally",
+                        label = UiStrings.get("hud.formation.deploy", language),
+                        hotkey = if (touchControls) "" else "F",
+                        active = formationDeployMode,
+                        enabled = true,
+                    ),
+                )
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-rally-wait",
+                        iconName = "rw-move",
+                        label = UiStrings.get("hud.formation.rally", language),
+                        hotkey = if (touchControls) "" else "V",
+                        active = rallyWaitMode,
+                        enabled = true,
+                    ),
+                )
+            }
+            if (session.pendingFullRallyMissionId != null) {
+                add(
+                    HudCommonCommandModel(
+                        id = "release-rally",
+                        iconName = "rw-move",
+                        label = UiStrings.get("hud.formation.releaseRally", language),
+                        hotkey = "",
+                        active = false,
                         enabled = true,
                     ),
                 )

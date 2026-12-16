@@ -319,6 +319,12 @@ class SandboxSession(
             override fun nextActionId(): String = "click-${++actionNumber}"
             override fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest? =
                 context.requestGroupMove(localPlayerId, members, target, cohortEscort = cohortEscort)
+            override fun requestFormationGroupMove(
+                slotsByUnit: Map<String, Position>,
+                midpoint: Position,
+                cohortEscort: Boolean,
+            ): GroupMoveRequest? =
+                context.requestFormationGroupMove(localPlayerId, slotsByUnit, midpoint, cohortEscort = cohortEscort)
             override fun submitAction(action: Action, moveGroup: GroupMoveRequest?, deferPublish: Boolean): ActionResult =
                 apply(action, moveGroup, deferPublish)
             override fun publishFrameNow() = publishFrame()
@@ -520,6 +526,55 @@ class SandboxSession(
     override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
     override val canGuard: Boolean get() = orderDispatcher.canGuard
     override val canFormationMove: Boolean get() = orderDispatcher.canFormationMove
+    override val canCohortCommand: Boolean get() = orderDispatcher.canCohortCommand
+    override val pendingFullRallyMissionId: Long? get() = pendingFullRallyMissionId()
+    override val activeCohortMissionSummary: CohortMissionSummary?
+        get() {
+            if (!isOpen || selectedIds.isEmpty()) return null
+            val missions = observation.cohortMissionsForSelection(selectedIds)
+            if (missions.isEmpty()) return null
+            return missions.firstOrNull { it.kind == CohortMissionKind.RALLY_WAIT }
+                ?: missions.firstOrNull { it.kind == CohortMissionKind.PATROL }
+                ?: missions.firstOrNull { it.isFormationDeployment }
+                ?: missions.firstOrNull()
+        }
+    override val latestCohortMissionEvent: CohortMissionEvent?
+        get() = recentCohortMissionEvent?.takeIf { observation.stepIndex - it.stepIndex <= 180L }
+    private var recentCohortMissionEvent: CohortMissionEvent? = null
+    fun previewFormation(
+        spec: FormationSpec,
+        members: Set<String> = selectedIds,
+    ): com.rustedwarfare.reforge.core.sim.tactics.FormationPlanResult =
+        orderDispatcher.cohortDispatcher.previewFormation(spec, members)
+    fun deployFormation(
+        spec: FormationSpec,
+        orderKind: UnitTaskKind = UnitTaskKind.MOVE,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? = orderDispatcher.cohortDispatcher.deployFormation(spec, orderKind, append, cohortEscort, members)
+    fun rallyWait(
+        position: Position,
+        tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
+        append: Boolean = false,
+        cohortEscort: Boolean = false,
+        members: Set<String> = selectedIds,
+    ): ActionResult? = orderDispatcher.cohortDispatcher.rallyWait(position, tier, append, cohortEscort, members)
+    fun releaseRally(missionId: Long): ActionResult? = orderDispatcher.cohortDispatcher.releaseRally(missionId)
+    fun pendingFullRallyMissionId(): Long? {
+        if (!isOpen) return null
+        val missions = if (selectedIds.isNotEmpty()) {
+            observation.cohortMissionsForSelection(selectedIds)
+        } else {
+            observation.cohortMissions
+        }
+        return missions.firstOrNull {
+            it.kind == CohortMissionKind.RALLY_WAIT &&
+                it.rallyTier == RallyThresholdTier.FULL_100 &&
+                (it.rallyReleaseReason == null || it.rallyReleaseReason == RallyReleaseReason.WAITING) &&
+                (it.missingShortfallCount > 0 || it.arrivedCount < it.activeMemberCount)
+        }?.missionId
+    }
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
     override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
     override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive
@@ -606,6 +661,9 @@ class SandboxSession(
         diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
         orderDispatcher.recordImmobileRejections(observation.actionResults)
+        if (observation.cohortMissionEvents.isNotEmpty()) {
+            recentCohortMissionEvent = observation.cohortMissionEvents.last()
+        }
         if (observation.events.isNotEmpty()) {
             observation.events.lastOrNull { it.kind == "unit-produced" }?.let { event ->
                 event.unitId?.let { frame.unitsById[it] }?.takeIf { it.ownerPlayerId == observation.playerId }?.let { unit ->
@@ -725,6 +783,8 @@ class SandboxSession(
             moveGroup == null -> context.submit(action)
             action is MoveAction -> context.submitGroupMove(action, moveGroup)
             action is AttackMoveAction -> context.submitGroupAttackMove(action, moveGroup)
+            action is PatrolAction -> context.submitGroupPatrol(action, moveGroup)
+            action is RallyWaitAction -> context.submitGroupRallyWait(action, moveGroup)
             else -> context.submit(action)
         }
         if (!deferPublish) publishFrame()

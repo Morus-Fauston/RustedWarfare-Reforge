@@ -811,18 +811,21 @@ class PatrolCommandTest {
     }
 
     @Test
-    fun short_repeated_patrol_points_rotate_once_and_a_full_queue_loses_only_the_first_head() {
+    fun short_repeated_patrol_points_rotate_losslessly_even_at_full_29_capacity() {
         for (count in listOf(2, 28, 29)) {
             val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(alone())).context
             try {
-                for (i in 1..count) context.submit(PatrolAction("point-$i", "p1", "a",
-                    Position(110.0, 210.0), true, context.world))
+                for (i in 1..count) assertIs<ActionResult.Accepted>(
+                    context.submit(PatrolAction("point-$i", "p1", "a", Position(110.0, 210.0), true, context.world)),
+                )
                 context.advance(Step(0, 1.0, "sim-tick"))
-                val afterFirst = (2..count).map { "point-$it" } + if (count == 29) emptyList() else listOf("point-1")
+                val afterFirst = (2..count).map { "point-$it" } + listOf("point-1")
                 assertEquals(afterFirst, context.observePlayer(context.world, "p1").units.single().tasks.map { it.actionId })
                 context.advance(Step(1, 1.0, "sim-tick"))
-                assertEquals(afterFirst.drop(1) + afterFirst.first(),
-                    context.observePlayer(context.world, "p1").units.single().tasks.map { it.actionId })
+                assertEquals(
+                    afterFirst.drop(1) + afterFirst.first(),
+                    context.observePlayer(context.world, "p1").units.single().tasks.map { it.actionId },
+                )
             } finally { context.close() }
         }
     }
@@ -861,8 +864,15 @@ class PatrolCommandTest {
         val context = assertIs<InitResult.Accepted>(SimulationContext.initialize(CombatTestContent.scenario())).context
         try {
             assertIs<ActionResult.Accepted>(context.submit(MoveAction("move", "p1", "a", Position(310.0, 210.0), context.world)))
-            for (i in 1..30) assertIs<ActionResult.Accepted>(context.submit(
-                PatrolAction("point-$i", "p1", "a", Position(310.0 + i, 210.0), true, context.world)))
+            for (i in 1..28) assertIs<ActionResult.Accepted>(
+                context.submit(PatrolAction("point-$i", "p1", "a", Position(310.0 + i, 210.0), true, context.world)),
+            )
+            for (i in 29..30) {
+                val rejected = assertIs<ActionResult.Rejected>(
+                    context.submit(PatrolAction("point-$i", "p1", "a", Position(310.0 + i, 210.0), true, context.world)),
+                )
+                assertEquals("queue-full", rejected.error.code)
+            }
             val unit = context.observePlayer(context.world, "p1").units.single { it.unitId == "a" }
             assertEquals(listOf("move") + (1..28).map { "point-$it" }, unit.tasks.map { it.actionId })
             assertEquals(UnitTaskKind.MOVE, unit.tasks.first().kind)

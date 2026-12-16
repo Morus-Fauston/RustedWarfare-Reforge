@@ -58,10 +58,12 @@ internal data class StepState(
     var hasAdvanced: Boolean = false,
     var revision: Long = 0L,
     var pendingEvents: MutableList<Event> = mutableListOf(),
+    var pendingCohortMissionEvents: MutableList<CohortMissionEvent> = mutableListOf(),
     var pendingProjectileEvents: MutableList<ProjectileEventObservation> = mutableListOf(),
     var pendingSoundTriggers: MutableList<SoundTriggerObservation> = mutableListOf(),
     var pendingActionResults: MutableList<ActionResult> = mutableListOf(),
     var deferredWindowEvents: MutableList<Event> = mutableListOf(),
+    var deferredWindowCohortMissionEvents: MutableList<CohortMissionEvent> = mutableListOf(),
     var deferredWindowProjectileEvents: MutableList<ProjectileEventObservation> = mutableListOf(),
     var deferredWindowActionResults: MutableList<ActionResult> = mutableListOf(),
     var deferredWindowSoundTriggers: MutableList<Pair<Long, SoundTriggerObservation>> = mutableListOf(),
@@ -97,6 +99,7 @@ internal data class StepState(
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
+    var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
     var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
     var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
     var interceptableDirty: Boolean = true,
@@ -109,6 +112,7 @@ internal data class StepState(
     var fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
     var lastScheduledBlueprintRevision: Long = -1L,
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
+    var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
 ) {
     // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
     private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
@@ -215,6 +219,9 @@ internal data class StepState(
         val forkedScheduledGroups = (recycleFrom?.scheduledActionGroups?.also { it.clear() } ?: IdentityHashMap(scheduledActionGroups.size)).also {
             if (scheduledActionGroups.isNotEmpty()) it.putAll(scheduledActionGroups)
         }
+        val forkedScheduledBatchTokens = (recycleFrom?.scheduledActionBatchTokens?.also { it.clear() } ?: IdentityHashMap(scheduledActionBatchTokens.size)).also {
+            if (scheduledActionBatchTokens.isNotEmpty()) it.putAll(scheduledActionBatchTokens)
+        }
         val forkedQueuedGroups = (recycleFrom?.queuedTaskGroups?.also { it.clear() } ?: HashMap(queuedTaskGroups.size)).also {
             if (queuedTaskGroups.isNotEmpty()) it.putAll(queuedTaskGroups)
         }
@@ -245,16 +252,19 @@ internal data class StepState(
             forkEpoch = nextEpoch,
             hasVisibilityMetadataUnits = anyVisMeta,
             pendingEvents = reuseList(recycleFrom?.pendingEvents, pendingEvents),
+            pendingCohortMissionEvents = reuseList(recycleFrom?.pendingCohortMissionEvents, pendingCohortMissionEvents),
             pendingProjectileEvents = reuseList(recycleFrom?.pendingProjectileEvents, pendingProjectileEvents),
             pendingSoundTriggers = reuseList(recycleFrom?.pendingSoundTriggers, pendingSoundTriggers),
             pendingActionResults = reuseList(recycleFrom?.pendingActionResults, pendingActionResults),
             deferredWindowEvents = reuseList(recycleFrom?.deferredWindowEvents, deferredWindowEvents),
+            deferredWindowCohortMissionEvents = reuseList(recycleFrom?.deferredWindowCohortMissionEvents, deferredWindowCohortMissionEvents),
             deferredWindowProjectileEvents = reuseList(recycleFrom?.deferredWindowProjectileEvents, deferredWindowProjectileEvents),
             deferredWindowActionResults = reuseList(recycleFrom?.deferredWindowActionResults, deferredWindowActionResults),
             deferredWindowSoundTriggers = reuseList(recycleFrom?.deferredWindowSoundTriggers, deferredWindowSoundTriggers),
             unmaterializedObservations = forkedUnmaterialized,
             scheduledActions = reuseList(recycleFrom?.scheduledActions, scheduledActions),
             scheduledActionGroups = forkedScheduledGroups,
+            scheduledActionBatchTokens = forkedScheduledBatchTokens,
             queuedTaskGroups = forkedQueuedGroups,
             movePlanning = movePlanning.fork(planningRollback),
             flowFields = flowFields.fork(planningRollback),
@@ -273,6 +283,7 @@ internal data class StepState(
             pendingKnowledgeDiscoveries = forkedDiscoveries,
             matchRuntime = matchRuntime?.fork(),
             wreckDeathSteps = reuseMap(recycleFrom?.wreckDeathSteps, wreckDeathSteps) { LinkedHashMap(wreckDeathSteps.size * 2 + 4) },
+            cohortMissions = cohortMissions.fork(),
             // Motion samples are staged separately and appended only on successful publication.
             // Do not recopy the already committed, potentially long diagnostic history per step.
             // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
@@ -315,16 +326,19 @@ internal data class StepState(
         drainActiveBeamMapsInto(beamMapPool)
         clearTemporaryVisionRollback()
         pendingEvents.clear()
+        pendingCohortMissionEvents.clear()
         pendingProjectileEvents.clear()
         pendingSoundTriggers.clear()
         pendingActionResults.clear()
         deferredWindowEvents.clear()
+        deferredWindowCohortMissionEvents.clear()
         deferredWindowProjectileEvents.clear()
         deferredWindowActionResults.clear()
         deferredWindowSoundTriggers.clear()
         unmaterializedObservations.clear()
         scheduledActions.clear()
         scheduledActionGroups.clear()
+        scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
         passageTracker.clear()
@@ -348,6 +362,7 @@ internal data class StepState(
         interceptableIndex = null
         pathDiagnostics = null
         planningWorkDiagnostics = null
+        cohortMissions = CohortMissionRegistry()
         motionDiagnostics = null
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY
@@ -551,6 +566,10 @@ internal class CandidateStep(
                 state.pendingEvents.addAll(0, state.deferredWindowEvents)
                 state.deferredWindowEvents.clear()
             }
+            if (state.deferredWindowCohortMissionEvents.isNotEmpty()) {
+                state.pendingCohortMissionEvents.addAll(0, state.deferredWindowCohortMissionEvents)
+                state.deferredWindowCohortMissionEvents.clear()
+            }
             if (state.deferredWindowProjectileEvents.isNotEmpty()) {
                 state.pendingProjectileEvents.addAll(0, state.deferredWindowProjectileEvents)
                 state.deferredWindowProjectileEvents.clear()
@@ -564,6 +583,9 @@ internal class CandidateStep(
             for (result in observation.actionResults) state.actionResultOwners[result]?.let { owners[result] = it }
         } else {
             if (state.pendingEvents.isNotEmpty()) state.deferredWindowEvents.addAll(state.pendingEvents)
+            if (state.pendingCohortMissionEvents.isNotEmpty()) {
+                state.deferredWindowCohortMissionEvents.addAll(state.pendingCohortMissionEvents)
+            }
             if (state.pendingProjectileEvents.isNotEmpty()) state.deferredWindowProjectileEvents.addAll(state.pendingProjectileEvents)
             state.deferredWindowActionResults.clear()
             if (state.pendingActionResults.isNotEmpty()) state.deferredWindowActionResults.addAll(state.pendingActionResults)
@@ -618,7 +640,10 @@ internal class CandidateStep(
         }
         if (actions.isNotEmpty()) {
             state.scheduledActions.removeAll(actions.toSet())
-            for (act in actions) state.scheduledActionGroups.remove(act)
+            for (act in actions) {
+                state.scheduledActionGroups.remove(act)
+                state.scheduledActionBatchTokens.remove(act)
+            }
         }
         if (state.queuedTaskGroups.isNotEmpty()) {
             val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)
@@ -637,6 +662,7 @@ internal class CandidateStep(
         // Retain only the committed result window and subsequent immediate results.
         state.actionResultOwners = owners
         state.pendingEvents.clear()
+        state.pendingCohortMissionEvents.clear()
         state.pendingProjectileEvents.clear()
         state.pendingSoundTriggers.clear()
         state.pendingActionResults.clear()

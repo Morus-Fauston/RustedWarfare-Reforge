@@ -668,6 +668,7 @@ internal object BattlefieldTacticalOverlayRenderer {
             UnitTaskKind.ATTACK_MOVE -> shapes.setColor(colors.rust.r, colors.rust.g, colors.rust.b, alpha)
             UnitTaskKind.ATTACK -> shapes.setColor(colors.foe.r, colors.foe.g, colors.foe.b, alpha)
             UnitTaskKind.PATROL -> shapes.setColor(0.30f, 0.66f, 0.98f, alpha)
+            UnitTaskKind.RALLY_WAIT -> shapes.setColor(0.95f, 0.78f, 0.24f, alpha)
             UnitTaskKind.GUARD -> shapes.setColor(outGame.ally.r, outGame.ally.g, outGame.ally.b, alpha)
             UnitTaskKind.BUILD,
             UnitTaskKind.CONSTRUCT,

@@ -194,6 +194,7 @@ internal object SessionInspectionAndBlueprintFacade {
         UnitTaskKind.MOVE,
         UnitTaskKind.ATTACK_MOVE,
         UnitTaskKind.PATROL,
+        UnitTaskKind.RALLY_WAIT,
         UnitTaskKind.UNLOAD,
         -> task.target
     }
@@ -324,6 +325,7 @@ internal object SessionInspectionAndBlueprintFacade {
             is AttackMoveAction -> action.target.fields()
             is GuardAction -> action.target?.fields()
             is PatrolAction -> action.target.fields()
+            is RallyWaitAction -> action.target.fields()
             is BuildAction -> action.target.fields()
             is UnloadAction -> action.target?.fields()
             is UnitAction -> action.target?.fields()
@@ -335,6 +337,7 @@ internal object SessionInspectionAndBlueprintFacade {
             is GuardAction -> action.append
             is AttackAction -> action.append.takeIf { it }
             is PatrolAction -> action.append
+            is RallyWaitAction -> action.append
             is BuildAction -> action.append
             is ResumeConstructionAction -> action.append
             is RepairUnitAction -> action.append
@@ -365,9 +368,37 @@ internal object SessionInspectionAndBlueprintFacade {
         (if (action is LoadAction) mapOf("direction" to action.direction.name) else emptyMap()) +
         (if (action is UnloadAction) mapOf("unloading" to action.unloading) else emptyMap()) +
         (
+            if (action is RallyWaitAction) {
+                mapOf(
+                    "rallyTier" to action.tier.name,
+                    "timeoutSteps" to action.timeoutSteps,
+                )
+            } else emptyMap()
+        ) +
+        (if (action is ReleaseRallyAction) mapOf("missionId" to action.missionId) else emptyMap()) +
+        (
+            when (action) {
+                is MoveAction -> action.cohortBatchId
+                is AttackMoveAction -> action.cohortBatchId
+                is PatrolAction -> action.cohortBatchId
+                is RallyWaitAction -> action.cohortBatchId
+                else -> null
+            }?.let { mapOf("cohortBatchId" to it) } ?: emptyMap()
+        ) +
+        (
+            when (action) {
+                is MoveAction -> action.formationTargetHeading
+                is AttackMoveAction -> action.formationTargetHeading
+                is PatrolAction -> action.formationTargetHeading
+                else -> null
+            }?.let { mapOf("formationTargetHeading" to it) } ?: emptyMap()
+        ) +
+        (
             if ((action is MoveAction && action.cohortEscort) ||
                 (action is AttackMoveAction && action.cohortEscort) ||
-                (action is GuardAction && action.cohortEscort)
+                (action is GuardAction && action.cohortEscort) ||
+                (action is PatrolAction && action.cohortEscort) ||
+                (action is RallyWaitAction && action.cohortEscort)
             ) mapOf("cohortEscort" to true) else emptyMap()
         )
 }
