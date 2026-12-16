@@ -28,8 +28,9 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
     }
 
     /**
-     * Rotates the leading contiguous patrol segment (matching [missionId] when non-null) by one leg
-     * in place without dropping the head at full capacity (29 active tasks) or disturbing trailing non-patrol tasks.
+     * Rotates the leading contiguous patrol segment matching [missionId] (including null for
+     * solo patrol chains) by one leg in place without dropping the head at full capacity (29 active tasks)
+     * or disturbing trailing non-patrol tasks.
      */
     fun rotatePatrolSegment(missionId: Long? = null): UnitTaskQueue {
         check(size > 0)

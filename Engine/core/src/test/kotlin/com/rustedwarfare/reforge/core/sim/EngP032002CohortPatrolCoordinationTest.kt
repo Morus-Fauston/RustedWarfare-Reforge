@@ -28,7 +28,7 @@ class EngP032002CohortPatrolCoordinationTest {
             BlockingGrid(widthTiles, heightTiles, blocked),
         )
         return base.copy(
-            scenarioId = "eng-p032-002",
+            scenarioId = "cohort-patrol-coord",
             map = map,
             units = units,
         )
@@ -180,7 +180,7 @@ class EngP032002CohortPatrolCoordinationTest {
             UnitSpawn("t-$i", "p1", "tank", Position(80.0 + col * 24.0, 120.0 + row * 24.0), 0.0)
         }
         val s = openMapScenario(widthTiles = 50, heightTiles = 30, units = units)
-        val hashes = LinkedHashMap<Int, String>()
+        val hashes = LinkedHashMap<Int, Array<String>>()
 
         for (threads in listOf(1, 4, 8)) {
             val ctx = assertIs<InitResult.Accepted>(
@@ -192,24 +192,32 @@ class EngP032002CohortPatrolCoordinationTest {
                 val w1 = Position(200.0, 240.0)
                 ctx.submitCohortBatch(ids.map { PatrolAction("p0-$it", "p1", it, w0, false, ctx.world) })
                 ctx.submitCohortBatch(ids.map { PatrolAction("p1-$it", "p1", it, w1, true, ctx.world) })
-                for (step in 0L until 120L) {
-                    ctx.advance(Step(step, 1.0, "sim-tick"))
+                hashes[threads] = Array(120) { stepIdx ->
+                    ctx.advance(Step(stepIdx.toLong(), 1.0, "sim-tick"))
+                    val obs = ctx.observe()
+                    val md = MessageDigest.getInstance("SHA-256")
+                    md.update("s=${obs.stepIndex};".toByteArray())
+                    for (u in obs.units.sortedBy { it.unitId }) {
+                        val tSig = u.tasks.joinToString(",") { "${it.kind}:${it.target?.x?.toRawBits()}:${it.target?.y?.toRawBits()}:${it.cohortMissionId}" }
+                        md.update("${u.unitId}:${u.position.x.toRawBits()}:${u.position.y.toRawBits()}:${u.heading.toRawBits()}:$tSig;".toByteArray())
+                    }
+                    val p1Missions = ctx.observePlayer(ctx.world, "p1").cohortMissions
+                    assertEquals(1, p1Missions.size)
+                    val m = p1Missions.single()
+                    md.update("leg=${m.currentLegIndex}:lap=${m.lapIndex}:arr=${m.arrivedCount}".toByteArray())
+                    md.digest().joinToString("") { "%02x".format(it) }
                 }
-                val obs = ctx.observe()
-                val md = MessageDigest.getInstance("SHA-256")
-                for (u in obs.units) {
-                    md.update("${u.unitId}:${u.position.x.toRawBits()}:${u.position.y.toRawBits()}:${u.heading.toRawBits()}".toByteArray())
-                }
-                val p1Missions = ctx.observePlayer(ctx.world, "p1").cohortMissions
-                assertEquals(1, p1Missions.size)
-                md.update("leg=${p1Missions.single().currentLegIndex}:lap=${p1Missions.single().lapIndex}".toByteArray())
-                hashes[threads] = md.digest().joinToString("") { "%02x".format(it) }
             } finally {
                 ctx.close()
             }
         }
-        assertEquals(hashes.getValue(1), hashes.getValue(4), "1T vs 4T hash mismatch")
-        assertEquals(hashes.getValue(1), hashes.getValue(8), "1T vs 8T hash mismatch")
+        val h1 = hashes.getValue(1)
+        val h4 = hashes.getValue(4)
+        val h8 = hashes.getValue(8)
+        for (step in h1.indices) {
+            assertEquals(h1[step], h4[step], "1T vs 4T per-step hash mismatch at step=$step")
+            assertEquals(h1[step], h8[step], "1T vs 8T per-step hash mismatch at step=$step")
+        }
     }
 
     @Test
@@ -217,7 +225,7 @@ class EngP032002CohortPatrolCoordinationTest {
         val base = BuildingTestContent.scenario()
         val tankId = base.unitDefinitions.values.first { it.combat != null }.id
         val s = base.copy(
-            scenarioId = "eng-p032-002-combat",
+            scenarioId = "cohort-patrol-combat",
             map = MapDefinition(
                 40,
                 30,
@@ -271,7 +279,7 @@ class EngP032002CohortPatrolCoordinationTest {
         val base = BuildingTestContent.scenario()
         val tankId = base.unitDefinitions.values.first { it.combat != null }.id
         val s = base.copy(
-            scenarioId = "eng-p032-002-survivor-minority",
+            scenarioId = "cohort-patrol-survivor-minority",
             map = MapDefinition(
                 40,
                 30,

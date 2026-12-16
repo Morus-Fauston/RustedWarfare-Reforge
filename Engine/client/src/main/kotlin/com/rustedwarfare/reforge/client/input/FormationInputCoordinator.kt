@@ -18,14 +18,14 @@ import kotlin.math.hypot
 
 /**
  * Coordinates explicit formation deployment (`F` / HUD button) and rally-wait (`V` / HUD button)
- * input state, drag-heading preview calculation, PC hotkey toggles, and Android touch confirmation
- * (`ENG-P032-004`). Normal `Idle` right-click/drag is never intercepted here.
+ * input state, drag-heading preview calculation, PC hotkey toggles, and Android touch confirmation.
+ * Normal `Idle` right-click/drag is never intercepted here.
  */
 internal class FormationInputCoordinator(private val input: SandboxInput) {
 
     fun beginFormationDeploy(): Boolean {
         val current = input.currentSession() ?: return false
-        if (!input.isActive() || input.isEditing() || !current.canFormationMove || current.selectedIds.isEmpty()) {
+        if (!input.isActive() || input.isEditing() || (!current.canCohortCommand && !current.canFormationMove) || current.selectedIds.isEmpty()) {
             return false
         }
         val state = TargetSelectionState.FormationDeploy(
@@ -47,7 +47,7 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
 
     fun beginRallyWait(tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85): Boolean {
         val current = input.currentSession() ?: return false
-        if (!input.isActive() || input.isEditing() || !current.canFormationMove || current.selectedIds.isEmpty()) {
+        if (!input.isActive() || input.isEditing() || (!current.canCohortCommand && !current.canFormationMove) || current.selectedIds.isEmpty()) {
             return false
         }
         input.enterTargetState(
@@ -83,7 +83,14 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
     }
 
     fun handleModeKeyDown(keycode: Int): Boolean {
-        val st = input.reconciledState() as? TargetSelectionState.FormationDeploy ?: return false
+        return when (val st = input.reconciledState()) {
+            is TargetSelectionState.FormationDeploy -> handleFormationDeployKey(st, keycode)
+            is TargetSelectionState.RallyWait -> handleRallyWaitKey(st, keycode)
+            else -> false
+        }
+    }
+
+    private fun handleFormationDeployKey(st: TargetSelectionState.FormationDeploy, keycode: Int): Boolean {
         val next = when (keycode) {
             Input.Keys.A -> {
                 if (input.control() || !st.session.canAttackMove) return false
@@ -103,6 +110,18 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
                 val nextTier = nextSpacingTier(st.spacingTier)
                 recomputePreview(st.copy(spacingTier = nextTier))
             }
+            Input.Keys.NUM_1 -> {
+                if (input.control() || input.alt()) return false
+                recomputePreview(st.copy(spacingTier = FormationSpacingTier.TIGHT))
+            }
+            Input.Keys.NUM_2 -> {
+                if (input.control() || input.alt()) return false
+                recomputePreview(st.copy(spacingTier = FormationSpacingTier.STANDARD))
+            }
+            Input.Keys.NUM_3 -> {
+                if (input.control() || input.alt()) return false
+                recomputePreview(st.copy(spacingTier = FormationSpacingTier.LOOSE))
+            }
             Input.Keys.M -> {
                 if (input.control()) return false
                 val nextStrategy = if (st.assignmentStrategy == FormationAssignmentStrategy.ROLE_LAYERED) {
@@ -121,6 +140,42 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
         }
         if (!input.heldActionKeys.add(keycode)) return true
         input.replaceTargetState(next)
+        input.onAudioCue(ClientUiSoundCue.UI_CLICK)
+        input.notifyChanged()
+        return true
+    }
+
+    private fun handleRallyWaitKey(st: TargetSelectionState.RallyWait, keycode: Int): Boolean {
+        if (input.control() || input.alt()) return false
+        val nextTier = when (keycode) {
+            Input.Keys.TAB, Input.Keys.V -> nextRallyTier(st.tier)
+            Input.Keys.NUM_1 -> RallyThresholdTier.FAST_60
+            Input.Keys.NUM_2 -> RallyThresholdTier.STANDARD_85
+            Input.Keys.NUM_3 -> RallyThresholdTier.FULL_100
+            else -> return false
+        }
+        if (!input.heldActionKeys.add(keycode)) return true
+        input.replaceTargetState(st.copy(tier = nextTier))
+        input.clientEvidence.record("rally-wait-tier") { mapOf("tier" to nextTier.name) }
+        input.onAudioCue(ClientUiSoundCue.UI_CLICK)
+        input.notifyChanged()
+        return true
+    }
+
+    fun cycleRallyTier(): Boolean {
+        val st = input.reconciledState() as? TargetSelectionState.RallyWait ?: return false
+        val nextTier = nextRallyTier(st.tier)
+        input.replaceTargetState(st.copy(tier = nextTier))
+        input.clientEvidence.record("rally-wait-tier") { mapOf("tier" to nextTier.name) }
+        input.onAudioCue(ClientUiSoundCue.UI_CLICK)
+        input.notifyChanged()
+        return true
+    }
+
+    fun selectRallyTier(tier: RallyThresholdTier): Boolean {
+        val st = input.reconciledState() as? TargetSelectionState.RallyWait ?: return false
+        input.replaceTargetState(st.copy(tier = tier))
+        input.clientEvidence.record("rally-wait-tier") { mapOf("tier" to tier.name) }
         input.onAudioCue(ClientUiSoundCue.UI_CLICK)
         input.notifyChanged()
         return true
@@ -389,6 +444,12 @@ internal class FormationInputCoordinator(private val input: SandboxInput) {
             FormationShape.LINE -> FormationShape.COLUMN
             FormationShape.COLUMN -> FormationShape.RECTANGLE
             FormationShape.RECTANGLE -> FormationShape.LINE
+        }
+
+        private fun nextRallyTier(cur: RallyThresholdTier): RallyThresholdTier = when (cur) {
+            RallyThresholdTier.FAST_60 -> RallyThresholdTier.STANDARD_85
+            RallyThresholdTier.STANDARD_85 -> RallyThresholdTier.FULL_100
+            RallyThresholdTier.FULL_100 -> RallyThresholdTier.FAST_60
         }
     }
 }

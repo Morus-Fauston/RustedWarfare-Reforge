@@ -112,6 +112,9 @@ internal class InGameHudCoordinator(
     private var lastConsoleOpenApplied: Boolean? = null
     private var lastConsoleFeedbackApplied: String? = null
     private var lastConsoleLangApplied: UiLanguage? = null
+    private var lastForwardedCohortEventStep: Long = -1L
+    private var lastForwardedCohortEventMissionId: Long = -1L
+    private var lastForwardedCohortEventKind: com.rustedwarfare.reforge.core.sim.CohortMissionEventKind? = null
     private val scratchSysBarRect = Rectangle()
 
     val toFrontCallCountForTest: Long
@@ -133,6 +136,9 @@ internal class InGameHudCoordinator(
         lastConsoleOpenApplied = null
         lastConsoleFeedbackApplied = null
         lastConsoleLangApplied = null
+        lastForwardedCohortEventStep = -1L
+        lastForwardedCohortEventMissionId = -1L
+        lastForwardedCohortEventKind = null
         cachedSelectionToken = null
     }
 
@@ -256,6 +262,9 @@ internal class InGameHudCoordinator(
         val showTouchDebugBtn = development && touchControls && hudChromeVisible
         val showTouchConsoleBtn = development && touchControls && hudChromeVisible && current.canDeploy
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
+        if (current != null && !inMatchSettingsOpen) {
+            forwardCohortMissionEvents(current, lang)
+        }
 
         val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId
         val actionListSnap = if (!inMatchSettingsOpen && !paused && current != null) {
@@ -319,6 +328,8 @@ internal class InGameHudCoordinator(
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
                 linePlacementPreview = mapInput.touchLinePlacementPreview,
                 lineModeActive = mapInput.touchPlacementLineModeActive,
+                formationDeployState = mapInput.formationDeployState,
+                rallyWaitState = mapInput.rallyWaitState,
             )
         } else null
 
@@ -349,6 +360,14 @@ internal class InGameHudCoordinator(
                 com.rustedwarfare.reforge.core.sim.FormationSpacingTier.LOOSE -> UiStrings.get("hud.formation.spacing.loose", lang)
             }
         } ?: ""
+        val touchRallyControls = mapInput.isTouchRallyWaitMode
+        val touchRallyTierLabel = mapInput.rallyWaitState?.tier?.let { tier ->
+            when (tier) {
+                com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FAST_60 -> UiStrings.get("hud.rally.tierShort.fast60", lang)
+                com.rustedwarfare.reforge.core.sim.RallyThresholdTier.STANDARD_85 -> UiStrings.get("hud.rally.tierShort.standard85", lang)
+                com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FULL_100 -> UiStrings.get("hud.rally.tierShort.full100", lang)
+            }
+        } ?: ""
         val targetCardInteractiveSig = (targetModeCard?.let { c ->
             var h = if (c.hasInteractiveTouchRow) 1 else 0
             h = 31 * h + (c.blueprintTierActionLabel?.hashCode() ?: 0)
@@ -356,7 +375,11 @@ internal class InGameHudCoordinator(
             h = 31 * h + if (c.showRebuildViewportAction) 1 else 0
             h = 31 * h + if (c.rebuildViewportEnabled) 1 else 0
             h
-        } ?: 0) * 31 + (if (touchFormationControls) 1 else 0) * 7 + touchFormationSpacingLabel.hashCode()
+        } ?: 0) * 31 +
+            (if (touchFormationControls) 1 else 0) * 7 +
+            touchFormationSpacingLabel.hashCode() +
+            (if (touchRallyControls) 3 else 0) * 13 +
+            touchRallyTierLabel.hashCode()
         val debugOpen = development && debugLayerState.enabled && hudChromeVisible
         val sessionId = if (current != null) System.identityHashCode(current) else 0
         val themeId = System.identityHashCode(uiThemeProvider.currentTheme())
@@ -435,6 +458,8 @@ internal class InGameHudCoordinator(
                 scratchSysBarRect, hudEvents,
                 touchPlacementSupportsFormationControls = touchFormationControls,
                 touchPlacementFormationSpacingLabel = touchFormationSpacingLabel,
+                touchPlacementSupportsRallyControls = touchRallyControls,
+                touchPlacementRallyTierLabel = touchRallyTierLabel,
             )
         } else {
             zOrderSync.applyLightweightHudSync(
@@ -612,6 +637,21 @@ internal class InGameHudCoordinator(
         hudDebugOverlay = hudDebugOverlay,
         safeInsets = safeInsets,
     )
+
+    private fun forwardCohortMissionEvents(current: SandboxSession, lang: UiLanguage) {
+        val ev = current.observation.cohortMissionEvents.lastOrNull() ?: return
+        if (ev.stepIndex == lastForwardedCohortEventStep &&
+            ev.missionId == lastForwardedCohortEventMissionId &&
+            ev.kind == lastForwardedCohortEventKind
+        ) {
+            return
+        }
+        lastForwardedCohortEventStep = ev.stepIndex
+        lastForwardedCohortEventMissionId = ev.missionId
+        lastForwardedCohortEventKind = ev.kind
+        val text = HudSidebarProjection.formatCohortMissionEvent(ev, lang) ?: return
+        hudEvents.pushInfo(text)
+    }
 
     companion object {
         internal fun computeSidebarStructureSignature(snap: HudSnapshot?): Long =

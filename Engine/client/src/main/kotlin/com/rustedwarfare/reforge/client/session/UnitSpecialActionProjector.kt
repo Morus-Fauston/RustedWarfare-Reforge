@@ -48,14 +48,26 @@ internal object UnitSpecialActionProjector {
                     ),
                 )
             }
-            if (session.canFormationMove) {
+            if (touchControls && session.canFormationMove) {
+                add(
+                    HudCommonCommandModel(
+                        id = "choose-formation-move",
+                        iconName = "rw-move",
+                        label = UiStrings.get("formationMove", language),
+                        hotkey = "",
+                        active = formationMoveMode,
+                        enabled = true,
+                    ),
+                )
+            }
+            if (session.canCohortCommand || session.canFormationMove) {
                 add(
                     HudCommonCommandModel(
                         id = "choose-formation-deploy",
                         iconName = "rw-rally",
                         label = UiStrings.get("hud.formation.deploy", language),
                         hotkey = if (touchControls) "" else "F",
-                        active = formationDeployMode || formationMoveMode,
+                        active = formationDeployMode,
                         enabled = true,
                     ),
                 )
@@ -69,18 +81,18 @@ internal object UnitSpecialActionProjector {
                         enabled = true,
                     ),
                 )
-                if (session.pendingFullRallyMissionId != null) {
-                    add(
-                        HudCommonCommandModel(
-                            id = "release-rally",
-                            iconName = "rw-move",
-                            label = UiStrings.get("hud.formation.releaseRally", language),
-                            hotkey = "",
-                            active = false,
-                            enabled = true,
-                        ),
-                    )
-                }
+            }
+            if (session.pendingFullRallyMissionId != null) {
+                add(
+                    HudCommonCommandModel(
+                        id = "release-rally",
+                        iconName = "rw-move",
+                        label = UiStrings.get("hud.formation.releaseRally", language),
+                        hotkey = "",
+                        active = false,
+                        enabled = true,
+                    ),
+                )
             }
             add(
                 HudCommonCommandModel(

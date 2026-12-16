@@ -49,7 +49,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Real-OpenGL 3-stage visual capture for `ENG-P032-005` (`GOV-09` mandatory visual gate):
+ * Real-OpenGL 3-stage visual capture for narrow-bridge formation folding & post-bridge alignment:
  * 1. `01_bridge_approach_and_throat_folding.png`: Mixed squad approaching & filing through narrow bridge throat (`F3+B` ON).
  * 2. `02_outlet_apron_clearing_and_spreading.png`: Lead units clearing outlet apron and fanning out (`F3+B` ON).
  * 3. `03_post_bridge_formation_aligned_f3b.png`: All units across bridge settled in orthogonal formation with aligned headings (`F3+B` ON).
@@ -138,10 +138,10 @@ class EngP032005GlNarrowBridgeFormationCaptureTest {
     private fun bridgeEntry(): ScenarioCatalogEntry {
         val map = narrowBridgeMap()
         return ScenarioCatalogEntry(
-            id = "eng_p032_005_bridge_visual",
-            displayName = "ENG-P032-005 Narrow Bridge Visual",
+            id = "cohort_narrow_bridge_visual",
+            displayName = "Narrow Bridge Formation Visual",
             category = ScenarioCategory.SANDBOX_PRESET,
-            family = "cohort-p032",
+            family = "cohort-visual",
             group = "A",
             seed = 2032005L,
             description = "16 mixed heavy+artillery crossing 2-tile bridge and deploying orthogonal formation",
@@ -239,7 +239,7 @@ class EngP032005GlNarrowBridgeFormationCaptureTest {
                 var frameCount = 0
                 var loadNanos = 0L
                 val cfg = Lwjgl3ApplicationConfiguration().apply {
-                    setTitle("ENG-P032-005 Narrow Bridge 3-Stage GL Gate")
+                    setTitle("Narrow Bridge 3-Stage GL Visual Gate")
                     setWindowedMode(winW, winH)
                     setResizable(false)
                     setInitialVisible(false)

@@ -197,6 +197,10 @@ internal object CohortCoordinator {
 
         val ownMoveType = UnitLocomotion.movement(unit).type
         val ownBias = group.cohortEscortBiasByUnit[unit.unitId] ?: 0.0
+        // For multi-slot formation deployments, evaluate all peers' wavefront progress against the
+        // shared group anchor (`group.click`) rather than `unit`'s individual slot, so rear-row
+        // slots never compare local slot distance against peers' flow-field distance to `group.click`.
+        val pacingAnchor = if (group.formationSlotsByUnit.isNotEmpty()) group.click else goal
 
         // Cross-layer air-ground escort: air units pace against active surface/water/hover ground peers.
         if (isAir) {
@@ -212,7 +216,7 @@ internal object CohortCoordinator {
                 val peerMove = UnitLocomotion.movement(peer)
                 if (peerMove.type == MovementType.AIR || peerMove.type == MovementType.NONE) continue
                 activeSurfaceCount++
-                val peerDist = hypot(goal.x - peer.position.x, goal.y - peer.position.y)
+                val peerDist = hypot(pacingAnchor.x - peer.position.x, pacingAnchor.y - peer.position.y)
                 val peerStart = max(60.0, group.cohortStartDistances[peerId] ?: peerDist)
                 val remRatio = (peerDist / peerStart).coerceIn(0.0, 1.5)
                 if (remRatio > slowestGroundRemRatio) slowestGroundRemRatio = remRatio
@@ -226,7 +230,7 @@ internal object CohortCoordinator {
                 // Ground force died, arrived, or decoupled: air escort immediately resumes full speed!
                 return EscortPacingAdvice.NONE
             }
-            val ownDist = hypot(goal.x - unit.position.x, goal.y - unit.position.y)
+            val ownDist = hypot(pacingAnchor.x - unit.position.x, pacingAnchor.y - unit.position.y)
             val ownStart = max(60.0, group.cohortStartDistances[unit.unitId] ?: ownDist)
             val ownRatio = (ownDist / ownStart).coerceIn(0.0, 1.5)
             val ratioLead = slowestGroundRemRatio - ownRatio
@@ -248,16 +252,16 @@ internal object CohortCoordinator {
         val th = terrain.tileHeight
         val wTiles = terrain.widthTiles
         val hTiles = terrain.heightTiles
-        val gCol = floor(goal.x / tw).toInt().coerceIn(0, wTiles - 1)
-        val gRow = floor(goal.y / th).toInt().coerceIn(0, hTiles - 1)
+        val gCol = floor(pacingAnchor.x / tw).toInt().coerceIn(0, wTiles - 1)
+        val gRow = floor(pacingAnchor.y / th).toInt().coerceIn(0, hTiles - 1)
 
         var activePeerCount = 0
         var anchorEffectivePhi = Double.NEGATIVE_INFINITY
         var anchorCruiseSpeed = Double.POSITIVE_INFINITY
-        val ownGeo = if (remainingDistance.isFinite() && remainingDistance > 0.0) {
+        val ownGeo = if (group.formationSlotsByUnit.isEmpty() && remainingDistance.isFinite() && remainingDistance > 0.0) {
             remainingDistance
         } else {
-            host.navigationGuidance.sampleGeodesicDistance(host, unit, terrain, unit.position, goal)
+            host.navigationGuidance.sampleGeodesicDistance(host, unit, terrain, unit.position, pacingAnchor)
         }
 
         for (peerId in group.trafficOrder) {
@@ -278,7 +282,15 @@ internal object CohortCoordinator {
                 if (pComp == 0 || gComp == 0 || pComp != gComp) continue
             }
             activePeerCount++
-            val peerPhi = host.navigationGuidance.sampleGeodesicDistance(host, peer, terrain, peer.position, goal)
+            val peerPhi = host.navigationGuidance.sampleGeodesicDistance(host, peer, terrain, peer.position, pacingAnchor)
+            // Never let a peer currently queuing/passing through a narrow chokepoint brake lead units
+            // that have already cleared the bridge — otherwise the outlet apron clogs and backs up the throat.
+            if (ownGeo + 16.0 < peerPhi) {
+                val peerHardR = max(1.0, peer.definition.movementCollision.boundingRadius)
+                if (isInsideOrExitingNarrowThroat(peer, terrain, peerHardR)) {
+                    continue
+                }
+            }
             val peerBias = group.cohortEscortBiasByUnit[peerId] ?: 0.0
             val peerEffPhi = peerPhi - peerBias
             if (peerEffPhi > anchorEffectivePhi) {

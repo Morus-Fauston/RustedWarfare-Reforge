@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client.session
 
 import com.rustedwarfare.reforge.client.overlay.OrderRippleKind
+import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.AttackMoveAction
 import com.rustedwarfare.reforge.core.sim.FormationSpec
@@ -10,18 +11,87 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.RallyThresholdTier
 import com.rustedwarfare.reforge.core.sim.RallyWaitAction
 import com.rustedwarfare.reforge.core.sim.ReleaseRallyAction
+import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import com.rustedwarfare.reforge.core.sim.tactics.FormationPlanResult
 import com.rustedwarfare.reforge.core.sim.tactics.FormationSlotPlanner
 
 /**
- * Client-side cohort rally-wait and formation dispatch helper extracted from [MatchOrderDispatcher]
- * to keep dispatcher line counts well below the 950-line monolith guard (`ENG-P032-003` / `004`).
+ * Client-side cohort rally-wait, patrol, transport eligibility, and formation dispatch helper
+ * extracted from [MatchOrderDispatcher] to keep dispatcher line counts well below the 950-line guard.
  */
 internal class MatchCohortDispatcher(
     private val host: OrderDispatcherHost,
     private val orders: MatchOrderDispatcher,
 ) {
+    val canFormationMove: Boolean
+        get() {
+            if (!host.isOpen || host.selectedIds.size < 2) return false
+            var count = 0
+            for (id in host.selectedIds) {
+                val unit = host.frame.unitsById[id] ?: continue
+                if (orders.canMove(unit) && orders.hasCombatWeapon(unit)) {
+                    count++
+                    if (count >= 2) return true
+                }
+            }
+            return false
+        }
+
+    /** True when 2+ controllable mobile units (armed or unarmed) are selected for cohort commands. */
+    val canCohortCommand: Boolean
+        get() {
+            if (!host.isOpen || host.selectedIds.size < 2) return false
+            var count = 0
+            for (id in host.selectedIds) {
+                val unit = host.frame.unitsById[id] ?: continue
+                if (orders.canMove(unit)) {
+                    count++
+                    if (count >= 2) return true
+                }
+            }
+            return false
+        }
+
+    fun canBoardOwnTransport(transport: UnitObservation): Boolean {
+        if (!host.isOpen || transport.transport == null) return false
+        if (transport.unitId in host.selectedIds) return false
+        return host.selectedIds.any { id ->
+            val u = host.frame.unitsById[id] ?: return@any false
+            orders.canMove(u) && host.scenario.unitDefinitions[u.typeId]?.building == null
+        }
+    }
+
+    fun hasSelectedTransportForUnit(target: UnitObservation): Boolean {
+        if (!host.isOpen || target.unitId in host.selectedIds) return false
+        val targetDef = host.scenario.unitDefinitions[target.typeId] ?: return false
+        if (targetDef.building != null || targetDef.movement.type == MovementType.NONE) return false
+        return host.selectedIds.any { id ->
+            val u = host.frame.unitsById[id] ?: return@any false
+            host.isControllable(u) && u.transport != null
+        }
+    }
+
+    fun patrol(
+        position: Position,
+        append: Boolean,
+        members: Set<String> = host.selectedIds,
+        cohortEscort: Boolean = false,
+    ): ActionResult? {
+        val batchId = if (members.size > 1) "cohort-patrol-${host.nextActionId()}" else null
+        return orders.dispatch(members, orders::canMove) { id ->
+            PatrolAction(
+                actionId = host.nextActionId(),
+                actorPlayerId = host.localPlayerId,
+                unitId = id,
+                target = position,
+                append = append,
+                world = host.world,
+                cohortEscort = cohortEscort,
+                cohortBatchId = batchId,
+            )
+        }
+    }
     fun rallyWait(
         position: Position,
         tier: RallyThresholdTier = RallyThresholdTier.STANDARD_85,
@@ -85,7 +155,11 @@ internal class MatchCohortDispatcher(
         val plan = previewFormation(spec, members)
         if (plan.assignments.isEmpty()) return null
         val reachableAssignments = plan.assignments.filter { it.reachable }
-        if (reachableAssignments.isEmpty()) return null
+        if (reachableAssignments.isEmpty()) {
+            host.updateFeedback("path-unreachable", rejected = true)
+            return null
+        }
+        val unplacedCount = plan.assignments.size - reachableAssignments.size
         val byId = reachableAssignments.associateBy { it.unitId }
         val batchId = if (byId.size > 1) "cohort-form-${host.nextActionId()}" else null
         val moveGroup = if (byId.size >= 2) {
@@ -140,6 +214,9 @@ internal class MatchCohortDispatcher(
                 else -> OrderRippleKind.MOVE
             }
             host.emitOrderRipple(plan.midpoint, ripple)
+            if (unplacedCount > 0) {
+                host.updateFeedback("No destination for $unplacedCount", rejected = false)
+            }
         }
         return res
     }

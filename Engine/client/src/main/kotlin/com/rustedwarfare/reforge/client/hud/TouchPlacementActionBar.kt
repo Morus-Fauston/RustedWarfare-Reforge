@@ -38,6 +38,7 @@ internal class TouchPlacementActionBar(
     private val onClearRally: () -> Unit,
     private val onFlip180: () -> Unit = {},
     private val onCycleSpacing: () -> Unit = {},
+    private val onCycleRallyTier: () -> Unit = {},
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
     private val outGame get() = themeProvider.currentTheme().outGame
@@ -51,6 +52,8 @@ internal class TouchPlacementActionBar(
     private var showContinue: Boolean = false
     private var showFormationControls: Boolean = false
     private var formationSpacingCaption: String = ""
+    private var showRallyControls: Boolean = false
+    private var rallyTierCaption: String = ""
     private var canConfirmValid: Boolean = false
 
     internal val barBounds = Rectangle()
@@ -58,6 +61,7 @@ internal class TouchPlacementActionBar(
     internal val clearRallyRect = Rectangle()
     internal val spacingRect = Rectangle()
     internal val flipRect = Rectangle()
+    internal val rallyTierRect = Rectangle()
     internal val cancelRect = Rectangle()
     internal val confirmRect = Rectangle()
     internal val continueRect = Rectangle()
@@ -111,6 +115,7 @@ internal class TouchPlacementActionBar(
     private val btnClearRally = BarButton(onClearRally)
     private val btnSpacing = BarButton(onCycleSpacing)
     private val btnFlip180 = BarButton(onFlip180)
+    private val btnRallyTier = BarButton(onCycleRallyTier)
     private val btnCancel = BarButton(onCancel)
     private val btnConfirm = BarButton(onConfirm)
     private val btnContinue = BarButton(onContinue)
@@ -123,6 +128,7 @@ internal class TouchPlacementActionBar(
         addActor(btnClearRally)
         addActor(btnSpacing)
         addActor(btnFlip180)
+        addActor(btnRallyTier)
         addActor(btnCancel)
         addActor(btnConfirm)
         addActor(btnContinue)
@@ -148,6 +154,8 @@ internal class TouchPlacementActionBar(
         safeBottom: Float = 0f,
         supportsFormationControls: Boolean = false,
         formationSpacingLabel: String = "",
+        supportsRallyControls: Boolean = false,
+        rallyTierLabel: String = "",
     ) {
         activeLanguage = language
         setBounds(0f, 0f, stageWidth.coerceAtLeast(1f), stageHeight.coerceAtLeast(1f))
@@ -161,6 +169,8 @@ internal class TouchPlacementActionBar(
         showClearRally = canClearRally
         showFormationControls = supportsFormationControls
         formationSpacingCaption = formationSpacingLabel
+        showRallyControls = supportsRallyControls
+        rallyTierCaption = rallyTierLabel
         showConfirm = supportsConfirm
         showContinue = supportsContinue && supportsConfirm
         canConfirmValid = confirmValid
@@ -184,11 +194,12 @@ internal class TouchPlacementActionBar(
             rightX = bx - BUTTON_GAP
         }
 
-        // Visual left-to-right order: [连排] [间距] [⇅] [清除] [×] [✓] [+]
+        // Visual left-to-right order: [连排] [间距] [⇅] [档位] [清除] [×] [✓] [+]
         placeRightToLeft(btnContinue, continueRect, showContinue)
         placeRightToLeft(btnConfirm, confirmRect, showConfirm)
         placeRightToLeft(btnCancel, cancelRect, true)
         placeRightToLeft(btnClearRally, clearRallyRect, showClearRally)
+        placeRightToLeft(btnRallyTier, rallyTierRect, showRallyControls)
         placeRightToLeft(btnFlip180, flipRect, showFormationControls)
         placeRightToLeft(btnSpacing, spacingRect, showFormationControls)
         placeRightToLeft(btnLine, lineRect, showLine)
@@ -204,6 +215,8 @@ internal class TouchPlacementActionBar(
         showClearRally = false
         showFormationControls = false
         formationSpacingCaption = ""
+        showRallyControls = false
+        rallyTierCaption = ""
         showConfirm = false
         showContinue = false
         canConfirmValid = false
@@ -212,6 +225,7 @@ internal class TouchPlacementActionBar(
         disableButton(btnClearRally, clearRallyRect)
         disableButton(btnSpacing, spacingRect)
         disableButton(btnFlip180, flipRect)
+        disableButton(btnRallyTier, rallyTierRect)
         disableButton(btnCancel, cancelRect)
         disableButton(btnConfirm, confirmRect)
         disableButton(btnContinue, continueRect)
@@ -230,6 +244,7 @@ internal class TouchPlacementActionBar(
         btnClearRally.cancelPress()
         btnSpacing.cancelPress()
         btnFlip180.cancelPress()
+        btnRallyTier.cancelPress()
         btnCancel.cancelPress()
         btnConfirm.cancelPress()
         btnContinue.cancelPress()
@@ -238,6 +253,8 @@ internal class TouchPlacementActionBar(
     fun containsPoint(stageX: Float, stageY: Float): Boolean {
         if (!isVisible) return false
         if (showLine && lineRect.contains(stageX, stageY)) return true
+        if (showFormationControls && (spacingRect.contains(stageX, stageY) || flipRect.contains(stageX, stageY))) return true
+        if (showRallyControls && rallyTierRect.contains(stageX, stageY)) return true
         if (showClearRally && clearRallyRect.contains(stageX, stageY)) return true
         if (cancelRect.contains(stageX, stageY)) return true
         if (showConfirm && confirmRect.contains(stageX, stageY)) return true
@@ -250,6 +267,15 @@ internal class TouchPlacementActionBar(
         val out = mutableListOf<DrawnAction>()
         if (showLine) {
             out += DrawnAction("touch-place-line", btnLine, UiStrings.get("touch.place.line", activeLanguage), enabled = true)
+        }
+        if (showFormationControls) {
+            val spacingLabel = formationSpacingCaption.ifEmpty { UiStrings.get("hud.formation.spacing.standard", activeLanguage) }
+            out += DrawnAction("touch-place-spacing", btnSpacing, spacingLabel, enabled = true)
+            out += DrawnAction("touch-place-flip", btnFlip180, UiStrings.get("hud.formation.flip", activeLanguage), enabled = true)
+        }
+        if (showRallyControls) {
+            val tierLabel = rallyTierCaption.ifEmpty { UiStrings.get("hud.rally.tierShort.standard85", activeLanguage) }
+            out += DrawnAction("touch-place-rally-tier", btnRallyTier, tierLabel, enabled = true)
         }
         if (showClearRally) {
             out += DrawnAction("touch-place-clear-rally", btnClearRally, UiStrings.get("touch.place.clearRally", activeLanguage), enabled = true)
@@ -266,6 +292,9 @@ internal class TouchPlacementActionBar(
 
     internal fun lineActorForTest(): Actor = btnLine
     internal fun clearRallyActorForTest(): Actor = btnClearRally
+    internal fun spacingActorForTest(): Actor = btnSpacing
+    internal fun flipActorForTest(): Actor = btnFlip180
+    internal fun rallyTierActorForTest(): Actor = btnRallyTier
     internal fun cancelActorForTest(): Actor = btnCancel
     internal fun confirmActorForTest(): Actor = btnConfirm
     internal fun continueActorForTest(): Actor = btnContinue
@@ -335,6 +364,21 @@ internal class TouchPlacementActionBar(
                 caption = UiStrings.get("hud.formation.flip", activeLanguage),
                 bg = if (btnFlip180.pressed) colors.cellHover else colors.solid,
                 border = colors.line,
+                fg = colors.text,
+                doubleBorder = false,
+                alpha = parentAlpha,
+            )
+        }
+
+        if (showRallyControls) {
+            drawActionTile(
+                batch = batch,
+                white = white,
+                rect = rallyTierRect,
+                symbol = "%",
+                caption = rallyTierCaption.ifEmpty { UiStrings.get("hud.rally.tierShort.standard85", activeLanguage) },
+                bg = if (btnRallyTier.pressed) colors.cellHover else colors.solid,
+                border = colors.amber,
                 fg = colors.text,
                 doubleBorder = false,
                 alpha = parentAlpha,

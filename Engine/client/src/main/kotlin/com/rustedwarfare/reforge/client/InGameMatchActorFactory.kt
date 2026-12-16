@@ -215,6 +215,10 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
                 screen.mapInput.formationInput.cycleSpacing()
                 screen.onHudDirty()
             },
+            onCycleRallyTier = {
+                screen.mapInput.formationInput.cycleRallyTier()
+                screen.onHudDirty()
+            },
         ).also(stage::addActor)
 
         screen.hudActionPanel = HudActionPanel(

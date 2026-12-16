@@ -33,6 +33,8 @@ internal object TargetModeCardProjector {
         blueprintCancelAreaMode: Boolean = false,
         linePlacementPreview: TouchLinePlacementPreview? = null,
         lineModeActive: Boolean = false,
+        formationDeployState: TargetSelectionState.FormationDeploy? = null,
+        rallyWaitState: TargetSelectionState.RallyWait? = null,
     ): HudTargetModeCardModel? {
         if (constructionTypeId == null &&
             globalBlueprintDesiredTypeId == null &&
@@ -45,6 +47,8 @@ internal object TargetModeCardProjector {
             !attackMoveMode &&
             !guardMode &&
             !formationMoveMode &&
+            formationDeployState == null &&
+            rallyWaitState == null &&
             !patrolMode &&
             groundActionName == null &&
             sandboxPick == null
@@ -264,6 +268,14 @@ internal object TargetModeCardProjector {
             )
         }
 
+        if (formationDeployState != null) {
+            return projectFormationDeployCard(formationDeployState, touchControls, language, cancelHint, areaBarCancelHint)
+        }
+
+        if (rallyWaitState != null) {
+            return projectRallyWaitCard(rallyWaitState, touchControls, language, cancelHint, areaBarCancelHint)
+        }
+
         if (patrolMode) {
             val countText = if (patrolPointCount > 0) {
                 UiStrings.format("patrolPts", "N" to patrolPointCount, language = language)
@@ -352,5 +364,99 @@ internal object TargetModeCardProjector {
         }
 
         return null
+    }
+
+    private fun projectFormationDeployCard(
+        state: TargetSelectionState.FormationDeploy,
+        touchControls: Boolean,
+        language: UiLanguage,
+        cancelHint: String,
+        areaBarCancelHint: String,
+    ): HudTargetModeCardModel {
+        val shapeLabel = when (state.shape) {
+            com.rustedwarfare.reforge.core.sim.FormationShape.LINE -> UiStrings.get("hud.formation.shape.line", language)
+            com.rustedwarfare.reforge.core.sim.FormationShape.COLUMN -> UiStrings.get("hud.formation.shape.column", language)
+            com.rustedwarfare.reforge.core.sim.FormationShape.RECTANGLE -> UiStrings.get("hud.formation.shape.rectangle", language)
+        }
+        val spacingLabel = when (state.spacingTier) {
+            com.rustedwarfare.reforge.core.sim.FormationSpacingTier.TIGHT -> UiStrings.get("hud.formation.spacing.tight", language)
+            com.rustedwarfare.reforge.core.sim.FormationSpacingTier.STANDARD -> UiStrings.get("hud.formation.spacing.standard", language)
+            com.rustedwarfare.reforge.core.sim.FormationSpacingTier.LOOSE -> UiStrings.get("hud.formation.spacing.loose", language)
+        }
+        val strategyLabel = when (state.assignmentStrategy) {
+            com.rustedwarfare.reforge.core.sim.FormationAssignmentStrategy.ROLE_LAYERED ->
+                UiStrings.get("hud.formation.mode.role", language)
+            com.rustedwarfare.reforge.core.sim.FormationAssignmentStrategy.NEAREST_MIN_CROSS ->
+                UiStrings.get("hud.formation.mode.nearest", language)
+        }
+        val orderLabel = when (state.orderKind) {
+            com.rustedwarfare.reforge.core.sim.UnitTaskKind.ATTACK_MOVE -> UiStrings.get("hud.formation.order.attackMove", language)
+            com.rustedwarfare.reforge.core.sim.UnitTaskKind.PATROL -> UiStrings.get("hud.formation.order.patrol", language)
+            else -> UiStrings.get("hud.formation.order.move", language)
+        }
+        val rightVal = if (state.flipped180) "$spacingLabel · 180°" else spacingLabel
+        val desc = UiStrings.format(
+            if (touchControls) "touch.hud.formation.deployDesc" else "hud.formation.deployDesc",
+            "STRATEGY" to strategyLabel,
+            "ORDER" to orderLabel,
+            language = language,
+        )
+        val preview = state.preview
+        val (status, warn) = if (preview != null && preview.assignments.isNotEmpty()) {
+            val total = preview.assignments.size
+            val reachable = preview.assignments.count { it.reachable }
+            val unplaced = total - reachable
+            if (unplaced > 0) {
+                "▲ " + UiStrings.format(
+                    "hud.formation.planPartial",
+                    "OK" to reachable,
+                    "TOTAL" to total,
+                    "UNPLACED" to unplaced,
+                    language = language,
+                ) to true
+            } else {
+                UiStrings.format(
+                    "hud.formation.planReady",
+                    "OK" to reachable,
+                    "TOTAL" to total,
+                    language = language,
+                ) to false
+            }
+        } else {
+            UiStrings.get(if (touchControls) "touch.hud.formation.dragHint" else "hud.formation.dragHint", language) to false
+        }
+        return HudTargetModeCardModel(
+            title = "${UiStrings.get("hud.formation.deploy", language)} · $shapeLabel",
+            rightValue = rightVal,
+            description = desc,
+            statusText = status,
+            statusIsWarning = warn,
+            cancelHint = if (touchControls) areaBarCancelHint else cancelHint,
+        )
+    }
+
+    private fun projectRallyWaitCard(
+        state: TargetSelectionState.RallyWait,
+        touchControls: Boolean,
+        language: UiLanguage,
+        cancelHint: String,
+        areaBarCancelHint: String,
+    ): HudTargetModeCardModel {
+        val (tierLabel, tierDesc) = when (state.tier) {
+            com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FAST_60 ->
+                UiStrings.get("hud.rally.tier.fast60", language) to UiStrings.get("hud.rally.desc.fast60", language)
+            com.rustedwarfare.reforge.core.sim.RallyThresholdTier.STANDARD_85 ->
+                UiStrings.get("hud.rally.tier.standard85", language) to UiStrings.get("hud.rally.desc.standard85", language)
+            com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FULL_100 ->
+                UiStrings.get("hud.rally.tier.full100", language) to UiStrings.get("hud.rally.desc.full100", language)
+        }
+        return HudTargetModeCardModel(
+            title = UiStrings.get("hud.rally.title", language),
+            rightValue = tierLabel,
+            description = tierDesc,
+            statusText = UiStrings.get(if (touchControls) "touch.hud.rally.pickHint" else "hud.rally.pickHint", language),
+            statusIsWarning = false,
+            cancelHint = if (touchControls) areaBarCancelHint else cancelHint,
+        )
     }
 }

@@ -157,7 +157,11 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
                                 input.touchPlacement.beginClassicDualLine(pts[0].pointerId, uiA, pts[1].pointerId, uiB, mapNow)
                             }
                         }
-                    } else if (curState === TargetSelectionState.Idle || input.touchSettings().touchControlPreset == TouchControlPreset.MODERN) {
+                    } else if (curState === TargetSelectionState.Idle ||
+                        input.touchSettings().touchControlPreset == TouchControlPreset.MODERN ||
+                        curState is TargetSelectionState.FormationDeploy ||
+                        curState is TargetSelectionState.RallyWait
+                    ) {
                         input.touchPlacement.onDualGestureTakeover()
                         input.touchGestures.beginDual(mapNow, input::toUiPoint, cur.selectedIds.toSet())
                     }

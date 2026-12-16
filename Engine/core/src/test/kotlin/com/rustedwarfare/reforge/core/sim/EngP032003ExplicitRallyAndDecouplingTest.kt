@@ -26,7 +26,7 @@ class EngP032003ExplicitRallyAndDecouplingTest {
             BlockingGrid(widthTiles, heightTiles, blocked),
         )
         return base.copy(
-            scenarioId = "eng-p032-003",
+            scenarioId = "cohort-rally-decoupling",
             map = map,
             units = units,
         )

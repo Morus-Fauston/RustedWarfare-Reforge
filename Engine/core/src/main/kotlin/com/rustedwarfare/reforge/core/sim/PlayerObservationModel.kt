@@ -306,6 +306,7 @@ data class CohortMissionSummary(
     val missingShortfallCount: Int = 0,
     val rallyAnchor: Position? = null,
     val effectiveMemberCount: Int = (activeMemberCount - unreachableCount).coerceAtLeast(0),
+    val isFormationDeployment: Boolean = false,
 )
 
 class PlayerObservation internal constructor(

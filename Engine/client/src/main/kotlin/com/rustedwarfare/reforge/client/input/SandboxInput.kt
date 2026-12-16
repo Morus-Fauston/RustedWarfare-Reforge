@@ -159,14 +159,14 @@ internal class SandboxInput(
                 }
             }
             is TargetSelectionState.FormationDeploy -> {
-                if (!active() || current !== st.session || current.canFormationMove != true ||
+                if (!active() || current !== st.session || (!current.canCohortCommand && !current.canFormationMove) ||
                     current.selectionRevision != st.revision || current.selectedIds != st.members
                 ) {
                     exitCurrentTargetState()
                 }
             }
             is TargetSelectionState.RallyWait -> {
-                if (!active() || current !== st.session || current.canFormationMove != true ||
+                if (!active() || current !== st.session || (!current.canCohortCommand && !current.canFormationMove) ||
                     current.selectionRevision != st.revision || current.selectedIds != st.members
                 ) {
                     exitCurrentTargetState()
@@ -378,6 +378,7 @@ internal class SandboxInput(
     val formationDeployMode: Boolean get() = reconciledState() is TargetSelectionState.FormationDeploy
     val formationDeployState: TargetSelectionState.FormationDeploy? get() = reconciledState() as? TargetSelectionState.FormationDeploy
     val rallyWaitMode: Boolean get() = reconciledState() is TargetSelectionState.RallyWait
+    val rallyWaitState: TargetSelectionState.RallyWait? get() = reconciledState() as? TargetSelectionState.RallyWait
     internal val guardMoveModeForSync: Boolean get() = (targetState as? TargetSelectionState.Guard) != null
     internal val formationMoveModeForSync: Boolean get() = (targetState as? TargetSelectionState.FormationMove) != null
     internal val sandboxPick: SandboxPick? get() = (reconciledState() as? TargetSelectionState.SandboxPickMode)?.mode

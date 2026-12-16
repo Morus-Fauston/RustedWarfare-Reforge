@@ -17,6 +17,7 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.overlay.*
+import com.rustedwarfare.reforge.client.session.movementCollisionForView
 
 /**
  * Battlefield render pipeline, modal overlay pass, camera joystick draw, and automation snapshot
@@ -124,6 +125,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 shapes = shapes,
                 projection = g.projection,
                 state = screen.mapInput.formationDeployState,
+                collisionShapeOf = { uid -> current.unitsById[uid]?.let { current.movementCollisionForView(it) } },
             )
             screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
             if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {

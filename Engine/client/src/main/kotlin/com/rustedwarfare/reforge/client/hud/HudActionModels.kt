@@ -626,6 +626,8 @@ internal object HudActionProjection {
         blueprintCancelAreaMode: Boolean = false,
         linePlacementPreview: TouchLinePlacementPreview? = null,
         lineModeActive: Boolean = false,
+        formationDeployState: TargetSelectionState.FormationDeploy? = null,
+        rallyWaitState: TargetSelectionState.RallyWait? = null,
     ): HudTargetModeCardModel? = TargetModeCardProjector.project(
         session = session,
         constructionTypeId = constructionTypeId,
@@ -650,5 +652,7 @@ internal object HudActionProjection {
         blueprintCancelAreaMode = blueprintCancelAreaMode,
         linePlacementPreview = linePlacementPreview,
         lineModeActive = lineModeActive,
+        formationDeployState = formationDeployState,
+        rallyWaitState = rallyWaitState,
     )
 }

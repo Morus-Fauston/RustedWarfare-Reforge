@@ -29,7 +29,7 @@ class EngP032001CohortMissionAndCapabilitiesTest {
     private fun baseScenarioWithUnits(units: List<UnitSpawn>, withEnemyVision: Boolean = false): Scenario {
         val base = TestContentFactory.openScenario()
         return base.copy(
-            scenarioId = "eng-p032-001",
+            scenarioId = "cohort-mission-capabilities",
             players = listOf(
                 Player("p1", PlayerControl.LOCAL, "t1"),
                 Player("p2", PlayerControl.LOCAL, "t2"),

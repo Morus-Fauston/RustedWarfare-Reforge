@@ -246,6 +246,8 @@ internal class HudZOrderSynchronizer(
         scratchSysBarRect: Rectangle, hudEvents: HudEventStream,
         touchPlacementSupportsFormationControls: Boolean = false,
         touchPlacementFormationSpacingLabel: String = "",
+        touchPlacementSupportsRallyControls: Boolean = false,
+        touchPlacementRallyTierLabel: String = "",
     ) {
         val touchControls = touchControlsProvider()
         val sw = stageWidth.coerceAtLeast(1f)
@@ -313,6 +315,8 @@ internal class HudZOrderSynchronizer(
             language = lang, supportsConfirm = touchPlacementSupportsConfirm, safeBottom = safeBottom,
             supportsFormationControls = touchPlacementSupportsFormationControls,
             formationSpacingLabel = touchPlacementFormationSpacingLabel,
+            supportsRallyControls = touchPlacementSupportsRallyControls,
+            rallyTierLabel = touchPlacementRallyTierLabel,
         )
         val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
         hudOverlay.update(

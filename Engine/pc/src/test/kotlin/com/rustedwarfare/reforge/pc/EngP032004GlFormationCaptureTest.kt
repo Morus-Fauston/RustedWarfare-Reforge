@@ -44,10 +44,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Real-OpenGL visual verification & screenshot capture for `ENG-P032-004` (`GOV-09` mandatory visual gate):
- * 1. `01_pc_drag_formation_preview.png`: PC mode `F` drag formation line + facing arrow + role-layered slot circles.
+ * Real-OpenGL visual verification & screenshot capture for orthogonal formation deployment:
+ * 1. `01_pc_drag_formation_preview.png`: PC mode `F` drag formation line + facing arrow + role-layered slots.
  * 2. `02_pc_drag_formation_flipped180.png`: Same PC formation after `R` 180° flip.
- * 3. `03_android_touch_hud_formation_bar.png`: Android `FORCE_TOUCH` (`MODERN`) shared bar (`布阵/集结`) +
+ * 3. `03_android_touch_hud_formation_bar.png`: Android `FORCE_TOUCH` (`MODERN`) shared bar (`编队/布阵/集结`) +
  *    single-finger drag preview + bottom-right `[↔间距] [⇅翻转] [×] [✓]` action bar.
  * 4. `04_mixed_squad_arrived_f3b.png`: Mixed squad arrived in orthogonal formation with `F3+B` envelopes & headings.
  */
@@ -127,10 +127,10 @@ class EngP032004GlFormationCaptureTest {
     private fun formationEntry(): ScenarioCatalogEntry {
         val map = openGrassVisualMap()
         return ScenarioCatalogEntry(
-            id = "eng_p032_004_formation_visual",
-            displayName = "ENG-P032-004 Formation Visual",
+            id = "cohort_formation_visual",
+            displayName = "Cohort Formation Visual",
             category = ScenarioCategory.SANDBOX_PRESET,
-            family = "cohort-p032",
+            family = "cohort-visual",
             group = "A",
             seed = 2032004L,
             description = "Mixed heavy + artillery orthogonal formation",
@@ -149,7 +149,7 @@ class EngP032004GlFormationCaptureTest {
                     add(UnitSpawn("p2-dummy", "p2", heavyId, Position(1850.0, 1850.0), 180.0))
                 }
                 Scenario(
-                    scenarioId = "eng_p032_004_formation_visual",
+                    scenarioId = "cohort_formation_visual",
                     map = map,
                     players = listOf(
                         Player("p1", PlayerControl.LOCAL, "team-1"),
@@ -232,7 +232,7 @@ class EngP032004GlFormationCaptureTest {
                 var frameCount = 0
                 var loadNanos = 0L
                 val cfg = Lwjgl3ApplicationConfiguration().apply {
-                    setTitle("ENG-P032-004 GL Visual Gate (touch=$touchControls)")
+                    setTitle("Formation Deployment GL Visual Gate (touch=$touchControls)")
                     setWindowedMode(winW, winH)
                     setResizable(false)
                     setInitialVisible(false)
@@ -366,12 +366,11 @@ class EngP032004GlFormationCaptureTest {
 
             @Suppress("UNCHECKED_CAST")
             val uiButtons = bootstrap.automationStatus()["uiButtons"] as Map<String, Map<String, Int>>
-            val formationBtnId = uiButtons.keys.firstOrNull { it.contains("formation-deploy") }
-            if (formationBtnId != null) {
-                clickUiButton(bootstrap, formationBtnId)
-            } else {
-                bootstrap.inGameScreen.mapInput.formationInput.beginFormationDeploy()
-            }
+            val formationBtnId = assertNotNull(
+                uiButtons.keys.firstOrNull { it.contains("formation-deploy") },
+                "Touch shared bar must expose real formation-deploy control: ${uiButtons.keys}",
+            )
+            clickUiButton(bootstrap, formationBtnId)
             bootstrap.render()
 
             val p1 = bootstrap.worldToScreenForAutomation(900.0, 860.0)!!

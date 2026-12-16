@@ -342,14 +342,20 @@ internal object HudSidebarProjection {
             subtitle = "▲ ${UiStrings.get("charging", language)}"
             subWarn = true
         } else {
-            val stateLabel = resolveUnitStateSubtitle(primary, session, language)
-            if (stateLabel != null) {
-                subtitle = stateLabel
+            val cohortStatus = resolveCohortMissionSubtitle(session, language)
+            if (cohortStatus != null) {
+                subtitle = cohortStatus.first
+                subWarn = cohortStatus.second
             } else {
-                val ownIncome = session.nominalIncome(primary.typeId) ?: 0f
-                if (ownIncome > 0.01f) {
-                    subtitle = "+$${ownIncome.roundToInt()}"
-                    subIncome = true
+                val stateLabel = resolveUnitStateSubtitle(primary, session, language)
+                if (stateLabel != null) {
+                    subtitle = stateLabel
+                } else {
+                    val ownIncome = session.nominalIncome(primary.typeId) ?: 0f
+                    if (ownIncome > 0.01f) {
+                        subtitle = "+$${ownIncome.roundToInt()}"
+                        subIncome = true
+                    }
                 }
             }
         }
@@ -536,6 +542,107 @@ internal object HudSidebarProjection {
         return com.rustedwarfare.reforge.core.sim.ShieldObservation(
             current = attachedShields.sumOf { it.current.toDouble() }.toFloat(),
             maximum = attachedShields.sumOf { it.maximum.toDouble() }.toFloat(),
+        )
+    }
+
+    internal fun resolveCohortMissionSubtitle(
+        session: MatchViewSnapshot,
+        language: UiLanguage,
+    ): Pair<String, Boolean>? {
+        val summary = session.activeCohortMissionSummary
+        if (summary != null) {
+            val eff = summary.effectiveMemberCount
+            return when (summary.kind) {
+                com.rustedwarfare.reforge.core.sim.CohortMissionKind.RALLY_WAIT -> {
+                    val tierShort = when (summary.rallyTier) {
+                        com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FAST_60 -> UiStrings.get("hud.rally.tierShort.fast60", language)
+                        com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FULL_100 -> UiStrings.get("hud.rally.tierShort.full100", language)
+                        else -> UiStrings.get("hud.rally.tierShort.standard85", language)
+                    }
+                    val hasShortfall = summary.missingShortfallCount > 0 || summary.unreachableCount > 0
+                    val text = if (hasShortfall) {
+                        val miss = maxOf(summary.missingShortfallCount, summary.unreachableCount)
+                        "▲ " + UiStrings.format(
+                            "hud.cohort.status.rallyShortfall",
+                            "TIER" to tierShort,
+                            "ARR" to summary.arrivedCount,
+                            "EFF" to summary.activeMemberCount,
+                            "MISS" to miss,
+                            language = language,
+                        )
+                    } else {
+                        UiStrings.format(
+                            "hud.cohort.status.rally",
+                            "TIER" to tierShort,
+                            "ARR" to summary.arrivedCount,
+                            "EFF" to eff,
+                            language = language,
+                        )
+                    }
+                    text to hasShortfall
+                }
+                com.rustedwarfare.reforge.core.sim.CohortMissionKind.PATROL -> {
+                    UiStrings.format(
+                        "hud.cohort.status.patrol",
+                        "LEG" to (summary.currentLegIndex + 1),
+                        "LAP" to (summary.lapIndex + 1),
+                        "ARR" to summary.arrivedCount,
+                        "EFF" to eff,
+                        language = language,
+                    ) to (summary.unreachableCount > 0)
+                }
+                else -> {
+                    if (summary.isFormationDeployment) {
+                        UiStrings.format(
+                            "hud.cohort.status.formation",
+                            "ARR" to summary.arrivedCount,
+                            "EFF" to eff,
+                            language = language,
+                        ) to (summary.unreachableCount > 0)
+                    } else {
+                        UiStrings.format(
+                            "hud.cohort.status.groupMove",
+                            "EFF" to eff,
+                            language = language,
+                        ) to false
+                    }
+                }
+            }
+        }
+        val ev = session.latestCohortMissionEvent ?: return null
+        val text = formatCohortMissionEvent(ev, language) ?: return null
+        return text to (ev.missingShortfallCount > 0 && ev.releaseReason == com.rustedwarfare.reforge.core.sim.RallyReleaseReason.WAITING)
+    }
+
+    internal fun formatCohortMissionEvent(
+        ev: com.rustedwarfare.reforge.core.sim.CohortMissionEvent,
+        language: UiLanguage,
+    ): String? = when (ev.kind) {
+        com.rustedwarfare.reforge.core.sim.CohortMissionEventKind.RALLY_RELEASED -> when (ev.releaseReason) {
+            com.rustedwarfare.reforge.core.sim.RallyReleaseReason.RELEASED_BY_TIMEOUT -> UiStrings.format(
+                "hud.cohort.event.releasedTimeout",
+                "ARR" to ev.arrivedCount,
+                "EFF" to ev.effectiveCount,
+                language = language,
+            )
+            com.rustedwarfare.reforge.core.sim.RallyReleaseReason.RELEASED_MANUALLY -> UiStrings.format(
+                "hud.cohort.event.releasedManual",
+                "ARR" to ev.arrivedCount,
+                "EFF" to ev.effectiveCount,
+                language = language,
+            )
+            else -> UiStrings.format(
+                "hud.cohort.event.releasedThreshold",
+                "ARR" to ev.arrivedCount,
+                "EFF" to ev.effectiveCount,
+                language = language,
+            )
+        }
+        com.rustedwarfare.reforge.core.sim.CohortMissionEventKind.RALLY_RELEASE_REQUESTED -> UiStrings.format(
+            "hud.cohort.event.releasedManual",
+            "ARR" to ev.arrivedCount,
+            "EFF" to ev.effectiveCount,
+            language = language,
         )
     }
 

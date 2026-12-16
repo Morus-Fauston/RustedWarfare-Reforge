@@ -105,6 +105,7 @@ internal class CohortMissionRecord(
     var rallyEngagedCount: Int = 0
     var rallyMissingShortfallCount: Int = 0
     var rallyAnchor: Position? = waypoints.firstOrNull()
+    var hasFormationSlots: Boolean = false
 
     fun currentPatrolLeg(): PatrolLegSpec? =
         if (patrolLegs.isEmpty()) null else patrolLegs[currentLegIndex.coerceIn(0, patrolLegs.lastIndex)]
@@ -148,6 +149,7 @@ internal class CohortMissionRecord(
             copy.rallyEngagedCount = rallyEngagedCount
             copy.rallyMissingShortfallCount = rallyMissingShortfallCount
             copy.rallyAnchor = rallyAnchor
+            copy.hasFormationSlots = hasFormationSlots
         }
 
     fun toSummary(): CohortMissionSummary {
@@ -183,6 +185,7 @@ internal class CohortMissionRecord(
             missingShortfallCount = rallyMissingShortfallCount,
             rallyAnchor = if (kind == CohortMissionKind.RALLY_WAIT) rallyAnchor else null,
             effectiveMemberCount = effectiveCount,
+            isFormationDeployment = hasFormationSlots,
         )
     }
 }
@@ -645,6 +648,9 @@ internal class CohortMissionRegistry private constructor(
             it.rallyTier = first.rallyTier
             it.rallyTimeoutSteps = first.rallyTimeoutSteps
             it.rallyAnchor = leg0.commonAnchor.takeIf { _ -> leg0.slotByUnitId.isNotEmpty() } ?: first.target
+            it.hasFormationSlots = (first.heading != null && first.heading.isFinite()) ||
+                (secondHeading != null && secondHeading.isFinite()) ||
+                leg0.hasDistinctSlots
         }
         missions[record.key] = record
         bumpPlayerRevision(owner)
@@ -673,6 +679,9 @@ internal class CohortMissionRegistry private constructor(
         }
         if (mission.activeMembers.add(unit.unitId)) {
             bumpPlayerRevision(mission.actorPlayerId)
+        }
+        if (heading != null && heading.isFinite()) {
+            mission.hasFormationSlots = true
         }
         if (mission.kind == CohortMissionKind.PATROL && target != null) {
             val leg0 = mission.patrolLegs.firstOrNull() ?: PatrolLegSpec().also { mission.patrolLegs.add(it) }

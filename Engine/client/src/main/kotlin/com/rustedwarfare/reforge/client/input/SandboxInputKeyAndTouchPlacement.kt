@@ -70,12 +70,12 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
             }
         }
 
-        InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->
-            group(groupIdx)
+        if (input.formationInput.handleModeKeyDown(keycode)) {
             return true
         }
 
-        if (input.formationInput.handleModeKeyDown(keycode)) {
+        InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->
+            group(groupIdx)
             return true
         }
 
@@ -250,7 +250,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
     }
 
     private fun handleCohortActionHotkey(action: InGameHotkeyAction, keycode: Int, current: SandboxSession): Boolean {
-        if (input.control() || input.alt() || !current.canFormationMove) return false
+        if (input.control() || input.alt() || (!current.canCohortCommand && !current.canFormationMove)) return false
         if (!input.heldActionKeys.add(keycode)) return true
         input.onAudioCue(ClientUiSoundCue.UI_CLICK)
         return when (action) {

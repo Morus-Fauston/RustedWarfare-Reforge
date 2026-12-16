@@ -30,7 +30,7 @@ internal data class UnitTacticalProfile(
 
 /**
  * Pure read-only tactical capability extractor consuming active [UnitDefinition] instances
- * with zero unit-ID string checks and zero modifications to `core.content` (`ENG-P032-001` / `ADR-026`).
+ * with zero unit-ID string checks and zero modifications to `core.content`.
  * Reuses [CohortCoordinator] durability and effective weapon range formulas as single source of truth.
  */
 internal object UnitTacticalCapabilities {

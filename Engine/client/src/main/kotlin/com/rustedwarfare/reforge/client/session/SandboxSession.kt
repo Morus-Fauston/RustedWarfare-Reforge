@@ -526,7 +526,21 @@ class SandboxSession(
     override val canAttackMove: Boolean get() = orderDispatcher.canAttackMove
     override val canGuard: Boolean get() = orderDispatcher.canGuard
     override val canFormationMove: Boolean get() = orderDispatcher.canFormationMove
+    override val canCohortCommand: Boolean get() = orderDispatcher.canCohortCommand
     override val pendingFullRallyMissionId: Long? get() = pendingFullRallyMissionId()
+    override val activeCohortMissionSummary: CohortMissionSummary?
+        get() {
+            if (!isOpen || selectedIds.isEmpty()) return null
+            val missions = observation.cohortMissionsForSelection(selectedIds)
+            if (missions.isEmpty()) return null
+            return missions.firstOrNull { it.kind == CohortMissionKind.RALLY_WAIT }
+                ?: missions.firstOrNull { it.kind == CohortMissionKind.PATROL }
+                ?: missions.firstOrNull { it.isFormationDeployment }
+                ?: missions.firstOrNull()
+        }
+    override val latestCohortMissionEvent: CohortMissionEvent?
+        get() = recentCohortMissionEvent?.takeIf { observation.stepIndex - it.stepIndex <= 180L }
+    private var recentCohortMissionEvent: CohortMissionEvent? = null
     fun previewFormation(
         spec: FormationSpec,
         members: Set<String> = selectedIds,
@@ -557,8 +571,8 @@ class SandboxSession(
         return missions.firstOrNull {
             it.kind == CohortMissionKind.RALLY_WAIT &&
                 it.rallyTier == RallyThresholdTier.FULL_100 &&
-                it.rallyReleaseReason == null &&
-                it.missingShortfallCount > 0
+                (it.rallyReleaseReason == null || it.rallyReleaseReason == RallyReleaseReason.WAITING) &&
+                (it.missingShortfallCount > 0 || it.arrivedCount < it.activeMemberCount)
         }?.missionId
     }
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
@@ -647,6 +661,9 @@ class SandboxSession(
         diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
         orderDispatcher.recordImmobileRejections(observation.actionResults)
+        if (observation.cohortMissionEvents.isNotEmpty()) {
+            recentCohortMissionEvent = observation.cohortMissionEvents.last()
+        }
         if (observation.events.isNotEmpty()) {
             observation.events.lastOrNull { it.kind == "unit-produced" }?.let { event ->
                 event.unitId?.let { frame.unitsById[it] }?.takeIf { it.ownerPlayerId == observation.playerId }?.let { unit ->
