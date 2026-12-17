@@ -103,6 +103,7 @@
       "com.rustedwarfare.reforge.client.UiP008006RangeMinimapAlertAndPreviewTest",
       "com.rustedwarfare.reforge.client.UiP008007StorefrontAndVersionSyncGuardTest",
       "com.rustedwarfare.reforge.client.UiP008008NuclearMissileVisualTest",
+      "com.rustedwarfare.reforge.client.save.MatchSavesTest",
       "com.rustedwarfare.reforge.client.AndroidMinSdk26BytecodeApiGuardTest",
       "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest"
     ],

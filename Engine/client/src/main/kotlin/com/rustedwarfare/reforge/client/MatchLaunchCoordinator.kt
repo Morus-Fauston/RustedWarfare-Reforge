@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.save.*
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.utils.viewport.ScreenViewport
@@ -253,13 +254,100 @@ internal class MatchLaunchCoordinator(
 
     fun requestLoad() = requestLoad(null)
 
-    private fun requestLoad(rebuilt: ContentPackChoice?) {
+    // Keep the current world, generation and controls until the loader has rechecked
+    // all sources and prepared the replacement. A failed load must leave a playable game.
+    private var replacement: SavedGame? = null
+    val preparingReplacement get() = replacement != null
+
+    fun resumeSave(game: SavedGame) {
+        check(!loading)
+        if (!inGameScreen.hasSession) return requestLoad(null, game)
+        replacement = game
+        loading = true
+        loadingDrawn = false
+        try {
+            prepare(resumeConfiguration(game))
+        } catch (failure: Exception) {
+            cancelReplacement()
+            throw failure
+        }
+    }
+
+    fun cancelReplacement() {
+        val game = replacement ?: return
+        replacement = null
+        loader.cancel()
+        game.close()
+        loading = false
+        loadingDrawn = false
+    }
+
+    private fun prepare(config: SandboxConfiguration) {
+        val contentPack = config.contentPack
+        val prepare = visualState?.prepareForLoad(contentPack)
+            ?: visualSettings?.let { settings -> { settings.prepareForContent(config.visuals, contentPack) } }
+        val skirmishMapPath = config.skirmishMapPath
+        val catalogId = config.catalogScenarioId
+        val catalogEntry = skirmishMapState.selectedCatalog?.entry?.takeIf { it.id == catalogId }
+            ?: catalogId?.let(ScenarioCatalog::byId)
+        val testScenario = config.testScenario
+        if (catalogEntry != null) {
+            loader.requestCatalogScenario(catalogEntry, config.root, contentPack, prepare, config.skirmishLaunchConfig)
+        } else if (skirmishMapPath != null) {
+            val origDir = config.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
+                ?: currentOriginalDirectory()
+            loader.requestSkirmishMap(
+                mapPath = skirmishMapPath,
+                root = config.root,
+                contentPack = contentPack,
+                originalDirectory = origDir,
+                displayName = config.skirmishMapName,
+                skirmishLaunchConfig = config.skirmishLaunchConfig,
+                prepareVisuals = prepare,
+            )
+        } else if (testScenario != null) {
+            loader.requestTestScenario(testScenario, prepare)
+        } else if (contentPack == null) {
+            loader.request(config.root, prepare)
+        } else {
+            loader.requestPack(config.root, contentPack, prepare)
+        }
+    }
+
+    private fun resumeConfiguration(game: SavedGame): SandboxConfiguration {
+        val config = game.launch
+        val options = config.applyToSandboxOptions(
+            launch.configuration.options, allowSandboxDeployment = requireNotNull(game.match.host).deploymentEnabled,
+        )
+        return launch.configuration.copy(
+            root = game.pack.pack.root, options = options,
+            visuals = visualState?.selection ?: launch.configuration.visuals,
+            contentPack = game.pack, testScenario = null,
+            skirmishMapPath = config.tmxPath, skirmishMapName = config.mapDisplayName,
+            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config,
+        )
+    }
+
+    private fun resumeRequest(game: SavedGame): SandboxLoad {
+        qualification.cancel()
+        if (!launch.canEdit) {
+            launch.exit()
+            appShell.returnToLobby()
+        }
+        lastSkirmishLaunchConfig = game.launch
+        launch.configure(resumeConfiguration(game))
+        return launch.start().copy(resume = game)
+    }
+
+    private fun requestLoad(rebuilt: ContentPackChoice?, resume: SavedGame? = null) {
         if (loading) {
             evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
             return
         }
         try {
-            val request = if (launch.canEdit) {
+            val request = if (resume != null) {
+                resumeRequest(resume)
+            } else if (launch.canEdit) {
                 if (rebuilt == null) refreshContentQualification() else qualification.cancel()
                 if (!canStartMatch()) return
                 val skirmish = skirmishMapState.selected
@@ -313,36 +401,9 @@ internal class MatchLaunchCoordinator(
                     "testScenarioSeed" to request.configuration.testScenario?.seed?.toString(),
                 )
             }
-            val contentPack = request.configuration.contentPack
-            val prepare = visualState?.prepareForLoad(contentPack)
-                ?: visualSettings?.let { settings -> { settings.prepareForContent(request.configuration.visuals, contentPack) } }
-            val skirmishMapPath = request.configuration.skirmishMapPath
-            val catalogId = request.configuration.catalogScenarioId
-            val catalogEntry = skirmishMapState.selectedCatalog?.entry?.takeIf { it.id == catalogId }
-                ?: catalogId?.let(ScenarioCatalog::byId)
-            val testScenario = request.configuration.testScenario
-            if (catalogEntry != null) {
-                loader.requestCatalogScenario(catalogEntry, activeRoot, contentPack, prepare, request.configuration.skirmishLaunchConfig)
-            } else if (skirmishMapPath != null) {
-                val origDir = request.configuration.visuals.originalDirectory?.takeIf { Files.isDirectory(it) }
-                    ?: currentOriginalDirectory()
-                loader.requestSkirmishMap(
-                    mapPath = skirmishMapPath,
-                    root = activeRoot,
-                    contentPack = contentPack,
-                    originalDirectory = origDir,
-                    displayName = request.configuration.skirmishMapName,
-                    skirmishLaunchConfig = request.configuration.skirmishLaunchConfig,
-                    prepareVisuals = prepare,
-                )
-            } else if (testScenario != null) {
-                loader.requestTestScenario(testScenario, prepare)
-            } else if (contentPack == null) {
-                loader.request(activeRoot, prepare)
-            } else {
-                loader.requestPack(activeRoot, contentPack, prepare)
-            }
+            prepare(request.configuration)
         } catch (failure: Exception) {
+            if (pendingLoad == null) resume?.close()
             failLoad(failure)
         }
         updateHud()
@@ -354,15 +415,24 @@ internal class MatchLaunchCoordinator(
         battlefieldWidth: Float,
         battlefieldHeight: Float,
     ) {
-        if (loading && outGameShell.screensInitialized) {
+        if (loading && !preparingReplacement && outGameShell.screensInitialized) {
             outGameShell.matchLoadingScreen.stepAnimation(deltaSeconds.coerceAtLeast(0f))
             outGameShell.matchLoadingScreen.progress = holdLoadingProgressOverride ?: computeLiveLoadProgress()
         }
         if (loading && loadingDrawn && holdLoadingProgressOverride == null) {
             loader.pollPrepared()?.fold(
                 onSuccess = { loaded ->
-                    val request = pendingLoad ?: return@fold
                     try {
+                        replacement?.let { game ->
+                            replacement = null
+                            val request = resumeRequest(game)
+                            closeMatchResources()
+                            generation = request.generation
+                            activeRoot = request.configuration.root
+                            pendingLoad = request
+                            appShell.beginLoading()
+                        }
+                        val request = pendingLoad ?: return@fold
                         if (outGameShell.screensInitialized) {
                             outGameShell.settingsScreen.dismissAllModals()
                             outGameShell.settingsScreen.inMatchMode = false
@@ -376,7 +446,7 @@ internal class MatchLaunchCoordinator(
                             battlefieldWidth = battlefieldWidth,
                             battlefieldHeight = battlefieldHeight,
                             viewport = viewport,
-                            activeDisplayName = request.configuration.testScenario?.takeIf { it.isPackScene }?.name
+                            activeDisplayName = request.resume?.launch?.mapDisplayName ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
                                 ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
                             followScriptedCamera = nextLoadFollowScriptedCamera,
                             visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
@@ -392,6 +462,7 @@ internal class MatchLaunchCoordinator(
                             },
                         )
                         appShell.enterMatch()
+                        inGameScreen.saveControls?.activated(request, loaded.contentPack)
                         val activated = loaded.contentPack
                         if (outGameShell.screensInitialized) {
                             outGameShell.settingsScreen.contentPackManager.activeFingerprint = activated?.content?.fingerprint
@@ -418,6 +489,7 @@ internal class MatchLaunchCoordinator(
     fun leaveMatch() {
         val cancelled = loading
         val released = inGameScreen.hasSession
+        if (released) inGameScreen.saveControls?.auto(leaving = true)
         val previousGeneration = generation
         closeMatchResources()
         if (catalogSelectedByFreeSandbox) {
@@ -444,12 +516,15 @@ internal class MatchLaunchCoordinator(
     }
 
     fun closeMatchResources() {
+        cancelReplacement()
         if (outGameShell.screensInitialized) {
             outGameShell.settingsScreen.inMatchMode = false
         }
+        inGameScreen.saveControls?.release()
         inGameScreen.closeMatchResources(generation)
         cancelStageFocusAndDropdowns()
         loader.cancel()
+        pendingLoad?.resume?.close()
         pendingLoad = null
         loading = false
         loadError = null
@@ -458,6 +533,12 @@ internal class MatchLaunchCoordinator(
     }
 
     fun failLoad(failure: Throwable) {
+        if (preparingReplacement) {
+            cancelReplacement()
+            inGameScreen.saveControls?.preparationFailed(failure)
+            return
+        }
+        pendingLoad?.resume?.close()
         pendingLoad?.let { launch.fail(it.generation) }
         pendingLoad = null
         loading = false
@@ -474,6 +555,7 @@ internal class MatchLaunchCoordinator(
     }
 
     fun close() {
+        cancelReplacement()
         loader.close()
         qualification.close()
     }
@@ -486,7 +568,7 @@ internal class MatchLaunchCoordinator(
         }
         val cfg = lastSkirmishLaunchConfig
         if (cfg != null) {
-            val mapEntry = if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap
+            val mapEntry = request.resume?.entry ?: if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap
             return MatchLoadingSummary.fromLaunchConfig(cfg, mapEntry, tipIndex = loadingTipCounter)
         }
         val selTmx = skirmishMapState.selected

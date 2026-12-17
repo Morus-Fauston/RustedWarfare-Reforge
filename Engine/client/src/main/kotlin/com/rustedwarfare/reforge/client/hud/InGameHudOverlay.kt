@@ -130,6 +130,8 @@ internal class InGameHudOverlay(
             spectatorChrome.setScoreboardCollapsed(value)
         }
 
+    private val saveButton = HudHitActor(onClick = { callbacks.onSaveMenu(true) })
+    private val loadButton = HudHitActor(onClick = { callbacks.onSaveMenu(false) })
     private val btnMenuResume = HudHitActor(onClick = { callbacks.onMenuResume() })
     private val btnMenuRestart = HudHitActor(onClick = { callbacks.onMenuRestart() })
     private val btnMenuSurrender = HudHitActor(onClick = { callbacks.onMenuSurrender() })
@@ -239,6 +241,8 @@ internal class InGameHudOverlay(
         addActor(btnGlobalBuild)
         spectatorChrome.attachTo(this)
         addActor(btnMenuResume)
+        addActor(saveButton)
+        addActor(loadButton)
         addActor(btnMenuRestart)
         addActor(btnMenuSurrender)
         addActor(btnMenuBack)
@@ -489,12 +493,20 @@ internal class InGameHudOverlay(
         scrimActor.setBounds(0f, 0f, stageW, stageH)
         scrimActor.touchable = if (modalOpen) Touchable.enabled else Touchable.disabled
 
+        saveButton.disable()
+        loadButton.disable()
         if (hudSnapshot.menuOpen) {
             val menuTop = layout.systemBarRect.y - 6f
             val rowW = UiTokens.MENU_PANEL_WIDTH - MENU_PAD * 2f
             val rowX = layout.systemBarRect.x + MENU_PAD
             var ry = menuTop - MENU_PAD - MENU_ROW_H
             btnMenuResume.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
+            if (callbacks.hasSaveMenu()) {
+                saveButton.setActiveBounds(rowX, ry, rowW, MENU_ROW_H)
+                ry -= MENU_ROW_H + MENU_ROW_GAP
+                loadButton.setActiveBounds(rowX, ry, rowW, MENU_ROW_H)
+                ry -= MENU_ROW_H + MENU_ROW_GAP
+            }
             btnMenuRestart.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
             if (hudSnapshot.canSurrender) {
                 btnMenuSurrender.setActiveBounds(rowX, ry, rowW, MENU_ROW_H); ry -= (MENU_ROW_H + MENU_ROW_GAP)
@@ -512,7 +524,11 @@ internal class InGameHudOverlay(
         }
 
         if (hudSnapshot.simPaused && !hudSnapshot.menuOpen) {
-            val r = HudOverlayLayoutEngine.computePauseResumeButtonRect(stageW, stageH)
+            val r = HudOverlayLayoutEngine.computePauseResumeButtonRect(stageW, stageH, callbacks.hasSaveMenu())
+            if (callbacks.hasSaveMenu()) {
+                saveButton.setActiveBounds(stageW / 2 - 99f, r.y + 86f, 198f, MENU_ROW_H)
+                loadButton.setActiveBounds(stageW / 2 - 99f, r.y + 46f, 198f, MENU_ROW_H)
+            }
             btnPauseResume.setActiveBounds(r.x, r.y, r.width, r.height)
         } else {
             btnPauseResume.disable()
@@ -530,6 +546,8 @@ internal class InGameHudOverlay(
     private fun setAllHitActorsDisabled() {
         sidebarBlocker.touchable = Touchable.disabled
         scrimActor.touchable = Touchable.disabled
+        saveButton.disable()
+        loadButton.disable()
         btnMenu.disable(); btnPause.disable()
         btnRate1.disable(); btnRate2.disable(); btnRate4.disable(); btnRate8.disable(); btnDebug.disable(); btnConsole.disable()
         btnIdleBuilders.disable(); btnTouchAllCombat.disable(); btnTouchFocusBase.disable(); btnTouchClearSelection.disable()
@@ -597,7 +615,7 @@ internal class InGameHudOverlay(
         if (snap.simPaused) {
             val stageW = if (scrimActor.width > 0f) scrimActor.width else width
             val stageH = if (scrimActor.height > 0f) scrimActor.height else height
-            if (HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH).contains(stageX, stageY)) return true
+            if (HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH, callbacks.hasSaveMenu()).contains(stageX, stageY)) return true
         }
         if (layout.containsSidebarPoint(stageX, stageY)) return true
         if (layout.minimapRect.contains(stageX, stageY)) return true
@@ -659,6 +677,10 @@ internal class InGameHudOverlay(
             list += DrawnAction("menu-exit", btnMenuBack, UiStrings.get("menu.backToStart", lang), enabled = true)
             list += DrawnAction("exit-match", btnMenuBack, UiStrings.get("menu.backToStart", lang), enabled = true)
             list += DrawnAction("menu-settings", btnMenuSettings, UiStrings.get("menu.settings", lang), enabled = true)
+        }
+        if (callbacks.hasSaveMenu() && (snap.menuOpen || snap.simPaused)) {
+            list += DrawnAction("match-save", saveButton, UiStrings.get("save.write", lang), enabled = true)
+            list += DrawnAction("match-load", loadButton, UiStrings.get("save.read", lang), enabled = true)
         }
         if (snap.simPaused && !snap.menuOpen) {
             list += DrawnAction("pause-resume", btnPauseResume, UiStrings.get("resume", lang), enabled = true)
@@ -805,10 +827,15 @@ internal class InGameHudOverlay(
             showConsoleButton = showConsoleButton,
             consoleActive = consoleActive,
         )
+        val saveRows = if (callbacks.hasSaveMenu()) listOf(
+            HudInMatchModalRenderer.MenuRowItem(saveButton, saveButton.hovered, "save", UiStrings.get("save.write", snap.language), null, false),
+            HudInMatchModalRenderer.MenuRowItem(loadButton, loadButton.hovered, "load", UiStrings.get("save.read", snap.language), null, false),
+        ) else emptyList()
         if (snap.menuOpen) {
             val lang = snap.language
             val rows = buildList {
                 add(HudInMatchModalRenderer.MenuRowItem(btnMenuResume, btnMenuResume.hovered, "▶", UiStrings.get("menu.resume", lang), "Esc", danger = false))
+                addAll(saveRows)
                 add(HudInMatchModalRenderer.MenuRowItem(btnMenuRestart, btnMenuRestart.hovered, "↺", UiStrings.get("menu.restart", lang), null, danger = false))
                 if (snap.canSurrender) {
                     add(HudInMatchModalRenderer.MenuRowItem(btnMenuSurrender, btnMenuSurrender.hovered, "!", UiStrings.get("menu.surrender", lang), null, danger = true))
@@ -818,7 +845,7 @@ internal class InGameHudOverlay(
             }
             modalRenderer.drawMenuPanel(batch, white, layout.systemBarRect.y, snap.canSurrender, rows, parentAlpha, panelLeftX = layout.systemBarRect.x)
         } else if (snap.simPaused) {
-            modalRenderer.drawPauseCard(batch, white, stageW, stageH, snap.language, btnPauseResume, btnPauseResume.hovered, parentAlpha)
+            modalRenderer.drawPauseCard(batch, white, stageW, stageH, snap.language, btnPauseResume, btnPauseResume.hovered, parentAlpha, saveRows)
         }
 
         batch.packedColor = origColor

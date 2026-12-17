@@ -289,7 +289,7 @@ internal class HudZOrderSynchronizer(
             current = current, graphics = graphics, debugLayerState = debugLayerState, stepClock = stepClock,
             lastPacingFrame = lastPacingFrame, lastFrameMs = lastFrameMs, maxFrameMsWindow = maxFrameMsWindow,
             lastCursorWorld = lastCursorWorld, activeMapId = activeMapId, stageWidth = stageWidth,
-            stageHeight = stageHeight, paused = paused, sysBarBottomY = sysBarRect.y, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
+            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: sysBarRect.y, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
         )
         val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
         val bottomFeedClearance = updateMessageFeedLayout(
@@ -363,7 +363,7 @@ internal class HudZOrderSynchronizer(
                 current = current, graphics = graphics, debugLayerState = debugLayerState, stepClock = stepClock,
                 lastPacingFrame = lastPacingFrame, lastFrameMs = lastFrameMs, maxFrameMsWindow = maxFrameMsWindow,
                 lastCursorWorld = lastCursorWorld, activeMapId = activeMapId, stageWidth = stageWidth,
-                stageHeight = stageHeight, paused = paused, sysBarBottomY = hudOverlay.layout.systemBarRect.y,
+                stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: hudOverlay.layout.systemBarRect.y,
                 hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
             )
         }

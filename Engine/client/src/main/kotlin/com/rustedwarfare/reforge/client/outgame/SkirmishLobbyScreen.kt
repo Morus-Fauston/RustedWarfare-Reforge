@@ -312,6 +312,14 @@ internal class SkirmishLobbyScreen(
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
+    var onLoadMatch: () -> Unit = {}
+    val loadMatchButton = OutGameButton(
+        skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider, labelProvider = { UiStrings.get("save.lobby") },
+        variant = OutGameButton.Variant.SECONDARY, soundSink = soundSink,
+        onClick = { onLoadMatch() },
+    )
+
     private val glyphLayout = GlyphLayout()
     private var localErrorNotice: String? = null
 
@@ -617,6 +625,7 @@ internal class SkirmishLobbyScreen(
 
         addActor(panelShell)
         addActor(topBar)
+        addActor(loadMatchButton)
         addActor(moreSettingsModal)
     }
 
@@ -660,6 +669,7 @@ internal class SkirmishLobbyScreen(
     fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
         topBar.updateBounds(stageWidth, stageHeight)
+        loadMatchButton.setBounds(topBar.x + topBar.width - 138f, topBar.y + 2f, 138f, 32f)
         panelShell.updateShellBounds(stageWidth, stageHeight)
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
@@ -689,7 +699,7 @@ internal class SkirmishLobbyScreen(
         }
 
         val winW = measureSegmentedWidth(SkirmishWinMode.entries.map { it.localizedLabel() }, extraPerSeg = 14f)
-        val fogW = measureSegmentedWidth(SkirmishFogMode.entries.map { it.localizedLabel() }, extraPerSeg = 13f)
+        val fogW = measureSegmentedWidth(SkirmishFogMode.entries.map { it.localizedLabel() }, extraPerSeg = 22f)
         val fundsW = 84f
         glyphLayout.setText(font, UiStrings.get("lobby.moreSettings"))
         val moreW = max(78f, (glyphLayout.width + if (lobbyState.moreRules.hasNonDefault) 28f else 20f).roundToInt().toFloat())
@@ -777,6 +787,7 @@ internal class SkirmishLobbyScreen(
         }
         val out = ArrayList<DrawnAction>(48)
         out += topBar.drawnBackAction()
+        out += DrawnAction("lobby-load", loadMatchButton, UiStrings.get("save.lobby"), enabled = true)
         out += DrawnAction("lobby-win-mode", winModeSegmented, lobbyState.winMode.localizedLabel(), enabled = winModeSegmented.enabled)
         out += DrawnAction("match-vision-mode", fogModeSegmented, lobbyState.fogMode.localizedLabel(), enabled = fogModeSegmented.enabled)
         out += DrawnAction("lobby-starting-credits", startingCreditsDropdown, lobbyState.startingCredits.localizedLabel(), enabled = startingCreditsDropdown.enabled)

@@ -22,6 +22,9 @@ internal enum class SkirmishAiPersonality(val key: String, private val style: Ai
     }
 }
 
+internal fun MatchSeatConfig.styleEnabled(interactive: Boolean) =
+    interactive && kind == MatchSeatKind.AI && aiDifficulty != SkirmishAiDifficulty.IDLE
+
 internal data class SeatPersonality(val seatId: Int, val selection: SkirmishAiPersonality) {
     fun resolve(worldSeed: Long) = selection.resolve(worldSeed, seatId)
 }

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.save.*
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
@@ -253,6 +254,7 @@ class BootstrapScreen(
     )
 
     internal val inGameScreen = InGameMatchScreen(hostPort)
+    internal val saveControls = SaveControls(this).also { inGameScreen.saveControls = it }
 
     internal val themeController = ClientThemeAndFontController(
         userSettingsStore = userSettingsStore,
@@ -459,6 +461,7 @@ class BootstrapScreen(
 
     internal fun collectFontPreloadStrings(): List<String> = buildList {
         addAll(PackReloadStrings.preload)
+        addAll(saveControls.preload())
         val activeSession = inGameScreen.session
         activeSession?.renderResources?.units?.keys?.forEach(::add)
         activeSession?.actionMenu?.let { menu ->
@@ -616,7 +619,7 @@ class BootstrapScreen(
             battlefieldHeight = battlefieldHeight,
         )
 
-        val profilingMatchFrame = inGameScreen.stepSimulation(paused, launchCoordinator.loading, launchCoordinator.generation)
+        val profilingMatchFrame = inGameScreen.stepSimulation(paused || saveControls.open, launchCoordinator.loading, launchCoordinator.generation)
         val hudPrepStart = if (profilingMatchFrame) System.nanoTime() else 0L
         updateHud()
         if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, System.nanoTime() - hudPrepStart)
@@ -650,6 +653,7 @@ class BootstrapScreen(
         stage.draw()
         inGameScreen.renderModalLayerAndEndFrame(batch, viewport, profilingMatchFrame, hudDrawStart)
 
+        saveControls.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }

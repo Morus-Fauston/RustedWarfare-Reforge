@@ -287,8 +287,9 @@ internal object HudOverlayLayoutEngine {
         systemBarBottomY: Float,
         canSurrender: Boolean,
         panelLeftX: Float = UiTokens.SCREEN_MARGIN,
+        saves: Boolean = false,
     ): Rectangle {
-        val rows = if (canSurrender) 5f else 4f
+        val rows = (if (canSurrender) 5f else 4f) + if (saves) 2f else 0f
         val panelW = UiTokens.MENU_PANEL_WIDTH
         val panelH = MENU_PAD * 2f + MENU_ROW_H * rows + MENU_ROW_GAP * (rows - 1f)
         val panelX = panelLeftX
@@ -296,11 +297,14 @@ internal object HudOverlayLayoutEngine {
         return Rectangle(panelX, panelY, panelW, panelH)
     }
 
-    fun computePauseCardRect(stageW: Float, stageH: Float): Rectangle =
-        Rectangle((stageW - PAUSE_CARD_W) * 0.5f, (stageH - PAUSE_CARD_H) * 0.5f, PAUSE_CARD_W, PAUSE_CARD_H)
+    fun computePauseCardRect(stageW: Float, stageH: Float, saves: Boolean = false): Rectangle {
+        val height = PAUSE_CARD_H + if (saves) 88f else 0f
+        val width = if (saves) 236f else PAUSE_CARD_W
+        return Rectangle((stageW - width) * 0.5f, (stageH - height) * 0.5f, width, height)
+    }
 
-    fun computePauseResumeButtonRect(stageW: Float, stageH: Float): Rectangle {
-        val card = computePauseCardRect(stageW, stageH)
+    fun computePauseResumeButtonRect(stageW: Float, stageH: Float, saves: Boolean = false): Rectangle {
+        val card = computePauseCardRect(stageW, stageH, saves)
         val btnW = 116f
         val btnH = 34f
         return Rectangle(card.x + (card.width - btnW) * 0.5f, card.y + 18f, btnW, btnH)

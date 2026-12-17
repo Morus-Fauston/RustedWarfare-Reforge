@@ -13,11 +13,15 @@ internal class AiSummary(
 
     fun line(unit: UnitObservation?): String? {
         val perspective = session.spectatorViewPlayerId
-        val player = unit?.ownerPlayerId ?: perspective ?: return null
+        val viewer = unit?.ownerPlayerId ?: perspective
+        val player = if (session.isPostMatchFullMapReplay && viewer !in seats) {
+            seats.keys.firstOrNull() ?: return null
+        } else viewer ?: return null
         val bot = seats[player] ?: return null
-        val fullView = session.options.mode == SandboxMode.NO_FOG || session.isAllAiSpectator && perspective == null
+        val fullView = session.isPostMatchFullMapReplay || session.options.mode == SandboxMode.NO_FOG ||
+            session.isAllAiSpectator && perspective == null
         if (!fullView && player != perspective) return "AI $player | unknown"
-        val record = bot.latestDecision ?: return "AI $player | unknown"
+        val record = bot.latestDecision ?: return if (session.isPostMatchFullMapReplay) "AI $player | idle" else "AI $player | unknown"
         val phase = unit?.let { bot.phaseFor(it.unitId) } ?: record.phases.maxByOrNull { it.value }?.key
         val reason = when (record.reason) {
             DecisionReason.RALLY -> {
@@ -34,6 +38,6 @@ internal class AiSummary(
             DecisionReason.RECALL -> "base defense"
             else -> record.reason.name.lowercase()
         }
-        return "AI $player | ${phase?.name?.lowercase() ?: "unknown"} | $reason"
+        return "AI $player | ${phase?.name?.lowercase() ?: if (session.isPostMatchFullMapReplay) "idle" else "unknown"} | $reason"
     }
 }

@@ -1,0 +1,133 @@
+package com.rustedwarfare.reforge.client.save
+
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.render.MapCamera
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+
+/** A launch may only name a map already known to the local map picker. */
+internal fun CheckpointWriter.writeLaunch(config: SkirmishLaunchConfig) = with(config) {
+    string(mapId)
+    int(maxSpawns)
+    string(winMode.name)
+    string(winConditionFallbackNoticeKey.orEmpty())
+    string(fogMode.name)
+    string(startingCredits.name)
+    string(moreRules.incomeMultiplier.name)
+    boolean(moreRules.sharedVision)
+    string(moreRules.spawnAssignment.name)
+    string(moreRules.startingUnits.name)
+    boolean(moreRules.noNukes)
+    boolean(moreRules.developerMode)
+    boolean(fastBuild)
+    boolean(isFreeSandbox)
+    long(randomSeed)
+    boolean(spectatorMode)
+    list(immutableSeats) {
+        int(it.seatId)
+        string(it.kind.name)
+        int(it.colorIndex)
+        int(it.ordinalInKind)
+        boolean(it.customName != null)
+        it.customName?.let { name -> string(name) }
+        string(it.aiDifficulty.name)
+        int(it.teamIndex)
+        int(it.spawnPoint)
+        boolean(it.sandboxDummyName)
+        string(it.aiPersonality.name)
+    }
+}
+
+internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): SkirmishLaunchConfig {
+    val entry = maps.getValue(string())
+    return SkirmishLaunchConfig(
+        mapId = entry.id, mapSlug = entry.slug, mapDisplayName = entry.localizedTitle(),
+        tmxPath = entry.tmxPath, catalogSceneId = entry.catalogSceneId,
+        maxSpawns = int(), winMode = SkirmishWinMode.valueOf(string()),
+        winConditionFallbackNoticeKey = string().ifEmpty { null },
+        fogMode = SkirmishFogMode.valueOf(string()), startingCredits = SkirmishStartingCredits.valueOf(string()),
+        moreRules = MoreMatchRules(
+            SkirmishIncomeMultiplier.valueOf(string()), boolean(), SkirmishSpawnAssignment.valueOf(string()),
+            SkirmishStartingUnits.valueOf(string()), boolean(), boolean(),
+        ),
+        fastBuild = boolean(), isFreeSandbox = boolean(), randomSeed = long(), spectatorMode = boolean(),
+        seats = List(int().also { require(it in 1..MatchSeatConfig.MAX_SEATS) }) {
+            MatchSeatConfig(
+                int(), MatchSeatKind.valueOf(string()), int(), int(), if (boolean()) string() else null,
+                SkirmishAiDifficulty.valueOf(string()), int(), int(), boolean(), SkirmishAiPersonality.valueOf(string()),
+            )
+        },
+    )
+}
+
+class SavedView internal constructor(
+    internal val camera: MapCamera,
+    internal val groups: List<List<String>>,
+    internal val actionNumber: Long,
+    internal val localPlayerId: String?,
+    internal val spectatorViewPlayerId: String?,
+    internal val unloads: Map<String, Position>,
+) {
+    internal fun validate(restored: RestoredMatch) {
+        val players = restored.scenario.players
+        if (restored.context.isPureAiSpectatorScenario) {
+            require(localPlayerId == null && unloads.isEmpty())
+            require(spectatorViewPlayerId == null || players.any {
+                it.playerId == spectatorViewPlayerId && !it.playerId.equals("neutral", ignoreCase = true)
+            })
+        } else {
+            require(spectatorViewPlayerId == null && players.any {
+                it.playerId == localPlayerId && it.control == com.rustedwarfare.reforge.core.sim.PlayerControl.LOCAL
+            })
+        }
+    }
+
+    internal fun attachment(): ClientViewAttachment {
+        val buffer = ByteArrayOutputStream()
+        DataOutputStream(buffer).use { out ->
+            out.writeDouble(camera.center.x)
+            out.writeDouble(camera.center.y)
+            out.writeDouble(camera.zoom)
+            out.writeLong(actionNumber)
+            out.writeUTF(localPlayerId.orEmpty())
+            out.writeUTF(spectatorViewPlayerId.orEmpty())
+            out.writeInt(unloads.size)
+            for ((id, target) in unloads) {
+                out.writeUTF(id)
+                out.writeDouble(target.x)
+                out.writeDouble(target.y)
+            }
+            require(groups.size == 10)
+            for (members in groups) {
+                out.writeInt(members.size)
+                members.forEach(out::writeUTF)
+            }
+        }
+        return ClientViewAttachment(buffer.toByteArray())
+    }
+
+    companion object {
+        internal fun read(data: ClientViewAttachment): SavedView = DataInputStream(data.bytes.inputStream()).use { input ->
+            val center = Position(input.readDouble(), input.readDouble())
+            val zoom = input.readDouble()
+            require(center.x.isFinite() && center.y.isFinite() && zoom.isFinite() && zoom > 0)
+            val counter = input.readLong().also { require(it in 0 until Long.MAX_VALUE) }
+            val player = input.readUTF().ifEmpty { null }
+            val seat = input.readUTF().ifEmpty { null }
+            val orders = linkedMapOf<String, Position>()
+            repeat(input.readInt().also { require(it in 0..(input.available() / 18)) }) {
+                val id = input.readUTF()
+                val p = Position(input.readDouble(), input.readDouble())
+                require(p.x.isFinite() && p.y.isFinite() && orders.put(id, p) == null)
+            }
+            val groups = List(10) {
+                List(input.readInt().also { require(it in 0..(input.available() / 2)) }) { input.readUTF() }
+            }
+            require(input.read() == -1)
+            SavedView(MapCamera(center, zoom), groups, counter, player, seat, orders)
+        }
+    }
+}

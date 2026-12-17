@@ -764,6 +764,9 @@ class AiTacticalSquadCoordinator(
             for ((index, uid) in bucket.unitIds.withIndex()) {
                 if (useCohorts && results.getOrNull(index) !is ActionResult.Accepted) continue
                 accepted.add(uid)
+                if (flanking && results.getOrNull(index) is ActionResult.Accepted) {
+                    missions.roles[uid] = SquadStatus(uid, SquadPhase.ADVANCING, null, bucket.anchor)
+                }
                 squadOrdersByUnitId[uid] = SquadOrderRecord(
                     target = bucket.anchor,
                     issuedStep = nowStep,

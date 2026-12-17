@@ -91,6 +91,13 @@ internal class MatchOrderDispatcher(
     private val pendingUnloadTargets = LinkedHashMap<String, Position>()
     private val immobileMoveMembers = mutableSetOf<String>()
 
+    fun queuedUnloads(): Map<String, Position> = LinkedHashMap(pendingUnloadTargets)
+
+    fun restoreUnloads(orders: Map<String, Position>) {
+        check(pendingUnloadTargets.isEmpty())
+        pendingUnloadTargets.putAll(orders)
+    }
+
     val hasPendingUnloadTargets: Boolean
         get() = pendingUnloadTargets.isNotEmpty()
 

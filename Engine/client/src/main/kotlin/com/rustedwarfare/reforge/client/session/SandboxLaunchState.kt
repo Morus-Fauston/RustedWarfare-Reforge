@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.client.save.*
 import java.nio.file.Path
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
@@ -20,7 +21,7 @@ internal data class SandboxConfiguration(val root: Path, val options: SandboxOpt
     val skirmishLaunchConfig: SkirmishLaunchConfig? = null) {
     constructor(root: Path, options: SandboxOptions) : this(root, options, VisualAssetSelection(), null)
 }
-internal data class SandboxLoad(val generation: Long, val configuration: SandboxConfiguration)
+internal data class SandboxLoad(val generation: Long, val configuration: SandboxConfiguration, val resume: SavedGame? = null)
 
 /** Owned by the presentation thread; a cancelled generation can never become a match. */
 internal class SandboxLaunchState(initial: SandboxConfiguration) {

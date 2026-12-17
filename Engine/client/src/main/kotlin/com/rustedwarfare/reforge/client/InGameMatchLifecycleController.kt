@@ -38,7 +38,8 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
         onCompleteLaunchGeneration: () -> Unit,
     ) {
-        val scenario = loaded.scenario
+        val resume = request.resume
+        val scenario = resume?.match?.scenario ?: loaded.scenario
         var pendingGraphics: SandboxGraphics? = null
         var pendingSession: SandboxSession? = null
         var pendingSounds: SoundPlayback? = null
@@ -74,8 +75,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 generation = generation, cameraCues = cameraCues,
                 singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
                 catalogAutoDrive = loaded.catalogEntry,
+                restored = resume?.match, restoredView = resume?.view,
             )
-            pendingSession.prewarmNavigationTerrains()
+            if (resume == null) pendingSession.prewarmNavigationTerrains()
             if (screen.touchControls && pendingSession.options.cameraJoystickEnabled) {
                 val map = pendingGraphics.projection
                 map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
@@ -97,6 +99,10 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                         "visualLayerCount" to scenario.map.visualLayers.size,
                     )
                 }
+            }
+            if (resume != null) {
+                loadedGraphics.projection.restoreCamera(resume.view.camera)
+                pendingSession.selectionController.restoreGroups(resume.view.groups)
             }
             val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
             pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
