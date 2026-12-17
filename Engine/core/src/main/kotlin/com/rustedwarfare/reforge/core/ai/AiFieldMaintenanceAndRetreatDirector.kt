@@ -21,23 +21,28 @@ import kotlin.math.hypot
 internal class AiFieldMaintenanceAndRetreatDirector(
     private val placementAdvisor: AiPlacementAdvisor,
     private val reachability: AiReachabilityAndGeometry,
+    private val coordinated: Boolean = true,
 ) {
     private val retreatingUnitsSinceStep = LinkedHashMap<String, Long>()
+    private val bestRepairRatio = HashMap<String, Double>()
     private val lastRetreatMoveStep = LinkedHashMap<String, Long>()
     private var nonceCounter: Long = 0L
 
     fun reset() {
+        bestRepairRatio.clear()
         retreatingUnitsSinceStep.clear()
         lastRetreatMoveStep.clear()
         nonceCounter = 0L
     }
 
     fun clearRetreatTracking() {
+        bestRepairRatio.clear()
         retreatingUnitsSinceStep.clear()
         lastRetreatMoveStep.clear()
     }
 
     fun pruneDeadUnits(ownAliveIds: Set<String>) {
+        bestRepairRatio.keys.retainAll(ownAliveIds)
         retreatingUnitsSinceStep.keys.retainAll(ownAliveIds)
         lastRetreatMoveStep.keys.retainAll(ownAliveIds)
     }
@@ -65,6 +70,7 @@ internal class AiFieldMaintenanceAndRetreatDirector(
             bDef?.maintenance != null && (bDef.authoredMaintenance == null || bDef.authoredMaintenance.canRepairUnits)
         }
         if (ownRepairBays.isEmpty() && unitRepairBuilders.isEmpty()) {
+            bestRepairRatio.clear()
             retreatingUnitsSinceStep.clear()
             lastRetreatMoveStep.clear()
             return emptySet()
@@ -88,6 +94,10 @@ internal class AiFieldMaintenanceAndRetreatDirector(
                 continue
             }
 
+            if (coordinated && u.unitId in retreatingUnitsSinceStep && ratio > bestRepairRatio.getOrDefault(u.unitId, 0.0)) {
+                bestRepairRatio[u.unitId] = ratio
+                retreatingUnitsSinceStep[u.unitId] = nowStep
+            }
             val startedStep = retreatingUnitsSinceStep[u.unitId]
             val shouldStayRetreating = if (startedStep != null) {
                 ratio < HARD_RETREAT_RECOVERED_RATIO && (nowStep - startedStep) <= HARD_RETREAT_TIMEOUT_STEPS
@@ -140,15 +150,24 @@ internal class AiFieldMaintenanceAndRetreatDirector(
                 continue
             }
 
-            retreatingUnitsSinceStep.putIfAbsent(u.unitId, nowStep)
-            activeRetreating += u.unitId
-
             val distToBaySq = aiDistSq(u.position, bayAnchor)
             val lastMove = lastRetreatMoveStep[u.unitId] ?: -10_000L
-            if (distToBaySq > 165.0 * 165.0 && (nowStep - lastMove >= 75L || u.tasks.isEmpty())) {
-                sink.submitGroupMove(listOf(u.unitId), reachablePark)
+            val sameOrder = u.tasks.firstOrNull()?.let {
+                it.kind == UnitTaskKind.MOVE && it.target == reachablePark && u.tasks.size == 1
+            } == true
+            val disengage = coordinated && startedStep == null && u.tasks.isNotEmpty()
+            val needsMove = distToBaySq > 165.0 * 165.0 && (nowStep - lastMove >= 75L || u.tasks.isEmpty())
+            if ((disengage || needsMove) && (!coordinated || !sameOrder)) {
+                val result = if (sink is DecisionRecorder) {
+                    sink.moveFor(listOf(u.unitId), reachablePark, DecisionReason.REPAIR)
+                } else sink.submitGroupMove(listOf(u.unitId), reachablePark)
+                if (coordinated && result.firstOrNull() !is ActionResult.Accepted) continue
                 lastRetreatMoveStep[u.unitId] = nowStep
             }
+            if (startedStep == null) bestRepairRatio[u.unitId] = ratio
+            retreatingUnitsSinceStep.putIfAbsent(u.unitId, nowStep)
+            activeRetreating += u.unitId
+            if (sink is DecisionRecorder) sink.note(DecisionReason.REPAIR, reachablePark)
         }
         return activeRetreating
     }

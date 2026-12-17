@@ -372,7 +372,7 @@ class EngP025002NavalAiAndIslandExtractorTest {
             val landOnly = obs.units.filter { it.unitId == "p1-land-bld" }.toMutableList()
             val submitted = ArrayList<BuildAction>()
             var seq = 0
-            val sink = object : AiCommandSink {
+            val sink = object : IsolatedCommandSink() {
                 override val world: WorldHandle = ctx.world
                 override val playerId: String = "p1"
                 override fun nextActionId(prefix: String): String = "$prefix-${++seq}"

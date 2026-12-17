@@ -17,6 +17,7 @@ internal data class CatalogLaunch(
     val colors: Map<String, Int> = emptyMap(),
     val names: Map<String, String> = emptyMap(),
     val difficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
+    val personalities: Map<String, SeatPersonality> = emptyMap(),
 )
 
 internal fun catalogLaunch(
@@ -67,7 +68,8 @@ internal fun catalogLaunch(
     return CatalogLaunch(configured, roster.entries.firstOrNull { it.value.kind == MatchSeatKind.LOCAL_HUMAN }?.key,
         roster.mapValues { MatchPlayerColors.PALETTE_RGB[it.value.colorIndex] },
         roster.mapValues { it.value.displayName() },
-        roster.filterValues { it.kind == MatchSeatKind.AI }.mapValues { it.value.aiDifficulty })
+        roster.filterValues { it.kind == MatchSeatKind.AI }.mapValues { it.value.aiDifficulty },
+        roster.personalityChoices())
 }
 
 internal fun validateFreeSandbox(config: SkirmishLaunchConfig, choice: ContentPackChoice, original: Path?): Scenario {

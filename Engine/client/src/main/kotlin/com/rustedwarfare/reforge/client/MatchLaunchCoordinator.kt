@@ -185,6 +185,7 @@ internal class MatchLaunchCoordinator(
                 matchRulesContract = null,
                 seatDisplayNames = emptyMap(),
                 seatAiDifficulties = emptyMap(),
+                seatAiPersonalities = emptyMap(),
             )
             launch.configure(launch.configuration.copy(options = opts, skirmishLaunchConfig = null))
             outGameShell.syncBridgeOptions(opts)

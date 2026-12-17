@@ -100,7 +100,7 @@ class AiMatchContext internal constructor(
  * Narrow command submission capability scoped to a single [PlayerControl.AI] seat.
  * Never exposes `SimulationContext` or `MapDefinition`.
  */
-interface AiCommandSink {
+interface AiCommandSink : AiCohortOrders {
     val world: WorldHandle
     val playerId: String
 

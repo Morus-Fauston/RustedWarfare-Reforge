@@ -38,6 +38,7 @@ data class TournamentConfig(
     val kinematicsConfig: KinematicsExperimentConfig = KinematicsExperimentConfig.DEFAULT,
     val tieBreakBySurvivingValue: Boolean = true,
     val gitSha: String = ExperimentManifest.resolveGitSha(),
+    val measureSeats: Boolean = false,
 ) {
     init {
         require(experimentId.isNotBlank()) { "experimentId must not be blank" }
@@ -66,6 +67,7 @@ data class TournamentMatchRecord(
     val seatTwoSurvivingValue: Double,
     val finalStateSha256: String,
     val scenarioSha256: String,
+    val seatStats: List<TournamentSeatStats> = emptyList(),
 )
 
 /** Aggregated standings, Wilson 95% confidence interval, and Elo rating for one [TournamentAgent]. */
@@ -107,11 +109,15 @@ data class TournamentReport(
     }
 
     fun toMatchesCsv(): String = buildString {
-        appendLine(
+        val measured = matches.any { it.seatStats.isNotEmpty() }
+        append(
             "match_index,seed,seat1_player,seat2_player,seat1_agent,seat2_agent,winner_agent," +
                 "termination,steps_played,seat1_value,seat2_value,final_sha256,scenario_sha256",
         )
+        if (measured) append(",seat1_stats,seat2_stats")
+        appendLine()
         for (m in matches) {
+            require(m.seatStats.size == if (measured) 2 else 0)
             append(m.matchIndex).append(',')
             append(m.seed).append(',')
             append(csvEscape(m.seatOnePlayerId)).append(',')
@@ -124,7 +130,9 @@ data class TournamentReport(
             append(fmt(m.seatOneSurvivingValue, 2)).append(',')
             append(fmt(m.seatTwoSurvivingValue, 2)).append(',')
             append(csvEscape(m.finalStateSha256)).append(',')
-            appendLine(m.scenarioSha256)
+            append(m.scenarioSha256)
+            for (stats in m.seatStats) append(',').append(csvEscape(stats.json()))
+            appendLine()
         }
     }
 
@@ -212,6 +220,19 @@ data class TournamentReport(
 object TournamentRunner {
     private const val Z_95: Double = 1.959963984540054
 
+    /** Use actual outcomes on each named map. Unfinished games are draws regardless of
+     * surviving value, and callback timing has no influence on the result. */
+    fun runPairedMaps(
+        agents: List<TournamentAgent>,
+        maps: Map<String, (Int) -> Scenario>,
+        config: TournamentConfig,
+    ): List<TournamentReport> {
+        require(agents.size == 2 && maps.isNotEmpty())
+        return maps.map { (id, factory) ->
+            runRoundRobin(agents, factory, config.copy(scenarioId = id, measureSeats = true))
+        }
+    }
+
     fun runRoundRobin(
         agents: List<TournamentAgent>,
         scenarioFactory: (seed: Int) -> Scenario,
@@ -222,6 +243,11 @@ object TournamentRunner {
             "Tournament agentIds must be unique"
         }
 
+        if (config.measureSeats) {
+            require(config.gitSha.matches(Regex("[a-fA-F0-9]{40}")))
+            require(config.seeds.distinct().size == config.seeds.size)
+            require(agents.all { ',' !in it.agentId && it.agentId != "DRAW" })
+        }
         val probeScenario = scenarioFactory(config.seeds.first())
         val contentSha = ResearchStateHash.contentSha256(probeScenario.unitDefinitions)
         val scenarioSha = ResearchStateHash.scenarioSha256(probeScenario)
@@ -243,6 +269,9 @@ object TournamentRunner {
                     val pairings = listOf(agentA to agentB, agentB to agentA)
                     for ((seatOneAgent, seatTwoAgent) in pairings) {
                         val scenario = scenarioFactory(seed)
+                        if (config.measureSeats) {
+                            require(ResearchStateHash.contentSha256(scenario.unitDefinitions) == contentSha)
+                        }
                         val record = playSingleMatch(
                             matchIndex = matchIndex++,
                             seed = seed,
@@ -263,6 +292,17 @@ object TournamentRunner {
             }
         }
 
+        if (config.measureSeats) {
+            val setups = mutableMapOf<String, SeatSetup>()
+            val hashes = mutableMapOf(config.seeds.first() to scenarioSha)
+            for (m in matches) {
+                require(hashes.getOrPut(m.seed) { m.scenarioSha256 } == m.scenarioSha256)
+                for ((i, id) in listOf(m.seatOneAgentId, m.seatTwoAgentId).withIndex()) {
+                    val setup = m.seatStats[i].setup
+                    require(setups.getOrPut(id) { setup } == setup) { "Controller changed for $id" }
+                }
+            }
+        }
         val standings = agents.map { agent ->
             val st = statsByAgent.getValue(agent.agentId)
             val games = st.games
@@ -338,13 +378,32 @@ object TournamentRunner {
         }
         val ctx = init.context
         try {
-            ctx.registerAiController(ctx.world, seatOneId, seatOneAgent.controllerFactory())
-            ctx.registerAiController(ctx.world, seatTwoId, seatTwoAgent.controllerFactory())
+            val seats = ArrayList<TournamentSeat>(2)
+            val combatTypes = if (config.measureSeats) {
+                require(scenario.scenarioId == config.scenarioId && aiSeats.size == 2)
+                require(!scenario.map.isStrategicAiDisabled)
+                val participants = scenario.players.filterNot {
+                    it.playerId.equals("neutral", true) || it.teamId.equals("neutral", true)
+                }
+                require(participants == aiSeats)
+                require(aiSeats[0].teamId.isNullOrBlank() || aiSeats[0].teamId != aiSeats[1].teamId)
+                require(scenario.combatContract?.worldSeed == seed && scenario.matchRulesContract != null)
+                scenario.unitDefinitions.filterValues {
+                    val role = it.aiIntrospection()
+                    role.moveSpeed > 0.0 && role.canAttackUnits
+                }.keys
+            } else emptySet()
+            for ((id, agent) in listOf(seatOneId to seatOneAgent, seatTwoId to seatTwoAgent)) {
+                val controller = agent.controllerFactory()
+                val policy = if (config.measureSeats) TournamentSeat(id, controller).also { seats.add(it) } else controller
+                ctx.registerAiController(ctx.world, id, policy)
+            }
 
             var stepsPlayed = 0
             var lastObs: Observation = ctx.observe()
             for (stepNo in 0 until config.maxStepsPerMatch) {
                 lastObs = ctx.advance(Step(stepNo.toLong(), config.stepDelta, config.deltaUnit))
+                for (seat in seats) seat.sample(lastObs, combatTypes)
                 stepsPlayed = stepNo + 1
                 val outcome = lastObs.matchOutcome
                 if (outcome != null && outcome.kind != MatchOutcomeKind.ONGOING) {
@@ -362,7 +421,7 @@ object TournamentRunner {
                 seatTwoAgentId = seatTwoAgent.agentId,
                 seatOneValue = seatOneVal,
                 seatTwoValue = seatTwoVal,
-                tieBreakByValue = config.tieBreakBySurvivingValue,
+                tieBreakByValue = !config.measureSeats && config.tieBreakBySurvivingValue,
             )
             val digest = ResearchStateHash.observationSha256(lastObs)
             return TournamentMatchRecord(
@@ -379,6 +438,7 @@ object TournamentRunner {
                 seatTwoSurvivingValue = seatTwoVal,
                 finalStateSha256 = digest,
                 scenarioSha256 = scenarioHash,
+                seatStats = seats.map { it.finish(lastObs) },
             )
         } finally {
             ctx.close()

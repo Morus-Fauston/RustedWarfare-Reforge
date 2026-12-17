@@ -20,22 +20,27 @@ internal data class AiTacticalIntelSnapshot(
 
 /**
  * Deep module owning remembered enemy contacts, hostile spawn clearance tracking, deterministic
- * `5x5` sector sweep cursors, and smoothed AA/anti-sub production threat hints (`ENG-P024-002`).
+ * adaptive sector sweep cursors, and smoothed AA/anti-sub production threat hints.
  */
 internal class AiIntelAndThreatTracker(
     private val reachability: AiReachabilityAndGeometry,
+    private val adaptive: Boolean = true,
 ) {
     private val rememberedContacts = LinkedHashMap<Long, RememberedEnemyContact>()
     private val clearedSpawnCooldownUntil = LinkedHashMap<Long, Long>()
+    private var sectorMap: TacticalSectorMap? = null
+    val sectors get() = checkNotNull(sectorMap)
     private val sectorVisitedUntilStep = LinkedHashMap<Int, Long>()
     private var sectorSweepCursor: Int = 0
+    private var fogCursor = 0
     private var smoothedAirThreat: Double = 0.0
     private var smoothedSubThreat: Double = 0.0
     private var latestHints: AiTacticalProductionHints = AiTacticalProductionHints.NONE
 
     fun onMatchStart(context: AiMatchContext) {
         reset()
-        sectorSweepCursor = Math.floorMod(context.playerId.hashCode(), SECTOR_GRID_DIM * SECTOR_GRID_DIM)
+        if (adaptive) sectorMap = TacticalSectorMap(context)
+        sectorSweepCursor = Math.floorMod(context.playerId.hashCode(), if (adaptive) sectors.size else SECTOR_GRID_DIM * SECTOR_GRID_DIM)
     }
 
     fun reset() {
@@ -44,7 +49,9 @@ internal class AiIntelAndThreatTracker(
         smoothedSubThreat = 0.0
         rememberedContacts.clear()
         clearedSpawnCooldownUntil.clear()
+        sectorMap = null
         sectorVisitedUntilStep.clear()
+        fogCursor = 0
         sectorSweepCursor = 0
     }
 
@@ -256,6 +263,41 @@ internal class AiIntelAndThreatTracker(
         unit: UnitObservation,
         nowStep: Long,
     ): Position? {
+        if (!adaptive) return classicSweep(context, observation, unit, nowStep)
+        val map = sectors
+        val known = ArrayList<Int>()
+        val start = sectorSweepCursor
+        fun trySector(i: Int): Position? {
+            if (!map.takeQuery()) return null
+            sectorSweepCursor = (i + 1) % map.size
+            val target = reachability.resolveReachableCombatTarget(context, observation, unit, map.center(i))
+            if (target != null) sectorVisitedUntilStep[i] = nowStep + SECTOR_REVISIT_COOLDOWN_STEPS
+            return target
+        }
+        for (offset in 0 until minOf(map.size, 32)) {
+            if (!map.takeCandidate()) break
+            val i = (start + offset) % map.size
+            sectorSweepCursor = (i + 1) % map.size
+            if ((sectorVisitedUntilStep[i] ?: 0L) > nowStep) continue
+            val point = map.center(i)
+            if (observation.isCellKnown((point.x / observation.tileWidth).toInt(), (point.y / observation.tileHeight).toInt())) {
+                known.add(i)
+            } else {
+                trySector(i)?.let { return it }
+            }
+        }
+        known.sortByDescending { map.staleness(it) }
+        for (i in known) trySector(i)?.let { return it }
+        if (sectorSweepCursor == start) sectorSweepCursor = (start + 1) % map.size
+        return null
+    }
+
+    private fun classicSweep(
+        context: AiMatchContext,
+        observation: PlayerObservation,
+        unit: UnitObservation,
+        nowStep: Long,
+    ): Position? {
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
         val tw = observation.tileWidth
@@ -314,7 +356,7 @@ internal class AiIntelAndThreatTracker(
                 val (dx, dy) = dirs[(startDir + i) % dirs.size]
                 val tc = (homeCol + dx * ring).coerceIn(1, max(1, w - 2))
                 val tr = (homeRow + dy * ring).coerceIn(1, max(1, h - 2))
-                if (!observation.isCellKnown(tc, tr)) {
+                if (!observation.isCellKnown(tc, tr) && (!adaptive || sectors.takeQuery())) {
                     val candidatePos = Position(tc * tw + tw * 0.5, tr * th + th * 0.5)
                     val reachable = reachability.resolveReachableCombatTarget(context, observation, scout, candidatePos)
                     if (reachable != null) return reachable
@@ -331,7 +373,7 @@ internal class AiIntelAndThreatTracker(
         } else {
             hostileSpawns
         }
-        if (filteredSpawns.isNotEmpty()) {
+        if (filteredSpawns.isNotEmpty() && (!adaptive || sectors.takeQuery())) {
             val pick = filteredSpawns[scoutOrdinal % filteredSpawns.size]
             val reachable = reachability.resolveReachableCombatTarget(context, observation, scout, pick)
             if (reachable != null) return reachable
@@ -359,7 +401,7 @@ internal class AiIntelAndThreatTracker(
         return out
     }
 
-    fun sampleMapHasUnexploredCells(observation: PlayerObservation): Boolean {
+    private fun classicSample(observation: PlayerObservation): Boolean {
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
         val gridN = SECTOR_GRID_DIM
@@ -373,12 +415,24 @@ internal class AiIntelAndThreatTracker(
         return false
     }
 
+    fun sampleMapHasUnexploredCells(observation: PlayerObservation): Boolean {
+        if (!adaptive) return classicSample(observation)
+        val map = sectors
+        repeat(minOf(map.size, 32)) {
+            if (!map.takeCandidate()) return false
+            val point = map.center(fogCursor)
+            fogCursor = (fogCursor + 1) % map.size
+            if (!observation.isCellKnown((point.x / observation.tileWidth).toInt(), (point.y / observation.tileHeight).toInt())) return true
+        }
+        return false
+    }
+
     companion object {
         private const val MAX_REMEMBERED_CONTACTS: Int = 24
         private const val MOBILE_CONTACT_EXPIRY_STEPS: Long = 1_200L
         private const val BUILDING_CONTACT_EXPIRY_STEPS: Long = 24_000L
         private const val CLEARED_SPAWN_COOLDOWN_STEPS: Long = 7_200L
-        private const val SECTOR_GRID_DIM: Int = 5
+        private const val SECTOR_GRID_DIM = 5
         private const val SECTOR_REVISIT_COOLDOWN_STEPS: Long = 900L
     }
 }

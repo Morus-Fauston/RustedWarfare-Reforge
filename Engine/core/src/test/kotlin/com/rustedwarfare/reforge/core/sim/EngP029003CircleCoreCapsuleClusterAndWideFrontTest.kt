@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.ai.AiMatchContext
 import com.rustedwarfare.reforge.core.ai.AiMatchRulesSummary
 import com.rustedwarfare.reforge.core.ai.AiRosterIndex
 import com.rustedwarfare.reforge.core.ai.AiSeatSummary
+import com.rustedwarfare.reforge.core.ai.IsolatedCommandSink
 import com.rustedwarfare.reforge.core.ai.AiTacticalSquadCoordinator
 import com.rustedwarfare.reforge.core.ai.BasicAiProfile
 import com.rustedwarfare.reforge.core.content.BlockingGrid
@@ -597,7 +598,7 @@ class EngP029003CircleCoreCapsuleClusterAndWideFrontTest {
             val recordedFirstStep = ArrayList<RecordedGroupOrder>()
             var secondStepGroupOrderCount = 0
 
-            fun buildSink(into: MutableList<RecordedGroupOrder>?): AiCommandSink = object : AiCommandSink {
+            fun buildSink(into: MutableList<RecordedGroupOrder>?): AiCommandSink = object : IsolatedCommandSink() {
                 private var seq = 0
                 override val world: WorldHandle get() = ctx.world
                 override val playerId: String get() = "p1"
@@ -833,7 +834,7 @@ class EngP029003CircleCoreCapsuleClusterAndWideFrontTest {
 
             fun runStepAndRecord(): List<RecordedGroupOrder> {
                 val out = ArrayList<RecordedGroupOrder>()
-                val sink = object : AiCommandSink {
+                val sink = object : IsolatedCommandSink() {
                     private var seq = 0
                     override val world: WorldHandle get() = ctx.world
                     override val playerId: String get() = "p1"

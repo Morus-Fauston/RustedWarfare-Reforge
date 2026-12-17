@@ -47,7 +47,7 @@ internal object EngP022005MatchAuditSupport {
 
         override fun onStep(observation: PlayerObservation, sink: AiCommandSink) {
             val visibleIds = observation.units.mapTo(HashSet(observation.units.size * 2)) { it.unitId }
-            val wrappedSink = object : AiCommandSink {
+            val wrappedSink = object : AiCommandSink by sink {
                 override val world: WorldHandle get() = sink.world
                 override val playerId: String get() = sink.playerId
                 override fun nextActionId(prefix: String): String = sink.nextActionId(prefix)
@@ -59,6 +59,34 @@ internal object EngP022005MatchAuditSupport {
                         fogLeakViolations += "step=${observation.stepIndex} player=${sink.playerId} attacked_non_visible=${action.targetUnitId}"
                     }
                     return sink.submit(action)
+                }
+
+                override fun submitFormationDeploy(
+                    unitIds: Collection<String>, spec: FormationSpec, orderKind: UnitTaskKind, cohortEscort: Boolean,
+                    append: Boolean, rallyApproachLinkId: String?, atStep: Long?,
+                ): List<ActionResult> {
+                    submittedActions += 1
+                    return sink.submitFormationDeploy(unitIds, spec, orderKind, cohortEscort, append, rallyApproachLinkId, atStep)
+                }
+
+                override fun submitGroupRallyWait(
+                    unitIds: Collection<String>, target: Position, tier: RallyThresholdTier, cohortEscort: Boolean,
+                    append: Boolean, rallyApproachLinkId: String?, atStep: Long?, timeoutSteps: Long?,
+                ): List<ActionResult> {
+                    submittedActions += 1
+                    return sink.submitGroupRallyWait(unitIds, target, tier, cohortEscort, append, rallyApproachLinkId, atStep, timeoutSteps)
+                }
+
+                override fun submitGroupPatrol(
+                    unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean, atStep: Long?,
+                ): List<ActionResult> {
+                    submittedActions += 1
+                    return sink.submitGroupPatrol(unitIds, target, cohortEscort, append, atStep)
+                }
+
+                override fun submitReleaseRally(missionId: Long): ActionResult {
+                    submittedActions += 1
+                    return sink.submitReleaseRally(missionId)
                 }
 
                 override fun submitGroupMove(

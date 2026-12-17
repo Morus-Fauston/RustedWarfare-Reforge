@@ -68,16 +68,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             val generationEvidence = screen.evidence.withGeneration(generation)
             val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
             SimulationKernelWarmup.warmUpOnce(scenario)
-            val effectiveOptions = request.configuration.options.let { baseOpts ->
-                baseOpts.copy(
-                    localPlayerId = loaded.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
-                    playerColorOverrides = if (loaded.playerColorOverrides.isNotEmpty()) loaded.playerColorOverrides else baseOpts.playerColorOverrides,
-                    seatDisplayNames = if (loaded.seatDisplayNames.isNotEmpty()) loaded.seatDisplayNames else baseOpts.seatDisplayNames,
-                    seatAiDifficulties = if (loaded.seatAiDifficulties.isNotEmpty()) loaded.seatAiDifficulties else baseOpts.seatAiDifficulties,
-                    matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
-                    unitLocalizedTexts = if (loaded.unitLocalizedTexts.isNotEmpty()) loaded.unitLocalizedTexts else baseOpts.unitLocalizedTexts,
-                )
-            }
+            val effectiveOptions = loaded.effectiveOptions(request.configuration.options)
             pendingSession = SandboxSession(
                 scenario, generationEvidence, effectiveOptions,
                 generation = generation, cameraCues = cameraCues,

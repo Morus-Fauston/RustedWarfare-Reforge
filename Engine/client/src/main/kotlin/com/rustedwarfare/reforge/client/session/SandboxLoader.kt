@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.client.outgame.SeatPersonality
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.InitResult
 import com.rustedwarfare.reforge.core.sim.SimulationContext
@@ -34,8 +35,19 @@ data class LoadedSandbox internal constructor(val scenario: Scenario, val visual
                          val playerColorOverrides: Map<String, Int> = emptyMap(),
                          val seatDisplayNames: Map<String, String> = emptyMap(),
                          internal val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
+                         internal val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
                          internal val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot),
                          val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null) {
+    internal fun effectiveOptions(baseOpts: SandboxOptions) = baseOpts.copy(
+        localPlayerId = this.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
+        playerColorOverrides = if (this.playerColorOverrides.isNotEmpty()) this.playerColorOverrides else baseOpts.playerColorOverrides,
+        seatDisplayNames = if (this.seatDisplayNames.isNotEmpty()) this.seatDisplayNames else baseOpts.seatDisplayNames,
+        seatAiDifficulties = if (this.seatAiDifficulties.isNotEmpty()) this.seatAiDifficulties else baseOpts.seatAiDifficulties,
+        seatAiPersonalities = if (this.seatAiDifficulties.isNotEmpty()) this.seatAiPersonalities else baseOpts.seatAiPersonalities,
+        matchRulesContract = scenario.matchRulesContract ?: baseOpts.matchRulesContract,
+        unitLocalizedTexts = if (this.unitLocalizedTexts.isNotEmpty()) this.unitLocalizedTexts else baseOpts.unitLocalizedTexts,
+    )
+
     constructor(
         scenario: Scenario,
         visuals: PreparedVisualAssets?,
@@ -120,6 +132,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 playerColorOverrides = launch.colors,
                 seatDisplayNames = launch.names,
                 seatAiDifficulties = launch.difficulties,
+                seatAiPersonalities = launch.personalities,
             )
         } }
     }
@@ -222,6 +235,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 playerColorOverrides = built.playerColorOverrides,
                 seatDisplayNames = built.seatDisplayNames,
                 seatAiDifficulties = built.seatAiDifficulties,
+                seatAiPersonalities = built.seatAiPersonalities,
             )
         } }
     }

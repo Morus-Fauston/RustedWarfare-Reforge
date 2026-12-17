@@ -133,7 +133,7 @@ internal object HudDebugProjection {
 
         val selectedId = session.selectedId
         val selectedUnit = selectedId?.let { id -> obs.units.firstOrNull { it.unitId == id && it.alive } }
-        val right = if (selectedUnit != null) {
+        val detail = if (selectedUnit != null) {
             val diagUnit = diag.units.firstOrNull { it.unitId == selectedUnit.unitId }
             buildSelectedUnitLines(selectedUnit, diagUnit, diag.units, session)
         } else {
@@ -142,7 +142,7 @@ internal object HudDebugProjection {
 
         return HudDebugOverlaySnapshot(
             leftLines = left,
-            rightLines = right,
+            rightLines = if (state.enabled) detail + listOfNotNull(session.aiSummary.line(selectedUnit)) else detail,
             stacked = isNarrowStack(stageWidth),
             showBoxes = state.showBoxes,
             showRoutes = state.showRoutes,

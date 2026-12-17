@@ -499,7 +499,7 @@ class EngP024002AiDeepModulesAndHotspotsTest {
                 val partition = AiStepUnitPartition()
                 val trace = ArrayList<String>()
                 var seq = 0
-                val sink = object : AiCommandSink {
+                val sink = object : IsolatedCommandSink() {
                     override val world: WorldHandle = sim.world
                     override val playerId: String = "p1"
                     override fun nextActionId(prefix: String): String = "$prefix-${++seq}"

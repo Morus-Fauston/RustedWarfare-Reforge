@@ -89,7 +89,7 @@ internal class AiEarlyResourceAndCrossWaterPolicy(
         }
 
         val isLargeEconomyMap = max(observation.mapWidthTiles, observation.mapHeightTiles) > 96
-        val baseExtractorCap = when {
+        val openingCap = when {
             budget.isHighFundsSurplus -> profile.maxExtractors
             state.totalFactories == 0 -> min(profile.maxExtractors, 2)
             !domainProfile.hasLandRouteToAnyEnemySpawn && ownCombatCount < 2 -> min(profile.maxExtractors, 2)
@@ -120,6 +120,8 @@ internal class AiEarlyResourceAndCrossWaterPolicy(
             !hasUpgradedFactoryEarly || ownCombatCount < 5 -> min(profile.maxExtractors, 4)
             else -> profile.maxExtractors
         }
+        val baseExtractorCap = if (state.totalFactories == 0) openingCap else
+            min(profile.maxExtractors, openingCap + ((profile.personality.weights.expansion - 0.5) * 4).toInt().coerceAtLeast(0))
         val effectiveExtractorCap = if (hasLiveCrossWaterBuilder && hasUnreachableIslandPool &&
             state.totalFactories >= 1 && (ownCombatCount >= 2 || budget.unreservedCredits >= 900.0)
         ) {

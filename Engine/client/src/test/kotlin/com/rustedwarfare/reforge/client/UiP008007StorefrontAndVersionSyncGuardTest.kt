@@ -77,6 +77,10 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
     fun `gradle build version, README header, CITATION_cff, and ReforgeVersion stay strictly synchronized`() {
         val root = findRepoRoot()
         val expectedDisplayVersion = ReforgeVersion.DISPLAY_VERSION
+        val research = root.resolve("Engine/research/src/main/kotlin/com/rustedwarfare/reforge/research/ResearchStateHash.kt")
+        val researchVersion = Regex("""RESEARCH_ENGINE_VERSION\s*:\s*String\s*=\s*"([^"]+)"""")
+            .find(readNormalizedUtf8(research))?.groupValues?.get(1)
+        assertEquals(expectedDisplayVersion, researchVersion, "Tournament results must identify the same engine build")
         val expectedGradleVersion = expectedDisplayVersion.removePrefix("v")
         assertTrue(
             Regex("""^v\d+\.\d+\.\d+$""").matches(expectedDisplayVersion),

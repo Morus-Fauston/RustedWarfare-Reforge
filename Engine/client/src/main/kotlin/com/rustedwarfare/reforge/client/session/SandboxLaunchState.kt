@@ -8,7 +8,7 @@ import com.rustedwarfare.reforge.client.outgame.*
 internal fun SkirmishLaunchConfig.packSceneOptions(base: SandboxOptions): SandboxOptions =
     applyToSandboxOptions(base, allowSandboxDeployment = true).copy(
         localPlayerId = null, playerColorOverrides = emptyMap(), matchRulesContract = null,
-        seatDisplayNames = emptyMap(), seatAiDifficulties = emptyMap(), spectatorMode = false,
+        seatDisplayNames = emptyMap(), seatAiDifficulties = emptyMap(), seatAiPersonalities = emptyMap(), spectatorMode = false,
     )
 
 internal data class SandboxConfiguration(val root: Path, val options: SandboxOptions,

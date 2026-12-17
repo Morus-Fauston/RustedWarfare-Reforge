@@ -82,7 +82,6 @@ internal class AiPlacementPassCache(
     val forbiddenExitCells: HashSet<Long>,
     val spacedBuildingHaloCells: HashSet<Long>,
 ) {
-    var hostileWaterCells: List<Pair<Int, Int>>? = null
     var waterPocketCache: KnownWaterPocketCache? = null
 }
 
@@ -213,20 +212,9 @@ class AiPlacementAdvisor(
         if (!observation.isCellKnown(anchorCol, anchorRow)) return null
 
         val waterPocketCache = if (isWaterBuilding) {
-            if (passCache != null) {
-                passCache.waterPocketCache ?: run {
-                    val hostileWaterCells = passCache.hostileWaterCells
-                        ?: AiPlacementTerrainPredicates.resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h).also {
-                            passCache.hostileWaterCells = it
-                        }
-                    KnownWaterPocketCache(waterTerrain, hostileWaterCells).also { passCache.waterPocketCache = it }
-                }
-            } else {
-                KnownWaterPocketCache(
-                    waterTerrain,
-                    AiPlacementTerrainPredicates.resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h),
-                )
-            }
+            passCache?.waterPocketCache ?: KnownWaterPocketCache(waterTerrain) {
+                AiPlacementTerrainPredicates.resolveHostileWaterSeeds(context, observation, waterTerrain, tw, th, w, h)
+            }.also { passCache?.waterPocketCache = it }
         } else null
         val pureLandBuilderShoreOrigin: Pair<Int, Int>? = if (isWaterBuilding) {
             AiPlacementTerrainPredicates.resolvePureLandConstructorOrigin(
@@ -609,7 +597,7 @@ class AiPlacementAdvisor(
             val candCol = (fCol + (rDx * distTiles).roundToInt()).coerceIn(1, max(1, w - 2))
             val candRow = (fRow + (rDy * distTiles).roundToInt()).coerceIn(1, max(1, h - 2))
             if (moveType == MovementType.AIR ||
-                (!terrain.isBlocked(candCol, candRow) && !terrain.isGateThroat(candCol, candRow))
+                (!terrain.isBlocked(candCol, candRow) && !AiPlacementTerrainPredicates.isGate(terrain, candCol, candRow))
             ) {
                 return Position((candCol + 0.5) * tw, (candRow + 0.5) * th)
             }
@@ -620,20 +608,20 @@ class AiPlacementAdvisor(
         if (moveType != MovementType.AIR) {
             for (distTiles in distRange) {
                 val candRow = (fRow + distTiles).coerceIn(1, max(1, h - 2))
-                if (!terrain.isBlocked(fCol, candRow) && !terrain.isGateThroat(fCol, candRow)) {
+                if (!terrain.isBlocked(fCol, candRow) && !AiPlacementTerrainPredicates.isGate(terrain, fCol, candRow)) {
                     return Position((fCol + 0.5) * tw, (candRow + 0.5) * th)
                 }
             }
             for (distTiles in (distRange.first - 1) downTo 4) {
                 val candCol = (fCol + (rDx * distTiles).roundToInt()).coerceIn(1, max(1, w - 2))
                 val candRow = (fRow + (rDy * distTiles).roundToInt()).coerceIn(1, max(1, h - 2))
-                if (!terrain.isBlocked(candCol, candRow) && !terrain.isGateThroat(candCol, candRow)) {
+                if (!terrain.isBlocked(candCol, candRow) && !AiPlacementTerrainPredicates.isGate(terrain, candCol, candRow)) {
                     return Position((candCol + 0.5) * tw, (candRow + 0.5) * th)
                 }
             }
             for (distTiles in (distRange.first - 1) downTo 4) {
                 val candRow = (fRow + distTiles).coerceIn(1, max(1, h - 2))
-                if (!terrain.isBlocked(fCol, candRow) && !terrain.isGateThroat(fCol, candRow)) {
+                if (!terrain.isBlocked(fCol, candRow) && !AiPlacementTerrainPredicates.isGate(terrain, fCol, candRow)) {
                     return Position((fCol + 0.5) * tw, (candRow + 0.5) * th)
                 }
             }
