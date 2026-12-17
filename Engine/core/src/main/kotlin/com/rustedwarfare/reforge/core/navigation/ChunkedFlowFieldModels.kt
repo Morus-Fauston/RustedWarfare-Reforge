@@ -18,8 +18,8 @@ import kotlin.math.sqrt
 
 
 internal class WavefrontHeap internal constructor(
-    private var keys: FloatArray,
-    private var cells: IntArray,
+    internal var keys: FloatArray,
+    internal var cells: IntArray,
     var size: Int,
 ) {
     constructor(initialCapacity: Int = 256) : this(

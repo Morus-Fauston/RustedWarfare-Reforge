@@ -23,14 +23,14 @@ internal class AiFactoryProductionDirector(
     private val reachability: AiReachabilityAndGeometry = AiReachabilityAndGeometry(),
     private val nonceSequence: AiNonceSequence = AiNonceSequence(),
 ) {
-    private data class HeldProductReservation(
+    internal data class HeldProductReservation(
         val unitId: String,
         val reservedAtStep: Long,
     )
 
-    private val lastRallyFrontTargetByFactory = HashMap<String, Position?>()
-    private var factoryTurnCursor: Int = 0
-    private val reservedNextProductByFactoryId = HashMap<String, HeldProductReservation>()
+    internal val lastRallyFrontTargetByFactory = HashMap<String, Position?>()
+    internal var factoryTurnCursor: Int = 0
+    internal val reservedNextProductByFactoryId = HashMap<String, HeldProductReservation>()
     private val fallbackUnitPartition = AiStepUnitPartition()
 
     internal fun nextHex32Nonce(context: AiMatchContext, stepIndex: Long): String =

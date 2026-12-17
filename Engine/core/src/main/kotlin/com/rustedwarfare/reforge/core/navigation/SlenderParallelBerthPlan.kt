@@ -41,10 +41,10 @@ import kotlin.math.sqrt
  * Sorts slender members per movement domain by initial transverse projection so lanes never cross
  * en route and members settle side-by-side along a consistent travel heading at the destination.
  */
-internal class SlenderParallelBerthPlan private constructor(
-    private val entries: MutableMap<String, BerthSlot>,
-    private val domainMembers: Map<MovementType, List<String>>,
-    private val lockedDomains: MutableSet<MovementType> = hashSetOf(),
+internal class SlenderParallelBerthPlan(
+    internal val entries: MutableMap<String, BerthSlot>,
+    internal val domainMembers: Map<MovementType, List<String>>,
+    internal val lockedDomains: MutableSet<MovementType> = hashSetOf(),
     private val undo: PathSearchRollback? = null,
 ) {
     internal data class BerthSlot(

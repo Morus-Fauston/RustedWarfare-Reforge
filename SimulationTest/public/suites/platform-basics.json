@@ -152,6 +152,8 @@
       "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
     ],
     "core": [
+      "com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest",
+      "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.MatchSaveRepositoryTest",
       "com.rustedwarfare.reforge.core.ai.AiCohortCommandTest",
       "com.rustedwarfare.reforge.core.ai.AiSquadMissionTest",

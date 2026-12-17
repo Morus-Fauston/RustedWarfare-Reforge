@@ -20,9 +20,9 @@ internal class AiEconomyExpansionPolicy(
     private val reachability: AiReachabilityAndGeometry,
 ) {
     private val earlyResourcePolicy = AiEarlyResourceAndCrossWaterPolicy(construction, production)
-    private var cachedDomainProfile: AiDomainProfile? = null
-    private var lastDomainRefreshStep: Long = Long.MIN_VALUE
-    private var lastActiveHostileSignature: Int = Int.MIN_VALUE
+    internal var cachedDomainProfile: AiDomainProfile? = null
+    internal var lastDomainRefreshStep: Long = Long.MIN_VALUE
+    internal var lastActiveHostileSignature: Int = Int.MIN_VALUE
     private val fallbackUnitPartition = AiStepUnitPartition()
 
     fun runEconomyAndBuildStep(

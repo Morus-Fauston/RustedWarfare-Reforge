@@ -46,21 +46,21 @@ internal class TerrainDeltaLink(
 )
 
 /** A self-contained planning value implementing [AuthorizedNavigationTerrain], retaining no truth reference. */
-class PlanningTerrain private constructor(
+class PlanningTerrain internal constructor(
     override val widthTiles: Int,
     override val heightTiles: Int,
     override val tileWidth: Int,
     override val tileHeight: Int,
-    private val blockedBits: TopologyBitMask,
-    private val subdivision: Int,
+    internal val blockedBits: TopologyBitMask,
+    internal val subdivision: Int,
     private val prebuiltClearance: TerrainClearanceField? = null,
     prebuiltGateThroatBits: TopologyBitMask? = null,
     internal val lastDeltaFromId: Long = 0L,
     internal val lastDeltaCells: IntArray? = null,
     initialFogState: FogKnowledgeState? = null,
     internal val deltaChain: TerrainDeltaLink? = null,
+    internal val terrainId: Long = allocateTerrainId(),
 ) : AuthorizedNavigationTerrain {
-    internal val terrainId: Long = nextTerrainId.incrementAndGet()
     internal val isSubdivided: Boolean get() = subdivision > 1
     @Volatile
     internal var fogState: FogKnowledgeState? = initialFogState
@@ -584,15 +584,27 @@ class PlanningTerrain private constructor(
     internal fun withBuildingsCached(effectiveBuildings: Set<Pair<Int, Int>>): PlanningTerrain {
         if (effectiveBuildings.isEmpty()) return this
         synchronized(clearanceLock) {
-            val cache = lazyBuildingExclusions ?: object : LinkedHashMap<Set<Pair<Int, Int>>, PlanningTerrain>(16, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Set<Pair<Int, Int>>, PlanningTerrain>?): Boolean = size > 32
-            }.also { lazyBuildingExclusions = it }
+            val cache = exclusions()
             cache[effectiveBuildings]?.let { return it }
             val keyCopy = HashSet(effectiveBuildings)
             val built = withBuildings(keyCopy)
             cache[keyCopy] = built
             return built
         }
+    }
+
+    private fun exclusions() = lazyBuildingExclusions ?:
+        object : LinkedHashMap<Set<Pair<Int, Int>>, PlanningTerrain>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Set<Pair<Int, Int>>, PlanningTerrain>?): Boolean = size > 32
+        }.also { lazyBuildingExclusions = it }
+
+    internal fun exclusionViews() = synchronized(clearanceLock) {
+        lazyBuildingExclusions?.entries?.map { it.key to it.value }.orEmpty()
+    }
+
+    internal fun bindExclusion(cells: Set<Pair<Int, Int>>, view: PlanningTerrain) {
+        require(cells.isNotEmpty() && view.widthTiles == widthTiles && view.heightTiles == heightTiles)
+        synchronized(clearanceLock) { require(exclusions().put(cells, view) == null) }
     }
 
     internal fun withUpdatedKnowledge(
@@ -709,6 +721,7 @@ class PlanningTerrain private constructor(
 
     companion object {
         private val nextTerrainId = java.util.concurrent.atomic.AtomicLong(1L)
+        internal fun allocateTerrainId(): Long = nextTerrainId.incrementAndGet()
         private val EMPTY_INT_ARRAY = IntArray(0)
         internal const val MAX_DELTA_CHAIN_DEPTH: Int = 32
         private const val MAX_ACCUMULATED_DELTA_CELLS: Int = 4096

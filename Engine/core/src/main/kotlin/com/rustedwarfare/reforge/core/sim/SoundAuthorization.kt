@@ -30,9 +30,9 @@ class AuthorizedSoundBatch internal constructor(val world: WorldHandle, val step
 
 /** Owner-thread authority; listening consumes a committed step even when no sound passes. */
 internal class SoundAuthority {
-    private var world: WorldHandle? = null
-    private val consumed = mutableMapOf<String, Long>()
-    private val serials = mutableMapOf<String, Long>()
+    internal var world: WorldHandle? = null
+    internal val consumed = mutableMapOf<String, Long>()
+    internal val serials = mutableMapOf<String, Long>()
 
     fun consume(currentWorld: WorldHandle, player: String, committed: Observation?, listener: SoundListener): AuthorizedSoundBatch {
         if (world !== currentWorld) { world = currentWorld; consumed.clear(); serials.clear() }

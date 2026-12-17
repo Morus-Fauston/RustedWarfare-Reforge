@@ -14,8 +14,8 @@ import kotlin.math.min
  * turret assembly, and submarine surface/dive posture (`ENG-P024-002`).
  */
 internal class AiSpecialOrdnanceAndSlotDirector {
-    private val lastSubDepthOrderStep = LinkedHashMap<String, Long>()
-    private var lastNukeLaunchStep: Long = -10_000L
+    internal val lastSubDepthOrderStep = LinkedHashMap<String, Long>()
+    internal var lastNukeLaunchStep: Long = -10_000L
 
     fun reset() {
         lastSubDepthOrderStep.clear()

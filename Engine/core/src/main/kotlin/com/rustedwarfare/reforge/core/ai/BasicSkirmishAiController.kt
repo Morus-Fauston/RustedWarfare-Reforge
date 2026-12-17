@@ -95,7 +95,7 @@ class BasicSkirmishAiController(
     val useCohorts: Boolean = true,
     val tacticalModule: AiTacticalModule? = AiTacticalSquadCoordinator(placementAdvisor, useCohorts),
 ) : AuditedAiController {
-    private val history = DecisionHistory()
+    internal val history = DecisionHistory()
     override val latestDecision get() = history.latest
     override fun decisionHistory() = history.snapshot()
 
@@ -108,18 +108,18 @@ class BasicSkirmishAiController(
 
     private var matchContext: AiMatchContext? = null
     private var rosterIndex: AiRosterIndex? = null
-    private var buildPlanner: AiBuildAndProductionPlanner? = null
+    internal var buildPlanner: AiBuildAndProductionPlanner? = null
     private val stepUnitPartition = AiStepUnitPartition()
 
     internal var economyPeriodSteps: Long = max(1L, (profile.economyCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
-        private set
+        internal set
     internal var tacticalPeriodSteps: Long = max(1L, (profile.tacticalCadenceSeconds * BasicAiProfile.TICKS_PER_SECOND).roundToLong())
-        private set
+        internal set
     internal var economyPhaseOffset: Long = 0L
-        private set
+        internal set
     internal var tacticalPhaseOffset: Long = 0L
-        private set
-    private var pendingScheduledStep: Long? = null
+        internal set
+    internal var pendingScheduledStep: Long? = null
 
     internal fun activeCooldownSiteCount(): Int = buildPlanner?.activeCooldownCellCount() ?: 0
 

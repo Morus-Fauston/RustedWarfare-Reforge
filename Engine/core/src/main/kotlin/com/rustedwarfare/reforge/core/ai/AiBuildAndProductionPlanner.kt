@@ -52,8 +52,8 @@ internal data class PendingBuildIntent(
 class AiBuildAndProductionPlanner(
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
 ) {
-    private val reachability = AiReachabilityAndGeometry()
-    private val nonceSequence = AiNonceSequence()
+    internal val reachability = AiReachabilityAndGeometry()
+    internal val nonceSequence = AiNonceSequence()
     internal val construction = AiConstructionDispatcher(placementAdvisor, nonceSequence)
     internal val production = AiFactoryProductionDirector(placementAdvisor, reachability, nonceSequence)
     internal val economyPolicy = AiEconomyExpansionPolicy(construction, production, reachability)

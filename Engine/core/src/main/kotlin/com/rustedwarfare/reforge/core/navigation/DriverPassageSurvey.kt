@@ -8,15 +8,15 @@ import kotlin.math.floor
 /** The supplemental driver-width rule handles straight single-file throats. Each tile read
  * costs one unit. A warm answer and an unfinished query belong to one authorized terrain. */
 internal class DriverPassageSurvey private constructor(
-    private val maps: MutableMap<PlanningTerrain, MutableMap<Query, Progress>>,
+    internal val maps: MutableMap<PlanningTerrain, MutableMap<Query, Progress>>,
     private val undo: PathSearchRollback?,
 ) {
     constructor() : this(WeakHashMap(), null)
     var shortOfBudget = false
         private set
     private fun unavailable(): NarrowPassage? { shortOfBudget = true; return null }
-    private data class Query(val x: Int, val y: Int, val width: Double)
-    private class Progress(val scan: Scan, var paid: Int = 0)
+    internal data class Query(val x: Int, val y: Int, val width: Double)
+    internal class Progress(val scan: Scan, var paid: Int = 0)
     fun fork(rollback: PathSearchRollback) = DriverPassageSurvey(maps, rollback)
 
     fun at(terrain: PlanningTerrain, point: Position, width: Double, budget: PathWorkBudget): NarrowPassage? {
@@ -58,30 +58,30 @@ internal class DriverPassageSurvey private constructor(
     /** Pure work can survive a discarded step. The journaled cursor pays again before the
      * answer can affect gameplay, including on a different retry of the same failed step.
      * Zero-coroutine primitive state machine matching the exact 1-work-per-tile-read budget schedule. */
-    private class Scan(val query: Query) {
+    internal class Scan(val query: Query) {
         var throat: List<PassageCell> = emptyList()
         var produced = 0
         var finished = false
         var result: NarrowPassage? = null
 
-        private var phase: Int = 0 // 0=init-axis, 1=lo, 2=hi, 3=mouth-scan, 4=mouth-flank-lo, 5=mouth-flank-hi, 6=build-cells, 7=done
-        private var axisIndex: Int = 0 // 0=horizontal, 1=vertical
-        private var along: Int = 0
-        private var cross: Int = 0
-        private var pitch: Double = 0.0
-        private var lo: Int = 0
-        private var hi: Int = 0
-        private var clearance: Double = 0.0
-        private var mouthDir: Int = -1
-        private var station: Int = 0
-        private var scanB: Int = 0
-        private var firstStation: Int = 0
-        private var endStation: Int = 0
-        private var buildA: Int = 0
-        private var buildB: Int = 0
-        private var cells: LinkedHashSet<PassageCell>? = null
-        private var index: ArrayList<PassageCell>? = null
-        private var cellHash: Int = 0
+        internal var phase: Int = 0 // 0=init-axis, 1=lo, 2=hi, 3=mouth-scan, 4=mouth-flank-lo, 5=mouth-flank-hi, 6=build-cells, 7=done
+        internal var axisIndex: Int = 0 // 0=horizontal, 1=vertical
+        internal var along: Int = 0
+        internal var cross: Int = 0
+        internal var pitch: Double = 0.0
+        internal var lo: Int = 0
+        internal var hi: Int = 0
+        internal var clearance: Double = 0.0
+        internal var mouthDir: Int = -1
+        internal var station: Int = 0
+        internal var scanB: Int = 0
+        internal var firstStation: Int = 0
+        internal var endStation: Int = 0
+        internal var buildA: Int = 0
+        internal var buildB: Int = 0
+        internal var cells: LinkedHashSet<PassageCell>? = null
+        internal var index: ArrayList<PassageCell>? = null
+        internal var cellHash: Int = 0
 
         private fun isOpen(terrain: PlanningTerrain, horizontal: Boolean, a: Int, b: Int): Boolean {
             val x = if (horizontal) a else b

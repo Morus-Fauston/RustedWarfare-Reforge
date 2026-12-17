@@ -56,15 +56,15 @@ class AiTacticalSquadCoordinator(
     val useCohorts: Boolean = true,
 ) : AiTacticalModule {
 
-    private val reachability = AiReachabilityAndGeometry()
-    private val intelTracker = AiIntelAndThreatTracker(reachability, useCohorts)
+    internal val reachability = AiReachabilityAndGeometry()
+    internal val intelTracker = AiIntelAndThreatTracker(reachability, useCohorts)
     internal val sectors get() = intelTracker.sectors
-    private var squadLimit = 0
-    private val routes = OffensiveRoutePlanner(intelTracker, reachability)
+    internal var squadLimit = 0
+    internal val routes = OffensiveRoutePlanner(intelTracker, reachability)
     internal val routeEvents: List<RouteEvent> get() = routes.waves.events
-    private val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes, useCohorts)
-    private val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
-    private val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability, useCohorts)
+    internal val defenseAndScouting = AiDefenseAndScoutingDriver(reachability, intelTracker, routes, useCohorts)
+    internal val specialOrdnance = AiSpecialOrdnanceAndSlotDirector()
+    internal val fieldMaintenance = AiFieldMaintenanceAndRetreatDirector(placementAdvisor, reachability, useCohorts)
 
     private val fallbackUnitPartition = AiStepUnitPartition()
     private val ownAliveGrid = AiCoarseUnitGrid()
@@ -73,15 +73,15 @@ class AiTacticalSquadCoordinator(
     private val hostileBuildingGrid = AiCoarseUnitGrid()
     private val armedHostileGrid = AiCoarseUnitGrid()
 
-    private val squadOrdersByUnitId = LinkedHashMap<String, SquadOrderRecord>()
+    internal val squadOrdersByUnitId = LinkedHashMap<String, SquadOrderRecord>()
 
-    private val missions = AiSquadMissions(reachability, intelTracker, squadOrdersByUnitId)
+    internal val missions = AiSquadMissions(reachability, intelTracker, squadOrdersByUnitId)
     internal val squadStatus: Collection<SquadStatus> get() = missions.status
 
-    private var lastStagingCount: Int = 0
-    private var stagingUnchangedSinceStep: Long = 0L
-    private var lastOffensiveDispatchStep: Long = 0L
-    private var freshOffensiveWavesDispatched: Int = 0
+    internal var lastStagingCount: Int = 0
+    internal var stagingUnchangedSinceStep: Long = 0L
+    internal var lastOffensiveDispatchStep: Long = 0L
+    internal var freshOffensiveWavesDispatched: Int = 0
 
     override fun onMatchStart(context: AiMatchContext, roster: AiRosterIndex) {
         resetState()

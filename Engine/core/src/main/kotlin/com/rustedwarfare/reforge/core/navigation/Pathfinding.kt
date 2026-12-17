@@ -81,12 +81,12 @@ class ClearanceAStarPolicy internal constructor(
 
     internal data class Node(val key: PathGridKey, val g: Int, val f: Int)
     internal class FrontierEntry(var cost: Int, var parent: PathGridKey?)
-    internal class Frontier(val widthTiles: Int, heightTiles: Int) {
+    internal class Frontier(val widthTiles: Int, val heightTiles: Int) {
         val open = PriorityQueue<Node>(nodeOrder)
         val states = HashMap<PathGridKey, FrontierEntry>(256)
         private val chunkCount = ((widthTiles * heightTiles * 8) + DENSE_CHUNK_SIZE - 1) ushr DENSE_CHUNK_SHIFT
-        private val denseCosts: Array<IntArray?> = arrayOfNulls(chunkCount)
-        private val denseParents: Array<Array<PathGridKey?>?> = arrayOfNulls(chunkCount)
+        internal val denseCosts: Array<IntArray?> = arrayOfNulls(chunkCount)
+        internal val denseParents: Array<Array<PathGridKey?>?> = arrayOfNulls(chunkCount)
 
         fun denseSlot(key: PathGridKey): Int {
             if (key.initialPose || key.cornerMode != 0) return -1

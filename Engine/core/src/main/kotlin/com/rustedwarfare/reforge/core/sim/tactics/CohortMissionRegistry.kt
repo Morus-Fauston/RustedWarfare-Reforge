@@ -12,18 +12,18 @@ import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import java.util.IdentityHashMap
 
-internal class CohortMissionRegistry private constructor(
-    private val nextMissionIdByPlayer: HashMap<String, Long>,
-    private val revisionByPlayer: HashMap<String, Long>,
-    private val nextAutoBatchSeqByPlayer: HashMap<String, Long>,
-    private val nextSubmissionSeqByPlayer: HashMap<String, Long>,
+internal class CohortMissionRegistry(
+    internal val nextMissionIdByPlayer: HashMap<String, Long>,
+    internal val revisionByPlayer: HashMap<String, Long>,
+    internal val nextAutoBatchSeqByPlayer: HashMap<String, Long>,
+    internal val nextSubmissionSeqByPlayer: HashMap<String, Long>,
     val missions: LinkedHashMap<CohortMissionKey, CohortMissionRecord>,
     val unitToMissionKey: HashMap<String, CohortMissionKey>,
-    private val pendingGroupSingletons: IdentityHashMap<GroupMoveRequest, PendingCohortUnit>,
-    private val activeGroupMissions: IdentityHashMap<GroupMoveRequest, ActiveBatchBinding>,
-    private val pendingBatchSingletons: HashMap<BatchScopeKey, PendingCohortUnit>,
-    private val activeBatchMissions: HashMap<BatchScopeKey, ActiveBatchBinding>,
-    private val activePatrolAppendLegs: HashMap<PatrolAppendScopeKey, PatrolAppendBinding>,
+    internal val pendingGroupSingletons: IdentityHashMap<GroupMoveRequest, PendingCohortUnit>,
+    internal val activeGroupMissions: IdentityHashMap<GroupMoveRequest, ActiveBatchBinding>,
+    internal val pendingBatchSingletons: HashMap<BatchScopeKey, PendingCohortUnit>,
+    internal val activeBatchMissions: HashMap<BatchScopeKey, ActiveBatchBinding>,
+    internal val activePatrolAppendLegs: HashMap<PatrolAppendScopeKey, PatrolAppendBinding>,
     val formationHoldByUnit: LinkedHashMap<String, FormationHoldEntry> = LinkedHashMap(),
 ) {
     constructor() : this(

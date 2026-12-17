@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.runtime
+import com.rustedwarfare.reforge.core.sim.checkpoint.SeatRandom
 import com.rustedwarfare.reforge.core.ai.AiCohortOrders
 import com.rustedwarfare.reforge.core.ai.AiCommandSink
 import com.rustedwarfare.reforge.core.ai.AiController
@@ -19,9 +20,10 @@ import com.rustedwarfare.reforge.core.sim.economy.*
  * (`ENG-P024-001` / `ADR-019` / `ADR-020`).
  */
 internal class AiSessionHost(private val context: SimulationContext) {
-    private val aiControllers = linkedMapOf<String, AiController>()
-    private val unitSkillPoliciesByPlayer = linkedMapOf<String, LinkedHashMap<String, UnitSkillPolicy>>()
-    private val actionSequenceBySeat = HashMap<String, Long>()
+    internal val seatRandom = linkedMapOf<String, SeatRandom>()
+    internal val aiControllers = linkedMapOf<String, AiController>()
+    internal val unitSkillPoliciesByPlayer = linkedMapOf<String, LinkedHashMap<String, UnitSkillPolicy>>()
+    internal val actionSequenceBySeat = HashMap<String, Long>()
     private var aiStaticIntrospections: Map<String, AiUnitIntrospection> = emptyMap()
     private var aiInitialSpawnPointsByPlayer: Map<String, List<Position>> = emptyMap()
     internal var inAiBatchSubmission: Boolean = false
@@ -29,6 +31,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
     private var aiBatchDirtiedObservation: Boolean = false
 
     internal fun onWorldInitializing(nextScenario: Scenario) {
+        seatRandom.clear()
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
         actionSequenceBySeat.clear()
@@ -52,6 +55,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
     }
 
     internal fun onWorldClosed() {
+        seatRandom.clear()
         aiControllers.values.forEach { runCatching { it.onMatchEnd() } }
         aiControllers.clear()
         unitSkillPoliciesByPlayer.clear()
@@ -124,7 +128,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
             initialSpawnPointsByPlayer = aiInitialSpawnPointsByPlayer,
             unitDefinitions = input.unitDefinitions,
             unitIntrospections = aiStaticIntrospections,
-            random = createDeterministicAiRandom(input, pid),
+            random = createDeterministicAiRandom(input, pid).also { seatRandom[pid] = it },
             rules = rulesSummary,
             navigationTerrainLookup = { movementType ->
                 context.checkKnowledgeWorld(world)
@@ -138,10 +142,10 @@ internal class AiSessionHost(private val context: SimulationContext) {
         private val delegate: AuthorizedNavigationTerrain,
     ) : AuthorizedNavigationTerrain by delegate
 
-    private fun createDeterministicAiRandom(input: Scenario, playerId: String): kotlin.random.Random {
+    private fun createDeterministicAiRandom(input: Scenario, playerId: String): SeatRandom {
         val baseSeed = input.aiWorldSeed()
         val combined = baseSeed xor (fnv1a64(playerId) * -7046029254386353131L)
-        return kotlin.random.Random(splitMix64(combined))
+        return SeatRandom(splitMix64(combined))
     }
 
     private fun splitMix64(value: Long): Long {

@@ -26,16 +26,16 @@ internal class AiIntelAndThreatTracker(
     private val reachability: AiReachabilityAndGeometry,
     private val adaptive: Boolean = true,
 ) {
-    private val rememberedContacts = LinkedHashMap<Long, RememberedEnemyContact>()
-    private val clearedSpawnCooldownUntil = LinkedHashMap<Long, Long>()
-    private var sectorMap: TacticalSectorMap? = null
+    internal val rememberedContacts = LinkedHashMap<Long, RememberedEnemyContact>()
+    internal val clearedSpawnCooldownUntil = LinkedHashMap<Long, Long>()
+    internal var sectorMap: TacticalSectorMap? = null
     val sectors get() = checkNotNull(sectorMap)
-    private val sectorVisitedUntilStep = LinkedHashMap<Int, Long>()
-    private var sectorSweepCursor: Int = 0
-    private var fogCursor = 0
-    private var smoothedAirThreat: Double = 0.0
-    private var smoothedSubThreat: Double = 0.0
-    private var latestHints: AiTacticalProductionHints = AiTacticalProductionHints.NONE
+    internal val sectorVisitedUntilStep = LinkedHashMap<Int, Long>()
+    internal var sectorSweepCursor: Int = 0
+    internal var fogCursor = 0
+    internal var smoothedAirThreat: Double = 0.0
+    internal var smoothedSubThreat: Double = 0.0
+    internal var latestHints: AiTacticalProductionHints = AiTacticalProductionHints.NONE
 
     fun onMatchStart(context: AiMatchContext) {
         reset()

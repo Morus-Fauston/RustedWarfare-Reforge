@@ -30,7 +30,7 @@ import kotlin.math.sqrt
  *   (deepest-first fill) and exterior cells (`isInterior = false`) with topological distance from the mouth
  *   (outer wings farther from the mouth fill cleanly while keeping mouth approach open until interior saturates).
  */
-internal class PocketTopology private constructor(
+internal class PocketTopology(
     val terrain: PlanningTerrain,
     val minCol: Int,
     val minRow: Int,
@@ -40,10 +40,10 @@ internal class PocketTopology private constructor(
     val mouthShellDist: Int,
     val interiorCellCount: Int,
     val mouthCenter: Position,
-    private val topoDist: IntArray,
-    private val interiorMask: BooleanArray,
-    private val depthArr: IntArray,
-    private val mouthBandMask: BooleanArray,
+    internal val topoDist: IntArray,
+    internal val interiorMask: BooleanArray,
+    internal val depthArr: IntArray,
+    internal val mouthBandMask: BooleanArray,
 ) {
     private fun localIndex(pos: Position): Int {
         val c = floor(pos.x / terrain.tileWidth).toInt().coerceIn(0, terrain.widthTiles - 1) - minCol

@@ -62,14 +62,14 @@ internal sealed interface SandboxCreditAdjustment {
 }
 
 /** Pure candidate bookkeeping. Completion describes work; it never fabricates or publishes a unit. */
-internal class ProductionLedger private constructor(
-    private val integerBalances: Map<String, Long>?,
-    private val factories: Map<String, FactoryProductionSpec>,
-    private val queues: Map<String, List<PendingFactoryWork>> = emptyMap(),
-    private val nonces: Map<String, Set<String>> = emptyMap(),
-    private val inactive: Set<String> = emptySet(),
-    private val preciseBalances: Map<String, Double>? = null,
-    private val incomeEnabled: Boolean = false,
+internal class ProductionLedger(
+    internal val integerBalances: Map<String, Long>?,
+    internal val factories: Map<String, FactoryProductionSpec>,
+    internal val queues: Map<String, List<PendingFactoryWork>> = emptyMap(),
+    internal val nonces: Map<String, Set<String>> = emptyMap(),
+    internal val inactive: Set<String> = emptySet(),
+    internal val preciseBalances: Map<String, Double>? = null,
+    internal val incomeEnabled: Boolean = false,
 ) {
     val balances: Map<String, Long>
         get() = integerBalances ?: Collections.unmodifiableMap(

@@ -38,9 +38,9 @@ internal data class PlayerPlanningKey(
  *    on the existing `terrain` so precomputed clearance & gate-throat topology caches are never discarded.
  * 4. [fork] snapshots cache maps by value so candidate-step rollbacks leave committed caches untouched.
  */
-internal class AuthorizedTerrainSpace private constructor(
-    private val noFogPlanning: MutableMap<MovementType, CachedPlanningTerrain>,
-    private val playerPlanning: MutableMap<PlayerPlanningKey, CachedPlanningTerrain>,
+internal class AuthorizedTerrainSpace(
+    internal val noFogPlanning: MutableMap<MovementType, CachedPlanningTerrain>,
+    internal val playerPlanning: MutableMap<PlayerPlanningKey, CachedPlanningTerrain>,
 ) {
     // 2-slot allocation-free inline cache for hot `playerPlanning` lookups (`ENG-P026-006`).
     private var slot0Owner: String? = null

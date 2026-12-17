@@ -47,7 +47,7 @@ class KnowledgeSnapshot private constructor(
     val width: Int,
     val height: Int,
     val revision: Long,
-    private val ownedCells: KnowledgeCells,
+    internal val ownedCells: KnowledgeCells,
     val terrainRevision: Long = revision,
 ) {
     internal constructor(
@@ -113,7 +113,7 @@ class KnowledgeSnapshot private constructor(
 }
 
 /** Trusted host-only state: one store per player, no real-map reference or geometry producer. */
-class PlayerTerrainKnowledge private constructor(
+class PlayerTerrainKnowledge internal constructor(
     private val world: WorldHandle,
     val playerId: String,
     val width: Int,
@@ -124,13 +124,14 @@ class PlayerTerrainKnowledge private constructor(
     initialVisibleIndices: IntArray? = EMPTY_INDICES,
     initialTerrainRevision: Long = initialRevision,
     initialLastVisionArea: VisionArea? = null,
+    initialSnapshot: KnowledgeSnapshot? = null,
 ) {
     private var cells = initialCells
     private var visibleIndices: IntArray? = initialVisibleIndices
     private var revision = initialRevision
     private var terrainRevision = initialTerrainRevision
     private var lastVisionArea: VisionArea? = initialLastVisionArea
-    private var cachedSnapshot: KnowledgeSnapshot? = null
+    private var cachedSnapshot: KnowledgeSnapshot? = initialSnapshot
     private var closed = false
 
     private fun currentVisibleIndices(): IntArray =

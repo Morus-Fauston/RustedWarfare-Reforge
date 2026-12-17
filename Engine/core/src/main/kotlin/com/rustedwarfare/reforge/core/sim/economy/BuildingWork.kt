@@ -45,7 +45,7 @@ internal data class SiteCancellationChange(val ledger: ProductionLedger?, val up
 internal data class BuildingPreparation(val ready: Boolean, val events: List<Event> = emptyList())
 
 /** Immutable building-work state; complete worker activity lives on the candidate unit. */
-internal class BuildingWork private constructor(val clock: Int, val nonces: Map<String, Set<String>>) {
+internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>) {
     companion object {
         private fun nativeBay(worker: MutableUnit) = worker.definition.maintenance ==
             com.rustedwarfare.reforge.core.content.MaintenanceProfile.NATIVE_REPAIR_BAY

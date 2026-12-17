@@ -34,12 +34,12 @@ internal fun TacticalSectorMap.corridor(from: Position, to: Position): List<Int>
 /** A unit belongs to exactly one accepted offensive order. Death, transport and reassignment differ. */
 internal class AttackWaveTracker(private val intel: AiIntelAndThreatTracker) {
     private val grid get() = intel.sectors
-    private class Member(val cost: Double, var hp: Double, var position: Position)
-    private class Wave(
+    internal class Member(val cost: Double, var hp: Double, var position: Position)
+    internal class Wave(
         val from: Position, val target: Position, var path: List<Int>, val movement: MovementType,
         val members: MutableMap<String, Member>, var progressStep: Long,
     ) {
-        val initialCost = members.values.sumOf { it.cost }
+        var initialCost = members.values.sumOf { it.cost }
         var loss = 0.0
         var distance = sqrt(aiDistSq(from, target))
         var contact: Position? = null
@@ -47,14 +47,14 @@ internal class AttackWaveTracker(private val intel: AiIntelAndThreatTracker) {
         var front = from
     }
 
-    private val waves = ArrayList<Wave>()
-    private val assignments = HashMap<String, Wave>()
+    internal val waves = ArrayList<Wave>()
+    internal val assignments = HashMap<String, Wave>()
     private val alive = HashMap<String, UnitObservation>()
     private val passengers = HashSet<String>()
     val events = ArrayList<RouteEvent>()
     val blocked = LinkedHashMap<Int, BlockedApproach>()
     var pendingRecon: BlockedApproach? = null
-        private set
+        internal set
 
     fun reset() {
         waves.clear()
