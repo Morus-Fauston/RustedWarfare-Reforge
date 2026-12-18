@@ -116,9 +116,16 @@ subprojects {
         }
         source.setFrom(
             files("src/main/kotlin", "src/main/java").filter { it.isDirectory },
+            when (project.name) {
+                "scenario-test" -> files("src/test/kotlin")
+                "core", "client" -> files("src/testFixtures/kotlin")
+                else -> files()
+            },
         )
     }
 }
+
+apply(from = "scenario-test/verification.gradle.kts")
 
 tasks.register("printTestMemoryBudget") {
     doLast {

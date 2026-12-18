@@ -21,6 +21,15 @@ STORAGE = ['SandboxAssetFilesTest', 'metadata.MetadataProbeHostTest',
 
 
 def run(distribution, fixture, output, kind='all', java='java', javac='javac'):
+    root = Path(__file__).resolve().parents[2]/'Engine/android/build/test-tmp/androidHostCheck'
+    if root.resolve() != root:
+        raise ValueError('Redirected host verification directory')
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        return _run(distribution, fixture, output, kind, java, javac, Path(scratch))
+
+
+def _run(distribution, fixture, output, kind, java, javac, scratch):
     operation_started = time.monotonic()
     repo = Path(__file__).resolve().parents[2]
     distribution, fixture, output = (Path(p).resolve() for p in (distribution, fixture, output))
@@ -31,7 +40,7 @@ def run(distribution, fixture, output, kind='all', java='java', javac='javac'):
         raise ValueError('Installed shared JVM package and fixed P002 input root required')
     package_before = tree(distribution)
     output.mkdir()
-    classes = Path(tempfile.mkdtemp(prefix='reforge-android-host-'))
+    classes = Path(tempfile.mkdtemp(dir=scratch, prefix='reforge-android-host-'))
     shutil.copytree(fixture, output/'inputSnapshot')
     result = dict(status='execution-failed', backend='android-host-jvm', device=False,
                   classes=str(classes), commands=[], startedUnix=time.time(), source=source_before,
@@ -44,7 +53,8 @@ def run(distribution, fixture, output, kind='all', java='java', javac='javac'):
         try:
             with (output/(name+'.stdout.log')).open('xb') as stdout, (output/(name+'.stderr.log')).open('xb') as stderr:
                 record.update(outcome='process-call-failed', processAttempted=True, processStarted=None)
-                process = subprocess.run(record['argv'], cwd=repo, stdout=stdout, stderr=stderr, timeout=180)
+                process = subprocess.run(record['argv'], cwd=repo, stdout=stdout, stderr=stderr, timeout=180,
+                                         env=dict(os.environ, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch)))
                 record.update(exitCode=process.returncode, processStarted=True,
                               outcome='passed' if process.returncode==0 else 'failed-exit')
         except subprocess.TimeoutExpired as error:
@@ -68,11 +78,11 @@ def run(distribution, fixture, output, kind='all', java='java', javac='javac'):
             sources.append(source_root/category/'java/com/rustedwarfare/reforge/android'/Path(name.replace('.', '/')+'.java'))
         classpath = os.pathsep.join(map(str, jars))
         sourcepath = os.pathsep.join(str(source_root/p/'java') for p in ['main', 'androidTest', 'hostTest', 'test'])
-        command('compile', [javac, '--release', '17', '-encoding', 'UTF-8', '-cp', classpath,
+        command('compile', [javac, '-J-Djava.io.tmpdir='+str(scratch), '--release', '17', '-encoding', 'UTF-8', '-cp', classpath,
                             '-sourcepath', sourcepath, '-d', classes, *sources])
         runtime = os.pathsep.join([str(classes), classpath])
         def harness(name, args=(), properties=(), suffix=''):
-            command(name.replace('.', '-')+suffix, [java, '-Xmx512m', *properties,
+            command(name.replace('.', '-')+suffix, [java, '-Djava.io.tmpdir='+str(scratch), '-Xmx512m', *properties,
                 '-Dp002.inputs.dir='+str(output/'inputSnapshot'), '-cp', runtime,
                 'com.rustedwarfare.reforge.android.'+name, *args])
         if kind in ('all', 'functional'):
@@ -95,10 +105,10 @@ def run(distribution, fixture, output, kind='all', java='java', javac='javac'):
             harness('SandboxVisibilityRouteTest', [str(output/'visibility')])
             harness('SandboxVisibilityOracleTest', [str(output/'visibility'), 'all'])
         if kind in ('all', 'storage'):
-            harness('SandboxAssetFilesTest', [tempfile.mkdtemp(prefix='reforge-assets-host-')])
+            harness('SandboxAssetFilesTest', [tempfile.mkdtemp(dir=scratch, prefix='reforge-assets-host-')])
             harness('metadata.MetadataProbeHostTest', ['all'])
             harness('ownruns.OwnRunsProbeHostTest', ['all'],
-                    ['-Downruns.fixtureDir='+tempfile.mkdtemp(prefix='reforge-ownruns-host-')])
+                    ['-Downruns.fixtureDir='+tempfile.mkdtemp(dir=scratch, prefix='reforge-ownruns-host-')])
             harness('ownruns.OwnRunsDirectedAbsenceHostTest', ['all'])
         if source_before != tree(source_root) or package_before != tree(distribution):
             raise RuntimeError('Source or fixed shared package changed during host verification')

@@ -1,0 +1,31 @@
+plugins {
+    kotlin("jvm")
+}
+
+kotlin {
+    jvmToolchain(25)
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+dependencies {
+    testImplementation(kotlin("test"))
+    testImplementation(project(":core"))
+    testImplementation(project(":client"))
+    testImplementation(project(":pc"))
+    testImplementation(testFixtures(project(":core")))
+    testImplementation(testFixtures(project(":client")))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+}
+
+tasks.test {
+    dependsOn(":verifyFixturePlan")
+    useJUnitPlatform()
+    maxHeapSize = "768m"
+    maxParallelForks = 1
+    jvmArgs("-XX:ActiveProcessorCount=2", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1", "-XX:CICompilerCount=2")
+    systemProperty("verify.cleanup.failure", providers.systemProperty("verify.cleanup.failure").getOrElse("false"))
+}

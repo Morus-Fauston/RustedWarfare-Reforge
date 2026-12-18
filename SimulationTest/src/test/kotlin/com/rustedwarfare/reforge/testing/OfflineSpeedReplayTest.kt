@@ -11,11 +11,16 @@ import kotlin.test.*
 
 class OfflineSpeedReplayTest {
     @Test fun complete_fixed_nonce_chains_match_every_core_and_player_field_at_every_step() {
+        replay(listOf("naval", "heavy-mech"))
+    }
+
+    private fun replay(families: List<String>, corruptStep: Int? = null) {
         val root = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        val evidence = System.getProperty("offline.speed.evidence")?.let { Files.createDirectories(Path.of(it)) }
-            ?: Files.createTempDirectory("offline-speed-replay-")
+        val evidence = if (java.lang.Boolean.getBoolean("offline.speed.evidence")) {
+            Files.createTempDirectory("offline-speed-replay-")
+        } else null
         val reports = mutableListOf<JsonObject>()
-        for (family in listOf("naval", "heavy-mech")) {
+        for (family in families) {
             val loaded = ScenarioReader.load(root.resolve("scenarios/$family-production-ini-chain.json"),
                 root.resolve("contracts/$family-production-ini-chain.json"))
             // Archive the existing authorized player projection too; do not alter the loaded core rules.
@@ -26,13 +31,14 @@ class OfflineSpeedReplayTest {
             var baseline: List<String>? = null
             for (rate in OfflineStepClock.Rate.entries) {
                 val clock = OfflineStepClock().apply { setRate(rate) }
+                val expected = baseline
                 val digests = mutableListOf<String>()
                 var frames = 0
                 var index = 0
                 var productionStep: Long? = null
                 var projectileBirths = 0
-                val path = evidence.resolve("$family-${rate.multiplier}x.jsonl")
-                Files.newBufferedWriter(path, CREATE_NEW).use { writer ->
+                val path = evidence?.resolve("$family-${rate.multiplier}x.jsonl")
+                path?.let { Files.newBufferedWriter(it, CREATE_NEW) }.use { writer ->
                     CoreAdapter(input).use { core ->
                         core.initial()
                         while (index < input.steps.size) {
@@ -52,11 +58,11 @@ class OfflineSpeedReplayTest {
                                 val row = obj("stepIndex" to n(step.stepIndex), "actions" to array(results),
                                     "core" to observation.json(), "players" to core.playerViews())
                                 val serialized = row.toString()
-                                writer.write(serialized); writer.newLine()
+                                writer?.apply { write(serialized); newLine() }
                                 val digest = MessageDigest.getInstance("SHA-256").digest(serialized.toByteArray(Charsets.UTF_8))
                                     .joinToString("") { "%02x".format(it.toInt() and 255) }
-                                baseline?.let { assertEquals(it[index], digest, "$family ${rate.multiplier}x step ${step.stepIndex}; full raw snapshots preserved") }
-                                digests += digest
+                                if (expected == null) digests += if (index == corruptStep) "injected divergence" else digest
+                                else assertEquals(expected[index], digest, "$family ${rate.multiplier}x step ${step.stepIndex}")
                                 index++
                             }
                             assertTrue(frame.executedSteps in 1..8)
@@ -75,6 +81,11 @@ class OfflineSpeedReplayTest {
                     "scope" to s("Complete fixed-nonce CoreAdapter plus actual host clock; exact full snapshots, no ID/numeric normalization, no native or wall-clock performance claim"))
             }
         }
-        Files.writeString(evidence.resolve("summary.json"), array(reports).toString(), CREATE_NEW)
+        evidence?.let { Files.writeString(it.resolve("summary.json"), array(reports).toString(), CREATE_NEW) }
+    }
+
+    @Test fun reportsTheExactDivergentStep() {
+        val failure = assertFailsWith<AssertionError> { replay(listOf("naval"), corruptStep = 17) }
+        assertTrue(failure.message.orEmpty().contains("naval 2x step 17"))
     }
 }

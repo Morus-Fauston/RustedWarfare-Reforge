@@ -367,14 +367,14 @@ val sandboxHostChecks = listOf(
         javaLauncher.set(hostToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
         maxHeapSize = "256m"
         args("all")
+        val scratch = layout.buildDirectory.dir("test-tmp/$taskName")
         if (entry.endsWith(".OwnRunsProbeHostTest")) {
             doFirst {
-                // Existing real-filesystem harness requires a fresh system-Temp subtree and retains it.
-                systemProperty("ownruns.fixtureDir", Files.createTempDirectory("s04-ownruns-gradle-").toString())
+                systemProperty("ownruns.fixtureDir", Files.createTempDirectory(scratch.get().asFile.toPath(), "s04-ownruns-gradle-").toString())
             }
         } else if (entry.endsWith(".SandboxAssetFilesTest")) {
             doFirst {
-                val fixture = Files.createTempDirectory("s04-assets-gradle-")
+                val fixture = Files.createTempDirectory(scratch.get().asFile.toPath(), "s04-assets-gradle-")
                 setArgs(listOf(fixture.toString()))
                 logger.lifecycle("Sandbox asset host fixture: $fixture")
             }

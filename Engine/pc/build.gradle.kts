@@ -71,23 +71,6 @@ tasks.test {
     // Recycle the worker periodically so cumulative LWJGL3/GLFW/FreeType & Steam-pack tests stay within 768m.
     maxParallelForks = 1
     forkEvery = 25L
-    val repoRoot = rootProject.projectDir.parentFile
-    val privateP001 = repoRoot.resolve("TestLab/local/P001-移动沙盒输入")
-    val fallbackP001 = repoRoot.resolve("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入")
-    systemProperty(
-        "p001.inputs.dir",
-        System.getProperty("p001.inputs.dir")
-            ?: (if (privateP001.isDirectory) privateP001 else fallbackP001).absolutePath,
-    )
-    systemProperty(
-        "public.fixtures.dir",
-        System.getProperty("public.fixtures.dir")
-            ?: repoRoot.resolve("SimulationTest/public/inputs").absolutePath,
-    )
-    systemProperty(
-        "repo.root",
-        System.getProperty("repo.root") ?: repoRoot.absolutePath,
-    )
     System.getProperties().stringPropertyNames()
         .filter {
             it.startsWith("eng.p026.") ||

@@ -131,18 +131,7 @@ tasks.named<org.gradle.jvm.application.tasks.CreateStartScripts>("startScripts")
 subprojects {
     layout.buildDirectory.set(rootProject.layout.buildDirectory.dir(name))
 }
-gradle.projectsEvaluated {
-    val publicInputs = System.getProperty("public.inputs.dir")
-    if (publicInputs != null) {
-        allprojects {
-            tasks.withType<Test>().configureEach {
-                systemProperty("p001.inputs.dir", publicInputs)
-                systemProperty("public.fixtures.dir", rootProject.file("public/inputs").absolutePath)
-                systemProperty("repo.root", rootProject.projectDir.parentFile.absolutePath)
-            }
-        }
-    }
-}
+apply(from = "../Engine/scenario-test/verification.gradle.kts")
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "768m"
@@ -179,6 +168,7 @@ tasks.test {
         configuredForks.get().coerceAtMost(simulationHardPerModuleCap)
     }
     systemProperty("repo.root", System.getProperty("repo.root") ?: projectDir.parentFile.absolutePath)
+    systemProperty("offline.speed.evidence", System.getProperty("offline.speed.evidence", "false"))
     System.getProperty("evidence.dir")?.let { systemProperty("evidence.dir", it) }
 }
 
