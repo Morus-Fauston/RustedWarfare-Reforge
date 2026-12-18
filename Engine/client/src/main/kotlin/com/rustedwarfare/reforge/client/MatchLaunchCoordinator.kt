@@ -256,25 +256,26 @@ internal class MatchLaunchCoordinator(
 
     // Keep the current world, generation and controls until the loader has rechecked
     // all sources and prepared the replacement. A failed load must leave a playable game.
-    private var replacement: SavedGame? = null
+    private var replacement: SandboxLoad? = null
     val preparingReplacement get() = replacement != null
 
     fun resumeSave(game: SavedGame) {
         check(!loading)
         if (!inGameScreen.hasSession) return requestLoad(null, game)
-        replacement = game
-        loading = true
-        loadingDrawn = false
         try {
-            prepare(resumeConfiguration(game))
+            val config = resumeConfiguration(game)
+            replacement = launch.planReplacement(config, game)
+            loading = true
+            loadingDrawn = false
+            prepare(config)
         } catch (failure: Exception) {
-            cancelReplacement()
+            if (replacement == null) game.close() else cancelReplacement()
             throw failure
         }
     }
 
     fun cancelReplacement() {
-        val game = replacement ?: return
+        val game = replacement?.resume ?: return
         replacement = null
         loader.cancel()
         game.close()
@@ -324,16 +325,12 @@ internal class MatchLaunchCoordinator(
             visuals = visualState?.selection ?: launch.configuration.visuals,
             contentPack = game.pack, testScenario = null,
             skirmishMapPath = config.tmxPath, skirmishMapName = config.mapDisplayName,
-            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config,
+            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config, resumedMap = game.entry,
         )
     }
 
     private fun resumeRequest(game: SavedGame): SandboxLoad {
         qualification.cancel()
-        if (!launch.canEdit) {
-            launch.exit()
-            appShell.returnToLobby()
-        }
         lastSkirmishLaunchConfig = game.launch
         launch.configure(resumeConfiguration(game))
         return launch.start().copy(resume = game)
@@ -363,6 +360,7 @@ internal class MatchLaunchCoordinator(
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
                     catalogScenarioId = catalog?.entry?.id,
                     skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
+                    resumedMap = null,
                 ))
                 launch.start()
             } else {
@@ -423,30 +421,18 @@ internal class MatchLaunchCoordinator(
             loader.pollPrepared()?.fold(
                 onSuccess = { loaded ->
                     try {
-                        replacement?.let { game ->
-                            replacement = null
-                            val request = resumeRequest(game)
-                            closeMatchResources()
-                            generation = request.generation
-                            activeRoot = request.configuration.root
-                            pendingLoad = request
-                            appShell.beginLoading()
-                        }
-                        val request = pendingLoad ?: return@fold
-                        if (outGameShell.screensInitialized) {
-                            outGameShell.settingsScreen.dismissAllModals()
-                            outGameShell.settingsScreen.inMatchMode = false
-                        }
+                        val request = replacement ?: pendingLoad ?: return@fold
                         inGameScreen.activateLoadedMatch(
                             loaded = loaded,
                             request = request,
-                            generation = generation,
-                            activeRoot = activeRoot,
+                            generation = request.generation,
+                            activeRoot = request.configuration.root,
+                            onResourcesPrepared = { beginActivation(request) },
                             resolvedMatchTheme = composeUiThemeForVisuals(loaded.visuals),
                             battlefieldWidth = battlefieldWidth,
                             battlefieldHeight = battlefieldHeight,
                             viewport = viewport,
-                            activeDisplayName = request.resume?.launch?.mapDisplayName ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
+                            activeDisplayName = request.configuration.resumedMap?.let { request.configuration.skirmishMapName } ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
                                 ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
                             followScriptedCamera = nextLoadFollowScriptedCamera,
                             visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
@@ -483,6 +469,25 @@ internal class MatchLaunchCoordinator(
                 },
                 onFailure = { failLoad(it) },
             )
+        }
+    }
+
+    private fun beginActivation(request: SandboxLoad) {
+        if (replacement === request) {
+            launch.beginReplacement(request)
+            replacement = null
+            qualification.cancel()
+            appShell.returnToLobby()
+            closeMatchResources()
+            lastSkirmishLaunchConfig = request.configuration.skirmishLaunchConfig
+            generation = request.generation
+            activeRoot = request.configuration.root
+            pendingLoad = request
+            appShell.beginLoading()
+        }
+        if (outGameShell.screensInitialized) {
+            outGameShell.settingsScreen.dismissAllModals()
+            outGameShell.settingsScreen.inMatchMode = false
         }
     }
 
@@ -568,7 +573,8 @@ internal class MatchLaunchCoordinator(
         }
         val cfg = lastSkirmishLaunchConfig
         if (cfg != null) {
-            val mapEntry = request.resume?.entry ?: if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap
+            val mapEntry = request.configuration.resumedMap?.takeIf { it.id == cfg.mapId }
+                ?: if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap
             return MatchLoadingSummary.fromLaunchConfig(cfg, mapEntry, tipIndex = loadingTipCounter)
         }
         val selTmx = skirmishMapState.selected

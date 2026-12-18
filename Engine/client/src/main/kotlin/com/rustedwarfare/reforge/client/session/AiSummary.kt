@@ -14,7 +14,7 @@ internal class AiSummary(
     fun line(unit: UnitObservation?): String? {
         val perspective = session.spectatorViewPlayerId
         val viewer = unit?.ownerPlayerId ?: perspective
-        val player = if (session.isPostMatchFullMapReplay && viewer !in seats) {
+        val player = if (session.isPostMatchFullMapReplay && unit == null && viewer !in seats) {
             seats.keys.firstOrNull() ?: return null
         } else viewer ?: return null
         val bot = seats[player] ?: return null

@@ -53,7 +53,7 @@ class CheckpointContinuityTest {
         return sink.toByteArray()
     }
 
-    private fun sample(ctx: SimulationContext, step: Long): Map<String, String> {
+    internal fun sample(ctx: SimulationContext, step: Long): Map<String, String> {
         val frame = ctx.advance(Step(step, 1.0, "sim-tick"))
         val trace = ctx.drainStepDiagnostics(ctx.world)
         val actions = trace.submissions

@@ -408,6 +408,8 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             "selectedCount" to inGameSnap["selectedCount"],
             "p1AliveCount" to inGameSnap["p1AliveCount"],
             "keyF3" to Input.Keys.F3,
+            "keyF5" to Input.Keys.F5,
+            "keyF9" to Input.Keys.F9,
             "keyH" to Input.Keys.H,
             "debugLayer" to inGameSnap["debugLayer"],
             "visualAssets" to inGameSnap["visualAssets"],

@@ -11,6 +11,7 @@ import java.io.DataOutputStream
 /** A launch may only name a map already known to the local map picker. */
 internal fun CheckpointWriter.writeLaunch(config: SkirmishLaunchConfig) = with(config) {
     string(mapId)
+    string(mapDisplayName)
     int(maxSpawns)
     string(winMode.name)
     string(winConditionFallbackNoticeKey.orEmpty())
@@ -44,7 +45,7 @@ internal fun CheckpointWriter.writeLaunch(config: SkirmishLaunchConfig) = with(c
 internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): SkirmishLaunchConfig {
     val entry = maps.getValue(string())
     return SkirmishLaunchConfig(
-        mapId = entry.id, mapSlug = entry.slug, mapDisplayName = entry.localizedTitle(),
+        mapId = entry.id, mapSlug = entry.slug, mapDisplayName = string(),
         tmxPath = entry.tmxPath, catalogSceneId = entry.catalogSceneId,
         maxSpawns = int(), winMode = SkirmishWinMode.valueOf(string()),
         winConditionFallbackNoticeKey = string().ifEmpty { null },

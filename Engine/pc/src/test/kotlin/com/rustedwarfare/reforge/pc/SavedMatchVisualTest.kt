@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.client.session.*
 import com.rustedwarfare.reforge.client.render.MapCamera
 import com.rustedwarfare.reforge.client.save.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
-import com.rustedwarfare.reforge.core.sim.ActionResult
+import com.rustedwarfare.reforge.core.sim.*
 import org.junit.jupiter.api.Tag
 import java.nio.file.Files
 import java.nio.file.Path
@@ -90,8 +90,15 @@ class SavedMatchVisualTest {
                         override fun close() = Unit
                     }
                 }
+                var rejectGraphics = false
+                val evidence = ClientEvidence { kind, _ ->
+                    if (rejectGraphics && kind == "load-graphics-ready") {
+                        rejectGraphics = false
+                        error("Injected failure during graphics preparation")
+                    }
+                }
                 val screen = BootstrapScreen(
-                    initialRoot = core, evidence = ClientEvidence.NONE, touchControls = false, visualSettings = settings,
+                    initialRoot = core, evidence = evidence, touchControls = false, visualSettings = settings,
                     soundFactory = sounds, development = true, initialContent = false, openSetup = true,
                     userSettingsStore = store,
                 )
@@ -105,6 +112,7 @@ class SavedMatchVisualTest {
                     disableAudio(true)
                 }
                 val app = object : ApplicationAdapter() {
+                    var previousGeneration = 0L
                     var frames = 0
                     var phase = 0
                     var savedCamera: MapCamera? = null
@@ -215,8 +223,24 @@ class SavedMatchVisualTest {
                                     check(screen.saveControls.allowed)
                                     repeat(150) { live.tick() }
                                     val mine = live.observation.units.first { it.alive && it.ownerPlayerId == live.localPlayerId }
-                                    live.selectionController.restoreGroups(List(10) { listOf(mine.unitId) })
-                                    screen.setCameraForAutomation(mine.position.x, mine.position.y, 1.6)
+                                    val x = mine.position.x - 160
+                                    val y = mine.position.y
+                                    val request = live.submitSandboxBatch(SandboxCommand.SpawnBatch(List(8) { n ->
+                                        val start = Position(x - 96 + 64 * (n % 4), y + 105 + 54 * (n / 4))
+                                        SandboxCommand.Deployment("wing$n", SandboxCommand.Spawn("hoverTank", start,
+                                            live.localPlayerId, -90.0))
+                                    }))
+                                    live.tick()
+                                    val receipt = checkNotNull(live.sandboxReceipt(request.sequence))
+                                    check(receipt.status == SandboxCommandStatus.APPLIED) { receipt.toString() }
+                                    val wing = receipt.generated.values.toList()
+                                    assertEquals(8, wing.size)
+                                    live.selectionController.restoreGroups(List(10) { wing })
+                                    val line = FormationSpec(Position(x - 150, y - 185), Position(x + 150, y - 185),
+                                        FormationShape.LINE)
+                                    check(live.deployFormation(line, members = wing.toSet()) is ActionResult.Accepted)
+                                    repeat(42) { live.tick() }
+                                    screen.setCameraForAutomation(x, y, 2.1)
                                     savedCamera = screen.inGameScreen.graphics!!.projection.camera
                                     key(Input.Keys.F5)
                                     check(Files.exists(directory.resolve("slot-1.sav")))
@@ -249,15 +273,28 @@ class SavedMatchVisualTest {
                                     check(screen.launchCoordinator.preparingReplacement && live.isOpen)
                                     key(Input.Keys.ESCAPE)
                                     check(!screen.launchCoordinator.loading && live.isOpen)
+                                    previousGeneration = screen.launchCoordinator.generation
+                                    rejectGraphics = true
                                     key(Input.Keys.F9)
                                     check(screen.launchCoordinator.preparingReplacement && live.isOpen)
                                 }
                                 2 -> {
+                                    check(!rejectGraphics)
+                                    check(original.isOpen && screen.activeMatchSession === original)
+                                    assertEquals(previousGeneration, screen.launchCoordinator.generation)
+                                    val step = original.nextStep
+                                    original.tick()
+                                    assertEquals(step + 1, original.nextStep)
+                                    manifest += "graphics failure kept generation=$previousGeneration tick=$step"
+                                    key(Input.Keys.F9)
+                                    check(screen.launchCoordinator.preparingReplacement)
+                                }
+                                3 -> {
                                     val live = checkNotNull(screen.activeMatchSession)
                                     check(live !== original && !original.isOpen)
                                     check(!screen.inGameScreen.stepClock.isPaused && screen.inGameScreen.stepClock.rate == OfflineStepClock.Rate.NORMAL)
                                     assertEquals(savedCamera, screen.inGameScreen.graphics!!.projection.camera)
-                                    assertEquals(List(10) { 1 }, (0..9).map(live::groupCount))
+                                    assertEquals(List(10) { 8 }, (0..9).map(live::groupCount))
                                     screen.launchCoordinator.leaveMatch()
                                     before = Files.readAllBytes(directory.resolve("autosave.sav"))
                                     screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
@@ -274,21 +311,35 @@ class SavedMatchVisualTest {
                                     pressRow(1)
                                     check(screen.launchCoordinator.loading)
                                 }
-                                3 -> {
+                                4 -> {
                                     val live = checkNotNull(screen.activeMatchSession)
                                     assertEquals(savedCamera, screen.inGameScreen.graphics!!.projection.camera)
-                                    assertEquals(List(10) { 1 }, (0..9).map(live::groupCount))
-                                    both("restored", "camera=$savedCamera groups=10")
+                                    assertEquals(List(10) { 8 }, (0..9).map(live::groupCount))
+                                    live.selectionController.recallGroup(0)
+                                    fun formation() = live.observation.units.filter { it.unitId in live.selectedIds }
+                                    val start = formation().associate { it.unitId to it.position }
+                                    assertEquals(8, start.size)
+                                    repeat(16) { live.tick() }
+                                    val moving = formation().count { it.position != start[it.unitId] && it.moveTarget != null }
+                                    check(moving > 0)
+                                    both("restored", "camera=$savedCamera groups=10 selected=8 advancing=$moving")
                                     check(live.surrender() is ActionResult.Accepted)
                                     repeat(10) { if (!live.isMatchFinished) live.tick() }
                                     check(live.enterPostMatchFullMapReplay())
                                     screen.render()
                                     screen.inGameScreen.settlementOverlay.collapseToSpectate()
+                                    live.selectionController.clearSelection()
                                     key(Input.Keys.F3)
                                     check(screen.inGameScreen.debugLayerState.enabled)
                                     val summary = checkNotNull(live.aiSummary.line(null))
                                     check("unknown" !in summary)
                                     both("replay", summary)
+                                    val mapId = checkNotNull(screen.launchCoordinator.lastSkirmishLaunchConfig).mapId
+                                    val other = OutGameMapCatalog.entries().first { it.id != mapId }
+                                    screen.skirmishLobbyScreen.lobbyState.selectMapEntry(other)
+                                    screen.launchCoordinator.requestLoad()
+                                    assertEquals(mapId, screen.matchLoadingScreen.currentSummary?.mapId)
+                                    manifest += "restart=$mapId lobby=${other.id}"
                                     screen.launchCoordinator.leaveMatch()
                                     check(before.contentEquals(Files.readAllBytes(directory.resolve("autosave.sav"))))
                                     screen.showStartupPage(BootstrapScreen.StartupPage.DEVELOPMENT)
@@ -297,7 +348,7 @@ class SavedMatchVisualTest {
                                     screen.launchCoordinator.launchFromTestScenes(followScriptedCamera = false)
                                     check(screen.launchCoordinator.loading)
                                 }
-                                4 -> {
+                                5 -> {
                                     val fixed = checkNotNull(screen.activeMatchSession)
                                     check(!screen.saveControls.allowed)
                                     val quick = Files.readAllBytes(directory.resolve("slot-1.sav"))

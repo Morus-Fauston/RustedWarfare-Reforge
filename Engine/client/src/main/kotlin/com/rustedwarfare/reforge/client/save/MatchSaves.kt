@@ -123,7 +123,8 @@ internal class MatchSaves(
             }
             val game = result.value ?: return result
             val header = requireNotNull(result.header)
-            if (header.mapId != game.launch.mapId || header.matchMode != game.launch.saveMode ||
+            if (header.mapId != game.launch.mapId || header.mapTitle != game.launch.mapDisplayName ||
+                header.matchMode != game.launch.saveMode ||
                 header.stepIndex != game.match.nextStep - 1) return SaveLoadResult(SaveCompatibilityStatus.CORRUPTED)
             pending = null
             return result

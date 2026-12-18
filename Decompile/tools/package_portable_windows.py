@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -660,6 +661,61 @@ def _bridge_send(
     raise TimeoutError(f"Timed out waiting for portable smoke test response #{req_id}")
 
 
+def portable_save_step(file: Path) -> int:
+    data = file.read_bytes()
+    if (len(data) < 76 or data[:8] != b"RWRESAVE" or hashlib.sha256(data[:-32]).digest() != data[-32:]
+            or zlib.crc32(data[:-36]) != int.from_bytes(data[-36:-32], "big")):
+        raise RuntimeError(f"Invalid quick save signature: {file}")
+    version, size = struct.unpack_from(">II", data, 8)
+    if version != 1 or not 1 <= size <= min(65536, len(data) - 76):
+        raise RuntimeError(f"Invalid quick save header: {file}")
+    header = json.loads(data[16:16 + size].decode("utf-8"))
+    if header["slotId"] != "slot-1" or struct.unpack_from(">I", data, 16 + size)[0] != len(data) - 56 - size:
+        raise RuntimeError(f"Unexpected quick save contents: {file}")
+    return int(header["stepIndex"])
+
+
+def check_save_locations(root: Path) -> None:
+    saves = root / "userdata" / "RustedWarfare-Reforge" / "saves"
+    leaks = [p for p in root.rglob("*.sav*") if p.is_file() and p.parent != saves]
+    if leaks:
+        raise RuntimeError(f"Portable saves outside userdata: {leaks[:5]}")
+
+
+def exercise_quick_save(send: Any, root: Path, current: dict[str, Any]) -> dict[str, Any]:
+    generation = int(current["generation"])
+    target = root / "userdata" / "RustedWarfare-Reforge" / "saves" / "slot-1.sav"
+
+    def press(name: str) -> None:
+        result = send({"action": "key", "keycode": current[name], "generation": generation})
+        if not result["input"]["downConsumed"]:
+            raise RuntimeError(f"Portable input ignored: {name}")
+
+    def wait_for(after: int, replaced: bool) -> dict[str, Any]:
+        deadline = time.monotonic() + 90.0
+        while time.monotonic() < deadline:
+            state = send({"action": "status"})
+            if state.get("loadError"):
+                raise RuntimeError(f"Portable reload failed: {state['loadError']}")
+            if (state.get("hasSession") and not state.get("loading") and int(state.get("stepIndex") or 0) > after
+                    and (int(state["generation"]) > generation if replaced else int(state["generation"]) == generation)):
+                return state
+            time.sleep(0.05)
+        raise TimeoutError(f"Portable match did not advance past step {after} (reload={replaced})")
+
+    press("keyF5")
+    first = portable_save_step(target)
+    wait_for(first, False)
+    press("keyF5")
+    second = portable_save_step(target)
+    if not int(current["stepIndex"]) <= first < second or portable_save_step(target.with_suffix(".sav.bak")) != first:
+        raise RuntimeError("Portable quick save did not rotate to the expected backup")
+    press("keyF9")
+    resumed = wait_for(second, True)
+    return {"slot": target.relative_to(root).as_posix(), "savedStep": second, "backupStep": first,
+            "resumedStep": resumed["stepIndex"], "fromGeneration": generation, "toGeneration": resumed["generation"]}
+
+
 def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path | None = None) -> dict[str, Any]:
     source_desc = str(zip_path) if zip_path is not None else str(target_dir)
     print(f"[6/6] Running real-GL offscreen native .exe smoke test from relocated Chinese+space copy ({source_desc}) ...")
@@ -757,6 +813,7 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
                 if match_st is None:
                     raise TimeoutError("Native .exe smoke test never entered running match")
 
+                quick_save = exercise_quick_save(send, run_dir, match_st)
                 send({"action": "close"})
                 try:
                     proc.wait(timeout=20)
@@ -781,6 +838,7 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
             raise RuntimeError(
                 f"Portable native .exe leaked files into external LOCALAPPDATA canary: {canary_entries[:10]}"
             )
+        check_save_locations(run_dir)
         portable_userdata = run_dir / "userdata" / "RustedWarfare-Reforge"
         if not portable_userdata.is_dir():
             raise RuntimeError(f"Expected portable userdata directory to be populated: {portable_userdata}")
@@ -801,6 +859,7 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
             "mapId": summary.get("mapId"),
             "canaryLocalAppDataFiles": 0,
             "portableUserdataPopulated": True,
+            "quickSave": quick_save,
         }
 
 

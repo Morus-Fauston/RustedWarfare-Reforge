@@ -501,6 +501,7 @@ internal class InGameMatchScreen(
         followScriptedCamera: Boolean,
         visualSettingsDiagnostics: Map<String, Any?>,
         onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
+        onResourcesPrepared: () -> Unit,
         onCompleteLaunchGeneration: () -> Unit,
     ) = lifecycleController.activateLoadedMatch(
         loaded = loaded,
@@ -515,6 +516,7 @@ internal class InGameMatchScreen(
         followScriptedCamera = followScriptedCamera,
         visualSettingsDiagnostics = visualSettingsDiagnostics,
         onRememberVisualsAndTheme = onRememberVisualsAndTheme,
+        onResourcesPrepared = onResourcesPrepared,
         onCompleteLaunchGeneration = onCompleteLaunchGeneration,
     )
 

@@ -32,6 +32,23 @@ class MatchSavesTest {
         }
     }
 
+    @Test fun bundledMapSurvivesLanguageChange() {
+        val before = UiStrings.currentLanguage
+        try {
+            UiStrings.currentLanguage = UiLanguage.ZH
+            play(false) { live, config ->
+                saves.write("slot-1", live, camera, config)
+                UiStrings.currentLanguage = UiLanguage.EN
+                assertNotEquals(config.mapDisplayName, entry.localizedTitle())
+                val result = saves.read("slot-1")
+                assertNotNull(result.value, result.status.toString()).use {
+                    assertEquals(config, it.launch)
+                    assertEquals(live.scenario.scenarioId, it.match.scenario.scenarioId)
+                }
+            }
+        } finally { UiStrings.currentLanguage = before }
+    }
+
     @Test fun cameraTenGroupsAndNextWorldStepSurviveBothLaunchModes() {
         for (free in listOf(false, true)) play(free) { live, config ->
             val mine = live.observation.units.first { it.alive && it.ownerPlayerId == live.localPlayerId }
@@ -233,6 +250,8 @@ class MatchSavesTest {
         assertFalse(saves.auto(live, camera, config, leaving = true))
         assertTrue(live.enterPostMatchFullMapReplay())
         assertFalse("unknown" in assertNotNull(live.aiSummary.line(target)))
+        assertNotNull(live.aiSummary.line(null))
+        assertNull(live.aiSummary.line(target.copy(ownerPlayerId = live.localPlayerId)))
         assertFalse(saves.auto(live, camera, config, leaving = true))
         assertContentEquals(fighting, Files.readAllBytes(file))
     }

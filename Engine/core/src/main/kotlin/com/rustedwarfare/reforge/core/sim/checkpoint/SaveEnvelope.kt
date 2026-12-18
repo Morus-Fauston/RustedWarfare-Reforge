@@ -7,6 +7,7 @@ import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -43,7 +44,9 @@ internal object SaveEnvelope {
         data.writeInt(bytes.size)
         data.write(bytes)
         val compressed = ByteArrayOutputStream()
-        val gzip = GZIPOutputStream(LimitedOutput(compressed, MAX_COMPRESSED))
+        val gzip = object : GZIPOutputStream(LimitedOutput(compressed, MAX_COMPRESSED), 65536) {
+            init { def.setLevel(java.util.zip.Deflater.BEST_SPEED) }
+        }
         DataOutputStream(LimitedOutput(gzip, MAX_RAW).buffered()).use { CheckpointWriter(it).encode() }
         data.writeInt(compressed.size())
         compressed.writeTo(data)
@@ -55,15 +58,18 @@ internal object SaveEnvelope {
     }
 
     private fun header(data: DataInputStream, size: Long, slot: String): SaveSlotHeader {
-        require(data.readLong() == MAGIC)
-        if (data.readInt() != FORMAT) throw UnsupportedFormat()
-        val length = data.readInt()
+        val prefix = ByteBuffer.wrap(ByteArray(16).also(data::readFully))
+        require(prefix.long == MAGIC)
+        if (prefix.int != FORMAT) throw UnsupportedFormat()
+        val length = prefix.int
         require(length in 1..MAX_HEADER && size - FIXED - length in MIN_GZIP..MAX_COMPRESSED)
         return SaveSlotHeader.decode(ByteArray(length).also(data::readFully)).also { require(it.slotId == slot) }
     }
 
     fun scan(path: Path, slot: String): SaveSlotHeader =
-        DataInputStream(Files.newInputStream(path)).use { header(it, Files.size(path), slot) }
+        FileChannel.open(path).use { channel ->
+            header(DataInputStream(Channels.newInputStream(channel)), channel.size(), slot)
+        }
 
     /** Verify the entire envelope before invoking a decoder or mounting a world. */
     fun verify(path: Path, slot: String): Pair<SaveSlotHeader, ByteArray> =
@@ -85,7 +91,7 @@ internal object SaveEnvelope {
         }
 
     fun <T> decode(payload: ByteArray, read: CheckpointReader.() -> T): T {
-        val gzip = GZIPInputStream(payload.inputStream())
+        val gzip = GZIPInputStream(payload.inputStream(), 65536)
         return DataInputStream(LimitedInput(gzip).buffered()).use { input ->
             CheckpointReader(input).read().also { require(input.read() == -1) }
         }

@@ -44,7 +44,7 @@ class SkirmishPacingTest {
     }
 
     companion object {
-        private fun scenario(): Scenario {
+        internal fun scenario(): Scenario {
             val starts = listOf(25 to 25, 160 to 25, 310 to 25, 25 to 310, 160 to 310, 310 to 310)
             val armies = starts.flatMapIndexed { i, (x, y) ->
                 List(12) { n ->

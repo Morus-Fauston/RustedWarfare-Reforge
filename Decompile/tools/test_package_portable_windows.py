@@ -261,6 +261,33 @@ class PackagePortableWindowsTest(unittest.TestCase):
             pkg._remove_tree_force(dst)
             self.assertFalse(dst.exists())
 
+    def test_portable_slot_requires_an_intact_quick_save_and_isolated_location(self) -> None:
+        import hashlib
+        import json
+        import struct
+        import zlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saves = root / "userdata" / "RustedWarfare-Reforge" / "saves"
+            saves.mkdir(parents=True)
+            file = saves / "slot-1.sav"
+            header = json.dumps({"slotId": "slot-1", "stepIndex": 37}).encode()
+            data = b"RWRESAVE" + struct.pack(">II", 1, len(header)) + header
+            data += struct.pack(">I", 20) + bytes(20)
+            data += struct.pack(">I", zlib.crc32(data))
+            signed = data + hashlib.sha256(data).digest()
+            file.write_bytes(signed)
+            self.assertEqual(37, pkg.portable_save_step(file))
+            pkg.check_save_locations(root)
+            (root / "other.sav.bak").write_bytes(signed)
+            with self.assertRaises(RuntimeError):
+                pkg.check_save_locations(root)
+            for bad in (signed[:-1], signed[:24], b"", signed[:-1] + bytes([signed[-1] ^ 1])):
+                file.write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    pkg.portable_save_step(file)
+
     def test_advance_main_menu_dismisses_touch_onboarding_and_retries_skirmish_with_throttle(self) -> None:
         now = [0.0]
         sent_actions: list[dict[str, object]] = []

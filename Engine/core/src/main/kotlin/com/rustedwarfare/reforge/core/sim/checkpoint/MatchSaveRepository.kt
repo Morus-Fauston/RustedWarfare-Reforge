@@ -131,9 +131,9 @@ class MatchSaveRepository internal constructor(
         slots.map { slot ->
             val main = file(slot)
             val backup = file(slot, ".bak")
-            if (Files.notExists(main) && Files.notExists(backup)) SaveSlotSummary(slot, null, null)
-            else inspect(slot, main, rules, false) ?: inspect(slot, backup, rules, true)
-                ?: SaveSlotSummary(slot, null, SaveCompatibilityStatus.CORRUPTED)
+            inspect(slot, main, rules, false) ?: inspect(slot, backup, rules, true)
+                ?: if (Files.notExists(main) && Files.notExists(backup)) SaveSlotSummary(slot, null, null)
+                else SaveSlotSummary(slot, null, SaveCompatibilityStatus.CORRUPTED)
         }
     }
 
