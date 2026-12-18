@@ -191,6 +191,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             originalDirectoryProvider = { screen.packSettings.currentOriginalDirectory() },
             soundSink = screen.outGameSoundSink,
         ).also {
+            it.onLoadMatch = { screen.saveControls.show(false) }
             screen.stage.addActor(it)
             created += { it.close() }
         }

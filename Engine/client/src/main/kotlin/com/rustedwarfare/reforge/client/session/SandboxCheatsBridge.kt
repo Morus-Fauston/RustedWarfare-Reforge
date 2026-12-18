@@ -21,8 +21,8 @@ internal class SandboxCheatsBridge(
     private val evidence: ClientEvidence,
     private val nextStepProvider: () -> Long,
 ) {
-    private var commandSequence = 0L
-    private val pendingSandboxRequests = linkedMapOf<Long, SandboxCommandRequest>()
+    private var commandSequence = commandHost.highestRequestSequence
+    private val pendingSandboxRequests = commandHost.queuedRequests.associateByTo(linkedMapOf()) { it.sequence }
     private val bridgeSequences = linkedMapOf<String, Long>()
     private val deployedProjectileIds = linkedSetOf<Long>()
 

@@ -46,6 +46,8 @@ internal interface InGameHudCallbacks {
     fun onMenuRestart()
     fun onMenuBackToStart()
     fun onMenuSettings()
+    fun hasSaveMenu() = false
+    fun onSaveMenu(writing: Boolean) {}
     fun onMenuSurrender() {}
     fun onSelectPrimaryType(typeId: String) {}
     fun onRetainSelectedType(typeId: String) {}

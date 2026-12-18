@@ -237,6 +237,23 @@ internal class LongObjectTable<V : Any>(initialCapacity: Int = 64) {
         size = 0
     }
 
+    internal fun visitSlots(visitor: (Int, Long, V) -> Unit) {
+        minKeyVal?.let { visitor(-1, EMPTY_KEY, it) }
+        for (i in 0 until cap) if (keys[i] != EMPTY_KEY) visitor(i, keys[i], checkNotNull(values[i]))
+    }
+
+    internal fun installSlot(index: Int, key: Long, value: V) {
+        if (index == -1) {
+            require(key == EMPTY_KEY && minKeyVal == null)
+            minKeyVal = value
+        } else {
+            require(index in 0 until cap && key != EMPTY_KEY && keys[index] == EMPTY_KEY)
+            keys[index] = key
+            values[index] = value
+        }
+        size++
+    }
+
     inline fun forEachEntry(visitor: (key: Long, value: V) -> Unit) {
         if (size == 0) return
         minKeyVal?.let { visitor(EMPTY_KEY, it) }

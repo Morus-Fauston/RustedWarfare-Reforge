@@ -374,6 +374,11 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
             screen.onRequestLeaveMatch()
         }
 
+        override fun hasSaveMenu() = screen.saveControls?.allowed == true
+        override fun onSaveMenu(writing: Boolean) {
+            screen.saveControls?.show(writing)
+        }
+
         override fun onMenuSettings() {
             screen.hudMenuOpen = false
             screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)

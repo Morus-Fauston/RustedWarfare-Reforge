@@ -38,7 +38,7 @@ internal data class PassageOpening(val horizontal: Boolean, val outward: Int, va
 internal data class PassageCrossing(val fraction: Double, val inbound: Boolean)
 
 internal class NarrowPassage(val cells: Set<PassageCell>, val mouths: List<PassageOpening>,
-                             val width: Double, private val tileWidth: Int, private val tileHeight: Int, cellHash: Int = cells.hashCode()) {
+                             val width: Double, internal val tileWidth: Int, internal val tileHeight: Int, internal val cellHash: Int = cells.hashCode()) {
     private val identity = cellHash * 31 + mouths.hashCode()
 
     override fun hashCode(): Int = identity

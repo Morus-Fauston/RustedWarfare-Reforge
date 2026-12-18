@@ -390,7 +390,7 @@ internal class HudInMatchModalRenderer(
         alpha: Float,
         panelLeftX: Float = UiTokens.SCREEN_MARGIN,
     ) {
-        val panelRect = HudOverlayLayoutEngine.computeMenuPanelRect(systemBarBottomY, canSurrender, panelLeftX)
+        val panelRect = HudOverlayLayoutEngine.computeMenuPanelRect(systemBarBottomY, canSurrender, panelLeftX, rows.any { it.glyph == "save" })
         drawPrimitives.fillRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, colors.solid, alpha)
         drawPrimitives.strokeRect(batch, white, panelRect.x, panelRect.y, panelRect.width, panelRect.height, colors.popupBorder, alpha)
 
@@ -435,8 +435,9 @@ internal class HudInMatchModalRenderer(
         resumeActor: Actor,
         resumeHovered: Boolean,
         alpha: Float,
+        rows: List<MenuRowItem> = emptyList(),
     ) {
-        val card = HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH)
+        val card = HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH, rows.isNotEmpty())
         drawPrimitives.fillRect(batch, white, card.x, card.y, card.width, card.height, colors.solid, alpha)
         drawPrimitives.strokeRect(batch, white, card.x, card.y, card.width, card.height, colors.popupBorder, alpha)
 
@@ -445,6 +446,7 @@ internal class HudInMatchModalRenderer(
             card.x + card.width * 0.5f, card.y + card.height - 30f, colors.text, alpha,
         )
 
+        for (row in rows) drawMenuRow(batch, white, row, alpha)
         val btnBg = if (resumeHovered) colors.boneHi else colors.bone
         drawPrimitives.fillRect(batch, white, resumeActor.x, resumeActor.y, resumeActor.width, resumeActor.height, btnBg, alpha)
         val btnCy = resumeActor.y + resumeActor.height * 0.5f
@@ -458,6 +460,14 @@ internal class HudInMatchModalRenderer(
 
     private fun drawMenuIcon(batch: Batch, white: TextureRegion, kind: String, cx: Float, cy: Float, color: Color, alpha: Float) {
         when (kind) {
+            "save", "load" -> {
+                val direction = if (kind == "save") -1f else 1f
+                drawPrimitives.fillRect(batch, white, cx - 5f, cy - 6f, 10f, 1.5f, color, alpha)
+                drawPrimitives.fillRect(batch, white, cx - 0.75f, cy - 3f, 1.5f, 9f, color, alpha)
+                for (i in 1..3) for (side in listOf(-1, 1)) {
+                    drawPrimitives.fillRect(batch, white, cx + side * i - 0.75f, cy + 1f + direction * (4 - i), 1.5f, 1.5f, color, alpha)
+                }
+            }
             "▶" -> {
                 drawPrimitives.fillRect(batch, white, cx - 3f, cy - 4f, 2f, 8f, color, alpha)
                 drawPrimitives.fillRect(batch, white, cx - 1f, cy - 3f, 2f, 6f, color, alpha)

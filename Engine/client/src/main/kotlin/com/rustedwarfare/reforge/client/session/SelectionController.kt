@@ -109,6 +109,12 @@ internal class SelectionController(
         return hadSelection && selectedIds.isEmpty()
     }
 
+    internal fun snapshotGroups() = selection.snapshotGroups()
+
+    internal fun restoreGroups(groups: List<List<String>>) {
+        selection.restoreGroups(groups, host.localPlayerId, host.frame.unitsById)
+    }
+
     fun saveGroup(index: Int) {
         if (!host.isOpen) return
         selection.saveGroup(index, host.frame.unitsById)

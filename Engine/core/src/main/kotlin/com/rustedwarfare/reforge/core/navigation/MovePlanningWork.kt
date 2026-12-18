@@ -18,15 +18,15 @@ internal class MovePlanningWork(
     private val rectangleChecks: PathClearanceCache.RectangleChecks,
 ) {
     var requestKey: Any? = null
-    private var searchedResult: Map<String, PlannedMove>? = null
-    private var search: ExactPathSearch? = null
-    private var searchingNearest = false
+    internal var searchedResult: Map<String, PlannedMove>? = null
+    internal var search: ExactPathSearch? = null
+    internal var searchingNearest = false
     var localObstacles = emptyList<MovePlanningOccupant>()
-    private var checkedPeers = mutableMapOf<String, Pair<MovePlanningPose, Boolean>>()
-    private var searchNanos = 0L
-    private var checkingRoute: PlannedMove? = null
-    private var occupantIndex = -1
-    private var cache: PathClearanceCache? = PathClearanceCache(
+    internal var checkedPeers = mutableMapOf<String, Pair<MovePlanningPose, Boolean>>()
+    internal var searchNanos = 0L
+    internal var checkingRoute: PlannedMove? = null
+    internal var occupantIndex = -1
+    internal var cache: PathClearanceCache? = PathClearanceCache(
         reuseApproach = false,
         rectangleChecks = rectangleChecks,
         sharedPool = frontierPool,

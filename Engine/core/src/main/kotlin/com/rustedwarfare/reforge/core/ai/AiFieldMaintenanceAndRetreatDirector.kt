@@ -23,10 +23,10 @@ internal class AiFieldMaintenanceAndRetreatDirector(
     private val reachability: AiReachabilityAndGeometry,
     private val coordinated: Boolean = true,
 ) {
-    private val retreatingUnitsSinceStep = LinkedHashMap<String, Long>()
-    private val bestRepairRatio = HashMap<String, Double>()
-    private val lastRetreatMoveStep = LinkedHashMap<String, Long>()
-    private var nonceCounter: Long = 0L
+    internal val retreatingUnitsSinceStep = LinkedHashMap<String, Long>()
+    internal val bestRepairRatio = HashMap<String, Double>()
+    internal val lastRetreatMoveStep = LinkedHashMap<String, Long>()
+    internal var nonceCounter: Long = 0L
 
     fun reset() {
         bestRepairRatio.clear()

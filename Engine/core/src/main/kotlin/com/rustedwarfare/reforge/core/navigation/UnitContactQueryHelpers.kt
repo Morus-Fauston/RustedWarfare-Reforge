@@ -292,14 +292,12 @@ internal fun UnitContact.routeAroundImpl(unit: MutableUnit, occupants: List<Muta
 internal fun UnitContact.routeAroundLayerImpl(unit: MutableUnit, obstacles: List<MutableUnit>): RouteOccupancy? {
     if (obstacles.isEmpty()) return null
     val shape = unit.definition.movementCollision
-    val shapeReach = boundingRadius(shape)
     val n = obstacles.size
     val obsX = DoubleArray(n)
     val obsY = DoubleArray(n)
     val obsReach = DoubleArray(n)
     val obsShapes = arrayOfNulls<MovementCollisionShape>(n)
     val obsHeadings = DoubleArray(n)
-    val obsBodies = arrayOfNulls<UnitContact.Body>(n)
     for (i in 0 until n) {
         val o = obstacles[i]
         val s = o.definition.movementCollision
@@ -309,7 +307,21 @@ internal fun UnitContact.routeAroundLayerImpl(unit: MutableUnit, obstacles: List
         obsShapes[i] = s
         obsHeadings[i] = o.heading
     }
-    return object : RouteOccupancy {
+    return RouteObstacles(shape, obsX, obsY, obsReach, obsShapes, obsHeadings)
+}
+
+internal class RouteObstacles(
+    val shape: MovementCollisionShape,
+    val obsX: DoubleArray,
+    val obsY: DoubleArray,
+    val obsReach: DoubleArray,
+    val obsShapes: Array<MovementCollisionShape?>,
+    val obsHeadings: DoubleArray,
+) : RouteOccupancy {
+    private val n = obsX.size
+    private val shapeReach = UnitContact.boundingRadius(shape)
+    private val obsBodies = arrayOfNulls<UnitContact.Body>(n)
+
       override val nearestBoundaryCount: Int get() = if (shape is MovementCollisionShape.Circle) n else 0
       override fun nearestBoundary(index: Int, target: Position): Position? {
         val moving = shape as? MovementCollisionShape.Circle ?: return null
@@ -372,7 +384,6 @@ internal fun UnitContact.routeAroundLayerImpl(unit: MutableUnit, obstacles: List
         }
         return true
       }
-    }
 }
 
 internal fun UnitContact.canChangeHeightImpl(unit: MutableUnit, requested: Double, spatialIndex: WorldSpatialIndex,

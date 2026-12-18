@@ -7,6 +7,8 @@ import com.rustedwarfare.reforge.core.content.SingleSelectionButton
 import com.rustedwarfare.reforge.core.content.siteConstruction
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.client.save.LocalMatchState
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.*
@@ -23,6 +25,8 @@ class SandboxSession(
     cameraCues: List<OfflineCameraCue> = emptyList(),
     singleSelectionButtons: Map<String, SingleSelectionButton> = emptyMap(),
     private val catalogAutoDrive: ScenarioCatalogEntry? = null,
+    restored: RestoredMatch? = null,
+    restoredView: com.rustedwarfare.reforge.client.save.SavedView? = null,
 ) : MatchViewSnapshot, AutoCloseable {
     constructor(
         scenario: Scenario,
@@ -31,15 +35,15 @@ class SandboxSession(
         clockMillis: () -> Long,
     ) : this(scenario, evidence, options, clockMillis, 1L)
 
-    internal val scenario: Scenario = scenario.copy(
+    internal val scenario: Scenario = restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    private val commandHost = OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
+    private val commandHost = restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
     private val context = commandHost.context
     private val commandWorld = context.world
-    private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, generation, evidence) { nextStep }
+    private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence) { nextStep }
 
     val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
     val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
@@ -48,7 +52,7 @@ class SandboxSession(
     override val localPlayerId: String = if (isAllAiSpectator) {
         SimulationContext.SPECTATOR_VIEWER_ID
     } else {
-        options.localPlayerId?.takeIf { candidate ->
+        (restoredView?.localPlayerId ?: options.localPlayerId)?.takeIf { candidate ->
             this.scenario.players.any { it.playerId == candidate }
         } ?: this.scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
             ?: this.scenario.players.first().playerId
@@ -61,7 +65,7 @@ class SandboxSession(
     override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
         this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
     )
-    private var activeSpectatorViewPlayerId: String? = null
+    private var activeSpectatorViewPlayerId: String? = restoredView?.spectatorViewPlayerId
     override val spectatorViewPlayerId: String?
         get() = if (isAllAiSpectator) activeSpectatorViewPlayerId else null
     private var cachedScoreboardSampleId: String? = null
@@ -192,7 +196,7 @@ class SandboxSession(
 
     fun surrender(): ActionResult? {
         if (!canSurrender) return null
-        return apply(SurrenderAction("click-${++actionNumber}", localPlayerId, context.world))
+        return apply(SurrenderAction(localState.nextActionId(), localPlayerId, context.world))
     }
 
     fun enterPostMatchFullMapReplay(): Boolean {
@@ -227,8 +231,8 @@ class SandboxSession(
             return checkNotNull(menu)
         }
 
-    private var actionNumber = 0L
-    var nextStep = 0L
+    internal val localState = LocalMatchState(commandHost, restoredView?.actionNumber ?: 0L)
+    var nextStep = restored?.nextStep ?: 0L
         private set
     var isOpen = true
         private set
@@ -255,7 +259,7 @@ class SandboxSession(
             override fun isControllable(unit: UnitObservation): Boolean = controllable(unit)
             override fun isAlliedPlayer(otherPlayerId: String): Boolean = this@SandboxSession.isAlliedPlayer(otherPlayerId)
             override fun isBuilding(typeId: String): Boolean = this@SandboxSession.isBuilding(typeId)
-            override fun nextActionId(): String = "click-${++actionNumber}"
+            override fun nextActionId(): String = localState.nextActionId()
             override fun submitAction(action: Action, deferPublish: Boolean): ActionResult = apply(action, deferPublish = deferPublish)
             override fun publishFrameNow() = publishFrame()
             override fun updateFeedback(message: String, rejected: Boolean) {
@@ -318,7 +322,7 @@ class SandboxSession(
                 selectionController.unitAt(position, selectionOnly)
             override fun clearSelection() = selectionController.clearSelection()
             override fun clearBlueprintSelection() = selectionController.clearBlueprintSelection()
-            override fun nextActionId(): String = "click-${++actionNumber}"
+            override fun nextActionId(): String = localState.nextActionId()
             override fun requestGroupMove(members: Set<String>, target: Position, cohortEscort: Boolean): GroupMoveRequest? =
                 context.requestGroupMove(localPlayerId, members, target, cohortEscort = cohortEscort)
             override fun requestFormationGroupMove(
@@ -410,8 +414,13 @@ class SandboxSession(
                 if (player.control != PlayerControl.AI) continue
                 val difficulty = options.seatAiDifficulties[player.playerId]?.toCoreAiDifficulty()
                 val style = options.seatAiPersonalities[player.playerId]?.resolve(this.scenario.aiWorldSeed()) ?: AiPersonality.BALANCED
-                val controller = BasicAiControllerFactory.create(difficulty, style)
-                context.registerAiController(commandWorld, player.playerId, controller)
+                val controller = if (restored != null) {
+                    checkNotNull(context.aiControllerFor(commandWorld, player.playerId))
+                } else {
+                    BasicAiControllerFactory.create(difficulty, style).also {
+                        context.registerAiController(commandWorld, player.playerId, it)
+                    }
+                }
                 registeredAiControllers[player.playerId] = controller.id
                 if (controller is BasicSkirmishAiController) activeAi[player.playerId] = controller
             }
@@ -421,9 +430,10 @@ class SandboxSession(
                     "seats" to activeAi.mapValues { (_, ai) -> ai.profile.difficulty.name + "/" + ai.profile.personality.name },
                 )
             }
-            if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+            if (restored == null && catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
                 catalogAutoDrive.issueOrders(context)
             }
+            restoredView?.let { orderDispatcher.restoreUnloads(it.unloads) }
             val initial = makeFrame()
             latestFrame = initial
             diagnosticTracker.ingestPlayer(initial.observation)
@@ -656,13 +666,15 @@ class SandboxSession(
         if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
             catalogAutoDrive.onStep(context, nextStep)
         }
-        val effectivePublish = publishRenderFrame || requiresPerStepObservation(false)
+        val saveDue = localState.saveDue(nextStep)
+        val effectivePublish = publishRenderFrame || saveDue || requiresPerStepObservation(false)
         commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
         nextStep++
         cheatsBridge.onTickAdvanced(canDeploy)
         hasUnpublishedStep = true
         if (!effectivePublish) return
         flushPendingRenderFrame()
+        if (saveDue) localState.periodicSave?.invoke()
     }
 
     fun flushPendingRenderFrame() {

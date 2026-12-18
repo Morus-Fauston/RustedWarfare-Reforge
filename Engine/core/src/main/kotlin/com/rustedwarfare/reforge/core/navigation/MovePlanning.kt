@@ -14,14 +14,14 @@ import java.util.Collections
 
 /** The ordinary order queue and all tactical route searches belong to the same budgeted candidate transaction. */
 internal class MovePlanning {
-    private class Order(
+    internal class Order(
         val action: MoveAction,
         val repair: ManeuverRepair? = null,
         var requestKey: Any = Any(),
         var fastLaneEligible: Boolean = false,
     )
 
-    private class TacticalJob(
+    internal class TacticalJob(
         var request: TacticalRouteRequest,
         var search: ExactPathSearch,
         var cache: PathClearanceCache,
@@ -60,10 +60,10 @@ internal class MovePlanning {
     private val p2Repairs = linkedSetOf<Order>()
     private val optionalRejoins = linkedSetOf<Order>()
     private val byMember = HashMap<String, Order>()
-    private val workByOrder = HashMap<Order, MovePlanningWork>()
-    private val tacticalJobs = LinkedHashMap<String, TacticalJob>()
-    private var sharedFrontierPool = ArrayDeque<PrimitiveGridFrontier>(2)
-    private var sharedRectangleChecks = PathClearanceCache.RectangleChecks()
+    internal val workByOrder = HashMap<Order, MovePlanningWork>()
+    internal val tacticalJobs = LinkedHashMap<String, TacticalJob>()
+    internal var sharedFrontierPool = ArrayDeque<PrimitiveGridFrontier>(2)
+    internal var sharedRectangleChecks = PathClearanceCache.RectangleChecks()
     private var activeRollback: PathSearchRollback? = null
 
     private fun queueFor(order: Order): LinkedHashSet<Order> = when {
@@ -78,7 +78,7 @@ internal class MovePlanning {
         return order.fastLaneEligible
     }
 
-    private fun allOrdersSequence(): Sequence<Order> =
+    internal fun allOrdersSequence(): Sequence<Order> =
         p0FastLane.asSequence() + p0Ordinary.asSequence() + p2Repairs.asSequence() + optionalRejoins.asSequence()
 
     fun fork(rollback: PathSearchRollback): MovePlanning = MovePlanning().also { pending ->
@@ -123,7 +123,7 @@ internal class MovePlanning {
         add(Order(action, reason))
     }
 
-    private fun add(order: Order) {
+    internal fun add(order: Order) {
         queueFor(order).add(order)
         byMember[order.action.unitId] = order
     }

@@ -26,10 +26,20 @@ data class SandboxCommandReceipt(val sequence: Long, val generation: Long, val w
     val unitChange: SandboxUnitChange? = null)
 
 /** Local host capability, fixed before the match; ordinary player Actions never grant deployment. */
-class OfflineSandboxHost(input: Scenario, val deploymentEnabled: Boolean = false, val generation: Long = 1L,
-    cameraCues: List<OfflineCameraCue> = emptyList(),
-    movePlanningBudgetPerStep: Int? = null) : AutoCloseable {
-    private data class SeenRequest(val identity: Any, val receipt: SandboxCommandReceipt)
+class OfflineSandboxHost internal constructor(
+    input: Scenario,
+    val deploymentEnabled: Boolean,
+    val generation: Long,
+    cameraCues: List<OfflineCameraCue>,
+    movePlanningBudgetPerStep: Int?,
+    restored: SimulationContext?,
+) : AutoCloseable {
+    constructor(
+        input: Scenario, deploymentEnabled: Boolean = false, generation: Long = 1L,
+        cameraCues: List<OfflineCameraCue> = emptyList(), movePlanningBudgetPerStep: Int? = null,
+    ) : this(input, deploymentEnabled, generation, cameraCues, movePlanningBudgetPerStep, null)
+
+    internal data class SeenRequest(val identity: Any, val receipt: SandboxCommandReceipt)
 
     init {
         require(generation > 0L)
@@ -49,7 +59,7 @@ class OfflineSandboxHost(input: Scenario, val deploymentEnabled: Boolean = false
         }
     }
 
-    val context: SimulationContext = when (val initialized = if (movePlanningBudgetPerStep != null) {
+    val context: SimulationContext = restored ?: when (val initialized = if (movePlanningBudgetPerStep != null) {
         SimulationContext(movePlanningBudgetPerStep = movePlanningBudgetPerStep).initialize(input)
     } else {
         SimulationContext.initialize(input)
@@ -59,12 +69,15 @@ class OfflineSandboxHost(input: Scenario, val deploymentEnabled: Boolean = false
     }
     private val world = context.world
     private var closed = false
-    private val requests = linkedMapOf<Long, SeenRequest>()
-    private val pending = linkedMapOf<Long, Pair<SandboxCommandRequest, SandboxCommand>>()
+    internal val requests = linkedMapOf<Long, SeenRequest>()
+    internal val pending = linkedMapOf<Long, Pair<SandboxCommandRequest, SandboxCommand>>()
 
     private val cameraSchedule = cameraCues.groupBy { it.playerId }
         .mapValues { (_, cues) -> ArrayDeque(cues.sortedBy { it.stepIndex }) }
-    private var cameraStep = -1L
+    private var cameraStep = restored?.stepIndex ?: -1L
+
+    val highestRequestSequence: Long get() = requests.keys.maxOrNull() ?: 0L
+    val queuedRequests: List<SandboxCommandRequest> get() = pending.values.map { it.first }
 
     fun takeCameraMotions(playerId: String): List<OfflineCameraMotion> {
         if (closed || !context.isCurrentSandboxWorld(world)) return emptyList()

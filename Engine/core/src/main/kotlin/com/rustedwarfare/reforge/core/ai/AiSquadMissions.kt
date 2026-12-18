@@ -20,18 +20,18 @@ internal class AiSquadMissions(
     private val intel: AiIntelAndThreatTracker,
     private val orders: MutableMap<String, SquadOrderRecord>,
 ) {
-    private class March(
+    internal class March(
         val goal: Position, val actions: List<String>, var observed: Position, var movedAt: Long,
         var phase: SquadPhase, var mission: Long? = null, val secondStation: Position? = null,
     )
 
     var rallyTier = RallyThresholdTier.STANDARD_85
     val patrolling get() = guards.any(::isPatrolling)
-    private val returning = LinkedHashSet<String>()
-    private val guards = LinkedHashSet<String>()
-    private val active = LinkedHashMap<String, March>()
+    internal val returning = LinkedHashSet<String>()
+    internal val guards = LinkedHashSet<String>()
+    internal val active = LinkedHashMap<String, March>()
     val reserved: Set<String> get() = active.keys
-    private val roles = LinkedHashMap<String, SquadStatus>()
+    internal val roles = LinkedHashMap<String, SquadStatus>()
     val status: Collection<SquadStatus> get() = roles.values
 
     fun reset() {

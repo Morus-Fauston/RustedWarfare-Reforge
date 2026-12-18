@@ -19,7 +19,7 @@ internal fun aiDistSq(a: Position, b: Position): Double = aiDistSq(a.x, a.y, b.x
 
 /** Shared monotonic hex32 nonce sequence preserving exact deterministic ID ordering across planner submodules. */
 internal class AiNonceSequence {
-    private var counter: Long = 0L
+    internal var counter: Long = 0L
 
     fun nextHex32Nonce(context: AiMatchContext, stepIndex: Long): String {
         counter += 1L

@@ -14,24 +14,24 @@ import java.util.PriorityQueue
 
 
 internal class RangePathSearch(
-    private val policy: ClearanceAStarPolicy,
-    private val map: PlanningTerrain,
-    private val start: Position,
-    private val target: Position,
-    private val radius: Double,
-    private val range: Double,
-    private val hull: HullRoute?,
-    private val occupancy: RouteOccupancy?,
+    internal val policy: ClearanceAStarPolicy,
+    internal val map: PlanningTerrain,
+    internal val start: Position,
+    internal val target: Position,
+    internal val radius: Double,
+    internal val range: Double,
+    internal val hull: HullRoute?,
+    internal val occupancy: RouteOccupancy?,
     override val counters: PathSearchCounters?,
 ) : ExactPathSearch {
     private val width = map.widthTiles.toDouble() * map.tileWidth
     private val height = map.heightTiles.toDouble() * map.tileHeight
-    private val terrainR = when (hull) {
+    internal val terrainR = when (hull) {
         is HullRoute.Circle -> hull.radius
         is RectangularDeparture -> minOf(hull.shape.length, hull.shape.width) * 0.5
         null -> 0.0
     }
-    private val boundR = when (hull) {
+    internal val boundR = when (hull) {
         is HullRoute.Circle -> maxOf(radius, hull.boundaryRadius)
         else -> radius
     }
@@ -60,25 +60,25 @@ internal class RangePathSearch(
         return if (l1Dist <= 1e-6) 0 else maxOf(0, kotlin.math.floor((l1Dist - 1e-6) / maxTileSize).toInt())
     }
 
-    private var phase = ClearanceAStarPolicy.SearchPhase.START
-    private var startCellCol = 0
-    private var startCellRow = 0
-    private var startIdx = -1
-    private var hullGrid: HullTerrainGrid? = null
-    private var circle: CircularTerrain? = null
-    private var circleShape: MovementCollisionShape.Circle? = null
-    private var primitiveFrontier: PrimitiveGridFrontier? = null
+    internal var phase = ClearanceAStarPolicy.SearchPhase.START
+    internal var startCellCol = 0
+    internal var startCellRow = 0
+    internal var startIdx = -1
+    internal var hullGrid: HullTerrainGrid? = null
+    internal var circle: CircularTerrain? = null
+    internal var circleShape: MovementCollisionShape.Circle? = null
+    internal var primitiveFrontier: PrimitiveGridFrontier? = null
     private var rollback: PathSearchRollback? = null
     private var activeCache: PathClearanceCache? = null
-    private var cursorIdx: Int = -1
-    private var reachedGoalPos: Position? = null
-    private var rawPoints: MutableList<Position>? = null
-    private var simplified: MutableList<Position>? = null
-    private var anchor: Position = start
-    private var simplifyStart: Int = 0
-    private var simplifyProbe: Int = 0
+    internal var cursorIdx: Int = -1
+    internal var reachedGoalPos: Position? = null
+    internal var rawPoints: MutableList<Position>? = null
+    internal var simplified: MutableList<Position>? = null
+    internal var anchor: Position = start
+    internal var simplifyStart: Int = 0
+    internal var simplifyProbe: Int = 0
     override var path: List<Position>? = null
-        private set
+        internal set
     override val finished: Boolean get() = phase == ClearanceAStarPolicy.SearchPhase.FINISHED
 
     override fun fork(rollback: PathSearchRollback): ExactPathSearch =

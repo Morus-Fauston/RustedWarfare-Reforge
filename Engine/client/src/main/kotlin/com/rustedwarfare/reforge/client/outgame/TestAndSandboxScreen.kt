@@ -745,7 +745,7 @@ internal class TestAndSandboxScreen(
 
         if (currentMode == TestSandboxMode.FREE_SANDBOX) {
             val modeW = if (development) measureSegmentedWidth(TestSandboxMode.entries.map { it.localizedLabel() }, 13f) else 0f
-            val fogW = measureSegmentedWidth(SkirmishFogMode.entries.map { it.localizedLabel() }, 12f)
+            val fogW = measureSegmentedWidth(SkirmishFogMode.entries.map { it.localizedLabel() }, 22f)
             val lblFont = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
             glyphLayout.setText(lblFont, UiStrings.get("lobby.startingFunds"))
             val fundsW = max(82f, (glyphLayout.width + 6f).roundToInt().toFloat())
@@ -846,8 +846,8 @@ internal class TestAndSandboxScreen(
         val startBtnH = 42f
         val startBtnY = 18f
         val half = (rightInnerW - 8f) * .5f
-        primaryLaunchButton.setBounds(rightPadX, startBtnY, if (currentMode == TestSandboxMode.FREE_SANDBOX) half else rightInnerW, startBtnH)
-        rebuildButton.setBounds(rightPadX + half + 8f, startBtnY, half, startBtnH)
+        primaryLaunchButton.setBounds(rightPadX, startBtnY, if (currentMode == TestSandboxMode.FREE_SANDBOX) half + 12f else rightInnerW, startBtnH)
+        rebuildButton.setBounds(rightPadX + half + 20f, startBtnY, half - 12f, startBtnH)
 
         val pathRowH = 32f
         val pathRowY = startBtnY + startBtnH + 10f

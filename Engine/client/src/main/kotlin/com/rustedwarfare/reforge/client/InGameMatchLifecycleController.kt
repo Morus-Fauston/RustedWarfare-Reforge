@@ -36,9 +36,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         followScriptedCamera: Boolean,
         visualSettingsDiagnostics: Map<String, Any?>,
         onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
+        onResourcesPrepared: () -> Unit,
         onCompleteLaunchGeneration: () -> Unit,
     ) {
-        val scenario = loaded.scenario
+        val resume = request.resume
+        val scenario = resume?.match?.scenario ?: loaded.scenario
         var pendingGraphics: SandboxGraphics? = null
         var pendingSession: SandboxSession? = null
         var pendingSounds: SoundPlayback? = null
@@ -74,8 +76,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 generation = generation, cameraCues = cameraCues,
                 singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
                 catalogAutoDrive = loaded.catalogEntry,
+                restored = resume?.match, restoredView = resume?.view,
             )
-            pendingSession.prewarmNavigationTerrains()
+            if (resume == null) pendingSession.prewarmNavigationTerrains()
             if (screen.touchControls && pendingSession.options.cameraJoystickEnabled) {
                 val map = pendingGraphics.projection
                 map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
@@ -98,6 +101,10 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     )
                 }
             }
+            if (resume != null) {
+                loadedGraphics.projection.restoreCamera(resume.view.camera)
+                pendingSession.selectionController.restoreGroups(resume.view.groups)
+            }
             val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
             pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
                 SoundPlayback(
@@ -109,6 +116,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
                 }
             }
+            preloadMatchFonts(loaded, scenario, pendingSession)
+            val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
+            onResourcesPrepared()
             screen.matchStartupNotices = loaded.startupNotices
             screen.hudEvents.clear()
             screen.messageStreamState.clear()
@@ -137,7 +147,6 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             screen.uiAudio.bindResolvedSounds(loaded.visuals?.resolvedSounds)
             screen.messageStreamState.ingestSessionObservation(pendingSession, screen.computeVisibleWorldRect(loadedGraphics.projection), null)
             loaded.visuals?.let { visuals -> screen.evidence.recordVisualAssetsReady(visuals, generation) }
-            preloadMatchFonts(loaded, scenario, pendingSession)
             if (visualSettingsDiagnostics.isNotEmpty()) {
                 screen.evidence.record("resource-acceptance-reuse") {
                     visualSettingsDiagnostics + mapOf("generation" to generation)
@@ -152,7 +161,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 visualProfile = loaded.visuals?.profileId,
                 visualIdentity = loaded.visuals?.identity,
             )
-            screen.cachedPassableLandAnchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
+            screen.cachedPassableLandAnchors = anchors
             screen.debugLayerState = screen.debugLayerState.reset()
             screen.shortcutRouter.resetKeyState()
             screen.shortcutRouter.resetPointerState()

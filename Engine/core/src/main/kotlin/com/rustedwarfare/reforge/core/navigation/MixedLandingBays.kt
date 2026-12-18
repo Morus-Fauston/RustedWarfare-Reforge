@@ -12,36 +12,36 @@ import kotlin.math.floor
 
 /** Survey the transverse row at the requested parking depth. Each bounded opening supplies a
  * centre line. The open apron in front of it must stay clear for vehicles still entering. */
-internal class MixedLandingBays(private val click: Position, private val horizontal: Boolean, private val reach: Double) {
-    private var ground: PlanningTerrain? = null
-    private var next = 0
-    private var first = -1
-    private var openings = emptyList<Position>()
-    private var complete = false
+internal class MixedLandingBays(internal val click: Position, internal val horizontal: Boolean, internal val reach: Double) {
+    internal var ground: PlanningTerrain? = null
+    internal var next = 0
+    internal var first = -1
+    internal var openings = emptyList<Position>()
+    internal var complete = false
     fun openApron(terrain: PlanningTerrain): Boolean = ground === terrain && complete && openings.isEmpty()
-    private data class Band(val low: Int, val high: Int, val crossMid: Double)
-    private var bands = emptyList<Band>()
-    private var bandIndex = 0
-    private var backward = 0
-    private var forward = 0
-    private var lowerDone = false
+    internal data class Band(val low: Int, val high: Int, val crossMid: Double)
+    internal var bands = emptyList<Band>()
+    internal var bandIndex = 0
+    internal var backward = 0
+    internal var forward = 0
+    internal var lowerDone = false
 
-    private data class Trial(val id: String, val site: Position)
-    private data class Pose(val position: Position, val heading: Double) {
+    internal data class Trial(val id: String, val site: Position)
+    internal data class Pose(val position: Position, val heading: Double) {
         companion object {
             fun geometry(unit: MutableUnit) = Pose(unit.position,
                 if (unit.definition.movementCollision is MovementCollisionShape.Circle) 0.0 else unit.heading)
         }
     }
-    private data class Obstacle(val id: String, val pose: Pose, val shape: MovementCollisionShape)
-    private enum class Stage { DIRECT, ELBOW, SEARCH, VERIFY, DONE }
-    private data class Witness(val terrain: PlanningTerrain, val traffic: List<Obstacle>, val origin: Pose,
+    internal data class Obstacle(val id: String, val pose: Pose, val shape: MovementCollisionShape)
+    internal enum class Stage { DIRECT, ELBOW, SEARCH, VERIFY, DONE }
+    internal data class Witness(val terrain: PlanningTerrain, val traffic: List<Obstacle>, val origin: Pose,
                                var stage: Stage, var path: List<Position>?, var leg: Int = 0,
                                var from: Pose = origin, var search: ExactPathSearch? = null) {
         fun fork(rollback: PathSearchRollback) = copy(search = search?.fork(rollback))
     }
-    private val trials = mutableMapOf<Trial, Witness>()
-    private var lastServed: String? = null
+    internal val trials = mutableMapOf<Trial, Witness>()
+    internal var lastServed: String? = null
 
     fun fork(rollback: PathSearchRollback) = MixedLandingBays(click, horizontal, reach).also {
         for ((key, witness) in trials) it.trials[key] = witness.fork(rollback)

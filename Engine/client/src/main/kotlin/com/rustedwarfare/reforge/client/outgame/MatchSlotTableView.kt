@@ -175,6 +175,7 @@ internal class MatchSlotTableView(
             val row = rowGroups[idx]
             row.seatIndex = idx
             row.aiDropdown?.setOptionsAndSelection(aiOptions, seat.aiDifficulty)
+            row.styleDropdown?.enabled = seat.styleEnabled(enabled)
             row.styleDropdown?.setOptionsAndSelection(SkirmishAiPersonality.entries, seat.aiPersonality)
             row.teamDropdown.setOptionsAndSelection(teamOptions, seat.teamIndex)
             row.spawnDropdown.setOptionsAndSelection(spawnOptions, seat.spawnPoint)
@@ -530,7 +531,7 @@ internal class MatchSlotTableView(
 
         fun setInteractive(active: Boolean) {
             aiDropdown?.enabled = active
-            styleDropdown?.enabled = active
+            styleDropdown?.enabled = lobbyState.seats.getOrNull(seatIndex)?.styleEnabled(active) == true
             teamDropdown.enabled = active
             spawnDropdown.enabled = active
             val seat = lobbyState.seats.getOrNull(seatIndex)

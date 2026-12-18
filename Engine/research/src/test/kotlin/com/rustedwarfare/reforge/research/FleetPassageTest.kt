@@ -2,11 +2,16 @@ package com.rustedwarfare.reforge.research
 
 import com.rustedwarfare.reforge.core.ai.AiCombatDomain
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import java.nio.file.Path
+import java.nio.file.Paths
+import org.junit.jupiter.api.io.TempDir
 import kotlin.math.hypot
 import kotlin.test.*
 
 class FleetPassageTest {
+    @TempDir lateinit var directory: Path
+
     @Test
     fun publicArchipelagoSeparatesInitialAndProducedShips() {
         val ships = replay(Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads().single { it.workloadId == "Bench-C-Mirror" })
@@ -15,6 +20,14 @@ class FleetPassageTest {
         assertTrue(ships.all { it.lastTick == 1199 || !it.last.alive })
         assertTrue(ships.any { it.arrivals.isNotEmpty() })
         assertTrue(ships.any { it.reorders > 0 && it.arrivals.isEmpty() })
+    }
+
+    @Test
+    fun fleetLedgerSurvivesMidBattleReload() {
+        val mirror = Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads(benchCSteps = 3600)
+        val ships = replay(mirror.single { it.workloadId == "Bench-C-Mirror" }, directory)
+        assertEquals(7, ships.count { it.initial })
+        assertTrue(ships.any { it.lastTick == 3599 })
     }
 
     private class Track(val initial: Boolean, val born: Int, var last: UnitObservation) {
@@ -85,7 +98,18 @@ class FleetPassageTest {
     }
 
     companion object {
-        private fun replay(workload: BaselineMatrixWorkload): Collection<Track> {
+        private fun restore(directory: Path, input: Scenario, sim: SimulationContext): SimulationContext {
+            val repo = MatchSaveRepository(directory)
+            val header = SaveSlotHeader("slot-1", SaveMatchMode.SKIRMISH, input.scenarioId, "Strait", 1238,
+                1239.0 / 60, "7", 1, "test", "b".repeat(64), emptyList())
+            repo.save(header) { writeWorld(sim) }
+            val result = repo.load("slot-1", SaveRequirements("test", header.contentDigestSha256) { it == input.scenarioId }) {
+                readWorld(input.map, input.unitDefinitions)
+            }
+            return assertNotNull(result.value, result.status.toString()).context
+        }
+
+        private fun replay(workload: BaselineMatrixWorkload, directory: Path? = null): Collection<Track> {
             val input = workload.scenarioFactory(2026003)
             assertEquals(7, input.players.size)
             val initial = input.units.map { it.unitId }.toSet()
@@ -93,24 +117,43 @@ class FleetPassageTest {
                 AiCombatDomain.forUnit(it) == AiCombatDomain.NAVAL && it.aiIntrospection().moveSpeed > 0
             }.keys
             val ships = linkedMapOf<String, Track>()
+            val resumed = linkedMapOf<String, Track>()
+            fun record(frame: Observation, tick: Int, ledger: MutableMap<String, Track>): List<UnitObservation> {
+                val events = frame.events.groupBy { it.unitId }
+                return frame.units.filter { it.typeId in types }.onEach { ship ->
+                    val id = ship.unitId
+                    ledger.getOrPut(id) { Track(id in initial, tick, ship) }.accept(tick, ship, events[id].orEmpty())
+                }
+            }
             val sim = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+            var other: SimulationContext? = null
+            var compared = 0
             try {
                 workload.orderIssuer(sim)
                 repeat(workload.steps) { tick ->
-                    workload.onStep(sim, tick.toLong())
-                    val frame = sim.advance(Step(tick.toLong(), 1.0, "sim-tick"))
-                    val events = frame.events.groupBy { it.unitId }
-                    for (ship in frame.units) {
-                        if (ship.typeId !in types) continue
-                        val id = ship.unitId
-                        val track = ships.getOrPut(id) { Track(id in initial, tick, ship) }
-                        track.accept(tick, ship, events[id].orEmpty())
+                    fun advance(context: SimulationContext): Observation {
+                        workload.onStep(context, tick.toLong())
+                        return context.advance(Step(tick.toLong(), 1.0, "sim-tick"))
+                    }
+                    val frame = advance(sim)
+                    val expected = record(frame, tick, ships)
+                    if (directory != null) {
+                        val next = other?.let(::advance) ?: frame
+                        assertEquals(frame.events, next.events, "events at $tick")
+                        assertEquals(expected, record(next, tick, resumed), "fleet at $tick")
+                        if (other != null) compared++
+                        if (tick == 1238) other = restore(directory, input, sim)
                     }
                 }
+                if (directory != null) {
+                    assertEquals(workload.steps - 1239, compared)
+                    assertEquals(ships.values.map { it.row() }, resumed.values.map { it.row() })
+                }
             } finally {
+                other?.close()
                 sim.close()
             }
-            println("${workload.workloadId} seed=2026003 ticks=${workload.steps}")
+            println("${workload.workloadId} seed=2026003 ticks=${workload.steps} compared=$compared ships=${ships.size}")
             println("owner\tunit\ttype\torigin\tborn\tlast\torder\tpath\tdistance\treorders\tblockedTicks\tblocks\tlongestStill\tcancelled\tarrivals\tnearest\tbirthQueueArrivals\tend\tx\ty\ttargetX\ttargetY\tdeath\tlastAction")
             ships.values.forEach { println(it.row()) }
             return ships.values
@@ -119,10 +162,12 @@ class FleetPassageTest {
         @JvmStatic
         fun main(args: Array<String>) {
             val steps = args.firstOrNull()?.toInt() ?: 1200
-            replay(Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads(benchCSteps = steps).single { it.workloadId == "Bench-C-Mirror" })
-            val root = Path.of(requireNotNull(System.getProperty("skirmish.mapRoot")))
+            val directory = if (steps > 1239) Paths.get(args[1]) else null
+            val mirror = Pt1BaselineMatrixRunner.buildPublicMirrorWorkloads(benchCSteps = steps)
+            replay(mirror.single { it.workloadId == "Bench-C-Mirror" }, directory?.resolve("mirror"))
+            val root = Paths.get(requireNotNull(System.getProperty("skirmish.mapRoot")))
             val local = Pt1BaselineMatrixRunner.buildLocalExternalTmxWorkloads(root, benchCSteps = steps)
-            val ships = replay(local.single { it.workloadId == "Bench-C-OriginalTmx" })
+            val ships = replay(local.single { it.workloadId == "Bench-C-OriginalTmx" }, directory?.resolve("original"))
             assertEquals(7, ships.count { it.initial })
         }
     }

@@ -24,17 +24,17 @@ internal class PrimitiveGridFrontier(
 ) {
     val stateCount: Int = initialPoseIndex + 1
 
-    private var generation: Int = 1
-    private val seenGen = IntArray(stateCount)
-    private val gCost = IntArray(stateCount)
-    private val parentState = IntArray(stateCount)
+    internal var generation: Int = 1
+    internal val seenGen = IntArray(stateCount)
+    internal val gCost = IntArray(stateCount)
+    internal val parentState = IntArray(stateCount)
 
     // Binary min-heap stored in parallel primitive arrays: no Node boxing.
-    private var heapState = IntArray(max(16, initialHeapCapacity))
-    private var heapG = IntArray(max(16, initialHeapCapacity))
-    private var heapF = IntArray(max(16, initialHeapCapacity))
+    internal var heapState = IntArray(max(16, initialHeapCapacity))
+    internal var heapG = IntArray(max(16, initialHeapCapacity))
+    internal var heapF = IntArray(max(16, initialHeapCapacity))
     var heapSize: Int = 0
-        private set
+        internal set
 
     // Reusable buffers for rollback records so normal runs allocate zero lambdas when rollback == null.
     fun resetForNextSearch() {

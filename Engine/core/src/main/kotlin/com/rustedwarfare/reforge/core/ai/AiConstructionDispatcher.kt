@@ -27,9 +27,9 @@ internal class AiConstructionDispatcher(
     val placementAdvisor: AiPlacementAdvisor = AiPlacementAdvisor(),
     private val nonceSequence: AiNonceSequence = AiNonceSequence(),
 ) {
-    private val pendingBuildsByBuilderId = LinkedHashMap<String, PendingBuildIntent>()
-    private val siteFailureCounts = HashMap<Long, Int>()
-    private val siteCooldownUntilStep = HashMap<Long, Long>()
+    internal val pendingBuildsByBuilderId = LinkedHashMap<String, PendingBuildIntent>()
+    internal val siteFailureCounts = HashMap<Long, Int>()
+    internal val siteCooldownUntilStep = HashMap<Long, Long>()
     private var activePlacementPassCache: AiPlacementPassCache? = null
     private var failedPlacementSearchesThisStep: Int = 0
 

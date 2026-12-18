@@ -219,13 +219,13 @@ internal data class LandingMember(
  * immutable one-shot [PocketTopology] cache (Cul-de-sac Stage A).
  */
 internal class SharedLandingSites(
-    private val group: GroupMoveRequest,
-    private val spacing: Double,
+    internal val group: GroupMoveRequest,
+    internal val spacing: Double,
     var mixedBays: MixedLandingBays? = null,
     val slenderBerthPlan: SlenderParallelBerthPlan? = null,
-    private var cachedTopologies: List<PocketTopology> = emptyList(),
+    internal var cachedTopologies: List<PocketTopology> = emptyList(),
 ) {
-    private var searchCredit = 0
+    internal var searchCredit = 0
 
     fun fork(rollback: PathSearchRollback) = SharedLandingSites(
         group, spacing, mixedBays?.fork(rollback), slenderBerthPlan?.fork(rollback), cachedTopologies,

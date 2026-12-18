@@ -64,9 +64,9 @@ internal class FogGhostAdvanceScratch {
  * Immutable copy-on-write per-player memory of witnessed non-own static buildings mounted on
  * [StepState] for zero-copy [StepState.fork] and atomic candidate-step rollback.
  */
-internal class FogBuildingGhostMemory private constructor(
+internal class FogBuildingGhostMemory(
     val revision: Long,
-    private val byViewer: Map<String, ViewerMemory>,
+    internal val byViewer: Map<String, ViewerMemory>,
 ) {
     internal class StoredGhost(
         val ghost: FogBuildingGhost,

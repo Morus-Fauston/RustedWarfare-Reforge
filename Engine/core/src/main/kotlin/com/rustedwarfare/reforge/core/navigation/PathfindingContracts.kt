@@ -74,15 +74,15 @@ internal class PathSearchRollback {
 
 /** Reuse clearance grids and repeated shape checks inside one group order. */
 internal class PathClearanceCache(
-    private val grids: MutableMap<Pair<PlanningTerrain, Double>, BooleanArray> = HashMap(),
+    internal val grids: MutableMap<Pair<PlanningTerrain, Double>, BooleanArray> = HashMap(),
     val reuseApproach: Boolean = true,
     private val rectangleChecks: RectangleChecks = RectangleChecks(),
-    private val departureNeighbors: MutableMap<DepartureSource, List<PathGridKey>> = HashMap(),
+    internal val departureNeighbors: MutableMap<DepartureSource, List<PathGridKey>> = HashMap(),
     private var sharedPool: ArrayDeque<PrimitiveGridFrontier> = ArrayDeque(2),
 ) {
-    private data class Approach(val terrain: PlanningTerrain, val radius: Double, val start: Position,
+    internal data class Approach(val terrain: PlanningTerrain, val radius: Double, val start: Position,
                                 val path: List<Position>)
-    private var approach: Approach? = null
+    internal var approach: Approach? = null
 
     // Share the same frontierPool across candidate forks: checkouts register rollback.record(release),
     // and releases register rollback.onCommit(release) so an uncommitted/aborted step NEVER exposes

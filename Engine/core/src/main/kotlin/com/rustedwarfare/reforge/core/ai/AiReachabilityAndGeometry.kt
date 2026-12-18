@@ -41,7 +41,7 @@ internal class AiReachabilityAndGeometry {
         val clearCandidates: List<SnapCandidatePoint>,
     )
 
-    private val factoryExitWaitSinceStep = LinkedHashMap<String, Long>()
+    internal val factoryExitWaitSinceStep = LinkedHashMap<String, Long>()
     private var cacheStepIndex: Long = Long.MIN_VALUE
     private val stepNavCache = java.util.EnumMap<MovementType, com.rustedwarfare.reforge.core.navigation.AuthorizedNavigationTerrain>(MovementType::class.java)
     private val stepUnitCompCache = HashMap<String, Int>(64)

@@ -242,7 +242,7 @@ internal class BuildingTerrain private constructor(
 }
 
 /** Only currently authorized building cells. It contains neither truth versions nor ground memory. */
-internal class BuildingKnowledge private constructor(val revision: Long, cells: Set<Pair<Int, Int>>) {
+internal class BuildingKnowledge(val revision: Long, cells: Set<Pair<Int, Int>>) {
     val cells: Set<Pair<Int, Int>> = Collections.unmodifiableSet(LinkedHashSet(cells))
     private val packedSorted: LongArray = LongArray(this.cells.size).also { arr ->
         var idx = 0

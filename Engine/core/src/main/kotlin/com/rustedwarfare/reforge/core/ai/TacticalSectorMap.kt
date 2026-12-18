@@ -33,37 +33,38 @@ internal class TacticalSectorMap(private val context: AiMatchContext) {
     )
 
     // Clear only occupied cells, even on maps much larger than the scan quota.
-    private val occupied = IntArray(MAX_CONTACTS)
-    private var occupiedCount = 0
-    private val defenses = arrayOfNulls<Position>(size)
-    private val ground = DoubleArray(size)
-    private val air = DoubleArray(size)
-    private val water = DoubleArray(size)
-    private val seen = LongArray(size) { -1L }
-    private val losses = DoubleArray(size)
-    private val damagedAt = LongArray(size)
-    private val resistance = DoubleArray(size)
-    private val setbackAt = LongArray(size)
-    private val setbackTile = arrayOfNulls<Position>(size)
-    private val defenseAtSetback = DoubleArray(size)
-    private val contacts = LinkedHashMap<String, Contact>()
-    private val friends = HashMap<String, Friendly>()
-    private val carried = HashSet<String>()
-    private val contested = LinkedHashSet<Int>()
-    private var fullSight = -1L
+    internal val occupied = IntArray(MAX_CONTACTS)
+    internal var occupiedCount = 0
+    internal val defenses = arrayOfNulls<Position>(size)
+    internal val ground = DoubleArray(size)
+    internal val air = DoubleArray(size)
+    internal val water = DoubleArray(size)
+    internal val seen = LongArray(size) { -1L }
+    internal val losses = DoubleArray(size)
+    internal val damagedAt = LongArray(size)
+    internal val resistance = DoubleArray(size)
+    internal val setbackAt = LongArray(size)
+    internal val setbackTile = arrayOfNulls<Position>(size)
+    internal val defenseAtSetback = DoubleArray(size)
+    internal val contacts = LinkedHashMap<String, Contact>()
+    // Several losses can accumulate in one cell. Keep floating-point additions in registration order.
+    internal val friends = LinkedHashMap<String, Friendly>()
+    internal val carried = HashSet<String>()
+    internal val contested = LinkedHashSet<Int>()
+    internal var fullSight = -1L
     var step = -1L
-        private set
+        internal set
     var projectedTiles = 0
-        private set
+        internal set
     var candidates = 0
-        private set
+        internal set
     var routeSamples = 0
-        private set
+        internal set
     var queries = 0
-        private set
+        internal set
 
-    private class Contact(var owner: String, var type: String, var point: Position, var step: Long)
-    private class Friendly(var cell: Int, var value: Double, var step: Long)
+    internal class Contact(var owner: String, var type: String, var point: Position, var step: Long)
+    internal class Friendly(var cell: Int, var value: Double, var step: Long)
 
     private fun remaining(from: Long, duration: Long): Double =
         (1.0 - (step - from).toDouble() / duration).coerceIn(0.0, 1.0)

@@ -251,7 +251,7 @@ class SimulationContext internal constructor(
 
     internal fun resetPlanningTerrainCacheStats() = movementPlanning.resetPlanningTerrainCacheStats()
 
-    private val soundAuthority = SoundAuthority()
+    internal val soundAuthority = SoundAuthority()
     private var activeWorld: WorldHandle? = null
     internal val activeWorldOrNull: WorldHandle? get() = activeWorld
     val world: WorldHandle get() = checkNotNull(activeWorld) { "Simulation is closed" }
@@ -654,8 +654,11 @@ class SimulationContext internal constructor(
         materializeObservation: Boolean = true,
         injectFailureAfterUpdate: Boolean = false,
         deploy: () -> Unit,
-    ): Observation = stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+    ): Observation = checkpointBoundary.advance {
+        stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+    }
 
+    internal val checkpointBoundary = com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointBoundary()
 
     /** Current-step audio authorization; no historical or source-coordinate query is exposed. */
     fun consumeSounds(world: WorldHandle, playerId: String, listener: SoundListener): AuthorizedSoundBatch {

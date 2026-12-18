@@ -149,10 +149,15 @@ class OffensiveRouteTest {
             override fun onStep(observation: PlayerObservation, sink: AiCommandSink) {
                 assertFalse(observation.units.any { it.unitId == "secret" })
                 val step = observation.stepIndex
+                val acceptedFlank = linkedSetOf<String>()
                 val record = object : AiCommandSink by sink {
                     override fun submitGroupMove(unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean): List<ActionResult> {
                         orders += Order(step, unitIds.toList(), target, false)
-                        return sink.submitGroupMove(unitIds, target, cohortEscort, append)
+                        val results = sink.submitGroupMove(unitIds, target, cohortEscort, append)
+                        if (unitIds.size > 1) unitIds.zip(results).forEach { (id, result) ->
+                            if (result is ActionResult.Accepted) acceptedFlank.add(id)
+                        }
+                        return results
                     }
                     override fun submitGroupAttackMove(unitIds: Collection<String>, target: Position, cohortEscort: Boolean, append: Boolean): List<ActionResult> {
                         orders += Order(step, unitIds.toList(), target, true)
@@ -168,7 +173,13 @@ class OffensiveRouteTest {
                 }
                 for (event in tactics.routeEvents) {
                     assertTrue(DecisionReason.valueOf(event.reason.name) in log.reasons)
-                    if (event.reason == RouteReason.FLANK_ADVANCE) assertTrue(log.candidates.size >= 2)
+                    if (event.reason == RouteReason.FLANK_ADVANCE) {
+                        assertTrue(log.candidates.size >= 2)
+                        assertTrue(acceptedFlank.isNotEmpty())
+                        for (id in acceptedFlank) {
+                            assertEquals(SquadPhase.ADVANCING, tactics.squadStatus.single { it.member == id }.phase, "step $step, $id")
+                        }
+                    }
                 }
                 events.addAll(tactics.routeEvents)
             }

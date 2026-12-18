@@ -61,11 +61,11 @@ internal data class ValidatedBlueprintEntry(
  * `StepState.fork` shares this reference at zero cost and rolls back atomically on candidate failure.
  * [revision] increments monotonically on every mutation so [PlayerObservationProjector] caches invalidate in O(1).
  */
-internal class ConstructionBlueprintPool private constructor(
+internal class ConstructionBlueprintPool(
     val revision: Long,
     val nextSequence: Long,
     private val byOwner: Map<String, List<ConstructionBlueprint>>,
-    private val byId: Map<String, ConstructionBlueprint>,
+    internal val byId: Map<String, ConstructionBlueprint>,
 ) {
     fun isEmpty(): Boolean = byId.isEmpty()
 

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.save.*
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.InputProcessor
@@ -106,6 +107,7 @@ internal class InGameMatchScreen(
 
     var session: SandboxSession? = null
         internal set
+    internal var saveControls: SaveControls? = null
     var graphics: SandboxGraphics? = null
         internal set
     var activeVisuals: PreparedVisualAssets? = null
@@ -499,6 +501,7 @@ internal class InGameMatchScreen(
         followScriptedCamera: Boolean,
         visualSettingsDiagnostics: Map<String, Any?>,
         onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
+        onResourcesPrepared: () -> Unit,
         onCompleteLaunchGeneration: () -> Unit,
     ) = lifecycleController.activateLoadedMatch(
         loaded = loaded,
@@ -513,6 +516,7 @@ internal class InGameMatchScreen(
         followScriptedCamera = followScriptedCamera,
         visualSettingsDiagnostics = visualSettingsDiagnostics,
         onRememberVisualsAndTheme = onRememberVisualsAndTheme,
+        onResourcesPrepared = onResourcesPrepared,
         onCompleteLaunchGeneration = onCompleteLaunchGeneration,
     )
 

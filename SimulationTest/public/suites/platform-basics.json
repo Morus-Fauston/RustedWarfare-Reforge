@@ -103,6 +103,8 @@
       "com.rustedwarfare.reforge.client.UiP008006RangeMinimapAlertAndPreviewTest",
       "com.rustedwarfare.reforge.client.UiP008007StorefrontAndVersionSyncGuardTest",
       "com.rustedwarfare.reforge.client.UiP008008NuclearMissileVisualTest",
+      "com.rustedwarfare.reforge.client.save.CoastalBattleTest",
+      "com.rustedwarfare.reforge.client.save.MatchSavesTest",
       "com.rustedwarfare.reforge.client.AndroidMinSdk26BytecodeApiGuardTest",
       "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest"
     ],
@@ -152,6 +154,9 @@
       "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
     ],
     "core": [
+      "com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest",
+      "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
+      "com.rustedwarfare.reforge.core.sim.checkpoint.MatchSaveRepositoryTest",
       "com.rustedwarfare.reforge.core.ai.AiCohortCommandTest",
       "com.rustedwarfare.reforge.core.ai.AiSquadMissionTest",
       "com.rustedwarfare.reforge.core.ai.AiPersonalityTest",

@@ -23,7 +23,7 @@ internal class AiDefenseAndScoutingDriver(
     private val routes: OffensiveRoutePlanner = OffensiveRoutePlanner(intelTracker, reachability),
     private val coordinated: Boolean = true,
 ) {
-    private val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
+    internal val scoutOrdersByUnitId = LinkedHashMap<String, ScoutOrderRecord>()
 
     fun reset() {
         scoutOrdersByUnitId.clear()

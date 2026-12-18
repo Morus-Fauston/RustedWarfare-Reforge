@@ -22,6 +22,24 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
     var groupCountsRevision: Long = 0L
         private set
 
+    fun snapshotGroups(): List<List<String>> = groups.map { it.toList() }
+
+    fun restoreGroups(saved: List<List<String>>, owner: String, units: Map<String, UnitObservation>) {
+        require(saved.size == groups.size)
+        totalGroupMembersCount = 0
+        for ((index, group) in groups.withIndex()) {
+            group.clear()
+            for (id in saved[index]) {
+                val unit = units[id] ?: continue
+                if (unit.alive && unit.ownerPlayerId == owner) group.add(id)
+            }
+            totalGroupMembersCount += group.size
+            lastRecallMillis[index] = null
+            updateGroupCount(index, units)
+        }
+        lastRecalledGroup = null
+    }
+
     fun hasAnyGroupMembers(): Boolean = totalGroupMembersCount > 0
 
     fun liveGroupCount(index: Int): Int {

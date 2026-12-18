@@ -23,12 +23,12 @@ data class DestroyedBuildingRecord(
  * Retains at most [maxPerPlayer] (default `64`) most recent wrecks per player with FIFO eviction and
  * zero-copy [StepState.fork] rollback semantics.
  */
-internal class DestroyedBuildingLog private constructor(
+internal class DestroyedBuildingLog(
     val revision: Long,
     val nextSequence: Long,
     val maxPerPlayer: Int,
     private val byOwner: Map<String, List<DestroyedBuildingRecord>>,
-    private val byId: Map<String, DestroyedBuildingRecord>,
+    internal val byId: Map<String, DestroyedBuildingRecord>,
 ) {
     fun isEmpty(): Boolean = byId.isEmpty()
 
