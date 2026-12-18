@@ -125,13 +125,16 @@ subprojects {
     }
 }
 
+apply(from = "../SimulationTest/ci/ledger.gradle.kts")
 apply(from = "scenario-test/verification.gradle.kts")
 
 tasks.register("printTestMemoryBudget") {
     doLast {
-        val forksByModule = subprojects.mapNotNull { sub ->
-            val testTask = sub.tasks.findByName("test") as? Test ?: return@mapNotNull null
-            "\"${sub.name}\":${testTask.maxParallelForks}"
+        val forksByModule = subprojects.flatMap { sub ->
+            val taskName = if (sub.name == "android") "testDebugUnitTest" else "test"
+            val task = sub.tasks.withType<Test>().single { it.name == taskName }
+            val key = if (sub.name == "android") task.path else sub.name
+            listOf("\"$key\":${task.maxParallelForks}")
         }.sorted().joinToString(",")
         println(
             "{\"effectiveIntensity\":\"$effectiveTestIntensity\"," +

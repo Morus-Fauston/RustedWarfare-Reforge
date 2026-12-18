@@ -20,13 +20,14 @@ java {
 dependencies {
     implementation("org.hjson:hjson:3.1.0")
     testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
 tasks.test {
     useJUnitPlatform {
         val includeHeavy = providers.systemProperty("includeHeavyBench").orNull
         val enableHeavy = includeHeavy != null && !includeHeavy.equals("false", ignoreCase = true)
-        if (System.getProperty("development.selection") == null && !enableHeavy) {
+        if (!enableHeavy) {
             excludeTags("heavy-bench")
         }
     }
@@ -103,7 +104,7 @@ tasks.test {
         .orElse(providers.systemProperty("core.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }
         .orElse(defaultForks)
-    maxParallelForks = if (System.getProperty("development.selection") != null || isCloudCi || allowOvercommit) {
+    maxParallelForks = if (isCloudCi || allowOvercommit) {
         configuredForks.get()
     } else {
         configuredForks.get().coerceAtMost(hardPerModuleCap)

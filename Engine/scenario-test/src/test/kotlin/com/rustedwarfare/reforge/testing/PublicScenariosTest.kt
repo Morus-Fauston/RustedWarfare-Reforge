@@ -1,12 +1,23 @@
 package com.rustedwarfare.reforge.testing
 
+import java.net.URI
 import kotlin.test.*
+import org.junit.jupiter.api.*
 
 class PublicScenariosTest {
-    @Test fun scenarios() = measureScenarioWrites {
+    private var witness: WriteWitness? = null
+
+    @AfterEach fun verifyWrites() { witness?.close() }
+
+    @TestFactory fun shortCases() = scenarios("short")
+
+    @TestFactory
+    @Tag("long-scenario")
+    fun longCases() = scenarios("long")
+
+    private fun scenarios(tier: String): List<DynamicTest> {
         val all = System.getProperty("scenario.allFormats", "false").toBooleanStrict()
         val suite = System.getProperty("scenario.suite", "all")
-        val tier = System.getProperty("scenario.tier", "short")
         val backend = System.getProperty("scenario.backend", "all")
         val ids = System.getProperty("scenario.cases", "").split(',').filter(String::isNotEmpty)
         val parts = System.getProperty("scenario.shards", "1").toInt()
@@ -19,21 +30,24 @@ class PublicScenariosTest {
         assertEquals(if (all) listOf(112, 101, 22, 11) else listOf(48, 45, 12, 5), counts)
         assertEquals(4, cases.count { "recompare" in it.data })
         val selected = cases.filter {
-            (tier == "all" || it.tier == tier) && (suite == "all" || it.suite == suite) &&
+            it.tier == tier && (suite == "all" || it.suite == suite) &&
                 (backend == "all" || it.backend == backend) && (ids.isEmpty() || it.id in ids)
         }
         if (ids.isNotEmpty()) assertEquals(ids.sorted(), selected.map { it.id }.sorted())
         val shard = selected.filterIndexed { index, _ -> index % parts == part }
         assertTrue(shard.isNotEmpty())
-        val failed = mutableListOf<String>()
-        for (case in shard) {
-            val started = System.nanoTime()
-            val result = case.execute()
-            val duration = (System.nanoTime() - started) / 1_000_000
-            println(listOf("SCENARIO", case.suite, case.tier, case.backend, case.id, sha256(case.scenario),
-                sha256(case.contract), result.passed, result.digest, result.observations, duration, "recompare" in case.data).joinToString(" "))
-            if (!result.passed) failed.add("${case.id} ${result.issue}")
+        if (java.lang.Boolean.getBoolean("scenario.measureWrites")) witness = WriteWitness()
+        return shard.map { case ->
+            DynamicTest.dynamicTest(case.id, URI.create("case:" + case.id)) { runCase(case) }
         }
-        assertTrue(failed.isEmpty(), failed.joinToString("\n"))
+    }
+
+    private fun runCase(case: ScenarioCase) {
+        val started = System.nanoTime()
+        val result = case.execute()
+        val duration = (System.nanoTime() - started) / 1_000_000
+        println(listOf("SCENARIO", case.suite, case.tier, case.backend, case.id, sha256(case.scenario),
+            sha256(case.contract), result.passed, result.digest, result.observations, duration, "recompare" in case.data).joinToString(" "))
+        assertTrue(result.passed, "${case.id} ${result.issue}")
     }
 }

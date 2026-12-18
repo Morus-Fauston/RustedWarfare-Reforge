@@ -24,6 +24,7 @@ dependencies {
     api("com.badlogicgames.gdx:gdx-freetype:1.13.1")
     implementation("org.hjson:hjson:3.1.0")
     testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
 tasks.test {
@@ -101,7 +102,7 @@ tasks.test {
         .orElse(providers.systemProperty("client.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }
         .orElse(defaultForks)
-    maxParallelForks = if (System.getProperty("development.selection") != null || isCloudCi || allowOvercommit) {
+    maxParallelForks = if (isCloudCi || allowOvercommit) {
         configuredForks.get()
     } else {
         configuredForks.get().coerceAtMost(hardPerModuleCap)

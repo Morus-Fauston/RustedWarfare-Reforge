@@ -283,8 +283,10 @@ dependencies {
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-$abi")
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-$abi")
     }
-    testImplementation(kotlin("test-junit"))
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(kotlin("test-junit5"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
 }
 
 val extractGdxAndroidNatives by tasks.registering(ExtractGdxAndroidNatives::class) {
@@ -396,3 +398,5 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         friendPaths.from(clientMainClasses, clientJar)
     }
 }
+
+tasks.withType<Test>().configureEach { useJUnitPlatform() }

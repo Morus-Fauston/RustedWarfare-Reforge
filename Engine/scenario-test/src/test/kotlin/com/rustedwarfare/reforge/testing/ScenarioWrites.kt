@@ -6,14 +6,17 @@ import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 
 /** Include short-lived files that a directory scan after teardown would miss. */
-internal fun measureScenarioWrites(run: () -> Unit) {
-    if (!java.lang.Boolean.getBoolean("scenario.measureWrites")) return run()
-    Recording().use { recording ->
+internal class WriteWitness : AutoCloseable {
+    private val recording = Recording()
+    private val sentinel = Files.createTempFile("witness", ".bin")
+
+    init {
         recording.enable("jdk.FileWrite").withThreshold(Duration.ZERO).withoutStackTrace()
         recording.start()
-        val sentinel = Files.createTempFile("witness", ".bin")
         Files.write(sentinel, byteArrayOf(42))
-        run()
+    }
+
+    override fun close() = recording.use {
         recording.stop()
         val trace = Files.createTempFile("writes", ".jfr")
         recording.dump(trace)

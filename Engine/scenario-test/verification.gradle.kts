@@ -4,7 +4,7 @@ import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
 import org.gradle.process.JavaForkOptions
 
-// Applied by both builds during migration. Only paths below the owning build directory are disposable.
+// Only paths below the owning build directory are disposable.
 fun checkedDirectory(build: File, taskName: String): File {
     val parent = build.toPath().toAbsolutePath().normalize().resolve("test-tmp")
     val path = parent.resolve(taskName).normalize()
@@ -30,11 +30,6 @@ fun Project.manageScratch(task: Task) {
     val cleanup = tasks.register("cleanScratchFor" + task.name.replaceFirstChar { it.uppercase() }) {
         onlyIf { dir.exists() }
         doLast { clean() }
-    }
-    // During migration the selection runner disables non-test tasks and rejects any
-    // non-test work after precompilation. Finish cleanup as part of that test instead.
-    if (task is Test && System.getProperty("development.selection") != null) {
-        gradle.taskGraph.afterTask { if (this == task) clean() }
     }
     task.finalizedBy(cleanup)
     val fork = task as JavaForkOptions
@@ -110,7 +105,6 @@ val publicSnapshot by lazy { snapshot(publicInputs) }
 
 fun Test.bindFixtures() {
     val injected = systemProperties["p001.inputs.dir"]?.toString()
-    val selection = System.getProperty("development.selection")
     val workflow = repository.resolve("SimulationTest/tools/workflow_gradle.init.gradle")
     val privateWorkflow = project.name == "core" && injected != null &&
         gradle.startParameter.initScripts.any { it.canonicalFile == workflow } &&
@@ -119,7 +113,7 @@ fun Test.bindFixtures() {
     val scope = System.getProperty("fixture.scope", if (privateWorkflow) "PRIVATE" else "PUBLIC")
     require(scope in setOf("PUBLIC", "PRIVATE")) { "Unknown fixture scope $scope" }
     val privateDir = System.getProperty("fixture.private.dir")
-    require(scope == "PUBLIC" || (selection == null && System.getenv("CI") != "true" && System.getenv("GITHUB_ACTIONS") != "true"))
+    require(scope == "PUBLIC" || (System.getenv("CI") != "true" && System.getenv("GITHUB_ACTIONS") != "true"))
     require(scope == "PRIVATE" || privateDir == null) { "Private fixture root requires private scope" }
     val publicDir = System.getProperty("public.inputs.dir")
     require(scope == "PUBLIC" || publicDir == null) { "Public input supplied to private task" }

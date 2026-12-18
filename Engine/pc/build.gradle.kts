@@ -21,6 +21,7 @@ dependencies {
     runtimeOnly("com.badlogicgames.gdx:gdx-platform:1.13.1:natives-desktop")
     runtimeOnly("com.badlogicgames.gdx:gdx-freetype-platform:1.13.1:natives-desktop")
     testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
 // White-box GL/desktop test suites live in :pc solely for LWJGL3 backend access; keep production
@@ -54,7 +55,7 @@ tasks.test {
     useJUnitPlatform {
         val includeGl = providers.systemProperty("includeGlVisual").orNull
         val enableGlVisual = includeGl != null && !includeGl.equals("false", ignoreCase = true)
-        if (System.getProperty("development.selection") == null && !enableGlVisual) {
+        if (!enableGlVisual) {
             excludeTags("gl-visual")
         }
     }

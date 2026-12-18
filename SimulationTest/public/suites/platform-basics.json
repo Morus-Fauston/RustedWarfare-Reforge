@@ -147,12 +147,6 @@
       "com.rustedwarfare.reforge.pc.PersistedResourceAuditTest",
       "com.rustedwarfare.reforge.pc.EngTest015001WindowsCrashLogTest"
     ],
-    "tools": [
-      "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",
-      "com.rustedwarfare.reforge.testing.SandboxDeploymentSessionTest",
-      "com.rustedwarfare.reforge.testing.ResourceImagePlatformSessionTest",
-      "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
-    ],
     "core": [
       "com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
@@ -168,6 +162,12 @@
       "com.rustedwarfare.reforge.core.ai.TacticalSectorIntegrationTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorMapTest",
       "com.rustedwarfare.reforge.core.content.PngContentTest"
+    ],
+    "scenario-test": [
+      "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",
+      "com.rustedwarfare.reforge.testing.SandboxDeploymentSessionTest",
+      "com.rustedwarfare.reforge.testing.ResourceImagePlatformSessionTest",
+      "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
     ]
   },
   "short": [

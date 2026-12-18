@@ -52,7 +52,7 @@
     "pc": [
       "com.rustedwarfare.reforge.pc.PointDefenseJsonlPairingTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.MaintenanceDefenseScenarioTest"
     ]
   },

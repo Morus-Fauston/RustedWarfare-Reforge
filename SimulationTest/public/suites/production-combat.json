@@ -379,7 +379,7 @@
       "com.rustedwarfare.reforge.pc.MechFlameOriginalProfileTest",
       "com.rustedwarfare.reforge.pc.ModularSpiderOriginalProfileTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.ProductionCombatScenarioTest",
       "com.rustedwarfare.reforge.testing.NamedWeaponSessionRunnerTest",
       "com.rustedwarfare.reforge.testing.NamedWeaponCoreAdapterTest",

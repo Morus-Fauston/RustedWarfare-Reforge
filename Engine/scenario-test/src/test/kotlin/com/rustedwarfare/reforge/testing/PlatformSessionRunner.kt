@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
 import com.rustedwarfare.reforge.client.session.ControlledScenario
 import com.rustedwarfare.reforge.client.session.SandboxSession
@@ -25,7 +27,31 @@ import kotlinx.serialization.json.*
 
 /** Executes client intentions; it never edits simulation state or expected values. */
 object PlatformSessionRunner {
+    /** Explicit long-term diagnostic format tests only. The matrix always supplies an in-memory sink. */
+    fun run(inputs: Path, plan: Path, output: Path, loadTimeoutSeconds: Int = 30) {
+        val validated = validate(plan, loadTimeoutSeconds)
+        Files.createDirectory(output)
+        var sequence = 0L
+        Files.newBufferedWriter(output.resolve("client-diagnostic.jsonl"), CREATE_NEW).use { writer ->
+            val evidence = ClientEvidence { kind, values ->
+                // This adapter executes one freshly loaded world per invocation.
+                // Label every record so readers can reject stale rows even if worldId text is reused.
+                val row = obj("sequence" to n(sequence++), "kind" to s(kind), "generation" to n(1))
+                writer.write(JsonObject(row + values.mapValues { encode(it.value) }).toString())
+                writer.newLine()
+                if (kind != "observation") writer.flush()
+            }
+            execute(inputs, plan, output, evidence, loadTimeoutSeconds, validated)
+        }
+    }
+
     fun run(inputs: Path, plan: Path, output: Path, evidence: ClientEvidence, loadTimeoutSeconds: Int = 30) {
+        execute(inputs, plan, output, evidence, loadTimeoutSeconds, validate(plan, loadTimeoutSeconds))
+    }
+
+    private data class SessionPlan(val document: JsonObject, val intents: List<JsonObject>, val deployment: Boolean)
+
+    private fun validate(plan: Path, loadTimeoutSeconds: Int): SessionPlan {
         require(loadTimeoutSeconds in 1..600) { "Load timeout must be bounded to 1..600 seconds" }
         val document = readObject(plan)
         require(document.integer("schemaVersion") == 1L) { "Unsupported platform plan version" }
@@ -39,6 +65,13 @@ object PlatformSessionRunner {
             throw InputError("Explicit offline deployment is required for deployment or alias intents")
         if (deployment && intents.any { "unitAlias" in it && (it.text("kind") != "select" || "position" in it) })
             throw InputError("Select using either an alias or map position")
+        return SessionPlan(document, intents, deployment)
+    }
+
+    private fun execute(
+        inputs: Path, plan: Path, output: Path, evidence: ClientEvidence, loadTimeoutSeconds: Int, validated: SessionPlan,
+    ) {
+        val (document, intents, deployment) = validated
         run {
             val loaded = loadScenario(inputs, document, evidence, output, loadTimeoutSeconds, plan)
             SandboxSession(loaded.scenario, evidence, SandboxOptions(deploymentEnabled = deployment)).use { session ->

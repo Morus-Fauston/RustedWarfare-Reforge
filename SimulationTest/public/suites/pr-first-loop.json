@@ -1,16 +1,23 @@
 {
   "schemaVersion": 1,
   "suiteId": "public-pr-first-loop",
-  "toolTests": [
-    "com.rustedwarfare.reforge.testing.CheckpointTest",
-    "com.rustedwarfare.reforge.testing.PublicScenarioTest"
+  "short": [
+    {
+      "id": "select-move-stop",
+      "scenario": "scenarios/select-move-stop.json",
+      "contract": "contracts/select-move-stop.json"
+    }
   ],
-  "mechanismTests": [
-    "com.rustedwarfare.reforge.core.content.UnitSightRangeTest",
-    "com.rustedwarfare.reforge.core.navigation.ClearanceBoundaryTest"
-  ],
-  "short": {
-    "scenario": "scenarios/select-move-stop.json",
-    "contract": "contracts/select-move-stop.json"
+  "inputScope": "public",
+  "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
+  "tests": {
+    "core": [
+      "com.rustedwarfare.reforge.core.content.UnitSightRangeTest",
+      "com.rustedwarfare.reforge.core.navigation.ClearanceBoundaryTest"
+    ],
+    "scenario-test": [
+      "com.rustedwarfare.reforge.testing.CheckpointTest",
+      "com.rustedwarfare.reforge.testing.PublicScenarioTest"
+    ]
   }
 }

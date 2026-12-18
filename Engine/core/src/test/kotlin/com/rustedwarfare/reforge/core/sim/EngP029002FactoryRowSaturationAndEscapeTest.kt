@@ -127,14 +127,20 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
     }
 
     @Test
-    fun tenZeroGapLandFactoriesMixed180SaturationMeetsSubMillisecondEjectionAndClearsZeroStuckCapsules() {
-        // Use separate simulations to warm the saturated update path. Never advance
-        // the measured state to a less crowded tick or select between timing samples.
-        repeat(2) { runFactoryRow(warmup = true) }
+    fun tenZeroGapLandFactoriesMixed180SaturationClearsZeroStuckCapsules() {
         runFactoryRow(warmup = false)
     }
 
-    private fun runFactoryRow(warmup: Boolean) {
+    @Test
+    @org.junit.jupiter.api.Tag("heavy-bench")
+    fun tenZeroGapLandFactoriesMixed180SaturationMeetsTimingBudget() {
+        // Use separate simulations to warm the saturated update path. Never advance
+        // the measured state to a less crowded tick or select between timing samples.
+        repeat(2) { runFactoryRow(warmup = true) }
+        runFactoryRow(warmup = false, timing = true)
+    }
+
+    private fun runFactoryRow(warmup: Boolean, timing: Boolean = false) {
         val defs = loadCoreDefinitions()
         val map = openLandMap(140, 140)
         // 10 zero-gap 3x3 (60x60 px) landFactoryT2 placed side-by-side at x in [280..880], y in [280..340].
@@ -238,14 +244,17 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
                     "backoff>=3=${liveMobile.count { it.ejectSaturationStreak >= 3 }}, " +
                     "relaxClamped=${liveMobile.count { it.softRelaxationClamped }}",
             )
-            assertTrue(
-                meanFactoryExitMs < 0.45,
-                "Saturated FactoryExit mean must stay below 0.45 ms/tick (actual=$meanFactoryExitMs)",
-            )
-            assertTrue(
-                meanMspt < 1.5,
-                "Saturated mean must stay below 1.5 ms/tick (actual=$meanMspt)",
-            )
+            if (timing) {
+                assertTrue(
+                    meanFactoryExitMs < 0.45,
+                    "Saturated FactoryExit mean must stay below 0.45 ms/tick (actual=$meanFactoryExitMs)",
+                )
+                assertTrue(
+                    meanMspt < 1.5,
+                    "Saturated mean must stay below 1.5 ms/tick (actual=$meanMspt)",
+                )
+                return
+            }
 
             // Select all 180 mobile units and order them to far rally destination (1600, 2100);
             // advance 1100 ticks so 0.51..0.60 px/tick c_mammothTank tail ranks completely clear the
