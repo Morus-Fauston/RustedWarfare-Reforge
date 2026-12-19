@@ -930,27 +930,8 @@ class PlatformIntentTest(unittest.TestCase):
         from platform_scenario import compare_archive, save, sha, tree
         with tempfile.TemporaryDirectory(prefix='platform-order-') as folder:
             root = Path(folder)
-            (root/'session').mkdir()
-            (root/'inputSnapshot').mkdir()
-            for name in ('extractorT2.ini', 'extractor_back.ini'):
-                (root/'inputSnapshot'/name).write_text(name, encoding='utf8')
-            sample = dict(worldId='w',stepIndex=0,simulationTime=0,
-                          units=[dict(unitId='f',ownerPlayerId='p1',typeId='landFactory')])
-            save(root/'scenario.json',dict(scenarioId='s',intents=[dict(intentId='choose',kind='select',unitId='f')]))
-            save(root/'contract.json',dict(scenarioId='s',rules=[dict(intentId='choose',actionType='SelectAction',
-                unitId='f',accepted=True,assertions=[dict(path='units.f.typeId',operator='equals',value='landFactory')])]))
-            save(root/'intents.json',[dict(intentId='choose',afterSequence=1,endSequence=4)])
-            rows=[dict(sequence=0,kind='observation',phase='initial',sample=sample),
-                  dict(sequence=1,kind='intent-start',intentId='choose'),
-                  dict(sequence=2,kind='observation',phase='before-action',sample=sample),
-                  dict(sequence=3,kind='action',type='SelectAction',unitId='f',actorPlayerId='p1',result=dict(actionId='a',accepted=True)),
-                  dict(sequence=4,kind='observation',phase='after-action',sample=sample),
-                  dict(sequence=5,kind='observation',phase='before-close',sample=sample),dict(sequence=6,kind='closed')]
-            (root/'session/client-diagnostic.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows),encoding='utf8')
-            for name in ('stdout.log','stderr.log'):
-                (root/name).write_bytes(b'')
-            manifest=dict(backend='session',packageFiles=[dict(path='adapter.jar',sha256='identity')],
-                          scenarioSha256=sha(root/'scenario.json'),contractSha256=sha(root/'contract.json'))
+            from test_platform_session_cli import archive_fixture
+            manifest=archive_fixture(root)
             original=tree(root/'inputSnapshot')
             for identities in (original, list(reversed(original))):
                 manifest['inputFiles']=identities

@@ -241,9 +241,11 @@ def main():
     store = SnapshotStore(args.store)
     try:
         if args.operation == 'capture':
-            from public_check import source_files
+            import subprocess
             repo = args.repo.resolve(strict=True)
-            result = store.capture(repo, [p.relative_to(repo).as_posix() for p in source_files(repo)], args.reference)
+            names = subprocess.check_output(['git', 'ls-files', '-z', '--', 'Engine', 'SimulationTest',
+                                             'Decompile/tools', '.github/workflows'], cwd=repo)
+            result = store.capture(repo, names.decode('utf8').rstrip('\0').split('\0'), args.reference)
         else:
             result = store.restore(args.reference, args.destination)
         print(json.dumps(result, sort_keys=True))

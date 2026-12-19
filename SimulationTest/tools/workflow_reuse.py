@@ -13,7 +13,7 @@ def classify_sources(previous,current):
     predicates={
         'core-run':lambda n:n.startswith('Engine/core/src/main/'),
         'client-runtime':lambda n:any(n.startswith('Engine/'+p+'/src/main/') for p in ('client','pc','android')),
-        'comparison':lambda n:n.startswith('SimulationTest/src/main/'),
+        'comparison':lambda n:n.startswith(('SimulationTest/src/main/', 'Engine/scenario-test/src/test/')) or '/src/testFixtures/' in n,
         'build-inputs':lambda n:n.endswith(('.gradle','.kts','.properties')) and '/tools/' not in n or '/gradle/wrapper/' in n or n.endswith(('gradlew','gradlew.bat')),
         'automated-tests':lambda n:'/src/test/' in n or '/src/androidTest/' in n,
         'tooling-review':lambda n:('/tools/' in n and n.endswith(('.py','.ps1'))) or n.endswith(('.gradle','.kts','.properties')),

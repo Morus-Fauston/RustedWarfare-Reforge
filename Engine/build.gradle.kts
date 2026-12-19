@@ -80,12 +80,18 @@ val effectiveTestIntensity: String = when {
     else -> "balanced"
 }
 
-val maxConcurrentTestTasks: Int? = when {
+val intensityTaskLimit: Int? = when {
     isCloudCi -> null
     !allowMemoryOvercommit && detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.5 -> 1
     effectiveTestIntensity == "eco" -> 1
     effectiveTestIntensity == "full" -> 3
     else -> if (detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 12.0) 1 else 2
+}
+
+val requestedTaskLimit = providers.gradleProperty("reforge.test.maxConcurrentTasks")
+    .orNull?.toInt()?.coerceAtLeast(1)
+val maxConcurrentTestTasks = intensityTaskLimit?.let {
+    minOf(it, hardMaxResidentJvms, requestedTaskLimit ?: it)
 }
 
 if (maxConcurrentTestTasks != null) {
@@ -146,4 +152,42 @@ tasks.register("printTestMemoryBudget") {
                 "\"moduleForks\":{$forksByModule}}",
         )
     }
+}
+
+// Check resolved variants too: a project's test fixtures share the production component ID.
+val runtimeChecks = listOf("core", "client", "pc", "android", "research").map { module ->
+    val target = project(":$module")
+    val scopes = if (module == "android") {
+        listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")
+    } else {
+        listOf("runtimeClasspath")
+    }
+    target.tasks.register("checkProductionDependencies") {
+        group = "verification"
+        doLast {
+            val forbidden = Regex(
+                "test[-_]?fixtures|scenario[-_]test|junit|opentest4j|kotlin-test|mockito|org.testng|io.kotest|org.hamcrest",
+                RegexOption.IGNORE_CASE,
+            )
+            for (scope in scopes) {
+                val graph = target.configurations.getByName(scope).incoming.resolutionResult
+                val unresolved = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+                check(unresolved.isEmpty()) { "$module:$scope unresolved: $unresolved" }
+                val variants = graph.allComponents.flatMap { component ->
+                    component.variants.map { variant ->
+                        "${component.id.displayName} ${variant.displayName} ${variant.capabilities.map { it.name }}"
+                    }
+                }
+                check(variants.isNotEmpty()) { "No variants for $module:$scope" }
+                val unexpected = variants.filter(forbidden::containsMatchIn)
+                check(unexpected.isEmpty()) { "$module:$scope unexpected test dependencies: $unexpected" }
+                logger.lifecycle("$module:$scope verified ${variants.size} runtime variants")
+            }
+        }
+    }
+}
+tasks.register("verifyRuntimePurity") {
+    group = "verification"
+    dependsOn(runtimeChecks)
+    dependsOn(":core:testFixturesJar", ":client:testFixturesJar")
 }

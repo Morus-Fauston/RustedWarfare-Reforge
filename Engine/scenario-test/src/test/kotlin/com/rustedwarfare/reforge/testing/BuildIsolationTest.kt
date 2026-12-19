@@ -11,7 +11,9 @@ import kotlin.test.assertTrue
 
 class BuildIsolationTest {
     @Test fun workerUsesOnlyTheManagedRealDirectory() {
-        val expected = Path.of("build/test-tmp/test").toRealPath()
+        val build = Path.of(System.getProperty("reforge.buildDir.scenario-test")).toRealPath()
+        val expected = build.resolve("test-tmp/test")
+        assertEquals(expected, expected.toRealPath())
         assertEquals(expected, Path.of(System.getProperty("java.io.tmpdir")).toRealPath())
         for (key in listOf("TEMP", "TMP", "TMPDIR")) {
             assertEquals(expected, Path.of(System.getenv(key)).toRealPath())

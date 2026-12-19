@@ -60,6 +60,107 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'FAILED'):
             checked_shard(selection, dict(record, actual=[dict(record['actual'][0],status='FAILED')]), 'a'*32)
 
+    def test_distinct_mechanism_and_case_shards(self):
+        from public_batch import schedule
+        rows = [dict(plan()[0], owner=k, uid=NODE+k, fixture='public', environment='host') for k in 'abc']
+        rows.append(dict(plan(True)[0], owner='scenario', fixture='public', environment='host',
+                         scenario=True, cases=['a','b','c']))
+        groups, costs = schedule(rows, 4, 2, {})
+        self.assertEqual([200, 100, 200, 100], costs)
+        for i, group in enumerate(groups):
+            self.assertTrue(all(bool(n.get('scenario')) == (i >= 2) for n in group))
+        coverage(rows, [dict(n, status='SUCCESSFUL',case=c)
+                        for group in groups for n in group for c in n['cases'] or ['']])
+        with self.assertRaises(ValueError):
+            schedule(rows, 4, 4, {})
+
+    def test_real_gradle_arguments_keep_the_shared_host_budget(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from public_batch import Batch, resolve_test_intensity, wf
+
+        def command(profile, tasks, execution):
+            with TemporaryDirectory() as tmp, patch.object(wf,'execute_step') as execute:
+                batch = Batch.__new__(Batch)
+                batch.run = Path(tmp)
+                batch.id, batch.job, batch.env = 'a'*32, None, {}
+                batch.args = SimpleNamespace(gradle_workers=16, test_forks=4, profile=profile, command_timeout=60)
+                (batch.run/'probe').mkdir()
+                (batch.run/'probe/stdout.log').touch()
+                execute.return_value = {'passed':True}
+                batch.gradle('probe', tasks, execution=execution)
+                return [str(x) for x in execute.call_args.args[0]]
+
+        tests = [':core:test', ':research:test', ':client:test', ':pc:test', ':scenario-test:test']
+        for total, free, mode, max_workers, max_forks, concurrent, peak in (
+                (12, 9, 'full', 2, 1, 1, 1), (32, 4, 'full', 1, 1, 1, 1),
+                (32, 18, 'balanced', 6, 3, 2, 4), (32, 18, 'full', 8, 4, 3, 8)):
+            with self.subTest(total=total, free=free, mode=mode):
+                profile = resolve_test_intensity(mode, cloud=False, memory_gib=total, avail_memory_gib=free,
+                                                 on_battery=False, power_saver=False, allow_overcommit=False)
+                discover = command(profile, [':core:discoverTests', ':client:discoverTests'], None)
+                test = command(profile, tests, 'b'*32)
+                for argv,limit in [(discover, min(profile['maxBuildWorkers'],profile['maxResidentJvms'])), (test,max_workers)]:
+                    workers, = [int(x.split('=')[1]) for x in argv if x.startswith('--max-workers=')]
+                    self.assertLessEqual(workers, limit)
+                forks = [int(x.split('=')[1]) for x in test if '.test.maxParallelForks=' in x]
+                self.assertEqual(3,len(forks))
+                self.assertTrue(all(1 <= n <= max_forks for n in forks))
+                self.assertLessEqual(sum(sorted(forks+[1,1],reverse=True)[:concurrent]), peak)
+                self.assertIn(f'-Preforge.test.maxConcurrentTasks={concurrent}',test)
+
+    def test_v2_local_domain_mismatch_contention_and_reentry(self):
+        import tempfile
+        from pathlib import Path
+        from public_batch import wf
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            peer = wf.lock_domain_identity(lock_dir=path)
+            self.assertEqual(2, peer['lockProtocolVersion'])
+            args = dict(lock_dir=path, expected_domain_id=peer['domainId'])
+            resource = [wf.HOST_HEAVY_LOCK]
+            with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+                with wf.resources(resource, lock_dir=path, expected_domain_id='other'):
+                    self.fail('domain mismatch allowed')
+            with wf.resources(resource, **args):
+                with self.assertRaises(wf.LockTimeoutError):
+                    with wf.resources(resource, **args):
+                        self.fail('contention allowed')
+            with wf.resources(resource, **args):
+                self.assertEqual(peer, wf.lock_domain_identity(lock_dir=path))
+
+    def test_reject_contaminated_nested_jar_or_apk(self):
+        from io import BytesIO
+        import sys
+        from pathlib import Path
+        from zipfile import ZipFile
+        sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'Engine'))
+        from verify_release import check_archive, check_names, dex_classes
+        for prefix in ('org/junit/Foo','kotlin/test/Test','org/opentest4j/Error',
+                       'com/rustedwarfare/reforge/core/BayAssertions$Case',
+                       'com/rustedwarfare/reforge/testing/Any', 'some/package/Fixture'):
+            with self.subTest(prefix=prefix):
+                lib = BytesIO()
+                with ZipFile(lib,'w') as z:
+                    z.writestr(prefix+'.class',b'')
+                desktop = BytesIO()
+                with ZipFile(desktop,'w') as z:
+                    z.writestr('bundle/app/lib/module.jar',lib.getvalue())
+                with self.assertRaisesRegex(ValueError,'forbidden'):
+                    check_archive(desktop, {'some/package/Fixture'}, 'desktop')
+                with self.assertRaisesRegex(ValueError,'forbidden'):
+                    check_names({prefix}, {'some/package/Fixture'})
+        with self.assertRaises(ValueError):
+            list(dex_classes(bytes(112)))
+        for name in ['app/client-test-fixtures.jar','scenario-test.jar','testFixtures/foo.txt']:
+            blob = BytesIO()
+            with ZipFile(blob,'w') as z:
+                z.writestr(name, b'')
+            with self.assertRaisesRegex(ValueError, 'forbidden'):
+                check_archive(blob, set(), 'apk')
+
     def test_lpt_and_success(self):
         rows = [dict(plan()[0], owner=k, uid=NODE+k, fixture='public',environment='host') for k in 'abcd']
         shards, loads = partition(rows,2,{'core/a/':300,'core/b/':200})

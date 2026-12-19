@@ -155,6 +155,10 @@ class CatalogVisualTest {
                     clickUiButton(screen, "skirmish-maps")
                     check(screen.mapPickerScreen.activeFilter == MapPickerFilter.FREE_SANDBOX)
                     both("sandbox-picker")
+                    screen.setBuiltInTheme(BuiltInUiThemeId.WHITE, persist = false)
+                    check(screen.mapPickerScreen.isVisible)
+                    both("sandbox-picker-white")
+                    screen.setBuiltInTheme(BuiltInUiThemeId.DARK, persist = false)
                     check(screen.mapPickerScreen.selectMap(entry.id))
                     screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
                     lobby.applySelectedMap(entry)
@@ -168,7 +172,10 @@ class CatalogVisualTest {
                     if (source != null) assertEquals(VisualAssetSource.ORIGINAL.value, visuals["source"])
                     if (scene != null) {
                         assertEquals(scene, live.observation.scenarioId)
+                        check(!live.isMatchFinished && !live.isLocalPlayerEliminated) { "$scene ended on load" }
+                        manifest += "entry=catalog-lobby winMode=SANDBOX step=${live.observation.stepIndex} finished=${live.isMatchFinished}"
                         both(scene)
+                        check(!live.isMatchFinished && !live.isLocalPlayerEliminated) { "$scene ended during capture" }
                         return
                     }
                     check(screen.saveControls.allowed)
@@ -205,11 +212,19 @@ class CatalogVisualTest {
                             if (scene == null) {
                                 menus()
                             } else {
+                                val lobby = screen.skirmishLobbyScreen
+                                lobby.winModeSegmented.select(SkirmishWinMode.SANDBOX)
+                                screen.render()
+                                assertEquals(SkirmishWinMode.SANDBOX, lobby.lobbyState.winMode)
                                 assertEquals(scene, screen.currentSelectedCatalogIdForTest)
                                 clickUiButton(screen, "start-match")
                             }
                             started = true
                         } else if (screen.activeMatchSession?.isOpen == true) {
+                            if (scene != null && checkNotNull(screen.activeMatchSession).observation.stepIndex < 5) {
+                                check(!checkNotNull(screen.activeMatchSession).isMatchFinished) { "$scene ended on load" }
+                                return
+                            }
                             match()
                             done = true
                             Gdx.app.exit()

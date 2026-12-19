@@ -104,6 +104,10 @@ val publicInputs = repository.resolve("SimulationTest/public/inputs")
 val publicSnapshot by lazy { snapshot(publicInputs) }
 
 fun Test.bindFixtures() {
+    // Bytecode guards and scratch checks must inspect this build, including isolated runs.
+    for (module in rootProject.subprojects) {
+        systemProperty("reforge.buildDir." + module.name, module.layout.buildDirectory.get().asFile.path)
+    }
     val injected = systemProperties["p001.inputs.dir"]?.toString()
     val workflow = repository.resolve("SimulationTest/tools/workflow_gradle.init.gradle")
     val privateWorkflow = project.name == "core" && injected != null &&

@@ -22,7 +22,7 @@ TAGS = {'pr':['regular'], 'long':['long-scenario'], 'all':['regular','long-scena
         'heavy-bench':['heavy-bench'], 'gl-visual':['gl-visual']}
 sys.path.insert(0,str(ROOT/'SimulationTest/tools'))
 import workflow as wf
-from host_memory_limits import cpu_cap_context, resolve_test_intensity
+from host_memory_limits import allocate_module_test_forks, cpu_cap_context, resolve_test_intensity
 from ledger_checks import inventory, require, reconcile, partition, coverage, identity
 
 def load(path):
@@ -99,6 +99,36 @@ def input_digest():
         digest.update(name.encode()+b'\0'+hashlib.sha256((folder/name).read_bytes()).digest())
     return digest.hexdigest()
 
+def schedule(plan, total, mechanisms, weights):
+    """Keep scene factories separate from ordinary mechanism tests in parallel CI."""
+    if mechanisms is None:
+        return partition(plan, total, weights)
+    require(0 < mechanisms < total, 'invalid mechanism shard count')
+    batches, loads = partition([n for n in plan if not n.get('scenario')], mechanisms, weights)
+    cases, costs = partition([n for n in plan if n.get('scenario')], total-mechanisms, weights)
+    return batches+cases, loads+costs
+
+
+def gradle_budget(args, tasks, execution):
+    profile = args.profile
+    resident = profile['maxResidentJvms']
+    worker_limit = profile['maxTestWorkers' if execution else 'maxBuildWorkers']
+    workers = min(args.gradle_workers, worker_limit, resident)
+    options = [f'--max-workers={workers}']
+    if execution:
+        # A per-module cap alone cannot bound parallel Test tasks in different projects.
+        concurrency = min(workers, profile['maxConcurrentTestTasks'] or workers)
+        options.append(f'-Preforge.test.maxConcurrentTasks={concurrency}')
+        modules = [task.split(':')[1] for task in tasks]
+        forks = allocate_module_test_forks(
+            modules, min(args.test_forks or 2, profile['maxTestForks'], workers),
+            max_resident_jvms=resident, max_concurrent_tasks=concurrency,
+        )
+        options.extend(f'-P{module}.test.maxParallelForks={forks[module]}'
+                       for module in modules if module in ('core', 'client', 'research'))
+    return options
+
+
 class Batch:
     def __init__(self,args,job):
         self.args = args
@@ -116,13 +146,11 @@ class Batch:
 
     def gradle(self, name, tasks, flags=(), execution=None):
         wrapper = ENGINE/('gradlew.bat' if os.name=='nt' else 'gradlew')
-        argv = [wrapper,'-p','Engine','--console=plain','--max-workers='+str(self.args.gradle_workers),
+        argv = ([] if os.name=='nt' else ['sh']) + [wrapper,'--build-cache','-p','Engine','--console=plain',*gradle_budget(self.args, tasks, execution),
                 '-Dledger.invocation='+(execution or self.id),*flags,*tasks]
         opts = os.getenv('REFORGE_TEST_JVMARGS')
         if opts:
             argv.append('-Dorg.gradle.jvmargs='+opts)
-        if self.args.test_forks:
-            argv += [f'-P{m}.test.maxParallelForks={self.args.test_forks}' for m in ('client','core','research')]
         print(name,' '.join(tasks),flush=True)
         target = self.run/name
         result = wf.execute_step(argv,ROOT,target,timeout=self.args.command_timeout,env=self.env,job_object=self.job)
@@ -181,12 +209,14 @@ class Batch:
             for owner, seconds in times.items():
                 weights[f'{module}/{owner}/'] = max(1, round(seconds * 1000))
         digest = input_digest()
-        shards,loads = partition(plan,args.shards,weights)
+        shards,loads = schedule(plan,args.shards,args.mechanism_shards,weights)
         selection = dict(plan=plan, shards=shards, loads=loads, digest=digest, batch=batch_identity(),
                          inventory=fingerprint(methods))
         save(self.out/'plan.json', selection)
         save(self.out/'invocation.json', dict(id=self.id))
         print(f'{len(methods)} discovered, {len(plan)} selected, loads {loads}',flush=True)
+        if args.prepare:
+            return
         observed = []
         for idx,rows in enumerate(shards):
             if args.shard is not None and args.shard != idx:
@@ -237,12 +267,17 @@ def checked_shard(plan, receipt, invocation):
 def merge(folders):
     plan = load(folders[0]/'plan.json')
     require(any(batch_identity()) and plan['batch']==batch_identity(),'stale batch or missing batch identity')
-    seen, actual = set(), []
+    require(plan['digest']==input_digest(), 'different public fixtures')
+    seen, actual, runs = set(), [], set()
     for folder in folders:
         require(load(folder/'plan.json')==plan,'different plans')
         require(fingerprint(load(folder/'inventory.json'))==plan['inventory'],'different inventories')
         invocation = load(folder/'invocation.json')['id']
-        for path in folder.glob('shard-*.json'):
+        require(invocation not in runs, 'duplicate run')
+        runs.add(invocation)
+        paths = list(folder.glob('shard-*.json'))
+        require(paths or folder==folders[0], 'missing shard receipt')
+        for path in paths:
             receipt = load(path)
             idx = checked_shard(plan,receipt,invocation)
             require(idx not in seen and path.name==f'shard-{idx}.json','duplicate or invalid shard')
@@ -293,6 +328,8 @@ def main():
     parser.add_argument('--merge',type=Path,nargs='+')
     parser.add_argument('--shards',type=int,default=1)
     parser.add_argument('--shard',type=int)
+    parser.add_argument('--prepare', action='store_true', help='compile and retain the expected inventory and plan')
+    parser.add_argument('--mechanism-shards',type=int,help='reserve leading shards for non-scenario mechanisms')
     parser.add_argument('--all-formats',action='store_true')
     parser.add_argument('--intensity')
     parser.add_argument('--test-forks',type=int,choices=[1,2,3,4])
@@ -305,13 +342,16 @@ def main():
     args = parser.parse_args()
     if args.merge:
         return merge(args.merge)
+    if args.prepare:
+        require(args.shard is None and args.kind in TAGS, 'preparation requires a full JUnit plan')
     if args.shard is not None:
         require(any(batch_identity()), 'set REFORGE_BATCH_ID for independent shard receipts')
     require(args.shards>0 and (args.shard is None or 0<=args.shard<args.shards),'invalid shard selection')
-    args.profile = resolve_test_intensity(args.intensity)
     domain = wf.lock_domain_identity(allow_env_override=False)['domainId']
-    with wf.resources([wf.HOST_HEAVY_LOCK],wait_seconds=args.lock_wait_seconds,expected_domain_id=domain), \
-            cpu_cap_context(args.profile['cpuCapPercent']) as job:
+    from contextlib import ExitStack
+    with wf.resources([wf.HOST_HEAVY_LOCK],wait_seconds=args.lock_wait_seconds,expected_domain_id=domain), ExitStack() as stack:
+        args.profile = resolve_test_intensity(args.intensity)
+        job = stack.enter_context(cpu_cap_context(args.profile['cpuCapPercent']))
         if args.kind=='python':
             require(args.shards==1 and args.shard is None and not any(getattr(args,m) for m in MODULES),
                     'Python uses its own complete suite')

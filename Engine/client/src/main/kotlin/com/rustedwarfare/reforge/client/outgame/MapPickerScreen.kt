@@ -16,6 +16,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.badlogic.gdx.scenes.scene2d.ui.WidgetGroup
 import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
+import com.badlogic.gdx.utils.Align
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -540,10 +541,15 @@ internal class MapPickerScreen(
             val pillBg = theme.outGame.mapCardLabelPillBg
             val pillBorder = theme.outGame.mapCardLabelPillBorder
             val font = fontsProvider()?.tooltipTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
-            glyphLayout.setText(font, mapTitle)
+            val pill = isPillBadgeStyle(theme)
+            val padH = 9f
+            val inset = if (pill) 8f + padH else 12f
+            val titleWidth = (width - 2f * inset).coerceAtLeast(1f)
+            // Measure and draw with the same wrapping constraint, even for unbroken map names.
+            glyphLayout.setText(font, mapTitle, font.color, titleWidth, Align.left, true)
+            val tx = x + inset
 
-            if (isPillBadgeStyle(theme)) {
-                val padH = 9f
+            if (pill) {
                 val padV = 5f
                 val pillW = glyphLayout.width + padH * 2f
                 val pillH = glyphLayout.height + padV * 2f + 2f
@@ -555,11 +561,11 @@ internal class MapPickerScreen(
                 val prev = font.color.cpy()
                 val fg = theme.outGame.mapCardLabelFg
                 font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
-                font.draw(batch, mapTitle, pillX + padH, pillY + (pillH + glyphLayout.height) * 0.5f)
+                font.draw(batch, mapTitle, tx, pillY + (pillH + glyphLayout.height) * 0.5f, titleWidth, Align.right, true)
                 font.color = prev
             } else {
                 // Smooth bottom dark gradient band (`height = 56f`, mockup `.mp-card::after`)
-                val bandH = 56f.coerceAtMost(height * 0.42f)
+                val bandH = max(56f, glyphLayout.height + 28f).coerceAtMost(height)
                 val strips = 16
                 val stripH = bandH / strips.toFloat()
                 val maxAlpha = pillBg.a.coerceIn(0.65f, 0.92f)
@@ -570,14 +576,13 @@ internal class MapPickerScreen(
                     OutGameDraw.fillRect(batch, white, x, y + s * stripH, width, stripH + 0.5f, col, parentAlpha)
                 }
 
-                val tx = x + width - 12f - glyphLayout.width
                 val ty = y + 11f + glyphLayout.height
                 val prev = font.color.cpy()
                 font.setColor(pillBg.r, pillBg.g, pillBg.b, 0.94f * parentAlpha)
-                font.draw(batch, mapTitle, tx + 1f, ty - 1f)
+                font.draw(batch, mapTitle, tx + 1f, ty - 1f, titleWidth, Align.right, true)
                 val fg = theme.outGame.mapCardLabelFg
                 font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
-                font.draw(batch, mapTitle, tx, ty)
+                font.draw(batch, mapTitle, tx, ty, titleWidth, Align.right, true)
                 font.color = prev
             }
 

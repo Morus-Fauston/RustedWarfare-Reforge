@@ -453,8 +453,9 @@ class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
             return found.filterNot { (rel to it) in sdkGatedAllowlist }.map { "$rel -> $it" }
         }
 
-        val androidKtDir = repoRoot.resolve("Engine/android/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
-        val androidJavaDir = repoRoot.resolve("Engine/android/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes")
+        val androidBuild = Paths.get(System.getProperty("reforge.buildDir.android"))
+        val androidKtDir = androidBuild.resolve("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+        val androidJavaDir = androidBuild.resolve("intermediates/javac/debug/compileDebugJavaWithJavac/classes")
         assertTrue(Files.isDirectory(androidKtDir), "Missing compiled :android Kotlin classes: $androidKtDir")
         assertTrue(Files.isDirectory(androidJavaDir), "Missing compiled :android Java classes: $androidJavaDir")
 
