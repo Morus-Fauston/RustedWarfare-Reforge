@@ -45,7 +45,8 @@ internal class HistoryCall(private val intent: JsonObject, private val action: J
                     check(unit.arrayAt("pathPoints").isEmpty() && unit["position"] == old["position"])
                     check(action.objectAt("result").arrayAt("events").isEmpty())
                     pending = unit
-                } else verifyRoute(unit, action.objectAt("result").objects("events").map { it.text("kind") })
+                } else verifyRoute(unit, action.objectAt("result").objects("events")
+                    .filter { it["unitId"] == s(id) }.map { it.text("kind") })
             }
             "repair", "reclaim", "attack" -> target(left)
             "submarine-depth", "amphibious-flight" -> switch(old, requireNotNull(new))
@@ -114,7 +115,7 @@ internal class HistoryCall(private val intent: JsonObject, private val action: J
 
     private fun verifyRoute(unit: JsonObject, events: List<String>) {
         if (intent["pathUnreachable"] == b(true)) {
-            check(unit["moveTarget"] == JsonNull && unit.arrayAt("tasks").isEmpty())
+            check(unit["moveTarget"] == JsonNull && unit.arrayAt("tasks").isEmpty() && unit.arrayAt("pathPoints").isEmpty())
             check(events.sorted() == listOf("movement-cancelled", "path-unreachable"))
         } else {
             val stop = nearest?.objectAt("stoppedAt") ?: action.objectAt("target")

@@ -121,7 +121,7 @@ class HeavyMechClientAndSandboxTest {
             val cliffs = map.groundGids.filter { GroundRules.cliff(map.tileSets, it) }.distinct()
             assertTrue(cliffs.isNotEmpty())
             for (gid in cliffs) assertEquals("controlled-rock-35",
-                loaded.renderResources.tileSets.last { it.firstGid <= gid }.supportedLayout())
+                checkNotNull(loaded.renderResources.tileSets.last { it.firstGid <= gid }.legacyLayoutOrNull()))
         }
     }
 
@@ -226,7 +226,7 @@ class HeavyMechClientAndSandboxTest {
         val scene = HeavyMechClientScene.scenario()
         val resources = SandboxRenderResources.from(scene)
         val empty = PreparedVisualAssets(VisualAssetSelection(), "heavy-owned", "heavy-owned", emptyMap(),
-            resources.tileSets.associate { it.supportedLayout() to it.imagePath }) {}
+            resources.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath }) {}
         val prepared = contentPackVisuals(empty, ContentPackChoice(pack, "mechHeavyMissile"))
         val id = ResourceId.parse("reforge:units/mechheavymissile/weapons/smalllaser/turret")
         val parentId = ResourceId.parse("reforge:units/mechheavymissile/turret")

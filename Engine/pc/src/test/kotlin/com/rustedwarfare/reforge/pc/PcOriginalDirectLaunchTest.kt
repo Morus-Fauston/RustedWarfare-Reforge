@@ -48,7 +48,7 @@ class PcOriginalDirectLaunchTest {
         ResourceImagePackApplicationFixture().use { fixture ->
             val (source, profile) = ownedPcMappedInstallation(fixture.root)
             val options = WindowsLaunchOptions.parse(
-                arrayOf("--mode", "demo", "--original-assets", source.toString()),
+                arrayOf("--mode", "sandbox", "--original-assets", source.toString()),
                 fixture.root,
             )
             val backend = PcVisualAssetSettings(
@@ -74,7 +74,7 @@ class PcOriginalDirectLaunchTest {
         if (!Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) return
         ResourceImagePackApplicationFixture().use { fixture ->
             val options = WindowsLaunchOptions.parse(
-                arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                 fixture.root,
             )
             val backend = PcVisualAssetSettings(
@@ -95,7 +95,7 @@ class PcOriginalDirectLaunchTest {
             val (source, profile) = ownedPcMappedInstallation(fixture.root)
             // 1. Create and import an external pack so catalog is non-empty on restart (`Operation.CATALOG`)
             val extDir = fixture.create("fixture:ext-pack", listOf(OwnPackImage("reforge:units/c_tank/body"))).manifest.parent
-            val initOpts = WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root)
+            val initOpts = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root)
             val initBackend = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root, initOpts, imageExtractionProfile = profile)
             VisualAssetSettingsSession(initBackend).use { s ->
                 s.importImagePack(extDir)
@@ -106,7 +106,7 @@ class PcOriginalDirectLaunchTest {
 
             // 2. Launch with temporary CLI `--original-assets`: must NEVER persist `reforge:original-android-1.15-176` into settings.json
             val userStore = UserSettingsStore(fixture.root.resolve("settings.json"))
-            val cliOpts = WindowsLaunchOptions.parse(arrayOf("--mode", "demo", "--original-assets", source.toString()), fixture.root)
+            val cliOpts = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", "--original-assets", source.toString()), fixture.root)
             val cliBackend = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root, cliOpts, imageExtractionProfile = profile)
             assertTrue(cliBackend.initialSelection.temporary)
             val cliScreen = BootstrapScreen(visualSettings = cliBackend, userSettingsStore = userStore)

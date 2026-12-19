@@ -1,9 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import com.rustedwarfare.reforge.client.assets.VisualAssetSelection
-import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import com.rustedwarfare.reforge.client.assets.ResourcePackSelectionCodec
-import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -16,19 +14,10 @@ internal class VisualAssetSettingsStore(private val file: Path,
             if (Files.notExists(file)) return VisualAssetSelection()
             val values = Properties().also { properties -> Files.newBufferedReader(file, Charsets.UTF_8).use(properties::load) }
             val version = values.getProperty("schemaVersion")
-            val selectionKey = when (version) {
-                "1" -> "source"
-                "2" -> "resourcePackId"
-                "3" -> "enabled"
-                else -> throw IllegalArgumentException("Only schemaVersion=1, 2 or 3 is supported")
-            }
-            val keys = if (version == "3") setOf("schemaVersion", "originalDirectory", "catalog", "enabled")
-                else setOf("schemaVersion", selectionKey, "originalDirectory")
+            require(version == "3") { "Unsupported visual settings schema $version (expected 3)" }
+            val keys = setOf("schemaVersion", "originalDirectory", "catalog", "enabled")
             require(values.stringPropertyNames() == keys) { "Unexpected setting keys" }
-            val packs = if (version == "3") ResourcePackSelectionCodec.read(values.getProperty("catalog"), values.getProperty("enabled"))
-            else ResourcePackSelection().withSource(requireNotNull(VisualAssetSource.entries.firstOrNull {
-                (if (version == "1") it.value else it.resourcePackId) == values.getProperty(selectionKey)
-            }) { "Unknown $selectionKey" })
+            val packs = ResourcePackSelectionCodec.read(values.getProperty("catalog"), values.getProperty("enabled"))
             val directory = values.getProperty("originalDirectory").takeUnless { it.isEmpty() }?.let { value ->
                 Path.of(value).also { require(it.isAbsolute) { "Saved originalDirectory must be absolute" } }.normalize()
             }
@@ -38,6 +27,8 @@ internal class VisualAssetSettingsStore(private val file: Path,
 
     fun save(selection: VisualAssetSelection) {
         if (selection.temporary) return
+        // Also guard a fresh writer and changes made after startup.
+        load()
         checkVisualCancellation()
         var temporary: Path? = null
         try {

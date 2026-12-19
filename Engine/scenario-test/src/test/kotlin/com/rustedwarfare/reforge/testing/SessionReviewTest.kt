@@ -10,7 +10,7 @@ class SessionReviewTest {
     private fun JsonObject.with(key: String, value: JsonElement) = JsonObject(this + (key to value))
     private class EndOfProbe : RuntimeException()
 
-    private fun inject(id: String, expected: String, change: (String, JsonObject) -> JsonObject): JsonObject {
+    private fun inject(id: String, expected: String?, change: (String, JsonObject) -> JsonObject): JsonObject {
         val test = case(id)
         val plan = readObject(test.scenario)
         val dir = Files.createTempDirectory("review")
@@ -41,7 +41,9 @@ class SessionReviewTest {
         val verdict = judge.finish {}
         assertFalse(verdict.passed)
         val difference = readObject(dir.resolve("difference.json"))
-        assertContains(difference.text("mismatch"), expected)
+        val message = difference.text("mismatch")
+        assertTrue(message.isNotBlank())
+        if (expected != null) assertContains(message, expected)
         assertEquals(changed, difference.integer("line"))
         return difference
     }
@@ -67,6 +69,50 @@ class SessionReviewTest {
     }
 
     private fun JsonObject.units(change: (JsonObject) -> JsonObject) = with("units", array(objects("units").map(change)))
+
+    @Test fun forgedPhysicalStateOrMissingOwnerControlsFailAtTheFirstEditedObservation() {
+        for ((scenario, type, field) in listOf(
+            Triple("submarine-json-session-short", "attackSubmarine", "submarine"),
+            Triple("amphibious-json-production-chain", "amphibiousJet", "amphibiousJet"),
+            Triple("afterburn-json-production-chain", "aaBeamGunship", "flightPose"),
+            Triple("bunker-json-production-chain", "mechBunker", "unitActions"),
+            Triple("transport-json-production-chain", "hovercraft", "transport"),
+            Triple("air-transport-json-production-chain", "dropship", "transport"),
+            Triple("nautilus-json-production-chain", "nautilusSubmarine", "unitActions"),
+            Triple("nuclear-json-production-chain", "nukeLauncherC", "nuclearDoors"),
+        )) {
+            inject(scenario, null) { _, sample ->
+                sample.units { unit ->
+                    if (unit["typeId"] == s(type) && unit["ownerPlayerId"] == s("p1") && field in unit) {
+                        JsonObject(unit - field)
+                    } else unit
+                }
+            }
+        }
+    }
+
+    @Test fun nuclearControlsRejectExtraFieldsInTheFirstAffectedFrame() {
+        for ((scenario, type) in listOf(
+            "nuclear-json-production-chain" to "nukeLauncherC",
+            "anti-nuclear-json-production-chain" to "antiNukeLauncherC",
+        )) {
+            for (level in listOf("state", "card", "queue item")) inject(scenario, "nuclear $level fields") { phase, sample ->
+                if (phase != "step") sample else sample.units { unit ->
+                    if (unit["typeId"] != s(type) || unit["ownerPlayerId"] != s("p1")) return@units unit
+                    val state = unit.objectAt("unitActions")
+                    val cards = state.objectAt("actions")
+                    val key = cards.keys.first()
+                    val queue = state.objects("queue")
+                    val bad = when (level) {
+                        "state" -> state.with("extra", n(0))
+                        "card" -> state.with("actions", cards.with(key, cards.objectAt(key).with("extra", n(0))))
+                        else -> state.with("queue", array(queue.map { it.with("extra", n(0)) }))
+                    }
+                    unit.with("unitActions", bad)
+                }
+            }
+        }
+    }
 
     @Test fun missingEnergy() {
         inject("nautilus-json-land-forms", "energy") { _, sample ->
@@ -103,6 +149,14 @@ class SessionReviewTest {
         reject("resource-images-amber-first") { JsonObject(it - "resourceImages") }
         reject("resource-images-amber-first") {
             it.with("resourceImages", it.objectAt("resourceImages").with("resources", obj()))
+        }
+        for ((key, bad) in listOf("typeId" to s("builder"), "typeId" to array(emptyList()),
+            "cooldown" to s("unknown"), "cooldown" to b(true), "undeclared" to n(0))) {
+            reject("afterburn-json-production-chain") { policy ->
+                val history = policy.objectAt("history")
+                val stages = history.objects("unitActionStages")
+                policy.with("history", history.with("unitActionStages", array(stages.map { it.with(key, bad) })))
+            }
         }
         for (duplicate in listOf(true, false)) reject("transport-json-production-chain") { policy ->
             val history = policy.objectAt("history")

@@ -35,9 +35,6 @@
       "com.rustedwarfare.reforge.client.TouchSessionTest",
       "com.rustedwarfare.reforge.client.TurretAppearanceTest",
       "com.rustedwarfare.reforge.client.UpgradeButtonInputTest",
-      "com.rustedwarfare.reforge.client.demo.DemoNaturalPathDiagnosticTest",
-      "com.rustedwarfare.reforge.client.demo.DemoScenarioTest",
-      "com.rustedwarfare.reforge.client.demo.DemoSessionTest",
       "com.rustedwarfare.reforge.client.DiagnosticRecordTest",
       "com.rustedwarfare.reforge.client.ObservationDiagnosticTest",
       "com.rustedwarfare.reforge.client.ObservationEvidenceRoutingTest",
@@ -116,14 +113,12 @@
       "com.rustedwarfare.reforge.pc.VisualAssetSettingsApplicationTest",
       "com.rustedwarfare.reforge.pc.EvidenceInitializationFailureTest",
       "com.rustedwarfare.reforge.pc.FailurePreservationTest",
-      "com.rustedwarfare.reforge.pc.DemoEvidenceTest",
       "com.rustedwarfare.reforge.pc.WindowsLaunchOptionsTest",
       "com.rustedwarfare.reforge.pc.AsyncEvidenceIntegrationTest",
       "com.rustedwarfare.reforge.pc.BoundedDiagnosticWriterTest",
       "com.rustedwarfare.reforge.pc.FixedDiagnosticEncodingTest",
       "com.rustedwarfare.reforge.pc.TypedObservationEvidenceTest",
       "com.rustedwarfare.reforge.pc.EvidenceStreamingTest",
-      "com.rustedwarfare.reforge.pc.ResourcePackSettingsMigrationTest",
       "com.rustedwarfare.reforge.pc.ResourcePackPreparationTest",
       "com.rustedwarfare.reforge.pc.ResourcePackStackSettingsTest",
       "com.rustedwarfare.reforge.pc.ResourceImagePackImportTest",
@@ -245,7 +240,6 @@
     }
   ],
   "pythonTests": [
-    "SimulationTest/tools/test_platform_scenario.py",
-    "SimulationTest/tools/test_named_weapon_platform.py"
+    "SimulationTest/tools/test_platform_scenario.py"
   ]
 }

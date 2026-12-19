@@ -4,15 +4,15 @@ import com.badlogic.gdx.utils.JsonValue;
 
 /** SC07 on actual post-Move step observations. Continues checking the whole closing tail. */
 public final class SandboxExploreOracle {
-    private final long generation, commandSequence;
+    private final long generation, commandSequence, firstStep;
     private final String mode, world;
     private final double targetX, targetY, pixelHeight;
     private long sequence, step;
-    private double time, arrivalX, arrivalY, arrivalSpeed;
+    private double time;
     private long discoveryStep = -1;
-    private boolean rerouted, failed;
+    private boolean rerouted, failed, active;
     private JsonValue arrival;
-    private double previousX, previousY, previousSpeed, previousHeading, previousSteering, nearTime;
+    private double previousX, previousY, previousHeading, nearTime;
 
     private static void require(boolean value, String message) { if (!value) throw new IllegalArgumentException(message); }
     private static long integer(JsonValue row, String name) {
@@ -27,22 +27,14 @@ public final class SandboxExploreOracle {
     }
     private void remember(JsonValue value) {
         previousX=number(value.get("position"),"x"); previousY=number(value.get("position"),"y");
-        previousSpeed=number(value,"speed"); previousHeading=number(value,"heading"); previousSteering=number(value,"angularVelocity");
+        previousHeading=number(value,"heading");
     }
-    private void clearedMotion(JsonValue value, boolean advancing) {
+    private void clearedMotion(JsonValue value) {
         double x=number(value.get("position"),"x"), y=number(value.get("position"),"y"), speed=number(value,"speed");
         require(value.get("moveTarget").isNull() && value.get("pathPoints").size==0,"SC07 goal/path restored after normal clear");
-        require(number(value,"heading")==previousHeading && number(value,"angularVelocity")==previousSteering,
-            "SC07 normal clear changed heading or retained steering");
-        if(advancing) {
-            require(Math.abs(speed-Math.max(previousSpeed-.187,0))<=1e-9,"SC07 invalid proportional post-clear deceleration");
-            // The fixed SC07 goal and every legal normal-clear radius lie in its open eastern area.
-            // This checks core arithmetic; original-versus-core tolerances do not apply here.
-            double theta=Math.toRadians(previousHeading);
-            require(Math.abs((x-previousX)-Math.sin(theta)*speed)<=1e-9 && Math.abs((y-previousY)+Math.cos(theta)*speed)<=1e-9,
-                "SC07 invalid post-clear displacement");
-            require(string(value,"movementState").equals(speed==0?"idle":"decelerating"),"SC07 invalid post-clear movement state");
-        } else require(speed==previousSpeed && x==previousX && y==previousY,"SC07 advanced while closing without a tick");
+        require(number(value,"heading")==previousHeading && number(value,"angularVelocity")==0 && speed==0
+            && x==previousX && y==previousY && string(value,"movementState").equals("idle"),
+            "SC07 arrival must stop immediately and remain stationary");
     }
     private JsonValue unit(JsonValue sample) {
         require(string(sample,"worldId").equals(world) && string(sample,"scenarioId").equals("p002-knowledge")
@@ -54,6 +46,7 @@ public final class SandboxExploreOracle {
         }
         require(found != null && string(found,"ownerPlayerId").equals("p1"), "SC07 missing own u1");
         number(found.get("position"),"x"); number(found.get("position"),"y");
+        number(found,"angularVelocity");
         require(number(found,"speed") >= 0 && number(found,"speed") <= 1.1, "SC07 invalid speed");
         JsonValue path = found.get("pathPoints"); require(path != null && path.isArray(), "SC07 invalid path");
         for (JsonValue point : path) { number(point,"x"); number(point,"y"); }
@@ -70,9 +63,8 @@ public final class SandboxExploreOracle {
             "SC07 requires the immediately adjacent after-action observation");
         this.mode = mode; this.pixelHeight = pixelHeight; targetX=number(move.get("target"),"x"); targetY = number(move.get("target"),"y");
         JsonValue sample = commanded.get("sample"); world = string(sample,"worldId"); require(!world.isEmpty(), "SC07 empty world");
-        JsonValue unit = unit(sample), goal = unit.get("moveTarget");
-        require(goal != null && goal.isObject() && number(goal,"x") == number(move.get("target"),"x")
-            && number(goal,"y") == targetY, "SC07 command goal changed");
+        JsonValue unit = unit(sample);
+        SandboxNormalCompletionOracle.queuedTarget(unit,targetX,targetY);
         require(number(unit.get("position"),"x") == 110 && number(unit.get("position"),"y") == 110 && number(unit,"speed") == 0,
             "SC07 did not start at the original stationary spawn");
         if (mode.equals("BASIC_FOG")) {
@@ -80,14 +72,12 @@ public final class SandboxExploreOracle {
             require(!wallCell.getBoolean("visible") && wallCell.get("blocked").isBoolean() && wallCell.getBoolean("blocked"),
                 "BASIC_FOG must expose static wall knowledge without marking out-of-sight cells visible");
         } else if (!mode.equals("NO_FOG")) {
-            JsonValue path = unit.get("pathPoints");
-            require(path.size == 1 && number(path.get(0),"x") == number(goal,"x") && number(path.get(0),"y") == targetY,
-                "Unknown terrain did not begin with a direct goal");
             require(SandboxKnowledgeView.sample(sample).get(164).get("blocked").isNull(), "SC07 wall was known before exploration");
         }
         sequence = integer(commanded,"sequence"); step = integer(sample,"stepIndex"); time = number(sample,"simulationTime");
         require(step >= 0 && time >= 0 && (time == 0 ? step == 0 : time == step + 1.0), "SC07 command step/time mismatch");
         if (time == 0) step = -1; // The initial and first actual tick both publicly use index 0.
+        firstStep = step + 1;
         remember(unit);
     }
     public void accept(JsonValue row) {
@@ -106,10 +96,11 @@ public final class SandboxExploreOracle {
                 require(nextStep >= 0 && nextStep == step + 1 && nextTime > time && nextTime == time + 1, "SC07 step/time discontinuity");
                 step = nextStep; time = nextTime;
             } else require(phase.equals("before-close") && nextStep == step && nextTime == time, "SC07 unexpected phase/paused advancement");
+            JsonValue events = sample.get("events");
+            require(events != null && events.isArray(), "SC07 missing events");
             if (arrival != null) {
-                clearedMotion(unit,phase.equals("step"));
-                JsonValue later=sample.get("events"); require(later!=null && later.isArray(),"SC07 missing events");
-                if(phase.equals("step"))for(JsonValue event:later) require(!string(event,"kind").equals("movement-arrived"),"SC07 duplicate arrival after normal clear");
+                clearedMotion(unit);
+                if(phase.equals("step"))for(JsonValue event:events) require(!string(event,"kind").equals("movement-arrived"),"SC07 duplicate arrival after normal clear");
                 remember(unit);
                 return;
             }
@@ -118,6 +109,20 @@ public final class SandboxExploreOracle {
             double dx=previousX-targetX,dy=previousY-targetY;
             if(dx*dx+dy*dy<1681)nearTime+=1;
             boolean staticKnownAtStart = mode.equals("NO_FOG") || mode.equals("BASIC_FOG");
+            if (!active) {
+                if (unit.get("moveTarget").isNull()) {
+                    require(staticKnownAtStart && nextStep == firstStep && previousX==number(unit.get("position"),"x")
+                        && previousY==number(unit.get("position"),"y") && events.size == 0,
+                        "SC07 unexpected planning delay");
+                    SandboxNormalCompletionOracle.queuedTarget(unit,targetX,targetY);
+                    remember(unit);
+                    return;
+                }
+                JsonValue path=unit.get("pathPoints");
+                require(path.size>0 && (staticKnownAtStart || (path.size==1 && number(path.get(0),"x")==targetX
+                    && number(path.get(0),"y")==targetY)), "SC07 wrong first route");
+                active=true;
+            }
             if (!staticKnownAtStart) {
                 JsonValue wall = SandboxKnowledgeView.sample(sample).get(164);
                 if (discoveryStep < 0 && wall.getBoolean("visible") && wall.get("blocked").isBoolean() && wall.getBoolean("blocked"))
@@ -125,12 +130,14 @@ public final class SandboxExploreOracle {
                 if (discoveryStep >= 0 && nextStep > discoveryStep)
                     rerouted |= SandboxFunctionalOracle.detour(unit,targetY,pixelHeight);
             }
-            JsonValue events = sample.get("events"); require(events != null && events.isArray(), "SC07 missing events");
+            for (JsonValue event : events) if ("u1".equals(event.getString("unitId","")))
+                require(!java.util.List.of("movement-cancelled","path-unreachable").contains(string(event,"kind")),
+                    "SC07 cancelled before normal arrival");
             for (JsonValue event : events) if (string(event,"kind").equals("movement-arrived") && string(event,"unitId").equals("u1")) {
                 require(arrival == null, "Duplicate first arrival event");
                 double capture=nearTime>340?36:nearTime>240?16:7;
                 require(dx*dx+dy*dy<capture*capture,"SC07 normal clear outside its strict 7/16/36 entry radius");
-                clearedMotion(unit,true);
+                clearedMotion(unit);
                 require(staticKnownAtStart || (discoveryStep >= 0 && rerouted), "SC07 arrived without discovery then later reroute");
                 arrival = row;
             }

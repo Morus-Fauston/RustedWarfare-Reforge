@@ -1,0 +1,255 @@
+package com.rustedwarfare.reforge.pc
+
+import com.badlogic.gdx.ApplicationAdapter
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.Input
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
+import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.Pixmap
+import com.badlogic.gdx.graphics.PixmapIO
+import com.rustedwarfare.reforge.client.*
+import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.*
+import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.core.sim.*
+import org.junit.jupiter.api.Tag
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.Deflater
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@Tag("gl-visual")
+class CatalogVisualTest {
+    private fun repoRoot(): Path = sequenceOf(java.nio.file.Paths.get(""), java.nio.file.Paths.get(".."), java.nio.file.Paths.get("../.."))
+        .map { it.toAbsolutePath().normalize() }
+        .first {
+            Files.isRegularFile(
+                it.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}/pack.json"),
+            )
+        }
+
+    private fun saveCurrentFramebufferPng(target: Path, width: Int, height: Int) {
+        Files.createDirectories(target.parent)
+        val pixmap = Pixmap.createFromFrameBuffer(0, 0, width, height)
+        val png = PixmapIO.PNG(width * height * 2)
+        try {
+            png.setFlipY(true)
+            png.setCompression(Deflater.BEST_SPEED)
+            png.write(FileHandle(target.toFile()), pixmap)
+        } finally {
+            png.dispose()
+            pixmap.dispose()
+        }
+    }
+
+    private fun clickUiButton(bootstrap: BootstrapScreen, actionId: String) {
+        @Suppress("UNCHECKED_CAST")
+        val uiButtons = bootstrap.automationStatus()["uiButtons"] as Map<String, Map<String, Int>>
+        val coords = assertNotNull(uiButtons[actionId], "Missing '$actionId' in uiButtons: ${uiButtons.keys}")
+        Gdx.input.inputProcessor.touchDown(coords.getValue("x"), coords.getValue("y"), 0, Input.Buttons.LEFT)
+        Gdx.input.inputProcessor.touchUp(coords.getValue("x"), coords.getValue("y"), 0, Input.Buttons.LEFT)
+    }
+
+    private fun window(
+        fixture: ResourceImagePackApplicationFixture,
+        width: Int,
+        height: Int,
+        capture: Path?,
+        manifest: MutableList<String>,
+        scene: String?,
+    ) {
+        val root = repoRoot()
+        val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
+        val source = (System.getenv("RTS_ORIGINAL_ASSETS") ?: System.getProperty("cohort.visual.assets"))?.let { java.nio.file.Paths.get(it) }
+        val saved = UiStrings.currentLanguage
+        try {
+            val args = if (source == null) emptyArray() else arrayOf("--original-assets", source.toString())
+            val settings = PcVisualAssetSettings(fixture.store, fixture.cache, root, WindowsLaunchOptions.parse(args, root))
+            if (source != null) {
+                val assets = settings.prepare(settings.initialSelection)
+                manifest += "profile=${assets.profileId} identity=${assets.identity}"
+            }
+            val store = UserSettingsStore(fixture.root.resolve("settings-$width-$scene.json"))
+            store.update {
+                it.copy(
+                    language = UiLanguage.ZH, themeId = BuiltInUiThemeId.DARK,
+                    inputControlMode = InputControlMode.FORCE_DESKTOP, touchPresetChosen = true,
+                    enabledResourcePacks = listOfNotNull(
+                        source?.let { VisualAssetSource.ORIGINAL.resourcePackId }, UserSettings.BASE_RESOURCE_PACK_ID,
+                    ),
+                )
+            }
+            val sounds = PlaybackSoundFactory {
+                object : PlaybackSound {
+                    override fun play(volume: Float, pitch: Float) = 0L
+                    override fun stop() = Unit
+                    override fun close() = Unit
+                }
+            }
+
+            val screen = BootstrapScreen(
+                initialRoot = core, visualSettings = settings, soundFactory = sounds,
+                development = true, initialContent = scene != null, openSetup = true,
+                userSettingsStore = store, initialCatalogSceneId = scene,
+            )
+            val failure = AtomicReference<Throwable?>(null)
+            val cfg = Lwjgl3ApplicationConfiguration().apply {
+                setTitle("Catalog and match entry")
+                setWindowedMode(width, height)
+                setResizable(false)
+                setInitialVisible(capture != null)
+                useVsync(false)
+                disableAudio(true)
+            }
+            val app = object : ApplicationAdapter() {
+                var done = false
+                var started = false
+                var frames = 0
+
+                override fun create() {
+                    screen.create()
+                    manifest += "renderer=" + Gdx.gl.glGetString(com.badlogic.gdx.graphics.GL20.GL_RENDERER)
+                }
+
+                override fun resize(width: Int, height: Int) = screen.resize(width, height)
+                override fun dispose() = screen.dispose()
+
+                private fun both(label: String) {
+                    for (language in UiLanguage.entries) {
+                        screen.setLanguage(language, persist = false)
+                        repeat(3) { screen.render() }
+                        check(Gdx.graphics.backBufferWidth == width && Gdx.graphics.backBufferHeight == height)
+                        val file = "$label-${language.code}-${width}x$height.png"
+                        if (capture != null) saveCurrentFramebufferPng(capture.resolve(file), width, height)
+                        manifest += "$file step=${screen.activeMatchSession?.observation?.stepIndex}"
+                    }
+                    screen.setLanguage(UiLanguage.ZH, persist = false)
+                    screen.render()
+                }
+
+                private fun menus() {
+                    screen.showStartupPage(BootstrapScreen.StartupPage.HOME)
+                    both("home")
+                    screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
+                    val entry = OutGameMapCatalog.entries().first { it.maxPlayers >= 2 }
+                    screen.launchCoordinator.lobbyExplicitMapChosen = true
+                    val lobby = screen.skirmishLobbyScreen
+                    lobby.applySelectedMap(entry)
+                    both("lobby")
+                    clickUiButton(screen, "skirmish-maps")
+                    check(screen.mapPickerScreen.isVisible)
+                    both("map-picker")
+                    check(screen.mapPickerScreen.selectMap(entry.id))
+                    screen.showStartupPage(BootstrapScreen.StartupPage.DEVELOPMENT)
+                    screen.testAndSandboxScreen.selectMode(TestSandboxMode.TEST_SCENES)
+                    both("test-scenes")
+                    screen.testAndSandboxScreen.selectMode(TestSandboxMode.FREE_SANDBOX)
+                    screen.testAndSandboxScreen.applySelectedMap(entry)
+                    both("sandbox")
+                    clickUiButton(screen, "skirmish-maps")
+                    check(screen.mapPickerScreen.activeFilter == MapPickerFilter.FREE_SANDBOX)
+                    both("sandbox-picker")
+                    check(screen.mapPickerScreen.selectMap(entry.id))
+                    screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
+                    lobby.applySelectedMap(entry)
+                    screen.launchCoordinator.launchFromSkirmishLobby(lobby.lobbyState.buildLaunchConfig().copy(randomSeed = 73L))
+                }
+
+                private fun match() {
+                    val live = checkNotNull(screen.activeMatchSession)
+                    val visuals = screen.automationStatus()["visualAssets"] as Map<*, *>
+                    manifest += "scene=${live.observation.scenarioId} active=$visuals"
+                    if (source != null) assertEquals(VisualAssetSource.ORIGINAL.value, visuals["source"])
+                    if (scene != null) {
+                        assertEquals(scene, live.observation.scenarioId)
+                        both(scene)
+                        return
+                    }
+                    check(screen.saveControls.allowed)
+                    both("skirmish")
+                    clickUiButton(screen, "open-menu")
+                    screen.render()
+                    clickUiButton(screen, "match-save")
+                    check(screen.saveControls.open)
+                    both("save")
+                    check(Gdx.input.inputProcessor.keyDown(Input.Keys.ESCAPE))
+                    Gdx.input.inputProcessor.keyUp(Input.Keys.ESCAPE)
+                    screen.render()
+                    clickUiButton(screen, "menu-resume")
+                    screen.render()
+                    clickUiButton(screen, "pause-simulation")
+                    screen.render()
+                    clickUiButton(screen, "match-load")
+                    check(screen.saveControls.open)
+                    both("load")
+                }
+
+                override fun render() {
+                    try {
+                        screen.render()
+                        check(++frames < 5000 && screen.launchCoordinator.loadError == null) {
+                            "scene=$scene started=$started error=${screen.launchCoordinator.loadError}"
+                        }
+                        if (screen.launchCoordinator.loading || screen.automationStatus()["visualBusy"] == true) {
+                            Thread.sleep(8)
+                            return
+                        }
+                        if (!started) {
+                            if (frames < 6 || screen.automationStatus()["canStart"] != true) return
+                            if (scene == null) {
+                                menus()
+                            } else {
+                                assertEquals(scene, screen.currentSelectedCatalogIdForTest)
+                                clickUiButton(screen, "start-match")
+                            }
+                            started = true
+                        } else if (screen.activeMatchSession?.isOpen == true) {
+                            match()
+                            done = true
+                            Gdx.app.exit()
+                        }
+                    } catch (e: Throwable) {
+                        failure.set(e)
+                        Gdx.app.exit()
+                    }
+                }
+            }
+            Lwjgl3Application(app, cfg)
+            failure.get()?.let { throw it }
+            assertTrue(app.done)
+        } finally {
+            UiStrings.currentLanguage = saved
+        }
+    }
+
+    @Test
+    fun catalogAndMatchWindows() {
+        val dir = System.getProperty("cohort.visual.catalog.dir")?.let { Path.of(it) }
+        val manifest = mutableListOf<String>()
+        fun git(vararg args: String): String {
+            val process = ProcessBuilder("git", *args).directory(repoRoot().toFile()).start()
+            val result = process.inputStream.bufferedReader().use { it.readText().trim() }
+            check(process.waitFor() == 0)
+            return result
+        }
+        if (dir != null) {
+            val sha = git("rev-parse", "HEAD")
+            check(sha.matches(Regex("[a-f0-9]{40}")))
+            val clean = git("status", "--porcelain").isEmpty()
+            manifest += if (clean) "candidate_sha=$sha" else "base_sha=$sha"
+        }
+        ResourceImagePackApplicationFixture().use { fixture ->
+            window(fixture, 960, 640, dir, manifest, null)
+            window(fixture, 960, 640, dir, manifest, "unit-exhibition-gallery")
+            window(fixture, 960, 640, dir, manifest, "pathfinding-corridor")
+            window(fixture, 1280, 720, dir, manifest, null)
+        }
+        if (dir != null) Files.write(dir.resolve("capture.txt"), manifest)
+    }
+}

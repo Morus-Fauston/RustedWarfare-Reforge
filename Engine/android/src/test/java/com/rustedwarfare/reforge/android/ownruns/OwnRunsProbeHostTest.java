@@ -126,8 +126,9 @@ public final class OwnRunsProbeHostTest {
         h=new Host();h.valid=true;r=OwnRunsProbe.run(h,h,backup(good.manifest));
         check(r.successful()&&!joined(h).contains("\"base64\""),"already backed up copy=0 hashes full leaf without duplicate content transfer");
     }
-    public static void main(String[] args) {
-        if(args[0].equals("all")||args[0].equals("uid")) {
+    @org.junit.jupiter.api.Test
+    void verifyContract(@org.junit.jupiter.api.io.TempDir java.nio.file.Path out)  {
+        {
             for(int uid:new int[]{10053,10051}) {
                 Host known=new Host();known.mainUid=uid;OwnRunsProbe.Result accepted=run(known);
                 check(accepted.successful()&&!known.calls.isEmpty()&&accepted.identity.processUid==uid,
@@ -146,21 +147,21 @@ public final class OwnRunsProbeHostTest {
         check(r.primaryFailure!=null,"wrong actual identity must reject");
         check(r.identity.processUid==2000,"record actual rejected process UID");
         check(h.finishes==1&&!r.successful()&&h.calls.isEmpty(),"reject still closes final transport without path queries");
-        if(!args[0].equals("identity")) {
+        {
             h=new Host();r=run(h);
             check(r.successful(),"valid inventory must close all checks and complete");
             check(h.opens==1,"exact known leaf read once for complete SHA");
             check(joined(h).contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),"independent SHA256 abc oracle");
-            if(args[0].equals("backup")||args[0].equals("all")) {
+            {
                 Map<String,String> b=backup(r.manifest.replace("\t0\n","\t1\n"));
                 h=new Host();h.valid=true;r=OwnRunsProbe.run(h,h,b);
                 check(r.successful(),"accepted manifest backup must complete");
                 check(joined(h).contains("\"base64\":\"YWJj\""),"backup carries exact abc bytes with offset and hash closure");
             }
         }
-        if(args[0].equals("all"))failureCases();
-        if(args[0].equals("protocol")||args[0].equals("all"))OwnRunsProtocolHostTest.run();
-        if(args[0].equals("filesystem")||args[0].equals("all"))OwnRunsFilesystemHostTest.run();
+        failureCases();
+        OwnRunsProtocolHostTest.run();
+        OwnRunsFilesystemHostTest.run(out);
         System.out.println("PASS "+checks+" ownruns checks");
     }
 }

@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
+import com.rustedwarfare.reforge.client.diagnostics.JsonlDiagnosticSink
+
 import java.io.IOException
 import java.io.StringWriter
 import java.io.Writer
@@ -16,10 +18,10 @@ class EvidenceStreamingTest {
         val output = Tracking()
         val value = linkedMapOf("text" to "中文😀\n\"\\", "items" to listOf(null, true, Long.MIN_VALUE, 1.25f),
             "nested" to mapOf("flag" to false))
-        writeEvidenceJson(value, output)
+        JsonlDiagnosticSink.writeJson(value, output)
         assertEquals("{\"text\":\"中文😀\\n\\\"\\\\\",\"items\":[null,true,-9223372036854775808,1.25],\"nested\":{\"flag\":false}}", output.toString())
         assertEquals(0, output.flushes); assertEquals(0, output.closes)
-        output.write("\n"); writeEvidenceJson(mapOf("next" to 2), output)
+        output.write("\n"); JsonlDiagnosticSink.writeJson(mapOf("next" to 2), output)
         assertTrue(output.toString().endsWith("\n{\"next\":2}"))
     }
 
@@ -30,7 +32,7 @@ class EvidenceStreamingTest {
             override fun flush() = error("unexpected flush")
             override fun close() { closed = true }
         }
-        assertSame(first, assertFailsWith<IOException> { writeEvidenceJson(mapOf("x" to 1), output) })
+        assertSame(first, assertFailsWith<IOException> { JsonlDiagnosticSink.writeJson(mapOf("x" to 1), output) })
         assertFalse(closed)
     }
 }

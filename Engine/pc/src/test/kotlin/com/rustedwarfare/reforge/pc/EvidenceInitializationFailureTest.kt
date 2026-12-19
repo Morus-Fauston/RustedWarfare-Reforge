@@ -8,7 +8,7 @@ import java.io.IOException
 import kotlin.test.*
 
 class EvidenceInitializationFailureTest {
-    private fun failedManifest(demo: Boolean) {
+    @Test fun sandbox_manifest_failure_closes_its_owned_writer() {
         val root = Files.createTempDirectory("p004-init-failure-")
         val output = root.resolve("run")
         val original = System.getProperty("java.class.path")
@@ -21,12 +21,10 @@ class EvidenceInitializationFailureTest {
         try {
             System.setProperty("java.class.path", "\u0000")
             primary = assertFailsWith<InvalidPathException> {
-                if (demo) DemoEvidence(output) { writer } else JsonlEvidence(output, "failed-init", root) { writer }
+                JsonlEvidence(output, "failed-init", root) { writer }
             }
         } finally { System.setProperty("java.class.path", original) }
         assertEquals(1, closes)
         assertSame(secondary, primary.suppressed.single())
     }
-    @Test fun sandbox_manifest_failure_closes_its_owned_writer() = failedManifest(false)
-    @Test fun demo_manifest_failure_closes_its_owned_writer() = failedManifest(true)
 }

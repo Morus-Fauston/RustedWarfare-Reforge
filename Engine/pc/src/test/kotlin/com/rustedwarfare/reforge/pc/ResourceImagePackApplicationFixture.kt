@@ -31,7 +31,7 @@ internal class ResourceImagePackApplicationFixture : AutoCloseable {
         return PcResourcePackImporter(cache).load(directory)
     }
 
-    fun backend(arguments: Array<String> = arrayOf("--mode", "demo")) = PcVisualAssetSettings(
+    fun backend(arguments: Array<String> = arrayOf("--mode", "sandbox")) = PcVisualAssetSettings(
         store,
         cache,
         root,

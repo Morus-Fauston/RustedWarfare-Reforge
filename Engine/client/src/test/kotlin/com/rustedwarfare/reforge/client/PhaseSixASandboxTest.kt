@@ -45,7 +45,7 @@ internal fun verifyPhaseSixANormalStartsShareCatalogue(format: String) {
     assertEquals(start.content.content.units.keys, spider.content.content.units.keys)
     assertEquals(start.root, spider.root)
     assertEquals(listOf("naval-ground-40", "construction-strip-5"),
-        start.scenario.map.tileSets.map { VisualTileAtlas.from(it).supportedLayout() })
+        start.scenario.map.tileSets.map { checkNotNull(VisualTileAtlas.from(it).legacyLayoutOrNull()) })
     assertEquals("commandCenter", start.content.unitId)
     assertEquals("modularSpider", spider.content.unitId)
     SandboxSession(start.scenario).use { session ->

@@ -210,15 +210,20 @@ private class Silo(val interceptor: Boolean) {
         }
         check(interceptor || u.number("nuclearDoors").toFloat() == doors)
         val state = u.objectAt("unitActions")
+        check(state.keys == setOf("automaticCooldown", "actions", "stockpile", "queue")) { "Unexpected nuclear state fields" }
         check(stock >= 0 && state.integer("stockpile") == stock.toLong() && state.number("automaticCooldown") == 0.0)
         val actual = state.objects("queue")
         check(actual.size == queue.size)
         for ((item, work) in actual.zip(queue)) {
+            check(item.keys == setOf("name", "target", "progress")) { "Unexpected nuclear queue item fields" }
             check(item.id("name") == work.name && item["target"] == work.target && item.number("progress").toFloat() == work.progress)
         }
         val cards = state.objectAt("actions")
         check(cards.keys == if (interceptor) setOf(build) else setOf(build, "launchNuke"))
         for ((key, card) in cards) {
+            check(card.jsonObject.keys == setOf("queueIndex", "progress", "cooldownRemaining", "available")) {
+                "Unexpected nuclear card fields"
+            }
             val i = queue.indexOfFirst { it.name == key }
             val available = ready && (if (key == build) space() else stock > 0)
             card.jsonObject.expect(obj("queueIndex" to i.takeIf { it >= 0 }?.let(::n), "progress" to actual.getOrNull(i)?.get("progress"),

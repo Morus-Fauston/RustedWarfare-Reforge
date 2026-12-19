@@ -55,7 +55,7 @@ class NamedTurretAppearanceTest {
         val visuals = PreparedVisualAssets(VisualAssetSelection(), "named-binding", "owned-binding",
             resources.units.mapValues { (_, unit) -> VisualUnitImages(unit.imagePath, unit.backImagePath,
                 replacement, unit.deadImagePath, unit.totalFrames) },
-            resources.tileSets.associate { it.supportedLayout() to it.imagePath }) {}
+            resources.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath }) {}
         val bound = resources.withVisuals(visuals).units.getValue("named_tank")
         assertEquals(setOf("near", "far"), bound.weaponImages.keys)
         assertTrue(bound.weaponImages.values.all { it.imagePath == replacement })

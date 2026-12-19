@@ -42,7 +42,7 @@ class ResourceSoundPackImportTest {
             val settings = inputs.root.resolve("settings.properties")
             val store = VisualAssetSettingsStore(settings)
             val backend = PcVisualAssetSettings(store, inputs.cache, inputs.root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), inputs.root))
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), inputs.root))
             val good = backend.checkImagePack(inputs.source("wav")); val bad = backend.checkImagePack(inputs.source("ogg"))
             val selected = backend.initialSelection.copy(packs = ResourcePackSelection(listOf(good.catalogEntry, bad.catalogEntry), listOf(good.metadata.id.value)))
             VisualAssetSettingsSession(backend).use { state ->
@@ -76,7 +76,7 @@ class ResourceSoundPackImportTest {
     @Test fun real_settings_prepare_resolves_user_sound_and_base_fallback_in_the_same_order_as_images() {
         OwnedSoundInputs().use { inputs ->
             val backend = PcVisualAssetSettings(VisualAssetSettingsStore(inputs.root.resolve("settings.properties")),
-                inputs.cache, inputs.root, WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), inputs.root))
+                inputs.cache, inputs.root, WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), inputs.root))
             val event = ResourceId.parse("reforge:events/tank-fire")
             val baseline = backend.prepare(backend.initialSelection)
             val baseSounds = assertNotNull(baseline.resolvedSounds)

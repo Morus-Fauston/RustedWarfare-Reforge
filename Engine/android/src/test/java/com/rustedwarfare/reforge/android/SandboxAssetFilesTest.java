@@ -34,8 +34,9 @@ public final class SandboxAssetFilesTest {
         } catch (IOException | IllegalArgumentException expected) { checks++; }
     }
 
-    public static void main(String[] arguments) throws Exception {
-        Path temporary = Path.of(arguments[0]).toRealPath();
+    @org.junit.jupiter.api.Test
+    void verifyContract(@org.junit.jupiter.api.io.TempDir java.nio.file.Path out)  throws Exception {
+        Path temporary = out.toRealPath();
         Path valid = temporary.resolve("valid/p001");
         Files.createDirectories(valid.getParent());
         Map<String, byte[]> payload = fixture();

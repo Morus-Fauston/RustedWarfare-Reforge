@@ -34,7 +34,7 @@ class NuclearSiloSandboxTest {
             val choice = ContentPackChoice(pack, "commandCenter")
             val resources = SandboxRenderResources.from(contentPackScenario(root, choice))
             val prepared = contentPackVisuals(PreparedVisualAssets(VisualAssetSelection(), "owned-nuclear-layout", "fixed",
-                emptyMap(), resources.tileSets.associate { it.supportedLayout() to it.imagePath }), choice)
+                emptyMap(), resources.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath }), choice)
             val base = ResourceImagePreparation.baseLayer(prepared, BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
             // Fixed DEC009/v7 layouts; no original bytes enter this public test.
             val layouts = mapOf("body" to (84 to 70), "back" to (84 to 70), "dead" to (84 to 70),

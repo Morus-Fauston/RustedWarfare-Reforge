@@ -334,7 +334,6 @@ class EngP024009SpectatorFeelAndAndroidKbMouseTest {
                 fallbackFontProvider = { font },
                 onNavigateBack = {},
                 onOpenMapPicker = { _, _ -> },
-                onLoadCustomTmxPath = { null },
                 onStartMatch = {},
             )
             lobbyScreen.updateLayout(1280f, 720f)

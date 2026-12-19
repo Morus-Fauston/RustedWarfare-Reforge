@@ -97,8 +97,9 @@ public final class MetadataProbeHostTest {
         p.certificateSha256 = repeat("e", 64); p.certificateBytes = 2; p.certificateDerHex = "aaaa";
     }
 
-    public static void main(String[] args) {
-        if (args[0].equals("all") || args[0].equals("uid")) {
+    @org.junit.jupiter.api.Test
+    void verifyContract()  {
+        {
             for (int uid : new int[] {10053, 10051}) {
                 Host host = new Host(); host.valid = true; host.mainUid = uid;
                 MetadataProbe.Result result = MetadataProbe.run(host, host);
@@ -120,14 +121,14 @@ public final class MetadataProbeHostTest {
                         "New profile preserves the old pre-path identity/APK/DER rejection: " + fault);
             }
         }
-        if (args[0].equals("all") || args[0].equals("identity")) {
+        {
             Host host = new Host();
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             check(result.primaryFailure != null, "wrong actual identity must reject");
             check(result.identity.processUid == 2000, "record the actual observed UID");
             check(host.calls.isEmpty(), "identity refusal must issue zero path queries");
         }
-        if (args[0].equals("all") || args[0].equals("sequence")) {
+        {
             Host host = new Host(); host.valid = true;
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             check(result.completed && result.primaryFailure == null, "three legal stats and two links must finish");
@@ -137,7 +138,7 @@ public final class MetadataProbeHostTest {
             check(result.links.size() == 2 && result.links.get("/storage/self").equals("/never-consume/../private\n\"raw\""),
                     "retain raw link text without consuming it");
         }
-        if (args[0].equals("all") || args[0].equals("failures")) {
+        {
             Host host = new Host(); host.valid = true; host.failPath = "/storage/self";
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             check(result.primaryFailure != null && result.primaryFailure.getCause() == host.injected, "preserve first OS cause");
@@ -153,7 +154,7 @@ public final class MetadataProbeHostTest {
                 check(host.calls.size() == index + 1 && result.stats.size() == index + 1, "reject type stops with observed partial");
             }
         }
-        if (args[0].equals("all") || args[0].equals("bindings")) {
+        {
             for (String fault : Arrays.asList("uid", "context", "testuid", "process", "user", "split", "source", "apk", "length", "cert", "der", "signers")) {
                 Host host = new Host(); host.valid = true; host.identityFault = fault;
                 MetadataProbe.Result result = MetadataProbe.run(host, host);
@@ -166,7 +167,7 @@ public final class MetadataProbeHostTest {
                 check(result.primaryFailure != null && host.calls.isEmpty(), "reject malformed request: " + field);
             }
         }
-        if (args[0].equals("all") || args[0].equals("transport")) {
+        {
             Host host = new Host(); host.valid = true; host.statusFailurePhase = "identity";
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             check(result.primaryFailure == null && result.transportFailures.size() == 1 && !result.successful(), "identity delivery failure remains separate");
@@ -186,7 +187,7 @@ public final class MetadataProbeHostTest {
             check(result.startUtcMillis == 1000 && result.endUtcMillis == 1000 && result.startMonotonicNanos == 2000 &&
                     result.endMonotonicNanos == 2000, "preserve actual clock samples");
         }
-        if (args[0].equals("all") || args[0].equals("json")) {
+        {
             Host host = new Host(); host.valid = true;
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             String encoded = result.toJson();
@@ -200,7 +201,7 @@ public final class MetadataProbeHostTest {
                     "retain primary cause and transport trace independently");
             System.out.println("JSON_FAILURE " + result.toJson());
         }
-        if (args[0].equals("all") || args[0].equals("boundaries")) {
+        {
             Host host = new Host(); host.valid = true; host.directoriesOnly = true;
             MetadataProbe.Result result = MetadataProbe.run(host, host);
             check(result.successful() && host.calls.equals(Arrays.asList("lstat:/storage", "lstat:/storage/self", "lstat:/storage/self/primary")),
@@ -248,6 +249,6 @@ public final class MetadataProbeHostTest {
             result = MetadataProbe.run(host, host);
             check(result.primaryFailure != null && host.calls.isEmpty(), "missing binding cannot proceed");
         }
-        System.out.println("PASS " + args[0] + ": " + assertions + " checks");
+        System.out.println("PASS " + "all" + ": " + assertions + " checks");
     }
 }

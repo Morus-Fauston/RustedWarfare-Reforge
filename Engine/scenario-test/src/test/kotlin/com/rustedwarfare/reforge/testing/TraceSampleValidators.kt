@@ -574,6 +574,8 @@ internal object TraceSampleValidators {
                 return
             }
             if (unit != null && !expected) invalid("AA beam on an unsupported source")
+            if (player && !active && unit != null && shot["sourceWeaponName"] != s("1"))
+                invalid("Invalid visible AA beam launch mount")
             val segment = beam as? JsonObject ?: invalid("Missing beam geometry")
             if (segment.keys - setOf("resourceUnitType", "visibleSourceUnitId") != setOf("end", "endHeight", "textureOffset"))
                 invalid("Unapproved beam geometry fields")

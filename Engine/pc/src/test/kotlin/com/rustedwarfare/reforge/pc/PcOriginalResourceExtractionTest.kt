@@ -102,7 +102,7 @@ class PcOriginalResourceExtractionTest {
         fixture.store,
         cache,
         fixture.root,
-        WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root),
+        WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root),
         imageExtractionMove = move,
         resourceExtractionProfile = profile,
         trustedOutputs = checkNotNull(sharedTrustedIndex),

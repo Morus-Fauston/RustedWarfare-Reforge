@@ -26,10 +26,10 @@ class ResourcePackStackSettingsTest {
             store.save(saved)
             val before = Files.readAllBytes(file)
             val plain = PcVisualAssetSettings(store, root.resolve("cache"), root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), root))
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), root))
             assertEquals(saved, plain.initialSelection, "The real startup adapter must not rebuild a single-source selection and drop users")
             val temporary = PcVisualAssetSettings(store, root.resolve("cache"), root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo", "--visuals", "placeholder"), root))
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", "--visuals", "placeholder"), root))
             assertEquals(saved.copy(source = VisualAssetSource.PLACEHOLDER, temporary = true), temporary.initialSelection)
             assertContentEquals(before, Files.readAllBytes(file))
         } finally { root.toFile().deleteRecursively() }
@@ -98,19 +98,12 @@ class ResourcePackStackSettingsTest {
     }
 
     @Test
-    fun successful_explicit_save_publishes_v3_order_while_v2_load_remains_read_only() {
+    fun successful_explicit_save_publishes_v3_order() {
         val root = Files.createTempDirectory("resource-stack-settings-").toAbsolutePath().normalize()
         try {
             val file = root.resolve("settings.properties")
-            val directory = root.resolve("original").toString().replace('\\', '/')
-            Files.writeString(file, "schemaVersion=2\nresourcePackId=reforge:original-android-1.15-176\noriginalDirectory=$directory\n")
-            val before = Files.readAllBytes(file)
             val store = VisualAssetSettingsStore(file)
-            val selected = store.load()
-            assertEquals(VisualAssetSource.ORIGINAL, selected.source)
-            assertEquals(root.resolve("original"), selected.originalDirectory)
-            assertContentEquals(before, Files.readAllBytes(file), "Loading the old choice cannot publish a new configuration")
-
+            val selected = VisualAssetSelection(VisualAssetSource.ORIGINAL, root.resolve("original"))
             store.save(selected)
             val saved = Properties().also { values -> Files.newBufferedReader(file).use(values::load) }
             assertEquals("3", saved.getProperty("schemaVersion"), "Successful saves must publish the ordered-stack format")

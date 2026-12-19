@@ -11,21 +11,24 @@ import kotlin.test.assertTrue
 import java.io.IOException
 
 class VisualAssetSettingsStoreTest {
-    @Test fun corrupt_or_unknown_settings_stay_an_error_until_an_explicit_successful_save() {
+    @Test fun corrupt_or_retired_settings_are_never_overwritten() {
         val root = Files.createTempDirectory("visual-settings-invalid-")
         try {
             val file = root.resolve("settings.properties")
             val store = VisualAssetSettingsStore(file)
-            for (text in listOf("schemaVersion=99\nsource=placeholder\noriginalDirectory=\n",
+            for (text in listOf(
+                "schemaVersion=1\nsource=original\noriginalDirectory=\n",
+                "schemaVersion=2\nresourcePackId=reforge:base\noriginalDirectory=\n",
+                "schemaVersion=3\ncatalog=\nenabled=\noriginalDirectory=relative/path\n",
+                "schemaVersion=99\nsource=placeholder\noriginalDirectory=\n",
                 "schemaVersion=1\nsource=unknown\noriginalDirectory=\n",
                 "schemaVersion=1\nsource=placeholder\noriginalDirectory=relative/path\n",
                 "broken=\\uINVALID\n")) {
                 Files.writeString(file, text)
                 assertTrue(assertFailsWith<IllegalArgumentException> { store.load() }.message.orEmpty().contains("VISUAL_SETTINGS_INVALID"))
+                assertFailsWith<IllegalArgumentException> { VisualAssetSettingsStore(file).save(VisualAssetSelection()) }
                 assertEquals(text, Files.readString(file))
             }
-            store.save(VisualAssetSelection())
-            assertEquals(VisualAssetSelection(), store.load())
         } finally { root.toFile().deleteRecursively() }
     }
 

@@ -56,10 +56,11 @@ public final class OwnRunsDirectedAbsenceHostTest {
         h=new Directed(OwnRunsProbe.ROOT,new String[]{OTHER});h.drift=true;r=run(h);
         check(!r.successful()&&h.opens==0&&!absent(output(h,r)),"parent object drift prevents absence acceptance");
     }
-    public static void main(String[] args) {
-        if(args[0].equals("privacy")||args[0].equals("all"))privacy();
-        if(args[0].equals("malformed")||args[0].equals("all"))malformed();
-        if(args[0].equals("all"))boundaries();
+    @org.junit.jupiter.api.Test
+    void verifyContract()  {
+        privacy();
+        malformed();
+        boundaries();
         System.out.println("PASS "+checks+" directed-absence checks");
     }
 }

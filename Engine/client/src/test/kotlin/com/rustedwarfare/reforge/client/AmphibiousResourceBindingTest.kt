@@ -11,7 +11,7 @@ class AmphibiousResourceBindingTest {
             val loaded = AmphibiousSandboxScene.load(format)
             val before = SandboxRenderResources.from(loaded.scenario)
             val empty = PreparedVisualAssets(VisualAssetSelection(), "owned-amphibious", "fixed", emptyMap(),
-                before.tileSets.associate { it.supportedLayout() to it.imagePath })
+                before.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
             val prepared = contentPackVisuals(empty, assertNotNull(loaded.contentPack))
             val left = ResourceId.parse("reforge:units/amphibiousjet/left_wing")
             val right = ResourceId.parse("reforge:units/amphibiousjet/right_wing")

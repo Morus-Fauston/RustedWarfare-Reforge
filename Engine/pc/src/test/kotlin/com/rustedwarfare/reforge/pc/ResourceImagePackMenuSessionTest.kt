@@ -81,7 +81,7 @@ class ResourceImagePackMenuSessionTest {
         ResourceImagePackApplicationFixture().use { fixture ->
             var originalReads = 0
             val backend = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root), prepareOriginal = {
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root), prepareOriginal = {
                     originalReads++
                     throw IllegalArgumentException("Owned original preview rejection")
                 })

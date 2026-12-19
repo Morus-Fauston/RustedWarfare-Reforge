@@ -25,8 +25,11 @@ internal fun JsonObject.valueAt(path: String): JsonElement {
     for (key in parts.drop(start)) {
         current = when (current) {
             is JsonArray -> if (parts.first() == "projectiles") {
-                val index = key.toIntOrNull()
-                if (index == null) current.single { it.jsonObject["token"] == s(key) } else current[index]
+                if (key.isNotEmpty() && key.all { it in '0'..'9' }) {
+                    val index = key.toInt()
+                    require(key == index.toString()) { "Noncanonical projectile index: $key" }
+                    current[index]
+                } else current.single { it.jsonObject["token"] == s(key) }
             } else current.single { it.jsonObject["unitId"] == s(key) || it.jsonObject["factoryId"] == s(key) }
             else -> current.jsonObject.required(key)
         }
@@ -146,7 +149,9 @@ internal class IntentChecks(val intent: JsonObject, private val rule: JsonObject
                 check(when (assertion.text("operator")) {
                     "equals" -> actual.same(assertion.required("value"))
                     "stable" -> actual.same(stable.getOrPut(path) { actual })
-                    "lessThan" -> !actual.jsonPrimitive.isString && actual.jsonPrimitive.double < assertion.number("value")
+                    "lessThan" -> !actual.jsonPrimitive.isString && actual.jsonPrimitive.double.let {
+                        it.isFinite() && it < assertion.number("value")
+                    }
                     else -> false
                 }) { "Tail $assertion got $actual" }
             }

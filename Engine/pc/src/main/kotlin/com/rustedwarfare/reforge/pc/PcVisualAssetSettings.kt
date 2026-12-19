@@ -17,14 +17,27 @@ import java.util.concurrent.CancellationException
 
 internal enum class PcResourcePreparationPath { FULL_AUDIT, PROCESS_REUSE, DISK_REUSE, MANAGED_REUSE }
 
-internal class PcVisualAssetSettings @JvmOverloads constructor(private val store: VisualAssetSettingsStore, private val cache: Path,
-    private val applicationRoot: Path, private val options: WindowsLaunchOptions,
+internal class PcVisualAssetSettings @JvmOverloads constructor(private val store: VisualAssetSettingsStore?, private val cache: Path,
+    private val applicationRoot: Path, options: WindowsLaunchOptions?,
     private val prepareOriginal: ((VisualAssetSelection) -> PreparedVisualAssets)? = null,
     private val imageExtractionProfile: PcOriginalImageProfile? = null,
     private val imageExtractionMove: (Path, Path, Boolean) -> Unit = ::moveVisualAtomically,
     private val resourceExtractionProfile: PcOriginalResourceProfile? = null,
     private val trustedOutputs: PcTrustedOutputIndex = PcTrustedOutputIndex.bundled(),
 ) : VisualAssetSettings {
+    companion object {
+        /** No launcher, preference file or publication step is involved in headless preparation. */
+        fun prepareImages(paths: List<Path>, cache: Path, content: ContentPackChoice?): PreparedVisualAssets {
+            val worker = PcVisualAssetSettings(null, cache, cache, null)
+            val packs = paths.map(worker::checkImagePack)
+            val stack = com.rustedwarfare.reforge.client.assets.ResourcePackSelection(
+                packs.map { it.catalogEntry }, packs.map { it.metadata.id.value },
+            )
+            return worker.prepareForContent(worker.initialSelection.copy(packs = stack), content)
+        }
+    }
+
+    private val temporarySelection = store == null || options?.hasVisualOverride == true
     private val auditedVisuals = PcAuditedVisualReuse()
     private val placeholders = PcPlaceholderVisualAssets()
     private val importer = PcResourcePackImporter(cache)
@@ -57,12 +70,12 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
     @Volatile var lastPreparationPath: PcResourcePreparationPath? = null
         private set
     init {
-        val loaded = runCatching { store.load() }
+        val loaded = runCatching { store?.load() ?: VisualAssetSelection() }
         val saved = loaded.getOrDefault(VisualAssetSelection())
         initialError = loaded.exceptionOrNull()?.message
-        initialSelection = saved.copy(source = options.visualSource ?: saved.source,
-            originalDirectory = options.originalAssets ?: saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
-            temporary = options.hasVisualOverride)
+        initialSelection = saved.copy(source = options?.visualSource ?: saved.source,
+            originalDirectory = options?.originalAssets ?: saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
+            temporary = temporarySelection)
     }
 
     override fun prepare(selection: VisualAssetSelection): PreparedVisualAssets = prepareForContent(selection, null)
@@ -82,7 +95,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
         val checked = content?.revalidate()
         val resolved = selection.copy(originalDirectory = selection.originalDirectory?.toAbsolutePath()?.normalize()
             ?: if (selection.source == VisualAssetSource.ORIGINAL) applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize() else null,
-            temporary = options.hasVisualOverride)
+            temporary = temporarySelection)
         val roots = resolved.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }
             .map { id -> resolved.packs.catalog.single { it.id == id }.manifest }
             .filterNot(acceptedResources::owns).map { requireNotNull(it.parent) }
@@ -359,7 +372,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
 
     @Synchronized override fun applyPrepared(prepared: PreparedVisualAssets) {
         prepared.verify()
-        store.save(prepared.selection.copy(temporary = options.hasVisualOverride))
+        checkNotNull(store).save(prepared.selection.copy(temporary = temporarySelection))
         onPublished(prepared)
     }
 
@@ -428,8 +441,8 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
     }
 
     override fun loadSavedSelection(): VisualAssetSelection {
-        val saved = store.load()
+        val saved = checkNotNull(store).load()
         return saved.copy(originalDirectory = saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
-            temporary = options.hasVisualOverride)
+            temporary = temporarySelection)
     }
 }

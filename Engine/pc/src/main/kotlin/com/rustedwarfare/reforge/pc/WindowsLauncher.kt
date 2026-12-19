@@ -9,7 +9,6 @@ import com.badlogic.gdx.utils.Os
 import com.badlogic.gdx.utils.SharedLibraryLoader
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
-import com.rustedwarfare.reforge.client.DemoStartupScreen
 import com.rustedwarfare.reforge.client.ReforgeVersion
 import com.rustedwarfare.reforge.client.UserSettingsStore
 import org.lwjgl.glfw.GLFWNativeWin32
@@ -201,27 +200,6 @@ fun main(args: Array<String>) {
         val runId = options.runId
         val visualSettings = PcVisualAssetSettings(VisualAssetSettingsStore(userBase.resolve("settings.properties")),
             userBase.resolve("cache"), applicationRoot, options)
-        if (options.mode == "demo") {
-            val output = options.evidence
-            DemoEvidence(output).use { evidence ->
-                val config = Lwjgl3ApplicationConfiguration().apply {
-                    setTitle(options.title)
-                    PcWindowIcons.applyTo(this)
-                    setWindowedMode(1200, 893)
-                    setWindowSizeLimits(900, 670, -1, -1)
-                    setForegroundFPS(60); useVsync(true); disableAudio(true)
-                }
-                evidence.record("launch") { mapOf("args" to argList, "output" to output.toString()) }
-                try {
-                    Lwjgl3Application(DemoStartupScreen(evidence, visualSettings), config)
-                    evidence.record("process-completed") { mapOf("status" to "normal") }
-                } catch (failure: Throwable) {
-                    preserveFailure(failure) { evidence.record("process-failed") { mapOf("message" to failure.toString()) } }
-                    throw failure
-                }
-            }
-            return
-        }
         val inputs = requireNotNull(options.inputs)
         val output = options.evidence
         val diagnostics = if (options.diagnostics) JsonlEvidence(output, runId, inputs) else null

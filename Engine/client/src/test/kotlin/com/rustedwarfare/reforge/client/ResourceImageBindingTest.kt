@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.client
 
-import com.rustedwarfare.reforge.client.demo.DemoScenario
 import com.rustedwarfare.reforge.core.content.PngImages
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
@@ -28,7 +27,7 @@ class ResourceImageBindingTest {
             val choice = ContentPackChoice(pack, "builder")
             val before = SandboxRenderResources.from(contentPackScenario(root, choice))
             val prepared = contentPackVisuals(PreparedVisualAssets(VisualAssetSelection(), "owned-naval-parts", "fixed",
-                emptyMap(), before.tileSets.associate { it.supportedLayout() to it.imagePath }), choice)
+                emptyMap(), before.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath }), choice)
             val base = ResourceImagePreparation.baseLayer(prepared, BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
             val hullId = ResourceId.parse("reforge:units/heavybattleship/dead")
             val factoryId = ResourceId.parse("reforge:units/seafactory/dead")
@@ -60,12 +59,16 @@ class ResourceImageBindingTest {
     @Test
     fun high_resolution_bindings_keep_each_real_unit_slot_world_size_and_all_five_atlas_layouts() {
         val repo = repo()
+        val strip = repo.resolve("Engine/client/src/main/resources/demo/maps/valley.tmx")
+        val legacy = ContentLoader.loadMap(strip)
+        check(legacy is ContentResult.Success)
+        val controlled = ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/three-format-tanks/ini"))
         val scenes = listOf(
             ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/maintenance-defense/turret")),
             ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/maintenance-defense/construction")),
             ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/content-movement-knowledge/P002-知识沙盒输入")),
-            ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/three-format-tanks/ini")),
-            DemoScenario.load())
+            controlled,
+            controlled.copy(map = legacy.value))
         val coveredSlots = mutableSetOf<UnitImageSlot>()
         val layouts = mutableSetOf<String>()
         for (scene in scenes) {
@@ -109,7 +112,7 @@ class ResourceImageBindingTest {
                 assertEquals(replacement.units.getValue(id).logicalImages, replacement.resourcePack.unitBindings.getValue(id).logicalImages)
             }
             for ((old, current) in before.tileSets.zip(after.tileSets)) {
-                layouts += old.supportedLayout()
+                layouts += checkNotNull(old.legacyLayoutOrNull())
                 assertEquals(old.tileWidth, current.tileWidth)
                 assertEquals(old.tileHeight, current.tileHeight)
                 assertEquals(old.tileWidth * 2, current.pixelTileWidth)
@@ -140,7 +143,7 @@ class ResourceImageBindingTest {
         val resources = SandboxRenderResources.from(scene)
         return PreparedVisualAssets(VisualAssetSelection(), "own-binding-fixture", "fixed-base",
             resources.units.mapValues { (_, value) -> VisualUnitImages(value.imagePath, value.backImagePath, value.turretImagePath,
-                value.deadImagePath, value.totalFrames) }, resources.tileSets.associate { it.supportedLayout() to it.imagePath })
+                value.deadImagePath, value.totalFrames) }, resources.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
     }
 
     private fun imageLayer(prepared: PreparedVisualAssets): ResourceImageLayer {
