@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.9.76` · `1.0 RC` Candidate)**<br>
+> **Independent Kotlin RTS Engine & Client (`v0.9.81` · `1.0 RC` Candidate)**<br>
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。有时间我自己重写一下（）这AI自己给我补的README，我都没时间自己去写。
 
 ---
@@ -129,7 +129,9 @@ All building plans live in a player-wide blueprint pool with zero upfront cost u
 
 ## 5. Testing & Low-Memory Concurrency Guardrails / 测试与低配机并发保护
 
-### Recommended Local Test Runner (`quick_test.py`)
+### Single-root test runner
+
+Run from the repository root with JDK 25, Python 3.13 and the Android SDK. Gradle lives in `Engine/`. Public inputs stay in `SimulationTest/public/`. Missing public files fail the run. Both Python entry points use the same discovery, fixture and execution checks. Use a fresh directory for each explicit `--output`.
 
 ```powershell
 # Fast warm-daemon targeted tests
@@ -139,18 +141,26 @@ python -B SimulationTest/tools/quick_test.py --client <TestClass>
 # Named public mechanism suite
 python -B SimulationTest/tools/quick_test.py --suite production-combat
 
-# Full PR verification suite
-python -B SimulationTest/ci/public_batch.py --kind pr --output <temp-output-dir>
+# Regular JVM tests, Android host tests and short scenarios
+python -B SimulationTest/ci/public_batch.py --kind pr --shards 7 --mechanism-shards 4
+python -B SimulationTest/ci/public_batch.py --kind python
+# Short and long scenarios, including equivalent content formats
+python -B SimulationTest/tools/quick_test.py --kind all --all-formats --scenario-test PublicScenariosTest
+# Production dependency graph and final archive checks
+.\Engine\gradlew.bat -p Engine detekt verifyRuntimePurity
+python -B Engine/verify_release.py --desktop <portable.zip> --apk <application.apk>
 ```
+
+The regular scenario matrix contains 93 short and 17 long cases. Use `--kind all` for regular plus long coverage. With `--all-formats` the matrix expands to 213 short and 33 long cases. Successful Core and Session cases check observations in memory. Archive replay tests still exercise disk I/O. CI compares compiled tests with JUnit discovery, splits by measured duration and checks the exact set of successful cases. Timing benchmarks and real OpenGL checks are separate selections.
 
 ### Adaptive Intensity & Low-RAM Host Protection (`<= 16.5 GiB` Machines)
 
-Running `./gradlew test` directly across multiple Gradle subprojects on `<= 16 GiB` laptops can otherwise spawn too many concurrent test JVMs and trigger heavy swap thrashing. Both Gradle roots (`Engine/` and `SimulationTest/`, including `:Engine:research`) and the Python runners (`quick_test.py`, `public_check.py`, `public_batch.py`) share unified adaptive intensity tiers (`eco` / `balanced` / `full` / `auto`) with a dual-factor physical RAM clamp over `(totalGiB, availGiB)`:
+Running `./gradlew test` directly across multiple Gradle subprojects on `<= 16 GiB` laptops can otherwise spawn too many concurrent test JVMs and trigger heavy swap thrashing. The single Gradle root (`Engine/`, including `:research`) and both Python runners share unified adaptive intensity tiers (`eco` / `balanced` / `full` / `auto`) with a dual-factor physical RAM clamp over `(totalGiB, availGiB)`:
 
 | Host Profile / Mode | Effective Tier | Resident Test JVMs Cap | Build / Test Workers | Concurrent Gradle `Test` Tasks |
 | :--- | :--- | :--- | :--- | :--- |
-| `<= 12 GiB` total RAM | `eco` + hard clamp | `1` | `<= 2` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
-| `<= 16.5 GiB` total RAM (16 GB laptops) | `eco` + hard clamp | `<= 2` (`1` if `availGiB < 9`) | `<= 3` | `1` (serialized via `engineLowMemoryTestGate` / `simulationLowMemoryTestGate`) |
+| `<= 12 GiB` total RAM | `eco` + hard clamp | `1` | `<= 2` | `1` (serialized via `engineLowMemoryTestGate`) |
+| `<= 16.5 GiB` total RAM (16 GB laptops) | `eco` + hard clamp | `<= 2` (`1` if `availGiB < 9`) | `<= 3` | `1` (serialized via `engineLowMemoryTestGate`) |
 | AC default (`> 16.5 GiB` & `availGiB >= 8`) | `balanced` (65% CPU cap) | `<= 4` (clamped by live `availGiB`) | `8` / `6` | `2` |
 | Explicit `--intensity full` (`>= 31 GiB`) | `full` (85% CPU cap) | `<= 8` (clamped by live `availGiB`) | `12` / `8` | `3` |
 
@@ -217,7 +227,7 @@ If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cit
 @software{sun_rustedwarfare_reforge,
   author  = {Sun, Sijie},
   title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
-  version = {0.9.76},
+  version = {0.9.81},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}

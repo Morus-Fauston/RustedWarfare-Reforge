@@ -171,8 +171,8 @@ public final class SandboxVisibilityOracle {
         boolean newMove=false;
         if(pendingAction!=0){
             if(TYPES[pendingAction-1].equals("MoveAction")){
-                JsonValue goal=u.get("moveTarget");double tx=pendingAction==2?approachX:leaveX,ty=pendingAction==2?approachY:leaveY;
-                require(goal.isObject()&&number(goal,"x")==tx&&number(goal,"y")==ty&&u.get("pathPoints").size>0,"move did not set adjacent goal/path");
+                double tx=pendingAction==2?approachX:leaveX,ty=pendingAction==2?approachY:leaveY;
+                JsonValue goal=SandboxNormalCompletionOracle.queuedTarget(u,tx,ty);
                 SandboxNormalCompletionOracle completion=new SandboxNormalCompletionOracle(goal,u);
                 if(pendingAction==2)approachCompletion=completion;else leaveCompletion=completion;
                 newMove=true;

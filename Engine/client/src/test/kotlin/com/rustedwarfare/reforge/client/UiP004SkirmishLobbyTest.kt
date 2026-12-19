@@ -226,7 +226,6 @@ class UiP004SkirmishLobbyTest {
                 fallbackFontProvider = { font },
                 onNavigateBack = { shell.handleBackKey(requireMainMenuExitConfirm = false) },
                 onOpenMapPicker = { _, _ -> },
-                onLoadCustomTmxPath = { null },
                 onStartMatch = {},
             )
             lobbyScreen.updateLayout(1280f, 720f)

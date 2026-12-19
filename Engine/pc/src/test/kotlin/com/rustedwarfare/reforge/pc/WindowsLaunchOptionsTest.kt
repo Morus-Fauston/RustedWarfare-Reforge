@@ -14,6 +14,27 @@ import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import kotlin.test.assertIs
 
 class WindowsLaunchOptionsTest {
+    @Test fun rejectsEveryRepeatedKeyBeforeInterpretingItsValue() {
+        val root = java.nio.file.Path.of(".")
+        val keys = listOf(
+            "--mode", "--inputs", "--map", "--scene", "--theme-pack", "--development", "--diagnostics",
+            "--hotspot-summary", "--evidence", "--background-input", "--background-size", "--touch",
+            "--visuals", "--original-assets", "--lang", "--theme",
+        )
+        for (key in keys) {
+            val failure = assertFailsWith<IllegalArgumentException>(key) {
+                WindowsLaunchOptions.parse(arrayOf(key, "first", key, "second"), root)
+            }
+            assertTrue(failure.message.orEmpty().contains("Duplicate option: $key"), key)
+        }
+    }
+
+    @Test fun rejectsRetiredModeEvenAlone() {
+        assertFailsWith<IllegalArgumentException> {
+            WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), java.nio.file.Path.of("."))
+        }
+    }
+
     @Test fun ordinary_start_has_no_implicit_development_seed_or_diagnostics() {
         val root = java.nio.file.Path.of(checkNotNull(System.getProperty("public.fixtures.dir"))).parent.parent.parent
         val options = WindowsLaunchOptions.parse(emptyArray(), root)
@@ -56,21 +77,21 @@ class WindowsLaunchOptionsTest {
     @Test fun visual_flags_are_explicit_temporary_overrides_with_resolved_paths_and_no_ambiguous_pairs() {
         val repository = Files.createTempDirectory("visual-cli-")
         try {
-            val defaults = WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), repository)
+            val defaults = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), repository)
             assertNull(defaults.visualSource)
             assertNull(defaults.originalAssets)
             assertFalse(defaults.hasVisualOverride)
-            val original = WindowsLaunchOptions.parse(arrayOf("--mode", "demo", "--original-assets", "原版 assets"), repository)
+            val original = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", "--original-assets", "原版 assets"), repository)
             assertEquals(VisualAssetSource.ORIGINAL, original.visualSource)
             assertEquals(repository.resolve("原版 assets"), original.originalAssets)
             assertTrue(original.hasVisualOverride)
-            assertEquals(VisualAssetSource.PLACEHOLDER, WindowsLaunchOptions.parse(arrayOf("--mode", "demo",
+            assertEquals(VisualAssetSource.PLACEHOLDER, WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox",
                 "--visuals", "placeholder"), repository).visualSource)
             for (flags in listOf(arrayOf("--visuals", "unknown"),
                 arrayOf("--visuals", "placeholder", "--original-assets", "images"),
                 arrayOf("--visuals", "original", "--visuals", "original"),
                 arrayOf("--original-assets", "a", "--original-assets", "b"))) {
-                assertFailsWith<IllegalArgumentException> { WindowsLaunchOptions.parse(arrayOf("--mode", "demo", *flags), repository) }
+                assertFailsWith<IllegalArgumentException> { WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", *flags), repository) }
             }
         } finally { repository.toFile().deleteRecursively() }
     }
@@ -116,11 +137,6 @@ class WindowsLaunchOptionsTest {
     @Test fun we01_demo_and_invalid_argument_rules_remain_explicit() {
         val repository = Files.createTempDirectory("reforge-windows-launch-test-")
         try {
-            val demo = WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), repository)
-            assertEquals("demo", demo.mode)
-            assertNull(demo.inputs)
-            assertEquals("RustedWarfare-Reforge | Field Demo", demo.title)
-            assertEquals(repository.resolve("Engine/pc/build/demo-runs"), demo.evidence.parent)
             assertFailsWith<IllegalArgumentException> {
                 WindowsLaunchOptions.parse(arrayOf("--mode", "demo", "--inputs", "anything"), repository)
             }

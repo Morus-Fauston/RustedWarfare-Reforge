@@ -46,7 +46,7 @@ class EngP019008DualTrackGalleryTest {
         if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
             ResourceImagePackApplicationFixture().use { fixture ->
                 val options = WindowsLaunchOptions.parse(
-                    arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                    arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                     fixture.root,
                 )
                 val settings = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root, options)
@@ -88,7 +88,7 @@ class EngP019008DualTrackGalleryTest {
             origFuture = origFixture?.let { fixture ->
                 CompletableFuture.supplyAsync {
                     val options = WindowsLaunchOptions.parse(
-                        arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                        arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                         fixture.root,
                     )
                     val settings = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root, options)

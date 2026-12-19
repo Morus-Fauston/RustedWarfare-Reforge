@@ -25,41 +25,6 @@ def source_store_root(run):
     return run.parent/'source-snapshots'
 
 
-def read_run_plan(path):
-    path=Path(path).resolve(strict=True)
-    plan=json.loads(path.read_text(encoding='utf8'))
-    allowed={'schemaVersion','root','suite','kind','cases','qualifications'}
-    if not isinstance(plan,dict) or set(plan)!=allowed or plan['schemaVersion']!=1:
-        raise ValueError('Expected a complete fixed public scenario plan')
-    if Path(plan['root']).resolve(strict=True)!=ROOT or plan['kind'] not in ('short','long'):
-        raise ValueError('Scenario plan must select this source root and a short/long layer')
-    indexes=plan['qualifications']
-    if not isinstance(indexes,list) or not indexes or any(not isinstance(q,dict) or set(q)!={'path','sha256'} for q in indexes):
-        raise ValueError('Scenario plan needs pinned consumer qualifications')
-    qualified=[]
-    for record in indexes:
-        source=Path(record['path'])
-        if not source.is_absolute():source=path.parent/source
-        source=source.resolve(strict=True)
-        if digest(source)!=record['sha256']:
-            raise ValueError('Scenario qualification digest differs from fixed plan')
-        qualified.append(source)
-    sys.path.insert(0,str(ROOT/'SimulationTest/ci'))
-    from public_check import plan_suite
-    suite=plan_suite(ROOT,plan['suite'],plan['kind'])
-    ids=plan['cases']
-    if (suite['inputScope']!='public' or not isinstance(ids,list) or not ids or
-            any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids)):
-        raise ValueError('Expected unique public scenario identifiers')
-    selected=[c for c in suite['scenarios'] if c['id'] in ids]
-    if {c['id'] for c in selected}!=set(ids):
-        raise ValueError('Scenario plan contains an unregistered case')
-    backends={json.loads(p.read_text(encoding='utf8')).get('backend','core') for p in qualified}
-    if not {c.get('backend','core') for c in selected} <= backends:
-        raise ValueError('Every selected backend needs its own fixed consumer qualification')
-    return plan,selected,qualified
-
-
 def save(path,value):
     with Path(path).open('x',encoding='utf8') as stream:
         json.dump(value,stream,ensure_ascii=True,indent=2);stream.write('\n')
@@ -81,159 +46,6 @@ def scenario_output(path):
     if not path.is_relative_to(Path(tempfile.gettempdir()).resolve()):
         raise ValueError('External scenario output must be in system Temp')
     return path
-
-
-def copy_qualification(index_path,target):
-    """Capture only declared replay inputs, never an arbitrary parent directory."""
-    document=json.loads(index_path.read_text(encoding='utf8'));root=index_path.parent
-    paths=[index_path,member(root,document['scenario']),member(root,document['contract'])]
-    backend=document.get('backend','core')
-    for case in document['cases']:
-        if backend=='session':paths.append(member(root,case['path']))
-        else:paths += [member(root,case['path']+'/'+n) for n in
-            ('manifest.json','inputs/scenario.json','inputs/contract.json','reforge/raw.jsonl','reforge/normalized.jsonl')]
-    for source in sorted(set(paths)):
-        destination=target/source.relative_to(root)
-        destination.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(source,destination)
-        if digest(source)!=digest(destination):raise ValueError('Qualification changed while capturing')
-    return target/index_path.name
-
-
-def run_scenarios(plan_path,output):
-    with resources(['build:'+str(ROOT/'Engine'),'build:'+str(ROOT/'SimulationTest')]):
-        return _run_scenarios(plan_path,output)
-
-
-def _run_scenarios(plan_path,output):
-    plan,cases,indexes=read_run_plan(plan_path)
-    output=scenario_output(output)
-    guard=ROOT/'Decompile/tools/workspace_layout.py'
-    if not guard.is_file():raise ValueError('Private workspace layout guard is required for a producer run')
-    checked=subprocess.run([sys.executable,'-B',str(guard)],cwd=ROOT,capture_output=True,timeout=30)
-    if checked.returncode:raise ValueError('Workspace layout refused scenario output')
-    sys.path.insert(0,str(ROOT/'SimulationTest/ci'))
-    from public_check import source_files,identities
-    from public_distribution import toolchain_identity
-    from workflow_inputs import freeze
-    initial=identities(ROOT);toolchain=toolchain_identity()
-    output.mkdir(parents=True,exist_ok=False)
-    save(output/'intent.json',dict(plan=plan,selection=cases,source=initial,toolchain=toolchain,
-        sourceCommit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),
-        layout=json.loads(checked.stdout),scope='Fixed selected public Core/Session scenarios; not phase or platform acceptance'))
-    result=dict(schemaVersion=1,passed=False,firstError=None,postErrors=[],selection=cases,
-        build=dict(status='not-run'),qualification=dict(status='not-run'),execution=[],consumption=[])
-    candidate=output/'candidate';snapshot=candidate/'source';package=candidate/'package'
-    stage='source-capture'
-    try:
-        from source_snapshots import SnapshotStore
-        reference=candidate/'source-reference.json'
-        store=SnapshotStore(source_store_root(output))
-        result['sourceCapture']=store.capture(ROOT,[p.relative_to(ROOT).as_posix() for p in source_files(ROOT)],reference)
-        result['sourceStorage']=dict(kind='shared-tree-zip-v1',reference='candidate/source-reference.json',
-            store=Path(os.path.relpath(store.root,output)).as_posix(),recovery='Keep the referenced objects; scenario-restore transfers them')
-        # The immutable snapshot is shared. Only a mutable build/worker tree
-        # is materialized in Temp, never another archived source tree.
-        snapshot=Path(tempfile.mkdtemp(prefix='rwre-scenario-source-'))/'source'
-        store.restore(reference,snapshot)
-        if identities(snapshot)!=initial:raise ValueError('Public source changed during capture')
-        public=snapshot/'SimulationTest/public'
-        for case in cases:
-            if case.get('backend','core')=='core':freeze(public,[case['scenario'],case['contract']])
-            else:
-                scene=json.loads((public/case['scenario']).read_text(encoding='utf8'))
-                inputs=(public/case['scenario']).parent/scene['inputs']
-                if not inputs.resolve().is_relative_to(public) or not tree(inputs):
-                    raise ValueError('Session inputs must be a nonempty public closure')
-        fixed_indexes=[copy_qualification(p,output/'qualification-inputs'/str(i)) for i,p in enumerate(indexes)]
-        if any(digest(p)!=record['sha256'] for p,record in zip(fixed_indexes,plan['qualifications'])):
-            raise ValueError('Pinned qualification changed during capture')
-        stage='build'
-        build_root=snapshot
-        wrapper=[str(build_root/'SimulationTest/gradlew.bat')] if os.name=='nt' else ['sh',str(build_root/'SimulationTest/gradlew')]
-        built=execute_step(wrapper+[':installDist','--no-daemon','--console=plain','--max-workers=1','--rerun-tasks'],
-            build_root/'SimulationTest',output/'build-command')
-        result['build']=dict(status='passed' if built['passed'] else 'failed',command=built,temporarySource=str(build_root))
-        if not built['passed']:raise ValueError('Fixed scenario distribution build failed')
-        shutil.copytree(build_root/'SimulationTest/build/install/simulation-test',package)
-        save(candidate/'identity.json',dict(source=initial,packageFiles=tree(package),toolchain=toolchain))
-        stage='qualification';qualified=[]
-        for i,index in enumerate(fixed_indexes):
-            leaf=output/'qualification-results'/str(i);leaf.mkdir(parents=True)
-            # The frozen worker has its own source ROOT. Give it an allowed
-            # Temp destination, then preserve its complete bytes in this batch.
-            worker_output=Path(tempfile.mkdtemp(prefix='rwre-scenario-qualification-'))/'actual'
-            command=execute_step([sys.executable,'-B',str(snapshot/'SimulationTest/tools/workflow.py'),
-                'scenario-qualify','--index',str(index),'--distribution',str(package),'--output',str(worker_output)],
-                snapshot,leaf/'command')
-            copied=worker_output.is_dir()
-            worker_files=tree(worker_output) if copied else []
-            if copied:
-                shutil.copytree(worker_output,leaf/'actual')
-                if tree(worker_output)!=worker_files or tree(leaf/'actual')!=worker_files:
-                    raise ValueError('Qualification bytes changed while preserving worker output')
-            save(leaf/'relocation.json',dict(original=str(worker_output),
-                captured='actual' if copied else None,files=worker_files,
-                scope='Original worker output preserved, including failures; inputs unchanged'))
-            qualified.append(dict(path=str(leaf.relative_to(output)),command=command))
-            result['qualification']=dict(status='running',cases=qualified)
-            if not command['passed'] or not json.loads((leaf/'actual/result.json').read_text(encoding='utf8'))['passed']:
-                raise ValueError('Consumer qualification failed; no producer scenario starts')
-        result['qualification']['status']='passed'
-        for case in cases:
-            if tree(package)!=json.loads((candidate/'identity.json').read_text(encoding='utf8'))['packageFiles']:
-                raise ValueError('Fixed package changed before scenario execution')
-            leaf=output/'runs'/case['id'];leaf.mkdir(parents=True)
-            scenario=public/case['scenario'];contract=public/case['contract'];backend=case.get('backend','core')
-            stage='execution:'+case['id']
-            if backend=='core':
-                launcher=package/'bin'/('simulation-test.bat' if os.name=='nt' else 'simulation-test')
-                argv=[str(launcher)] if os.name=='nt' else ['sh',str(launcher)]
-                command=execute_step(argv+['run','--scenario',str(scenario),'--contract',str(contract),
-                    '--output',str(leaf/'archive'),'--mode','self'],snapshot,leaf/'execution')
-                archives=list((leaf/'archive').glob('run-*'))
-                actual=archives[0] if len(archives)==1 else None
-                collected=bool(actual and json.loads((actual/'manifest.json').read_text(encoding='utf8')).get('complete'))
-                compare=argv+['compare','--scenario',str(scenario),'--contract',str(contract),'--actual',str(actual),
-                    '--output',str(leaf/'recomparison'),'--mode','self']
-            else:
-                actual=leaf/'archive'
-                adapter=[sys.executable,'-B',str(snapshot/'SimulationTest/tools/platform_scenario.py')]
-                command=execute_step(adapter+['session','--scenario',str(scenario),'--contract',str(contract),
-                    '--distribution',str(package),'--output',str(actual),'--timeout','180'],snapshot,leaf/'execution')
-                collected=(actual/'archive.json').is_file() and json.loads((actual/'archive.json').read_text(encoding='utf8')).get('complete') is True
-                compare=adapter+['compare','--run',str(actual)]
-            result['execution'].append(dict(case=case['id'],backend=backend,command=command,
-                collected=collected,archive=actual.relative_to(output).as_posix() if actual else None))
-            stage='consumption:'+case['id']
-            if collected:
-                consumed=execute_step(compare,snapshot,leaf/'consumption')
-                result['consumption'].append(dict(case=case['id'],command=consumed))
-            else:consumed=dict(passed=False)
-            if not command['passed']:
-                stage='execution:'+case['id']
-                raise ValueError('Scenario process failed; captured evidence preserved without rerun')
-            if not consumed['passed']:
-                raise ValueError('Independent consumption failed; captured evidence preserved without rerun')
-        stage='identity-verification'
-        if identities(ROOT)!=initial or identities(snapshot)!=initial or toolchain_identity()!=toolchain:
-            raise ValueError('Original source/input/toolchain changed after freezing')
-        if tree(package)!=json.loads((candidate/'identity.json').read_text(encoding='utf8'))['packageFiles']:
-            raise ValueError('Fixed scenario package changed during execution')
-        result['passed']=True
-    except Exception as error:
-        if stage=='qualification' and result['qualification']['status']!='passed':
-            result['qualification']['status']='failed'
-        result['firstError']=dict(stage=stage,message=type(error).__name__+': '+str(error))
-    save(output/'execution.json',result['execution']);save(output/'consumption.json',result['consumption'])
-    save(output/'build.json',result['build']);save(output/'qualification.json',result['qualification'])
-    save(output/'summary.json',result)
-    complete=(len(result['execution'])==len(cases) and all(r['collected'] for r in result['execution']) and package.is_dir())
-    payload=dict(schemaVersion=2,kind='scenario-archive-manifest',complete=complete,files=tree(output))
-    save(output/'payload.json',payload)
-    result['sealing']=dict(status='sealed-complete' if complete else 'preserved-incomplete',payloadSha256=digest(output/'payload.json'))
-    save(output/'seal.json',result['sealing'])
-    return result
 
 
 def verify_payload(run):
@@ -325,10 +137,6 @@ def _compare_scenarios(run,output):
     intent=json.loads((run/'intent.json').read_text(encoding='utf8'))
     snapshot=run/'candidate/source';package=run/'candidate/package'
     selection=intent.get('selection')
-    if selection is None:
-        sys.path.insert(0,str(ROOT/'SimulationTest/ci'))
-        from public_check import plan_suite
-        plan=intent['plan'];selection=[c for c in plan_suite(snapshot,plan['suite'],plan['kind'])['scenarios'] if c['id'] in plan['cases']]
     execution=json.loads((run/'execution.json').read_text(encoding='utf8'))
     result=dict(schemaVersion=1,passed=False,firstError=None,postErrors=[],execution=dict(status='not-run',
         reason='Independent replay only; no simulation or build'),consumption=[],originalPayloadSha256=seal['payloadSha256'],
@@ -340,6 +148,16 @@ def _compare_scenarios(run,output):
             from source_snapshots import SnapshotStore
             snapshot=Path(tempfile.mkdtemp(prefix='rwre-scenario-replay-'))/'source'
             SnapshotStore(source_store_root(run)).restore(reference,snapshot)
+        if selection is None:
+            plan=intent['plan']
+            if plan['kind'] not in ('short','long') or not re.fullmatch('[a-z0-9-]+',plan['suite']):
+                raise ValueError('Invalid sealed suite selection')
+            suite=member(snapshot,'SimulationTest/public/suites/'+plan['suite']+'.json')
+            cases=json.loads(suite.read_text(encoding='utf8'))[plan['kind']]
+            selection=[c for c in cases if c['id'] in plan['cases']]
+        if not selection or len({c['id'] for c in selection})!=len(selection) or (
+                'plan' in intent and set(intent['plan']['cases'])!={c['id'] for c in selection}):
+            raise ValueError('Incomplete archived scenario selection')
         for case in selection:
             capture=next((e for e in execution if e['case']==case['id']),None)
             if not capture or not capture['collected'] or not capture.get('archive'):
@@ -485,18 +303,13 @@ def qualify(index_path, output, distribution=None):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=['scenario-qualify','scenario-run','scenario-compare','scenario-restore'])
+    parser.add_argument('operation',choices=['scenario-qualify','scenario-compare','scenario-restore'])
     parser.add_argument('--index',type=Path)
-    parser.add_argument('--plan',type=Path)
     parser.add_argument('--run',type=Path)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--distribution',type=Path,help='Fixed installed Core comparison package')
     args=parser.parse_args(argv)
     try:
-        if args.operation=='scenario-run':
-            if args.plan is None:raise ValueError('Scenario run requires --plan')
-            result=run_scenarios(args.plan,args.output)
-            return finish_result(result,args.output)
         if args.operation=='scenario-compare':
             if args.run is None:raise ValueError('Independent replay requires --run')
             return finish_result(compare_scenarios(args.run,args.output),args.output)

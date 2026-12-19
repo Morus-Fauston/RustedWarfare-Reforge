@@ -18,7 +18,7 @@ class ThreeFormatEconomySandboxTest {
             val visuals = PreparedVisualAssets(VisualAssetSelection(), "self-owned", "owned-economic-fixture",
                 appearance.units.mapValues { (_, unit) -> VisualUnitImages(unit.imagePath, unit.backImagePath,
                     unit.turretImagePath, unit.deadImagePath, unit.totalFrames) },
-                appearance.tileSets.associate { it.supportedLayout() to it.imagePath })
+                appearance.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
             for (name in listOf("builder.json", "extractor_common.json")) {
                 val author = root.resolve("units/$name")
                 assertTrue(author in originals)

@@ -32,6 +32,7 @@ class ScenarioQualificationTest(unittest.TestCase):
                 self.assertFalse(target.exists())
 
     def test_restore_carries_a_referenced_source_snapshot_to_an_independent_ticket_store(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'ci'))
         from source_snapshots import SnapshotStore
         from workflow_scenarios import restore_scenarios
         from platform_scenario import tree
@@ -100,17 +101,16 @@ class ScenarioQualificationTest(unittest.TestCase):
             self.assertEqual(64,result.returncode,result.stderr)
             self.assertFalse(target.exists())
 
-    def test_scenario_run_rejects_changed_qualification_before_build_or_output(self):
-        with tempfile.TemporaryDirectory(prefix='workflow-qualification-pin-') as temporary:
-            root=Path(temporary);index=root/'qualification.json';index.write_text('{}',encoding='utf8')
-            plan=root/'plan.json';plan.write_text(json.dumps(dict(schemaVersion=1,
-                root=str(Path(__file__).resolve().parents[2]),suite='content-movement-knowledge',kind='long',
-                cases=['movement-knowledge-chain'],qualifications=[dict(path=str(index),sha256='0'*64)])),encoding='utf8')
-            result=subprocess.run([sys.executable,'-B',str(Path(__file__).with_name('workflow.py')),
-                'scenario-run','--plan',str(plan),'--output',str(root/'must-not-exist')],capture_output=True)
-            self.assertEqual(64,result.returncode,result.stderr)
-            self.assertIn(b'qualification digest',result.stderr)
-            self.assertFalse((root/'must-not-exist').exists())
+    def test_removed_build_command_cannot_create_a_new_archive(self):
+        from workflow_scenarios import main
+        with tempfile.TemporaryDirectory() as folder:
+            output=Path(folder)/'must-not-exist'
+            from contextlib import redirect_stderr
+            from io import StringIO
+            with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
+                main(['scenario-run','--output',str(output)])
+            self.assertEqual(2,error.exception.code)
+            self.assertFalse(output.exists())
 
     def test_malformed_qualification_is_rejected_before_output(self):
         with tempfile.TemporaryDirectory(prefix='workflow-invalid-qualification-') as temporary:

@@ -46,7 +46,7 @@ class ShieldResourceBindingTest {
             val scenario = HeavyMechClientScene.scenario().copy(unitDefinitions = pack.units)
             val before = SandboxRenderResources.from(scenario)
             val empty = PreparedVisualAssets(VisualAssetSelection(), "owned-shield", "fixed", emptyMap(),
-                before.tileSets.associate { it.supportedLayout() to it.imagePath })
+                before.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
             val prepared = contentPackVisuals(empty, choice)
             val id = ResourceId.parse("reforge:units/mechheavymissile/shield")
             assertTrue(id in prepared.resourcePack.resources, "Shield images must reach the real preparation path")

@@ -13,10 +13,6 @@ import java.nio.file.FileVisitResult
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import org.gradle.api.tasks.compile.JavaCompile
-import org.gradle.api.tasks.JavaExec
-import org.gradle.jvm.toolchain.JavaLanguageVersion
-import org.gradle.jvm.toolchain.JavaToolchainService
 import java.security.MessageDigest
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
@@ -258,13 +254,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets {
-        getByName("test") {
-            java.setSrcDirs(emptyList<File>())
-            kotlin.setSrcDirs(listOf("src/test/kotlin"))
-        }
-    }
-
     defaultConfig {
         applicationId = "com.rustedwarfare.reforge.android"
         minSdk = 26
@@ -283,8 +272,10 @@ dependencies {
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-$abi")
         add(gdxAndroidNatives.name, "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-$abi")
     }
-    testImplementation(kotlin("test-junit"))
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(kotlin("test-junit5"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
 }
 
 val extractGdxAndroidNatives by tasks.registering(ExtractGdxAndroidNatives::class) {
@@ -316,8 +307,34 @@ val stagePrivateOriginalVisuals by tasks.registering(StagePrivateOriginalVisuals
     outputs.upToDateWhen { false }
 }
 
+// JUnit and instrumentation exercise identical protocol code. Only the pure helpers
+// are shared. The device entry points are never loaded by host discovery.
+abstract class StageHostProtocols : DefaultTask() {
+    @get:org.gradle.api.tasks.InputDirectory
+    abstract val deviceSources: DirectoryProperty
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+    @get:javax.inject.Inject
+    abstract val files: org.gradle.api.file.FileSystemOperations
+
+    @TaskAction fun stage() {
+        files.sync {
+            from(deviceSources)
+            include("**/*.java")
+            exclude("**/*Instrumentation.java")
+            into(outputDirectory)
+        }
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.hostTests.values.forEach { host ->
+            val protocols = tasks.register<StageHostProtocols>("stageHostProtocols_" + host.name) {
+                deviceSources.set(layout.projectDirectory.dir("src/androidTest/java"))
+            }
+            host.sources.java?.addGeneratedSourceDirectory(protocols, StageHostProtocols::outputDirectory)
+        }
         variant.sources.assets?.addGeneratedSourceDirectory(stageSandboxAssets, StageSandboxAssets::outputDirectory)
         variant.sources.assets?.addGeneratedSourceDirectory(
             stageDefaultBaseContentAssets,
@@ -334,59 +351,6 @@ androidComponents {
     }
 }
 
-// These existing main-method harnesses use real JDK filesystem/protocol adapters, not JUnit/Android mocks.
-// Keep the four pure TEST probes out of MAIN; compile this finite host entry separately from androidTest.
-val hostToolchains = extensions.getByType<JavaToolchainService>()
-val compileSandboxHostChecks by tasks.registering(JavaCompile::class) {
-    group = "verification"
-    description = "Compile the existing pure-JDK Android asset and data-protection harnesses."
-    source(fileTree("src/test/java"))
-    source("src/main/java/com/rustedwarfare/reforge/android/SandboxAssetFiles.java")
-    source(listOf("metadata/MetadataProbe.java", "metadata/MetadataJson.java",
-        "ownruns/OwnRunsProbe.java", "ownruns/OwnRunsJson.java").map {
-        "src/androidTest/java/com/rustedwarfare/reforge/android/$it"
-    })
-    classpath = files()
-    destinationDirectory.set(layout.buildDirectory.dir("sandbox-host-checks/classes"))
-    javaCompiler.set(hostToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(25)) })
-    options.release.set(17)
-    options.encoding = "UTF-8"
-}
-val sandboxHostChecks = listOf(
-    "checkSandboxAssetsHost" to "com.rustedwarfare.reforge.android.SandboxAssetFilesTest",
-    "checkStorageMetadataHost" to "com.rustedwarfare.reforge.android.metadata.MetadataProbeHostTest",
-    "checkOwnRunsHost" to "com.rustedwarfare.reforge.android.ownruns.OwnRunsProbeHostTest",
-    "checkOwnRunsAbsenceHost" to "com.rustedwarfare.reforge.android.ownruns.OwnRunsDirectedAbsenceHostTest",
-).map { (taskName, entry) ->
-    tasks.register<JavaExec>(taskName) {
-        group = "verification"
-        description = "Run the existing pure-JDK harness $entry (no Android/device proof)."
-        dependsOn(compileSandboxHostChecks)
-        classpath = files(compileSandboxHostChecks.flatMap { it.destinationDirectory })
-        mainClass.set(entry)
-        javaLauncher.set(hostToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
-        maxHeapSize = "256m"
-        args("all")
-        if (entry.endsWith(".OwnRunsProbeHostTest")) {
-            doFirst {
-                // Existing real-filesystem harness requires a fresh system-Temp subtree and retains it.
-                systemProperty("ownruns.fixtureDir", Files.createTempDirectory("s04-ownruns-gradle-").toString())
-            }
-        } else if (entry.endsWith(".SandboxAssetFilesTest")) {
-            doFirst {
-                val fixture = Files.createTempDirectory("s04-assets-gradle-")
-                setArgs(listOf(fixture.toString()))
-                logger.lifecycle("Sandbox asset host fixture: $fixture")
-            }
-        }
-    }
-}
-tasks.register("verifySandboxHostChecks") {
-    group = "verification"
-    description = "Run all four supported main-method Android host harnesses; not a JUnit/device result."
-    dependsOn(sandboxHostChecks)
-}
-
 // Allow Android unit tests (white-box GLES2/launcher verification) to inspect :client internals
 // without widening the production :android/src/main API surface.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -396,3 +360,5 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
         friendPaths.from(clientMainClasses, clientJar)
     }
 }
+
+tasks.withType<Test>().configureEach { useJUnitPlatform() }

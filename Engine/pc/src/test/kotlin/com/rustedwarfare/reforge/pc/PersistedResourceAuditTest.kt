@@ -263,7 +263,7 @@ class PersistedResourceAuditTest {
             assertNotNull(outputs.forProfile(profile))
         }
         fun backend(available: Boolean = true) = PcVisualAssetSettings(owned.store, owned.cache, owned.root,
-            WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), owned.root), resourceExtractionProfile = profile,
+            WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), owned.root), resourceExtractionProfile = profile,
             trustedOutputs = if (available) outputs else PcTrustedOutputIndex.unavailable("fixture unavailable"))
         override fun close() = owned.close()
     }

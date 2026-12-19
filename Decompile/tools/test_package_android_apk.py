@@ -226,7 +226,7 @@ class PackageAndroidApkTest(unittest.TestCase):
                     "classes.dex",
                     b"Lcom/rustedwarfare/reforge/android/AndroidLauncher;"
                     b"Lcom/rustedwarfare/reforge/client/BootstrapScreen;"
-                    b"Lcom/rustedwarfare/reforge/core/CoreRuntime;",
+                    b"Lcom/rustedwarfare/reforge/core/sim/SimulationContext;",
                 )
                 zf.writestr("com/badlogic/gdx/utils/lsans-15.fnt", b"fnt")
                 zf.writestr("com/badlogic/gdx/utils/lsans-15.png", b"png")

@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.client
 
 import com.rustedwarfare.reforge.core.sim.*
-import com.rustedwarfare.reforge.client.demo.DemoMoveOracle
 import java.nio.file.Path
 import kotlin.test.*
 import com.rustedwarfare.reforge.client.input.*
@@ -62,7 +61,7 @@ class PrivateKnowledgeScenarioIntegrationTest {
                 assertIs<ActionResult.Accepted>(session.move(Position(350.0, 110.0)))
                 session.tick()
                 assertEquals(listOf(Position(350.0, 110.0)), session.observation.units.single().pathPoints)
-                val movementOracle = DemoMoveOracle(input, Position(350.0, 110.0), listOf(session.observation.units.single { it.unitId == "u1" }))
+                val movementOracle = ArrivalOracle(input, Position(350.0, 110.0), listOf(session.observation.units.single { it.unitId == "u1" }))
                 var discovered = false
                 var rerouted = false
                 var arrived = false

@@ -566,7 +566,6 @@ class UserSettingsStore(
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
-                .add("themeId", s.themeId.code)
                 .add("enabledResourcePacks", toJsonArray(s.enabledResourcePacks))
                 .add("knownResourcePackPaths", toJsonObject(s.knownResourcePackPaths))
                 .add("resourcePackOptions", packOptsObj)
@@ -647,16 +646,12 @@ class UserSettingsStore(
             val packOptions = optNestedStringMap("resourcePackOptions")
             val baseThemeFromPackOpts = packOptions[UserSettings.BASE_RESOURCE_PACK_ID]?.get(UserSettings.BASE_THEME_OPTION_ID)
 
-            val themeId = root.get("themeId")?.let { tv ->
-                require(tv.isString) { "Expected string for 'themeId'" }
-                val raw = tv.asString().trim().lowercase()
-                require(raw != "nasa") { "Unsupported themeId '$raw'" }
-                BuiltInUiThemeId.entries.firstOrNull { it.code == raw || it.themeId.lowercase() == raw }
-                    ?: throw IllegalArgumentException("Unknown themeId '${tv.asString()}'")
-            } ?: baseThemeFromPackOpts?.let { raw ->
-                val norm = raw.trim().lowercase()
-                require(norm != "nasa") { "Unsupported theme '$norm'" }
-                BuiltInUiThemeId.fromCodeOrDefault(norm, BuiltInUiThemeId.DARK)
+            require(root.get("themeId") == null) { "Unsupported top-level themeId" }
+            val themeId = baseThemeFromPackOpts?.let { raw ->
+                val code = raw.trim().lowercase()
+                requireNotNull(BuiltInUiThemeId.entries.firstOrNull { it.code == code || it.themeId.lowercase() == code }) {
+                    "Unknown base theme '$raw'"
+                }
             } ?: BuiltInUiThemeId.DARK
 
             val touchPreset = root.get("touchControlPreset")?.let { v ->

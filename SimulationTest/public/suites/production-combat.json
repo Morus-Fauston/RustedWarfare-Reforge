@@ -379,7 +379,7 @@
       "com.rustedwarfare.reforge.pc.MechFlameOriginalProfileTest",
       "com.rustedwarfare.reforge.pc.ModularSpiderOriginalProfileTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.ProductionCombatScenarioTest",
       "com.rustedwarfare.reforge.testing.NamedWeaponSessionRunnerTest",
       "com.rustedwarfare.reforge.testing.NamedWeaponCoreAdapterTest",
@@ -1617,17 +1617,5 @@
       "contract": "platform/contracts/bomber-hjson-production-chain.json",
       "equivalentTo": "bomber-json-production-chain"
     }
-  ],
-  "pythonTests": [
-    "SimulationTest/tools/test_submarine_platform.py",
-    "SimulationTest/tools/test_amphibious_platform.py",
-    "SimulationTest/tools/test_transport_platform.py",
-    "SimulationTest/tools/test_aa_beam_archive.py",
-    "SimulationTest/tools/test_afterburn_platform.py",
-    "SimulationTest/tools/test_bunker_platform.py",
-    "SimulationTest/tools/test_repairbay_platform.py",
-    "SimulationTest/tools/test_mech_engineer_platform.py",
-    "SimulationTest/tools/test_nautilus_platform.py",
-    "SimulationTest/tools/test_nuclear_platform.py"
   ]
 }

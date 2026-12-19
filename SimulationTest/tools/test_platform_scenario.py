@@ -1,4 +1,5 @@
 """Independent tool examples; actual Session/PC runs are verified separately."""
+from platform_windows import validate_windows_plan
 import unittest
 import copy
 
@@ -929,27 +930,8 @@ class PlatformIntentTest(unittest.TestCase):
         from platform_scenario import compare_archive, save, sha, tree
         with tempfile.TemporaryDirectory(prefix='platform-order-') as folder:
             root = Path(folder)
-            (root/'session').mkdir()
-            (root/'inputSnapshot').mkdir()
-            for name in ('extractorT2.ini', 'extractor_back.ini'):
-                (root/'inputSnapshot'/name).write_text(name, encoding='utf8')
-            sample = dict(worldId='w',stepIndex=0,simulationTime=0,
-                          units=[dict(unitId='f',ownerPlayerId='p1',typeId='landFactory')])
-            save(root/'scenario.json',dict(scenarioId='s',intents=[dict(intentId='choose',kind='select',unitId='f')]))
-            save(root/'contract.json',dict(scenarioId='s',rules=[dict(intentId='choose',actionType='SelectAction',
-                unitId='f',accepted=True,assertions=[dict(path='units.f.typeId',operator='equals',value='landFactory')])]))
-            save(root/'intents.json',[dict(intentId='choose',afterSequence=1,endSequence=4)])
-            rows=[dict(sequence=0,kind='observation',phase='initial',sample=sample),
-                  dict(sequence=1,kind='intent-start',intentId='choose'),
-                  dict(sequence=2,kind='observation',phase='before-action',sample=sample),
-                  dict(sequence=3,kind='action',type='SelectAction',unitId='f',actorPlayerId='p1',result=dict(actionId='a',accepted=True)),
-                  dict(sequence=4,kind='observation',phase='after-action',sample=sample),
-                  dict(sequence=5,kind='observation',phase='before-close',sample=sample),dict(sequence=6,kind='closed')]
-            (root/'session/client-diagnostic.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows),encoding='utf8')
-            for name in ('stdout.log','stderr.log'):
-                (root/name).write_bytes(b'')
-            manifest=dict(backend='session',packageFiles=[dict(path='adapter.jar',sha256='identity')],
-                          scenarioSha256=sha(root/'scenario.json'),contractSha256=sha(root/'contract.json'))
+            from test_platform_session_cli import archive_fixture
+            manifest=archive_fixture(root)
             original=tree(root/'inputSnapshot')
             for identities in (original, list(reversed(original))):
                 manifest['inputFiles']=identities
@@ -1333,6 +1315,154 @@ assert all(count == 1 for count in reads.values()), reads
                 JsonlRecordSequence(truncated)
             with self.assertRaisesRegex(PlatformError, 'truncated'):
                 list(iter_jsonl_records(truncated))
+
+
+class PublishedGeometryTest(unittest.TestCase):
+    """Archive comparison is also used outside JUnit by the Windows input tool."""
+
+    def test_resource_must_be_the_public_sources_normal_form(self):
+        pairs = {'escort': 'escort_boosted', 'patrol': 'patrol_boosted'}
+        units = {'aa': {'typeId': 'escort_boosted'}}
+        line = dict(end=dict(x=300, y=150), endHeight=35, textureOffset=2)
+        beam = dict(line, resourceUnitType='escort')
+        active = dict(appearance='AA_BEAM', beam=dict(beam, visibleSourceUnitId='aa'))
+        event = dict(kind='rearmed', appearance='AA_BEAM', sourceUnitId='aa', sourceWeaponName='1', beam=beam)
+
+        def check(row, sources):
+            self.assertEqual('AA_BEAM', validate_launch_appearance(row, sources, pairs=pairs))
+
+        for row in (active, event):
+            check(row, units)
+            with self.assertRaises(PlatformError):
+                check(row, {})
+            for resource in ('patrol', 'escort_boosted', None, []):
+                with self.subTest(resource=resource), self.assertRaises(PlatformError):
+                    check(dict(row, beam=dict(row['beam'], resourceUnitType=resource)), units)
+        check(dict(active, beam=line), {})
+        with self.assertRaises(PlatformError):
+            check(dict(active, beam=beam), {})
+        for bad in (dict(event, sourceWeaponName='2'), dict(event, beam=dict(beam, textureOffset=-1)),
+                    dict(event, beam=dict(beam, targetUnitId='hidden')), dict(event, lightning=line)):
+            with self.assertRaises(PlatformError):
+                check(bad, units)
+
+
+    def test_silo_limit_controls_admission_even_above_capacity(self):
+        from nuclear_platform import validate_nuclear_state
+
+        for kind, limit, build in (('nukeLauncherC', 4, 'buildNuke'), ('antiNukeLauncherC', 12, 'buildAntiNuke')):
+            for stock in (limit - 1, limit, limit + 1):
+                card = dict(queueIndex=None, progress=None, cooldownRemaining=0, available=stock < limit)
+                controls = {build: card}
+                if build == 'buildNuke':
+                    controls['launchNuke'] = dict(card, available=True)
+                state = dict(stockpile=stock, queue=[], actions=controls, automaticCooldown=0)
+                unit = dict(typeId=kind, ownerPlayerId='p1', nuclearDoors=0, unitActions=state,
+                            alive=True, constructionProgress=1)
+                validate_nuclear_state(unit, 'p1')
+                for bad in (dict(unit, unitActions=dict(state, extra=0)), dict(unit, ownerPlayerId='p2'),
+                            dict(unit, nuclearDoors=-1), dict(unit, unitActions=dict(state, stockpile=True))):
+                    with self.subTest(kind=kind, stock=stock, bad=bad), self.assertRaises(PlatformError):
+                        validate_nuclear_state(bad, 'p1')
+                card['available'] = not card['available']
+                with self.assertRaises(PlatformError):
+                    validate_nuclear_state(unit, 'p1')
+
+    def test_ground_action_payloads_and_paid_cancellation(self):
+        from platform_scenario import validate_unit_action_intent
+
+        for name in ('launchNuke', 'launchScoutBot'):
+            base = dict(intentId='launch', kind='unit-action', actionName=name, waitSteps=0)
+            valid = dict(base, target=dict(x=32, y=48))
+            validate_unit_action_intent(valid)
+            if name == 'launchScoutBot':
+                validate_unit_action_intent(dict(base, cancelQueued=True))
+            for bad in (base, dict(valid, cancelQueued=True), dict(valid, extra=1), dict(valid, actionName='unknown'),
+                        dict(valid, target={}), dict(valid, target=dict(x=True, y=0)),
+                        dict(valid, target=dict(x=float('nan'), y=0)), dict(valid, target=dict(x=0, y=float('inf')))):
+                with self.subTest(name=name, bad=bad), self.assertRaises(PlatformError):
+                    validate_unit_action_intent(bad)
+
+
+class WindowsInputContractTest(unittest.TestCase):
+    """Input plans and native clicks only. Session observations are covered by JUnit."""
+
+    def test_windows_accepts_only_the_two_normal_action_names_and_no_queue_cancellation(self):
+        plan=dict(scenarioId='afterburn',contentPack=dict(directory='package',unitId='commandCenter'),
+                  intents=[dict(intentId='burn',kind='unit-action',actionName='afterBurn',waitSteps=1)])
+        contract=dict(scenarioId='afterburn',history=dict(initialBalance=0),rules=[dict(intentId='burn')])
+        self.assertEqual('UnitAction',validate_windows_plan(plan,contract)[0]['actionType'])
+        for field,value in [('actionName','autoSwitchBack'),('actionName',True),('actionName',[]),
+                            ('cancelQueued',True),('cancelQueued',False),('unknown',0)]:
+            changed=copy.deepcopy(plan);changed['intents'][0][field]=value
+            with self.subTest(field=field,value=value),self.assertRaises(PlatformError):
+                validate_windows_plan(changed,contract)
+
+    def test_windows_planner_binds_a_strict_flying_boolean_to_the_action(self):
+        intent = dict(intentId="fly", kind="amphibious-flight", flying=True, unitId="jet")
+        plan=dict(scenarioId='jet',contentPack=dict(directory='package',unitId='amphibiousJet'),intents=[intent])
+        contract=dict(scenarioId='jet',history=dict(initialBalance=0),rules=[dict(intentId='fly')])
+        self.assertEqual('AmphibiousFlightAction',validate_windows_plan(plan,contract)[0]['actionType'])
+        for value in (None,'true',1,0):
+            bad=copy.deepcopy(plan);bad['intents'][0]['flying']=value
+            with self.subTest(value=value),self.assertRaises(PlatformError):validate_windows_plan(bad,contract)
+
+    def test_native_ground_click_uses_existing_pixel_footprint_and_keeps_the_formal_queue_point_exact(self):
+        def silo():
+            return dict(unitId='silo', typeId='nukeLauncherC', ownerPlayerId='p1', alive=True, constructionProgress=1,
+                        carriedBy=None, nuclearDoors=0, unitActions=dict(automaticCooldown=0, stockpile=0,
+                            queue=[], actions=dict(
+                                buildNuke=dict(queueIndex=None, progress=None, cooldownRemaining=0, available=True),
+                                launchNuke=dict(queueIndex=None, progress=None, cooldownRemaining=0, available=False))))
+        intent=dict(intentId='launch',kind='unit-action',actionName='launchNuke',target=dict(x=540,y=300),waitSteps=0)
+        before=silo();before['unitActions']['stockpile']=1
+        after=copy.deepcopy(before);after['unitActions']['stockpile']=0
+        actual=dict(x=540.4,y=300.2)
+        after['unitActions']['queue']=[dict(name='launchNuke',progress=0,target=copy.deepcopy(actual))]
+        call=dict(sequence=1,kind='action',type='UnitAction',actorPlayerId='p1',unitId='silo',
+            actionName='launchNuke',cancelQueued=False,target=actual,result=dict(accepted=True))
+        def sample(unit):return dict(worldId='w',stepIndex=0,simulationTime=1,units=[unit])
+        rows=[dict(sequence=0,kind='observation',phase='before-action',sample=sample(before)),call,
+            dict(sequence=2,kind='observation',phase='after-action',sample=sample(after))]
+        geometry=dict(worldWidth=600,worldHeight=400,viewport=dict(width=960,height=640,screenWidth=960,screenHeight=640))
+        validate_history_action(rows,call,intent,geometry)
+        with self.assertRaises(PlatformError):validate_history_action(rows,call,intent)
+        changed=copy.deepcopy(rows);changed[1]['target']['x']=542
+        with self.assertRaises(PlatformError):validate_history_action(changed,changed[1],intent,geometry)
+        changed=copy.deepcopy(rows);changed[2]['sample']['units'][0]['unitActions']['queue'][0]['target']['x']=540
+        with self.assertRaises(PlatformError):validate_history_action(changed,changed[1],intent,geometry)
+
+    def test_windows_planner_binds_each_finite_depth_intent_to_the_formal_action(self):
+        intent = dict(intentId="raise", kind="submarine-depth", surface=True, unitId="sub")
+        plan=dict(scenarioId='submarine',contentPack=dict(directory='package',unitId='attackSubmarine'),intents=[intent])
+        contract=dict(scenarioId='submarine',history=dict(initialBalance=0),rules=[dict(intentId='raise')])
+        self.assertEqual('SubmarineDepthAction',validate_windows_plan(plan,contract)[0]['actionType'])
+        for value in (None,'true',1,0):
+            bad=copy.deepcopy(plan);bad['intents'][0]['surface']=value
+            with self.subTest(value=value),self.assertRaises(PlatformError):validate_windows_plan(bad,contract)
+
+    def test_windows_pause_is_explicit_known_zero_wait_intents_only(self):
+        plan=dict(scenarioId='transport',contentPack=dict(directory='package',unitId='commandCenter'),
+            intents=[dict(intentId='start',kind='unload',unloading=True,waitSteps=0)],windowsPausedIntents=['start'])
+        contract=dict(scenarioId='transport',history=dict(initialBalance=0),rules=[dict(intentId='start')])
+        self.assertEqual('UnloadAction',validate_windows_plan(plan,contract)[0]['actionType'])
+        for paused in ('start',['missing'],['start','start'],[True],None):
+            bad=copy.deepcopy(plan);bad['windowsPausedIntents']=paused
+            with self.subTest(paused=paused),self.assertRaises(PlatformError):validate_windows_plan(bad,contract)
+        bad=copy.deepcopy(plan);bad['intents'][0]['waitSteps']=1
+        with self.assertRaises(PlatformError):validate_windows_plan(bad,contract)
+
+    def test_windows_plan_requires_actual_load_direction_and_unload_boolean(self):
+        for intent, expected in [(dict(intentId='board',kind='load',direction='UP',position=dict(x=300,y=200)), 'LoadAction'),
+                                 (dict(intentId='release',kind='unload',unloading=True), 'UnloadAction')]:
+            plan=dict(scenarioId='transport',contentPack=dict(directory='package',unitId='commandCenter'),intents=[intent])
+            contract=dict(scenarioId='transport',history=dict(initialBalance=0),rules=[dict(intentId=intent['intentId'])])
+            self.assertEqual(expected,validate_windows_plan(plan,contract)[0]['actionType'])
+            key='direction' if intent['kind']=='load' else 'unloading'
+            for value in (None,1,'true','INVALID'):
+                bad=copy.deepcopy(plan);bad['intents'][0][key]=value
+                with self.subTest(kind=intent['kind'],value=value),self.assertRaises(PlatformError):
+                    validate_windows_plan(bad,contract)
 
 
 if __name__ == '__main__':

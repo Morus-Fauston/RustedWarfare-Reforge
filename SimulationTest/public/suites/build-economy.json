@@ -63,7 +63,7 @@
     "pc": [
       "com.rustedwarfare.reforge.pc.UpgradeJsonlPairingTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.BuildEconomyScenarioTest"
     ]
   },

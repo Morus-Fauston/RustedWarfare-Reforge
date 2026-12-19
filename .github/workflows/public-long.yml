@@ -4,322 +4,129 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      execution:
-        description: Continuous long execution mode (when pr/qualification are empty)
-        type: choice
-        options: [parallel, serial]
-        default: parallel
       all_formats:
-        description: Execute all three-format scenario aliases instead of folding equivalents
+        description: Execute equivalent scenario formats too
         type: boolean
         default: false
-      pr:
-        description: PR number for fixed candidate verification
-        type: string
-      qualification:
-        description: Latest of the three independently retained public PR workflow runs
-        type: string
 permissions:
   contents: read
+concurrency:
+  group: public-long-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  PLAN: --kind long --shards 3 ${{ inputs.all_formats && '--all-formats' || '' }}
+  REFORGE_BATCH_ID: ${{ github.event.pull_request.head.sha || github.sha }}
+  PYTHONUTF8: '1'
 jobs:
-  public-long:
-    if: (github.event_name == 'push' && vars.PUBLIC_LONG_PARALLEL == 'false') || (github.event_name == 'workflow_dispatch' && inputs.pr == '' && inputs.qualification == '' && (inputs.execution == 'serial' || vars.PUBLIC_LONG_PARALLEL == 'false'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
-        with:
-          distribution: temurin
-          java-version: '25.0.5+8'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-      - name: Restore Gradle wrapper and dependency cache
-        id: gradle-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-*
-            ~/.gradle/caches/*-kotlin-dsl*
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/**/*.lock
-            !~/.gradle/caches/**/gc.properties
-          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
-          restore-keys: |
-            gradle-ro-v1-${{ runner.os }}-
-      - name: Complete public continuous long layer
-        env:
-          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
-        run: >-
-          python -B SimulationTest/ci/public_batch.py --kind long --output SimulationTest/build/public-long
-          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
-      - name: Save Gradle cache on trusted main branch only
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-matched-key != steps.gradle-cache.outputs.cache-primary-key
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-*
-            ~/.gradle/caches/*-kotlin-dsl*
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/**/*.lock
-            !~/.gradle/caches/**/gc.properties
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: public-long-evidence
-          path: SimulationTest/build/public-long
-          if-no-files-found: error
-
-  public-long-prepare:
-    if: (github.event_name == 'push' && vars.PUBLIC_LONG_PARALLEL != 'false') || (github.event_name == 'workflow_dispatch' && inputs.pr == '' && inputs.qualification == '' && inputs.execution != 'serial' && vars.PUBLIC_LONG_PARALLEL != 'false')
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    outputs:
-      plan_sha: ${{ steps.prepare.outputs.plan_sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
-        with:
-          distribution: temurin
-          java-version: '25.0.5+8'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-      - name: Restore Gradle wrapper and dependency cache
-        id: gradle-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-*
-            ~/.gradle/caches/*-kotlin-dsl*
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/**/*.lock
-            !~/.gradle/caches/**/gc.properties
-          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
-          restore-keys: |
-            gradle-ro-v1-${{ runner.os }}-
-      - name: Freeze long coverage and build the portable distribution
-        id: prepare
-        env:
-          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
-        run: >-
-          python -B SimulationTest/ci/public_parallel.py prepare --layer long --output SimulationTest/build/public-long-parallel
-          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
-      - name: Save Gradle cache on trusted main branch only
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-matched-key != steps.gradle-cache.outputs.cache-primary-key
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-*
-            ~/.gradle/caches/*-kotlin-dsl*
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/**/*.lock
-            !~/.gradle/caches/**/gc.properties
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: public-long-plan-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-parallel/transfer/plan.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: public-long-distribution-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-parallel/transfer/distribution.tar
-          if-no-files-found: error
-          compression-level: 0
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: public-long-prepare-evidence-${{ github.run_attempt }}
-          path: |
-            SimulationTest/build/public-long-parallel/build
-            SimulationTest/build/public-long-parallel/preparation.json
-            SimulationTest/build/public-long-parallel/gradle-version*
-            !SimulationTest/build/public-long-parallel/build/package/**
-          if-no-files-found: error
-
-  public-long-scenarios:
-    needs: public-long-prepare
+  public-prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - &jdk
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '25.0.5+8'
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - &android
+        name: Ensure Android compile SDK and build tools
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0"
+          fi
+      - &cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: dependencies
+        with:
+          path: &paths |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/**/*.lock
+            !~/.gradle/caches/**/gc.properties
+          key: engine-v2-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'Engine/gradle.properties') }}
+      - run: python -B SimulationTest/ci/public_batch.py $PLAN --prepare --output Engine/build/expected
+      - name: Transfer compiled outputs and Gradle task cache within this run
+        run: |
+          tar -cf engine.tar Engine/*/build/classes Engine/*/build/libs
+          tar -cf cache.tar -C ~/.gradle/caches build-cache-1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engine-products
+          path: |
+            engine.tar
+            cache.tar
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: expected
+          path: Engine/build/expected
+          if-no-files-found: error
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        with:
+          path: *paths
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+
+
+  public-scenarios:
+    needs: public-prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [long-1, long-2, long-3]
-    outputs:
-      long_1: ${{ steps.run.outputs.long_1 }}
-      long_1_artifact: ${{ steps.names.outputs.long_1_artifact }}
-      long_2: ${{ steps.run.outputs.long_2 }}
-      long_2_artifact: ${{ steps.names.outputs.long_2_artifact }}
-      long_3: ${{ steps.run.outputs.long_3 }}
-      long_3_artifact: ${{ steps.names.outputs.long_3_artifact }}
+        index: [0, 1, 2]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *checkout
+      - *jdk
+      - *python
+      - *android
+      - *cache
+      - &download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          persist-credentials: false
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
-        with:
-          distribution: temurin
-          java-version: '25.0.5+8'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: public-long-plan-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-transfer
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: public-long-distribution-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-transfer
-      - name: Run assigned long scenarios with the relocated distribution
-        id: run
-        env:
-          PUBLIC_PLAN_SHA: ${{ needs.public-long-prepare.outputs.plan_sha }}
-          SHARD: ${{ matrix.shard }}
-        run: >-
-          python -B SimulationTest/ci/public_parallel.py shard --layer long
-          --transfer SimulationTest/build/public-long-transfer --shard "$SHARD"
-          --output SimulationTest/build/public-long-shard
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          name: engine-products
+      - &unpack
+        run: |
+          tar -xf engine.tar
+          mkdir -p ~/.gradle/caches
+          tar -xf cache.tar -C ~/.gradle/caches
+      - &execute
+        run: python -B SimulationTest/ci/public_batch.py $PLAN --shard ${{ matrix.index }} --output Engine/build/receipt
+      - &receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: public-long-receipt-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: SimulationTest/build/public-long-shard/receipt.json
+          name: shard-${{ matrix.index }}
+          path: Engine/build/receipt
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        id: evidence
-        if: always()
-        with:
-          name: public-long-raw-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: SimulationTest/build/public-long-shard/scenarios
-          if-no-files-found: error
-      - name: Pin the raw long shard artifact
-        id: names
-        if: always()
-        env:
-          SHARD: ${{ matrix.shard }}
-          ARTIFACT_DIGEST: ${{ steps.evidence.outputs.artifact-digest }}
-        run: printf '%s_artifact=%s\n' "${SHARD//-/_}" "$ARTIFACT_DIGEST" >> "$GITHUB_OUTPUT"
 
-  public-long-coverage:
-    if: always() && ((github.event_name == 'push' && vars.PUBLIC_LONG_PARALLEL != 'false') || (github.event_name == 'workflow_dispatch' && inputs.pr == '' && inputs.qualification == '' && inputs.execution != 'serial' && vars.PUBLIC_LONG_PARALLEL != 'false'))
-    needs: [public-long-prepare, public-long-scenarios]
-    permissions:
-      contents: read
-      actions: read
+  public-coverage:
+    needs: [public-prepare, public-scenarios]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: always()
-        with:
-          name: public-long-plan-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-transfer
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: always()
-        with:
-          pattern: public-long-receipt-${{ github.run_attempt }}-*
-          path: SimulationTest/build/public-long-receipts
-      - name: Verify complete current attempt long coverage
-        if: always()
+      - run: test "$RESULT" = success
         env:
-          GH_TOKEN: ${{ github.token }}
-          ALL_FORMATS: ${{ github.event_name == 'workflow_dispatch' && inputs.all_formats || false }}
-          PUBLIC_PLAN_SHA: ${{ needs.public-long-prepare.outputs.plan_sha }}
-          PUBLIC_JOBS: >-
-            {"prepare":"${{ needs.public-long-prepare.result }}","scenarios":"${{ needs.public-long-scenarios.result }}"}
-          PUBLIC_PINS: >-
-            {"long-1":"${{ needs.public-long-scenarios.outputs.long_1 }}","long-2":"${{ needs.public-long-scenarios.outputs.long_2 }}","long-3":"${{ needs.public-long-scenarios.outputs.long_3 }}"}
-          PUBLIC_ARTIFACTS: >-
-            {"long-1":"${{ needs.public-long-scenarios.outputs.long_1_artifact }}","long-2":"${{ needs.public-long-scenarios.outputs.long_2_artifact }}","long-3":"${{ needs.public-long-scenarios.outputs.long_3_artifact }}"}
-        run: >-
-          python -B SimulationTest/ci/public_parallel.py summary --layer long
-          --transfer SimulationTest/build/public-long-transfer --receipts SimulationTest/build/public-long-receipts
-          --output SimulationTest/build/public-long-coverage
-          $(if [ "$ALL_FORMATS" = "true" ]; then printf '%s' '--all-formats'; fi)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+          RESULT: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'skipped') || contains(needs.*.result, 'cancelled') || 'success' }}
+      - *checkout
+      - *python
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: public-long-coverage-${{ github.run_attempt }}
-          path: SimulationTest/build/public-long-coverage
-          if-no-files-found: error
-
-  public-final-candidate:
-    if: github.event_name == 'workflow_dispatch' && (inputs.pr != '' || inputs.qualification != '')
-    concurrency:
-      group: public-final-${{ github.run_id }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Resolve the fixed merge checkout
-        id: candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          QUALIFICATION: ${{ inputs.qualification }}
-        run: |
-          [[ "$PR" =~ ^[1-9][0-9]*$ && "$QUALIFICATION" =~ ^[1-9][0-9]*$ ]]
-          data=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
-          head=$(jq -er '.head.sha' <<< "$data")
-          checkout=$(jq -er '.merge_commit_sha | select(test("^[0-9a-f]{40}$"))' <<< "$data")
-          [[ "$head" == "$GITHUB_SHA" ]]
-          printf 'checkout=%s\n' "$checkout" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          name: expected
+          path: expected
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          ref: ${{ steps.candidate.outputs.checkout }}
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
-        with:
-          distribution: temurin
-          java-version: '25.0.5+8'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.13'
-      - name: Restore Gradle wrapper and dependency cache (read-only)
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-*
-            ~/.gradle/caches/*-kotlin-dsl*
-            ~/.gradle/wrapper/dists
-            !~/.gradle/caches/**/*.lock
-            !~/.gradle/caches/**/gc.properties
-          key: gradle-ro-v1-${{ runner.os }}-${{ hashFiles('Engine/gradle/wrapper/gradle-wrapper.properties', 'SimulationTest/gradle/wrapper/gradle-wrapper.properties', 'Engine/**/*.gradle.kts', 'SimulationTest/**/*.gradle.kts', 'Engine/gradle.properties', 'SimulationTest/gradle.properties') }}
-          restore-keys: |
-            gradle-ro-v1-${{ runner.os }}-
-      - name: Verify qualified PR, complete technology and continuous long layer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          QUALIFICATION: ${{ inputs.qualification }}
-        run: >-
-          python -B SimulationTest/ci/public_final_candidate.py --pr "$PR" --run "$QUALIFICATION"
-          --output SimulationTest/build/public-final-candidate
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: public-final-candidate-${{ github.run_attempt }}
-          path: SimulationTest/build/public-final-candidate
-          if-no-files-found: error
+          pattern: shard-*
+          path: receipts
+      - run: python -B SimulationTest/ci/public_batch.py --merge expected receipts/shard-*

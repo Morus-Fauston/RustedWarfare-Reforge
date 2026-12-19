@@ -579,7 +579,6 @@ class UiP005001AudioContractAndWiringTest {
                 canStartProvider = { canStart },
                 onNavigateBack = {},
                 onOpenMapPicker = { _, _ -> },
-                onLoadCustomTmxPath = { null },
                 onStartMatch = {},
                 soundSink = sink,
             )

@@ -25,7 +25,7 @@ class VisualAssetSettingsApplicationTest {
     @Test fun saved_selection_is_used_unless_a_temporary_cli_override_is_explicit() {
         VisualAssetTestFixture().use { fixture ->
             val store = VisualAssetSettingsStore(fixture.settings)
-            val plain = WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root)
+            val plain = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root)
             val first = PcVisualAssetSettings(store, fixture.cache, fixture.root, plain,
                 prepareOriginal = fixture.service()::prepareVisuals)
             assertNull(first.initialError)
@@ -35,7 +35,7 @@ class VisualAssetSettingsApplicationTest {
             val saved = Files.readAllBytes(fixture.settings)
             assertEquals(original, PcVisualAssetSettings(store, fixture.cache, fixture.root, plain).initialSelection)
             val overridden = PcVisualAssetSettings(store, fixture.cache, fixture.root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo", "--visuals", "placeholder"), fixture.root))
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", "--visuals", "placeholder"), fixture.root))
             assertEquals(original.copy(source = VisualAssetSource.PLACEHOLDER, temporary = true), overridden.initialSelection)
             overridden.applyPrepared(overridden.prepare(overridden.initialSelection))
             assertContentEquals(saved, Files.readAllBytes(fixture.settings))

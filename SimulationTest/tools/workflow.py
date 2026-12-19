@@ -1122,7 +1122,7 @@ def cli_output_domain(plan,output):
 def gradle_command(plan, project, tasks, output, clean=False):
     root = Path(plan['root'])
     command = [plan['java'], '-cp', str(root/project/'gradle/wrapper/gradle-wrapper.jar'),
-               'org.gradle.wrapper.GradleWrapperMain', *tasks, '--offline', '--no-daemon', '--console=plain',
+               'org.gradle.wrapper.GradleWrapperMain', *tasks, '--offline', '--console=plain',
                '--max-workers=1', '--continue', '-Pkotlin.compiler.execution.strategy=in-process', '-Pkotlin.incremental=false',
                '--init-script', str(root/'SimulationTest/tools/workflow_gradle.init.gradle'),
                '-Dworkflow.root='+str(root), '-Dworkflow.cache='+plan['gradleUserHome'],
@@ -1135,7 +1135,7 @@ def gradle_command(plan, project, tasks, output, clean=False):
 
 
 SUPPORT = {
-    'core-pc-headless': {'adapter': 'gradle+fixed-dist+p002', 'layer': 'Windows/JDK25 real core'},
+    'core-pc-headless': {'adapter': 'engine-junit+pc-dist', 'layer': 'Windows/JDK25 real core'},
     'core-pc-ui': {'adapter': 'fixed-owned-window', 'layer': 'Windows real load/Select/Move/Stop/screenshots/normal close'},
     'core-mumu-art': {'adapter': 'fixed-motion-instrumentation', 'layer': 'MuMu ART; 12 cases / 7 planner checks'},
     'core-mumu-ui': {'adapter': 'fixed-visibility-instrumentation', 'layer': 'MuMu real Activity/input; Memory visibility only'},
@@ -1219,7 +1219,7 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
         return receipt
 
     try:
-        names = ['build:'+str(root/'Engine'), 'build:'+str(root/'SimulationTest')]
+        names = [HOST_HEAVY_LOCK, 'build:'+str(root/'Engine')]
         with resources(names,formal=profile=='performance'):
             guard = step('layout', [sys.executable, '-B', str(root/'Decompile/tools/workspace_layout.py')], root)
             if not guard['passed']:
@@ -1227,10 +1227,10 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
             result['preparation'] = prepare(plan['inputs'], plan['inputSource'], root)
             verify(plan['inputs'], root)
             if prepare_only:
-                for project,task in [('Engine',':core:test'),('SimulationTest',':test')]:
+                for project,task in [('Engine',':core:test')]:
                     name='configuration-'+project.lower()
                     attempt=output/name
-                    receipt=step(name,gradle_command(plan,project,[task,'--dry-run'],attempt),root/project)
+                    receipt=step(name,gradle_command(plan,project,[task,':scenario-test:test','--dry-run'],attempt),root/project)
                     if not receipt['passed']:raise ValueError('Gradle effective configuration refused: '+project)
                     configured=json.loads((attempt/'tasks/effective-config.json').read_bytes())
                     if not configured['tests']:raise ValueError('Expected test configuration missing: '+project)
@@ -1272,77 +1272,50 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
                     qualificationOnly=mode=='qualify',recomputed=reference(output/'recomputed.json'))
                 result['targets']['core-pc-headless'].update(status='passed',reason='explicit performance '+mode+'; numeric acceptance not evaluated')
             if 'core-pc-headless' in plan['targets'] and profile!='performance':
-                stages = [('engine', 'Engine', [':core:test', ':client:test', ':pc:test', ':pc:installDist']),
-                          ('simulation', 'SimulationTest', [':test', ':installDist'])]
+                name, project = 'engine', 'Engine'
+                required = [':core:test', ':scenario-test:test']
                 if profile == 'quick':
-                    stages[0] = ('engine', 'Engine', [':core:test', '--tests', '*content.*', '--tests', '*RevisedMovementTest',
-                                                     '--tests', '*ProportionalMovementTest', ':pc:installDist'])
-                    stages[1] = ('simulation', 'SimulationTest', [':test', '--tests', '*DevelopmentKnowledgeSuiteTest', ':installDist'])
-                for name, project, tasks in stages:
-                    attempt = output/name
-                    attempt.mkdir()
-                    # Per-attempt task paths are allocated before Gradle configures.
-                    command = gradle_command(plan, project, tasks, attempt, clean)
-                    receipt = step(name+'-command', command, root/project)
-                    required = [':core:test'] if name == 'engine' and profile == 'quick' else [':core:test',':client:test',':pc:test'] if name == 'engine' else [':test']
-                    evidence = test_evidence(attempt/'tasks', required)
-                    receipt['testEvidence'] = evidence
-                    save_json(attempt/'test-evidence.json', evidence)
-                    execution_file = attempt/'tasks/task-executions.json'
-                    executions = json.loads(execution_file.read_text(encoding='utf-8')) if execution_file.is_file() else []
-                    producer=':pc:installDist' if name=='engine' else ':installDist'
-                    completed_producer=any(r['task']==producer and r['executed'] and not r['failure'] and
-                        (not r['skipped'] or r['upToDate']) for r in executions)
-                    if receipt.get('timedOut') or receipt['preservationErrors'] or not completed_producer:
-                        raise ValueError(f'{name} producer/termination receipt incomplete; stop package chain')
-                    infrastructure_failure = any(r['failure'] and r['task'] not in required for r in executions)
-                    unexpected = [e for r in evidence['tasks'] for e in r.get('failuresDetail',[]) if not any(
-                        marker in e['type'] for marker in ('AssertionError','AssertionFailedError','ComparisonFailure'))]
-                    if not receipt['passed'] or evidence['status'] != 'passed':
-                        actual_assertions=any(r.get('failuresDetail') for r in evidence['tasks'])
-                        if executions and actual_assertions and not infrastructure_failure and not unexpected and evidence['tasks'] and all(r.get('endedMillis') for r in evidence['tasks']):
-                            result['firstError'] = result['firstError'] or {'kind': 'behavior-failure', 'stage': name}
-                        else:
-                            raise ValueError(f'{name} build/test failed; downstream package/smoke not executed')
-                config = json.loads((output/'simulation/tasks/effective-config.json').read_text(encoding='utf-8'))
-                dist = Path(config['buildDirectories'][':'])/'install/simulation-test'
-                frozen = output/'package'
-                result['package'] = freeze_package(dist,frozen)
-                save_json(output/'package-manifest.json', result['package'])
-                engine_config=json.loads((output/'engine/tasks/effective-config.json').read_text(encoding='utf-8'))
-                result['pcPackage']=freeze_package(Path(engine_config['buildDirectories'][':pc'])/'install/pc',output/'pc-package')
+                    tasks = [':core:test', '--tests', '*content.*', '--tests', '*RevisedMovementTest',
+                             '--tests', '*ProportionalMovementTest', ':scenario-test:test', '--tests', '*PublicScenariosTest']
+                else:
+                    required.extend([':client:test', ':pc:test', ':research:test', ':android:testDebugUnitTest'])
+                    tasks = list(required)
+                tasks.append(':pc:installDist')
+                attempt = output/name
+                attempt.mkdir()
+                # Per-attempt task paths are allocated before Gradle configures.
+                command = gradle_command(plan, project, tasks, attempt, clean)
+                receipt = step(name+'-command', command, root/project)
+                evidence = test_evidence(attempt/'tasks', required)
+                receipt['testEvidence'] = evidence
+                save_json(attempt/'test-evidence.json', evidence)
+                execution_file = attempt/'tasks/task-executions.json'
+                executions = json.loads(execution_file.read_text(encoding='utf-8')) if execution_file.is_file() else []
+                producer=':pc:installDist'
+                completed_producer=any(r['task']==producer and r['executed'] and not r['failure'] and
+                    (not r['skipped'] or r['upToDate']) for r in executions)
+                if receipt.get('timedOut') or receipt['preservationErrors'] or not completed_producer:
+                    raise ValueError(f'{name} producer/termination receipt incomplete; stop package chain')
+                infrastructure_failure = any(r['failure'] and r['task'] not in required for r in executions)
+                unexpected = [e for r in evidence['tasks'] for e in r.get('failuresDetail',[]) if not any(
+                    marker in e['type'] for marker in ('AssertionError','AssertionFailedError','ComparisonFailure'))]
+                if not receipt['passed'] or evidence['status'] != 'passed':
+                    actual_assertions=any(r.get('failuresDetail') for r in evidence['tasks'])
+                    if executions and actual_assertions and not infrastructure_failure and not unexpected and evidence['tasks'] and all(r.get('endedMillis') for r in evidence['tasks']):
+                        result['firstError'] = result['firstError'] or {'kind': 'behavior-failure', 'stage': name}
+                    else:
+                        raise ValueError(f'{name} build/test failed; downstream package/smoke not executed')
+                config=json.loads((attempt/'tasks/effective-config.json').read_text(encoding='utf-8'))
+                dist=Path(config['buildDirectories'][':pc'])/'install/pc'
+                result['pcPackage']=freeze_package(dist,output/'pc-package')
                 save_json(output/'pc-package-manifest.json',result['pcPackage'])
-                jobs = []
-                for name, suite in [('host', 'P002-knowledge-host.development.center.v2.json'),
-                                    ('automatic', 'P002-automatic-vision.development.center.v2.json')]:
-                    jobs.append(dict(name='smoke-'+name, argv=[plan['java'], '-cp', str(frozen/'lib/*'),
-                        'com.rustedwarfare.reforge.testing.p002.P002KnowledgeSuiteMainKt', '--repo-root', str(root),
-                        '--suite', 'TestLab/suites/'+suite, '--output', str(output/('behavior-'+name))],
-                        cwd=root, workers=1, resources=[], env=env))
-                if profile=='full':
-                    topic='SimulationTest/build/workflow-p001-'+uuid.uuid4().hex
-                    result['p001ArchiveRoot']=str(root/topic)
-                    jobs.append(dict(name='smoke-p001',argv=[plan['java'],'-cp',str(frozen/'lib/*'),
-                        'com.rustedwarfare.reforge.testing.p001.P001SuiteMainKt','--repo-root',str(root),
-                        '--suite','TestLab/suites/P001-self-behavior.natural.v2.json','--output',topic],
-                        cwd=root,workers=1,resources=[],env=env))
-                for job, receipt in zip(jobs, run_jobs(jobs, output, workers=4)):
-                    result['stages'].append({'name': job['name'], **receipt, 'suiteOutcome':suite_cli_outcome(receipt)})
-                    if not receipt['passed']:
-                        result['firstError'] = result['firstError'] or receipt['firstError']
                 verify(plan['inputs'], root)
-                if source_identity(root) != before:
-                    raise ValueError('Source drift during fixed-package smoke')
-                if tree_identity(frozen)!=result['package'] or tree_identity(output/'pc-package')!=result['pcPackage']:
-                    raise ValueError('Fixed runtime bytes drifted during smoke')
-                result['packageAfter']=tree_identity(frozen)
+                if tree_identity(output/'pc-package')!=result['pcPackage']:
+                    raise ValueError('Fixed PC runtime bytes drifted')
                 result['pcPackageAfter']=tree_identity(output/'pc-package')
-                outcomes=[s['suiteOutcome'] for s in result['stages'] if 'suiteOutcome' in s]
-                priority=('execution-error','blocked','evidence-insufficient','failed','passed')
-                status=next(s for s in priority if any(r['status']==s for r in outcomes))
-                if status=='passed' and result['firstError']:status='failed'
                 result['targets']['core-pc-headless'].update(
-                    status=status, suiteOutcomes=outcomes,reason='fresh tasks and fixed-package behavior executed')
+                    status='failed' if result['firstError'] else 'passed',
+                    reason='Engine JUnit and public scenarios; PC package frozen separately')
             if 'core-pc-ui' in plan['targets']:
                 from workflow_windows import run_windows
                 windows_result=run_windows(plan,plan['windows'],output/'core-pc-ui')
@@ -1394,14 +1367,12 @@ def run_plan(plan, output, profile='quick', clean=False,prepare_only=False):
                 next_plan=dict(plan,device=dict(plan['device'],baseline=result['nextDeviceBaseline']))
                 save_json(output/'next-plan.json',next_plan)
             result['artifactIndex']=evidence_index(output)
-            if result.get('p001ArchiveRoot'):
-                result['externalArtifactIndices']={result['p001ArchiveRoot']:tree_identity(Path(result['p001ArchiveRoot']))}
             lines = ['# Workflow result', '', f"Profile: {profile}; passed: {result['passed']}", '',
                      '| Target | Status | Reason |', '|---|---|---|']
             lines += [f"| {t} | {r['status']} | {r['reason']} |" for t, r in result['targets'].items()]
             lines += ['', 'Outcome counts: '+json.dumps(result['summary']), '', '| Suite stage | Outcome | Exit |', '|---|---|---|']
             lines += [f"| {s['name']} | {s['suiteOutcome']['kind']} | {s['suiteOutcome']['exitCode']} |" for s in result['stages'] if 'suiteOutcome' in s]
-            lines += ['', 'Raw commands/logs: one directory per stage.', 'Source, input and package identities: result.json / package-manifest.json.']
+            lines += ['', 'Raw commands/logs: one directory per stage.', 'Source, input and package identities: result.json / per-package manifests.']
             with (output/'report.md').open('x',encoding='utf-8') as stream:stream.write('\n'.join(lines)+'\n')
         except OSError as error:
             result['preservationErrors'].append(str(error)); result['passed'] = False

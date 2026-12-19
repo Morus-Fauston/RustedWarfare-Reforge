@@ -33,7 +33,7 @@ class AuthorWaterSandboxTest {
                 val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(root.resolve("package"))).value
                 val choice = ContentPackChoice(pack, "spcruiser")
                 val initial = PreparedVisualAssets(VisualAssetSelection(), "owned-hidden-water", "fixed", emptyMap(),
-                    SandboxRenderResources.from(contentPackScenario(root, choice)).tileSets.associate { it.supportedLayout() to it.imagePath })
+                    SandboxRenderResources.from(contentPackScenario(root, choice)).tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
                 val prepared = contentPackVisuals(initial, choice)
                 val base = ResourceImagePreparation.baseLayer(prepared, BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
                 val resolved = prepared.withResourceImages(ResourceImageComposer.compose(base, emptyList()))

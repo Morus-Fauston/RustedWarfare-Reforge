@@ -304,7 +304,6 @@ internal class SkirmishLobbyScreen(
     private val statusMessageProvider: () -> String? = { null },
     private val onNavigateBack: () -> Unit,
     private val onOpenMapPicker: (currentMapId: String, onChosen: (MapPickerEntry) -> Unit) -> Unit,
-    private val onLoadCustomTmxPath: (rawPath: String) -> MapPickerEntry?,
     private val onStartMatch: (SkirmishLaunchConfig) -> Unit,
     private val onConfigMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
@@ -321,7 +320,6 @@ internal class SkirmishLobbyScreen(
     )
 
     private val glyphLayout = GlyphLayout()
-    private var localErrorNotice: String? = null
 
     val topBar = SubPageTopBar(
         skin = skin,
@@ -469,28 +467,6 @@ internal class SkirmishLobbyScreen(
         },
     )
 
-    /** Kept only for legacy programmatic callers; custom `.tmx` UI lives inside [MapPickerScreen] (`ENG-P024-009`). */
-    val tmxPathInput = OutGameTextInput(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        placeholderKey = "lobby.tmxPathPlaceholder",
-        onEnterPressed = { loadTmxFromInput() },
-    )
-
-    val loadTmxButton = OutGameButton(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        labelProvider = { UiStrings.get("common.load") },
-        variant = OutGameButton.Variant.SECONDARY,
-        soundSink = soundSink,
-        clickSound = null,
-        onClick = { loadTmxFromInput() },
-    )
-
     val startMatchButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -591,14 +567,13 @@ internal class SkirmishLobbyScreen(
             infoFont.color = prevInfo
 
             // Optional fallback/error banner (`requiredObjectives` fallback or invalid `.tmx` path)
-            val bannerMsg = localErrorNotice
-                ?: statusMessageProvider()?.takeIf { it.isNotBlank() }
+            val bannerMsg = statusMessageProvider()?.takeIf { it.isNotBlank() }
                 ?: lobbyState.winConditionFallbackNoticeKey?.let { UiStrings.get(it) }
             if (!bannerMsg.isNullOrBlank()) {
                 val noteFont = fontsProvider()?.small ?: lblFont
                 glyphLayout.setText(noteFont, bannerMsg)
                 val prevN = noteFont.color.cpy()
-                val col = if (localErrorNotice != null) theme.colors.foe else theme.colors.amber
+                val col = theme.colors.amber
                 noteFont.setColor(col.r, col.g, col.b, col.a * parentAlpha)
                 noteFont.draw(batch, bannerMsg, ox + rightPadX + 8f, oy + previewActor.y + 18f)
                 noteFont.color = prevN
@@ -620,8 +595,6 @@ internal class SkirmishLobbyScreen(
         panelShell.addActor(previewActor)
         panelShell.addActor(selectMapButton)
         panelShell.addActor(startMatchButton)
-        tmxPathInput.isVisible = false
-        loadTmxButton.isVisible = false
 
         addActor(panelShell)
         addActor(topBar)
@@ -630,30 +603,10 @@ internal class SkirmishLobbyScreen(
     }
 
     fun applySelectedMap(entry: MapPickerEntry) {
-        localErrorNotice = null
         lobbyState.selectMapEntry(entry)
         winModeSegmented.setSelectedSilently(lobbyState.winMode)
         slotTableView.syncRows(forceRebuild = true)
         onConfigMutated()
-    }
-
-    fun loadTmxFromInput(): Boolean {
-        val raw = tmxPathInput.text.trim()
-        if (raw.isEmpty()) {
-            soundSink.play(ClientUiSoundCue.UI_ERROR)
-            return false
-        }
-        val loaded = onLoadCustomTmxPath(raw)
-        return if (loaded != null) {
-            soundSink.play(ClientUiSoundCue.UI_CLICK)
-            applySelectedMap(loaded)
-            true
-        } else {
-            soundSink.play(ClientUiSoundCue.UI_ERROR)
-            localErrorNotice = statusMessageProvider()
-            onConfigMutated()
-            false
-        }
     }
 
     fun syncControlsFromState() {

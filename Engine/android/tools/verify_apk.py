@@ -105,7 +105,7 @@ def verify(apk: Path, aapt2: Path, repo_root: Path | None = None) -> dict:
             "launcher": "launchable-activity: name='com.rustedwarfare.reforge.android.AndroidLauncher'" in badging.stdout,
             "android_entry_dex": b"Lcom/rustedwarfare/reforge/android/AndroidLauncher;" in dex,
             "shared_screen_dex": b"Lcom/rustedwarfare/reforge/client/BootstrapScreen;" in dex,
-            "core_dex": b"Lcom/rustedwarfare/reforge/core/CoreRuntime;" in dex,
+            "core_dex": b"Lcom/rustedwarfare/reforge/core/sim/SimulationContext;" in dex,
             "font_asset": "com/badlogic/gdx/utils/lsans-15.fnt" in entries,
             "font_texture": "com/badlogic/gdx/utils/lsans-15.png" in entries,
             "license_asset": "assets/licenses/Apache-2.0.txt" in entries,

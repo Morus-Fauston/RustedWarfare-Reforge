@@ -28,9 +28,9 @@ final class OwnRunsFilesystemHostTest {
             };
         }
     }
-    static void run() {
+    static void run(Path out) {
         try {
-            Path base=Paths.get(System.getProperty("ownruns.fixtureDir")).toAbsolutePath().normalize();
+            Path base=out.toAbsolutePath().normalize();
             OwnRunsProbeHostTest.check(base.startsWith(Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize()),"real fixtures stay in system Temp");
             Path good=base.resolve("good/runs"),dir=good.resolve("run-1-aaaaaaaa");Files.createDirectories(dir);Files.write(dir.resolve(OwnRunsProbe.LEAF),new byte[]{97,98,99});
             Real host=new Real(good);OwnRunsProbe.Result actual=OwnRunsProbeHostTest.run(host);
@@ -40,7 +40,7 @@ final class OwnRunsFilesystemHostTest {
             host=new Real(leafRoot);actual=OwnRunsProbeHostTest.run(host);OwnRunsProbeHostTest.check(!actual.successful()&&host.opens==0,"real leaf symlink rejected before content open");
             Path dirRoot=base.resolve("directory-link/runs"),dirTarget=base.resolve("directory-target");Files.createDirectories(dirRoot);Files.createDirectories(dirTarget);Files.write(dirTarget.resolve(OwnRunsProbe.LEAF),new byte[]{4});Files.createSymbolicLink(dirRoot.resolve("run-1-aaaaaaaa"),dirTarget);
             host=new Real(dirRoot);actual=OwnRunsProbeHostTest.run(host);OwnRunsProbeHostTest.check(!actual.successful()&&host.opens==0,"real run-directory symlink rejected before child names/content");
-            System.out.println("REAL_FS: Windows bytes success, actual leaf and directory symlink creation/rejection PASS; fixtures retained "+base);
+            System.out.println("REAL_FS: Windows bytes success, actual leaf and directory symlink creation/rejection PASS; fixtures under "+base);
             System.out.println("REAL_FS_LIMIT: synthetic Android prefixes/identity and POSIX attrs; host fstat model uses path attrs; no Android/ART/O_NOFOLLOW security claim");
         }catch(Exception failure){throw new AssertionError("Real fixture creation or verification failed; no skip-as-pass",failure);}
     }

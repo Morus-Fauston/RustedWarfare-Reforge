@@ -35,9 +35,6 @@
       "com.rustedwarfare.reforge.client.TouchSessionTest",
       "com.rustedwarfare.reforge.client.TurretAppearanceTest",
       "com.rustedwarfare.reforge.client.UpgradeButtonInputTest",
-      "com.rustedwarfare.reforge.client.demo.DemoNaturalPathDiagnosticTest",
-      "com.rustedwarfare.reforge.client.demo.DemoScenarioTest",
-      "com.rustedwarfare.reforge.client.demo.DemoSessionTest",
       "com.rustedwarfare.reforge.client.DiagnosticRecordTest",
       "com.rustedwarfare.reforge.client.ObservationDiagnosticTest",
       "com.rustedwarfare.reforge.client.ObservationEvidenceRoutingTest",
@@ -116,14 +113,12 @@
       "com.rustedwarfare.reforge.pc.VisualAssetSettingsApplicationTest",
       "com.rustedwarfare.reforge.pc.EvidenceInitializationFailureTest",
       "com.rustedwarfare.reforge.pc.FailurePreservationTest",
-      "com.rustedwarfare.reforge.pc.DemoEvidenceTest",
       "com.rustedwarfare.reforge.pc.WindowsLaunchOptionsTest",
       "com.rustedwarfare.reforge.pc.AsyncEvidenceIntegrationTest",
       "com.rustedwarfare.reforge.pc.BoundedDiagnosticWriterTest",
       "com.rustedwarfare.reforge.pc.FixedDiagnosticEncodingTest",
       "com.rustedwarfare.reforge.pc.TypedObservationEvidenceTest",
       "com.rustedwarfare.reforge.pc.EvidenceStreamingTest",
-      "com.rustedwarfare.reforge.pc.ResourcePackSettingsMigrationTest",
       "com.rustedwarfare.reforge.pc.ResourcePackPreparationTest",
       "com.rustedwarfare.reforge.pc.ResourcePackStackSettingsTest",
       "com.rustedwarfare.reforge.pc.ResourceImagePackImportTest",
@@ -147,12 +142,6 @@
       "com.rustedwarfare.reforge.pc.PersistedResourceAuditTest",
       "com.rustedwarfare.reforge.pc.EngTest015001WindowsCrashLogTest"
     ],
-    "tools": [
-      "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",
-      "com.rustedwarfare.reforge.testing.SandboxDeploymentSessionTest",
-      "com.rustedwarfare.reforge.testing.ResourceImagePlatformSessionTest",
-      "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
-    ],
     "core": [
       "com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
@@ -168,6 +157,12 @@
       "com.rustedwarfare.reforge.core.ai.TacticalSectorIntegrationTest",
       "com.rustedwarfare.reforge.core.ai.TacticalSectorMapTest",
       "com.rustedwarfare.reforge.core.content.PngContentTest"
+    ],
+    "scenario-test": [
+      "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",
+      "com.rustedwarfare.reforge.testing.SandboxDeploymentSessionTest",
+      "com.rustedwarfare.reforge.testing.ResourceImagePlatformSessionTest",
+      "com.rustedwarfare.reforge.testing.OfflineSpeedReplayTest"
     ]
   },
   "short": [
@@ -245,7 +240,6 @@
     }
   ],
   "pythonTests": [
-    "SimulationTest/tools/test_platform_scenario.py",
-    "SimulationTest/tools/test_named_weapon_platform.py"
+    "SimulationTest/tools/test_platform_scenario.py"
   ]
 }

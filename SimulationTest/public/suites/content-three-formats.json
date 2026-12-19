@@ -34,7 +34,7 @@
       "com.rustedwarfare.reforge.pc.ContentPackEvidenceTest",
       "com.rustedwarfare.reforge.pc.ContentPackCompositionEvidenceTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.PlatformSessionRunnerTest",
       "com.rustedwarfare.reforge.testing.ThreeFormatScenarioEquivalenceTest"
     ]

@@ -18,7 +18,7 @@ class MechResourceBindingTest {
             val scenario = contentPackScenario(root, choice)
             val before = SandboxRenderResources.from(scenario)
             val empty = PreparedVisualAssets(VisualAssetSelection(), "owned-mech", "fixed", emptyMap(),
-                before.tileSets.associate { it.supportedLayout() to it.imagePath })
+                before.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
             val prepared = contentPackVisuals(empty, choice)
             val legId = ResourceId.parse("reforge:units/mechgun/leg")
             val footId = ResourceId.parse("reforge:units/mechgun/foot")

@@ -69,7 +69,7 @@ class ManagedResourcePackTest {
                 }
             }
             val brokenPublisher = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root,
-                WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root), imageExtractionMove = { from, to, replace ->
+                WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root), imageExtractionMove = { from, to, replace ->
                     if (from.fileName.toString().startsWith("pending-")) throw java.io.IOException("Injected unsupported atomic publication")
                     moveVisualAtomically(from, to, replace)
                 })

@@ -570,13 +570,8 @@ class AndroidMinSdk26BytecodeApiGuardTest {
             }
         }
 
-        fun resolveCompiledClassesDir(moduleName: String): Path {
-            val candidates = listOf(
-                repoRoot.resolve("Engine/$moduleName/build/classes/kotlin/main"),
-                repoRoot.resolve("SimulationTest/build/$moduleName/classes/kotlin/main"),
-            )
-            return candidates.firstOrNull { Files.isDirectory(it) } ?: candidates.first()
-        }
+        fun resolveCompiledClassesDir(moduleName: String): Path =
+            Path.of(System.getProperty("reforge.buildDir.$moduleName")).resolve("classes/kotlin/main")
 
         val coreDir = resolveCompiledClassesDir("core")
         val clientDir = resolveCompiledClassesDir("client")
@@ -592,8 +587,9 @@ class AndroidMinSdk26BytecodeApiGuardTest {
         allViolations += coreViolations.map { "[core] $it" }
         allViolations += clientViolations.map { "[client] $it" }
 
-        val androidKtDir = repoRoot.resolve("Engine/android/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
-        val androidJavaDir = repoRoot.resolve("Engine/android/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes")
+        val androidBuild = Paths.get(System.getProperty("reforge.buildDir.android"))
+        val androidKtDir = androidBuild.resolve("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+        val androidJavaDir = androidBuild.resolve("intermediates/javac/debug/compileDebugJavaWithJavac/classes")
         if (Files.isDirectory(androidKtDir)) {
             val (aktCount, aktViolations) = Api26BytecodeScanner.scanClassDirectory(androidKtDir, index)
             assertTrue(aktCount >= 10, "Expected >= 10 :android Kotlin .class files, scanned $aktCount")

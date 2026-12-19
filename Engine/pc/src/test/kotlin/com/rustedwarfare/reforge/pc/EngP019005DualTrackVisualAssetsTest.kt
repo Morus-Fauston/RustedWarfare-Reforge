@@ -73,7 +73,7 @@ class EngP019005DualTrackVisualAssetsTest {
         if (!Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) return
         ResourceImagePackApplicationFixture().use { fixture ->
             val options = WindowsLaunchOptions.parse(
-                arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                 fixture.root,
             )
             val backend = PcVisualAssetSettings(
@@ -118,7 +118,7 @@ class EngP019005DualTrackVisualAssetsTest {
             if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
                 ResourceImagePackApplicationFixture().use { fixture ->
                     val options = WindowsLaunchOptions.parse(
-                        arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                        arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                         fixture.root,
                     )
                     val origAssets = PcVisualAssetSettings(

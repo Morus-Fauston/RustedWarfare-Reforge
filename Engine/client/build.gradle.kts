@@ -2,6 +2,7 @@ import java.lang.management.ManagementFactory
 
 plugins {
     kotlin("jvm")
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -18,10 +19,12 @@ java {
 
 dependencies {
     api(project(":core"))
+    testFixturesImplementation(testFixtures(project(":core")))
     api("com.badlogicgames.gdx:gdx:1.13.1")
     api("com.badlogicgames.gdx:gdx-freetype:1.13.1")
     implementation("org.hjson:hjson:3.1.0")
     testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
 tasks.test {
@@ -99,26 +102,9 @@ tasks.test {
         .orElse(providers.systemProperty("client.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }
         .orElse(defaultForks)
-    maxParallelForks = if (System.getProperty("development.selection") != null || isCloudCi || allowOvercommit) {
+    maxParallelForks = if (isCloudCi || allowOvercommit) {
         configuredForks.get()
     } else {
         configuredForks.get().coerceAtMost(hardPerModuleCap)
     }
-    val repoRoot = rootProject.projectDir.parentFile
-    val privateP001 = repoRoot.resolve("TestLab/local/P001-移动沙盒输入")
-    val fallbackP001 = repoRoot.resolve("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入")
-    systemProperty(
-        "p001.inputs.dir",
-        System.getProperty("p001.inputs.dir")
-            ?: (if (privateP001.isDirectory) privateP001 else fallbackP001).absolutePath,
-    )
-    systemProperty(
-        "public.fixtures.dir",
-        System.getProperty("public.fixtures.dir")
-            ?: repoRoot.resolve("SimulationTest/public/inputs").absolutePath,
-    )
-    systemProperty(
-        "repo.root",
-        System.getProperty("repo.root") ?: repoRoot.absolutePath,
-    )
 }

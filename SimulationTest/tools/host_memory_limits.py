@@ -1,7 +1,6 @@
 """Shared host sensor detection, adaptive test intensity tiers, and Windows Job Object CPU cap (stdlib only).
 
-Single source of truth imported by `quick_test.py`, `development_check.py`,
-`public_check.py`, `public_batch.py`, `public_scenarios.py`, and `workflow.py`
+Single source of truth for the quick and public batch runners and workflow.py
 so local L1/L2/L3 runs and cloud CI share identical intensity policies (`ADR-021`, `TEST-P015-001`).
 """
 from __future__ import annotations

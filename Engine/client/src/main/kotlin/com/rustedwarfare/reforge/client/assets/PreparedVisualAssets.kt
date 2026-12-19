@@ -205,8 +205,4 @@ internal data class VisualTileAtlas(
             else -> null
         }
     }
-
-    /** Retained for existing built-in test suite compatibility; dynamic TMX binding uses [legacyLayoutOrNull] & [normalizedResourceKey]. */
-    fun supportedLayout(): String = legacyLayoutOrNull()
-        ?: throw IllegalArgumentException("VISUAL_MAPPING_UNSUPPORTED: atlas $name ($columns/$tileCount)")
 }

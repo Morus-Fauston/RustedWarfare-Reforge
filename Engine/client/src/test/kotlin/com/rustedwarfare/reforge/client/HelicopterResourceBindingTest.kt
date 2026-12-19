@@ -17,7 +17,7 @@ class HelicopterResourceBindingTest {
             val choice = ContentPackChoice(pack, "builder")
             val before = SandboxRenderResources.from(contentPackScenario(root, choice))
             val empty = PreparedVisualAssets(VisualAssetSelection(), "owned-helicopter", "fixed", emptyMap(),
-                before.tileSets.associate { it.supportedLayout() to it.imagePath })
+                before.tileSets.associate { checkNotNull(it.legacyLayoutOrNull()) to it.imagePath })
             val prepared = contentPackVisuals(empty, choice)
             val rotorId = ResourceId.parse("reforge:units/helicopter/rotor")
             assertTrue(rotorId in prepared.resourcePack.resources, "Real preparation must retain the rotor binding")

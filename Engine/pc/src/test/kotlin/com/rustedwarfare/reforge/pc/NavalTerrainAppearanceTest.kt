@@ -16,10 +16,10 @@ class NavalTerrainAppearanceTest {
         val (loaded, choice) = load()
         val user = Files.createTempDirectory("naval-terrain-settings-")
         val backend = PcVisualAssetSettings(VisualAssetSettingsStore(user.resolve("settings.properties")), user.resolve("cache"), user,
-            WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), user))
+            WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), user))
         val prepared = backend.prepareForContent(backend.initialSelection, choice)
         val atlas = SandboxRenderResources.from(loaded.scenario).withVisuals(prepared).tileSets.single()
-        assertEquals("naval-ground-40", atlas.supportedLayout())
+        assertEquals("naval-ground-40", checkNotNull(atlas.legacyLayoutOrNull()))
         val source = loaded.scenario.map.tileSets.single().imagePath
         assertNotEquals(source, atlas.imagePath, "A published scene must use the checked fixed generation, not the mutable map source")
         assertContentEquals(Files.readAllBytes(source), Files.readAllBytes(atlas.imagePath))

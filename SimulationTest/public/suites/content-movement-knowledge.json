@@ -5,7 +5,6 @@
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "core": [
-      "com.rustedwarfare.reforge.core.CoreRuntimeTest",
       "com.rustedwarfare.reforge.core.content.LoadFailureTest",
       "com.rustedwarfare.reforge.core.content.MapLoadTest",
       "com.rustedwarfare.reforge.core.content.UnitSightRangeTest",
@@ -160,14 +159,11 @@
       "com.rustedwarfare.reforge.client.MoveArrivalSessionTest",
       "com.rustedwarfare.reforge.client.SubmergedFilterAndAquaticLegHideTest"
     ],
-    "tools": [
+    "scenario-test": [
       "com.rustedwarfare.reforge.testing.MotionCenterGeometryTest",
-      "com.rustedwarfare.reforge.testing.p001.P001RelationsTest",
       "com.rustedwarfare.reforge.testing.CheckpointTest",
       "com.rustedwarfare.reforge.testing.PublicScenarioTest",
       "com.rustedwarfare.reforge.testing.MovementKnowledgeScenarioTest",
-      "com.rustedwarfare.reforge.testing.p001.P001LifecycleTest",
-      "com.rustedwarfare.reforge.testing.p001.P001SuiteTest",
       "com.rustedwarfare.reforge.testing.TestUi004OpenValidationTest"
     ]
   },

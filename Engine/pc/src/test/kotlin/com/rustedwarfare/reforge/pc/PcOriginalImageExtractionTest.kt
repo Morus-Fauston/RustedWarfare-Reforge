@@ -92,7 +92,7 @@ class PcOriginalImageExtractionTest {
         fixture.store,
         fixture.cache,
         fixture.root,
-        WindowsLaunchOptions.parse(arrayOf("--mode", "demo"), fixture.root),
+        WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox"), fixture.root),
         imageExtractionProfile = profile,
         imageExtractionMove = move,
         trustedOutputs = ResourceImagePackApplicationFixture.sharedTrustedOutputs,

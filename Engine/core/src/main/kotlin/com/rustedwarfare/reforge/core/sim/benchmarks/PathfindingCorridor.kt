@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.core.sim.*
  *
  * **Dual Interactive & Automated Tour Modes**:
  * - Entering normally from "测试与沙盒" calls [buildScenario] without [issueOrders]: **100% of units across all 7 stations stand neatly in `Idle` formation** (`pacifistShowcase = true`, zero patrol auto-motion, zero cross-fire, 100% map illumination) ready for free player box-selection & sandbox play.
- * - Automated tour / benchmark mode invokes [issueOrders] (or live client input choreography), activating all 7 stations simultaneously or sequentially and verifying [assertOutcome] with `0` `> 2s` stalls.
+ * - Automated tour / benchmark mode invokes [issueOrders] (or live client input choreography), activating all 7 stations simultaneously or sequentially and checking the resulting sequence with `0` `> 2s` stalls.
  */
 object PathfindingCorridor {
     const val SCENE_ID: String = "pathfinding-corridor"
@@ -25,22 +25,6 @@ object PathfindingCorridor {
     const val HEIGHT_TILES: Int = 98
     const val DEFAULT_STEPS: Int = 2900
     const val S1_CROWD_COUNT: Int = 32
-
-    val GATES: List<DiagnosticGateLine> = listOf(
-        // Station 1: 3 unequal-width gates at col 36 (x = 720..740): 1-tile (row 7), 3-tile (rows 10..12), 5-tile (rows 15..19)
-        DiagnosticGateLine("s1-gate-1tile", axisX = true, entryThreshold = 720.0, exitThreshold = 744.0, minOrtho = 138.0, maxOrtho = 162.0, positiveDirection = true),
-        DiagnosticGateLine("s1-gate-3tile", axisX = true, entryThreshold = 720.0, exitThreshold = 744.0, minOrtho = 198.0, maxOrtho = 262.0, positiveDirection = true),
-        DiagnosticGateLine("s1-gate-5tile", axisX = true, entryThreshold = 720.0, exitThreshold = 744.0, minOrtho = 298.0, maxOrtho = 402.0, positiveDirection = true),
-        // Station 2: 1-tile bridge exits at cols 98..102 (x = 1960..2060, row 10 y = 200..220)
-        DiagnosticGateLine("s2-bridge-east-exit", axisX = true, entryThreshold = 2025.0, exitThreshold = 2065.0, minOrtho = 195.0, maxOrtho = 225.0, positiveDirection = true),
-        DiagnosticGateLine("s2-bridge-west-exit", axisX = true, entryThreshold = 1995.0, exitThreshold = 1955.0, minOrtho = 195.0, maxOrtho = 225.0, positiveDirection = false),
-        // Station 3: Corridor overtake midline at x = 640
-        DiagnosticGateLine("s3-overtake-x640", axisX = true, entryThreshold = 600.0, exitThreshold = 640.0, minOrtho = 515.0, maxOrtho = 765.0, positiveDirection = true),
-        // Station 4: Cul-de-sac pocket mouth at col 106 (x = 2120, rows 30..33 y = 600..680)
-        DiagnosticGateLine("s4-pocket-mouth-x2120", axisX = true, entryThreshold = 2080.0, exitThreshold = 2125.0, minOrtho = 595.0, maxOrtho = 685.0, positiveDirection = true),
-        // Station 5: Canyon escort exit at col 35 (x = 700, rows 47..59 y = 940..1200)
-        DiagnosticGateLine("s5-canyon-exit-x700", axisX = true, entryThreshold = 660.0, exitThreshold = 705.0, minOrtho = 935.0, maxOrtho = 1205.0, positiveDirection = true),
-    )
 
     fun buildMap(): MapDefinition {
         val w = WIDTH_TILES
@@ -671,7 +655,4 @@ object PathfindingCorridor {
         val s7FleetGrp = checkNotNull(ctx.requestGroupMove("p1", s7Fleet, s7Anchorage))
         for (id in s7Fleet) check(ctx.submitGroupMove(MoveAction("s7-f-$id", "p1", id, s7Anchorage, w), s7FleetGrp) is ActionResult.Accepted)
     }
-
-    fun assertOutcome(seq: DiagnosticSequenceProjection): List<String> =
-        PathfindingCorridorAssertions.assertOutcome(seq)
 }

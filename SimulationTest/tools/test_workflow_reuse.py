@@ -43,7 +43,7 @@ class ReuseControls(unittest.TestCase):
         self.assertFalse(rows['navigation']['identityMatched'])
 
     def test_comparator_change_requires_rejudgment_but_preserves_core_layer(self):
-        key='SimulationTest/src/main/kotlin/Cross.kt'
+        key='Engine/scenario-test/src/test/kotlin/Cross.kt'
         rows=classify_sources({key:'old'},{key:'new'})
         self.assertTrue(rows['core-run']['identityMatched'])
         self.assertFalse(rows['comparison']['identityMatched'])

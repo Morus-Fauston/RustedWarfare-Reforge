@@ -7,7 +7,7 @@ import java.io.Writer
 import com.rustedwarfare.reforge.client.*
 
 /**
- * Shared JSONL diagnostic sink and canonical JSON serializer for PC (`JsonlEvidence` / `DemoEvidence`)
+ * Shared JSONL diagnostic sink and canonical JSON serializer for PC (`JsonlEvidence`)
  * and Android (`AndroidEvidence`) (`ENG-P023-004`).
  *
  * Eliminates duplicated platform-specific JSON string builders while preserving each platform's

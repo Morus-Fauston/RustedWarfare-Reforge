@@ -142,7 +142,7 @@ class EngP023003GlFogCacheAndVisualCaptureTest {
             val steamTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Many Islands Large (10p).tmx")
             val (visuals, visualIdentity) = if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
                 val options = WindowsLaunchOptions.parse(
-                    arrayOf("--mode", "demo", "--original-assets", steamRoot.toString()),
+                    arrayOf("--mode", "sandbox", "--original-assets", steamRoot.toString()),
                     fixture.root,
                 )
                 val backend = PcVisualAssetSettings(fixture.store, fixture.cache, fixture.root, options)

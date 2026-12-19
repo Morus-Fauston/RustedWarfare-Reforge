@@ -6,8 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
-import kotlin.test.assertFailsWith
-import com.rustedwarfare.reforge.client.demo.DemoScenario
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
@@ -16,20 +14,21 @@ class VisualAssetBindingTest {
     @Test fun coastal_ground_can_mark_its_third_tile_as_a_rock() {
         val coast = VisualTileAtlas(1, "naval-ground", 20, 20, Path.of("coast.png"), setOf(2), 40, 5,
             0, 0, null, emptySet())
-        assertEquals("naval-ground-40", coast.supportedLayout())
-        assertFailsWith<IllegalArgumentException> { coast.copy(blockedTileIds = setOf(1)).supportedLayout() }
-        assertFailsWith<IllegalArgumentException> { coast.copy(resourcePoolTileIds = setOf(2)).supportedLayout() }
+        assertEquals("naval-ground-40", checkNotNull(coast.legacyLayoutOrNull()))
+        assertNull(coast.copy(blockedTileIds = setOf(1)).legacyLayoutOrNull())
+        assertNull(coast.copy(resourcePoolTileIds = setOf(2)).legacyLayoutOrNull())
     }
     @Test fun known_atlas_geometry_and_blocking_select_one_recipe_and_unknown_semantics_are_rejected() {
         val repo = System.getProperty("repo.root")?.let(Path::of) ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve("AGENTS.md")) }
         val knowledge = ControlledScenario.load(repo.resolve("SimulationTest/public/inputs/content-movement-knowledge/P002-知识沙盒输入"))
         assertEquals(listOf("controlled-ground-40", "controlled-rock-35"),
-            SandboxRenderResources.from(knowledge).tileSets.map { it.supportedLayout() })
-        val demo = SandboxRenderResources.from(DemoScenario.load()).tileSets.single()
-        assertEquals("demo-strip-4", demo.supportedLayout())
-        assertFailsWith<IllegalArgumentException> { demo.copy(blockedTileIds = emptySet()).supportedLayout() }
-        assertFailsWith<IllegalArgumentException> { demo.copy(tileWidth = 21).supportedLayout() }
+            SandboxRenderResources.from(knowledge).tileSets.map { checkNotNull(it.legacyLayoutOrNull()) })
+        val demo = VisualTileAtlas(1, "terrain", 20, 20, Path.of("terrain.png"), setOf(2, 3), 4, 4,
+            0, 0, null, emptySet())
+        assertEquals("demo-strip-4", checkNotNull(demo.legacyLayoutOrNull()))
+        assertNull(demo.copy(blockedTileIds = emptySet()).legacyLayoutOrNull())
+        assertNull(demo.copy(tileWidth = 21).legacyLayoutOrNull())
     }
     @Test fun binds_only_presentation_slots_and_preserves_gameplay_geometry_and_existing_layers() {
         val repo = System.getProperty("repo.root")?.let(Path::of) ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }

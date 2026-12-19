@@ -4,7 +4,6 @@ import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.*
 import java.security.MessageDigest
-import kotlin.math.hypot
 import com.rustedwarfare.reforge.core.sim.benchmarks.*
 
 /**
@@ -12,7 +11,7 @@ import com.rustedwarfare.reforge.core.sim.benchmarks.*
  *
  * Single source of truth shared by:
  * - Client startup map/scenario selector (`SkirmishMapPanel` / `BootstrapScreen`)
- * - Headless benchmark, assertion & 2-second contact-sheet CLI (`SimulationTest --scene <id>`)
+ * - Headless benchmark and test fixture consumers
  * - Independent frozen-candidate holdout validation (explicit C-F loader; dev default is strictly A/B)
  */
 enum class ScenarioCategory(val id: String, val label: String) {
@@ -63,26 +62,15 @@ data class ScenarioCatalogEntry(
     val playerCount: Int,
     val startingUnitCount: Int,
     val knownLimitation: String? = null,
-    val gates: List<DiagnosticGateLine> = emptyList(),
     val buildMap: () -> MapDefinition,
     val buildScenario: (Map<String, UnitDefinition>) -> Scenario,
     val issueOrders: (SimulationContext) -> Unit = {},
     val onStep: (SimulationContext, Long) -> Unit = { _, _ -> },
-    val assertOutcome: (DiagnosticSequenceProjection) -> List<String> = { emptyList() },
     val autoIssueOrdersInLiveSandbox: Boolean = false,
 )
 
 object ScenarioCatalog {
     const val DEFAULT_WORLD_SEED: Long = 12345L
-
-    private val rockGateLines: List<DiagnosticGateLine> = listOf(
-        DiagnosticGateLine("wall1-narrow-y12", axisX = true, entryThreshold = 24.0 * 20.0, exitThreshold = 26.0 * 20.0, minOrtho = 11.5 * 20.0, maxOrtho = 13.5 * 20.0),
-        DiagnosticGateLine("wall1-wide-y23..28", axisX = true, entryThreshold = 24.0 * 20.0, exitThreshold = 26.0 * 20.0, minOrtho = 22.5 * 20.0, maxOrtho = 29.5 * 20.0),
-        DiagnosticGateLine("wall2-narrow-y15", axisX = true, entryThreshold = 34.0 * 20.0, exitThreshold = 36.0 * 20.0, minOrtho = 14.5 * 20.0, maxOrtho = 16.5 * 20.0),
-        DiagnosticGateLine("wall2-wide-y20..25", axisX = true, entryThreshold = 34.0 * 20.0, exitThreshold = 36.0 * 20.0, minOrtho = 19.5 * 20.0, maxOrtho = 26.5 * 20.0),
-        DiagnosticGateLine("wall3-narrow-y11", axisX = true, entryThreshold = 44.0 * 20.0, exitThreshold = 46.0 * 20.0, minOrtho = 10.5 * 20.0, maxOrtho = 12.5 * 20.0),
-        DiagnosticGateLine("wall3-wide-y25..30", axisX = true, entryThreshold = 44.0 * 20.0, exitThreshold = 46.0 * 20.0, minOrtho = 24.5 * 20.0, maxOrtho = 31.5 * 20.0),
-    )
 
     private val entriesList: List<ScenarioCatalogEntry> = listOf(
         ScenarioCatalogEntry(
@@ -96,7 +84,6 @@ object ScenarioCatalog {
             defaultSteps = 2900,
             playerCount = 2,
             startingUnitCount = 100,
-            gates = rockGateLines,
             buildMap = ::buildRocksMap,
             buildScenario = { defs -> buildRocksScenario("rocks-small-100", defs, mixed = false) },
             issueOrders = { ctx ->
@@ -106,16 +93,6 @@ object ScenarioCatalog {
                 for (id in ids) {
                     check(ctx.submitGroupMove(MoveAction("rocks100-$id", "p1", id, click, ctx.world), group) is ActionResult.Accepted)
                 }
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 100) errs += "Expected 100/100 arrived, got ${last.arrivedCount}/100"
-                val w3n = seq.gateSummaries.firstOrNull { it.gateId == "wall3-narrow-y11" }?.sternExitedCount ?: 0
-                val w3w = seq.gateSummaries.firstOrNull { it.gateId == "wall3-wide-y25..30" }?.sternExitedCount ?: 0
-                if (w3n <= 0) errs += "Expected true multi-gate split through wall3-narrow-y11 (>0), got $w3n"
-                if (w3n + w3w != 100) errs += "Expected wall3 total stern exits == 100, got $w3n + $w3w"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -129,7 +106,6 @@ object ScenarioCatalog {
             defaultSteps = 4200,
             playerCount = 2,
             startingUnitCount = 100,
-            gates = rockGateLines,
             buildMap = ::buildRocksMap,
             buildScenario = { defs -> buildRocksScenario("rocks-mixed-100", defs, mixed = true) },
             issueOrders = { ctx ->
@@ -139,16 +115,6 @@ object ScenarioCatalog {
                 for (id in ids) {
                     check(ctx.submitGroupMove(MoveAction("rocksmix-$id", "p1", id, click, ctx.world), group) is ActionResult.Accepted)
                 }
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 100) errs += "Expected 100/100 arrived, got ${last.arrivedCount}/100"
-                val w3n = seq.gateSummaries.firstOrNull { it.gateId == "wall3-narrow-y11" }?.sternExitedCount ?: 0
-                val w3w = seq.gateSummaries.firstOrNull { it.gateId == "wall3-wide-y25..30" }?.sternExitedCount ?: 0
-                if (w3n <= 0) errs += "Expected small units to split through wall3-narrow-y11 (>0), got $w3n"
-                if (w3n + w3w != 100) errs += "Expected wall3 total stern exits == 100, got $w3n + $w3w"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -162,10 +128,6 @@ object ScenarioCatalog {
             defaultSteps = 2400,
             playerCount = 2,
             startingUnitCount = 50,
-            gates = listOf(
-                DiagnosticGateLine("midline-eastbound", axisX = true, entryThreshold = 460.0, exitThreshold = 500.0, minOrtho = 0.0, maxOrtho = 600.0, positiveDirection = true),
-                DiagnosticGateLine("midline-westbound", axisX = true, entryThreshold = 540.0, exitThreshold = 500.0, minOrtho = 0.0, maxOrtho = 600.0, positiveDirection = false),
-            ),
             buildMap = ::buildOpposedOpenMap,
             buildScenario = { defs -> buildOpposedOpenScenario("opposed-open-25v25", defs) },
             issueOrders = { ctx ->
@@ -175,14 +137,6 @@ object ScenarioCatalog {
                 for (id in eastIds) check(ctx.submitGroupMove(MoveAction("east-$id", "p1", id, Position(780.0, 300.0), ctx.world), gEast) is ActionResult.Accepted)
                 val gWest = checkNotNull(ctx.requestGroupMove("p2", westIds, Position(220.0, 300.0)))
                 for (id in westIds) check(ctx.submitGroupMove(MoveAction("west-$id", "p2", id, Position(220.0, 300.0), ctx.world), gWest) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 50) errs += "Expected 50/50 arrived, got ${last.arrivedCount}/50"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 stalled units, got maxStalled=$maxStalled"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -196,10 +150,6 @@ object ScenarioCatalog {
             defaultSteps = 1800,
             playerCount = 2,
             startingUnitCount = 16,
-            gates = listOf(
-                DiagnosticGateLine("corridor-exit-east", axisX = true, entryThreshold = 580.0, exitThreshold = 620.0, minOrtho = 175.0, maxOrtho = 245.0, positiveDirection = true),
-                DiagnosticGateLine("corridor-exit-west", axisX = true, entryThreshold = 320.0, exitThreshold = 280.0, minOrtho = 175.0, maxOrtho = 245.0, positiveDirection = false),
-            ),
             buildMap = ::buildOpposedCorridorMap,
             buildScenario = { defs -> buildOpposedCorridorScenario("opposed-corridor-8v8", defs) },
             issueOrders = { ctx ->
@@ -209,14 +159,6 @@ object ScenarioCatalog {
                 for (id in eastIds) check(ctx.submitGroupMove(MoveAction("ceast-$id", "p1", id, Position(760.0, 200.0), ctx.world), gEast) is ActionResult.Accepted)
                 val gWest = checkNotNull(ctx.requestGroupMove("p2", westIds, Position(140.0, 200.0)))
                 for (id in westIds) check(ctx.submitGroupMove(MoveAction("cwest-$id", "p2", id, Position(140.0, 200.0), ctx.world), gWest) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 16) errs += "Expected 16/16 arrived, got ${last.arrivedCount}/16"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 stalled units, got maxStalled=$maxStalled"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -230,23 +172,11 @@ object ScenarioCatalog {
             defaultSteps = 900,
             playerCount = 2,
             startingUnitCount = 2,
-            gates = listOf(
-                DiagnosticGateLine("bridge-east-exit", axisX = true, entryThreshold = 380.0, exitThreshold = 420.0, minOrtho = 195.0, maxOrtho = 225.0, positiveDirection = true),
-                DiagnosticGateLine("bridge-west-exit", axisX = true, entryThreshold = 340.0, exitThreshold = 300.0, minOrtho = 195.0, maxOrtho = 225.0, positiveDirection = false),
-            ),
             buildMap = ::buildNarrowBridgeMap,
             buildScenario = { defs -> buildNarrowBridgeYieldScenario("narrow-bridge-yield", defs) },
             issueOrders = { ctx ->
                 check(ctx.submit(MoveAction("nb-east", "p1", "east-0", Position(580.0, 210.0), ctx.world)) is ActionResult.Accepted)
                 check(ctx.submit(MoveAction("nb-west", "p2", "west-0", Position(140.0, 210.0), ctx.world)) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 2) errs += "Expected 2/2 arrived, got ${last.arrivedCount}/2"
-                val maxContacts = seq.frames.maxOfOrNull { it.hardContactCount } ?: 0
-                if (maxContacts > 0) errs += "Expected 0 hard contacts on single-file bridge, got $maxContacts"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -260,9 +190,6 @@ object ScenarioCatalog {
             defaultSteps = 1300,
             playerCount = 2,
             startingUnitCount = 11,
-            gates = listOf(
-                DiagnosticGateLine("overtake-line-x540", axisX = true, entryThreshold = 500.0, exitThreshold = 540.0, minOrtho = 110.0, maxOrtho = 330.0, positiveDirection = true),
-            ),
             buildMap = ::buildMixedOvertakeMap,
             buildScenario = { defs -> buildMixedOvertakeScenario("mixed-overtake-wide", defs) },
             issueOrders = { ctx ->
@@ -270,14 +197,6 @@ object ScenarioCatalog {
                 val click = Position(780.0, 220.0)
                 val group = checkNotNull(ctx.requestGroupMove("p1", ids, click))
                 for (id in ids) check(ctx.submitGroupMove(MoveAction("ov-$id", "p1", id, click, ctx.world), group) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 11) errs += "Expected 11/11 arrived, got ${last.arrivedCount}/11"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 stalled units, got maxStalled=$maxStalled"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -291,9 +210,6 @@ object ScenarioCatalog {
             defaultSteps = 1300,
             playerCount = 2,
             startingUnitCount = 11,
-            gates = listOf(
-                DiagnosticGateLine("overtake-line-x540", axisX = true, entryThreshold = 500.0, exitThreshold = 540.0, minOrtho = 110.0, maxOrtho = 330.0, positiveDirection = true),
-            ),
             buildMap = ::buildMixedOvertakeMap,
             buildScenario = { defs -> buildMixedOvertakeScenario("mixed-overtake-single-pull", defs) },
             issueOrders = { ctx ->
@@ -307,16 +223,6 @@ object ScenarioCatalog {
                     check(ctx.submit(MoveAction("pull-scout-0", "p1", "scout-0", Position(620.0, 145.0), ctx.world)) is ActionResult.Accepted)
                 }
             },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 11) errs += "Expected 11/11 arrived after mid-route single pull, got ${last.arrivedCount}/11"
-                val scout0 = last.units.firstOrNull { it.unitId == "scout-0" }
-                if (scout0 == null || hypot(scout0.center.x - 620.0, scout0.center.y - 145.0) > 24.0) {
-                    errs += "Expected scout-0 to settle at pulled flank target (620, 145), got ${scout0?.center}"
-                }
-                errs
-            },
         ),
         ScenarioCatalogEntry(
             id = "air-flock-rally",
@@ -329,19 +235,11 @@ object ScenarioCatalog {
             defaultSteps = 600,
             playerCount = 2,
             startingUnitCount = 16,
-            gates = emptyList(),
             buildMap = ::buildAirFlockMap,
             buildScenario = { defs -> buildAirFlockScenario("air-flock-rally", defs) },
             issueOrders = { ctx ->
                 val click = Position(540.0, 240.0)
                 for (i in 0 until 16) check(ctx.submit(MoveAction("air-$i", "p1", "chopper-$i", click, ctx.world)) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 16) errs += "Expected 16/16 choppers arrived, got ${last.arrivedCount}/16"
-                if (last.hardContactCount != 0) errs += "Expected 0 hard contacts in air layer, got ${last.hardContactCount}"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -355,7 +253,6 @@ object ScenarioCatalog {
             defaultSteps = 1400,
             playerCount = 2,
             startingUnitCount = 50,
-            gates = emptyList(),
             buildMap = ::buildOpen50Map,
             buildScenario = { defs -> buildOpen50Scenario("open-50-217-166", defs) },
             issueOrders = { ctx ->
@@ -363,14 +260,6 @@ object ScenarioCatalog {
                 val click = Position(217.0, 166.0)
                 val group = checkNotNull(ctx.requestGroupMove("p1", ids, click))
                 for (id in ids) check(ctx.submitGroupMove(MoveAction("open50-$id", "p1", id, click, ctx.world), group) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 50) errs += "Expected 50/50 arrived, got ${last.arrivedCount}/50"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 stalled units in open-50, got maxStalled=$maxStalled"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -385,9 +274,6 @@ object ScenarioCatalog {
             playerCount = 2,
             startingUnitCount = 100,
             knownLimitation = null,
-            gates = listOf(
-                DiagnosticGateLine("pocket-mouth-x560", axisX = true, entryThreshold = 520.0, exitThreshold = 560.0, minOrtho = 215.0, maxOrtho = 305.0, positiveDirection = true),
-            ),
             buildMap = ::buildCulDeSacMap,
             buildScenario = { defs -> buildCulDeSacScenario("culdesac-overflow-100", defs) },
             issueOrders = { ctx ->
@@ -395,18 +281,6 @@ object ScenarioCatalog {
                 val click = Position(710.0, 260.0)
                 val group = checkNotNull(ctx.requestGroupMove("p1", ids, click))
                 for (id in ids) check(ctx.submitGroupMove(MoveAction("cds100-$id", "p1", id, click, ctx.world), group) is ActionResult.Accepted)
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 100) errs += "Expected 100/100 arrived in culdesac-overflow-100, got ${last.arrivedCount}/100"
-                if (last.activeMoveCount != 0) errs += "Expected 0 active movers at end of culdesac-overflow-100, got ${last.activeMoveCount}"
-                if (last.stalledCount != 0) errs += "Expected 0 stalled units at end of culdesac-overflow-100, got ${last.stalledCount}"
-                val mouthExited = seq.gateSummaries.firstOrNull { it.gateId == "pocket-mouth-x560" }?.sternExitedCount ?: 0
-                if (mouthExited < 50) {
-                    errs += "Expected >= 50 units settled inside cul-de-sac pocket, got $mouthExited"
-                }
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -420,10 +294,6 @@ object ScenarioCatalog {
             defaultSteps = 2800,
             playerCount = 2,
             startingUnitCount = 7,
-            gates = listOf(
-                DiagnosticGateLine("north-wide-channel", axisX = true, entryThreshold = 520.0, exitThreshold = 580.0, minOrtho = 20.0, maxOrtho = 220.0, positiveDirection = true),
-                DiagnosticGateLine("south-narrow-strait", axisX = true, entryThreshold = 520.0, exitThreshold = 580.0, minOrtho = 560.0, maxOrtho = 620.0, positiveDirection = true),
-            ),
             buildMap = ::buildCohortIslandNavalMap,
             buildScenario = { defs -> buildCohortIslandNavalScenario("cohort-island-naval-escort", defs) },
             issueOrders = { ctx ->
@@ -433,18 +303,6 @@ object ScenarioCatalog {
                 for (id in ids) {
                     check(ctx.submitGroupMove(MoveAction("escort-nav-$id", "p1", id, click, ctx.world, cohortEscort = true), group) is ActionResult.Accepted)
                 }
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 7) errs += "Expected 7/7 ships arrived in cohort-island-naval-escort, got ${last.arrivedCount}/7"
-                val northExits = seq.gateSummaries.firstOrNull { it.gateId == "north-wide-channel" }?.sternExitedCount ?: 0
-                val southExits = seq.gateSummaries.firstOrNull { it.gateId == "south-narrow-strait" }?.sternExitedCount ?: 0
-                if (northExits != 7) errs += "Expected all 7 ships to transit north-wide-channel together under Alt escort, got $northExits"
-                if (southExits != 0) errs += "Expected 0 ships shortcutting south-narrow-strait under Alt escort, got $southExits"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 false-positive 2s stalled highlights during escort, got maxStalled=$maxStalled"
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -458,9 +316,6 @@ object ScenarioCatalog {
             defaultSteps = 2200,
             playerCount = 2,
             startingUnitCount = 10,
-            gates = listOf(
-                DiagnosticGateLine("march-midline-x640", axisX = true, entryThreshold = 620.0, exitThreshold = 660.0, minOrtho = 40.0, maxOrtho = 440.0, positiveDirection = true),
-            ),
             buildMap = ::buildCohortVanguardMap,
             buildScenario = { defs -> buildCohortVanguardScenario("cohort-vanguard-escort-march", defs) },
             issueOrders = { ctx ->
@@ -470,27 +325,6 @@ object ScenarioCatalog {
                 for (id in ids) {
                     check(ctx.submitGroupMove(MoveAction("escort-van-$id", "p1", id, click, ctx.world, cohortEscort = true), group) is ActionResult.Accepted)
                 }
-            },
-            assertOutcome = { seq ->
-                val errs = mutableListOf<String>()
-                val last = seq.frames.last()
-                if (last.arrivedCount != 10) errs += "Expected 10/10 units arrived in cohort-vanguard-escort-march, got ${last.arrivedCount}/10"
-                val maxStalled = seq.frames.maxOfOrNull { it.stalledCount } ?: 0
-                if (maxStalled > 0) errs += "Expected 0 false-positive 2s stalled highlights during vanguard escort, got maxStalled=$maxStalled"
-                val midFrame = seq.frames.firstOrNull { frame ->
-                    val heavies = frame.units.filter { it.unitId.startsWith("heavy-") }
-                    heavies.isNotEmpty() && heavies.map { it.center.x }.average() >= 660.0
-                }
-                if (midFrame == null) {
-                    errs += "Heavy vanguard never reached midline x=660"
-                } else {
-                    val avgHeavyX = midFrame.units.filter { it.unitId.startsWith("heavy-") }.map { it.center.x }.average()
-                    val avgLightX = midFrame.units.filter { it.unitId.startsWith("light-") }.map { it.center.x }.average()
-                    if (avgHeavyX <= avgLightX + 20.0) {
-                        errs += "Expected heavy vanguard ahead of light escorts at midline (heavyX=$avgHeavyX, lightX=$avgLightX)"
-                    }
-                }
-                errs
             },
         ),
         ScenarioCatalogEntry(
@@ -521,7 +355,6 @@ object ScenarioCatalog {
             buildMap = SlenderBayCanyonStress::buildMap,
             buildScenario = SlenderBayCanyonStress::buildScenario,
             issueOrders = SlenderBayCanyonStress::issueOrders,
-            assertOutcome = SlenderBayCanyonStress::assertOutcome,
         ),
         ScenarioCatalogEntry(
             id = PathfindingCorridor.SCENE_ID,
@@ -534,11 +367,9 @@ object ScenarioCatalog {
             defaultSteps = PathfindingCorridor.DEFAULT_STEPS,
             playerCount = 2,
             startingUnitCount = -1,
-            gates = PathfindingCorridor.GATES,
             buildMap = PathfindingCorridor::buildMap,
             buildScenario = PathfindingCorridor::buildScenario,
             issueOrders = PathfindingCorridor::issueOrders,
-            assertOutcome = PathfindingCorridor::assertOutcome,
         ),
     )
 
@@ -579,11 +410,18 @@ object ScenarioCatalog {
         ),
     )
 
-    private val rawPackByDerived: MutableMap<Map<String, UnitDefinition>, Map<String, UnitDefinition>> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+    // Keep provenance with this particular set of derived units, never with a global map key.
+    private class BenchmarkDefinitions(
+        val original: Map<String, UnitDefinition>,
+        private val derived: Map<String, UnitDefinition>,
+    ) : AbstractMap<String, UnitDefinition>() {
+        override val entries get() = derived.entries
+        override fun get(key: String) = derived[key]
+        override fun containsKey(key: String) = derived.containsKey(key)
+    }
 
-    fun authenticPackDefinitions(definitions: Map<String, UnitDefinition>): Map<String, UnitDefinition> =
-        rawPackByDerived[definitions] ?: definitions
+    internal fun authenticPackDefinitions(definitions: Map<String, UnitDefinition>): Map<String, UnitDefinition> =
+        (definitions as? BenchmarkDefinitions)?.original ?: definitions
 
     private val byIdMap: Map<String, ScenarioCatalogEntry> = (entriesList + massBenchmarkList).associateBy { it.id }
 
@@ -594,6 +432,9 @@ object ScenarioCatalog {
     fun massBenchmarkEntries(): List<ScenarioCatalogEntry> = massBenchmarkList
 
     fun byId(id: String): ScenarioCatalogEntry? = byIdMap[id]
+
+    /** Interactive and CLI launch includes the two large maps, unlike the default batch. */
+    fun launchIds(): List<String> = byIdMap.keys.toList()
 
     fun allIds(): List<String> = entriesList.map { it.id }
 
@@ -699,7 +540,7 @@ object ScenarioCatalog {
             combat = loadedTank.combat?.copy(maxHp = 1800.0, attackRange = 110.0), durability = DurabilityProfile(1800.0, null), build = loadedTank.build,
             movementCollision = MovementCollisionShape.Circle(14.0), mass = 36000.0,
         )
-        return LinkedHashMap(baseDefs).apply {
+        val derived = LinkedHashMap(baseDefs).apply {
             put("c_tank", smallTank)
             put("fast_scout", fastScout)
             put("slow_heavy", slowHeavy)
@@ -708,9 +549,8 @@ object ScenarioCatalog {
             put("escort_battleship", escortBattleship)
             put("fast_ranged_light", fastRangedLight)
             put("heavy_vanguard", heavyVanguard)
-        }.also { derived ->
-            rawPackByDerived[derived] = baseDefs
         }
+        return BenchmarkDefinitions(LinkedHashMap(baseDefs), derived)
     }
 
     fun proceduralWaterMap(w: Int, h: Int, waterBlocked: BooleanArray, tileWidth: Int = 20, tileHeight: Int = 20): MapDefinition =

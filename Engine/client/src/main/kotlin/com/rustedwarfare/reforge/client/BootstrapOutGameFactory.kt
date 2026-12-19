@@ -170,17 +170,6 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     onChosen(chosen)
                 }
             },
-            onLoadCustomTmxPath = { rawPath ->
-                val origDir = screen.packSettings.currentOriginalDirectory()
-                if (screen.skirmishMapState.selectPath(rawPath, origDir)) {
-                    screen.launchCoordinator.lobbyExplicitMapChosen = true
-                    val sel = checkNotNull(screen.skirmishMapState.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
-                } else {
-                    null
-                }
-            },
             onStartMatch = { config -> screen.launchCoordinator.launchFromSkirmishLobby(config) },
             onConfigMutated = {
                 screen.launchCoordinator.loadError = null

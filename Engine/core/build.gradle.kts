@@ -2,6 +2,7 @@ import java.lang.management.ManagementFactory
 
 plugins {
     kotlin("jvm")
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -19,13 +20,14 @@ java {
 dependencies {
     implementation("org.hjson:hjson:3.1.0")
     testImplementation(kotlin("test"))
+    testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
 tasks.test {
     useJUnitPlatform {
         val includeHeavy = providers.systemProperty("includeHeavyBench").orNull
         val enableHeavy = includeHeavy != null && !includeHeavy.equals("false", ignoreCase = true)
-        if (System.getProperty("development.selection") == null && !enableHeavy) {
+        if (!enableHeavy) {
             excludeTags("heavy-bench")
         }
     }
@@ -102,28 +104,11 @@ tasks.test {
         .orElse(providers.systemProperty("core.test.maxParallelForks"))
         .map { it.toInt().coerceAtLeast(1) }
         .orElse(defaultForks)
-    maxParallelForks = if (System.getProperty("development.selection") != null || isCloudCi || allowOvercommit) {
+    maxParallelForks = if (isCloudCi || allowOvercommit) {
         configuredForks.get()
     } else {
         configuredForks.get().coerceAtMost(hardPerModuleCap)
     }
-    val repoRoot = rootProject.projectDir.parentFile
-    val privateP001 = repoRoot.resolve("TestLab/local/P001-移动沙盒输入")
-    val fallbackP001 = repoRoot.resolve("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入")
-    systemProperty(
-        "p001.inputs.dir",
-        System.getProperty("p001.inputs.dir")
-            ?: (if (privateP001.isDirectory) privateP001 else fallbackP001).absolutePath,
-    )
-    systemProperty(
-        "public.fixtures.dir",
-        System.getProperty("public.fixtures.dir")
-            ?: repoRoot.resolve("SimulationTest/public/inputs").absolutePath,
-    )
-    systemProperty(
-        "repo.root",
-        System.getProperty("repo.root") ?: repoRoot.absolutePath,
-    )
     System.getProperties().stringPropertyNames()
         .filter { it.startsWith("eng.p026.") }
         .forEach { key -> System.getProperty(key)?.let { systemProperty(key, it) } }
