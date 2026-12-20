@@ -211,7 +211,7 @@ internal fun StateWriter.writeAiSquadMissions(value: AiSquadMissions) {
 }
 
 internal fun StateReader.restoreAiSquadMissions(value: AiSquadMissions) {
-    value.rallyTier = RallyThresholdTier.entries[stream.int()]
+    value.rallyTier = stream.ordinal(RallyThresholdTier.entries)
     value.returning.clear()
     value.returning.addAll(LinkedHashSet(stream.list { stream.string() }))
     value.guards.clear()

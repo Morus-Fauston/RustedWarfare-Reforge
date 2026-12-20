@@ -32,19 +32,20 @@ data class WindowsLaunchOptions(
     val cliLanguage: UiLanguage? = null,
     val cliThemeId: BuiltInUiThemeId? = null,
     val hotspotSummary: Path? = null,
+    val replay: Path? = null,
 ) {
     val hasVisualOverride: Boolean get() = visualSource != null || originalAssets != null
     companion object {
         fun parse(args: Array<String>, repoRoot: Path,
                   defaultScenarioSeed: Path = repoRoot.resolve("SimulationTest/public/scenarios/phase-six-a-json.json")): WindowsLaunchOptions {
-            require(args.size % 2 == 0) { "Usage: [--mode sandbox] [--inputs PATH] [--map PATH] [--scene ID] [--lang zh|en] [--theme dark|white|bone] [--development true] [--diagnostics true|false] [--hotspot-summary PATH] [--evidence NEW_RUN_DIRECTORY] [--visuals placeholder|original] [--original-assets PATH]" }
+            require(args.size % 2 == 0) { "Usage: [--mode sandbox] [--inputs PATH] [--map PATH] [--scene ID] [--replay PATH] [--lang zh|en] [--theme dark|white|bone] [--development true] [--diagnostics true|false] [--hotspot-summary PATH] [--evidence NEW_RUN_DIRECTORY] [--visuals placeholder|original] [--original-assets PATH]" }
             val visualKeys = setOf("--visuals", "--original-assets")
             val singleOverrideKeys = setOf("--lang", "--theme")
             val pairs = args.toList().chunked(2)
             val seen = mutableSetOf<String>()
             for ((key, _) in pairs) require(seen.add(key)) { "Duplicate option: $key" }
             val options = pairs.associate { (key, value) ->
-                require(key in setOf("--mode", "--inputs", "--map", "--scene", "--theme-pack", "--development", "--diagnostics", "--hotspot-summary", "--evidence", "--background-input", "--background-size", "--touch") + visualKeys + singleOverrideKeys) { "Unknown option: $key" }
+                require(key in setOf("--mode", "--inputs", "--map", "--scene", "--replay", "--theme-pack", "--development", "--diagnostics", "--hotspot-summary", "--evidence", "--background-input", "--background-size", "--touch") + visualKeys + singleOverrideKeys) { "Unknown option: $key" }
                 key to value
             }
             val mode = options["--mode"] ?: "sandbox"
@@ -129,6 +130,10 @@ data class WindowsLaunchOptions(
                 value
             }
             require(skirmishMap == null || catalogSceneId == null) { "--map and --scene are mutually exclusive" }
+            val replay = options["--replay"]?.let { value ->
+                require(skirmishMap == null && catalogSceneId == null && !development && explicitInputs == null)
+                resolve(value).also { require(java.nio.file.Files.isRegularFile(it)) { "Missing replay" } }
+            }
             val themePackDir = options["--theme-pack"]?.let { value -> require(value.isNotBlank()) { "--theme-pack requires a directory" }; resolve(value) }
             val seed = defaultScenarioSeed.toAbsolutePath().normalize()
             val packagedCoreDir = seed.parent.resolve("../inputs/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}").normalize()
@@ -157,7 +162,7 @@ data class WindowsLaunchOptions(
                 }, visualSource, originalAssets,
                 if (development && explicitInputs == null && skirmishMap == null && catalogSceneId == null) seed else null, backgroundInput, backgroundCompact,
                 bgWidth, bgHeight, touchSimulation, development, explicitDiagnostics ?: ("--evidence" in options), skirmishMap, themePackDir, catalogSceneId,
-                cliLanguage, cliThemeId, resolvedHotspotSummary)
+                cliLanguage, cliThemeId, resolvedHotspotSummary, replay)
         }
     }
 }

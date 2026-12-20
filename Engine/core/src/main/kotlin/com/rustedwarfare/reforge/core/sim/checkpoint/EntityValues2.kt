@@ -209,7 +209,7 @@ internal fun StateReader.readProducedOrigin(): ProducedOrigin = ProducedOrigin(
     producerId = stream.string(),
     factoryTypeId = stream.string(),
     unitTypeId = stream.string(),
-    exitProfile = optional { FactoryExitProfile.entries[stream.int()] },
+    exitProfile = optional { stream.ordinal(FactoryExitProfile.entries) },
 )
 
 internal fun StateWriter.writeScoutOrigin(value: ScoutOrigin) {
@@ -476,7 +476,7 @@ internal fun StateWriter.writePendingOrdnance(value: PendingOrdnance) {
 }
 
 internal fun StateReader.readPendingOrdnance(): PendingOrdnance = PendingOrdnance(
-    action = OrdnanceAction.entries[stream.int()],
+    action = stream.ordinal(OrdnanceAction.entries),
     progress = stream.float(),
     target = optional { readPosition() },
 )
@@ -496,7 +496,7 @@ internal fun StateReader.readMechFootState(): MechFootState = MechFootState(
     height = stream.double(),
     moving = stream.boolean(),
     warmUp = stream.double(),
-    phase = MechLegPhase.entries[stream.int()],
+    phase = stream.ordinal(MechLegPhase.entries),
 )
 
 internal fun StateWriter.writePoint(value: MotionGoalGeometry.Point) {

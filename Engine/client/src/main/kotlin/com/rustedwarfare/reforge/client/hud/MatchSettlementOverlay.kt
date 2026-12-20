@@ -158,6 +158,11 @@ internal class MatchSettlementOverlay(
         emitUiSound(ClientUiSoundCue.UI_MODAL_CLOSE)
         collapseToSpectate()
     }
+    var exportRecording: (() -> Boolean)? = null
+    private var exportKey = "replay.export"
+    private val btnExport = ModalButtonActor {
+        exportKey = if (exportRecording?.invoke() == true) "replay.done" else "replay.failed"
+    }
     private val btnRestart = ModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_CLICK)
         onRestartMatch()
@@ -185,6 +190,7 @@ internal class MatchSettlementOverlay(
         touchable = Touchable.childrenOnly
         addActor(modalBlocker)
         addActor(btnSpectate)
+        addActor(btnExport)
         addActor(btnRestart)
         addActor(btnBackToLobby)
         addActor(btnReopenReport)
@@ -196,6 +202,7 @@ internal class MatchSettlementOverlay(
         get() = surrenderConfirmOpen || phase == SettlementOverlayPhase.BANNER || phase == SettlementOverlayPhase.EXPANDED
 
     fun reset() {
+        exportKey = "replay.export"
         cancelActivePresses()
         phase = SettlementOverlayPhase.HIDDEN
         bannerElapsedSec = 0f
@@ -332,6 +339,7 @@ internal class MatchSettlementOverlay(
             list += DrawnAction("confirm-surrender", btnConfirmSurrender, UiStrings.get("surrender.confirm", language), enabled = true)
         } else if (phase == SettlementOverlayPhase.EXPANDED) {
             list += DrawnAction("settlement-spectate", btnSpectate, UiStrings.get("settlement.spectate", language), enabled = true)
+            if (exportRecording != null) list += DrawnAction("settlement-export", btnExport, UiStrings.get(exportKey, language), enabled = true)
             list += DrawnAction("settlement-restart", btnRestart, UiStrings.get("settlement.restart", language), enabled = true)
             list += DrawnAction("settlement-lobby", btnBackToLobby, UiStrings.get("settlement.backToLobby", language), enabled = true)
         } else if (phase == SettlementOverlayPhase.COLLAPSED) {
@@ -343,6 +351,7 @@ internal class MatchSettlementOverlay(
     private fun syncHitActors() {
         isVisible = activeSession != null && (surrenderConfirmOpen || phase != SettlementOverlayPhase.HIDDEN)
         btnSpectate.disable()
+        btnExport.disable()
         btnRestart.disable()
         btnBackToLobby.disable()
         btnReopenReport.disable()
@@ -380,9 +389,11 @@ internal class MatchSettlementOverlay(
                 modalBlocker.touchable = Touchable.enabled
                 val sheet = computeReportSheetRect()
                 val footY = sheet.y + (FOOT_H - FOOT_BTN_H) * 0.5f
-                btnSpectate.setActiveBounds(sheet.x + 20f, footY, 118f, FOOT_BTN_H)
-                val lobbyW = 132f
-                val restartW = 118f
+                val cell = ((sheet.width - 70f) / 4f).coerceAtMost(132f)
+                btnSpectate.setActiveBounds(sheet.x + 20f, footY, cell, FOOT_BTN_H)
+                if (exportRecording != null) btnExport.setActiveBounds(sheet.x + 30f + cell, footY, cell, FOOT_BTN_H)
+                val lobbyW = cell
+                val restartW = cell
                 val rightEdge = sheet.x + sheet.width - 20f
                 btnBackToLobby.setActiveBounds(rightEdge - lobbyW, footY, lobbyW, FOOT_BTN_H)
                 btnRestart.setActiveBounds(rightEdge - lobbyW - 10f - restartW, footY, restartW, FOOT_BTN_H)
@@ -630,6 +641,7 @@ internal class MatchSettlementOverlay(
         fillRect(batch, white, sheet.x + 1f, sheet.y + 1f, sheet.width - 2f, FOOT_H - 1f, outGame.railSolid, alpha)
         fillRect(batch, white, sheet.x + 1f, sheet.y + FOOT_H, sheet.width - 2f, 1f, colors.line, alpha)
         drawStandardButton(batch, white, btnSpectate, UiStrings.get("settlement.spectate", language), primary = false, danger = false, alpha = alpha)
+        if (exportRecording != null) drawStandardButton(batch, white, btnExport, UiStrings.get(exportKey, language), false, false, alpha)
         drawStandardButton(batch, white, btnRestart, UiStrings.get("settlement.restart", language), primary = false, danger = false, alpha = alpha)
         drawStandardButton(batch, white, btnBackToLobby, UiStrings.get("settlement.backToLobby", language), primary = true, danger = false, alpha = alpha)
     }

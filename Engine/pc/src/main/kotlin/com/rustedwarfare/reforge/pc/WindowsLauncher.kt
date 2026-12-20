@@ -253,7 +253,7 @@ fun main(args: Array<String>) {
                     initialCatalogSceneId = options.catalogSceneId,
                     userSettingsStore = userSettingsStore,
                     diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
-                    hotspotSummaryPath = options.hotspotSummary)
+                    hotspotSummaryPath = options.hotspotSummary, initialReplay = options.replay)
                 val client = if (sink == null) screen else WindowPerfSampling(screen, evidence)
                 val application = if (options.backgroundInput)
                     BackgroundClientInput(client, output, runId, evidence, { screen.inputGeneration },

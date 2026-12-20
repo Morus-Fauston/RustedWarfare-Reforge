@@ -234,7 +234,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         context.checkKnowledgeWorld(world)
         val input = checkNotNull(context.currentScenario)
         val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
-        if (hasLocalHuman && !context.matchRules.isMatchFinished) {
+        if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_FULL_MAP_FORBIDDEN: Match has active human player (ADR-015)")
         }
         val effectiveViewerId = if (viewerPlayerId != null) {
@@ -285,7 +285,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         context.checkKnowledgeWorld(world)
         val input = checkNotNull(context.currentScenario)
         val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
-        if (hasLocalHuman && !context.matchRules.isMatchFinished) {
+        if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_SCOREBOARD_FORBIDDEN: Match has active human player (ADR-015)")
         }
         val participants = input.players.filterNot { it.playerId.equals("neutral", ignoreCase = true) }

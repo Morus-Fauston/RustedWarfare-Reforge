@@ -50,7 +50,7 @@ internal fun StateReader.readSandboxCommandReceipt(): SandboxCommandReceipt = Sa
     sequence = stream.long(),
     generation = stream.long(),
     worldId = stream.string(),
-    status = SandboxCommandStatus.entries[stream.int()],
+    status = stream.ordinal(SandboxCommandStatus.entries),
     command = optional { readSandboxCommand() },
     stepIndex = optional { stream.long() },
     unitId = optional { stream.string() },
@@ -170,5 +170,5 @@ internal fun StateReader.readSpawn(): SandboxCommand.Spawn = SandboxCommand.Spaw
     position = readPosition(),
     ownerPlayerId = stream.string(),
     heading = stream.double(),
-    state = SandboxInitialState.entries[stream.int()],
+    state = stream.ordinal(SandboxInitialState.entries),
 )

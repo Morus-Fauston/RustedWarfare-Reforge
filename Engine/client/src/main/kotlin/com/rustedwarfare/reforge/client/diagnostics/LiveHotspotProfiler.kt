@@ -440,6 +440,7 @@ internal class LiveHotspotProfiler(
         collector.drainTo(scratchFrameStages)
 
     fun recordDraws(calls: Int, textures: Int, shaders: Int) = ledger.recordDraws(calls, textures, shaders)
+    val hasSlowdown: Boolean get() = ledger.hasSlowdown
     fun suspendWindow() = ledger.suspendWindow()
 
     fun endMatchFrame(

@@ -26,6 +26,7 @@ import com.rustedwarfare.reforge.client.outgame.*
 
 @Tag("gl-visual")
 class CrossSeaProfileTest {
+    private val playback = System.getenv("RWRE_SEA_REPLAY")?.let { Path.of(it) }
     private val original = System.getenv("RWRE_SEA_ORIGINAL")?.let { Path.of(it) }
     private val tmx = original?.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")
     private val steps = System.getenv("RWRE_SEA_STEPS")?.toInt() ?: 480
@@ -93,7 +94,8 @@ class CrossSeaProfileTest {
                 val app = BootstrapScreen(
                     initialRoot = packRoot, evidence = ClientEvidence.NONE, visualSettings = backend,
                     soundFactory = PcPlaybackSoundFactory(), initialContent = tmx == null, openSetup = true,
-                    initialSkirmishMap = tmx, initialCatalogSceneId = if (tmx == null) entry.id else null,
+                    initialSkirmishMap = tmx, initialCatalogSceneId = if (tmx == null && playback == null) entry.id else null,
+                    diagnosticsDirectory = output.resolve("diagnostics"), initialReplay = playback,
                     userSettingsStore = settings, hotspotSummaryPath = output.resolve("hotspot-summary.json"),
                 )
                 runWindow(app, output)
@@ -103,6 +105,12 @@ class CrossSeaProfileTest {
             OutGameMapCatalog.configureDirectories(null, null)
             OutGameMapCatalog.invalidateCache()
             RealBiomeMapPreviewSynthesizer.clearCache()
+        }
+        if (playback == null) {
+            val archive = com.rustedwarfare.reforge.client.replay.ReplayArchive(output.resolve("diagnostics"))
+            val tape = com.rustedwarfare.reforge.client.replay.ReplayArchive.load(archive.latest())
+            check(tape.lastStep >= steps)
+            check(Files.isRegularFile(archive.exportLatest()))
         }
         val json = com.badlogic.gdx.utils.JsonReader().parse(Files.readString(output.resolve("hotspot-summary.json")))
         assertTrue(json["renderCalls"].getDouble("mean") > 0)
@@ -129,7 +137,7 @@ class CrossSeaProfileTest {
             recording.enable("jdk.ObjectAllocationSample").withStackTrace()
             Lwjgl3Application(object : ApplicationAdapter() {
                 var frames = 0
-                var phase = 0
+                var phase = if (playback != null) 2 else 0
                 override fun create() = guard { app.create() }
                 override fun resize(width: Int, height: Int) = guard { app.resize(width, height) }
                 override fun dispose() = guard { app.dispose() }
@@ -164,6 +172,11 @@ class CrossSeaProfileTest {
                         1 -> if (frames == 3) { clickUiButton(app, "start-match"); phase = 2 }
                         2 -> if (session != null && session.isOpen) {
                             check(session.isAllAiSpectator && session.registeredAiControllerIds.size == 6)
+                            if (playback != null) {
+                                check(session.setSpectatorPerspective("p1"))
+                                check(session.setSpectatorPerspective(null))
+                                check(session.command(com.rustedwarfare.reforge.core.sim.Position(1.0, 1.0)) == null)
+                            }
                             clickUiButton(app, "set-speed:8")
                             phase = 3
                         } else if (frames > 600) error("Load failed: ${app.automationStatus().filterKeys { it.contains("error", true) }}")

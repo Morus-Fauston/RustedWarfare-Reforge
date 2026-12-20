@@ -32,10 +32,15 @@ internal object SaveEnvelope {
     class UnsupportedFormat : Exception()
 
     fun write(channel: FileChannel, header: SaveSlotHeader, encode: CheckpointWriter.() -> Unit) {
+        write(Channels.newOutputStream(channel), header, encode)
+        channel.force(true)
+    }
+
+    internal fun write(output: OutputStream, header: SaveSlotHeader, encode: CheckpointWriter.() -> Unit) {
         val bytes = header.encode()
         require(bytes.size in 1..MAX_HEADER)
         val hash = MessageDigest.getInstance("SHA-256")
-        val digest = DigestOutputStream(Channels.newOutputStream(channel).buffered(), hash)
+        val digest = DigestOutputStream(output.buffered(), hash)
         val crc = CRC32()
         val data = DataOutputStream(CheckedOutputStream(digest, crc))
         data.writeLong(MAGIC)
@@ -53,7 +58,6 @@ internal object SaveEnvelope {
         digest.on(false)
         data.write(hash.digest())
         data.flush()
-        channel.force(true)
     }
 
     private class Header(val value: SaveSlotHeader, val length: Int)
@@ -79,9 +83,12 @@ internal object SaveEnvelope {
 
     /** The caller owns the fresh handle. A rename during verification cannot change the file we read. */
     fun verify(channel: FileChannel, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> {
-        val size = channel.size()
+        return verify(Channels.newInputStream(channel), channel.size(), slot, retainPayload)
+    }
+
+    internal fun verify(input: InputStream, size: Long, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> {
         val hash = MessageDigest.getInstance("SHA-256")
-        val digest = DigestInputStream(Channels.newInputStream(channel).buffered(), hash)
+        val digest = DigestInputStream(input.buffered(), hash)
         val crc = CRC32()
         val data = DataInputStream(CheckedInputStream(digest, crc))
         val header = header(data, size, slot)

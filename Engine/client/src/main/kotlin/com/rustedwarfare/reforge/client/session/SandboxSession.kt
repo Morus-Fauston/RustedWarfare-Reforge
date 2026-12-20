@@ -9,6 +9,8 @@ import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.client.save.LocalMatchState
+import com.rustedwarfare.reforge.client.replay.RecordingPlan
+import com.rustedwarfare.reforge.core.sim.replay.*
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.*
@@ -27,6 +29,8 @@ class SandboxSession(
     private val catalogAutoDrive: ScenarioCatalogEntry? = null,
     restored: RestoredMatch? = null,
     restoredView: com.rustedwarfare.reforge.client.save.SavedView? = null,
+    recording: RecordingPlan? = null,
+    private val playback: ReplayDriver? = null,
 ) : MatchViewSnapshot, AutoCloseable {
     constructor(
         scenario: Scenario,
@@ -35,19 +39,19 @@ class SandboxSession(
         clockMillis: () -> Long,
     ) : this(scenario, evidence, options, clockMillis, 1L)
 
-    internal val scenario: Scenario = restored?.scenario ?: scenario.copy(
+    internal val scenario: Scenario = playback?.scenario ?: restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    private val commandHost = restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
+    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
     private val context = commandHost.context
     private val commandWorld = context.world
     private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence) { nextStep }
 
     val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
     val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
-    override val isAllAiSpectator: Boolean = context.isPureAiSpectatorScenario
+    override val isAllAiSpectator: Boolean = playback != null || context.isPureAiSpectatorScenario
     val developerMode: Boolean = options.developerMode
     override val localPlayerId: String = if (isAllAiSpectator) {
         SimulationContext.SPECTATOR_VIEWER_ID
@@ -180,7 +184,7 @@ class SandboxSession(
     val matchOutcome: MatchOutcomeObservation?
         get() = if (isOpen) observation.matchOutcome else null
     val isMatchFinished: Boolean
-        get() = matchOutcome?.isFinished == true
+        get() = playback?.ended ?: (matchOutcome?.isFinished == true)
     val isLocalPlayerEliminated: Boolean
         get() = !isAllAiSpectator &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL } &&
@@ -233,7 +237,7 @@ class SandboxSession(
         }
 
     internal val localState = LocalMatchState(commandHost, restoredView?.actionNumber ?: 0L)
-    var nextStep = restored?.nextStep ?: 0L
+    var nextStep = playback?.nextStep ?: restored?.nextStep ?: 0L
         private set
     var isOpen = true
         private set
@@ -405,6 +409,9 @@ class SandboxSession(
     private val activeAi = linkedMapOf<String, BasicSkirmishAiController>()
     internal val aiSummary = AiSummary(this, activeAi)
 
+    internal var recorder: ReplayRecorder? = null
+        private set
+
     private val registeredAiControllers: LinkedHashMap<String, String> = LinkedHashMap()
     val registeredAiControllerIds: Map<String, String>
         get() = java.util.Collections.unmodifiableMap(registeredAiControllers)
@@ -415,7 +422,7 @@ class SandboxSession(
                 if (player.control != PlayerControl.AI) continue
                 val difficulty = options.seatAiDifficulties[player.playerId]?.toCoreAiDifficulty()
                 val style = options.seatAiPersonalities[player.playerId]?.resolve(this.scenario.aiWorldSeed()) ?: AiPersonality.BALANCED
-                val controller = if (restored != null) {
+                val controller = if (restored != null || playback != null) {
                     checkNotNull(context.aiControllerFor(commandWorld, player.playerId))
                 } else {
                     BasicAiControllerFactory.create(difficulty, style).also {
@@ -431,7 +438,8 @@ class SandboxSession(
                     "seats" to activeAi.mapValues { (_, ai) -> ai.profile.difficulty.name + "/" + ai.profile.personality.name },
                 )
             }
-            if (restored == null && catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+            if (playback == null) recorder = recording?.start(commandHost)
+            if (playback == null && restored == null && catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
                 catalogAutoDrive.issueOrders(context)
             }
             restoredView?.let { orderDispatcher.restoreUnloads(it.unloads) }
@@ -665,12 +673,15 @@ class SandboxSession(
     private var hasUnpublishedStep = false
 
     fun tick(publishRenderFrame: Boolean) {
-        if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+        if (playback?.ended == true) return
+        if (playback == null && catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
             catalogAutoDrive.onStep(context, nextStep)
         }
         val saveDue = localState.saveDue(nextStep)
         val effectivePublish = publishRenderFrame || saveDue || requiresPerStepObservation(false)
-        commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
+        if (playback != null) playback.advance(effectivePublish)
+        else commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
+        recorder?.committed()
         nextStep++
         cheatsBridge.onTickAdvanced(canDeploy)
         hasUnpublishedStep = true
@@ -684,7 +695,7 @@ class SandboxSession(
         hasUnpublishedStep = false
         publishFrame()
         val ingestStart = System.nanoTime()
-        orderDispatcher.processPendingUnloadsAfterPublish()
+        if (playback == null) orderDispatcher.processPendingUnloadsAfterPublish()
         diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
         orderDispatcher.recordImmobileRejections(observation.actionResults)

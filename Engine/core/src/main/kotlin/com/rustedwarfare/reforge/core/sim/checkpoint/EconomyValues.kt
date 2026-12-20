@@ -56,11 +56,11 @@ internal fun StateWriter.writeMatchRuntimeState(value: MatchRuntimeState) {
 
 internal fun StateReader.readMatchRuntimeState(): MatchRuntimeState = MatchRuntimeState(
     publishMatchOutcome = stream.boolean(),
-    winMode = MatchWinMode.entries[stream.int()],
+    winMode = stream.ordinal(MatchWinMode.entries),
     incomeMultiplier = stream.float(),
     initialDistinctTeamCount = stream.int(),
     participants = stream.map { stream.string() to readMutablePlayerMatchStats() },
-    outcomeKind = MatchOutcomeKind.entries[stream.int()],
+    outcomeKind = stream.ordinal(MatchOutcomeKind.entries),
     winningTeamId = optional { stream.string() },
     winningPlayerIds = LinkedHashSet(stream.list { stream.string() }),
     finishedAtStep = optional { stream.long() },
@@ -114,8 +114,8 @@ internal fun StateReader.readMutablePlayerMatchStats(): MutablePlayerMatchStats 
     playerId = stream.string(),
     teamId = optional { stream.string() },
     normalizedTeamKey = stream.string(),
-    status = MatchPlayerStatus.entries[stream.int()],
-    eliminationReason = optional { MatchEliminationReason.entries[stream.int()] },
+    status = stream.ordinal(MatchPlayerStatus.entries),
+    eliminationReason = optional { stream.ordinal(MatchEliminationReason.entries) },
     eliminatedAtStep = optional { stream.long() },
     unitsProduced = stream.int(),
     buildingsConstructed = stream.int(),
@@ -229,7 +229,7 @@ internal fun StateReader.readCustomActionDefinition(): CustomActionDefinition = 
     cooldown = stream.int(),
     canPlayerCancel = stream.boolean(),
     allowMultipleInQueue = stream.boolean(),
-    automatic = optional { AutomaticActionCondition.entries[stream.int()] },
+    automatic = optional { stream.ordinal(AutomaticActionCondition.entries) },
     visible = stream.boolean(),
     cannotMove = stream.boolean(),
     rotateTo = optional { stream.double() },
@@ -254,7 +254,7 @@ internal fun StateReader.readGroundLaunchProfile(): GroundLaunchProfile = Ground
     turretName = stream.string(),
     price = stream.long(),
     range = stream.double(),
-    movementType = MovementType.entries[stream.int()],
+    movementType = stream.ordinal(MovementType.entries),
     payloadUnitTypeId = stream.string(),
 )
 

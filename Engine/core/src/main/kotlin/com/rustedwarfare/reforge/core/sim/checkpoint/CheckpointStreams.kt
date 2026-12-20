@@ -50,7 +50,18 @@ class CheckpointWriter internal constructor(private val out: DataOutputStream) {
 
 class CheckpointReader internal constructor(private val input: DataInputStream) {
     internal fun block(bytes: ByteArray, length: Int) = input.readFully(bytes, 0, length)
+    // Only for length-delimited replay sections backed by an in-memory input stream.
+    internal fun boundedBytes(limit: Int): ByteArray {
+        val size = int()
+        require(size in 1..minOf(limit, input.available()) || size == 0) { "Invalid replay section length" }
+        return ByteArray(size).also(input::readFully)
+    }
     fun int() = input.readInt()
+    internal fun <T : Enum<T>> ordinal(entries: List<T>): T {
+        val index = int()
+        require(index in entries.indices) { "Invalid enum ordinal: $index" }
+        return entries[index]
+    }
     fun long() = input.readLong()
     fun double() = Double.fromBits(long())
     fun float() = Float.fromBits(int())
@@ -84,7 +95,10 @@ class CheckpointReader internal constructor(private val input: DataInputStream) 
         private val values = ArrayList<T>()
         fun read(decode: CheckpointReader.() -> T): T {
             val id = int()
-            if (id != -1) return values[id]
+            if (id != -1) {
+                require(id in values.indices) { "Invalid checkpoint reference: $id" }
+                return values[id]
+            }
             require(values.size < MAX_ENTRIES)
             return decode().also(values::add)
         }

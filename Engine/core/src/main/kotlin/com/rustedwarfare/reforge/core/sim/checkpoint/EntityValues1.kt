@@ -58,7 +58,7 @@ internal fun StateReader.readMutableUnit(): MutableUnit = MutableUnit(
     speed = stream.double(),
     angularVelocity = stream.double(),
     nav = readUnitNavigationState(),
-    movementState = MovementState.entries[stream.int()],
+    movementState = stream.ordinal(MovementState.entries),
     health = optional { stream.double() },
     height = stream.double(),
     objectId = optional { stream.long() },
@@ -263,7 +263,7 @@ internal fun StateWriter.writeUnitTask(value: UnitTask) {
 }
 
 internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
-    kind = UnitTaskKind.entries[stream.int()],
+    kind = stream.ordinal(UnitTaskKind.entries),
     actionId = stream.string(),
     target = optional { readPosition() },
     targetUnitId = optional { stream.string() },
@@ -281,7 +281,7 @@ internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
     queuedPendingStart = stream.boolean(),
     cohortMissionId = optional { stream.long() },
     patrolLegId = optional { stream.int() },
-    rallyTier = RallyThresholdTier.entries[stream.int()],
+    rallyTier = stream.ordinal(RallyThresholdTier.entries),
     rallyTimeoutSteps = optional { stream.long() },
     formationTargetHeading = optional { stream.double() },
     rallyApproachLinkId = optional { stream.string() },
@@ -315,7 +315,7 @@ internal fun StateWriter.writePassageEntry(value: PassageEntry) {
 internal fun StateReader.readPassageEntry(): PassageEntry = PassageEntry(
     passage = readNarrowPassage(),
     side = stream.int(),
-    terrainType = MovementType.entries[stream.int()],
+    terrainType = stream.ordinal(MovementType.entries),
     commandId = stream.string(),
     waitingSince = stream.long(),
     admitted = stream.boolean(),
@@ -333,7 +333,7 @@ internal fun StateWriter.writeFogKnowledgeState(value: FogKnowledgeState) {
 
 internal fun StateReader.readFogKnowledgeState(): FogKnowledgeState = FogKnowledgeState(
     snapshot = knowledge(),
-    movementType = MovementType.entries[stream.int()],
+    movementType = stream.ordinal(MovementType.entries),
     fixedKnown = LinkedHashSet(stream.list { Pair(stream.int(), stream.int()) }),
 )
 
@@ -777,7 +777,7 @@ internal fun StateWriter.writeScoutPayload(value: ScoutPayload) {
 
 internal fun StateReader.readScoutPayload(): ScoutPayload = ScoutPayload(
     target = readPosition(),
-    stage = ScoutPayloadStage.entries[stream.int()],
+    stage = stream.ordinal(ScoutPayloadStage.entries),
     payloadUnitTypeId = stream.string(),
 )
 
@@ -831,7 +831,7 @@ internal fun StateWriter.writeMotionContract(value: MotionContract) {
 internal fun StateReader.readMotionContract(): MotionContract = MotionContract(
     goal = readMotionGoalGeometry(),
     allowPassageYield = stream.boolean(),
-    traversalMode = TraversalMode.entries[stream.int()],
+    traversalMode = stream.ordinal(TraversalMode.entries),
     enableLocalAvoidance = stream.boolean(),
     allowsManeuverFollow = stream.boolean(),
     preparesRouteSuccessor = stream.boolean(),

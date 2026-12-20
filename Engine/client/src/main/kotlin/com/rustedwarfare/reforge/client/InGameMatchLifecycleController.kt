@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.replay.*
+import com.rustedwarfare.reforge.core.sim.replay.ReplayDriver
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
@@ -81,12 +83,19 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             mode = SandboxMode.MEMORY, shareAlliedVision = true, spectatorMode = true, deploymentEnabled = false,
             seatAiDifficulties = scenario.players.associate { it.playerId to SkirmishAiDifficulty.NORMAL },
         ) else options
+        val playback = request.configuration.replay?.let { tape ->
+            val content = requireNotNull(loaded.contentPack).content
+            require(content.fingerprint == tape.identity.contentHash)
+            ReplayDriver(tape, scenario.map, scenario.unitDefinitions)
+        }
         val pendingSession = own(SandboxSession(
             scenario, generationEvidence, effectiveOptions,
             generation = generation, cameraCues = cameraCues,
             singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
             catalogAutoDrive = loaded.catalogEntry,
             restored = resume?.match, restoredView = resume?.view,
+            recording = if (screen.diagnosticsDirectory != null) request.recordingPlan(loaded) else null,
+            playback = playback,
         ))
         resume?.transferToSession()
         if (resume == null) pendingSession.prewarmNavigationTerrains()
@@ -149,7 +158,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             },
             retire = {
                 if (oldGeneration != null) {
-                    flushHotspotSummaryIfReady()
+                    flushHotspotSummaryIfReady(previousSession)
                     screen.saveControls?.release(previousSession)
                     cleanup { screen.closeCommandConsole(oldGeneration) }
                     cleanup { screen.cancelInput(oldGeneration) }
@@ -163,7 +172,10 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 screen.matchStartupNotices = loaded.startupNotices
                 screen.hudEvents.clear()
                 screen.messageStreamState.clear()
-                if (screen.actorsInitialized) screen.settlementOverlay.reset()
+                if (screen.actorsInitialized) {
+                    screen.settlementOverlay.reset()
+                    screen.settlementOverlay.exportRecording = screen.exportRecording.takeIf { pendingSession.recorder != null }
+                }
                 screen.inMatchSettingsOpen = false
                 screen.hudMenuOpen = false
                 screen.hudCoordinator.resetDirtyCaches(clearSnapshot = true)
@@ -299,10 +311,13 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         }
     }
 
-    fun flushHotspotSummaryIfReady() {
+    fun flushHotspotSummaryIfReady(owner: SandboxSession? = screen.session) {
         if (screen.hotspotProfiler.totalMatchFrames <= 0L) return
         screen.diagnosticsDirectory?.let { root ->
-            runCatching { screen.hotspotProfiler.writeManagedSummary(root) }.onFailure { error ->
+            runCatching {
+                val tape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
+                if (tape != null || owner?.recorder == null) ReplayArchive(root).store(screen.hotspotProfiler, tape)
+            }.onFailure { error ->
                 Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)
             }
         }

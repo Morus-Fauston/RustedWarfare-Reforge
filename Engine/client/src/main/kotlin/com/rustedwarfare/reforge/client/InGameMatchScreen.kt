@@ -320,6 +320,7 @@ internal class InGameMatchScreen(
         internal set
     lateinit var messageFeedOverlay: MatchMessageFeedOverlay
         internal set
+    internal var exportRecording: (() -> Boolean)? = null
     lateinit var settlementOverlay: MatchSettlementOverlay
         internal set
     lateinit var minimapActor: Actor

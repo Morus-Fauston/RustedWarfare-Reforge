@@ -409,13 +409,14 @@ fun SimulationContext.requestFormationGroupMove(
 ): GroupMoveRequest? = commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
 
 fun SimulationContext.submitGroupPatrol(action: PatrolAction, plan: GroupMoveRequest): ActionResult =
-    commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+    submitRecorded(action, plan)
 
 fun SimulationContext.submitGroupRallyWait(action: RallyWaitAction, plan: GroupMoveRequest): ActionResult =
-    commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+    submitRecorded(action, plan)
 
 fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveRequest? = null): List<ActionResult> {
     if (actions.isEmpty()) return emptyList()
+    if (readOnlyInput) return actions.map { ActionResult.Rejected(it.actionId, SimulationError("replay-readonly", "Read-only replay")) }
     val batchError = validateCohortBatchEnvelope(actions, group)
     if (batchError != null) {
         return actions.map { ActionResult.Rejected(it.actionId, batchError) }
@@ -446,6 +447,7 @@ fun SimulationContext.submitCohortBatch(actions: List<Action>, group: GroupMoveR
             currentStepState.cohortMissions.sealBatchKey(actor, instanceToken, currentStepState)
         }
     }
+    externalRecorder?.cohort(actions, group, out)
     return out
 }
 

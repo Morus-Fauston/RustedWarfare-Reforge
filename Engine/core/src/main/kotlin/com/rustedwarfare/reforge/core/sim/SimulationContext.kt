@@ -499,6 +499,8 @@ class SimulationContext internal constructor(
         knowledgeStores?.values?.forEach { it.close() }
         knowledgeRules = null
         stepDiagnostics = null
+        recorder = null
+        isReplayWorld = false
         activeWorld = null
         this.scenario = null
         passageAdmission = null
@@ -530,8 +532,20 @@ class SimulationContext internal constructor(
 
     fun submit(action: Action): ActionResult = submitRecorded(action, null)
 
-    private fun submitRecorded(action: Action, plan: GroupMoveRequest?): ActionResult =
-        commands.submit(action, plan).also { stepDiagnostics?.submitted(action, plan, it) }
+    internal var recorder: com.rustedwarfare.reforge.core.sim.replay.ReplayRecorder? = null
+    internal var isReplayWorld = false
+    internal var feedingReplay = false
+    private var advancing = false
+    internal val readOnlyInput get() = isReplayWorld && !advancing && !feedingReplay
+    internal val externalRecorder get() = if (advancing) null else recorder
+
+    internal fun submitRecorded(action: Action, plan: GroupMoveRequest?): ActionResult {
+        if (readOnlyInput) return ActionResult.Rejected(action.actionId, SimulationError("replay-readonly", "Read-only replay"))
+        return commands.submit(action, plan).also {
+            if (!isClosed) externalRecorder?.submitted(action, plan, it)
+            stepDiagnostics?.submitted(action, plan, it)
+        }
+    }
 
     fun submitGroupMove(action: MoveAction, plan: GroupMoveRequest): ActionResult = submitRecorded(action, plan)
 
@@ -649,7 +663,12 @@ class SimulationContext internal constructor(
         injectFailureAfterUpdate: Boolean = false,
         deploy: () -> Unit,
     ): Observation = checkpointBoundary.advance {
-        stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+        advancing = true
+        try {
+            stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+        } finally {
+            advancing = false
+        }
     }
 
     internal val checkpointBoundary = com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointBoundary()
@@ -687,6 +706,8 @@ class SimulationContext internal constructor(
         val initialUpgrades = OrdinaryUpgrades.prepare(nextScenario)
         worldGeneration += 1
         stepDiagnostics = null
+        recorder = null
+        isReplayWorld = false
         activeWorld = WorldHandle("${nextScenario.scenarioId}:$worldGeneration")
         scenario = nextScenario.copy(
             unitDefinitions = Collections.unmodifiableMap(LinkedHashMap(nextScenario.unitDefinitions)),

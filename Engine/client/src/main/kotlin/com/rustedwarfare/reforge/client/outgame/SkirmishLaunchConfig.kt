@@ -421,7 +421,7 @@ internal class SkirmishLaunchConfig private constructor(
             moreRules == other.moreRules &&
             fastBuild == other.fastBuild &&
             isFreeSandbox == other.isFreeSandbox &&
-            seats == other.seats &&
+            seats == other.seats && randomSeed == other.randomSeed &&
             spectatorMode == other.spectatorMode
     }
 
@@ -440,6 +440,7 @@ internal class SkirmishLaunchConfig private constructor(
         result = 31 * result + fastBuild.hashCode()
         result = 31 * result + isFreeSandbox.hashCode()
         result = 31 * result + seats.hashCode()
+        result = 31 * result + randomSeed.hashCode()
         result = 31 * result + spectatorMode.hashCode()
         return result
     }
@@ -685,6 +686,7 @@ internal class SkirmishLobbyState(
     fun selectMapEntry(entry: MapPickerEntry) {
         val mapChanged = entry.id != selectedMap.id
         selectedMap = entry
+        if (mapChanged) beginNextGame()
         if (!freeSandboxMode && mapChanged) {
             val mapped = SkirmishWinMode.mapFromMapDefinition(entry.mapDefinition)
             winMode = mapped.mode
@@ -887,7 +889,13 @@ internal class SkirmishLobbyState(
     }
 
     /** Freezes current lobby state into an immutable [SkirmishLaunchConfig] snapshot. */
-    fun buildLaunchConfig(): SkirmishLaunchConfig = SkirmishLaunchConfig(
+    private var pendingSeed = System.nanoTime()
+
+    fun beginNextGame() {
+        pendingSeed = System.nanoTime()
+    }
+
+    fun buildLaunchConfig(randomSeed: Long = pendingSeed): SkirmishLaunchConfig = SkirmishLaunchConfig(
         mapId = selectedMap.id,
         mapSlug = selectedMap.slug,
         mapDisplayName = selectedMap.localizedTitle(),
@@ -902,7 +910,7 @@ internal class SkirmishLobbyState(
         fastBuild = fastBuild,
         isFreeSandbox = freeSandboxMode,
         seats = mutableSeats.toList(),
-        randomSeed = System.nanoTime(),
+        randomSeed = randomSeed,
         spectatorMode = !freeSandboxMode && spectatorMode,
     )
 }

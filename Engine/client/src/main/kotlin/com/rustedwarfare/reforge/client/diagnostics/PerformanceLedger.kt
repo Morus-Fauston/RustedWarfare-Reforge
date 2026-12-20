@@ -18,6 +18,7 @@ internal class PerformanceLedger(capacity: Int) {
     private var frames = 0
     private val events = Array(64) { Event() }
     private var written = 0L
+    val hasSlowdown get() = written != 0L
     private var belowSince = -1L
     private var previousRate = 0
     private var file: Path? = null

@@ -53,7 +53,7 @@ internal fun StateWriter.writePlayer(value: Player) {
 
 internal fun StateReader.readPlayer(): Player = Player(
     playerId = stream.string(),
-    control = PlayerControl.entries[stream.int()],
+    control = stream.ordinal(PlayerControl.entries),
     teamId = optional { stream.string() },
 )
 
@@ -147,8 +147,8 @@ internal fun StateWriter.writeKnowledgeRules(value: KnowledgeRules) {
 }
 
 internal fun StateReader.readKnowledgeRules(): KnowledgeRules = KnowledgeRules(
-    retention = TerrainRetention.entries[stream.int()],
-    pathSource = PathInformationSource.entries[stream.int()],
+    retention = stream.ordinal(TerrainRetention.entries),
+    pathSource = stream.ordinal(PathInformationSource.entries),
     shareAlliedVision = stream.boolean(),
     initialTerrainKnown = stream.boolean(),
 )
@@ -189,7 +189,7 @@ internal fun StateWriter.writeMatchRulesContract(value: MatchRulesContract) {
 }
 
 internal fun StateReader.readMatchRulesContract(): MatchRulesContract = MatchRulesContract(
-    winMode = MatchWinMode.entries[stream.int()],
+    winMode = stream.ordinal(MatchWinMode.entries),
     incomeMultiplier = stream.float(),
 )
 
