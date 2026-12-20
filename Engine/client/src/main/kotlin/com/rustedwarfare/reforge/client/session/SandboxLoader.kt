@@ -24,8 +24,42 @@ internal fun validateSandboxPack(root: Path, choice: ContentPackChoice): TestSce
     return TestScenarioChoice.fromPack(root, choice, scene)
 }
 
+// The preset loader resolves exactly one map from its root. Record its actual choice without
+// reimplementing its unit rules or probing the filesystem for other possible maps.
+private fun preparePreset(root: Path, choice: ContentPackChoice): PreparedControlledScenario {
+    val selected = mutableListOf<Path>()
+    val sourceRoot = object : Path by root {
+        override fun resolve(other: String): Path = root.resolve(other).also(selected::add)
+    }
+    val scene = contentPackScenario(sourceRoot, choice)
+    val inputs = if (choice.content.openingPack == null) {
+        ScenarioInputs(listOf(selected.single()), useScenarioImages = true)
+    } else ScenarioInputs()
+    return PreparedControlledScenario(scene, emptyList(), inputs)
+}
+
+private fun pairedInputs(choice: TestScenarioChoice): List<Path> {
+    // Only evidence capture needs the paired files outside the package. Revalidate before use.
+    choice.verifyStable()
+    val document = com.badlogic.gdx.utils.JsonReader().parse(readUtf8Text(choice.seed))
+    return listOf(choice.seed) + document.get("testScene").get("files").map { entry ->
+        choice.root.resolve(entry.name).normalize().also { require(it.startsWith(choice.root)) }
+    }
+}
+
 internal data class SandboxPreparationTiming(val startedNanos: Long, val scenarioPreparedNanos: Long,
     val visualsPreparedNanos: Long, val completedNanos: Long)
+
+/** Explicit paths selected by the loader in addition to the already verified content sources. */
+class ScenarioInputs internal constructor(
+    files: List<Path> = emptyList(),
+    val manifest: Path? = null,
+    val absentManifest: Path? = null,
+    val useScenarioImages: Boolean = manifest != null || absentManifest != null,
+    seed: TestScenarioChoice? = null,
+) {
+    val files: List<Path> by lazy { seed?.let(::pairedInputs) ?: files }
+}
 
 data class LoadedSandbox internal constructor(val scenario: Scenario, val visuals: PreparedVisualAssets?, val renderResources: SandboxRenderResources,
                          val contentSources: List<ContentSourceIdentity> = emptyList(), val inputRoot: Path? = null,
@@ -37,7 +71,9 @@ data class LoadedSandbox internal constructor(val scenario: Scenario, val visual
                          internal val seatAiDifficulties: Map<String, SkirmishAiDifficulty> = emptyMap(),
                          internal val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
                          internal val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot),
-                         val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null) {
+                         val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null,
+    val inputs: ScenarioInputs = ScenarioInputs(),
+) {
     internal fun effectiveOptions(baseOpts: SandboxOptions) = baseOpts.copy(
         localPlayerId = this.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
         playerColorOverrides = if (this.playerColorOverrides.isNotEmpty()) this.playerColorOverrides else baseOpts.playerColorOverrides,
@@ -230,7 +266,8 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 inputRoot = root.toAbsolutePath().normalize(),
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
-                startupNotices = built.startupNotices,
+                inputs = ScenarioInputs(listOf(mapPath)),
+            startupNotices = built.startupNotices,
                 resolvedLocalPlayerId = built.localPlayerId,
                 playerColorOverrides = built.playerColorOverrides,
                 seatDisplayNames = built.seatDisplayNames,
@@ -251,9 +288,10 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             val startedNanos = System.nanoTime()
             testScenario?.verifyStable()
             val checked = contentPack?.revalidate()
-            val prepared = if (testScenario != null) PreparedControlledScenario(testScenario.scenario, emptyList())
-                else if (checked != null) PreparedControlledScenario(contentPackScenario(root, checked), emptyList())
-                else load?.let { PreparedControlledScenario(it(root), emptyList()) } ?: ControlledScenario.prepare(root)
+            val prepared = if (testScenario != null && !testScenario.isPackScene) {
+                PreparedControlledScenario(testScenario.scenario, emptyList(), ScenarioInputs(seed = testScenario))
+            } else if (checked != null) preparePreset(root, checked)
+            else load?.let { PreparedControlledScenario(it(root), emptyList()) } ?: ControlledScenario.prepare(root)
             val scene = prepared.scenario
             if (qualify) when (val initialization = SimulationContext.initialize(scene)) {
                 is InitResult.Accepted -> initialization.context.close()
@@ -274,7 +312,8 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             visuals?.verifyForPublication()
             LoadedSandbox(scene, visuals, renderResources, checked?.content?.sources ?: prepared.sources,
                 root.toAbsolutePath().normalize(), checked,
-                SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()))
+                SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
+                inputs = prepared.inputs)
         } }
     }
     fun poll(): Result<Scenario>? = pollPrepared()?.map { it.scenario }

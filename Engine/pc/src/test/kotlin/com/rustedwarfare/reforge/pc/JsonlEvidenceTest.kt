@@ -24,6 +24,11 @@ import com.rustedwarfare.reforge.client.session.SelectionMode
 import com.badlogic.gdx.Input
 
 class JsonlEvidenceTest {
+    private fun assertRun(manifest: JsonValue, run: String) {
+        assertEquals(run, manifest.getString("runId"))
+        for (key in listOf("ticket", "topic", "phase")) assertFalse(manifest.has(key), key)
+    }
+
     /** Build the dedicated single-map sandbox from owned public content. Keep external tileset coverage. */
     private fun stageInput(relative: String, target: Path): Path {
         val source = Path.of(checkNotNull(System.getProperty("public.fixtures.dir"))).resolve(relative)
@@ -59,7 +64,7 @@ class JsonlEvidenceTest {
         return target
     }
 
-    @Test fun siege_construction_evidence_keeps_007_identity_and_binds_the_actual_siege_input() {
+    @Test fun siege_construction_evidence_binds_the_actual_siege_input() {
         val temporary = Files.createTempDirectory("p006-siege-evidence-")
         val inputs = temporary.resolve("input")
         val directory = temporary.resolve("run")
@@ -69,9 +74,7 @@ class JsonlEvidenceTest {
                 "format=rw-reforge.construction-sandbox.v1\nvariant=defense-construction-siege\n")
             JsonlEvidence(directory, "siege-run", inputs).use { sink ->
                 val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-                assertEquals("ENG-P006-007", manifest.getString("ticket"))
-                assertEquals("P006", manifest.getString("phase"))
-                assertEquals("defense-construction-windows-client", manifest.getString("topic"))
+                assertRun(manifest, "siege-run")
                 loadReady(sink, inputs, 1L)
             }
             val rows = records(directory)
@@ -96,16 +99,14 @@ class JsonlEvidenceTest {
         }
     }
 
-    @Test fun defense_construction_evidence_keeps_007_identity_and_records_the_real_loaded_input() {
+    @Test fun defense_construction_evidence_records_the_real_loaded_input() {
         val temporary = Files.createTempDirectory("p006-defense-evidence-")
         try {
             val root = stageInput("maintenance-defense/construction", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "defense-run", root).use { sink ->
                 val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-                assertEquals("ENG-P006-007", manifest.getString("ticket"))
-                assertEquals("P006", manifest.getString("phase"))
-                assertEquals("defense-construction-windows-client", manifest.getString("topic"))
+                assertRun(manifest, "defense-run")
                 assertEquals("defense-run", manifest.getString("runId"))
                 sink.record("load-request") { mapOf("generation" to 7L, "root" to root.toString()) }
                 loadReady(sink, root, 7L)
@@ -124,7 +125,7 @@ class JsonlEvidenceTest {
         } finally { temporary.toFile().deleteRecursively() }
     }
 
-    @Test fun queue_evidence_uses_its_own_ticket_and_binds_every_loaded_input_and_runtime_classpath_entry() {
+    @Test fun queue_evidence_binds_every_loaded_input_and_runtime_classpath_entry() {
         val temporary = Files.createTempDirectory("p006-queue-evidence-")
         val inputs = temporary.resolve("input")
         try {
@@ -133,9 +134,7 @@ class JsonlEvidenceTest {
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "queue-run", inputs).use { sink ->
                 val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-                assertEquals("ENG-P006-006", manifest.getString("ticket"))
-                assertEquals("P006", manifest.getString("phase"))
-                assertEquals("construction-queue-windows-client", manifest.getString("topic"))
+                assertRun(manifest, "queue-run")
                 assertEquals("queue-run", manifest.getString("runId"))
                 assertEquals(System.getProperty("java.version"), manifest.getString("javaVersion"))
                 assertEquals(System.getProperty("os.name"), manifest.getString("osName"))
@@ -312,15 +311,14 @@ class JsonlEvidenceTest {
         } finally { context?.close(); temporary.toFile().deleteRecursively() }
     }
 
-    @Test fun maintenance_evidence_binds_its_real_input_set_and_own_ticket() {
+    @Test fun maintenance_evidence_binds_its_real_input_set() {
         val temporary = Files.createTempDirectory("p006-maintenance-evidence-")
         try {
             val root = stageInput("maintenance-defense/maintenance", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "maintenance-run", root).use { loadReady(it, root, 1L) }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-            assertEquals("ENG-P006-005", manifest.getString("ticket"))
-            assertEquals("building-maintenance-windows-client", manifest.getString("topic"))
+            assertRun(manifest, "maintenance-run")
             val files = records(directory).single { it.getString("kind") == "input-identities" }.get("files").toList()
             val unused = setOf("manifest.json", "p005-corridor.tmx", "p005-sealed.tmx")
             val expected = Files.walk(root).use { paths -> paths.filter { Files.isRegularFile(it) && it.fileName.toString() !in unused }.toList().toSet() }
@@ -328,13 +326,13 @@ class JsonlEvidenceTest {
             for (row in files) assertEquals(evidenceSha256(Path.of(row.getString("path"))), row.getString("sha256"))
         } finally { temporary.toFile().deleteRecursively() }
     }
-    @Test fun economic_upgrades_identify_the_new_ticket_and_every_loaded_input() {
+    @Test fun economic_upgrades_identify_every_loaded_input() {
         val temporary = Files.createTempDirectory("p006-upgrade-evidence-")
         try {
             val root = stageInput("build-economy/upgrades", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "upgrades-run", root).use { loadReady(it, root, 1L) }
-            assertEquals("ENG-P006-004", JsonReader().parse(Files.readString(directory.resolve("manifest.json"))).getString("ticket"))
+            assertRun(JsonReader().parse(Files.readString(directory.resolve("manifest.json"))), "upgrades-run")
             val files = records(directory).single { it.getString("kind") == "input-identities" }.get("files").toList()
             val expected = Files.walk(root).use { paths -> paths.filter {
                 Files.isRegularFile(it) && it.fileName.toString() != "manifest.json" }.toList().toSet() }
@@ -346,13 +344,13 @@ class JsonlEvidenceTest {
         }
     }
 
-    @Test fun economic_construction_records_every_loaded_template_and_image_under_its_own_ticket() {
+    @Test fun economic_construction_records_every_loaded_template_and_image() {
         val temporary = Files.createTempDirectory("p006-economic-evidence-")
         try {
             val root = stageInput("build-economy/economy", temporary.resolve("input"))
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "economic-run", root).use { loadReady(it, root, 1L) }
-            assertEquals("ENG-P006-003", JsonReader().parse(Files.readString(directory.resolve("manifest.json"))).getString("ticket"))
+            assertRun(JsonReader().parse(Files.readString(directory.resolve("manifest.json"))), "economic-run")
             val files = records(directory).single { it.getString("kind") == "input-identities" }.get("files").toList()
             val expected = Files.walk(root).use { paths -> paths.filter {
                 Files.isRegularFile(it) && it.fileName.toString() != "manifest.json" }.toList().toSet() }
@@ -363,7 +361,7 @@ class JsonlEvidenceTest {
         }
     }
 
-    @Test fun factory_construction_records_the_new_ticket_and_the_factory_metadata_hash() {
+    @Test fun factory_construction_records_the_factory_metadata_hash() {
         val temporary = Files.createTempDirectory("p006-factory-evidence-")
         try {
             val root = stageInput("build-economy/factory", temporary.resolve("input"))
@@ -372,7 +370,7 @@ class JsonlEvidenceTest {
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-            assertEquals("ENG-P006-002", manifest.getString("ticket"))
+            assertRun(manifest, "factory-run")
             val files = records(directory).single { it.getString("kind") == "input-identities" }.get("files").toList()
             val factory = root.resolve("units/landFactory.properties")
             assertEquals(evidenceSha256(factory), files.single { it.getString("path") == factory.toString() }.getString("sha256"))
@@ -384,7 +382,7 @@ class JsonlEvidenceTest {
         }
     }
 
-    @Test fun construction_evidence_binds_only_loaded_inputs_and_uses_its_own_ticket() {
+    @Test fun construction_evidence_binds_only_loaded_inputs() {
         val temporary = Files.createTempDirectory("p006-construction-evidence-")
         try {
             val root = stageInput("build-economy/start", temporary.resolve("input"))
@@ -394,8 +392,7 @@ class JsonlEvidenceTest {
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-            assertEquals("ENG-P006-001", manifest.getString("ticket"))
-            assertEquals("P006", manifest.getString("phase"))
+            assertRun(manifest, "construction-run")
             val identities = records(directory).single { it.getString("kind") == "input-identities" }
             assertEquals("p006-construction", identities.getString("scenarioId"))
             assertEquals(root.resolve("construction.properties").toString(), identities.get("sandboxManifest").getString("path"))
@@ -411,7 +408,7 @@ class JsonlEvidenceTest {
         } finally { temporary.toFile().deleteRecursively() }
     }
 
-    @Test fun fixed_defense_evidence_labels_005_and_identifies_every_one_of_the_eighteen_real_inputs() {
+    @Test fun fixed_defense_evidence_identifies_every_one_of_the_eighteen_real_inputs() {
         val temporary = Files.createTempDirectory("p005-defense-evidence-")
         try {
             val root = stageInput("maintenance-defense/point-defense", temporary.resolve("input"))
@@ -421,7 +418,7 @@ class JsonlEvidenceTest {
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-            assertEquals("ENG-P005-005", manifest.getString("ticket"))
+            assertRun(manifest, "defense-run")
             val identities = records(directory).single { it.getString("kind") == "input-identities" }
             assertEquals("p005-point-defense", identities.getString("scenarioId"))
             assertEquals(root.resolve("point-defense.properties").toString(), identities.get("sandboxManifest").getString("path"))
@@ -438,7 +435,7 @@ class JsonlEvidenceTest {
         } finally { temporary.toFile().deleteRecursively() }
     }
 
-    @Test fun fixed_turret_evidence_labels_003_and_identifies_the_twenty_fixed_input_files() {
+    @Test fun fixed_turret_evidence_identifies_the_twenty_fixed_input_files() {
         val temporary = Files.createTempDirectory("p005-turret-evidence-")
         try {
             val root = stageInput("maintenance-defense/turret", temporary.resolve("input"))
@@ -448,8 +445,7 @@ class JsonlEvidenceTest {
                 loadReady(it, root, 1L)
             }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
-            assertEquals("P005", manifest.getString("phase"))
-            assertEquals("ENG-P005-003", manifest.getString("ticket"))
+            assertRun(manifest, "turret-run")
             val identities = records(directory).single { it.getString("kind") == "input-identities" }
             assertEquals("p005-turret", identities.getString("scenarioId"))
             assertEquals(root.resolve("turret.properties").toString(), identities.get("sandboxManifest").getString("path"))
@@ -532,16 +528,14 @@ class JsonlEvidenceTest {
     private fun records(directory: Path): List<JsonValue> =
         Files.readAllLines(directory.resolve("reforge/client-diagnostic.jsonl")).map { JsonReader().parse(it) }
 
-    @Test fun we02_new_windows_manifest_labels_the_current_phase_and_preserves_the_diagnostic_schema() {
+    @Test fun we02_new_windows_manifest_preserves_the_diagnostic_schema() {
         val temporary = Files.createTempDirectory("reforge-windows-evidence-test-")
         try {
             val directory = temporary.resolve("run")
             JsonlEvidence(directory, "test-run", temporary.resolve("inputs")).use { }
             val manifest = JsonReader().parse(Files.readString(directory.resolve("manifest.json")))
             assertEquals("p001.windows-diagnostic.v1", manifest.getString("format"))
-            assertEquals("P002", manifest.getString("phase"))
-            assertEquals("ENG-P002-009", manifest.getString("ticket"))
-            assertEquals("03-windows-client", manifest.getString("topic"))
+            assertRun(manifest, "test-run")
             assertEquals("test-run", manifest.getString("runId"))
             assertFalse(manifest.getBoolean("originalGameExecuted"))
             assertEquals("not-evaluated", manifest.getString("compatibilityVerdict"))
@@ -655,12 +649,60 @@ class JsonlEvidenceTest {
         }
     }
 
+    @Test fun preparationFreezesHashesBeforePublicationAndRejectsMissingInputs() {
+        val temp = Files.createTempDirectory("identity-")
+        val root = fixture(temp.resolve("inputs"))
+        val directory = temp.resolve("run")
+        val file = root.resolve("sandbox.properties")
+        val expected = evidenceSha256(file)
+        val loaded = load(root)
+        JsonlEvidence(directory, "frozen", root).use { sink ->
+            val publish = sink.prepareLoadReady(9L, loaded)
+            assertTrue(records(directory).isEmpty())
+            Files.move(file, root.resolve("unavailable"))
+            assertFailsWith<IllegalArgumentException> { sink.prepareLoadReady(10L, loaded) }
+            assertTrue(records(directory).isEmpty())
+            publish()
+        }
+        val rows = records(directory)
+        assertEquals(listOf("load-ready", "input-identities"), rows.map { it.getString("kind") })
+        for (row in rows) {
+            assertEquals(9L, row.getLong("generation"))
+            assertEquals("frozen", row.getString("runId"))
+            assertEquals(loaded.scenario.scenarioId, row.getString("scenarioId"))
+        }
+        assertEquals(expected, rows.last().get("sandboxManifest").getString("sha256"))
+    }
+
     private fun loadReady(sink: ClientEvidence, root: Path, generation: Long) {
+        sink.recordLoadReady(generation, load(root))
+    }
+
+    @Test fun preparationCannotIgnoreWindowWriterFailure() {
+        val loaded = load(fixture(Files.createTempDirectory("prepare-io-").resolve("inputs")))
+        val fault = java.io.IOException("disk full")
+        val window = WindowEvidence(ClientEvidence { _, _ -> throw fault }) {}
+        window.acceptRecord("load-graphics-ready", emptyMap())
+        assertEquals(fault, assertFailsWith<java.io.IOException> { window.prepareLoadReady(10, loaded) })
+    }
+
+    @Test fun seedIncludesItsPairedMapOutsideThePackage() {
+        val seed = Path.of(checkNotNull(System.getProperty("public.fixtures.dir"))).parent.resolve("scenarios/phase-six-a-json.json")
+        val choice = com.rustedwarfare.reforge.client.outgame.TestScenarioChoice.open(seed)
+        val loaded = load(choice.root) { it.requestTestScenario(choice) }
+        val output = Files.createTempDirectory("seed-log-").resolve("run")
+        JsonlEvidence(output, "seed", choice.root).use { it.recordLoadReady(1L, loaded) }
+        val files = records(output).last().get("files").map { Path.of(it.getString("path")) }
+        assertTrue(choice.root.resolve("maps/phase-six-a.tmx") in files)
+        assertTrue(choice.seed in files)
+    }
+
+    private fun load(root: Path, request: (SandboxLoader) -> Unit = { it.request(root) }): com.rustedwarfare.reforge.client.session.LoadedSandbox {
         SandboxLoader().use { loader ->
-            loader.request(root)
+            request(loader)
             val deadline = System.nanoTime() + 5_000_000_000
             while (System.nanoTime() < deadline) {
-                loader.pollPrepared()?.let { sink.recordLoadReady(generation, it.getOrThrow()); return }
+                loader.pollPrepared()?.let { return it.getOrThrow() }
                 Thread.sleep(5)
             }
             error("Sandbox loader did not complete within five seconds")

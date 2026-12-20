@@ -257,6 +257,9 @@ internal class MatchLaunchCoordinator(
     // Keep the current world, generation and controls until the loader has rechecked
     // all sources and prepared the replacement. A failed load must leave a playable game.
     private var replacement: SandboxLoad? = null
+    private val expectedLoad get() = replacement ?: pendingLoad
+    internal var postActivationFailure: Throwable? = null
+        private set
     val preparingReplacement get() = replacement != null
 
     fun resumeSave(game: SavedGame) {
@@ -275,10 +278,11 @@ internal class MatchLaunchCoordinator(
     }
 
     fun cancelReplacement() {
-        val game = replacement?.resume ?: return
+        val cancelled = replacement ?: return
         replacement = null
+        launch.cancelReplacement(cancelled)
         loader.cancel()
-        game.close()
+        cancelled.resume?.close()
         loading = false
         loadingDrawn = false
     }
@@ -367,17 +371,20 @@ internal class MatchLaunchCoordinator(
                 launch.reopen()
             }
             val acceptedNanos = System.nanoTime()
-            closeMatchResources()
-            resetMenuDrawn()
+            if (inGameScreen.hasSession) {
+                replacement = request
+            } else {
+                pendingLoad = request
+                generation = request.generation
+                activeRoot = request.configuration.root
+                resetMenuDrawn()
+                appShell.beginLoading()
+            }
             rebuildGeneration = request.generation.takeIf { rebuilt != null }
-            pendingLoad = request
-            generation = request.generation
-            activeRoot = request.configuration.root
             loadingStartedNanos = acceptedNanos
             loading = true
             loadingDrawn = false
             loadError = null
-            appShell.beginLoading()
             if (outGameShell.screensInitialized) {
                 outGameShell.matchLoadingScreen.beginLoading(
                     summary = buildCurrentLoadingSummary(request),
@@ -387,7 +394,7 @@ internal class MatchLaunchCoordinator(
             outGameShell.invalidate()
             evidence.record("load-request") {
                 mapOf(
-                    "generation" to generation, "root" to activeRoot.toString(),
+                    "generation" to request.generation, "root" to request.configuration.root.toString(),
                     "acceptedNanos" to acceptedNanos, "menuEpoch" to getMenuEpoch(),
                     "mode" to request.configuration.options.mode.name,
                     "shareAlliedVision" to request.configuration.options.shareAlliedVision,
@@ -418,83 +425,84 @@ internal class MatchLaunchCoordinator(
             outGameShell.matchLoadingScreen.progress = holdLoadingProgressOverride ?: computeLiveLoadProgress()
         }
         if (loading && loadingDrawn && holdLoadingProgressOverride == null) {
-            loader.pollPrepared()?.fold(
-                onSuccess = { loaded ->
-                    try {
-                        val request = replacement ?: pendingLoad ?: return@fold
-                        inGameScreen.activateLoadedMatch(
-                            loaded = loaded,
-                            request = request,
-                            generation = request.generation,
-                            activeRoot = request.configuration.root,
-                            onResourcesPrepared = { beginActivation(request) },
-                            resolvedMatchTheme = composeUiThemeForVisuals(loaded.visuals),
-                            battlefieldWidth = battlefieldWidth,
-                            battlefieldHeight = battlefieldHeight,
-                            viewport = viewport,
-                            activeDisplayName = request.configuration.resumedMap?.let { request.configuration.skirmishMapName } ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
-                                ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
-                            followScriptedCamera = nextLoadFollowScriptedCamera,
-                            visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
-                            onRememberVisualsAndTheme = { preparedLoaded ->
-                                preparedLoaded.visuals?.let { visualState?.rememberPublished(it, preparedLoaded.contentPack) }
-                                if (initialUiThemePacks.isEmpty()) {
-                                    preparedLoaded.visuals?.let(onApplyLoadedMatchVisualTheme)
-                                }
-                            },
-                            onCompleteLaunchGeneration = {
-                                check(launch.complete(request.generation)) { "Cancelled load generation" }
-                                pendingLoad = null
-                            },
-                        )
-                        appShell.enterMatch()
-                        inGameScreen.saveControls?.activated(request, loaded.contentPack)
-                        val activated = loaded.contentPack
-                        if (outGameShell.screensInitialized) {
-                            outGameShell.settingsScreen.contentPackManager.activeFingerprint = activated?.content?.fingerprint
+            val request = expectedLoad ?: return
+            val loaded = loader.pollPrepared()?.getOrElse { failure ->
+                if (request === expectedLoad) failLoad(failure)
+                return
+            } ?: return
+            try {
+                val prepared = inGameScreen.lifecycleController.prepare(
+                    loaded = loaded,
+                    request = request,
+                    generation = request.generation,
+                    activeRoot = request.configuration.root,
+                    resolvedMatchTheme = composeUiThemeForVisuals(loaded.visuals),
+                    battlefieldWidth = battlefieldWidth,
+                    battlefieldHeight = battlefieldHeight,
+                    viewport = viewport,
+                    activeDisplayName = request.configuration.resumedMap?.let { request.configuration.skirmishMapName }
+                        ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
+                        ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
+                    followScriptedCamera = nextLoadFollowScriptedCamera,
+                    visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
+                    prepareTheme = {
+                        if (request === expectedLoad && initialUiThemePacks.isEmpty()) {
+                            loaded.visuals?.let(onApplyLoadedMatchVisualTheme)
                         }
-                        if (activated != null && (request.generation == rebuildGeneration ||
-                                request.configuration.testScenario?.isPackScene == true)
-                        ) {
-                            evidence.record("sandbox-content-rebuild") {
-                                mapOf("generation" to request.generation, "scenario" to loaded.scenario.scenarioId,
-                                    "fingerprint" to activated.content.fingerprint, "unitId" to activated.unitId)
-                            }
-                        }
+                    },
+                    onInstalled = {
+                        generation = request.generation
+                        activeRoot = request.configuration.root
+                        lastSkirmishLaunchConfig = request.configuration.skirmishLaunchConfig
+                        replacement = null
+                        pendingLoad = null
                         loading = false
-                        outGameShell.invalidate()
-                    } catch (failure: Exception) {
-                        failLoad(failure)
+                        loadingDrawn = false
+                        postActivationFailure = null
+                    },
+                    onActivated = { finishActivation(request, loaded) },
+                )
+                launch.activate(expectedLoad?.generation, prepared)
+            } catch (failure: Exception) {
+                when {
+                    request === expectedLoad -> failLoad(failure)
+                    generation == request.generation && inGameScreen.hasSession -> {
+                        // The new session is already owned by the screen. Never take the pending-load failure path.
+                        postActivationFailure = failure
+                        Gdx.app?.error("match-activation", "Post-activation work failed for generation $generation", failure)
                     }
-                },
-                onFailure = { failLoad(it) },
-            )
+                }
+            }
         }
     }
 
-    private fun beginActivation(request: SandboxLoad) {
-        if (replacement === request) {
-            launch.beginReplacement(request)
-            replacement = null
-            qualification.cancel()
-            appShell.returnToLobby()
-            closeMatchResources()
-            lastSkirmishLaunchConfig = request.configuration.skirmishLaunchConfig
-            generation = request.generation
-            activeRoot = request.configuration.root
-            pendingLoad = request
-            appShell.beginLoading()
-        }
+    private fun finishActivation(request: SandboxLoad, loaded: LoadedSandbox) {
+        qualification.cancel()
+        cancelStageFocusAndDropdowns()
+        appShell.enterMatch()
+        val activated = loaded.contentPack
+        inGameScreen.saveControls?.activated(request, activated)
         if (outGameShell.screensInitialized) {
             outGameShell.settingsScreen.dismissAllModals()
             outGameShell.settingsScreen.inMatchMode = false
+            outGameShell.settingsScreen.contentPackManager.activeFingerprint = activated?.content?.fingerprint
+        }
+        loaded.visuals?.let { visualState?.rememberPublished(it, activated) }
+        outGameShell.invalidate()
+        if (activated != null && (request.generation == rebuildGeneration ||
+                request.configuration.testScenario?.isPackScene == true)
+        ) {
+            evidence.record("sandbox-content-rebuild") {
+                mapOf("generation" to request.generation, "scenario" to loaded.scenario.scenarioId,
+                    "fingerprint" to activated.content.fingerprint, "unitId" to activated.unitId)
+            }
         }
     }
 
     fun leaveMatch() {
         val cancelled = loading
         val released = inGameScreen.hasSession
-        if (released) inGameScreen.saveControls?.auto(leaving = true)
+        if (released && !cancelled) inGameScreen.saveControls?.auto(leaving = true)
         val previousGeneration = generation
         closeMatchResources()
         if (catalogSelectedByFreeSandbox) {
@@ -505,7 +513,7 @@ internal class MatchLaunchCoordinator(
         launch.configure(launch.configuration.copy(options = launch.configuration.options.copy(deploymentEnabled = false)))
         if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
         if (visualState?.busy == true) visualState.cancel()
-        if (cancelled) appShell.cancelLoading() else appShell.returnToLobby()
+        if (cancelled && !released) appShell.cancelLoading() else appShell.returnToLobby()
         syncStartupPageFromShell(appShell.currentRoute)
         outGameShell.invalidate()
         resetMenuDrawn()

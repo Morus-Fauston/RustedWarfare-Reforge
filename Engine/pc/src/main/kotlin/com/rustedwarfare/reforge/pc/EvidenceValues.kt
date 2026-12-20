@@ -16,3 +16,9 @@ internal fun evidenceSha256(path: Path): String {
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
+
+/** Resolve against the supplied process directory only. File reads belong to the writer's preparation. */
+internal fun captureRuntimeIdentity(classpath: String, cwd: Path): List<Path> {
+    require(cwd.isAbsolute) { "An absolute process directory is required" }
+    return classpath.split(java.io.File.pathSeparator).map { cwd.resolve(it).normalize() }
+}

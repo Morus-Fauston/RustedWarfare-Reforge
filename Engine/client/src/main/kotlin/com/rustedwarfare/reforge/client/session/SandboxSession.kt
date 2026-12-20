@@ -439,7 +439,8 @@ class SandboxSession(
             diagnosticTracker.ingestPlayer(initial.observation)
             capture("initial")
         } catch (failure: Exception) {
-            context.close()
+            // A restored host stays with its SavedGame until construction succeeds.
+            if (restored == null) preserveFailure(failure) { commandHost.close() }
             isOpen = false
             throw failure
         }

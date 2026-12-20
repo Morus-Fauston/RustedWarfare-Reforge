@@ -183,7 +183,7 @@ internal class InGameMatchScreen(
 
     private val actorFactory = InGameMatchActorFactory(this)
     private val renderPipeline = InGameMatchRenderPipeline(this)
-    private val lifecycleController = InGameMatchLifecycleController(this)
+    internal val lifecycleController = InGameMatchLifecycleController(this)
 
     internal fun clearTouchPreviewIfReady() {
         touchOwnership.clearAll()
@@ -486,38 +486,6 @@ internal class InGameMatchScreen(
         activeGenerationProvider = activeGenerationProvider,
         onOutGameEscapeOrBack = onOutGameEscapeOrBack,
         onOutGameKeyDown = onOutGameKeyDown,
-    )
-
-    fun activateLoadedMatch(
-        loaded: LoadedSandbox,
-        request: SandboxLoad,
-        generation: Long,
-        activeRoot: Path,
-        resolvedMatchTheme: UiTheme,
-        battlefieldWidth: Float,
-        battlefieldHeight: Float,
-        viewport: ScreenViewport,
-        activeDisplayName: String,
-        followScriptedCamera: Boolean,
-        visualSettingsDiagnostics: Map<String, Any?>,
-        onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
-        onResourcesPrepared: () -> Unit,
-        onCompleteLaunchGeneration: () -> Unit,
-    ) = lifecycleController.activateLoadedMatch(
-        loaded = loaded,
-        request = request,
-        generation = generation,
-        activeRoot = activeRoot,
-        resolvedMatchTheme = resolvedMatchTheme,
-        battlefieldWidth = battlefieldWidth,
-        battlefieldHeight = battlefieldHeight,
-        viewport = viewport,
-        activeDisplayName = activeDisplayName,
-        followScriptedCamera = followScriptedCamera,
-        visualSettingsDiagnostics = visualSettingsDiagnostics,
-        onRememberVisualsAndTheme = onRememberVisualsAndTheme,
-        onResourcesPrepared = onResourcesPrepared,
-        onCompleteLaunchGeneration = onCompleteLaunchGeneration,
     )
 
     fun stepSimulation(paused: Boolean, loading: Boolean, generation: Long): Boolean =
@@ -856,6 +824,7 @@ internal class InGameMatchScreen(
 
     internal fun recordCameraJoystick(event: String, pointer: Int?, generation: Long, systemPointer: Int? = null) {
         evidence.record("camera-joystick") {
+            if (session?.generation != generation) return@record mapOf("event" to event, "generation" to generation)
             val map = graphics?.projection
             mapOf(
                 "event" to event, "generation" to generation, "stepIndex" to session?.observation?.stepIndex,

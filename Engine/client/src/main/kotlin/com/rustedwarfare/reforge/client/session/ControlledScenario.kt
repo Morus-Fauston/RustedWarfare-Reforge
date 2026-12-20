@@ -21,19 +21,37 @@ object ControlledScenario {
 
     internal fun prepare(root: Path): PreparedControlledScenario {
         val content = mutableListOf<LoadedUnitContent>()
-        val scenario = load(root, content)
-        return PreparedControlledScenario(scenario, content).also { it.verifyStable() }
+        checkCancellation()
+        val selection = listOf(
+            "construction" to ::loadConstruction, "patrol" to ::loadPatrol, "upgrade" to ::loadUpgrade,
+            "point-defense" to ::loadPointDefense, "turret" to ::loadTurret,
+            "production" to ::loadProduction, "combat" to ::loadCombat,
+        ).firstOrNull { Files.exists(root.resolve("${it.first}.properties"), NOFOLLOW_LINKS) }
+        val scenario = selection?.second?.invoke(root, content) ?: loadMovement(root)
+        val marker = root.resolve("${selection?.first ?: "sandbox"}.properties")
+        val manifest = marker.takeIf { selection != null || Files.exists(it, NOFOLLOW_LINKS) }
+        // The fixed fixture loader owns this input layout. Diagnostics never infer it from unit abilities.
+        val files = buildList {
+            add(root.resolve("maps/p001-controlled.tmx"))
+            if (selection == null) {
+                add(root.resolve("tilesets/p001-ground.tsx"))
+                add(root.resolve("tilesets/p001-rock.tsx"))
+                add(root.resolve("units/weaponless_tank.ini"))
+            } else {
+                root.resolve("tilesets/p005-terrain.tsx").takeIf { Files.isRegularFile(it) }?.let(::add)
+                if (selection.first !in setOf("combat", "construction")) {
+                    add(root.resolve("production.properties"))
+                    for (map in listOf("p005-corridor.tmx", "p005-sealed.tmx")) {
+                        root.resolve("maps/$map").takeIf { Files.isRegularFile(it) }?.let(::add)
+                    }
+                }
+            }
+        }
+        val inputs = ScenarioInputs(files, manifest, marker.takeIf { manifest == null })
+        return PreparedControlledScenario(scenario, content, inputs).also { it.verifyStable() }
     }
 
-    private fun load(root: Path, content: MutableList<LoadedUnitContent>): Scenario {
-        checkCancellation()
-        if (Files.exists(root.resolve("construction.properties"), NOFOLLOW_LINKS)) return loadConstruction(root, content)
-        if (Files.exists(root.resolve("patrol.properties"), NOFOLLOW_LINKS)) return loadPatrol(root, content)
-        if (Files.exists(root.resolve("upgrade.properties"), NOFOLLOW_LINKS)) return loadUpgrade(root, content)
-        if (Files.exists(root.resolve("point-defense.properties"), NOFOLLOW_LINKS)) return loadPointDefense(root, content)
-        if (Files.exists(root.resolve("turret.properties"), NOFOLLOW_LINKS)) return loadTurret(root, content)
-        if (Files.exists(root.resolve("production.properties"), NOFOLLOW_LINKS)) return loadProduction(root, content)
-        if (Files.exists(root.resolve("combat.properties"), NOFOLLOW_LINKS)) return loadCombat(root, content)
+    private fun loadMovement(root: Path): Scenario {
         val map = when (val result = ContentLoader.loadMap(root.resolve("maps/p001-controlled.tmx"))) {
             is ContentResult.Success -> result.value
             is ContentResult.Failure -> error(result.error.describe())
@@ -353,7 +371,11 @@ object ControlledScenario {
     }
 }
 
-internal class PreparedControlledScenario(val scenario: Scenario, content: List<LoadedUnitContent>) {
+internal class PreparedControlledScenario(
+    val scenario: Scenario,
+    content: List<LoadedUnitContent>,
+    val inputs: ScenarioInputs = ScenarioInputs(),
+) {
     private val loads = content.toList()
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(loads.flatMap { it.sources }.distinct())
 
