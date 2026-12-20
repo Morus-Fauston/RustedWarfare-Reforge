@@ -10,7 +10,6 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
-import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.DigestOutputStream
@@ -23,11 +22,11 @@ import java.util.zip.GZIPOutputStream
 
 internal object SaveEnvelope {
     private const val MAGIC = 0x5257524553415645L // RWRESAVE
-    private const val FORMAT = 1
+    private const val FORMAT = 2
     private const val MAX_HEADER = 65536
     private const val MAX_COMPRESSED = 64 shl 20
     private const val MAX_RAW = 256 shl 20
-    private const val FIXED = 16L + 4 + 4 + 32
+    private const val FIXED_OVERHEAD_BYTES = 16L + 4 + 4 + 32
     private const val MIN_GZIP = 20
 
     class UnsupportedFormat : Exception()
@@ -57,38 +56,53 @@ internal object SaveEnvelope {
         channel.force(true)
     }
 
-    private fun header(data: DataInputStream, size: Long, slot: String): SaveSlotHeader {
+    private class Header(val value: SaveSlotHeader, val length: Int)
+
+    private fun header(data: DataInputStream, size: Long, slot: String): Header {
         val prefix = ByteBuffer.wrap(ByteArray(16).also(data::readFully))
         require(prefix.long == MAGIC)
         if (prefix.int != FORMAT) throw UnsupportedFormat()
         val length = prefix.int
-        require(length in 1..MAX_HEADER && size - FIXED - length in MIN_GZIP..MAX_COMPRESSED)
-        return SaveSlotHeader.decode(ByteArray(length).also(data::readFully)).also { require(it.slotId == slot) }
+        require(length in 1..MAX_HEADER && size - FIXED_OVERHEAD_BYTES - length in MIN_GZIP..MAX_COMPRESSED)
+        val value = SaveSlotHeader.decode(ByteArray(length).also(data::readFully))
+        require(value.slotId == slot)
+        return Header(value, length)
     }
 
     fun scan(path: Path, slot: String): SaveSlotHeader =
         FileChannel.open(path).use { channel ->
-            header(DataInputStream(Channels.newInputStream(channel)), channel.size(), slot)
+            header(DataInputStream(Channels.newInputStream(channel)), channel.size(), slot).value
         }
 
-    /** Verify the entire envelope before invoking a decoder or mounting a world. */
-    fun verify(path: Path, slot: String): Pair<SaveSlotHeader, ByteArray> =
-        Files.newInputStream(path).buffered().use { stream ->
-            val hash = MessageDigest.getInstance("SHA-256")
-            val digest = DigestInputStream(stream, hash)
-            val crc = CRC32()
-            val data = DataInputStream(CheckedInputStream(digest, crc))
-            val size = Files.size(path)
-            val header = header(data, size, slot)
-            val length = data.readInt()
-            require(length in MIN_GZIP..MAX_COMPRESSED && size - FIXED - length in 1..MAX_HEADER)
-            val payload = ByteArray(length).also(data::readFully)
-            val expected = crc.value.toInt()
-            require(data.readInt() == expected)
-            digest.on(false)
-            require(hash.digest().contentEquals(ByteArray(32).also(data::readFully)) && data.read() == -1)
-            header to payload
+    fun verify(path: Path, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> =
+        FileChannel.open(path).use { verify(it, slot, retainPayload) }
+
+    /** The caller owns the fresh handle. A rename during verification cannot change the file we read. */
+    fun verify(channel: FileChannel, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> {
+        val size = channel.size()
+        val hash = MessageDigest.getInstance("SHA-256")
+        val digest = DigestInputStream(Channels.newInputStream(channel).buffered(), hash)
+        val crc = CRC32()
+        val data = DataInputStream(CheckedInputStream(digest, crc))
+        val header = header(data, size, slot)
+        val length = data.readInt()
+        require(length.toLong() == size - FIXED_OVERHEAD_BYTES - header.length)
+        val payload = if (retainPayload) ByteArray(length).also(data::readFully) else {
+            val buffer = ByteArray(32 * 1024)
+            var remaining = length
+            while (remaining > 0) {
+                val count = minOf(buffer.size, remaining)
+                data.readFully(buffer, 0, count)
+                remaining -= count
+            }
+            null
         }
+        val expected = crc.value.toInt()
+        require(data.readInt() == expected)
+        digest.on(false)
+        require(hash.digest().contentEquals(ByteArray(32).also(data::readFully)) && data.read() == -1)
+        return header.value to payload
+    }
 
     fun <T> decode(payload: ByteArray, read: CheckpointReader.() -> T): T {
         val gzip = GZIPInputStream(payload.inputStream(), 65536)

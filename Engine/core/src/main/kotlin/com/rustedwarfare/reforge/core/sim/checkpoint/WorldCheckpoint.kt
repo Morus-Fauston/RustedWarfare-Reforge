@@ -50,7 +50,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeSurvey(state.driverPassages)
             writePublication(state)
             optional(host) { writeHost(it) }
-            optional(attachment) { stream.list(it.bytes.asList()) { byte -> int(byte.toInt()) } }
+            optional(attachment) { stream.values(it.bytes) }
         }
     }
 }
@@ -90,7 +90,7 @@ fun CheckpointReader.readWorld(
         readPublication(context)
         state.validate(input)
         val host = optional { readHost(context) }
-        val view = optional { ClientViewAttachment(stream.list { int().toByte() }.toByteArray()) }
+        val view = optional { ClientViewAttachment(stream.readByteArray()) }
         RestoredMatch(context, view, host)
     } catch (failure: Throwable) {
         context.close()

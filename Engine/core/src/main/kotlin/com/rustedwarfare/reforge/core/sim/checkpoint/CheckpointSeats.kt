@@ -42,7 +42,7 @@ internal fun StateWriter.writeSeats(host: AiSessionHost) {
             is CheckpointAiController -> {
                 int(2)
                 string(controller.id)
-                list(controller.saveState().asList()) { int(it.toInt()) }
+                values(controller.saveState())
             }
             else -> error("Controller has no checkpoint support")
         }
@@ -71,7 +71,7 @@ internal fun StateReader.readSeats(host: AiSessionHost, plugins: (String) -> Che
                 val controller = requireNotNull(plugins(id))
                 require(controller.id == id)
                 host.registerAiController(world, player, controller)
-                controller.restoreState(list { int().toByte() }.toByteArray())
+                controller.restoreState(readByteArray())
             }
             else -> error("Unknown controller")
         }

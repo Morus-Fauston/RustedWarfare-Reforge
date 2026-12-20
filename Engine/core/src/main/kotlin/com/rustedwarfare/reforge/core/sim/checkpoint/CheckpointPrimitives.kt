@@ -47,12 +47,33 @@ internal fun CheckpointWriter.values(items: DoubleArray) {
 
 internal fun CheckpointReader.readDoubleArray() = DoubleArray(gridCount()) { double() }
 
-internal fun CheckpointWriter.values(items: ShortArray) {
-    gridCount(items.size)
-    for (value in items) int(value.toInt())
+private inline fun ShortArray.blocks(transfer: (ByteArray, java.nio.ShortBuffer, Int, Int) -> Unit) {
+    if (isEmpty()) return
+    val bytes = ByteArray(minOf(size, 4096) * 2)
+    val words = java.nio.ByteBuffer.wrap(bytes).asShortBuffer()
+    var offset = 0
+    while (offset < size) {
+        val count = minOf(words.capacity(), size - offset)
+        (words as java.nio.Buffer).clear()
+        transfer(bytes, words, offset, count)
+        offset += count
+    }
 }
 
-internal fun CheckpointReader.readShortArray() = ShortArray(gridCount()) { int().toShort() }
+internal fun CheckpointWriter.values(items: ShortArray) {
+    gridCount(items.size)
+    items.blocks { bytes, words, offset, count ->
+        words.put(items, offset, count)
+        block(bytes, count * 2)
+    }
+}
+
+internal fun CheckpointReader.readShortArray() = ShortArray(gridCount()).also { items ->
+    items.blocks { bytes, words, offset, count ->
+        block(bytes, count * 2)
+        words.get(items, offset, count)
+    }
+}
 
 internal fun CheckpointWriter.values(items: BooleanArray) {
     gridCount(items.size)
@@ -62,8 +83,9 @@ internal fun CheckpointWriter.values(items: BooleanArray) {
 internal fun CheckpointReader.readBooleanArray() = BooleanArray(gridCount()) { boolean() }
 
 internal fun CheckpointWriter.values(items: ByteArray) {
+    require(items.size <= 1_000_000)
     gridCount(items.size)
-    for (value in items) int(value.toInt())
+    block(items, items.size)
 }
 
-internal fun CheckpointReader.readByteArray() = ByteArray(gridCount()) { int().toByte() }
+internal fun CheckpointReader.readByteArray() = ByteArray(gridCount().also { require(it <= 1_000_000) }).also { block(it, it.size) }
