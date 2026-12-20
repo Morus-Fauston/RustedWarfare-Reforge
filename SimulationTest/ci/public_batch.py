@@ -149,23 +149,48 @@ def schedule(plan, total, mechanisms, weights):
     return batches+cases, loads+costs
 
 
-def gradle_budget(args, tasks, execution):
+def task_cost(nodes, weights, forks):
+    """Only different classes can run in separate forks of the same Test task."""
+    classes = defaultdict(int)
+    for node in nodes:
+        owner = node['owner']
+        prefix = node['module']+'/'+owner+'/'
+        if node.get('scenario'):
+            classes[owner] += sum(weights.get(prefix+case, 100) for case in node['cases'])
+        else:
+            classes[owner] = weights.get(prefix, 100)
+    lanes = [0]*forks
+    for cost in sorted(classes.values(), reverse=True):
+        lanes[lanes.index(min(lanes))] += cost
+    return max(lanes)
+
+
+def execution_budget(args, tasks, execution=True):
     profile = args.profile
-    resident = profile['maxResidentJvms']
+    resident = min(profile['maxResidentJvms'],profile['hardMaxResidentJvms'])
     worker_limit = profile['maxTestWorkers' if execution else 'maxBuildWorkers']
-    workers = min(args.gradle_workers, worker_limit, resident)
+    static = getattr(args,'schedule_mode','unified') == 'static'
+    workers = min(args.gradle_workers or (4 if static else worker_limit), worker_limit, resident)
+    concurrency = min(workers, profile['maxConcurrentTestTasks'] or workers)
+    if not execution:
+        return workers, concurrency, {}
+    modules = sorted({task.split(':')[1] for task in tasks})
+    cap = min(args.test_forks or (2 if static else profile['maxTestForks']), profile['maxTestForks'], workers)
+    forks = allocate_module_test_forks(modules, cap, max_resident_jvms=resident, max_concurrent_tasks=concurrency)
+    if static and 'scenario-test' in forks:
+        forks['scenario-test'] = 1
+    if 'android' in forks:
+        forks['android'] = 1
+    return workers, concurrency, forks
+
+
+def gradle_budget(args, tasks, execution):
+    workers, concurrency, forks = execution_budget(args, tasks, execution)
     options = [f'--max-workers={workers}']
     if execution:
-        # A per-module cap alone cannot bound parallel Test tasks in different projects.
-        concurrency = min(workers, profile['maxConcurrentTestTasks'] or workers)
         options.append(f'-Preforge.test.maxConcurrentTasks={concurrency}')
-        modules = [task.split(':')[1] for task in tasks]
-        forks = allocate_module_test_forks(
-            modules, min(args.test_forks or 2, profile['maxTestForks'], workers),
-            max_resident_jvms=resident, max_concurrent_tasks=concurrency,
-        )
         options.extend(f'-P{module}.test.maxParallelForks={forks[module]}'
-                       for module in modules if module in ('core', 'client', 'research'))
+                       for module in sorted(forks) if module not in ('pc','android'))
     return options
 
 
@@ -229,16 +254,20 @@ def prepare_quick(run):
     (run/'execution.txt').write_text(execution, encoding='ascii')
 
 
+def test_weights():
+    weights = load(CI/'durations.json')
+    for module, times in load(CI/'public_mechanism_timings.json')['jvmSeconds'].items():
+        for owner, seconds in times.items():
+            weights[f'{module}/{owner}/'] = max(1, round(seconds * 1000))
+    return weights
+
+
 def build_plan(args, mods, run, out, digest):
     methods = [r for m in mods for r in inventory(m,(run/m/'plan.tsv').read_text(encoding='utf8'))]
     methods.sort(key=identity)
     save(out/'inventory.json',methods)
     plan = selections(args,methods)
-    weights = load(CI/'durations.json')
-    for module, times in load(CI/'public_mechanism_timings.json')['jvmSeconds'].items():
-        module = 'scenario-test' if module == 'tools' else module
-        for owner, seconds in times.items():
-            weights[f'{module}/{owner}/'] = max(1, round(seconds * 1000))
+    weights = test_weights()
     shards,loads = schedule(plan,args.shards,args.mechanism_shards,weights)
     selection = dict(plan=plan, shards=shards, loads=loads, digest=digest, batch=batch_identity(),
                      inventory=fingerprint(methods))
@@ -306,9 +335,47 @@ class Batch:
             require('SCENARIO_WRITES jsonlBytes=0 witnessed=true' in log, 'missing zero-write witness')
         yield from self.collect(folder, modules, fixture, nodes, digest, execution)
 
-    def collect(self, folder, modules, fixture, nodes, digest, execution):
+    def unified(self, idx, groups, selection):
+        jobs = {}
+        for group, nodes in sorted(groups.items()):
+            fixture, environment, tag = group
+            execution = group_invocation(self.id, selection, idx, group)
+            for module in sorted({row['module'] for row in nodes}):
+                task = test_task(module)
+                if fixture == FORMATS:
+                    task = f':{module}:ledgerTestFormats'
+                elif tag == 'long-scenario':
+                    task = f':{module}:ledgerTestLong'
+                require(task not in jobs and (module!='android' or task==test_task(module)), 'conflicting task '+task)
+                subset = [r for r in nodes if r['module']==module]
+                folder = self.run.parent/execution/module
+                folder.mkdir(parents=True)
+                write_classes(folder, subset, module)
+                cases = [c for n in subset if n.get('scenario') for c in n['cases']]
+                require(all(re.fullmatch('[a-z0-9][a-z0-9-]*',c) for c in cases),'invalid scenario case id')
+                jobs[task] = (execution, fixture, tag, ','.join(cases) or '-', subset)
+
+        weights = test_weights()
+        _, _, forks = execution_budget(self.args, jobs)
+        costs = {task:task_cost(job[-1], weights, forks[task.split(':')[1]]) for task, job in jobs.items()}
+        order = sorted(jobs, key=lambda task: (-costs[task],task))
+        manifest = self.run/f'jobs-{idx}.tsv'
+        with manifest.open('x', encoding='utf8') as stream:
+            for task in order:
+                stream.write('\t'.join([task,*jobs[task][:4]])+'\n')
+        flags = ['-Dfixture.scope=PUBLIC', '-Dledger.jobs='+manifest.name,
+                 '-Dscenario.allFormats='+str(self.args.all_formats).lower()]
+        log = self.gradle(f'unified-{idx}',order,flags,self.id)
+        factories = sum(job[3]!='-' for job in jobs.values())
+        require(log.count('SCENARIO_WRITES jsonlBytes=0 witnessed=true')==factories, 'unexpected zero-write witness count')
+        for task in order:
+            execution, fixture, _, _, nodes = jobs[task]
+            _, module, name = task.split(':')
+            yield from self.collect(self.run.parent/execution,[module],fixture,nodes,selection['digest'],execution,name)
+
+    def collect(self, folder, modules, fixture, nodes, digest, execution, task_name=None):
         for module in modules:
-            task = 'testDebugUnitTest' if module=='android' else 'test'
+            task = task_name or test_task(module).split(':')[-1]
             receipt = (ENGINE/module/'build/reports/fixtures'/(task+'.txt')).read_text(encoding='utf8')
             require(f'scope=PUBLIC, suite={fixture},' in receipt and 'digest='+digest in receipt,'unexpected fixture '+receipt)
             files = (folder/module/'actual').glob('*.tsv')
@@ -362,10 +429,13 @@ class Batch:
             groups = defaultdict(list)
             for row in rows:
                 groups[group_key(row)].append(row)
-            actual = []
-            for n,group in enumerate(sorted(groups)):
-                invocation = group_invocation(self.id, selection, idx, group)
-                actual.extend(self.execute(f'{idx}-{n}',group,groups[group],digest,invocation,stamp))
+            if args.schedule_mode == 'unified' and not stamp:
+                actual = list(self.unified(idx, groups, selection))
+            else:
+                actual = []
+                for n,group in enumerate(sorted(groups)):
+                    invocation = group_invocation(self.id, selection, idx, group)
+                    actual.extend(self.execute(f'{idx}-{n}',group,groups[group],digest,invocation,stamp))
             self.record(selection, idx, actual)
             observed.extend(actual)
         current = quick_digest(cache) if stamp else (input_digest(), None)
@@ -423,6 +493,67 @@ def merge(folders):
     coverage(plan['plan'],actual)
     print('Verified',len(actual),'executions across',len(seen),'shards')
 
+class UnconfirmedExit(RuntimeError):
+    """The live process may still own both its scratch and its budget slot."""
+
+
+def dispatch_python(sources, weights, workers, execute, root):
+    """Preserve source indices and record every attempt, including a failed worker."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from threading import Event
+
+    stopped = Event()
+    order = list(enumerate(sources))
+    if workers > 1:
+        order.sort(key=lambda item: (-weights.get(item[1], 0), item[1]))
+
+    def run(item):
+        index, source = item
+        trace = dict(index=index, source=source, dispatched=not stopped.is_set(), ok=False)
+        if not trace['dispatched']:
+            trace['error'] = 'cancelled after unconfirmed exit'
+            return trace, None
+        trace['start'] = time.monotonic_ns()
+        receipt = None
+        try:
+            receipt = execute(index, source)
+            trace['ok'] = True
+        except Exception as error:
+            if isinstance(error, UnconfirmedExit):
+                stopped.set()
+            trace['error'] = str(error)
+        trace['end'] = time.monotonic_ns()
+        return trace, receipt
+
+    if workers == 1:
+        results = list(map(run, order))
+    else:
+        normal, exclusive = [], []
+        for item in order:
+            (exclusive if Path(item[1]).name.startswith('test_workflow') else normal).append(item)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(run, normal))
+        results.extend(map(run, exclusive))
+    save(root/'trace.json', [row for row, _ in results])
+    errors = {r['source']:r['error'] for r,_ in results if not r['ok']}
+    require(not errors, f'Python worker failures: {errors}')
+    return [(row['source'],receipt) for row,receipt in results]
+
+
+def verify_python(sources, results, invocation):
+    observed = {}
+    for source, stats in results:
+        require(source in sources and source not in observed, 'unexpected or duplicate Python receipt '+source)
+        require(stats['invocation']==invocation and stats['status']=='passed' and stats['sourceUnchanged'] and
+                stats['tests']==len(stats['cases'])==len(set(stats['cases']))>0 and
+                sorted(stats['inventory'])==sorted(stats['cases']) and
+                stats['skipped']==stats['errors']==stats['failures']==0, 'invalid Python receipt '+source)
+        observed[source] = stats['tests']
+    require(set(observed)==set(sources), f'missing Python tests {set(sources)-set(observed)}')
+    return observed
+
+
 def python_tests(args, job):
     names = args.suite or [path.stem for path in sorted((PUBLIC/'suites').glob('*.json'))]
     sources = sorted({s for name in names for s in suite(name).get('pythonTests',[])})
@@ -435,24 +566,40 @@ def python_tests(args, job):
     print('Python ledger', root, flush=True)
     save(root/'plan.json',sources)
     import tempfile
-    observed = {}
-    for i,source in enumerate(sources):
+    import shutil
+
+    def execute(i, source):
         test = (ROOT/source).resolve(strict=True)
         require(test.relative_to(ROOT).as_posix()==source and test.match('test_*.py'),'invalid test source')
         receipt = root/f'{i}.json'
-        cmd = [sys.executable,'-B','-X','utf8',CI/'python_check.py','--test',test,'--output',receipt]
-        with tempfile.TemporaryDirectory(dir=batch.env['TEMP'], prefix='py-') as scratch:
-            env = dict(batch.env, TEMP=scratch, TMP=scratch, TMPDIR=scratch, PYTHONUTF8='1')
+        cmd = [sys.executable,'-B','-X','utf8',CI/'python_check.py','--test',test,'--output',receipt,'--invocation',batch.id]
+        scratch = tempfile.mkdtemp(dir=batch.env['TEMP'], prefix='py-')
+        env = dict(batch.env, TEMP=scratch, TMP=scratch, TMPDIR=scratch, PYTHONUTF8='1')
+        try:
             result = wf.execute_step(cmd,ROOT,root/str(i),timeout=args.command_timeout,env=env,job_object=job)
+        except Exception as error:
+            raise UnconfirmedExit(f'unconfirmed exit, preserved {scratch}: {error}') from error
+        # The process can be live before its PID was successfully registered.
+        unresolved_timeout = result.get('timedOut') and (
+            result.get('observedProcessExitCode') is None or result.get('preservationErrors'))
+        if unresolved_timeout or result.get('error') or result.get('exitCode') is None:
+            raise UnconfirmedExit(f'unconfirmed exit, preserved {scratch}')
+        require(Path(scratch).resolve(strict=True) == Path(scratch).absolute() and
+                Path(scratch).parent == Path(batch.env['TEMP']), 'redirected Python scratch')
+        shutil.rmtree(scratch)
         if not result['passed'] or not receipt.is_file():
-            print('FAILED',source,(root/str(i)/'stderr.log').read_text(encoding='utf8',errors='replace')[-1600:],flush=True)
-            continue
+            tail = (root/str(i)/'stderr.log').read_text(encoding='utf8',errors='replace')[-1600:]
+            raise RuntimeError(f'failed or missing receipt for {source}: {tail}')
         stats = load(receipt)
-        require(stats['status']=='passed' and stats['tests']>0 and not stats['skipped'] and
-                stats['source']['sha256']==hashlib.sha256(test.read_bytes()).hexdigest() and
-                Path(stats['source']['path'])==test,'invalid Python receipt '+source)
-        observed[source] = stats['tests']
-    require(set(observed)==set(sources), f'missing Python tests {set(sources)-set(observed)}')
+        require(stats['source']['sha256']==hashlib.sha256(test.read_bytes()).hexdigest() and
+                Path(stats['source']['path'])==test, 'unexpected Python source '+source)
+        return stats
+
+    workers = 1 if args.schedule_mode == 'static' else min(args.profile[k] for k in (
+        'maxTestWorkers','maxScenarioWorkers','maxResidentJvms','hardMaxResidentJvms'))
+    weights = load(CI/'public_mechanism_timings.json')['pythonSeconds']
+    results = dispatch_python(sources, weights, workers, execute, root)
+    observed = verify_python(sources,results,batch.id)
     save(root/'observed.json',observed)
     print('Verified',sum(observed.values()),'Python tests in',len(observed),'files, zero skipped')
 
@@ -469,7 +616,8 @@ def main():
     parser.add_argument('--all-formats',action='store_true')
     parser.add_argument('--intensity')
     parser.add_argument('--test-forks',type=int,choices=[1,2,3,4])
-    parser.add_argument('--gradle-workers',type=int,default=4,choices=range(1,17))
+    parser.add_argument('--schedule-mode',choices=['static','unified'],default='unified')
+    parser.add_argument('--gradle-workers',type=int,choices=range(1,17))
     parser.add_argument('--command-timeout',type=int,default=2400)
     parser.add_argument('--lock-wait-seconds',type=int,default=1800)
     for module in MODULES:

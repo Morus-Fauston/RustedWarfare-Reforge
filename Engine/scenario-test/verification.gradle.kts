@@ -145,7 +145,8 @@ fun Test.bindFixtures() {
     ).map { File(it).absoluteFile.normalize() }.distinct()
     require(overrides.size <= 1) { "Conflicting fixture roots" }
     val requested = overrides.singleOrNull()
-    val suite = System.getProperty("fixture.suite") ?: if (requested == publicInputs.resolve(formats)) {
+    systemProperty("reforge.testTaskName", name)
+    val suite = systemProperties["fixture.suite"]?.toString() ?: System.getProperty("fixture.suite") ?: if (requested == publicInputs.resolve(formats)) {
         "content-three-formats"
     } else "platform-basics"
     for ((key, expected) in mapOf("public.fixtures.dir" to publicInputs, "repo.root" to repository)) {

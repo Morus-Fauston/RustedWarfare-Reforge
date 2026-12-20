@@ -23,7 +23,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter-params:5.10.1")
 }
 
-tasks.test {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform {
         val includeHeavy = providers.systemProperty("includeHeavyBench").orNull
         val enableHeavy = includeHeavy != null && !includeHeavy.equals("false", ignoreCase = true)

@@ -7,10 +7,29 @@ import sys
 import unittest
 
 
+def inventory(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from inventory(item)
+        else:
+            yield item.id()
+
+
+class ObservedResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cases = []
+
+    def startTest(self, test):
+        self.cases.append(test.id())
+        super().startTest(test)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--test',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--invocation')
     args=parser.parse_args()
     source=args.test.resolve(strict=True)
     if args.output.exists():
@@ -18,10 +37,13 @@ def main():
     before=hashlib.sha256(source.read_bytes()).hexdigest()
     # Discovery uses the actual file directory so its sibling public modules resolve.
     suite=unittest.defaultTestLoader.discover(str(source.parent),pattern=source.name)
-    result=unittest.TextTestRunner(verbosity=2).run(suite)
+    expected=list(inventory(suite))
+    result=unittest.TextTestRunner(verbosity=2,resultclass=ObservedResult).run(suite)
     after=hashlib.sha256(source.read_bytes()).hexdigest()
     passed=result.wasSuccessful() and result.testsRun>0 and not result.skipped and before==after
-    record=dict(status='passed' if passed else 'failed' if result.failures or result.errors else 'incomplete',
+    passed=passed and len(set(result.cases))==result.testsRun and sorted(expected)==sorted(result.cases)
+    record=dict(invocation=args.invocation,inventory=expected,cases=result.cases,
+                status='passed' if passed else 'failed' if result.failures or result.errors else 'incomplete',
                 tests=result.testsRun,failures=len(result.failures),errors=len(result.errors),skipped=len(result.skipped),
                 source=dict(path=str(source),sha256=before),sourceUnchanged=before==after)
     with args.output.open('x',encoding='utf8') as stream:

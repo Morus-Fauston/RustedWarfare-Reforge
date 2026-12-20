@@ -134,13 +134,48 @@ subprojects {
 apply(from = "../SimulationTest/ci/ledger.gradle.kts")
 apply(from = "scenario-test/verification.gradle.kts")
 
+// Recheck the actual graph against the daemon's own memory reading. Tasks in one project
+// are serialized, so at most one fork count from that project can contribute to the peak.
+gradle.taskGraph.whenReady {
+    val selected = allTasks.filterIsInstance<Test>()
+    val tests = selected.ifEmpty { subprojects.flatMap { it.tasks.withType<Test>().toList() } }
+    val slots = maxConcurrentTestTasks ?: 4
+    val resident = minOf(hardMaxResidentJvms, when (effectiveTestIntensity) {
+        "eco" -> 2
+        "balanced" -> 4
+        else -> 8
+    })
+    val lowMemory = !isCloudCi && !allowMemoryOvercommit &&
+        detectedHostMemoryGiB != null && detectedHostMemoryGiB <= 16.5
+    val memoryCap = when {
+        !lowMemory -> hardMaxResidentJvms
+        requireNotNull(detectedHostMemoryGiB) <= 12.0 || (detectedAvailMemoryGiB ?: 9.0) < 9.0 -> 1
+        else -> 2
+    }
+    val perTask = when (effectiveTestIntensity) {
+        "cloud" -> 1
+        "eco" -> 2
+        "balanced" -> 3
+        else -> 4
+    }
+    val limits = tests.groupBy { it.project.path }.mapValues { (_, group) ->
+        minOf(group.maxOf { it.maxParallelForks }, perTask, memoryCap)
+    }.toMutableMap()
+    while (limits.values.sortedDescending().take(slots).sum() > resident) {
+        val key = limits.keys.sorted().maxBy { limits.getValue(it) }
+        limits[key] = limits.getValue(key) - 1
+    }
+    tests.forEach { it.maxParallelForks = minOf(it.maxParallelForks, limits.getValue(it.project.path)) }
+}
+
 tasks.register("printTestMemoryBudget") {
     doLast {
         val forksByModule = subprojects.flatMap { sub ->
             val taskName = if (sub.name == "android") "testDebugUnitTest" else "test"
-            val task = sub.tasks.withType<Test>().single { it.name == taskName }
-            val key = if (sub.name == "android") task.path else sub.name
-            listOf("\"$key\":${task.maxParallelForks}")
+            sub.tasks.withType<Test>().filter { it.name == taskName || it.name.startsWith("ledgerTest") }.map { task ->
+                val key = if (task.name == "test") sub.name else task.path
+                "\"$key\":${task.maxParallelForks}"
+            }
         }.sorted().joinToString(",")
         println(
             "{\"effectiveIntensity\":\"$effectiveTestIntensity\"," +

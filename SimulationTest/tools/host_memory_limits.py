@@ -22,7 +22,7 @@ THROTTLE_DOWN_AVAIL_MEMORY_GIB = 4.0
 THROTTLE_DOWN_MEMORY_LOAD_PERCENT = 88
 THROTTLE_UP_AVAIL_MEMORY_GIB = 10.0
 
-_MODULE_FORK_PRIORITY = ('core', 'client', 'research', 'tools')
+_MODULE_FORK_PRIORITY = ('core', 'client', 'research', 'scenario-test')
 
 INTENSITY_MODES = ('eco', 'balanced', 'full', 'auto')
 INTENSITY_PROFILES = {
@@ -356,6 +356,7 @@ def resolve_test_intensity(
     if not is_cloud and not overcommit:
         spec['maxResidentJvms'] = min(spec['maxResidentJvms'], hard_max_jvms)
         spec['maxTestForks'] = min(spec['maxTestForks'], hard_max_jvms)
+        spec['maxConcurrentTestTasks'] = min(spec['maxConcurrentTestTasks'], spec['maxResidentJvms'])
         if total_mem is not None and total_mem <= AUTO_ECO_TOTAL_MEMORY_GIB:
             spec['maxConcurrentTestTasks'] = 1
             per_mod_cap = 1 if (total_mem <= 12.0 or (avail_mem is not None and avail_mem < 9.0)) else 2

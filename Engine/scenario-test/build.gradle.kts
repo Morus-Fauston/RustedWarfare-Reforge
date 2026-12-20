@@ -22,7 +22,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 }
 
-tasks.test {
+tasks.withType<Test>().configureEach {
     dependsOn(":verifyFixturePlan")
     inputs.dir(rootProject.file("../SimulationTest/public"))
     useJUnitPlatform {
@@ -34,7 +34,9 @@ tasks.test {
         }
     }
     maxHeapSize = "768m"
-    maxParallelForks = 1
+    maxParallelForks = providers.gradleProperty("scenario-test.test.maxParallelForks")
+        .orElse(providers.systemProperty("scenario-test.test.maxParallelForks"))
+        .map { it.toInt().coerceAtLeast(1) }.getOrElse(2)
     for (key in listOf("suite", "tier", "backend", "cases", "allFormats", "measureWrites", "shards", "shard")) {
         val name = "scenario.$key"
         providers.systemProperty(name).orNull?.let { systemProperty(name, it) }

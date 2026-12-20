@@ -12,7 +12,9 @@ import kotlin.test.assertTrue
 class BuildIsolationTest {
     @Test fun workerUsesOnlyTheManagedRealDirectory() {
         val build = Path.of(System.getProperty("reforge.buildDir.scenario-test")).toRealPath()
-        val expected = build.resolve("test-tmp/test")
+        val task = System.getProperty("reforge.testTaskName")
+        assertTrue(task in setOf("test", "ledgerTestFormats", "ledgerTestLong"))
+        val expected = build.resolve("test-tmp").resolve(task)
         assertEquals(expected, expected.toRealPath())
         assertEquals(expected, Path.of(System.getProperty("java.io.tmpdir")).toRealPath())
         for (key in listOf("TEMP", "TMP", "TMPDIR")) {
