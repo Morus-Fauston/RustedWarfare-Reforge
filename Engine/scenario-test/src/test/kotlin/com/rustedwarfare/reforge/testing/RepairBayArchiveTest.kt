@@ -1,23 +1,19 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
-import java.nio.file.Files
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class RepairBayArchiveTest {
     @Test fun three_syntaxes_round_trip_native_mobile_reclaim_manual_repair_and_automatic_repair() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/repairbay-$format-short.json")
             val contract = public.resolve("contracts/repairbay-$format-short.json")
-            val output = TestArchives.directory("RWR_REPAIRBAY_ARCHIVE_ROOT", javaClass, format).resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/RepairBayArchiveTest")))
-            assertEquals(0, result.exitCode, result.toString())
-            assertEquals(0, TraceFiles.compare(scenario, contract, output).exitCode)
+            val rows = coreSamples(scenario, contract)
             if (format == "json") {
-                val declaration = readObject(scenario); val expected = readObject(contract)
-                val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+                val declaration = readObject(scenario)
+                val expected = readObject(contract)
                 for (fault in listOf("auto-flag", "heal", "refund", "workers")) {
                     val step = if (fault == "refund") 181 else 223
                     val forged = rows.map { row ->

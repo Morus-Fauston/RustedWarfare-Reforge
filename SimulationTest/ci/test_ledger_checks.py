@@ -14,6 +14,160 @@ def result(uid=NODE,parent='',case='',status='SUCCESSFUL',run='run'):
     return f'{run}\t{DIGEST}\t{uid}\t{parent}\t{case}\t{status}\t25'
 
 class LedgerTest(unittest.TestCase):
+    def test_local_fingerprint_reuses_only_an_unchanged_tree(self):
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import public_batch as batch
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root/'inputs'
+            folder.mkdir()
+            item = folder/'input.bin'
+            item.write_bytes(b'abc')
+            cache = root/'memo'
+            with patch.object(batch, 'PUBLIC', root):
+                original = batch.input_digest()
+                with patch.object(batch, 'input_digest', wraps=batch.input_digest) as full:
+                    self.assertEqual(original, batch.quick_digest(cache)[0])
+                    self.assertEqual(original, batch.quick_digest(cache)[0])
+                    self.assertEqual(1, full.call_count)
+                    stamp = item.stat().st_mtime_ns + 2_000_000_000
+                    item.write_bytes(b'def')
+                    os.utime(item, ns=(stamp, stamp))
+                    changed = batch.quick_digest(cache)[0]
+                    self.assertNotEqual(original, changed)
+                    item.write_bytes(b'defg')
+                    os.utime(item, ns=(stamp, stamp))
+                    larger = batch.quick_digest(cache)[0]
+                    self.assertNotEqual(changed, larger)
+                    other = folder/'second'
+                    other.write_bytes(b'')
+                    self.assertNotEqual(larger, batch.quick_digest(cache)[0])
+                    other.unlink()
+                    self.assertEqual(larger, batch.quick_digest(cache)[0])
+                    item.rename(other)
+                    self.assertNotEqual(larger, batch.quick_digest(cache)[0])
+                    cache.write_text('truncated', encoding='utf8')
+                    batch.quick_digest(cache)
+                    self.assertEqual(7, full.call_count)
+
+    def test_quick_path_is_local_and_requires_a_single_fixture_group(self):
+        from unittest.mock import patch
+        from argparse import Namespace
+        import public_batch as batch
+        args = Namespace(kind='pr', all_formats=False, suite=[], shards=1, shard=None, prepare=False, mechanism_shards=None,
+                         **{m: [] for m in batch.MODULES})
+        with patch.dict('os.environ', {}, clear=True):
+            for args.kind in ('all', 'pr', 'long'):
+                self.assertIsNone(batch.quick_group(args))
+                self.assertFalse(batch.local_filter(args))
+            args.kind = 'pr'
+            args.core = ['CoreSeamAndLazyObservationTest']
+            self.assertEqual((batch.BASE, 'jvm', 'regular'), batch.quick_group(args))
+            with patch.dict('os.environ', CI='1'):
+                self.assertIsNone(batch.quick_group(args))
+            with patch.dict('os.environ', GITHUB_ACTIONS='true'):
+                self.assertIsNone(batch.quick_group(args))
+            args.core.append('ThreeFormatCombatContentTest')
+            self.assertIsNone(batch.quick_group(args))
+            self.assertTrue(batch.local_filter(args))
+            args.all_formats = True
+            self.assertFalse(batch.local_filter(args))
+            args.all_formats = False
+            args.core = ['ThreeFormatCombatContentTest']
+            self.assertEqual((batch.FORMATS, 'jvm', 'regular'), batch.quick_group(args))
+            args.prepare = True
+            self.assertIsNone(batch.quick_group(args))
+
+    def test_pool_drains_before_exclusive_and_keeps_failure_trace(self):
+        from threading import Barrier, Lock
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import public_batch as batch
+        sources = ['short', 'SimulationTest/tools/test_workflow.py', 'heavy', 'medium']
+        active = set()
+        lock, barrier = Lock(), Barrier(2, timeout=1)
+        def execute(index, source):
+            with lock:
+                if source == sources[1]:
+                    self.assertFalse(active)
+                active.add(source)
+            if source in ('heavy', 'medium'):
+                barrier.wait()
+            with lock:
+                active.remove(source)
+            if source == 'medium':
+                raise RuntimeError('nonzero exit')
+            return {'status':'passed'}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, 'nonzero exit'):
+                batch.dispatch_python(sources, {'heavy':3,'medium':2}, 2, execute, root)
+            trace = batch.load(root/'trace.json')
+            self.assertEqual(['heavy','medium','short',sources[1]], [r['source'] for r in trace])
+            self.assertEqual([True,False,True,True], [r['ok'] for r in trace])
+            self.assertLessEqual(max(r['end'] for r in trace[:-1]),trace[-1]['start'])
+
+    def test_unconfirmed_exit_preserves_scratch_and_blocks_remaining_slots(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import public_batch as batch
+        sources = ['SimulationTest/ci/test_ledger_checks.py', 'SimulationTest/ci/test_host_budget.py',
+                   'SimulationTest/tools/test_workflow.py']
+        from itertools import product
+        failures = [
+            dict(passed=False, timedOut=True, exitCode=124, pid=1),
+            dict(passed=False, error='PermissionError: child registration', exitCode=125),
+            dict(passed=False, exitCode=None),
+        ]
+        for workers, failure in product((1, 2), failures):
+            with self.subTest(workers=workers, failure=failure), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                instance = SimpleNamespace(out=root, env={'TEMP':tmp}, id='run')
+                profile = dict.fromkeys(['maxTestWorkers','maxScenarioWorkers','maxResidentJvms',
+                                         'hardMaxResidentJvms'],workers)
+                args = SimpleNamespace(suite=['probe'],schedule_mode='unified',command_timeout=1,profile=profile)
+                def failed_step(cmd, cwd, output, **kwargs):
+                    output.mkdir()
+                    (output/'stderr.log').touch()
+                    return failure
+                with patch.object(batch, 'suite', return_value={'pythonTests':sources}), \
+                        patch.object(batch, 'Batch', return_value=instance), \
+                        patch.object(batch.wf, 'execute_step', side_effect=failed_step) as execute:
+                    with self.assertRaisesRegex(ValueError, 'unconfirmed exit'):
+                        batch.python_tests(args, None)
+                trace = batch.load(root/'trace.json')
+                self.assertEqual(3,len(trace))
+                self.assertLessEqual(execute.call_count,workers)
+                self.assertEqual(execute.call_count,len(list(root.glob('py-*'))))
+                self.assertFalse(next(row for row in trace if row['source']==sources[-1])['dispatched'])
+
+    def test_exact_python_receipts(self):
+        import public_batch as batch
+        record = dict(invocation='run', status='passed', tests=2, skipped=0,
+                      inventory=['a','b'], cases=['b','a'], sourceUnchanged=True, failures=0, errors=0)
+        pair = ('x',record)
+        self.assertEqual({'x':2}, batch.verify_python(['x'], [pair], 'run'))
+        for rows in ([], [pair,pair], [('y',record)], *(
+                [('x',dict(record,**bad))] for bad in (
+                    dict(invocation='old'), dict(skipped=1), dict(cases=['a','a']),
+                    dict(cases=['a']), dict(tests=0), dict(errors=1)))):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                batch.verify_python(['x'],rows,'run')
+
+    def test_order_uses_the_slowest_fork_and_stable_ties(self):
+        from public_batch import task_cost
+        nodes = [dict(module='core',owner=n,cases=[]) for n in ['X','Y','Y','Z']]
+        weights = {'core/X/':200,'core/Y/':120,'core/Z/':100}
+        self.assertEqual(220, task_cost(nodes,weights,2))
+        self.assertEqual(420, task_cost(list(reversed(nodes)),weights,1))
+        self.assertEqual(310, task_cost([dict(nodes[0], scenario=True, cases=['a','b'])],
+                                       {'core/X/a':210, 'core/X/b':100}, 2))
+
     def test_missing_class(self):
         with self.assertRaisesRegex(ValueError,'compiled only'):
             inventory('core','compiled\t'+KEY)
@@ -100,13 +254,13 @@ class LedgerTest(unittest.TestCase):
             with self.subTest(total=total, free=free, mode=mode):
                 profile = resolve_test_intensity(mode, cloud=False, memory_gib=total, avail_memory_gib=free,
                                                  on_battery=False, power_saver=False, allow_overcommit=False)
-                discover = command(profile, [':core:discoverTests', ':client:discoverTests'], None)
+                discover = command(profile, [':core:discoverTests', ':client:discoverTests', 'printTestMemoryBudget'], None)
                 test = command(profile, tests, 'b'*32)
                 for argv,limit in [(discover, min(profile['maxBuildWorkers'],profile['maxResidentJvms'])), (test,max_workers)]:
                     workers, = [int(x.split('=')[1]) for x in argv if x.startswith('--max-workers=')]
                     self.assertLessEqual(workers, limit)
                 forks = [int(x.split('=')[1]) for x in test if '.test.maxParallelForks=' in x]
-                self.assertEqual(3,len(forks))
+                self.assertEqual(4,len(forks))
                 self.assertTrue(all(1 <= n <= max_forks for n in forks))
                 self.assertLessEqual(sum(sorted(forks+[1,1],reverse=True)[:concurrent]), peak)
                 self.assertIn(f'-Preforge.test.maxConcurrentTasks={concurrent}',test)

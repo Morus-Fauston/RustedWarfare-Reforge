@@ -1,23 +1,17 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
-import java.nio.file.Files
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class AfterburnArchiveTest {
     @Test fun the_public_action_scenario_uses_both_forms_the_integer_cooldown_and_automatic_recovery_in_three_formats() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/afterburn-$format-short.json")
             val contract = public.resolve("contracts/afterburn-$format-short.json")
-            val root = TestArchives.directory("RWR_AFTERBURN_ARCHIVE_ROOT", javaClass, format)
-            val result = Runner.run(RunRequest(scenario, contract, root.resolve("original"), listOf("api:Runner.run/AfterburnArchiveTest")))
-            assertEquals(0, result.exitCode, result.toString())
-            assertEquals(0, TraceFiles.compare(scenario, contract, root.resolve("original")).exitCode)
+            val rows = coreSamples(scenario, contract)
             if (format == "json") {
-                val rows = Files.readAllLines(root.resolve("original/reforge/raw.jsonl"))
-                    .map { json.parseToJsonElement(it).jsonObject }
                 val missing = JsonObject(readObject(contract) - "unitActionConversions")
                 assertEquals(3, TraceComparator.evaluate(readObject(scenario), missing, rows).exitCode,
                     "A type change without its independent action conversion declaration must fail")

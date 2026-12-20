@@ -50,7 +50,18 @@ internal data class SavedGame(
     val match: RestoredMatch,
     val view: SavedView,
 ) : AutoCloseable {
-    override fun close() { match.host?.close() ?: match.context.close() }
+    private var owned = true
+
+    fun transferToSession() {
+        check(owned)
+        owned = false
+    }
+
+    override fun close() {
+        if (!owned) return
+        owned = false
+        match.host?.close() ?: match.context.close()
+    }
 }
 
 /** Snapshot of local map and content choices. The archive never supplies paths to open. */

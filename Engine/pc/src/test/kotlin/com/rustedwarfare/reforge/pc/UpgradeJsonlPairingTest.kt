@@ -14,9 +14,8 @@ import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.session.*
 
 class UpgradeJsonlPairingTest {
-    private fun root(): Path = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/turret-upgrades") } ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
-        .first { Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
-            ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-004/20261026-e-upgrade-input-01/input"))
+    private fun root(): Path = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
+        .resolve("build-economy/turret-upgrades")
 
     @Test fun real_upgrade_evidence_identifies_all_twenty_five_inputs_and_preserves_public_queue_shape() {
         val root = root()
@@ -34,7 +33,8 @@ class UpgradeJsonlPairingTest {
                 }
             }
             val manifest = JsonReader().parse(Files.readString(out.resolve("manifest.json")))
-            assertEquals("ENG-P005-004", manifest.getString("ticket"))
+            assertEquals("upgrade-run", manifest.getString("runId"))
+            assertFalse(manifest.has("ticket"))
             val rows = Files.readAllLines(out.resolve("reforge/client-diagnostic.jsonl")).map { JsonReader().parse(it) }
             val identities = rows.single { it.getString("kind") == "input-identities" }
             assertEquals("p005-upgrade", identities.getString("scenarioId"))

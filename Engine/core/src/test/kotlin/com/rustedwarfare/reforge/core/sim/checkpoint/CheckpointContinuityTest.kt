@@ -1,6 +1,10 @@
 package com.rustedwarfare.reforge.core.sim.checkpoint
 
 import com.rustedwarfare.reforge.core.ai.*
+import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.navigation.ChunkedField
+import com.rustedwarfare.reforge.core.navigation.ChunkedFlowFieldAdapter
+import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
 import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
 import com.rustedwarfare.reforge.core.sim.*
 import java.io.ByteArrayOutputStream
@@ -54,7 +58,10 @@ class CheckpointContinuityTest {
     }
 
     internal fun sample(ctx: SimulationContext, step: Long): Map<String, String> {
-        val frame = ctx.advance(Step(step, 1.0, "sim-tick"))
+        return domains(ctx, ctx.advance(Step(step, 1.0, "sim-tick")))
+    }
+
+    internal fun domains(ctx: SimulationContext, frame: Observation): Map<String, String> {
         val trace = ctx.drainStepDiagnostics(ctx.world)
         val actions = trace.submissions
         val state = ctx.currentStepState
@@ -106,14 +113,22 @@ class CheckpointContinuityTest {
         @JvmStatic fun main(args: Array<String>) {
             val run = CheckpointContinuityTest()
             run.directory = java.nio.file.Paths.get(args[0])
-            val simulation = if (args[1] == "bridge") run.bridgeCut() else run.seaCut()
+            if (args[1] == "publication") {
+                PublicationWindowTest().writeWindows(run.directory)
+                return
+            }
+            val simulation = when (args[1]) {
+                "bridge" -> run.bridgeCut()
+                "fields" -> run.fieldsCut()
+                else -> run.seaCut()
+            }
             try {
                 run.saves.save(run.header.copy(stepIndex = simulation.stepIndex, simSeconds = simulation.simulationTime / 60)) { writeWorld(simulation) }
             } finally { simulation.close() }
         }
     }
 
-    private fun writeFromSeparateProcess(mode: String = "sea") {
+    internal fun writeFromSeparateProcess(mode: String = "sea") {
         val home = java.io.File(System.getProperty("java.home"), "bin")
         val executable = home.resolve(if (java.io.File.separatorChar == '/') "java" else "java.exe")
         val classpath = generateSequence(javaClass.classLoader) { it.parent }
@@ -132,6 +147,94 @@ class CheckpointContinuityTest {
                 process.waitFor()
             }
         }
+    }
+
+    @Test fun heapLengthIsCheckedBeforeAllocationOrReadingTheFirstNode() {
+        val map = bridge().map
+        for ((capacity, size) in listOf(1 to 2, -1 to 0, 128 to -1, Int.MAX_VALUE to 0, 4_194_304 to 0)) {
+            val bytes = java.nio.ByteBuffer.allocate(8).putInt(capacity).putInt(size).array()
+            val reader = CheckpointReader(java.io.DataInputStream(bytes.inputStream()))
+            assertFailsWith<IllegalArgumentException> { StateReader(reader, map, emptyMap()).readWavefrontHeap(4) }
+        }
+        for (index in listOf(-1, 4)) {
+            val bytes = java.nio.ByteBuffer.allocate(16).putInt(16).putInt(1).putFloat(1f).putInt(index).array()
+            val reader = CheckpointReader(java.io.DataInputStream(bytes.inputStream()))
+            assertFailsWith<IllegalArgumentException> { StateReader(reader, map, emptyMap()).readWavefrontHeap(4) }
+        }
+    }
+
+    private fun fieldsCut(): SimulationContext = bridgeCut().also { ctx ->
+        val map = ctx.currentScenario!!.map
+        val w = map.widthTiles
+        val h = map.heightTiles
+        val grid = PlanningTerrain(w, h, map.tileWidth, map.tileHeight, BooleanArray(w * h))
+        val cache = ctx.currentStepState.flowFields.fields
+        for (column in 1..2) {
+            val key = ChunkedFlowFieldAdapter.FieldKey("p1", MovementType.LAND, 1, column, 1, false)
+            val goal = Position((column + 0.5) * map.tileWidth, 1.5 * map.tileHeight)
+            val field = ChunkedField.create(key, w, h, map.tileWidth, map.tileHeight, (w + 15) / 16,
+                (h + 15) / 16, 1, 2, grid, goal, goal, false, ctx.stepIndex)
+            assertNull(cache.put(key, field))
+            field.pushHeap(w + column, 0f)
+            field.liveHeap.keys[100] = 91f
+            field.liveHeap.cells[100] = 42
+            field.ensureShadowBuffers()
+            field.shadowCost[3] = 15.5f
+            field.shadowDirX[3] = -0.0f
+            field.shadowDirY[3] = 1f
+            field.pushShadowHeap(3, 15.5f)
+            field.reusedMask = BooleanArray(w * h) { it == 7 }
+            if (column == 2) {
+                field.shadowActive = true
+                field.hasReusedMask = true
+                field.congestionPenalty[5] = 7
+                field.addActiveCongestionCell(5)
+                field.activeCongestionCells[7] = 11
+                field.anyCongestionActive = true
+            }
+        }
+    }
+
+    @Test fun activeAndDormantFieldsCrossProcessesWithoutReplayingScratchCapacity() {
+        writeFromSeparateProcess("fields")
+        val live = fieldsCut()
+        try {
+            val copy = restore(bridge(), 1)
+            try {
+                val (idle, active) = copy.currentStepState.flowFields.fields.values.toList().takeLast(2)
+                assertFalse(idle.shadowActive)
+                assertNull(idle.shadowHeap)
+                assertTrue(idle.shadowCost.isEmpty() && idle.shadowDirX.isEmpty() && idle.shadowDirY.isEmpty())
+                assertTrue(idle.reusedMask.isEmpty() && idle.congestionPenalty.all { it == 0.toShort() })
+                assertEquals(0, idle.activeCongestionCount)
+                assertTrue(active.hasReusedMask && active.reusedMask[7])
+                assertEquals(7.toShort(), active.congestionPenalty[5])
+                assertEquals(1, active.activeCongestionCount)
+                assertEquals(5, active.activeCongestionCells[0])
+                assertTrue(active.activeCongestionCells.drop(1).all { it == 0 })
+                assertEquals(1, active.liveHeap.size)
+                assertTrue(active.liveHeap.keys.drop(1).all { it == 0f })
+                assertTrue(active.liveHeap.cells.drop(1).all { it == 0 })
+                assertTrue(active.shadowActive)
+                assertEquals(15.5f, active.peekShadowHeapKey())
+                assertEquals(15.5f, active.shadowCost[3])
+                assertEquals((-0.0f).toRawBits(), active.shadowDirX[3].toRawBits())
+                assertEquals(1f, active.shadowDirY[3])
+                assertRoutes(routes(live), routes(copy), "restored field")
+                for (ctx in listOf(live, copy)) ctx.enableStepDiagnostics(ctx.world)
+                for (step in 181L..212) {
+                    assertEquals(advanceBridge(live, step), advanceBridge(copy, step), "step $step")
+                }
+                idle.ensureShadowBuffers()
+                assertTrue(idle.shadowCost.all { it == ChunkedFlowFieldAdapter.INF_COST_F })
+                assertEquals(0, idle.shadowHeapSize)
+                idle.pushShadowHeap(2, 0.5f)
+                assertEquals(2, idle.popShadowHeapCell())
+                for (cell in 1..32) active.pushHeap(cell, cell.toFloat())
+                assertEquals(active.width + 2, active.popHeapCell())
+                for (cell in 1..32) assertEquals(cell, active.popHeapCell())
+            } finally { copy.close() }
+        } finally { live.close() }
     }
 
     private fun seaCut(): SimulationContext {
@@ -162,7 +265,7 @@ class CheckpointContinuityTest {
         try {
             live.enableStepDiagnostics(live.world)
             for (step in 1239L..1799) {
-                expected += sample(live, step)
+                expected += sample(live, step) + ("navigation" to navigationHash(live))
                 assertEquals(0, live.sampleKinematicsSafetyMetrics().terrainPenetrationCount, "baseline $step")
             }
         } finally { live.close() }
@@ -175,7 +278,7 @@ class CheckpointContinuityTest {
                 ctx.enableStepDiagnostics(ctx.world)
                 for ((i, row) in expected.withIndex()) {
                     val step = 1239L + i
-                    val actual = sample(ctx, step)
+                    val actual = sample(ctx, step) + ("navigation" to navigationHash(ctx))
                     for ((domain, digest) in row) assertEquals(digest, actual[domain], "$threads threads, step $step, $domain")
                     assertEquals(0, ctx.sampleKinematicsSafetyMetrics().terrainPenetrationCount, "restored $step")
                 }
@@ -260,7 +363,7 @@ class CheckpointContinuityTest {
     private fun advanceBridge(ctx: SimulationContext, step: Long): Map<String, String> {
         if (step == 205L) assertIs<ActionResult.Accepted>(ctx.submit(
             MoveAction("return", "p1", "scout", Position(650.0, 1250.0), ctx.world)))
-        return sample(ctx, step)
+        return sample(ctx, step) + ("navigation" to navigationHash(ctx))
     }
 
     @Test fun bridgeReinforcementsPreserveMissionsAndRejectMissingState() {
@@ -354,7 +457,21 @@ class CheckpointContinuityTest {
         assertEquals(expected.size, actual.size, "$label length")
     }
 
-    private fun routes(ctx: SimulationContext) = encoded(ctx) {
+    private fun navigationHash(ctx: SimulationContext): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val sink = java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest)
+        DataOutputStream(sink.buffered()).use {
+            StateWriter(CheckpointWriter(it), ctx.currentScenario!!.unitDefinitions).apply {
+                world = ctx.world
+                routeSnapshot(ctx)
+            }
+        }
+        return java.util.Base64.getEncoder().encodeToString(digest.digest())
+    }
+
+    private fun routes(ctx: SimulationContext) = encoded(ctx) { routeSnapshot(ctx) }
+
+    private fun StateWriter.routeSnapshot(ctx: SimulationContext) {
         writeNavigation(ctx.currentStepState)
         writeExclusions()
         writeSurvey(ctx.currentStepState.driverPassages)

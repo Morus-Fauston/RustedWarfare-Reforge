@@ -15,6 +15,11 @@ internal fun StateWriter.writeChunkedField(value: ChunkedField) {
     writeFieldKey(value.key)
     stream.int(value.width)
     stream.int(value.height)
+    stream.boolean(value.anyCongestionActive)
+    stream.boolean(value.hasReusedMask)
+    stream.boolean(value.shadowActive)
+    stream.flowGrid(value.width, value.height, value.cost, value.dirX, value.dirY)
+    if (value.shadowActive) stream.flowGrid(value.width, value.height, value.shadowCost, value.shadowDirX, value.shadowDirY)
     stream.int(value.tileWidth)
     stream.int(value.tileHeight)
     stream.int(value.chunksX)
@@ -33,81 +38,98 @@ internal fun StateWriter.writeChunkedField(value: ChunkedField) {
     stream.boolean(value.initialDiagnosticEmitted)
     stream.int(value.terrainRebuildCount)
     stream.int(value.reportedTerrainRebuilds)
-    stream.values(value.cost)
-    stream.values(value.dirX)
-    stream.values(value.dirY)
     stream.boolean(value.liveValid)
     stream.values(value.chunkDirty)
     stream.values(value.chunkBuilt)
     writeTopologyBitMask(value.gateThroatMask)
     writeTopologyBitMask(value.wideYieldMask)
-    stream.values(value.congestionPenalty)
-    stream.boolean(value.anyCongestionActive)
+    if (value.anyCongestionActive) {
+        stream.values(value.congestionPenalty)
+        require(value.activeCongestionCount in 0..minOf(value.cellCount, value.activeCongestionCells.size))
+        stream.int(value.activeCongestionCount)
+        for (i in 0 until value.activeCongestionCount) stream.int(value.activeCongestionCells[i])
+    }
     writeWavefrontHeap(value.liveHeap)
-    stream.values(value.reusedMask)
-    stream.boolean(value.hasReusedMask)
-    stream.boolean(value.shadowActive)
+    if (value.hasReusedMask) stream.values(value.reusedMask)
     stream.float(value.shadowMinCut)
-    stream.values(value.shadowCost)
-    stream.values(value.shadowDirX)
-    stream.values(value.shadowDirY)
-    optional(value.shadowHeap) { item -> writeWavefrontHeap(item) }
+    if (value.shadowActive) {
+        optional(value.shadowHeap) { item -> writeWavefrontHeap(item) }
+    }
     stream.int(value.activeSubscribers)
     stream.boolean(value.anyModulatorTollActive)
     stream.boolean(value.forceFullGradRecompute)
-    stream.values(value.activeCongestionCells)
-    stream.int(value.activeCongestionCount)
     stream.int(value.pendingSubs)
 }
 
-internal fun StateReader.readChunkedField(): ChunkedField = ChunkedField(
-    key = readFieldKey(),
-    width = stream.int(),
-    height = stream.int(),
-    tileWidth = stream.int(),
-    tileHeight = stream.int(),
-    chunksX = stream.int(),
-    chunksY = stream.int(),
-    requiredRings = stream.int(),
-    wideCorridorRings = stream.int(),
-    terrain = planning(),
-    goalWorld = readPosition(),
-    effectiveGoalWorld = readPosition(),
-    goalWasNearestFallback = stream.boolean(),
-    lastAccessStep = stream.long(),
-    completed = stream.boolean(),
-    totalExpansions = stream.long(),
-    dirtyRebuildCount = stream.int(),
-    reusedTrunkChunks = stream.int(),
-    initialDiagnosticEmitted = stream.boolean(),
-    terrainRebuildCount = stream.int(),
-    reportedTerrainRebuilds = stream.int(),
-    cost = stream.readFloatArray(),
-    dirX = stream.readFloatArray(),
-    dirY = stream.readFloatArray(),
-    liveValid = stream.boolean(),
-    chunkDirty = stream.readBooleanArray(),
-    chunkBuilt = stream.readBooleanArray(),
-    gateThroatMask = readTopologyBitMask(),
-    wideYieldMask = readTopologyBitMask(),
-    congestionPenalty = stream.readShortArray(),
-    anyCongestionActive = stream.boolean(),
-    liveHeap = readWavefrontHeap(),
-    reusedMask = stream.readBooleanArray(),
-    hasReusedMask = stream.boolean(),
-    shadowActive = stream.boolean(),
-    shadowMinCut = stream.float(),
-    shadowCost = stream.readFloatArray(),
-    shadowDirX = stream.readFloatArray(),
-    shadowDirY = stream.readFloatArray(),
-    shadowHeap = optional { readWavefrontHeap() },
-    activeSubscribers = stream.int(),
-    anyModulatorTollActive = stream.boolean(),
-    forceFullGradRecompute = stream.boolean(),
-).also { value ->
-    value.activeCongestionCells = stream.readIntArray()
-    value.activeCongestionCount = stream.int()
-    value.pendingSubs = stream.int()
+internal fun StateReader.readChunkedField(): ChunkedField {
+    val key = readFieldKey()
+    val width = stream.int()
+    val height = stream.int()
+    require(width > 0 && height > 0 && width.toLong() * height <= 4_194_304)
+    val cells = width * height
+    val congestion = stream.boolean()
+    val reused = stream.boolean()
+    val shadow = stream.boolean()
+    val live = stream.flowGrid(width, height)
+    val pending = if (shadow) stream.flowGrid(width, height) else null
+    var indices = ChunkedFlowFieldAdapter.EMPTY_INT_ARRAY
+    fun penalties(): ShortArray {
+        if (!congestion) return ShortArray(cells)
+        val penalties = stream.readShortArray().also { require(it.size == cells) }
+        val count = stream.int().also { require(it in 0..cells) }
+        indices = IntArray(count) { stream.int().also { require(it in 0 until cells) } }
+        return penalties
+    }
+    return ChunkedField(
+        key = key,
+        width = width,
+        height = height,
+        tileWidth = stream.int(),
+        tileHeight = stream.int(),
+        chunksX = stream.int(),
+        chunksY = stream.int(),
+        requiredRings = stream.int(),
+        wideCorridorRings = stream.int(),
+        terrain = planning(),
+        goalWorld = readPosition(),
+        effectiveGoalWorld = readPosition(),
+        goalWasNearestFallback = stream.boolean(),
+        lastAccessStep = stream.long(),
+        completed = stream.boolean(),
+        totalExpansions = stream.long(),
+        dirtyRebuildCount = stream.int(),
+        reusedTrunkChunks = stream.int(),
+        initialDiagnosticEmitted = stream.boolean(),
+        terrainRebuildCount = stream.int(),
+        reportedTerrainRebuilds = stream.int(),
+        cost = live.cost,
+        dirX = live.x,
+        dirY = live.y,
+        liveValid = stream.boolean(),
+        chunkDirty = stream.readBooleanArray(),
+        chunkBuilt = stream.readBooleanArray(),
+        gateThroatMask = readTopologyBitMask(),
+        wideYieldMask = readTopologyBitMask(),
+        congestionPenalty = penalties(),
+        anyCongestionActive = congestion,
+        liveHeap = readWavefrontHeap(cells),
+        reusedMask = if (reused) stream.readBooleanArray().also { require(it.size == cells) }
+            else ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY,
+        hasReusedMask = reused,
+        shadowActive = shadow,
+        shadowMinCut = stream.float(),
+        shadowCost = pending?.cost ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+        shadowDirX = pending?.x ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+        shadowDirY = pending?.y ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+        shadowHeap = if (shadow) optional { readWavefrontHeap(cells) } else null,
+        activeSubscribers = stream.int(),
+        anyModulatorTollActive = stream.boolean(),
+        forceFullGradRecompute = stream.boolean(),
+    ).also { value ->
+        value.activeCongestionCells = indices
+        value.activeCongestionCount = indices.size
+        value.pendingSubs = stream.int()
+    }
 }
 
 internal fun StateWriter.writeAuthorizedTerrainSpace(value: AuthorizedTerrainSpace) {
@@ -275,16 +297,29 @@ internal fun StateReader.readTopologyBitMask(): TopologyBitMask = TopologyBitMas
 )
 
 internal fun StateWriter.writeWavefrontHeap(value: WavefrontHeap) {
-    stream.values(value.keys)
-    stream.values(value.cells)
+    val capacity = value.keys.size
+    require(value.cells.size == capacity && capacity in 0..4_194_304 && value.size in 0..capacity)
+    // Backing capacity is a pool detail. Bind allocation to the actual number of wire entries.
+    stream.int(maxOf(16, value.size))
     stream.int(value.size)
+    for (i in 0 until value.size) {
+        stream.float(value.keys[i])
+        stream.int(value.cells[i])
+    }
 }
 
-internal fun StateReader.readWavefrontHeap(): WavefrontHeap = WavefrontHeap(
-    keys = stream.readFloatArray(),
-    cells = stream.readIntArray(),
-    size = stream.int(),
-)
+internal fun StateReader.readWavefrontHeap(cellCount: Int): WavefrontHeap {
+    val capacity = stream.int().also { require(it in 0..4_194_304) }
+    val size = stream.int().also { require(it in 0..capacity) }
+    require(capacity == maxOf(16, size))
+    return WavefrontHeap(capacity).also { heap ->
+        heap.size = size
+        for (i in 0 until size) {
+            heap.keys[i] = stream.float()
+            heap.cells[i] = stream.int().also { require(it in 0 until cellCount) }
+        }
+    }
+}
 
 internal fun StateWriter.writeCachedPlanningTerrain(value: CachedPlanningTerrain) {
     require(value.world === world)

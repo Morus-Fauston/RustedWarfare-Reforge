@@ -18,7 +18,7 @@ class MatchSavesTest {
     @TempDir lateinit var temp: Path
     private val camera = MapCamera(Position(650.125, 428.75), 1.375)
     private val pack by lazy { builtInSavePack() }
-    private val entry by lazy { OutGameMapCatalog.defaultEntry() }
+    private val entry by lazy { OutGameMapCatalog.defaultEntry(originalDirectory = null, userMapsDirectory = null) }
     private val files by lazy { MatchSaveRepository(temp.resolve("saves")) }
     private val saves by lazy { MatchSaves(files, pack, listOf(entry)) }
 

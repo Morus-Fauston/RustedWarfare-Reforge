@@ -44,34 +44,46 @@ internal class SandboxLaunchState(initial: SandboxConfiguration) {
         return beginLoad()
     }
 
-    /** Reserve the exit/start pair without publishing either transition until resources are ready. */
-    fun planReplacement(value: SandboxConfiguration, game: SavedGame): SandboxLoad {
+    private var serial = 0L
+    private var replacement: SandboxLoad? = null
+
+    fun planReplacement(value: SandboxConfiguration, game: SavedGame? = null): SandboxLoad {
         check(phase == Phase.RUNNING)
-        return SandboxLoad(generation + 2, value, game)
+        return SandboxLoad(++serial, value, game).also { replacement = it }
     }
 
-    fun beginReplacement(candidate: SandboxLoad) {
-        check(phase == Phase.RUNNING && candidate.generation == generation + 2)
-        exit()
-        configure(candidate.configuration)
-        start()
+    fun cancelReplacement(request: SandboxLoad) {
+        if (replacement === request) replacement = null
     }
 
-    fun reopen(): SandboxLoad {
-        check(!canEdit) { "Start a match before reopening it" }
-        return beginLoad()
-    }
+    fun reopen(): SandboxLoad = planReplacement(configuration)
 
     private fun beginLoad(): SandboxLoad {
-        generation++
+        generation = ++serial
         phase = Phase.LOADING
         return SandboxLoad(generation, configuration)
     }
 
-    fun complete(candidate: Long): Boolean {
-        if (phase != Phase.LOADING || candidate != generation) return false
+    fun activate(expectedGeneration: Long?, prepared: PreparedMatch): ActivationResult {
+        val request = prepared.request
+        val eligible = when (phase) {
+            Phase.EDITING -> false
+            Phase.LOADING -> generation == request.generation
+            Phase.RUNNING -> replacement === request
+        }
+        if (!eligible || expectedGeneration != request.generation || !prepared.pending) {
+            prepared.close()
+            return ActivationResult.STALE
+        }
+        // Single host-thread commit. No callbacks into observers until both owners have switched.
+        val active = prepared.transfer()
         phase = Phase.RUNNING
-        return true
+        configuration = request.configuration
+        generation = request.generation
+        replacement = null
+        active.retire()
+        active.announce()
+        return ActivationResult.ACTIVE
     }
 
     fun fail(candidate: Long): Boolean {
@@ -81,7 +93,8 @@ internal class SandboxLaunchState(initial: SandboxConfiguration) {
     }
 
     fun exit() {
-        generation++
+        replacement = null
+        generation = ++serial
         phase = Phase.EDITING
     }
 }

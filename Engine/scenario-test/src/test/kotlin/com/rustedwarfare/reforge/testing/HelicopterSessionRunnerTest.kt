@@ -10,11 +10,10 @@ class HelicopterSessionRunnerTest {
         val root = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
         val temporary = Files.createTempDirectory("helicopter-session-")
         val formats = mutableListOf<List<JsonElement?>>()
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val output = temporary.resolve(format)
-            PlatformSessionRunner.run(root.resolve("inputs/helicopter-production/$format"),
-                root.resolve("platform/scenarios/helicopter-$format-session-short.json"), output)
-            val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val rows = SessionSamples(root.resolve("inputs/helicopter-production/$format"),
+                root.resolve("platform/scenarios/helicopter-$format-session-short.json"), output).collect()
             val samples = rows.filter { it["kind"] == s("observation") && it["phase"] == s("step") }
             assertEquals(320, samples.size)
             formats += samples.map { it["sample"] }
@@ -29,7 +28,9 @@ class HelicopterSessionRunnerTest {
                 event["kind"] == s("born") && event["sourceUnitId"] == s("a") && event["targetUnitId"] == s("b")
             })
         }
-        assertEquals(formats[0], formats[1], "Complete INI/JSON Session samples, including flight, weapons and projectiles")
-        assertEquals(formats[0], formats[2], "Complete INI/HJSON Session samples")
+        if (allScenarioFormats) {
+            assertEquals(formats[0], formats[1], "Complete INI/JSON Session samples, including flight, weapons and projectiles")
+            assertEquals(formats[0], formats[2], "Complete INI/HJSON Session samples")
+        }
     }
 }

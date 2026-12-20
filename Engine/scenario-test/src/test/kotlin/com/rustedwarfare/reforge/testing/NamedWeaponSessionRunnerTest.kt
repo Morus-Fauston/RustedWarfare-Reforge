@@ -14,12 +14,11 @@ class NamedWeaponSessionRunnerTest {
         val temporary = Files.createTempDirectory("platform-named-weapons-").toAbsolutePath().normalize()
         try {
             val samples = mutableListOf<List<JsonElement?>>()
-            for (format in listOf("ini", "json", "hjson")) {
+            for (format in scenarioFormats()) {
                 val input = publicRoot.resolve("inputs/named-weapons/$format")
                 val plan = publicRoot.resolve("platform/scenarios/named-weapons-$format-short.json")
                 val output = temporary.resolve(format)
-                PlatformSessionRunner.run(input, plan, output)
-                val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+                val rows = SessionSamples(input, plan, output).collect()
                 assertTrue(rows.any { it["kind"] == s("content-pack-ready") })
                 val steps = rows.filter { it["kind"] == s("observation") && it["phase"] == s("step") }
                 assertEquals(120, steps.size, format)
@@ -39,8 +38,10 @@ class NamedWeaponSessionRunnerTest {
                 assertTrue(stopped.arrayAt("weapons").map { it.jsonObject }.filter { it["unitId"] == s("a") }
                     .all { it["targetUnitId"] == JsonNull })
             }
-            assertEquals(samples[0], samples[1], "INI and JSON gameplay must match through the existing Runner")
-            assertEquals(samples[0], samples[2], "INI and Hjson gameplay must match through the existing Runner")
+            if (allScenarioFormats) {
+                assertEquals(samples[0], samples[1], "INI and JSON gameplay must match through the existing Runner")
+                assertEquals(samples[0], samples[2], "INI and Hjson gameplay must match through the existing Runner")
+            }
         } finally {
             require(temporary.isAbsolute && temporary.fileName.toString().startsWith("platform-named-weapons-"))
             temporary.toFile().deleteRecursively()

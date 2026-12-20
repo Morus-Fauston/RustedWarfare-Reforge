@@ -101,7 +101,26 @@ fun fixturePlan(inputs: FixtureSnapshot, scope: String, suite: String, requested
 
 val repository = rootDir.parentFile.canonicalFile
 val publicInputs = repository.resolve("SimulationTest/public/inputs")
-val publicSnapshot by lazy { snapshot(publicInputs) }
+// The planner enumerates the public tree again with the same nanosecond clock as
+// the launcher. Java FileTime can truncate NTFS timestamps on some JDKs.
+fun quickSnapshot(run: String): FixtureSnapshot {
+    require(run.matches(Regex("[a-f0-9]{32}")))
+    require(System.getenv("CI").isNullOrBlank() && System.getenv("GITHUB_ACTIONS").isNullOrBlank())
+    require(System.getProperty("fixture.scope") == "PUBLIC")
+    val file = layout.buildDirectory.file("ledger/runs/$run/inputs.txt").get().asFile
+    val rows = file.readLines()
+    require(rows[0] == System.getProperty("fixture.metadata") && rows[1] == System.getProperty("fixture.digest"))
+    require(rows.take(2).all { it.matches(Regex("[a-f0-9]{64}")) })
+    return FixtureSnapshot(publicInputs, rows.drop(2).toSet(), rows[1])
+}
+
+val quickRun = System.getProperty("fixture.metadata")?.let { requireNotNull(System.getProperty("ledger.invocation")) }
+val publicSnapshot by lazy { quickRun?.let { quickSnapshot(it) } ?: snapshot(publicInputs) }
+val verifyPublicInputs = tasks.register("verifyPublicInputsAfterTests") {
+    doLast {
+        check(snapshot(publicInputs).digest == publicSnapshot.digest) { "Public fixtures changed during execution" }
+    }
+}
 
 fun Test.bindFixtures() {
     // Bytecode guards and scratch checks must inspect this build, including isolated runs.
@@ -126,7 +145,8 @@ fun Test.bindFixtures() {
     ).map { File(it).absoluteFile.normalize() }.distinct()
     require(overrides.size <= 1) { "Conflicting fixture roots" }
     val requested = overrides.singleOrNull()
-    val suite = System.getProperty("fixture.suite") ?: if (requested == publicInputs.resolve(formats)) {
+    systemProperty("reforge.testTaskName", name)
+    val suite = systemProperties["fixture.suite"]?.toString() ?: System.getProperty("fixture.suite") ?: if (requested == publicInputs.resolve(formats)) {
         "content-three-formats"
     } else "platform-basics"
     for ((key, expected) in mapOf("public.fixtures.dir" to publicInputs, "repo.root" to repository)) {
@@ -135,6 +155,7 @@ fun Test.bindFixtures() {
         }
         systemProperty(key, expected.path)
     }
+    if (quickRun == null && System.getProperty("ledger.invocation") != null) finalizedBy(verifyPublicInputs)
     val plan by lazy { fixturePlan(publicSnapshot, scope, suite, requested) }
     inputs.property("fixture.identity", project.provider { plan.toString() })
     systemProperty("p001.inputs.dir", (requested ?: publicInputs.resolve(suites.getValue(suite))).path)

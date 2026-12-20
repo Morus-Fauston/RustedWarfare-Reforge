@@ -51,7 +51,7 @@ tasks.named<JavaExec>("run") {
     workingDir = rootProject.projectDir.parentFile
 }
 
-tasks.test {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform {
         val includeGl = providers.systemProperty("includeGlVisual").orNull
         val enableGlVisual = includeGl != null && !includeGl.equals("false", ignoreCase = true)

@@ -57,14 +57,16 @@ fun interface ClientEvidence {
         }
     }
 
-    /** The successful load, rather than a second parse of the current input directory. */
-    fun recordLoadReady(generation: Long, loaded: LoadedSandbox) {
-        record("load-ready") {
-            mapOf("generation" to generation,
-                "mapWidth" to loaded.scenario.map.widthTiles, "mapHeight" to loaded.scenario.map.heightTiles,
-                "blockedCount" to loaded.scenario.map.blocking.blockedCount)
-        }
+    /** Freeze before the host changes ownership. The returned action emits success only after activation. */
+    fun prepareLoadReady(generation: Long, loaded: LoadedSandbox): () -> Unit {
+        if (this === NONE) return {}
+        val map = loaded.scenario.map
+        val ready = mapOf("generation" to generation, "scenarioId" to loaded.scenario.scenarioId,
+            "mapWidth" to map.widthTiles, "mapHeight" to map.heightTiles, "blockedCount" to map.blocking.blockedCount)
+        return { acceptRecord("load-ready", ready) }
     }
+
+    fun recordLoadReady(generation: Long, loaded: LoadedSandbox) = prepareLoadReady(generation, loaded).invoke()
 
     /** Legacy sinks keep the original field shape; typed sinks can defer immutable knowledge. */
     fun recordObservation(phase: String, observation: PlayerObservation, generation: Long? = null) {
@@ -99,8 +101,8 @@ internal fun ClientEvidence.withGeneration(generation: Long): ClientEvidence {
             sink.acceptRecord(kind, values + ("generation" to generation))
         override fun recordObservation(phase: String, observation: PlayerObservation, generation: Long?) =
             sink.recordObservation(phase, observation, fixedGeneration)
-        override fun recordLoadReady(generation: Long, loaded: LoadedSandbox) =
-            sink.recordLoadReady(fixedGeneration, loaded)
+        override fun prepareLoadReady(generation: Long, loaded: LoadedSandbox) =
+            sink.prepareLoadReady(fixedGeneration, loaded)
     }
 }
 

@@ -7,10 +7,9 @@ import kotlin.test.*
 class BunkerProductionSessionTest {
     @Test fun all_formats_pay_for_a_normal_product_then_move_deploy_fight_undeploy_and_move_again() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
-            val output = TestArchives.directory("RWR_BUNKER_SESSION_ROOT", javaClass, format).resolve("run")
+        for (format in scenarioFormats()) {
             val stream = SessionSamples(public.resolve("inputs/bunker-production/$format"),
-                public.resolve("platform/scenarios/bunker-$format-production-chain.json"), output)
+                public.resolve("platform/scenarios/bunker-$format-production-chain.json"))
             var sample: JsonObject? = null
             val stages = mutableMapOf<String, JsonObject>()
             val submitted = mutableSetOf<String>()

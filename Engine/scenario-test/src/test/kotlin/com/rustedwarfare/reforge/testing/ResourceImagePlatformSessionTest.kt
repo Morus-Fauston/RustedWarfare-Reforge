@@ -31,8 +31,7 @@ class ResourceImagePlatformSessionTest {
                 "resourcePacks":{"directories":["resources/amber"]},
                 "intents":[{"intentId":"choose","kind":"select","position":{"x":110,"y":210}}]}""")
             val output = temporary.resolve("run")
-            PlatformSessionRunner.run(snapshot, plan, output)
-            val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val rows = SessionSamples(snapshot, plan, output).collect()
             val body = rows.single { it["kind"] == s("visual-assets-ready") }.objectAt("resourceStack")
                 .objectAt("resources").objectAt("reforge:units/c_tank/body")
             assertEquals("owned:amber", body.text("providerId"))
@@ -54,8 +53,7 @@ class ResourceImagePlatformSessionTest {
                     "resourcePacks":{"directories":[${names.joinToString(",") { "\"resources/$it\"" }}]},
                     "intents":[{"intentId":"choose","kind":"select","position":{"x":110,"y":210}}]}""")
                 val output = temporary.resolve("run-$index")
-                PlatformSessionRunner.run(input, plan, output)
-                val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+                val rows = SessionSamples(input, plan, output).collect()
                 val stack = rows.single { it["kind"] == s("visual-assets-ready") }.objectAt("resourceStack")
                 assertEquals(names.map { s("owned:$it") } + s("reforge:base"), stack.arrayAt("packOrder").toList())
                 val images = stack.objectAt("resources")
@@ -85,6 +83,7 @@ class ResourceImagePlatformSessionTest {
                 Files.writeString(plan, """{"schemaVersion":1,"resourcePacks":$selection,
                     "intents":[{"intentId":"choose","kind":"select","position":{"x":110,"y":210}}]}""")
                 val output = temporary.resolve("run-$index")
+                // This rejection also covers creation of the empty on-disk diagnostic.
                 assertFails { PlatformSessionRunner.run(input, plan, output) }
                 assertEquals(emptyList(), Files.readAllLines(output.resolve("client-diagnostic.jsonl")))
             }

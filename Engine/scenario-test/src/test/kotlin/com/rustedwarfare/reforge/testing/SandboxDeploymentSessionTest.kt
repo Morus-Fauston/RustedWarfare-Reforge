@@ -12,8 +12,7 @@ class SandboxDeploymentSessionTest {
         Files.createDirectories(root)
         val plan = public.resolve("platform/scenarios/sandbox-batch-deployment.json")
         val run = root.resolve("run")
-        PlatformSessionRunner.run(public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入"), plan, run)
-        val rows = Files.readAllLines(run.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = SessionSamples(public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入"), plan, run).collect()
         val batches = rows.filter { it["kind"] == s("sandbox-command") && it["status"] == s("APPLIED") }
         assertEquals(listOf(2L, 3L), batches.map { it.integer("stepIndex") })
         val reinforcement = batches.last().objectAt("generated").id("reinforcement")
@@ -34,11 +33,11 @@ class SandboxDeploymentSessionTest {
             ]}
         """.trimIndent())
         val run = root.resolve("timeout-run")
+        val rows = mutableListOf<JsonObject>()
         val error = assertFailsWith<InputError> {
-            PlatformSessionRunner.run(public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入"), plan, run)
+            SessionSamples(public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入"), plan, run).forEach { rows += it }
         }
         assertEquals("Deployment event did not arrive within 2 steps", error.message)
-        val rows = Files.readAllLines(run.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
         assertEquals(2, rows.count { it["kind"] == s("observation") && it["phase"] == s("step") })
         assertTrue(rows.none { it["kind"] == s("sandbox-command") })
     }
@@ -50,10 +49,14 @@ class SandboxDeploymentSessionTest {
         val enabled = public.resolve("platform/scenarios/sandbox-batch-deployment.json")
         Files.writeString(plan, Files.readString(enabled).replace("\"deploymentEnabled\": true", "\"deploymentEnabled\": false"))
         val run = root.resolve("disabled-run")
-        val error = assertFailsWith<InputError> {
-            PlatformSessionRunner.run(public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入"), plan, run)
-        }
+        val inputs = public.resolve("inputs/content-movement-knowledge/P001-移动沙盒输入")
+        val error = assertFailsWith<InputError> { PlatformSessionRunner.run(inputs, plan, run) }
         assertEquals("Explicit offline deployment is required for deployment or alias intents", error.message)
+        assertFalse(Files.exists(run))
+        val rows = mutableListOf<JsonObject>()
+        val direct = assertFailsWith<InputError> { SessionSamples(inputs, plan, run).forEach { rows += it } }
+        assertEquals(error.message, direct.message)
+        assertTrue(rows.isEmpty())
         assertFalse(Files.exists(run))
     }
 }

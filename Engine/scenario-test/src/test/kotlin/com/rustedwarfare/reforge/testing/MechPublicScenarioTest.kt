@@ -113,15 +113,10 @@ class MechPublicScenarioTest {
 
     @Test
     fun three_formats_run_the_real_mech_loader_and_archive_two_legs_through_move_and_stop() {
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = root.resolve("scenarios/mech-$format-short.json")
             val contract = root.resolve("contracts/mech-$format-short.json")
-            val output = Files.createTempDirectory("mech-public-$format-").resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("mech-public-$format")))
-            assertEquals(0, result.exitCode, Files.readString(output.resolve("comparison/result.json")))
-            assertEquals(0, TraceFiles.compare(scenario, contract, output, output).exitCode)
-            val samples = Files.readAllLines(output.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }.filter { it["kind"] == s("observation") }
+            val samples = coreSamples(scenario, contract).filter { it["kind"] == s("observation") }
             assertEquals(13, samples.size)
             val poses = samples.map { it.objectAt("observation").arrayAt("units").single().jsonObject.objectAt("mechPose") }
             assertTrue(poses.all { it.arrayAt("legs").size == 2 })
@@ -156,13 +151,10 @@ class MechPublicScenarioTest {
 
     @Test
     fun three_formats_build_a_real_factory_and_consume_its_paid_mech_through_exit_orders_and_death() {
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = root.resolve("scenarios/mech-production-$format-chain.json")
             val contract = root.resolve("contracts/mech-production-$format-chain.json")
-            val output = Files.createTempDirectory("mech-production-$format-").resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("mech-production-$format")))
-            assertEquals(0, result.exitCode, Files.readString(output.resolve("comparison/result.json")))
-            assertEquals(0, TraceFiles.compare(scenario, contract, output, output).exitCode)
+            checkCoreSamples(scenario, contract)
         }
     }
 }

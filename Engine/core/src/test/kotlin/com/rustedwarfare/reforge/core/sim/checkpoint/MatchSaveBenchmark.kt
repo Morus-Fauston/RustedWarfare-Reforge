@@ -72,20 +72,26 @@ object MatchSaveBenchmark {
                 else saves.save(info) { writeWorld(sim) }
             }
             val scans = mutableListOf<Long>()
-            println("round,save_ns,load_ns,scan_ns,bytes")
+            val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+            println("round,save_ns,load_ns,scan_ns,bytes,save_alloc,load_alloc,scan_alloc")
             for (round in -2..21) {
+                val before = bean.currentThreadAllocatedBytes
                 val start = System.nanoTime()
                 saves.save(header) { writeWorld(sim) }
                 val saved = System.nanoTime()
+                val savedAlloc = bean.currentThreadAllocatedBytes
                 val copy = load(1)
                 val loaded = System.nanoTime()
+                val loadedAlloc = bean.currentThreadAllocatedBytes
                 try {
                     val rows = saves.scan(rules)
                     val end = System.nanoTime()
+                    val scanAlloc = bean.currentThreadAllocatedBytes
                     assertEquals(9, rows.count { it.status == SaveCompatibilityStatus.COMPATIBLE })
                     assertEquals(sim.stepIndex, copy.stepIndex)
                     if (round > 0) scans += end - loaded
-                    println("$round,${saved-start},${loaded-saved},${end-loaded},${Files.size(dir.resolve("slot-1.sav"))}")
+                    println("$round,${saved-start},${loaded-saved},${end-loaded},${Files.size(dir.resolve("slot-1.sav"))}," +
+                        "${savedAlloc-before},${loadedAlloc-savedAlloc},${scanAlloc-loadedAlloc}")
                 } finally { copy.close() }
             }
             assertTrue(scans.sorted()[scans.size / 2] < 5_000_000)

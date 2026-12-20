@@ -1,4 +1,4 @@
-"""Run a class or named suite with the same single-root discovery and receipts as CI."""
+"""Run local class filters in one build when they share a fixture, with the same receipts as CI."""
 from pathlib import Path
 import sys
 

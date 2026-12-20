@@ -7,7 +7,7 @@ import kotlin.test.*
 class SubmarineProductionSessionTest {
     @Test fun three_format_formal_sessions_pay_for_a_shipyard_and_submarine_before_depth_move_stop_and_combat() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val output = TestArchives.directory("RWR_SUBMARINE_ARCHIVE_ROOT", javaClass, "production-$format").resolve("run")
             val plan = public.resolve("platform/scenarios/submarine-$format-production-chain.json")
             val stream = SessionSamples(public.resolve("inputs/naval-production/$format"), plan, output)

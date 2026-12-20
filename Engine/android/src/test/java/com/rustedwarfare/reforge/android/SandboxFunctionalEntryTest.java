@@ -2,11 +2,16 @@ package com.rustedwarfare.reforge.android;
 
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
+import com.rustedwarfare.reforge.client.session.Activation;
+import com.rustedwarfare.reforge.client.session.ActivationResult;
+import com.rustedwarfare.reforge.client.session.PreparedMatch;
 import com.rustedwarfare.reforge.client.session.SandboxConfiguration;
 import com.rustedwarfare.reforge.client.session.SandboxLaunchState;
+import com.rustedwarfare.reforge.client.session.SandboxLoad;
 import com.rustedwarfare.reforge.client.session.SandboxMode;
 import com.rustedwarfare.reforge.client.session.SandboxOptions;
 import java.nio.file.Path;
+import kotlin.Unit;
 
 /** Explicit JVM-only contract checks; the runner separately compiles the TEST-only helper. */
 public final class SandboxFunctionalEntryTest {
@@ -19,14 +24,20 @@ public final class SandboxFunctionalEntryTest {
         catch (IllegalArgumentException expected) { return; }
         throw new AssertionError("Invalid public record accepted");
     }
+    private static long activate(SandboxLaunchState state, SandboxLoad request, String failure) {
+        var prepared = PreparedMatch.Companion.prepare(request, ignored ->
+            new Activation(() -> Unit.INSTANCE, () -> Unit.INSTANCE, () -> Unit.INSTANCE));
+        long generation = request.getGeneration();
+        require(state.activate(generation, prepared) == ActivationResult.ACTIVE, failure);
+        require(state.getGeneration() == generation, "Active generation does not match the request");
+        return generation;
+    }
     private static void generation() {
         // Exercise the actual shared public state machine, without changing its internals.
         var state = new SandboxLaunchState(new SandboxConfiguration(Path.of(".").toAbsolutePath(),
             new SandboxOptions(SandboxMode.MEMORY, false)));
-        long first = state.start().getGeneration();
-        require(state.complete(first), "First load rejected");
-        long second = state.reopen().getGeneration();
-        require(state.complete(second), "Reopen rejected");
+        long first = activate(state, state.start(), "First load rejected");
+        long second = activate(state, state.reopen(), "Reopen rejected");
         state.exit();
         long third = state.start().getGeneration();
         require(first == 1 && second == 2 && third == 4, "Shared lifecycle contract changed");

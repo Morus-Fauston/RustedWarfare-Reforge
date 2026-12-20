@@ -91,10 +91,30 @@ class SavedMatchVisualTest {
                     }
                 }
                 var rejectGraphics = false
-                val evidence = ClientEvidence { kind, _ ->
-                    if (rejectGraphics && kind == "load-graphics-ready") {
-                        rejectGraphics = false
-                        error("Injected failure during graphics preparation")
+                var rejectIdentity = false
+                var rejectWrite = false
+                val readyGenerations = mutableListOf<Long>()
+                val evidence = object : ClientEvidence {
+                    override fun prepareLoadReady(generation: Long, loaded: LoadedSandbox): () -> Unit {
+                        if (rejectIdentity) {
+                            rejectIdentity = false
+                            throw java.io.IOException("Missing input during identity preparation")
+                        }
+                        return super.prepareLoadReady(generation, loaded)
+                    }
+
+                    override fun acceptRecord(kind: String, values: Map<String, Any?>) {
+                        if (rejectGraphics && kind == "load-graphics-ready") {
+                            rejectGraphics = false
+                            error("Injected failure during graphics preparation")
+                        }
+                        if (kind == "load-ready") {
+                            if (rejectWrite) {
+                                rejectWrite = false
+                                throw java.io.IOException("Injected diagnostic output failure")
+                            }
+                            readyGenerations += values.getValue("generation") as Long
+                        }
                     }
                 }
                 val screen = BootstrapScreen(
@@ -285,13 +305,32 @@ class SavedMatchVisualTest {
                                     val step = original.nextStep
                                     original.tick()
                                     assertEquals(step + 1, original.nextStep)
-                                    manifest += "graphics failure kept generation=$previousGeneration tick=$step"
+                                    check(readyGenerations == listOf(previousGeneration))
+                                    both("graphics-failure", "graphics failure kept generation=$previousGeneration tick=$step")
+                                    rejectIdentity = true
+                                    key(Input.Keys.F9)
+                                    check(screen.launchCoordinator.preparingReplacement)
+                                }
+                                20 -> {
+                                    check(!rejectIdentity && readyGenerations == listOf(previousGeneration))
+                                    check(original.isOpen && screen.activeMatchSession === original)
+                                    assertEquals(previousGeneration, screen.launchCoordinator.generation)
+                                    val step = original.nextStep
+                                    original.tick()
+                                    assertEquals(step + 1, original.nextStep)
+                                    both("identity-failure", "identity failure kept generation=$previousGeneration tick=$step")
+                                    rejectWrite = true
                                     key(Input.Keys.F9)
                                     check(screen.launchCoordinator.preparingReplacement)
                                 }
                                 3 -> {
                                     val live = checkNotNull(screen.activeMatchSession)
                                     check(live !== original && !original.isOpen)
+                                    check(!rejectWrite && screen.launchCoordinator.postActivationFailure is java.io.IOException)
+                                    val tick = live.nextStep
+                                    live.tick()
+                                    assertEquals(tick + 1, live.nextStep)
+                                    both("write-failure", "new session survived diagnostic write failure, tick=$tick")
                                     check(!screen.inGameScreen.stepClock.isPaused && screen.inGameScreen.stepClock.rate == OfflineStepClock.Rate.NORMAL)
                                     assertEquals(savedCamera, screen.inGameScreen.graphics!!.projection.camera)
                                     assertEquals(List(10) { 8 }, (0..9).map(live::groupCount))
@@ -362,6 +401,16 @@ class SavedMatchVisualTest {
                                     val buttons = screen.automationStatus()["uiButtons"] as Map<*, *>
                                     check("match-save" !in buttons && "match-load" !in buttons)
                                     repeat(10) { fixed.tick() }
+                                    original = fixed
+                                    screen.launchCoordinator.requestLoad()
+                                    check(screen.launchCoordinator.loading && fixed.isOpen)
+                                }
+                                6 -> {
+                                    val restarted = checkNotNull(screen.activeMatchSession)
+                                    check(restarted !== original && !original.isOpen)
+                                    check(screen.launchCoordinator.postActivationFailure == null)
+                                    assertEquals(screen.launchCoordinator.generation, readyGenerations.last())
+                                    both("restarted", "restart generation=${screen.launchCoordinator.generation}")
                                     screen.launchCoordinator.leaveMatch()
                                     check(before.contentEquals(Files.readAllBytes(directory.resolve("autosave.sav"))))
                                     done = true
@@ -369,7 +418,7 @@ class SavedMatchVisualTest {
                                 }
                             }
                             manifest += "phase=$phase frames=$frames window=${width}x$height"
-                            phase++
+                            phase = when (phase) { 2 -> 20; 20 -> 3; else -> phase + 1 }
                             frames = 0
                         } catch (e: Throwable) {
                             failure.set(e)

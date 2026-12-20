@@ -18,7 +18,14 @@ class ContentPackEvidenceTest {
         for (format in listOf("ini", "json", "hjson")) {
             val temporary = Files.createTempDirectory("p008-pack-evidence-").toAbsolutePath().normalize()
             try {
-                val input = fixtures.resolve("three-format-tanks/ini").toAbsolutePath().normalize()
+                val fixture = fixtures.resolve("three-format-tanks/ini")
+                val input = temporary.resolve("input")
+                Files.createDirectories(input.resolve("maps"))
+                Files.createDirectories(input.resolve("assets"))
+                Files.copy(fixture.resolve("assets/terrain.png"), input.resolve("assets/terrain.png"))
+                for (name in listOf("p001-controlled.tmx", "naval-shore.tmx")) {
+                    Files.copy(fixture.resolve("maps/p001-controlled.tmx"), input.resolve("maps/$name"))
+                }
                 val source = fixtures.resolve("content-packs/amber-scouts-$format")
                 val packRoot = temporary.resolve("package")
                 Files.walk(source).use { paths -> paths.forEach { file ->

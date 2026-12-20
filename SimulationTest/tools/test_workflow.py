@@ -88,7 +88,10 @@ class WorkflowChecks(unittest.TestCase):
             self.assertEqual(workflow.test_evidence(root,[':core:test',':pc:test'])['status'],'failed')
 
     def test_new_untracked_product_source_is_part_of_execution_identity(self):
-        with tempfile.TemporaryDirectory() as temp:
+        # Windows can lose empty Git config values in implicit inheritance after patch.dict restores os.environ.
+        from functools import partial
+        launch = partial(subprocess.Popen, env=dict(workflow.os.environ))
+        with tempfile.TemporaryDirectory() as temp, patch.object(subprocess, 'Popen', launch):
             root=Path(temp);subprocess.run(['git','init','-q',temp],check=True)
             before=workflow.source_identity(root)
             p=root/'Engine/core/src/main/kotlin/Untracked.kt';p.parent.mkdir(parents=True);p.write_text('new source')

@@ -72,7 +72,7 @@ class MatchSaveRepository internal constructor(
         Files.deleteIfExists(tmp)
         try {
             FileChannel.open(tmp, WRITE, CREATE_NEW).use { SaveEnvelope.write(it, header, write) }
-            require(SaveEnvelope.verify(tmp, slot).first == header)
+            require(SaveEnvelope.verify(tmp, slot, retainPayload = false).first == header)
             if (valid(main, slot)) rotate(slot, tmp, main) else publish(tmp, main)
         } finally {
             Files.deleteIfExists(tmp)
@@ -80,7 +80,7 @@ class MatchSaveRepository internal constructor(
     }
 
     private fun valid(path: Path, slot: String): Boolean = try {
-        SaveEnvelope.verify(path, slot)
+        SaveEnvelope.verify(path, slot, retainPayload = false)
         true
     } catch (_: java.nio.file.NoSuchFileException) {
         false
@@ -159,7 +159,7 @@ class MatchSaveRepository internal constructor(
         slot: String, path: Path, rules: SaveRequirements, backup: Boolean, read: CheckpointReader.() -> T,
     ): SaveLoadResult<T>? {
         val (header, payload) = try {
-            SaveEnvelope.verify(path, slot)
+            SaveEnvelope.verify(path, slot, retainPayload = true)
         } catch (_: SaveEnvelope.UnsupportedFormat) {
             return SaveLoadResult(SaveCompatibilityStatus.ENGINE_VERSION_MISMATCH)
         } catch (_: Exception) {
@@ -168,7 +168,7 @@ class MatchSaveRepository internal constructor(
         val status = rules.status(header)
         if (status != SaveCompatibilityStatus.COMPATIBLE) return SaveLoadResult(status, header)
         return try {
-            SaveLoadResult(status, header, SaveEnvelope.decode(payload, read), backup)
+            SaveLoadResult(status, header, SaveEnvelope.decode(checkNotNull(payload), read), backup)
         } catch (_: Exception) {
             null
         }

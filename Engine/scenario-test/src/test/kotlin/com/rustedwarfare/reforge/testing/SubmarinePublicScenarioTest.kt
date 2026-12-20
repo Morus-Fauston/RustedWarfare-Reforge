@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.testing
 
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -10,19 +9,15 @@ class SubmarinePublicScenarioTest {
         val public=Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
         val hostFormats=mutableListOf<List<JsonElement?>>()
         val playerFormats=mutableListOf<List<JsonElement?>>()
-        for (format in listOf("ini","json","hjson")) {
+        for (format in scenarioFormats()) {
             val base=TestArchives.directory("RWR_SUBMARINE_ARCHIVE_ROOT",javaClass,"public-$format")
             val scenario=public.resolve("scenarios/submarine-$format-short.json")
             val contract=public.resolve("contracts/submarine-$format-short.json")
-            val run=Runner.run(RunRequest(scenario,contract,base.resolve("core"),listOf("api:Runner.run/SubmarinePublicScenarioTest")))
-            assertEquals(0,run.exitCode,Files.readString(base.resolve("core/comparison/result.json")))
-            assertEquals(0,TraceFiles.compare(scenario,contract,base.resolve("core")).exitCode)
-            val host=Files.readAllLines(base.resolve("core/reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val host = coreSamples(scenario, contract)
                 .filter { it["kind"]==s("observation") }.map { it.required("observation") }
             assertEquals(861,host.size)
             hostFormats+=host
-            PlatformSessionRunner.run(public.resolve("inputs/naval-production/$format"),scenario,base.resolve("session"))
-            val session=Files.readAllLines(base.resolve("session/client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val session = SessionSamples(public.resolve("inputs/naval-production/$format"),scenario,base.resolve("session")).collect()
                 .filter { it["kind"]==s("observation") && it["phase"]==s("step") }.map { it.required("sample") }
             assertEquals(860,session.size)
             playerFormats+=session
@@ -34,7 +29,9 @@ class SubmarinePublicScenarioTest {
                 assertEquals(false,submarine(859).objectAt("submarine").required("surfaceIntent").jsonPrimitive.boolean)
             }
         }
-        assertEquals(hostFormats[0],hostFormats[1]);assertEquals(hostFormats[0],hostFormats[2])
-        assertEquals(playerFormats[0],playerFormats[1]);assertEquals(playerFormats[0],playerFormats[2])
+        if (allScenarioFormats) {
+            assertEquals(hostFormats[0],hostFormats[1]);assertEquals(hostFormats[0],hostFormats[2])
+            assertEquals(playerFormats[0],playerFormats[1]);assertEquals(playerFormats[0],playerFormats[2])
+        }
     }
 }

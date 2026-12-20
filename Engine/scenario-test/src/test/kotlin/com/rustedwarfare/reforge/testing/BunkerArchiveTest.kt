@@ -1,22 +1,17 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
-import java.nio.file.Files
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class BunkerArchiveTest {
     @Test fun public_three_format_queue_boundaries_and_rejections_round_trip_the_strict_archive() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/bunker-$format-short.json")
             val contract = public.resolve("contracts/bunker-$format-short.json")
-            val output = TestArchives.directory("RWR_BUNKER_ARCHIVE_ROOT", javaClass, format).resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/BunkerArchiveTest")))
-            assertEquals(0, result.exitCode, result.toString())
-            assertEquals(0, TraceFiles.compare(scenario, contract, output).exitCode)
+            val rows = coreSamples(scenario, contract)
             if (format == "json") {
-                val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
                 assertTrue(rows.filter { it["kind"] == s("observation") }.all {
                     "height" in it.objectAt("observation").arrayAt("units").first().jsonObject
                 }, "Physical bunker height must survive the public archive")

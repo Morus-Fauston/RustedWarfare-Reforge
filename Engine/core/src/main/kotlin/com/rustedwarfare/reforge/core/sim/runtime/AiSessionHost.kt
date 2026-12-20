@@ -255,7 +255,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
         }
         val seatsToRun = activeSeats ?: return
         context.observations.materializeRetainedSnapshotsBeforeInPlaceMutation()
-        val (sharedEvents, sharedResults, sharedOwners) = context.observations.collectAiBatchEventsAndResults()
+        val baseline = context.currentStepState.publication.baseline()
         val (sharedReclaimed, _) = context.observations.buildUnitVisibilityMetadata()
         // Pre-project every qualifying AI seat's lightweight PlayerObservation directly from authoritative
         // step state (zero full-map UI Observation materialization) BEFORE executing any seat's onStep/policy
@@ -266,9 +266,7 @@ internal class AiSessionHost(private val context: SimulationContext) {
                 world = handle,
                 input = input,
                 playerId = seat.playerId,
-                rawEvents = sharedEvents,
-                rawActionResults = sharedResults,
-                actionResultOwners = sharedOwners,
+                baseline = baseline,
                 reclaimedOwners = sharedReclaimed,
             )
         }

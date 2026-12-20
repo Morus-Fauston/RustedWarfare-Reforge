@@ -9,6 +9,7 @@ private const val MAX_STRING_BYTES = 1 shl 20
 
 /** Integers are big-endian. Callers supply lists and maps in deterministic order. */
 class CheckpointWriter internal constructor(private val out: DataOutputStream) {
+    internal fun block(bytes: ByteArray, length: Int) = out.write(bytes, 0, length)
     fun int(value: Int) = out.writeInt(value)
     fun long(value: Long) = out.writeLong(value)
     fun double(value: Double) = long(value.toRawBits())
@@ -48,6 +49,7 @@ class CheckpointWriter internal constructor(private val out: DataOutputStream) {
 }
 
 class CheckpointReader internal constructor(private val input: DataInputStream) {
+    internal fun block(bytes: ByteArray, length: Int) = input.readFully(bytes, 0, length)
     fun int() = input.readInt()
     fun long() = input.readLong()
     fun double() = Double.fromBits(long())

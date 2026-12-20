@@ -86,7 +86,7 @@ class MatchSaveRepositoryTest {
         val bytes = Files.readAllBytes(main)
         val data = java.nio.ByteBuffer.wrap(bytes)
         assertEquals("RWRESAVE", String(bytes, 0, 8, Charsets.US_ASCII))
-        assertEquals(1, data.getInt(8))
+        assertEquals(2, data.getInt(8))
         val start = 20 + data.getInt(12)
         assertEquals(0x1f8b, data.getShort(start).toInt())
         val crc = java.util.zip.CRC32().apply { update(bytes, 0, bytes.size - 36) }
@@ -130,13 +130,18 @@ class MatchSaveRepositoryTest {
             rejected(SaveRequirements(header.engineVersion, changed) { true }, SaveCompatibilityStatus.CONTENT_PACK_MISMATCH)
         }
         val bytes = Files.readAllBytes(main)
-        val data = java.nio.ByteBuffer.wrap(bytes).putInt(8, 2)
+        val data = java.nio.ByteBuffer.wrap(bytes).putInt(8, 1)
         val crc = java.util.zip.CRC32().apply { update(bytes, 0, bytes.size - 36) }
         data.putInt(bytes.size - 36, crc.value.toInt())
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes.copyOf(bytes.size - 32))
             .copyInto(bytes, bytes.size - 32)
         Files.write(main, bytes)
+        val previous = Files.readAllBytes(backup)
         rejected(rules, SaveCompatibilityStatus.ENGINE_VERSION_MISMATCH)
+        assertFalse(saves.scan(rules)[1].backupFallbackAvailable)
+        saves.save(header) { int(5) }
+        assertContentEquals(previous, Files.readAllBytes(backup))
+        assertEquals(5, saves.load(header.slotId, rules) { int() }.value)
     }
 
     @Test fun rejectsUnboundedCountsAndDanglingReferences() {

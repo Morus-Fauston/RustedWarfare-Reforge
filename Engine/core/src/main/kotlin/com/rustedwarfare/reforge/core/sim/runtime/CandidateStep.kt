@@ -114,6 +114,8 @@ internal data class StepState(
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
 ) {
+    val publication = PublicationWindow(this)
+
     // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
     private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
     private var tvRollbackRemaining: FloatArray = FloatArray(0)
@@ -287,7 +289,10 @@ internal data class StepState(
             // Motion samples are staged separately and appended only on successful publication.
             // Do not recopy the already committed, potentially long diagnostic history per step.
             // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
-        ).also { it.adoptTemporaryVisionRollbackScratch(recycleFrom) }
+        ).also {
+            it.publication.inherit(publication)
+            it.adoptTemporaryVisionRollbackScratch(recycleFrom)
+        }
     }
 
     private fun drainActiveBeamMapsInto(pool: ArrayList<MutableMap<String, MutableProjectile>>?) {
@@ -304,16 +309,7 @@ internal data class StepState(
      * Returns `true` only when no unmaterialized lazy [Observation] still retains a reference to
      * this [StepState]'s `units`/`projectiles` containers (`ENG-P024-003` Top 3).
      */
-    fun canSafelyRecycle(): Boolean {
-        val comm = committedObservation
-        if (comm != null && !comm.isMaterialized && !comm.sampleId.contains(":deferred:")) return false
-        val latest = latestObservation
-        if (latest != null && !latest.isMaterialized && !latest.sampleId.contains(":deferred:")) return false
-        for (i in 0 until unmaterializedObservations.size) {
-            if (!unmaterializedObservations[i].isMaterialized) return false
-        }
-        return true
-    }
+    fun canSafelyRecycle(): Boolean = publication.canRecycle()
 
     /**
      * Releases all retained object references while keeping backing container arrays warm for the
@@ -330,12 +326,7 @@ internal data class StepState(
         pendingProjectileEvents.clear()
         pendingSoundTriggers.clear()
         pendingActionResults.clear()
-        deferredWindowEvents.clear()
-        deferredWindowCohortMissionEvents.clear()
-        deferredWindowProjectileEvents.clear()
-        deferredWindowActionResults.clear()
-        deferredWindowSoundTriggers.clear()
-        unmaterializedObservations.clear()
+        publication.release()
         scheduledActions.clear()
         scheduledActionGroups.clear()
         scheduledActionBatchTokens.clear()
@@ -349,8 +340,6 @@ internal data class StepState(
         playerActionRevisions.clear()
         attachedUnitIds.clear()
         pendingKnowledgeDiscoveries.clear()
-        latestObservation = null
-        committedObservation = null
         knowledgeStores = null
         automaticVisionSnapshots = null
         automaticVisionState = null
@@ -559,72 +548,9 @@ internal class CandidateStep(
         state.validate(input)
         val nextRevision = state.revision + 1L
         val committedMotion = motionSamples?.let { checkNotNull(state.motionDiagnostics) }
-        val observation: Observation
-        val owners: IdentityHashMap<ActionResult, String>
-        if (materializeObservation) {
-            if (state.deferredWindowEvents.isNotEmpty()) {
-                state.pendingEvents.addAll(0, state.deferredWindowEvents)
-                state.deferredWindowEvents.clear()
-            }
-            if (state.deferredWindowCohortMissionEvents.isNotEmpty()) {
-                state.pendingCohortMissionEvents.addAll(0, state.deferredWindowCohortMissionEvents)
-                state.deferredWindowCohortMissionEvents.clear()
-            }
-            if (state.deferredWindowProjectileEvents.isNotEmpty()) {
-                state.pendingProjectileEvents.addAll(0, state.deferredWindowProjectileEvents)
-                state.deferredWindowProjectileEvents.clear()
-            }
-            if (state.deferredWindowActionResults.isNotEmpty()) {
-                state.pendingActionResults.addAll(0, state.deferredWindowActionResults)
-                state.deferredWindowActionResults.clear()
-            }
-            observation = observe(step.stepIndex, nextTime, nextRevision)
-            owners = IdentityHashMap(observation.actionResults.size)
-            for (result in observation.actionResults) state.actionResultOwners[result]?.let { owners[result] = it }
-        } else {
-            if (state.pendingEvents.isNotEmpty()) state.deferredWindowEvents.addAll(state.pendingEvents)
-            if (state.pendingCohortMissionEvents.isNotEmpty()) {
-                state.deferredWindowCohortMissionEvents.addAll(state.pendingCohortMissionEvents)
-            }
-            if (state.pendingProjectileEvents.isNotEmpty()) state.deferredWindowProjectileEvents.addAll(state.pendingProjectileEvents)
-            state.deferredWindowActionResults.clear()
-            if (state.pendingActionResults.isNotEmpty()) state.deferredWindowActionResults.addAll(state.pendingActionResults)
-            if (state.pendingSoundTriggers.isNotEmpty()) {
-                for (trigger in state.pendingSoundTriggers) {
-                    state.deferredWindowSoundTriggers += step.stepIndex to trigger
-                }
-            }
-            owners = IdentityHashMap(state.deferredWindowActionResults.size)
-            for (result in state.deferredWindowActionResults) state.actionResultOwners[result]?.let { owners[result] = it }
-            val timed = if (state.deferredWindowSoundTriggers.isEmpty()) null else immutable(state.deferredWindowSoundTriggers)
-            val allTriggers = timed?.map { it.second } ?: emptyList()
-            observation = Observation(
-                sampleId = "${input.scenarioId}:deferred:step${step.stepIndex}:$nextRevision",
-                worldId = worldId,
-                scenarioId = input.scenarioId,
-                stepIndex = step.stepIndex,
-                simulationTime = nextTime,
-                events = emptyList(),
-                actionResults = emptyList(),
-                projectileEvents = emptyList(),
-                soundTriggers = allTriggers,
-                timedSoundTriggers = timed,
-                matchOutcome = state.matchRuntime?.observe(),
-            ) {
-                LazyObservationPayload(
-                    units = emptyList(),
-                    projectiles = emptyList(),
-                    combat = null,
-                    economy = null,
-                    production = null,
-                    upgrades = null,
-                    construction = null,
-                    incomeStates = emptyList(),
-                    reclaimedUnitIds = null,
-                )
-            }
-        }
-
+        val observation = state.publication.publish(
+            input, worldId, step, nextTime, nextRevision, materializeObservation, observe,
+        )
         state.pendingKnowledgeDiscoveries.clear()
         knowledge?.let {
             state.knowledgeStores = it.stores
@@ -657,15 +583,6 @@ internal class CandidateStep(
         state.hasAdvanced = true
         state.simulationTime = nextTime
         state.revision = nextRevision
-        state.latestObservation = if (materializeObservation) observation else null
-        state.committedObservation = observation
-        // Retain only the committed result window and subsequent immediate results.
-        state.actionResultOwners = owners
-        state.pendingEvents.clear()
-        state.pendingCohortMissionEvents.clear()
-        state.pendingProjectileEvents.clear()
-        state.pendingSoundTriggers.clear()
-        state.pendingActionResults.clear()
         motionSamples?.let { checkNotNull(committedMotion).addAll(it) }
         routeContinuationSamples?.let { checkNotNull(state.routeContinuationDiagnostics).addAll(it) }
         planningWorkSample?.let { checkNotNull(state.planningWorkDiagnostics).add(it) }

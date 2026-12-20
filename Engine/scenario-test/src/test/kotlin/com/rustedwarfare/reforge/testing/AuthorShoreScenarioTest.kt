@@ -13,15 +13,10 @@ class AuthorShoreScenarioTest {
         Files.createDirectories(output)
         var baseline: List<JsonObject>? = null
         val shipId = "produced:p1:" + "b".repeat(32)
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/author-shore-$format.json")
             val contract = public.resolve("contracts/author-shore-$format.json")
-            val target = output.resolve("shore-$format")
-            val result = Runner.run(RunRequest(scenario, contract, target, listOf("api:Runner.run/AuthorShoreScenarioTest")))
-            assertEquals(0, result.exitCode, "$format $result")
-            assertEquals(0, TraceFiles.compare(scenario, contract, target).exitCode)
-            val rows = Files.readAllLines(target.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }
+            val rows = coreSamples(scenario, contract)
             val normalized = rows.map(TraceComparator::normalize)
             if (baseline == null) baseline = normalized else assertEquals(baseline, normalized, "$format complete shore archive")
             val steps = normalized.filter { it["kind"] == s("observation") && it["phase"] == s("after-advance") }

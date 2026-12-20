@@ -13,7 +13,9 @@ class NavalProductionSessionTest {
         Files.createDirectory(root)
         val seal = Files.createDirectory(root.resolve("sealed-inputs"))
         val entries = mutableListOf<JsonObject>()
-        for (format in listOf("ini", "json", "hjson")) {
+        // These production sessions have no registered session aliases.
+        val formats = listOf("ini", "json", "hjson")
+        for (format in formats) {
             val inputs = public.resolve("inputs/naval-production/$format")
             Files.walk(inputs).use { paths -> paths.filter { Files.isRegularFile(it) }.sorted().forEach { source ->
                 val destination = seal.resolve("$format").resolve(inputs.relativize(source))
@@ -25,7 +27,7 @@ class NavalProductionSessionTest {
             entries += obj("source" to s(plan.toString()), "snapshot" to s("plan-$format.json"), "sha256" to s(sha256(plan)))
         }
         Files.writeString(seal.resolve("manifest.json"), array(entries).toString())
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in formats) {
             val output = root.resolve(format)
             val stream = SessionSamples(seal.resolve(format), seal.resolve("plan-$format.json"), output)
             var steps = 0

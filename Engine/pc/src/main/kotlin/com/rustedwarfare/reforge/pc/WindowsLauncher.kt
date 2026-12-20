@@ -204,7 +204,12 @@ fun main(args: Array<String>) {
         val output = options.evidence
         val diagnostics = if (options.diagnostics) JsonlEvidence(output, runId, inputs) else null
         diagnostics.use { sink ->
-            val evidence = sink ?: ClientEvidence.NONE
+            val capture = sink?.let { outputSink ->
+                WindowEvidence(outputSink) { error ->
+                    System.err.println("Diagnostic output failed: $error")
+                }
+            }
+            val evidence = capture ?: ClientEvidence.NONE
             val config = Lwjgl3ApplicationConfiguration().apply {
                 setTitle(options.title)
                 PcWindowIcons.applyTo(this)
@@ -248,7 +253,7 @@ fun main(args: Array<String>) {
                     initialCatalogSceneId = options.catalogSceneId,
                     userSettingsStore = userSettingsStore,
                     hotspotSummaryPath = options.hotspotSummary)
-                val client = if (sink == null) screen else WindowPerfSampling(screen, sink)
+                val client = if (sink == null) screen else WindowPerfSampling(screen, evidence)
                 val application = if (options.backgroundInput)
                     BackgroundClientInput(client, output, runId, evidence, { screen.inputGeneration },
                         screen::deployProjectiles, screen::deploymentReceipt,
@@ -257,6 +262,7 @@ fun main(args: Array<String>) {
                 else client
                 Lwjgl3Application(application, config)
                 evidence.record("process-completed") { mapOf("status" to "normal") }
+                capture?.checkFailure()
             } catch (failure: Throwable) {
                 preserveFailure(failure) { evidence.record("process-failed") { mapOf("message" to failure.toString()) } }
                 throw failure

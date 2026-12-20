@@ -411,10 +411,10 @@ class EngP026005AiCombatAndVisionPerfTest {
                 if (s % 20L == 0L) {
                     // Snapshot lightweight direct AI projection BEFORE observePlayer drains deferred windows,
                     // then compare field-for-field against full UI observePlayer on the exact same tick.
-                    val (ev, res, own) = ctx.observations.collectAiBatchEventsAndResults()
+                    val baseline = ctx.currentStepState.publication.baseline()
                     val (recl, _) = ctx.observations.buildUnitVisibilityMetadata()
                     val directBySeat = listOf("p1", "p2").associateWith { pid ->
-                        ctx.observations.observeAiSeatDirectly(ctx.world, scenario, pid, ev, res, own, recl)
+                        ctx.observations.observeAiSeatDirectly(ctx.world, scenario, pid, baseline, recl)
                     }
                     for (pid in listOf("p1", "p2")) {
                         val direct = directBySeat.getValue(pid)

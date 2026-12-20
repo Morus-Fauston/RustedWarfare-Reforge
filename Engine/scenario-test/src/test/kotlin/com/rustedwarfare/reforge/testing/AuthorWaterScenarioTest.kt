@@ -57,17 +57,11 @@ class AuthorWaterScenarioTest {
         val output = TestArchives.directory("RWR_AUTHOR_WATER_ARCHIVE_ROOT", javaClass, "rwr-author-water-archive-")
         Files.createDirectories(output)
         var baseline: List<JsonObject>? = null
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/author-water-$format.json")
             val contract = public.resolve("contracts/author-water-$format.json")
-            val target = output.resolve(format)
-            val result = Runner.run(RunRequest(scenario, contract, target, listOf("api:Runner.run/AuthorWaterScenarioTest")))
-            assertEquals(0, result.exitCode, "$format $result")
-            val actual = TraceFiles.compare(scenario, contract, target)
-            assertEquals(0, actual.exitCode, actual.document.toString())
-            val raw = target.resolve("reforge/raw.jsonl")
-            val rawHash = sha256(raw)
-            val rows = Files.readAllLines(raw).map { json.parseToJsonElement(it).jsonObject }
+            val rows = coreSamples(scenario, contract)
+            val originalText = rows.toString()
             val normalized = rows.map(TraceComparator::normalize)
             if (baseline == null) baseline = normalized else assertEquals(baseline, normalized, "$format full gameplay archive")
             val index = rows.indexOfFirst { it["kind"] == s("observation") && it["phase"] == s("after-advance") }
@@ -84,14 +78,14 @@ class AuthorWaterScenarioTest {
             Files.writeString(output.resolve("$format-water-pose-mutant.json"), rejected.document.toString())
             assertEquals(3, rejected.exitCode, rejected.document.toString())
             assertTrue(rejected.document.toString().contains("water-pose"))
-            assertEquals(rawHash, sha256(raw), "Read-only mutant must not change source evidence")
+            assertEquals(originalText, rows.toString(), "Read-only mutant must not change source evidence")
         }
     }
     @Test fun normal_platform_sessions_keep_all_authored_weapon_births_and_close_in_all_formats() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
         val output = TestArchives.directory("RWR_AUTHOR_WATER_ARCHIVE_ROOT", javaClass, "rwr-author-water-session-")
         Files.createDirectories(output)
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val target = output.resolve("session-$format")
             val stream = SessionSamples(public.resolve("inputs/author-water/$format"),
                 public.resolve("platform/scenarios/author-water-$format.json"), target)

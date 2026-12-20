@@ -2,7 +2,6 @@ package com.rustedwarfare.reforge.core.sim.runtime
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import java.util.Collections
-import java.util.IdentityHashMap
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.combat.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
@@ -19,80 +18,12 @@ internal class AiSeatDirectObserver(
     private val projectorFor: (world: WorldHandle, input: Scenario, playerId: String) -> PlayerObservationProjector,
 ) {
     private val emptyPositions: List<Position> = Collections.emptyList()
-    internal fun collectAiBatchEventsAndResults(): Triple<List<Event>, List<ActionResult>, IdentityHashMap<ActionResult, String>> {
-        val state = context.currentStepState
-        val isDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
-        val rawEvents: List<Event>
-        val rawResults: List<ActionResult>
-        if (isDeferredPlaceholder) {
-            val defEv = state.deferredWindowEvents
-            val pendEv = context.pendingEvents
-            rawEvents = when {
-                defEv.isEmpty() -> if (pendEv.isEmpty()) emptyList() else pendEv.toList()
-                pendEv.isEmpty() -> defEv.toList()
-                else -> ArrayList<Event>(defEv.size + pendEv.size).also { it.addAll(defEv); it.addAll(pendEv) }
-            }
-            val defRes = state.deferredWindowActionResults
-            val pendRes = context.pendingActionResults
-            rawResults = when {
-                defRes.isEmpty() -> if (pendRes.isEmpty()) emptyList() else pendRes.toList()
-                pendRes.isEmpty() -> defRes.toList()
-                else -> ArrayList<ActionResult>(defRes.size + pendRes.size).also { it.addAll(defRes); it.addAll(pendRes) }
-            }
-        } else {
-            val committed = context.committedObservation
-            val latest = context.latestObservation
-            if (latest != null) {
-                val cEv = if (committed !== latest) committed?.events.orEmpty() else emptyList()
-                val lEv = latest.events
-                rawEvents = when {
-                    cEv.isEmpty() -> lEv
-                    lEv.isEmpty() -> cEv
-                    else -> ArrayList<Event>(cEv.size + lEv.size).also { it.addAll(cEv); it.addAll(lEv) }
-                }
-                val cRes = if (committed !== latest) committed?.actionResults.orEmpty() else emptyList()
-                val lRes = latest.actionResults
-                rawResults = when {
-                    cRes.isEmpty() -> lRes
-                    lRes.isEmpty() -> cRes
-                    else -> ArrayList<ActionResult>(cRes.size + lRes.size).also { it.addAll(cRes); it.addAll(lRes) }
-                }
-            } else {
-                val cEv = committed?.events.orEmpty()
-                val defEv = state.deferredWindowEvents
-                val pendEv = context.pendingEvents
-                val totalEv = cEv.size + defEv.size + pendEv.size
-                rawEvents = if (totalEv == 0) emptyList() else ArrayList<Event>(totalEv).also {
-                    if (cEv.isNotEmpty()) it.addAll(cEv)
-                    if (defEv.isNotEmpty()) it.addAll(defEv)
-                    if (pendEv.isNotEmpty()) it.addAll(pendEv)
-                }
-                val cRes = committed?.actionResults.orEmpty()
-                val defRes = state.deferredWindowActionResults
-                val pendRes = context.pendingActionResults
-                val totalRes = cRes.size + defRes.size + pendRes.size
-                rawResults = if (totalRes == 0) emptyList() else ArrayList<ActionResult>(totalRes).also {
-                    if (cRes.isNotEmpty()) it.addAll(cRes)
-                    if (defRes.isNotEmpty()) it.addAll(defRes)
-                    if (pendRes.isNotEmpty()) it.addAll(pendRes)
-                }
-            }
-        }
-        val owners = IdentityHashMap<ActionResult, String>(rawResults.size * 2 + 2)
-        for (i in 0 until rawResults.size) {
-            val r = rawResults[i]
-            context.actionResultOwners[r]?.let { owners[r] = it }
-        }
-        return Triple(rawEvents, rawResults, owners)
-    }
 
     internal fun observeAiSeatDirectly(
         world: WorldHandle,
         input: Scenario,
         playerId: String,
-        rawEvents: List<Event>,
-        rawActionResults: List<ActionResult>,
-        actionResultOwners: IdentityHashMap<ActionResult, String>,
+        baseline: PublicationWindow.Baseline,
         reclaimedOwners: Map<String, String>,
     ): PlayerObservation {
         val state = context.currentStepState
@@ -203,7 +134,8 @@ internal class AiSeatDirectObserver(
         val credits = ledger?.rawPreciseBalances?.get(playerId)
         val balance = credits?.toLong() ?: ledger?.balances?.get(playerId)
         val matchOutcome = state.matchRuntime?.observe()
-        val cohortEvents = collectAiCohortMissionEvents(playerId)
+        val cohortEvents = if (baseline.missions.isEmpty()) emptyList() else
+            baseline.missions.filter { it.ownerPlayerId == playerId }
         return projector.observeDirectForAi(
             stepIndex = context.stepIndex,
             simulationTime = observedTime,
@@ -215,9 +147,9 @@ internal class AiSeatDirectObserver(
             visibleUnits = visibleObs,
             visibleIds = visibleIds,
             visibleById = visibleById,
-            rawEvents = rawEvents,
-            rawActionResults = rawActionResults,
-            actionResultOwners = actionResultOwners,
+            rawEvents = baseline.events,
+            rawActionResults = baseline.results,
+            actionResultOwners = baseline.owners,
             reclaimedOwners = reclaimedOwners,
             balance = balance,
             credits = credits,
@@ -231,38 +163,6 @@ internal class AiSeatDirectObserver(
             ownUnitCohortMissionIds = state.cohortMissions.unitMissionMapForPlayer(playerId),
             cohortMissionEvents = cohortEvents,
         )
-    }
-
-    private fun collectAiCohortMissionEvents(playerId: String): List<CohortMissionEvent> {
-        val state = context.currentStepState
-        val isDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
-        var out: ArrayList<CohortMissionEvent>? = null
-        fun appendFiltered(list: List<CohortMissionEvent>?) {
-            if (list.isNullOrEmpty()) return
-            for (i in 0 until list.size) {
-                val ev = list[i]
-                if (ev.ownerPlayerId == playerId) {
-                    val dst = out ?: ArrayList<CohortMissionEvent>(4).also { out = it }
-                    dst.add(ev)
-                }
-            }
-        }
-        if (isDeferredPlaceholder) {
-            appendFiltered(state.deferredWindowCohortMissionEvents)
-            appendFiltered(state.pendingCohortMissionEvents)
-        } else {
-            val committed = context.committedObservation
-            val latest = context.latestObservation
-            if (latest != null) {
-                if (committed !== latest) appendFiltered(committed?.cohortMissionEvents)
-                appendFiltered(latest.cohortMissionEvents)
-            } else {
-                appendFiltered(committed?.cohortMissionEvents)
-                appendFiltered(state.deferredWindowCohortMissionEvents)
-                appendFiltered(state.pendingCohortMissionEvents)
-            }
-        }
-        return out ?: emptyList()
     }
 
     private fun buildForeignVisibleUnitObservation(

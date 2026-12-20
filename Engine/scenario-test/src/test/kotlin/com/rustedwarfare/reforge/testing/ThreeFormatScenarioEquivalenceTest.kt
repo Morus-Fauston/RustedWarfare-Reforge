@@ -19,6 +19,8 @@ import kotlinx.serialization.json.*
 
 class ThreeFormatScenarioEquivalenceTest {
     private val publicRoot = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
+    // Jupiter creates a fresh test instance for each batch. Never share sessions or rendered state.
+    private val packs = mutableMapOf<List<Path>, com.rustedwarfare.reforge.core.content.LoadedContentSet>()
     private val trackedSuites = listOf(
         "content-movement-knowledge",
         "production-combat",
@@ -78,7 +80,8 @@ class ThreeFormatScenarioEquivalenceTest {
             scenarios.values.filter { "equivalentTo" in it }.map { Triple(suiteAndCat.first, suiteAndCat.second, it.text("id")) }
         }
         val consumed = mutableListOf<Triple<String, String, String>>()
-        for (family in families.map { it.jsonObject }) {
+        // Reject missing families and registration drift before loading potentially large worlds.
+        val comparisons = families.map { it.jsonObject }.map { family ->
             val title = family.text("name")
             val suite = family.text("suite")
             val category = family["category"]?.jsonPrimitive?.content ?: "short"
@@ -90,7 +93,7 @@ class ThreeFormatScenarioEquivalenceTest {
             assertTrue(members.size in setOf(3, 4), "$title expected 3 or 4 members, got ${members.size}")
             assertEquals(members.size, members.map { it.text("id") }.toSet().size, "$title duplicate member id")
             val representative = members.first().text("id")
-            val semanticsList = members.mapIndexed { index, member ->
+            members.forEachIndexed { index, member ->
                 val identity = member.text("id")
                 val entry = registered.getValue(identity)
                 assertEquals(member, entry - "equivalentTo", "$title/$identity registration")
@@ -101,6 +104,13 @@ class ThreeFormatScenarioEquivalenceTest {
                     assertEquals(representative, entry.text("equivalentTo"), "$title/$identity representative")
                     consumed += Triple(suite, category, identity)
                 }
+            }
+            Triple(title, backend, members)
+        }
+        assertEquals(inherited.sortedBy { it.toString() }, consumed.sortedBy { it.toString() })
+        for ((title, backend, members) in comparisons) {
+            val semanticsList = members.mapIndexed { index, member ->
+                val identity = member.text("id")
                 if (backend == "core") loadCoreSemantics(member, index, "$title/$identity")
                 else loadSessionSemantics(member, index, "$title/$identity")
             }
@@ -109,7 +119,6 @@ class ThreeFormatScenarioEquivalenceTest {
                 assertEquals(reference, candidate, "$title member $index")
             }
         }
-        assertEquals(inherited.sortedBy { it.toString() }, consumed.sortedBy { it.toString() })
     }
 
     private fun loadCoreSemantics(member: JsonObject, index: Int, label: String): Map<String, Any?> {
@@ -217,9 +226,11 @@ class ThreeFormatScenarioEquivalenceTest {
             require(resolved.startsWith(root)) { "Package directory escapes inputs: $name" }
             resolved
         }
-        val content = when (val result = ContentLoader.loadContentPacks(directories)) {
-            is ContentResult.Success -> result.value
-            is ContentResult.Failure -> error(result.error.describe())
+        val content = packs.getOrPut(directories.map { it.toRealPath() }) {
+            when (val result = ContentLoader.loadContentPacks(directories)) {
+                is ContentResult.Success -> result.value
+                is ContentResult.Failure -> error(result.error.describe())
+            }
         }
         return ContentPackChoice(content, selection.text("unitId"))
     }

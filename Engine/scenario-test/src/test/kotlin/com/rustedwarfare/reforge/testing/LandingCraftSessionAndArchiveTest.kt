@@ -10,14 +10,13 @@ class LandingCraftSessionAndArchiveTest {
     // Merged from LandingCraftPairedSessionTest
     @Test fun paired_transport_scenes_execute_actual_load_and_unload_commands_in_three_formats() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
+        // Core equivalence excludes testScene. Exercise the paired client inputs in every format.
         for (format in listOf("ini", "json", "hjson")) {
             val scenario = public.resolve("scenarios/transport-$format-short.json")
             val choice = TestScenarioChoice.open(scenario)
             choice.verifyStable()
             val output = TestArchives.directory("RWR_TRANSPORT_ARCHIVE_ROOT", javaClass, format).resolve("run")
-            PlatformSessionRunner.run(choice.root, scenario, output)
-            val actions = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
-                .filter { it["kind"] == s("action") }
+            val actions = SessionSamples(choice.root, scenario, output).collect { it["kind"] == s("action") }
             val loads = actions.filter { it["type"] == s("LoadAction") }
             assertEquals(1, loads.size, "$format: $actions")
             assertEquals(s("INTO"), loads.single()["direction"])
@@ -60,10 +59,7 @@ class LandingCraftSessionAndArchiveTest {
         val scenario = root.resolve("scenario.json")
         Files.writeString(scenario, document.toString())
         val contract = public.resolve("contracts/transport-json-short.json")
-        val output = root.resolve("run")
-        val run = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/LandingCraftPlayerArchiveTest")))
-        assertEquals(0, run.exitCode, Files.readString(output.resolve("comparison/result.json")))
-        val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(scenario, contract)
         val index = rows.indexOfFirst { it["kind"] == s("observation") && it.objectAt("observation")["stepIndex"] == n(2) }
         val host = rows[index].objectAt("observation")
         val players = host.objectAt("players")

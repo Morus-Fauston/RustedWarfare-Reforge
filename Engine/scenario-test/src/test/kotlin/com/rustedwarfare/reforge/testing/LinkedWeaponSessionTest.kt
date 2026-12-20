@@ -17,12 +17,10 @@ class LinkedWeaponSessionTest {
                 "linked-disabled" to (emptyList<Double>() to 0.0))
             for ((family, outcome) in expected) {
                 val samples = mutableListOf<List<JsonElement?>>()
-                for (format in listOf("json", "ini", "hjson")) {
+                for (format in if (allScenarioFormats) listOf("json", "ini", "hjson") else listOf("json")) {
                     val output = temporary.resolve("$family-$format")
-                    PlatformSessionRunner.run(publicRoot.resolve("inputs/weapon-relations/$family/$format"),
-                        publicRoot.resolve("platform/scenarios/weapon-relations-$family-$format-short.json"), output)
-                    val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl"))
-                        .map { json.parseToJsonElement(it).jsonObject }
+                    val rows = SessionSamples(publicRoot.resolve("inputs/weapon-relations/$family/$format"),
+                        publicRoot.resolve("platform/scenarios/weapon-relations-$family-$format-short.json"), output).collect()
                     val steps = rows.filter { it["kind"] == s("observation") && it["phase"] == s("step") }
                     assertEquals(120, steps.size)
                     samples += steps.map { it["sample"] }
@@ -45,8 +43,10 @@ class LinkedWeaponSessionTest {
                     if (family == "linked-disabled") assertEquals(100000.0, b.number("health"))
                     else assertTrue(b.number("health") < 100000.0)
                 }
-                assertEquals(samples[0], samples[1], "$family INI gameplay must match JSON")
-                assertEquals(samples[0], samples[2], "$family Hjson gameplay must match JSON")
+                if (allScenarioFormats) {
+                    assertEquals(samples[0], samples[1], "$family INI gameplay must match JSON")
+                    assertEquals(samples[0], samples[2], "$family Hjson gameplay must match JSON")
+                }
             }
         } finally {
             require(temporary.isAbsolute && temporary.fileName.toString().startsWith("linked-weapon-session-"))

@@ -11,12 +11,10 @@ class MountedWeaponSessionTest {
         val temporary = Files.createTempDirectory("mounted-weapon-session-").toAbsolutePath().normalize()
         try {
             val samples = mutableListOf<List<JsonElement?>>()
-            for (format in listOf("json", "ini", "hjson")) {
+            for (format in if (allScenarioFormats) listOf("json", "ini", "hjson") else listOf("json")) {
                 val out = temporary.resolve(format)
-                PlatformSessionRunner.run(publicRoot.resolve("inputs/weapon-relations/mounted/$format"),
-                    publicRoot.resolve("platform/scenarios/weapon-relations-mounted-$format-short.json"), out)
-                val rows = Files.readAllLines(out.resolve("client-diagnostic.jsonl"))
-                    .map { json.parseToJsonElement(it).jsonObject }
+                val rows = SessionSamples(publicRoot.resolve("inputs/weapon-relations/mounted/$format"),
+                    publicRoot.resolve("platform/scenarios/weapon-relations-mounted-$format-short.json"), out).collect()
                 val steps = rows.filter { it["kind"] == s("observation") && it["phase"] == s("step") }
                 assertEquals(120, steps.size)
                 samples += steps.map { it["sample"] }
@@ -39,8 +37,10 @@ class MountedWeaponSessionTest {
                 assertEquals(3, stopped.size)
                 assertTrue(stopped.all { it["targetUnitId"] == JsonNull })
             }
-            assertEquals(samples[0], samples[1], "JSON and INI mounted gameplay must be equivalent")
-            assertEquals(samples[0], samples[2], "JSON and Hjson mounted gameplay must be equivalent")
+            if (allScenarioFormats) {
+                assertEquals(samples[0], samples[1], "JSON and INI mounted gameplay must be equivalent")
+                assertEquals(samples[0], samples[2], "JSON and Hjson mounted gameplay must be equivalent")
+            }
         } finally {
             require(temporary.isAbsolute && temporary.fileName.toString().startsWith("mounted-weapon-session-"))
             Files.walk(temporary).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach {

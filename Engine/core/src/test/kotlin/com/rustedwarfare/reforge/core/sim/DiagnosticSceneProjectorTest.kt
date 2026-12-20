@@ -7,6 +7,68 @@ import kotlin.math.hypot
 import kotlin.test.*
 
 class DiagnosticSceneProjectorTest {
+    private fun stationary(id: String) = UnitObservation(
+        id, "p1", "tank", Position(100.0, 120.0), 0.0, 0.0, 0.0, null, emptyList(), MovementState.IDLE,
+    )
+
+    @Test fun repeatedPublicationKeepsProjectionButANewObjectAtTheSameStepReplacesIt() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = listOf(stationary("u"))
+        fun full(vararg events: Event) = Observation("sample", "w", "s", 9L, 10.0, units, events.toList(), emptyList())
+        val arrived = Event("movement-arrived", "u")
+        val started = Event("movement-started", "u")
+        val first = full(started, arrived)
+        tracker.ingest(first)
+        val scene = tracker.updateAndProject(first)
+        assertTrue(scene.units.single().arrived)
+        tracker.ingest(first)
+        assertSame(scene, tracker.updateAndProject(first))
+        assertNotSame(scene, tracker.updateAndProject(full(started, arrived)))
+        assertFalse(tracker.updateAndProject(full(arrived, started)).units.single().arrived)
+        assertTrue(tracker.updateAndProject(first).units.single().arrived)
+        tracker.reset()
+        assertFalse(tracker.updateAndProject(full()).units.single().arrived)
+    }
+
+    @Test fun playerAndSpectatorAtOneTickClearHiddenUnitsAndNeverShareArrivalState() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = listOf(stationary("u"))
+        fun player(id: String, visible: Boolean, vararg events: Event) = PlayerObservation(
+            "sample", "w", "s", id, 9L, 10.0, null, null, if (visible) units else emptyList(),
+            events.toList(), emptyList(),
+        )
+        val arrived = Event("movement-arrived", "u")
+        val own = player("p1", true, arrived)
+        tracker.ingestPlayer(own)
+        val scene = tracker.updateAndProjectPlayer(own)
+        assertTrue(scene.units.single().arrived)
+        tracker.ingestPlayer(own)
+        assertSame(scene, tracker.updateAndProjectPlayer(own))
+        assertFalse(tracker.updateAndProjectPlayer(player("p2", true, arrived)).units.single().arrived)
+        val all = Observation("sample", "w", "s", 9L, 10.0, units, listOf(arrived), emptyList())
+        assertTrue(tracker.updateAndProject(all).units.single().arrived)
+        tracker.ingestPlayer(player("p1", false, arrived))
+        assertFalse(tracker.updateAndProjectPlayer(player("p1", true)).units.single().arrived)
+        tracker.ingestPlayer(own)
+        val replaced = player("p1", true, Event("movement-started", "u"))
+        assertFalse(tracker.updateAndProjectPlayer(replaced).units.single().arrived)
+    }
+
+    @Test fun idlePublicationDoesNotAllocateAnIndexForEveryVisibleUnit() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = List(4096) { stationary("u$it") }
+        fun frame(step: Long) = Observation("s$step", "w", "s", step, step.toDouble(), units,
+            listOf(Event("movement-started", "u7")), emptyList())
+        val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        repeat(6) { tracker.ingest(frame(it.toLong())) }
+        val next = frame(9)
+        val before = bean.currentThreadAllocatedBytes
+        tracker.ingest(next)
+        val bytes = bean.currentThreadAllocatedBytes - before
+        assertTrue(before >= 0L, "Thread allocation measurement unavailable")
+        assertTrue(bytes in 0L..32768L, "Unexpected visible-unit index allocation: $bytes bytes")
+    }
+
     @Test fun projects_circle_and_rectangle_hulls_buffers_velocity_and_guidance_vectors() {
         val base = TestContentFactory.openScenario()
         val tank = base.unitDefinitions.getValue("tank")
@@ -137,7 +199,7 @@ class DiagnosticSceneProjectorTest {
             }
             Observation(
                 sampleId = "s$step", worldId = "w0", scenarioId = "sc0",
-                stepIndex = step, simulationTime = step / 60.0,
+                stepIndex = step, simulationTime = (step + 1).toDouble(),
                 units = listOf(
                     UnitObservation(
                         unitId = "stalled", ownerPlayerId = "p1", typeId = "c_tank",
@@ -216,7 +278,7 @@ class DiagnosticSceneProjectorTest {
             }
             Observation(
                 sampleId = "s$step", worldId = "w0", scenarioId = "sc0",
-                stepIndex = step, simulationTime = step / 60.0,
+                stepIndex = step, simulationTime = (step + 1).toDouble(),
                 units = listOf(
                     UnitObservation("u1", "p1", "c_tank", u1Pos, 90.0, if (step < 5L || u1Arrived) 0.0 else 0.1, 0.0,
                         if (step < 5L || u1Arrived) null else goal, emptyList(), if (step < 5L || u1Arrived) MovementState.IDLE else MovementState.MOVING),
@@ -295,12 +357,12 @@ class DiagnosticSceneProjectorTest {
         // Deduplicates :initial: vs step0 in keyframes
         val zeroStepKeyframes = sequence.keyframes.filter { it.frame.stepIndex == 0L }
         assertEquals(1, zeroStepKeyframes.size, "Must not emit duplicate step=0 keyframes when :initial: and step0 coexist")
-        assertFalse(DiagnosticSceneProjector.isInitialSample(zeroStepKeyframes.single().frame.sampleId))
+        assertEquals(1.0 / 60.0, zeroStepKeyframes.single().frame.elapsedSeconds)
         assertEquals(0.0, sequence.frames[0].elapsedSeconds, 1e-6)
         assertEquals(1.0 / 60.0, sequence.frames[1].elapsedSeconds, 1e-6)
 
         // Step 119 corresponds to frames[120] (since frames[0] is :initial:, frames[1] is step0, ..., frames[120] is step119: span from -1 to 119 = 120!)
-        val atStep120 = sequence.frames.first { !DiagnosticSceneProjector.isInitialSample(it.sampleId) && it.stepIndex == 120L }
+        val atStep120 = sequence.frames.first { it.stepIndex == 120L }
         assertTrue(atStep120.units.single { it.unitId == "slotSwap" }.stalledHighlight,
             "Same actionId with internal slot target reassignment must remain stalled-highlighted at 2s")
         assertFalse(atStep120.units.single { it.unitId == "reordered" }.stalledHighlight,

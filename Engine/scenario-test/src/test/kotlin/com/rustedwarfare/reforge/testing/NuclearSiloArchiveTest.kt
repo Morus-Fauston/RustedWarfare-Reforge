@@ -1,21 +1,16 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
-import java.nio.file.Files
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class NuclearSiloArchiveTest {
     @Test fun three_formats_archive_paid_ammunition_real_ground_launch_and_reject_forged_stock_queue_or_flight() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats("ini")) {
             val scenario = public.resolve("scenarios/nuclear-$format-short.json")
             val contract = public.resolve("contracts/nuclear-$format-short.json")
-            val out = TestArchives.directory("RWR_NUCLEAR_ARCHIVE_ROOT", javaClass, format).resolve("run")
-            val result = Runner.run(RunRequest(scenario,contract,out,listOf("api:Runner.run/NuclearSiloArchiveTest")))
-            assertEquals(0,result.exitCode,result.toString())
-            val rows = Files.readAllLines(out.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
-            assertEquals(0,TraceFiles.compare(scenario,contract,out).exitCode)
+            val rows = coreSamples(scenario, contract)
             if (format != "ini") continue
             for (fault in listOf("stock", "queue", "doors", "flight")) {
                 var changed = false

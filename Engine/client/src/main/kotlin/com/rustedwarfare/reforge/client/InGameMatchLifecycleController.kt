@@ -23,7 +23,7 @@ import com.rustedwarfare.reforge.client.session.*
  * teardown extracted from [InGameMatchScreen].
  */
 internal class InGameMatchLifecycleController(private val screen: InGameMatchScreen) {
-    fun activateLoadedMatch(
+    fun prepare(
         loaded: LoadedSandbox,
         request: SandboxLoad,
         generation: Long,
@@ -35,142 +35,162 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         activeDisplayName: String,
         followScriptedCamera: Boolean,
         visualSettingsDiagnostics: Map<String, Any?>,
-        onRememberVisualsAndTheme: (LoadedSandbox) -> Unit,
-        onResourcesPrepared: () -> Unit,
-        onCompleteLaunchGeneration: () -> Unit,
-    ) {
+        prepareTheme: () -> Unit,
+        onInstalled: () -> Unit,
+        onActivated: () -> Unit,
+    ): PreparedMatch = PreparedMatch.prepare(request) {
         val resume = request.resume
         val scenario = resume?.match?.scenario ?: loaded.scenario
-        var pendingGraphics: SandboxGraphics? = null
-        var pendingSession: SandboxSession? = null
-        var pendingSounds: SoundPlayback? = null
-        try {
-            loaded.preparationTiming?.let { timing ->
-                screen.evidence.record("load-background-ready") {
-                    mapOf(
-                        "generation" to generation, "startedNanos" to timing.startedNanos,
-                        "scenarioPreparedNanos" to timing.scenarioPreparedNanos,
-                        "visualsPreparedNanos" to timing.visualsPreparedNanos, "completedNanos" to timing.completedNanos,
-                        "observedNanos" to System.nanoTime(),
-                    )
-                }
-            }
-            val graphicsStartedNanos = System.nanoTime()
-            val loadedGraphics = SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme)
-            pendingGraphics = loadedGraphics
-            screen.applyProjectionViewportMetrics(loadedGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
-            screen.evidence.record("load-graphics-ready") {
+        loaded.preparationTiming?.let { timing ->
+            screen.evidence.record("load-background-ready") {
                 mapOf(
-                    "generation" to generation,
-                    "startedNanos" to graphicsStartedNanos, "completedNanos" to System.nanoTime(),
-                    "battlefieldFill" to true,
-                    "worldWidth" to loadedGraphics.projection.worldWidth, "worldHeight" to loadedGraphics.projection.worldHeight,
+                    "generation" to generation, "startedNanos" to timing.startedNanos,
+                    "scenarioPreparedNanos" to timing.scenarioPreparedNanos,
+                    "visualsPreparedNanos" to timing.visualsPreparedNanos, "completedNanos" to timing.completedNanos,
+                    "observedNanos" to System.nanoTime(),
                 )
             }
-            val generationEvidence = screen.evidence.withGeneration(generation)
-            val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
-            SimulationKernelWarmup.warmUpOnce(scenario)
-            val effectiveOptions = loaded.effectiveOptions(request.configuration.options)
-            pendingSession = SandboxSession(
-                scenario, generationEvidence, effectiveOptions,
-                generation = generation, cameraCues = cameraCues,
-                singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
-                catalogAutoDrive = loaded.catalogEntry,
-                restored = resume?.match, restoredView = resume?.view,
+        }
+        val graphicsStartedNanos = System.nanoTime()
+        val loadedGraphics = own(SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme))
+        screen.applyProjectionViewportMetrics(loadedGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
+        screen.evidence.record("load-graphics-ready") {
+            mapOf(
+                "generation" to generation,
+                "startedNanos" to graphicsStartedNanos, "completedNanos" to System.nanoTime(),
+                "battlefieldFill" to true,
+                "worldWidth" to loadedGraphics.projection.worldWidth, "worldHeight" to loadedGraphics.projection.worldHeight,
             )
-            if (resume == null) pendingSession.prewarmNavigationTerrains()
-            if (screen.touchControls && pendingSession.options.cameraJoystickEnabled) {
-                val map = pendingGraphics.projection
-                map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
+        }
+        val generationEvidence = screen.evidence.withGeneration(generation)
+        val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
+        SimulationKernelWarmup.warmUpOnce(scenario)
+        val effectiveOptions = loaded.effectiveOptions(request.configuration.options)
+        val pendingSession = own(SandboxSession(
+            scenario, generationEvidence, effectiveOptions,
+            generation = generation, cameraCues = cameraCues,
+            singleSelectionButtons = loaded.contentPack?.singleSelectionButtons.orEmpty(),
+            catalogAutoDrive = loaded.catalogEntry,
+            restored = resume?.match, restoredView = resume?.view,
+        ))
+        resume?.transferToSession()
+        if (resume == null) pendingSession.prewarmNavigationTerrains()
+        if (screen.touchControls && pendingSession.options.cameraJoystickEnabled) {
+            val map = loadedGraphics.projection
+            map.restoreCamera(map.camera.copy(zoom = FixedCameraJoystick.startingZoom))
+        }
+        if (request.configuration.skirmishMapPath != null) {
+            val focus = if (pendingSession.isAllAiSpectator) {
+                pendingSession.observation.units.firstOrNull { it.alive }
+            } else {
+                pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
             }
-            if (request.configuration.skirmishMapPath != null) {
-                val focus = if (pendingSession.isAllAiSpectator) {
-                    pendingSession.observation.units.firstOrNull { it.alive }
-                } else {
-                    pendingSession.observation.units.firstOrNull { it.alive && it.ownerPlayerId == pendingSession.localPlayerId }
-                }
-                if (focus != null) {
-                    loadedGraphics.projection.centerOn(focus.position)
-                }
-                screen.evidence.record("terrain-atlas-usage") {
-                    mapOf(
-                        "generation" to generation,
-                        "loadedTerrainTextureCount" to loadedGraphics.loadedTerrainTextureCount,
-                        "declaredTilesetCount" to scenario.map.tileSets.size,
-                        "visualLayerCount" to scenario.map.visualLayers.size,
-                    )
-                }
+            if (focus != null) {
+                loadedGraphics.projection.centerOn(focus.position)
             }
-            if (resume != null) {
-                loadedGraphics.projection.restoreCamera(resume.view.camera)
-                pendingSession.selectionController.restoreGroups(resume.view.groups)
+            screen.evidence.record("terrain-atlas-usage") {
+                mapOf(
+                    "generation" to generation,
+                    "loadedTerrainTextureCount" to loadedGraphics.loadedTerrainTextureCount,
+                    "declaredTilesetCount" to scenario.map.tileSets.size,
+                    "visualLayerCount" to scenario.map.visualLayers.size,
+                )
             }
-            val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
-            pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
-                SoundPlayback(
-                    pendingSession.consumeSounds(loadedGraphics.projection.soundListener()),
-                    resources,
-                    screen.soundFactory,
-                    screen.evidence.withGeneration(generation),
-                ).also {
-                    it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
-                }
+        }
+        if (resume != null) {
+            loadedGraphics.projection.restoreCamera(resume.view.camera)
+            pendingSession.selectionController.restoreGroups(resume.view.groups)
+        }
+        val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
+        val pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
+            own(SoundPlayback(
+                pendingSession.consumeSounds(loadedGraphics.projection.soundListener()),
+                resources,
+                screen.soundFactory,
+                screen.evidence.withGeneration(generation),
+            )).also {
+                it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
             }
-            preloadMatchFonts(loaded, scenario, pendingSession)
-            val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
-            onResourcesPrepared()
-            screen.matchStartupNotices = loaded.startupNotices
-            screen.hudEvents.clear()
-            screen.messageStreamState.clear()
-            if (screen.actorsInitialized) screen.settlementOverlay.reset()
-            screen.inMatchSettingsOpen = false
-            screen.hudMenuOpen = false
-            screen.hudCoordinator.resetDirtyCaches(clearSnapshot = false)
-            if (loaded.startupNotices.isNotEmpty()) {
-                screen.evidence.record("skirmish-startup-notices") {
-                    mapOf("generation" to generation, "notices" to loaded.startupNotices)
+        }
+        preloadMatchFonts(loaded, scenario, pendingSession)
+        val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
+        val publishReady = screen.evidence.prepareLoadReady(generation, loaded)
+        val previousSession = screen.session
+        val previousGraphics = screen.graphics
+        val previousSounds = screen.sounds
+        val oldGeneration = previousSession?.generation
+        prepareTheme()
+        Activation(
+            install = {
+                screen.graphics = loadedGraphics
+                screen.activeVisuals = loaded.visuals
+                screen.session = pendingSession
+                screen.scriptedCamera = camera
+                screen.sounds = pendingSounds
+                screen.suspendedCamera = null
+                screen.activeMapId = activeDisplayName
+                screen.cachedPassableLandAnchors = anchors
+                onInstalled()
+            },
+            retire = {
+                if (oldGeneration != null) {
+                    flushHotspotSummaryIfReady()
+                    screen.saveControls?.release(previousSession)
+                    cleanup { screen.closeCommandConsole(oldGeneration) }
+                    cleanup { screen.cancelInput(oldGeneration) }
+                    cleanup { previousSounds?.close() }
+                    cleanup { screen.uiAudio.releaseMatchSounds() }
+                    cleanup { previousSession.close() }
+                    cleanup { previousGraphics?.close() }
                 }
-                for (notice in loaded.startupNotices) {
-                    screen.hudEvents.pushWarning(notice)
+            },
+            announce = {
+                screen.matchStartupNotices = loaded.startupNotices
+                screen.hudEvents.clear()
+                screen.messageStreamState.clear()
+                if (screen.actorsInitialized) screen.settlementOverlay.reset()
+                screen.inMatchSettingsOpen = false
+                screen.hudMenuOpen = false
+                screen.hudCoordinator.resetDirtyCaches(clearSnapshot = true)
+                for (notice in loaded.startupNotices) screen.hudEvents.pushWarning(notice)
+                screen.syncMinimapDock(loadedGraphics, viewport)
+                screen.uiAudio.bindResolvedSounds(loaded.visuals?.resolvedSounds)
+                screen.messageStreamState.ingestSessionObservation(pendingSession, screen.computeVisibleWorldRect(loadedGraphics.projection), null)
+                screen.hotspotProfiler.resetMatch(
+                    mapId = screen.activeMapId,
+                    widthTiles = scenario.map.widthTiles,
+                    heightTiles = scenario.map.heightTiles,
+                    visualSource = loaded.visuals?.selection?.source?.value,
+                    visualProfile = loaded.visuals?.profileId,
+                    visualIdentity = loaded.visuals?.identity,
+                )
+                screen.debugLayerState = screen.debugLayerState.reset()
+                screen.shortcutRouter.resetForMatchClose()
+                screen.simDriver.resetForNewMatch()
+                onActivated()
+                publishReady()
+                if (loaded.startupNotices.isNotEmpty()) {
+                    screen.evidence.record("skirmish-startup-notices") {
+                        mapOf("generation" to generation, "notices" to loaded.startupNotices)
+                    }
                 }
-            }
-            screen.evidence.recordLoadReady(generation, loaded)
-            onCompleteLaunchGeneration()
-            screen.syncMinimapDock(loadedGraphics, viewport)
-            screen.graphics = loadedGraphics
-            screen.activeVisuals = loaded.visuals
-            onRememberVisualsAndTheme(loaded)
-            screen.session = pendingSession
-            screen.scriptedCamera = camera
-            if (screen.touchControls) screen.recordCameraJoystick("opened", null, generation)
-            screen.sounds = pendingSounds
-            screen.uiAudio.bindResolvedSounds(loaded.visuals?.resolvedSounds)
-            screen.messageStreamState.ingestSessionObservation(pendingSession, screen.computeVisibleWorldRect(loadedGraphics.projection), null)
-            loaded.visuals?.let { visuals -> screen.evidence.recordVisualAssetsReady(visuals, generation) }
-            if (visualSettingsDiagnostics.isNotEmpty()) {
-                screen.evidence.record("resource-acceptance-reuse") {
-                    visualSettingsDiagnostics + mapOf("generation" to generation)
+                if (screen.touchControls) screen.recordCameraJoystick("opened", null, generation)
+                loaded.visuals?.let { visuals -> screen.evidence.recordVisualAssetsReady(visuals, generation) }
+                if (visualSettingsDiagnostics.isNotEmpty()) {
+                    screen.evidence.record("resource-acceptance-reuse") {
+                        visualSettingsDiagnostics + mapOf("generation" to generation)
+                    }
                 }
-            }
-            screen.activeMapId = activeDisplayName
-            screen.hotspotProfiler.resetMatch(
-                mapId = screen.activeMapId,
-                widthTiles = scenario.map.widthTiles,
-                heightTiles = scenario.map.heightTiles,
-                visualSource = loaded.visuals?.selection?.source?.value,
-                visualProfile = loaded.visuals?.profileId,
-                visualIdentity = loaded.visuals?.identity,
-            )
-            screen.cachedPassableLandAnchors = anchors
-            screen.debugLayerState = screen.debugLayerState.reset()
-            screen.shortcutRouter.resetKeyState()
-            screen.shortcutRouter.resetPointerState()
-            screen.simDriver.resetForNewMatch()
+            },
+        )
+    }
+
+    private fun cleanup(action: () -> Unit) {
+        try {
+            action()
         } catch (failure: Exception) {
-            try { pendingSounds?.close() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
-            try { pendingSession?.close() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
-            try { pendingGraphics?.close() } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
-            throw failure
+            screen.evidence.recordFailure("cleanup-error", failure)
+            Gdx.app?.error("p001-cleanup", "Cleanup failed", failure)
         }
     }
 
@@ -298,14 +318,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             { screen.uiAudio.releaseMatchSounds() },
             { closingSession?.close() },
             { closingGraphics?.close() },
-        ).forEach { cleanup ->
-            try {
-                cleanup()
-            } catch (failure: Exception) {
-                screen.evidence.recordFailure("cleanup-error", failure)
-                Gdx.app?.error("p001-cleanup", "Cleanup failed", failure)
-            }
-        }
+        ).forEach(::cleanup)
     }
 
     fun drawnActions(paused: Boolean): List<DrawnAction> {

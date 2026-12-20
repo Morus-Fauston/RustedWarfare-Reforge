@@ -107,12 +107,12 @@ internal class SaveControls(private val screen: BootstrapScreen) : InputAdapter(
         }
     }
 
-    fun release() {
+    fun release(previous: com.rustedwarfare.reforge.client.session.SandboxSession? = game.session) {
         menu = null
         down = null
         activePack = null
         config = null
-        game.session?.localState?.periodicSave = null
+        previous?.localState?.periodicSave = null
         if (!preserveOnExit) expires = 0L
         preserveOnExit = false
     }
