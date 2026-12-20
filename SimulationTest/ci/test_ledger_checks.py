@@ -14,6 +14,73 @@ def result(uid=NODE,parent='',case='',status='SUCCESSFUL',run='run'):
     return f'{run}\t{DIGEST}\t{uid}\t{parent}\t{case}\t{status}\t25'
 
 class LedgerTest(unittest.TestCase):
+    def test_local_fingerprint_reuses_only_an_unchanged_tree(self):
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import public_batch as batch
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root/'inputs'
+            folder.mkdir()
+            item = folder/'input.bin'
+            item.write_bytes(b'abc')
+            cache = root/'memo'
+            with patch.object(batch, 'PUBLIC', root):
+                original = batch.input_digest()
+                with patch.object(batch, 'input_digest', wraps=batch.input_digest) as full:
+                    self.assertEqual(original, batch.quick_digest(cache)[0])
+                    self.assertEqual(original, batch.quick_digest(cache)[0])
+                    self.assertEqual(1, full.call_count)
+                    stamp = item.stat().st_mtime_ns + 2_000_000_000
+                    item.write_bytes(b'def')
+                    os.utime(item, ns=(stamp, stamp))
+                    changed = batch.quick_digest(cache)[0]
+                    self.assertNotEqual(original, changed)
+                    item.write_bytes(b'defg')
+                    os.utime(item, ns=(stamp, stamp))
+                    larger = batch.quick_digest(cache)[0]
+                    self.assertNotEqual(changed, larger)
+                    other = folder/'second'
+                    other.write_bytes(b'')
+                    self.assertNotEqual(larger, batch.quick_digest(cache)[0])
+                    other.unlink()
+                    self.assertEqual(larger, batch.quick_digest(cache)[0])
+                    item.rename(other)
+                    self.assertNotEqual(larger, batch.quick_digest(cache)[0])
+                    cache.write_text('truncated', encoding='utf8')
+                    batch.quick_digest(cache)
+                    self.assertEqual(7, full.call_count)
+
+    def test_quick_path_is_local_and_requires_a_single_fixture_group(self):
+        from unittest.mock import patch
+        from argparse import Namespace
+        import public_batch as batch
+        args = Namespace(kind='pr', all_formats=False, suite=[], shards=1, shard=None, prepare=False, mechanism_shards=None,
+                         **{m: [] for m in batch.MODULES})
+        with patch.dict('os.environ', {}, clear=True):
+            for args.kind in ('all', 'pr', 'long'):
+                self.assertIsNone(batch.quick_group(args))
+                self.assertFalse(batch.local_filter(args))
+            args.kind = 'pr'
+            args.core = ['CoreSeamAndLazyObservationTest']
+            self.assertEqual((batch.BASE, 'jvm', 'regular'), batch.quick_group(args))
+            with patch.dict('os.environ', CI='1'):
+                self.assertIsNone(batch.quick_group(args))
+            with patch.dict('os.environ', GITHUB_ACTIONS='true'):
+                self.assertIsNone(batch.quick_group(args))
+            args.core.append('ThreeFormatCombatContentTest')
+            self.assertIsNone(batch.quick_group(args))
+            self.assertTrue(batch.local_filter(args))
+            args.all_formats = True
+            self.assertFalse(batch.local_filter(args))
+            args.all_formats = False
+            args.core = ['ThreeFormatCombatContentTest']
+            self.assertEqual((batch.FORMATS, 'jvm', 'regular'), batch.quick_group(args))
+            args.prepare = True
+            self.assertIsNone(batch.quick_group(args))
+
     def test_missing_class(self):
         with self.assertRaisesRegex(ValueError,'compiled only'):
             inventory('core','compiled\t'+KEY)

@@ -235,8 +235,7 @@ class EngP022004TacticalCombatAndReactionsTest {
 
             var finishedStep = -1L
             for (step in 0L until 36_000L) {
-                ctx.advance(Step(step, 1.0, "sim-tick"))
-                val out = ctx.observePlayer(ctx.world, "p1").matchOutcome
+                val out = ctx.advance(Step(step, 1.0, "sim-tick")).matchOutcome
                 if (out?.isFinished == true) {
                     finishedStep = step
                     break
@@ -296,8 +295,7 @@ class EngP022004TacticalCombatAndReactionsTest {
             ctx.registerAiController(ctx.world, "p2", p2Proxy)
 
             for (step in 0L until 36_000L) {
-                ctx.advance(Step(step, 1.0, "sim-tick"))
-                if (ctx.observePlayer(ctx.world, "p1").matchOutcome?.isFinished == true) {
+                if (ctx.advance(Step(step, 1.0, "sim-tick")).matchOutcome?.isFinished == true) {
                     break
                 }
             }
@@ -398,7 +396,7 @@ class EngP022004TacticalCombatAndReactionsTest {
     }
 
     @Test
-    fun `base defense recall intercepts raiders and 2v2 human ally engagement lowers staging threshold to assist`() {
+    fun `base defense recall intercepts raiders`() {
         val (defs, maint) = loadBuiltInCore()
 
         // Part A: Base/extractor perimeter defense recall
@@ -431,8 +429,11 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxDef.close()
         }
+    }
 
-        // Part B: 2v2 Human Ally Combat Follow-Up
+    @Test
+    fun `2v2 human ally engagement lowers staging threshold to assist`() {
+        val (defs, maint) = loadBuiltInCore()
         val allyMap = buildMap(w = 64, h = 64)
         val teamPlayers = listOf(
             Player("p1", PlayerControl.LOCAL, "teamA"), // Human ally
@@ -473,37 +474,42 @@ class EngP022004TacticalCombatAndReactionsTest {
         }
     }
 
-    @Test
-    fun `air threat boosts AA hints, nukes and anti-nukes respect noNukes, modularSpider installs slot turrets, and HARD retreats damaged units to repairbay`() {
-        val (defs, maint) = loadBuiltInCore()
-        val players = listOf(
-            Player("p1", PlayerControl.LOCAL, "t1"),
-            Player("p2", PlayerControl.AI, "t2"),
-        )
+    private fun duelSeats() = listOf(
+        Player("p1", PlayerControl.LOCAL, "t1"),
+        Player("p2", PlayerControl.AI, "t2"),
+    )
+
+    private fun plateauMap(): MapDefinition {
         val plateauWall = buildSet {
             for (i in 44..63) {
                 add(44 to i)
                 add(i to 44)
             }
         }
-        val map = buildMap(w = 64, h = 64, cliffCells = plateauWall)
+        return buildMap(w = 64, h = 64, cliffCells = plateauWall)
+    }
 
-        // 1. Air threat boost + Nuke warhead build & launch + Anti-Nuke restock + modularSpider slot turret install + HARD retreat & repair!
-        val specialUnits = listOf(
-            spawn("p1_cc", "commandCenter", "p1", Position(1050.0, 1050.0)),
-            spawn("p1_fac1", "landFactory", "p1", Position(980.0, 1050.0)),
-            spawn("p1_fac2", "airFactory", "p1", Position(1050.0, 980.0)),
-            // Enemy lightGunship visible near p2's scout to trigger AA threat weight AND reveal p1's high-value base cluster for nuke targeting!
-            spawn("p1_air", "lightGunship", "p1", Position(960.0, 960.0)),
-            spawn("p2_spotter", "scout", "p2", Position(820.0, 820.0)),
-            spawn("p2_cc", "commandCenter", "p2", Position(220.0, 220.0)),
-            spawn("p2_b1", "builder", "p2", Position(170.0, 220.0)),
-            spawn("p2_bay", "repairbay", "p2", Position(310.0, 220.0)),
-            spawn("p2_silo", "nukeLauncherC", "p2", Position(220.0, 340.0)),
-            spawn("p2_antinuke", "antiNukeLauncherC", "p2", Position(340.0, 340.0)),
-            spawn("p2_hurt_tank", "heavyTank", "p2", Position(560.0, 220.0)),
-        )
+    private fun siloUnits() = listOf(
+        spawn("p1_cc", "commandCenter", "p1", Position(1050.0, 1050.0)),
+        spawn("p1_fac1", "landFactory", "p1", Position(980.0, 1050.0)),
+        spawn("p1_fac2", "airFactory", "p1", Position(1050.0, 980.0)),
+        // Enemy lightGunship visible near p2's scout to trigger AA threat weight AND reveal p1's high-value base cluster for nuke targeting!
+        spawn("p1_air", "lightGunship", "p1", Position(960.0, 960.0)),
+        spawn("p2_spotter", "scout", "p2", Position(820.0, 820.0)),
+        spawn("p2_cc", "commandCenter", "p2", Position(220.0, 220.0)),
+        spawn("p2_b1", "builder", "p2", Position(170.0, 220.0)),
+        spawn("p2_bay", "repairbay", "p2", Position(310.0, 220.0)),
+        spawn("p2_silo", "nukeLauncherC", "p2", Position(220.0, 340.0)),
+        spawn("p2_antinuke", "antiNukeLauncherC", "p2", Position(340.0, 340.0)),
+        spawn("p2_hurt_tank", "heavyTank", "p2", Position(560.0, 220.0)),
+    )
 
+    @Test
+    fun `air threat boosts AA hints and silos produce and fire ordnance`() {
+        val (defs, maint) = loadBuiltInCore()
+        val players = duelSeats()
+        val map = plateauMap()
+        val specialUnits = siloUnits()
         val ctx = createContext(map, players, specialUnits, defs, maint, startingCredits = 65_000L, nukesEnabled = true)
         try {
             ctx.advance(Step(0L, 1.0, "sim-tick"))
@@ -539,8 +545,13 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctx.close()
         }
+    }
 
-        // 1b. Experimental `modularSpider` installs turret in empty slot AND then joins `ownMobileCombat` via `submitGroupAttackMove` (`B-02`)
+    @Test
+    fun `modular spider equips a slot turret and joins a group attack`() {
+        val (defs, maint) = loadBuiltInCore()
+        val players = duelSeats()
+        val map = plateauMap()
         val spiderUnits = listOf(
             spawn("p1_cc", "commandCenter", "p1", Position(1050.0, 1050.0)),
             spawn("p2_cc", "commandCenter", "p2", Position(220.0, 220.0)),
@@ -569,8 +580,14 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxSpider.close()
         }
+    }
 
-        // 2. Strict `noNukes = true` (`nukesEnabled = false`) ordnance ban even when pre-placed silos exist
+    @Test
+    fun `disabled nukes forbid ordnance even at existing silos`() {
+        val (defs, maint) = loadBuiltInCore()
+        val players = duelSeats()
+        val map = plateauMap()
+        val specialUnits = siloUnits()
         val ctxNoNukes = createContext(map, players, specialUnits, defs, maint, startingCredits = 65_000L, nukesEnabled = false)
         try {
             val proxy = RecordingAiControllerProxy(BasicSkirmishAiController(BasicAiProfile.HARD))
@@ -585,8 +602,13 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxNoNukes.close()
         }
+    }
 
-        // 3. `HARD` damaged high-value unit retreat to `repairbay` + builder `RepairUnitAction` on damaged building
+    @Test
+    fun `hard AI retreats a damaged unit and repairs a damaged building`() {
+        val (defs, maint) = loadBuiltInCore()
+        val players = duelSeats()
+        val map = plateauMap()
         val retreatUnits = listOf(
             spawn("p1_cc", "commandCenter", "p1", Position(1150.0, 1150.0)),
             // Enemy heavyTank + 2 c_tanks at (750, 260) bring p2_heavy (660, 260) <= 40% HP; p2_turrets at (360, 260) cover retreat!
@@ -640,17 +662,13 @@ class EngP022004TacticalCombatAndReactionsTest {
         }
     }
 
-    @Test
-    fun `review hardening covers same-step builder protection, robotCrab P0 recovery, multi-threat defense, builder repair, and scoped 2v2 follow-up`() {
-        val (defs, maint) = loadBuiltInCore()
+    private fun recoveryMap() = buildMap(w = 48, h = 48, resourcePools = setOf(14 to 10, 21 to 11))
 
-        // 1. [B-01] + [A-01]: Coincident economy + tactical step NEVER clobbers a newly dispatched builder's BuildAction with RepairUnitAction,
-        //    while an actually idle builder DOES repair a damaged building via RepairUnitAction once safe!
-        val poolMap = buildMap(w = 48, h = 48, resourcePools = setOf(14 to 10, 21 to 11))
-        val twoPlayers = listOf(
-            Player("p1", PlayerControl.LOCAL, "t1"),
-            Player("p2", PlayerControl.AI, "t2"),
-        )
+    @Test
+    fun `builder keeps the same-step build order while an idle builder repairs`() {
+        val (defs, maint) = loadBuiltInCore()
+        val poolMap = recoveryMap()
+        val twoPlayers = duelSeats()
         val sameStepUnits = listOf(
             spawn("p1_cc", "commandCenter", "p1", Position(860.0, 860.0)),
             // Enemy heavyTank damages p2_fac below 90% HP then dies to p2_cc so p2_fac needs repair while p2_b1 claims pool (14,10)
@@ -680,8 +698,13 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxB1.close()
         }
+    }
 
-        // 2. [B-02]: Non-constructing nano unit `robotCrab` (empty build menu) must NOT block P0 0-builder emergency recovery!
+    @Test
+    fun `a non-constructing robot crab does not block builder recovery`() {
+        val (defs, maint) = loadBuiltInCore()
+        val poolMap = recoveryMap()
+        val twoPlayers = duelSeats()
         val crabUnits = listOf(
             spawn("p1_cc", "commandCenter", "p1", Position(860.0, 860.0)),
             spawn("p2_cc", "commandCenter", "p2", Position(210.0, 210.0)),
@@ -701,8 +724,13 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxCrab.close()
         }
+    }
 
-        // 3. [B-03]: Unarmed enemy spyDrone / unengageable aircraft over CC must NOT paralyze ground tank defense against a ground raider!
+    @Test
+    fun `defenders intercept ground raiders despite an unreachable air threat`() {
+        val (defs, maint) = loadBuiltInCore()
+        val poolMap = recoveryMap()
+        val twoPlayers = duelSeats()
         val multiThreatUnits = listOf(
             spawn("p1_cc", "commandCenter", "p1", Position(860.0, 860.0)),
             // Unarmed aircraft directly over p2_cc (highest asset weight = 300)
@@ -730,8 +758,11 @@ class EngP022004TacticalCombatAndReactionsTest {
         } finally {
             ctxThreat.close()
         }
+    }
 
-        // 4. [B-04]: 2v2 human ally fighting an air unit across impassable ocean must NOT trigger blind sweep on stranded ground cohort!
+    @Test
+    fun `an isolated ground cohort ignores an ally fighting across the ocean`() {
+        val (defs, maint) = loadBuiltInCore()
         val waterCells = HashSet<Pair<Int, Int>>()
         for (r in 0 until 48) {
             for (c in 0 until 48) {

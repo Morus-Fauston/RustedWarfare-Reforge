@@ -25,10 +25,7 @@ class DropshipPlayerArchiveTest {
         val scenario = root.resolve("scenario.json")
         Files.writeString(scenario, document.toString())
         val contract = public.resolve("contracts/air-transport-json-short.json")
-        val output = root.resolve("run")
-        val run = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/DropshipPlayerArchiveTest")))
-        assertEquals(0, run.exitCode, Files.readString(output.resolve("comparison/result.json")))
-        val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(scenario, contract)
         val index = rows.indexOfFirst { it["kind"] == s("observation") && it.objectAt("observation")["stepIndex"] == n(2) }
         val host = rows[index].objectAt("observation")
         val players = host.objectAt("players")

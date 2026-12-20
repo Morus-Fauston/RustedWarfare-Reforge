@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.testing
 
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -11,9 +10,7 @@ class ShieldArchiveTest {
     @Test fun malformed_intermediate_host_and_player_shields_cannot_pass_independent_trace_validation() {
         val source = root.resolve("scenarios/heavy-mech-ini-short.json")
         val contract = root.resolve("contracts/heavy-mech-ini-short.json")
-        val output = Files.createTempDirectory("shield-integrity-").resolve("run")
-        assertEquals(0, Runner.run(RunRequest(source, contract, output, listOf("shield-integrity"))).exitCode)
-        val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(source, contract)
         assertEquals(0, TraceComparator.evaluate(readObject(source), readObject(contract), rows).exitCode)
         val mutations: Map<String, (JsonObject) -> JsonObject> = linkedMapOf(
             "missing" to { JsonObject(it - "shield") },
@@ -49,14 +46,10 @@ class ShieldArchiveTest {
     }
 
     @Test fun three_format_host_and_authorized_archives_keep_shield_state_and_reopen_full() {
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val source = root.resolve("scenarios/heavy-mech-$format-short.json")
             val contract = root.resolve("contracts/heavy-mech-$format-short.json")
-            val output = Files.createTempDirectory("shield-archive-$format-").resolve("run")
-            val result = Runner.run(RunRequest(source, contract, output, listOf("shield-archive")))
-            assertEquals(0, result.exitCode, result.toString())
-            val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }
+            val rows = coreSamples(source, contract)
             val full = obj("current" to n(500f), "maximum" to n(500f), "displayDamage" to n(0f))
             for (row in rows.filter { it["kind"] == s("observation") }) {
                 val sample = row.objectAt("observation")

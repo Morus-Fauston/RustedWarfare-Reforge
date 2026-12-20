@@ -38,14 +38,10 @@ class AuthorFactoryScenarioTest {
         val output = TestArchives.directory("RWR_AUTHOR_WATER_ARCHIVE_ROOT", javaClass, "rwr-author-factory-archive-")
         Files.createDirectories(output)
         var baseline: List<JsonObject>? = null
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/author-production-$format.json")
             val contract = public.resolve("contracts/author-production-$format.json")
-            val target = output.resolve("factory-$format")
-            val result = Runner.run(RunRequest(scenario, contract, target, listOf("api:Runner.run/AuthorFactoryScenarioTest")))
-            assertEquals(0, result.exitCode, "$format $result")
-            assertEquals(0, TraceFiles.compare(scenario, contract, target).exitCode)
-            val rows = Files.readAllLines(target.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val rows = coreSamples(scenario, contract)
             val normalized = rows.map(TraceComparator::normalize)
             if (baseline == null) baseline = normalized else assertEquals(baseline, normalized, "$format all paid-production records")
             val index = rows.indexOfFirst { it["kind"] == s("observation") &&

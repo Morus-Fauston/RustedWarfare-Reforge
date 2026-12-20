@@ -7,10 +7,9 @@ import kotlin.test.*
 class NuclearSiloProductionSessionTest {
     @Test fun three_formats_normally_produce_worker_construct_paid_silo_make_ammunition_and_hit_a_ground_point() {
         val public=Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini","json","hjson")) {
-            val out=TestArchives.directory("RWR_NUCLEAR_SESSION_ROOT",javaClass,format).resolve("run")
+        for (format in scenarioFormats()) {
             val stream = SessionSamples(public.resolve("inputs/nuclear-silo/$format"),
-                public.resolve("platform/scenarios/nuclear-$format-production-chain.json"),out)
+                public.resolve("platform/scenarios/nuclear-$format-production-chain.json"))
             var final: JsonObject?=null
             var born=false; var impact=false; var opened=false
             stream.forEach { row ->

@@ -25,9 +25,7 @@ class HelicopterPublicScenarioTest {
         val scenario = temporary.resolve("scenario.json")
         Files.writeString(scenario, document.toString())
         val contractPath = root.resolve("contracts/helicopter-ini-short.json")
-        val output = temporary.resolve("run")
-        assertEquals(0, Runner.run(RunRequest(scenario, contractPath, output, listOf("helicopter-pose-integrity"))).exitCode)
-        val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(scenario, contractPath)
         val contract = readObject(contractPath)
         assertEquals(0, TraceComparator.evaluate(document, contract, rows).exitCode)
         val fields = listOf("velocity", "height", "heightPhase", "rotorPhase", "rotorHeading", "rotorHeightOffset")
@@ -90,15 +88,10 @@ class HelicopterPublicScenarioTest {
 
     @Test
     fun three_formats_archive_real_flight_pose_through_move_and_stop() {
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = root.resolve("scenarios/helicopter-$format-short.json")
             val contract = root.resolve("contracts/helicopter-$format-short.json")
-            val output = Files.createTempDirectory("helicopter-public-$format-").resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("helicopter-public-$format")))
-            assertEquals(0, result.exitCode, Files.readString(output.resolve("comparison/result.json")))
-            assertEquals(0, TraceFiles.compare(scenario, contract, output, output).exitCode)
-            val samples = Files.readAllLines(output.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }.filter { it["kind"] == s("observation") }
+            val samples = coreSamples(scenario, contract).filter { it["kind"] == s("observation") }
             assertEquals(13, samples.size)
             val units = samples.map { it.objectAt("observation").arrayAt("units").single().jsonObject }
             assertTrue(units.all { it.number("height") == it.objectAt("flightPose").number("height") })
@@ -130,7 +123,7 @@ class HelicopterPublicScenarioTest {
     fun three_formats_build_pay_spawn_fly_stop_and_fight_with_identical_complete_core_observations() {
         val samplesByFormat = mutableListOf<List<JsonElement?>>()
         val scenarioId = "public.helicopter-production-three-formats-chain.v1"
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val temporary = Files.createTempDirectory("helicopter-production-$format-")
             val scenario = temporary.resolve("scenario.json")
             val contract = temporary.resolve("contract.json")
@@ -139,12 +132,7 @@ class HelicopterPublicScenarioTest {
                 ("scenarioId" to s(scenarioId))).toString())
             Files.writeString(contract, JsonObject(readObject(root.resolve("contracts/helicopter-production-$format-chain.json")) +
                 ("scenarioIds" to array(listOf(s(scenarioId))))).toString())
-            val output = temporary.resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("helicopter-production-$format")))
-            assertEquals(0, result.exitCode, Files.readString(output.resolve("comparison/result.json")))
-            assertEquals(0, TraceFiles.compare(scenario, contract, output, output).exitCode)
-            val observations = Files.readAllLines(output.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }.filter { it["kind"] == s("observation") }
+            val observations = coreSamples(scenario, contract).filter { it["kind"] == s("observation") }
                 .map { it["observation"] }
             assertEquals(3201, observations.size)
             samplesByFormat += observations
@@ -155,7 +143,9 @@ class HelicopterPublicScenarioTest {
                 it.jsonObject["kind"] == s("born") && it.jsonObject.objectAt("projectile")["sourceUnitId"] == s(product)
             }, "The actual paid helicopter must emit projectiles")
         }
-        assertEquals(samplesByFormat[0], samplesByFormat[1], "Complete INI/JSON observations without dropped fields or tolerance")
-        assertEquals(samplesByFormat[0], samplesByFormat[2], "Complete INI/HJSON observations")
+        if (allScenarioFormats) {
+            assertEquals(samplesByFormat[0], samplesByFormat[1], "Complete INI/JSON observations without dropped fields or tolerance")
+            assertEquals(samplesByFormat[0], samplesByFormat[2], "Complete INI/HJSON observations")
+        }
     }
 }

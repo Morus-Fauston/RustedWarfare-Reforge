@@ -12,10 +12,7 @@ class ProducedWeaponArchiveTest {
         val source = root.resolve("scenarios/heavy-mech-ini-short.json")
         val contractPath = root.resolve("contracts/heavy-mech-ini-short.json")
         val batch = TestArchives.directory("RWRE_P005_ARCHIVE_ROOT", javaClass, "authorized-weapons").resolve("core-short")
-        val result = Runner.run(RunRequest(source, contractPath, batch, listOf("ProducedWeaponArchiveTest/Runner.run")))
-        assertEquals(0, result.exitCode)
-        assertEquals(0, TraceFiles.compare(source, contractPath, batch).exitCode)
-        val rows = Files.readAllLines(batch.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(source, contractPath)
         val scenario = readObject(source); val contract = readObject(contractPath)
         val index = rows.indexOfFirst { it["kind"] == s("observation") && it["phase"] == s("after-advance") }
         val sample = rows[index].objectAt("observation")
@@ -57,7 +54,7 @@ class ProducedWeaponArchiveTest {
     }
 
     @Test fun `first normally produced heavy mech reaches the authorized archive at step 5466`() {
-        for (format in listOf("ini", "json", "hjson")) productionAndReopen(format)
+        for (format in scenarioFormats()) productionAndReopen(format)
     }
 
     private fun productionAndReopen(format: String) {

@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.testing
 
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -8,19 +7,12 @@ import kotlin.test.*
 class AuthorNavalChainScenarioTest {
     @Test fun complete_three_format_paid_upgrade_dual_birth_and_normal_arrival_archives_match() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        val output = TestArchives.directory("RWR_AUTHOR_WATER_ARCHIVE_ROOT", javaClass, "rwr-author-naval-chain-")
-        Files.createDirectories(output)
         var baseline: String? = null
         val secondId = "produced:p1:" + "c".repeat(32)
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/author-naval-chain-$format.json")
             val contract = public.resolve("contracts/author-naval-chain-$format.json")
-            val target = output.resolve("chain-$format")
-            val result = Runner.run(RunRequest(scenario, contract, target, listOf("api:Runner.run/AuthorNavalChainScenarioTest")))
-            assertEquals(0, result.exitCode, "$format $result")
-            assertEquals(0, TraceFiles.compare(scenario, contract, target).exitCode)
-            val rows = Files.readAllLines(target.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }
+            val rows = coreSamples(scenario, contract)
             val normalized = rows.map(TraceComparator::normalize)
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             normalized.forEach { digest.update(it.toString().toByteArray(Charsets.UTF_8)); digest.update(10.toByte()) }

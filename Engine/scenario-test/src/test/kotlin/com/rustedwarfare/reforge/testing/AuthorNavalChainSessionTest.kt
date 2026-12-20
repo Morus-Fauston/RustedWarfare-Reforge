@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.testing
 
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -8,12 +7,9 @@ import kotlin.test.*
 class AuthorNavalChainSessionTest {
     @Test fun complete_ordinary_three_format_paid_chains_stream_authorized_player_archives_from_initial_empty_weapons() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        val root = TestArchives.directory("RWR_AUTHOR_WATER_ARCHIVE_ROOT", javaClass, "rwr-author-naval-session-")
-        Files.createDirectories(root)
-        for (format in listOf("ini", "json", "hjson")) {
-            val output = root.resolve("naval-chain-session-$format")
+        for (format in scenarioFormats()) {
             val stream = SessionSamples(public.resolve("inputs/author-naval-chain/$format"),
-                public.resolve("platform/scenarios/author-naval-chain-$format.json"), output)
+                public.resolve("platform/scenarios/author-naval-chain-$format.json"))
             var first: JsonObject? = null
             var current: JsonObject? = null
             var activeIntent = ""

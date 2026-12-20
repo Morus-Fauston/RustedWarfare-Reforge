@@ -9,6 +9,7 @@ class HeavyMechSessionAndScenarioTest {
     // Merged from HeavyMechProductionSessionTest
     @Test fun three_format_formal_sessions_build_upgrade_and_produce_before_real_ground_and_air_combat() {
         val root = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
+        // The production session is not an alias of the short session.
         for (format in listOf("ini", "json", "hjson")) {
             val output = TestArchives.directory("RWRE_P005_ARCHIVE_ROOT", javaClass, "production-$format").resolve("run")
             val plan = root.resolve("platform/scenarios/heavy-mech-$format-production-chain.json")
@@ -155,15 +156,10 @@ class HeavyMechSessionAndScenarioTest {
     @Test
     fun three_format_real_loaders_archive_four_legs_and_keep_hidden_players_empty() {
         val formats = mutableListOf<List<JsonElement?>>()
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val source = root.resolve("scenarios/heavy-mech-$format-short.json")
             val contract = root.resolve("contracts/heavy-mech-$format-short.json")
-            val output = Files.createTempDirectory("heavy-public-$format-").resolve("run")
-            assertEquals(0, Runner.run(RunRequest(source, contract, output, listOf("heavy-public"))).exitCode,
-                Files.readString(output.resolve("comparison/result.json")))
-            assertEquals(0, TraceFiles.compare(source, contract, output, output).exitCode)
-            val samples = Files.readAllLines(output.resolve("reforge/raw.jsonl"))
-                .map { json.parseToJsonElement(it).jsonObject }.filter { it["kind"] == s("observation") }
+            val samples = coreSamples(source, contract).filter { it["kind"] == s("observation") }
                 .map { it.objectAt("observation") }
             assertEquals(13, samples.size)
             val poses = samples.map { it.arrayAt("units").single().jsonObject.objectAt("mechPose") }
@@ -177,17 +173,17 @@ class HeavyMechSessionAndScenarioTest {
             }
             formats += poses
         }
-        assertEquals(formats[0], formats[1])
-        assertEquals(formats[0], formats[2])
+        if (allScenarioFormats) {
+            assertEquals(formats[0], formats[1])
+            assertEquals(formats[0], formats[2])
+        }
     }
 
     @Test
     fun malformed_intermediate_host_and_player_four_leg_samples_invalidate_the_archive() {
         val source = root.resolve("scenarios/heavy-mech-ini-short.json")
         val contractPath = root.resolve("contracts/heavy-mech-ini-short.json")
-        val output = Files.createTempDirectory("heavy-integrity-").resolve("run")
-        assertEquals(0, Runner.run(RunRequest(source, contractPath, output, listOf("heavy-integrity"))).exitCode)
-        val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+        val rows = coreSamples(source, contractPath)
         val variants = listOf("missing-pose", "null-pose", "two-legs", "extra-leg", "duplicate-index", "private-target",
             "missing-foot", "wrong-phase", "string-height", "nonfinite-height", "extra-vector-field", "missing-body-spin", "string-reverse")
         fun damage(unit: JsonObject, variant: String): JsonObject {
@@ -244,11 +240,10 @@ class HeavyMechSessionAndScenarioTest {
         val root = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
         val temporary = Files.createTempDirectory("heavy-session-")
         val formats = mutableListOf<List<JsonElement?>>()
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val output = temporary.resolve(format)
-            PlatformSessionRunner.run(root.resolve("inputs/heavy-mech-production/$format"),
-                root.resolve("platform/scenarios/heavy-mech-$format-session-short.json"), output)
-            val rows = Files.readAllLines(output.resolve("client-diagnostic.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+            val rows = SessionSamples(root.resolve("inputs/heavy-mech-production/$format"),
+                root.resolve("platform/scenarios/heavy-mech-$format-session-short.json"), output).collect()
             val samples = rows.filter { it["kind"] == s("observation") && it["phase"] == s("step") }
             assertEquals(220, samples.size)
             formats += samples.map { it["sample"] }
@@ -265,7 +260,9 @@ class HeavyMechSessionAndScenarioTest {
                 .filter { it["kind"] == s("born") && it["sourceUnitId"] == s("a") }
             assertTrue(births.any { it["sourceWeaponName"] == s("smallLaser") && it["targetUnitId"] == s("b") })
         }
-        assertEquals(formats[0], formats[1], "All physical Session fields, not only the four-leg projection")
-        assertEquals(formats[0], formats[2])
+        if (allScenarioFormats) {
+            assertEquals(formats[0], formats[1], "All physical Session fields, not only the four-leg projection")
+            assertEquals(formats[0], formats[2])
+        }
     }
 }

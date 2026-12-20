@@ -31,6 +31,16 @@ val ledgerTag = System.getProperty("ledger.tag", "regular")
 val ledgerTags = setOf("heavy-bench", "long-scenario", "gl-visual")
 require(ledgerTag == "regular" || ledgerTag in ledgerTags)
 
+val quickModules = System.getProperty("ledger.quick")?.split(",").orEmpty()
+val quickPlan = if (quickModules.isEmpty()) null else tasks.register<Exec>("prepareQuickSelection") {
+    val run = requireNotNull(runRoot)
+    require(quickModules.all { name -> rootProject.subprojects.any { it.name == name } })
+    dependsOn(quickModules.map { ":$it:discoverTests" })
+    workingDir(rootDir.resolve("../SimulationTest/ci"))
+    commandLine(requireNotNull(System.getProperty("ledger.python")), "-B", "-c",
+        "from public_batch import prepare_quick, Path, sys; prepare_quick(Path(sys.argv[1]))", run.path)
+}
+
 subprojects {
     val module = project
     configurations.matching { it.name == "testCompileOnly" }.all {
@@ -42,7 +52,8 @@ subprojects {
         if (runRoot == null) return@apply
         val dir = requireNotNull(runRoot).resolve(module.name)
         val classes = dir.resolve("classes.txt")
-        if (!classes.isFile) return@apply
+        val quick = module.name in quickModules
+        if (quick) dependsOn(requireNotNull(quickPlan)) else if (!classes.isFile) return@apply
         classpath = classpath + observers
         systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
         systemProperty("ledger.invocation", requireNotNull(invocation))
@@ -52,12 +63,19 @@ subprojects {
             includeTags.clear()
             if (ledgerTag == "regular") excludeTags(*ledgerTags.toTypedArray()) else includeTags(ledgerTag)
         }
-        val picked = classes.readLines().filter(String::isNotBlank)
-        check(picked.isNotEmpty())
-        filter.setIncludePatterns(*picked.toTypedArray())
+        fun selectClasses() {
+            val picked = classes.readLines().filter(String::isNotBlank)
+            check(picked.isNotEmpty())
+            filter.setIncludePatterns(*picked.toTypedArray())
+        }
+        if (!quick) selectClasses()
         outputs.upToDateWhen { false }
         outputs.doNotCacheIf("Fresh invocation receipts") { true }
         doFirst {
+            if (quick) {
+                selectClasses()
+                systemProperty("ledger.invocation", dir.parentFile.resolve("execution.txt").readText())
+            }
             check(classpath.files.containsAll(observers.files)) { "Missing JUnit observer on $path" }
             check(dir.resolve("actual").mkdir())
         }

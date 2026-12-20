@@ -129,34 +129,38 @@ internal class ScenarioCase(val suite: String, val tier: String, val data: JsonO
     }
 
     internal fun drive(input: LoadedScenario, report: (Exception) -> Unit = { throw it },
-        initial: (Observation) -> Observation = { it }, emit: (JsonObject) -> Unit) {
-        emit(record("run-start", "runId" to s(id), "startedAt" to s(java.time.Instant.EPOCH.toString())))
-        val actions = input.actions.groupBy { it.integer("atStep") }
-        CoreAdapter(input).use { core ->
-            fun capture(sample: Observation, phase: String) {
-                val players = core.playerViews()
-                val view = sample.json()
-                emit(record("observation", "phase" to s(phase), "observation" to
-                    if (players == null) view else JsonObject(view + ("players" to players))))
-                sample.events.forEachIndexed { i, event ->
-                    emit(record("event", "eventId" to s("${sample.sampleId}:event:$i"),
-                        "sampleId" to s(sample.sampleId), "stepIndex" to n(sample.stepIndex), "event" to event.json()))
-                }
-            }
-            val first = initial(core.initialSample())
-            capture(first, "initial")
-            try { core.validateInitial(first) } catch (failure: CoreFailure) { report(failure) }
-            for (step in input.steps) {
-                for (action in actions[step.stepIndex].orEmpty()) {
-                    emit(record("action-result", "atStep" to n(step.stepIndex), "action" to action,
-                        "result" to core.submit(action).json()))
-                }
-                capture(core.advance(step), "after-advance")
+        initial: (Observation) -> Observation = { it }, emit: (JsonObject) -> Unit) =
+        driveCore(input, id, report, initial, emit)
+}
+
+internal fun driveCore(input: LoadedScenario, id: String, report: (Exception) -> Unit = { throw it },
+    initial: (Observation) -> Observation = { it }, emit: (JsonObject) -> Unit) {
+    emit(record("run-start", "runId" to s(id), "startedAt" to s(java.time.Instant.EPOCH.toString())))
+    val actions = input.actions.groupBy { it.integer("atStep") }
+    CoreAdapter(input).use { core ->
+        fun capture(sample: Observation, phase: String) {
+            val players = core.playerViews()
+            val view = sample.json()
+            emit(record("observation", "phase" to s(phase), "observation" to
+                if (players == null) view else JsonObject(view + ("players" to players))))
+            sample.events.forEachIndexed { i, event ->
+                emit(record("event", "eventId" to s("${sample.sampleId}:event:$i"),
+                    "sampleId" to s(sample.sampleId), "stepIndex" to n(sample.stepIndex), "event" to event.json()))
             }
         }
-        emit(record("run-end", "status" to s("completed"), "exitCode" to n(0), "observedSteps" to n(input.steps.size),
-            "requiredSteps" to n(input.steps.size), "complete" to b(true)))
+        val first = initial(core.initialSample())
+        capture(first, "initial")
+        try { core.validateInitial(first) } catch (failure: CoreFailure) { report(failure) }
+        for (step in input.steps) {
+            for (action in actions[step.stepIndex].orEmpty()) {
+                emit(record("action-result", "atStep" to n(step.stepIndex), "action" to action,
+                    "result" to core.submit(action).json()))
+            }
+            capture(core.advance(step), "after-advance")
+        }
     }
+    emit(record("run-end", "status" to s("completed"), "exitCode" to n(0), "observedSteps" to n(input.steps.size),
+        "requiredSteps" to n(input.steps.size), "complete" to b(true)))
 }
 
 internal class CaseInputs(scenario: Path, contract: Path) {

@@ -99,6 +99,46 @@ def input_digest():
         digest.update(name.encode()+b'\0'+hashlib.sha256((folder/name).read_bytes()).digest())
     return digest.hexdigest()
 
+def fixture_metadata(folder, members=None):
+    """Use directory entries so a local hit never opens every input on Windows."""
+    rows = []
+    def walk(directory, prefix):
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = prefix + entry.name
+                info = entry.stat(follow_symlinks=False)
+                require(not entry.is_symlink() and not (getattr(info, 'st_file_attributes', 0) & 0x400),
+                        'redirected fixture ' + path)
+                if entry.is_dir(follow_symlinks=False):
+                    walk(entry.path, path + '/')
+                else:
+                    require(entry.is_file(follow_symlinks=False), 'not a file ' + path)
+                    require('\n' not in path and '\r' not in path, 'invalid input name')
+                    if members is not None:
+                        members.append(path)
+                    rows.append(f'{path}\0{info.st_size}\0{info.st_mtime_ns}\n')
+    require(folder.resolve(strict=True) == folder.absolute(), 'redirected fixture root')
+    walk(folder, '')
+    return hashlib.sha256(''.join(sorted(rows)).encode()).hexdigest()
+
+
+def quick_digest(cache):
+    folder = PUBLIC/'inputs'
+    stamp = fixture_metadata(folder)
+    if cache.exists():
+        parts = cache.read_bytes().splitlines()
+        if len(parts) == 3 and parts[0] == stamp.encode() and re.fullmatch(b'[0-9a-f]{64}', parts[1]):
+            if hashlib.sha256(parts[0]+parts[1]).hexdigest().encode() == parts[2]:
+                return parts[1].decode(), stamp
+    digest = input_digest()
+    require(stamp == fixture_metadata(folder), 'fixture changed while hashing')
+    checksum = hashlib.sha256((stamp+digest).encode()).hexdigest()
+    temporary = cache.with_suffix('.tmp')
+    temporary.write_text(f'{stamp}\n{digest}\n{checksum}\n', encoding='ascii')
+    temporary.replace(cache)
+    return digest, stamp
+
+
 def schedule(plan, total, mechanisms, weights):
     """Keep scene factories separate from ordinary mechanism tests in parallel CI."""
     if mechanisms is None:
@@ -127,6 +167,85 @@ def gradle_budget(args, tasks, execution):
         options.extend(f'-P{module}.test.maxParallelForks={forks[module]}'
                        for module in modules if module in ('core', 'client', 'research'))
     return options
+
+
+def local_filter(args):
+    """Only local, targeted regular tests are eligible for metadata-based fixture binding."""
+    return (not args.suite and not args.prepare and not args.all_formats and args.shards == 1 and
+            args.shard is None and args.mechanism_shards is None and args.kind == 'pr' and
+            not os.getenv('CI') and not os.getenv('GITHUB_ACTIONS') and not any(batch_identity()) and
+            any(getattr(args, module) for module in MODULES))
+
+
+def quick_group(args):
+    """Combine discovery and execution only when the task fixture is known before compilation."""
+    if not local_filter(args):
+        return None
+    formats = suite(FORMATS)['tests']
+    groups = set()
+    for module in MODULES:
+        for pattern in getattr(args, module):
+            def matches(owner):
+                return any(fnmatch.fnmatchcase(name, pattern) for name in (owner, owner.split('.')[-1]))
+            if matches(SCENARIOS) and module == 'scenario-test':
+                return None
+            special = any(map(matches, formats.get(module, [])))
+            if special and any(ch in pattern for ch in '*?['):
+                return None
+            groups.add((FORMATS if special else BASE, 'android-jvm' if module == 'android' else 'jvm', 'regular'))
+    return next(iter(groups)) if len(groups) == 1 else None
+
+
+def test_task(module):
+    return ':android:testDebugUnitTest' if module == 'android' else f':{module}:test'
+
+
+def write_classes(location, nodes, module):
+    names = sorted({n['owner'] for n in nodes if n['module'] == module})
+    require(names, 'empty test selection for ' + module)
+    (location/'classes.txt').write_text('\n'.join(names)+'\n', encoding='utf8')
+
+
+def write_snapshot(run, expected, digest):
+    members = []
+    stamp = fixture_metadata(PUBLIC/'inputs', members)
+    require(stamp == expected, 'fixture changed before execution')
+    (run/'inputs.txt').write_text('\n'.join([stamp, digest, *members]), encoding='utf8')
+
+
+def prepare_quick(run):
+    """Called by the same Gradle build after discovery and before its Test tasks."""
+    request = load(run/'request.json')
+    args = argparse.Namespace(**request['options'])
+    require(quick_group(args) == tuple(request['group']), 'invalid quick selection')
+    write_snapshot(run, request['stamp'], request['digest'])
+    group = tuple(request['group'])
+    modules = [m for m in MODULES if getattr(args, m)]
+    selection = build_plan(args, modules, run, Path(request['out']), request['digest'])
+    require(set(map(group_key, selection['plan'])) == {group}, 'unexpected quick fixture group')
+    execution = group_invocation(run.name, selection, 0, group)
+    for module in modules:
+        write_classes(run/module, selection['plan'], module)
+    (run/'execution.txt').write_text(execution, encoding='ascii')
+
+
+def build_plan(args, mods, run, out, digest):
+    methods = [r for m in mods for r in inventory(m,(run/m/'plan.tsv').read_text(encoding='utf8'))]
+    methods.sort(key=identity)
+    save(out/'inventory.json',methods)
+    plan = selections(args,methods)
+    weights = load(CI/'durations.json')
+    for module, times in load(CI/'public_mechanism_timings.json')['jvmSeconds'].items():
+        module = 'scenario-test' if module == 'tools' else module
+        for owner, seconds in times.items():
+            weights[f'{module}/{owner}/'] = max(1, round(seconds * 1000))
+    shards,loads = schedule(plan,args.shards,args.mechanism_shards,weights)
+    selection = dict(plan=plan, shards=shards, loads=loads, digest=digest, batch=batch_identity(),
+                     inventory=fingerprint(methods))
+    save(out/'plan.json', selection)
+    save(out/'invocation.json', dict(id=run.name))
+    print(f'{len(methods)} discovered, {len(plan)} selected, loads {loads}',flush=True)
+    return selection
 
 
 class Batch:
@@ -160,7 +279,7 @@ class Batch:
             raise RuntimeError('Gradle failed in '+str(target))
         return (target/'stdout.log').read_text(encoding='utf8',errors='replace')
 
-    def execute(self, index, group, nodes, digest, execution):
+    def execute(self, index, group, nodes, digest, execution, stamp):
         fixture, environment, tag = group
         modules = sorted({row['module'] for row in nodes})
         tasks = []
@@ -176,14 +295,18 @@ class Batch:
             flags.append('-DincludeHeavyBench=true')
         folder = self.run.parent/execution
         for module in modules:
-            location = folder/module
-            location.mkdir(parents=True)
-            names = sorted({n['owner'] for n in nodes if n['module']==module})
-            (location/'classes.txt').write_text('\n'.join(names)+'\n',encoding='utf8')
-            tasks.append(':android:testDebugUnitTest' if module=='android' else f':{module}:test')
+            (folder/module).mkdir(parents=True)
+            write_classes(folder/module, nodes, module)
+            tasks.append(test_task(module))
+        if stamp:
+            write_snapshot(folder, stamp, digest)
+            flags.extend(['-Dfixture.metadata='+stamp, '-Dfixture.digest='+digest])
         log = self.gradle(f'group-{index}',tasks,flags,execution)
         if cases:
             require('SCENARIO_WRITES jsonlBytes=0 witnessed=true' in log, 'missing zero-write witness')
+        yield from self.collect(folder, modules, fixture, nodes, digest, execution)
+
+    def collect(self, folder, modules, fixture, nodes, digest, execution):
         for module in modules:
             task = 'testDebugUnitTest' if module=='android' else 'test'
             receipt = (ENGINE/module/'build/reports/fixtures'/(task+'.txt')).read_text(encoding='utf8')
@@ -193,28 +316,43 @@ class Batch:
             subset = [r for r in nodes if r['module']==module]
             yield from reconcile(subset,lines,execution,digest)
 
+    def quick(self, mods, group):
+        cache = ENGINE/'build/ledger/inputs.sha256'
+        digest, stamp = quick_digest(cache)
+        options = {m: getattr(self.args, m) for m in MODULES}
+        options.update(kind='pr', suite=[], shards=1, shard=None, prepare=False,
+                       mechanism_shards=None, all_formats=self.args.all_formats)
+        save(self.run/'request.json', dict(options=options, out=str(self.out), group=group, digest=digest, stamp=stamp))
+        flags = ['-Dfixture.scope=PUBLIC', '-Dfixture.suite='+group[0], '-Dledger.tag=regular',
+                 '-Dscenario.allFormats='+str(self.args.all_formats).lower(), '-Dledger.quick='+','.join(mods),
+                 '-Dfixture.metadata='+stamp, '-Dfixture.digest='+digest, '-Dledger.python='+sys.executable]
+        self.gradle('quick', [test_task(m) for m in mods], flags, self.id)
+        selection = load(self.out/'plan.json')
+        execution = group_invocation(self.id, selection, 0, group)
+        actual = list(self.collect(self.run, mods, group[0], selection['plan'], digest, execution))
+        require(quick_digest(cache) == (digest, stamp), 'fixture changed during execution')
+        self.record(selection, 0, actual)
+        print('Verified', len(actual), 'executions, zero skipped', flush=True)
+
+    def record(self, selection, idx, actual):
+        receipt = dict(id=self.id, index=idx, actual=actual, fingerprint=fingerprint(selection))
+        checked_shard(selection, receipt, self.id)
+        save(self.out/f'shard-{idx}.json', receipt)
+        print(f'shard {idx} verified {len(actual)}', flush=True)
+
     def run_tests(self):
         args = self.args
         mods = [m for m in MODULES if getattr(args,m)]
+        group = quick_group(args)
+        if group:
+            return self.quick(mods, group)
         if not mods or args.suite:
             mods = list(MODULES)
         self.gradle('discover',[f':{m}:discoverTests' for m in mods])
-        methods = [r for m in mods for r in inventory(m,(self.run/m/'plan.tsv').read_text(encoding='utf8'))]
-        methods.sort(key=identity)
-        save(self.out/'inventory.json',methods)
-        plan = selections(args,methods)
-        weights = load(CI/'durations.json')
-        for module, times in load(CI/'public_mechanism_timings.json')['jvmSeconds'].items():
-            module = 'scenario-test' if module == 'tools' else module
-            for owner, seconds in times.items():
-                weights[f'{module}/{owner}/'] = max(1, round(seconds * 1000))
-        digest = input_digest()
-        shards,loads = schedule(plan,args.shards,args.mechanism_shards,weights)
-        selection = dict(plan=plan, shards=shards, loads=loads, digest=digest, batch=batch_identity(),
-                         inventory=fingerprint(methods))
-        save(self.out/'plan.json', selection)
-        save(self.out/'invocation.json', dict(id=self.id))
-        print(f'{len(methods)} discovered, {len(plan)} selected, loads {loads}',flush=True)
+        cache = ENGINE/'build/ledger/inputs.sha256'
+        digest, stamp = quick_digest(cache) if local_filter(args) else (input_digest(), None)
+        selection = build_plan(args, mods, self.run, self.out, digest)
+        plan, shards = selection['plan'], selection['shards']
         if args.prepare:
             return
         observed = []
@@ -227,13 +365,11 @@ class Batch:
             actual = []
             for n,group in enumerate(sorted(groups)):
                 invocation = group_invocation(self.id, selection, idx, group)
-                actual.extend(self.execute(f'{idx}-{n}',group,groups[group],digest,invocation))
-            receipt = dict(id=self.id, index=idx, actual=actual, fingerprint=fingerprint(selection))
-            checked_shard(selection,receipt,self.id)
-            save(self.out/f'shard-{idx}.json',receipt)
-            print(f'shard {idx} verified {len(actual)}',flush=True)
+                actual.extend(self.execute(f'{idx}-{n}',group,groups[group],digest,invocation,stamp))
+            self.record(selection, idx, actual)
             observed.extend(actual)
-        require(input_digest()==digest, 'fixture changed during execution')
+        current = quick_digest(cache) if stamp else (input_digest(), None)
+        require(current == (digest, stamp), 'fixture changed during execution')
         if args.shard is None:
             coverage(plan,observed)
         print('Verified',len(observed),'executions, zero skipped',flush=True)

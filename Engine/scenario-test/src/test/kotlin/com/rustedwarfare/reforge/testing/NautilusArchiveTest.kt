@@ -1,20 +1,17 @@
 package com.rustedwarfare.reforge.testing
 
 import java.nio.file.Path
-import java.nio.file.Files
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class NautilusArchiveTest {
     @Test fun all_three_forms_archive_real_conversion_unload_and_shore_return_and_reject_forged_form_or_energy() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/nautilus-$format-forms.json")
             val contract = public.resolve("contracts/nautilus-$format-forms.json")
-            val out = TestArchives.directory("RWR_NAUTILUS_ARCHIVE_ROOT", javaClass, "forms-$format")
             run {
-                assertEquals(0, Runner.run(RunRequest(scenario, contract, out.resolve("run"), listOf("api:Runner.run/NautilusArchiveTest"))).exitCode)
-                val rows = Files.readAllLines(out.resolve("run/reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
+                val rows = coreSamples(scenario, contract)
                 for (fault in listOf("form", "energy", "duplicate-passenger", "automatic-clock", "conversion-event")) {
                     val changed = rows.map { row ->
                         if (row["kind"] != s("observation") || row["phase"] != s("after-advance") ||
@@ -45,15 +42,11 @@ class NautilusArchiveTest {
 
     @Test fun three_syntaxes_archive_internal_births_strict_excess_waiting_and_full_price_cancel() {
         val public = Path.of(System.getProperty("repo.root")).resolve("SimulationTest/public")
-        for (format in listOf("ini", "json", "hjson")) {
+        for (format in scenarioFormats()) {
             val scenario = public.resolve("scenarios/nautilus-$format-short.json")
             val contract = public.resolve("contracts/nautilus-$format-short.json")
-            val output = TestArchives.directory("RWR_NAUTILUS_ARCHIVE_ROOT", javaClass, format).resolve("run")
-            val result = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/NautilusArchiveTest")))
-            assertEquals(0, result.exitCode, result.toString())
-            assertEquals(0, TraceFiles.compare(scenario, contract, output).exitCode)
+            val rows = coreSamples(scenario, contract)
             if (format == "json") {
-                val rows = Files.readAllLines(output.resolve("reforge/raw.jsonl")).map { json.parseToJsonElement(it).jsonObject }
                 for (fault in listOf("capacity", "energy", "duplicate-passenger", "ordinary-unload")) {
                     val changed = rows.map { row ->
                         if (row["kind"] != s("observation") || row["phase"] != s("after-advance") ||

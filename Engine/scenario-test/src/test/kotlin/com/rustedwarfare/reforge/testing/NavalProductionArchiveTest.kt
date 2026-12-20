@@ -35,21 +35,14 @@ internal fun verifyNavalProductionFormatArchive(format: String, ownerClass: Clas
         obj("source" to s(source.toString()), "snapshot" to s(destination.fileName.toString()), "sha256" to s(sha256(source)))
     }
     Files.writeString(seal.resolve("manifest.json"), array(manifest).toString())
-    val output = root.resolve(format)
-    val result = Runner.run(RunRequest(scenario, contract, output, listOf("api:Runner.run/${ownerClass.simpleName}"), timeoutMillis = 600_000))
-    assertEquals(0, result.exitCode, "$format: $result; $output")
-    val compared = TraceFiles.compare(scenario, contract, output)
-    Files.writeString(root.resolve("$format-readonly-consumption.json"), compared.document.toString())
-    assertEquals(0, compared.exitCode, compared.document.toString())
-
-    val raw = output.resolve("reforge/raw.jsonl")
+    val rawDigest = MessageDigest.getInstance("SHA-256")
     val ship = "produced:p1:${"b".repeat(32)}"
     val fired = mutableListOf<JsonObject>()
     var accepted = 0
     var count = 0
     val normalizedDigest = MessageDigest.getInstance("SHA-256")
-    Files.newBufferedReader(raw).useLines { lines -> lines.forEach { line ->
-        val row = json.parseToJsonElement(line).jsonObject
+    checkCoreSamples(scenario, contract, timeoutMillis = 600_000) { row ->
+        rawDigest.update((row.toString() + "\n").toByteArray(StandardCharsets.UTF_8))
         val normalizedLine = TraceComparator.normalize(row).toString() + "\n"
         normalizedDigest.update(normalizedLine.toByteArray(StandardCharsets.UTF_8))
         count++
@@ -59,15 +52,15 @@ internal fun verifyNavalProductionFormatArchive(format: String, ownerClass: Clas
         if (row["kind"] == s("observation")) fired += row.objectAt("observation").arrayAt("projectileEvents")
             .map { it.jsonObject }.filter { it["kind"] == s("born") }.map { it.objectAt("projectile") }
             .filter { it["sourceUnitId"] == s(ship) }
-    } }
+    }
     assertTrue(count > 0, "$format archive must be non-empty")
     val normalizedSha256 = HexFormat.of().formatHex(normalizedDigest.digest())
     Files.writeString(root.resolve("$format-full-exact-comparison.json"), obj(
         "passed" to b(true),
         "recordCount" to n(count),
-        "actualSha256" to s(sha256(raw)),
+        "actualSha256" to s(HexFormat.of().formatHex(rawDigest.digest())),
         "normalizedStreamSha256" to s(normalizedSha256),
-        "policy" to s("Whole JSON values after unchanged TraceComparator.normalize; raw start/end separately validated by TraceFiles; cross-format normalized stream verified across sibling formats; no gameplay fields dropped or tolerances added"),
+        "policy" to s("Whole JSON values after unchanged TraceComparator.normalize; raw start/end separately validated by the stream validators; cross-format normalized stream verified across sibling formats; no gameplay fields dropped or tolerances added"),
     ).toString())
 
     // Cross-format exact normalized stream rendezvous across parallel JVMs within the same test run
