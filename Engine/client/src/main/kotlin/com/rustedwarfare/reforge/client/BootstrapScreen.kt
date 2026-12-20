@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.client.save.*
 
 import com.badlogic.gdx.ApplicationAdapter
+import com.rustedwarfare.reforge.client.render.FrameGlCounters
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.OrthographicCamera
@@ -51,6 +52,8 @@ class BootstrapScreen(
     private val hotspotSummaryPath: Path? = null,
     val isAndroidPlatform: Boolean = touchControls,
     private val initialCatalogEntryOverride: ScenarioCatalogEntry? = null,
+    memoryTelemetry: RuntimeMemoryTelemetry? = null,
+    internal val diagnosticsDirectory: Path? = null,
 ) : ApplicationAdapter() {
     internal enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
 
@@ -205,7 +208,7 @@ class BootstrapScreen(
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
-    internal val hotspotProfiler = LiveHotspotProfiler()
+    internal val hotspotProfiler = memoryTelemetry?.let { LiveHotspotProfiler(telemetry = it) } ?: LiveHotspotProfiler()
     internal val outGameShell = OutGameShellModule()
     internal val uiAudio: ClientUiAudioRouter = ClientUiAudioRouter(
         soundFactory = soundFactory,
@@ -608,6 +611,8 @@ class BootstrapScreen(
         showStartupPage(value)
     }
 
+    private var frameGl: FrameGlCounters? = null
+
     override fun render() {
         if (!presentationReady || disposed) return
         packSettings.pollContent(clientEvidence)
@@ -620,6 +625,26 @@ class BootstrapScreen(
         )
 
         val profilingMatchFrame = inGameScreen.stepSimulation(paused || saveControls.open, launchCoordinator.loading, launchCoordinator.generation)
+        if (profilingMatchFrame) {
+            val raw = Gdx.gl
+            val raw20 = Gdx.gl20
+            val counter = frameGl?.takeIf { it.raw === raw } ?: FrameGlCounters(raw).also { frameGl = it }
+            counter.begin()
+            try {
+                Gdx.gl = counter
+                Gdx.gl20 = counter
+                drawFrame(true)
+            } finally {
+                Gdx.gl = raw
+                Gdx.gl20 = raw20
+            }
+        } else drawFrame(false)
+        saveControls.draw()
+        launchCoordinator.loadingDrawn = launchCoordinator.loading
+        evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
+    }
+
+    private fun drawFrame(profilingMatchFrame: Boolean) {
         val hudPrepStart = if (profilingMatchFrame) System.nanoTime() else 0L
         updateHud()
         if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, System.nanoTime() - hudPrepStart)
@@ -652,10 +677,6 @@ class BootstrapScreen(
         stage.act(Gdx.graphics.deltaTime)
         stage.draw()
         inGameScreen.renderModalLayerAndEndFrame(batch, viewport, profilingMatchFrame, hudDrawStart)
-
-        saveControls.draw()
-        launchCoordinator.loadingDrawn = launchCoordinator.loading
-        evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
 
     internal fun updateHud() {

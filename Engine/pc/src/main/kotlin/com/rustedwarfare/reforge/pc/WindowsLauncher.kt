@@ -252,6 +252,7 @@ fun main(args: Array<String>) {
                     initialUiThemePacks = listOfNotNull(options.themePackDir),
                     initialCatalogSceneId = options.catalogSceneId,
                     userSettingsStore = userSettingsStore,
+                    diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
                     hotspotSummaryPath = options.hotspotSummary)
                 val client = if (sink == null) screen else WindowPerfSampling(screen, evidence)
                 val application = if (options.backgroundInput)

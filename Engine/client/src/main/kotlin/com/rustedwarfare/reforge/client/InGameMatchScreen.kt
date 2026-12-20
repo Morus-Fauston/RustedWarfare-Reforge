@@ -92,6 +92,7 @@ internal class InGameMatchScreen(
     internal val evidence: ClientEvidence get() = host.evidence
     internal val soundFactory: PlaybackSoundFactory get() = host.soundFactory
     internal val hotspotProfiler: LiveHotspotProfiler get() = host.hotspotProfiler
+    internal val diagnosticsDirectory: Path? get() = host.diagnosticsDirectory
     internal val hotspotSummaryPath: Path? get() = host.hotspotSummaryPath
     internal val uiThemeProvider: UiThemeProvider = UiThemeProvider { host.currentUiTheme() }
     internal val fontsProvider: () -> UiFontSet? = { host.currentFonts() }
@@ -277,11 +278,20 @@ internal class InGameMatchScreen(
             override fun closeInMatchSettings() = host.closeInMatchSettings()
             override fun toggleMinimapColorMode() = this@InGameMatchScreen.toggleMinimapColorMode()
             override fun jumpToRecentAlert(): Boolean = this@InGameMatchScreen.jumpToRecentAlert()
+            override fun selectRate(rate: OfflineRate, generation: Long) =
+                this@InGameMatchScreen.selectRate(rate, generation)
             override fun notifyHudDirty() = host.notifyHudStateMutated()
         },
     )
 
     val stepClock: OfflineStepClock get() = simDriver.stepClock
+
+    fun selectRate(rate: OfflineRate, generation: Long) {
+        stepClock.setRate(rate)
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        simDriver.recordSimulationControl("speed", generation, session)
+        onHudDirty()
+    }
     val lastPacingFrame: OfflinePacingFrame get() = simDriver.lastPacingFrame
     var ignoreNextHostFrame: Boolean
         get() = simDriver.ignoreNextHostFrame

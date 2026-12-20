@@ -28,6 +28,7 @@ internal class BootstrapHostPortAdapter(
     override val soundFactory: PlaybackSoundFactory get() = screen.soundFactoryForHost
     override val uiAudio: ClientUiAudioRouter get() = screen.uiAudio
     override val hotspotProfiler: LiveHotspotProfiler get() = screen.hotspotProfiler
+    override val diagnosticsDirectory: Path? get() = screen.diagnosticsDirectory
     override val hotspotSummaryPath: Path? get() = screen.hotspotSummaryPathForHost
     override val isHostPaused: Boolean get() = screen.paused
     override val isHostLoading: Boolean get() = screen.launchCoordinator.loading

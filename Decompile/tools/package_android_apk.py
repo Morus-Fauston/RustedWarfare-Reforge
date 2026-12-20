@@ -102,20 +102,24 @@ def format_android_version_name(display_version: str) -> str:
 def compute_android_version_code(display_version: str) -> int:
     """Derives a strictly monotonic Android versionCode from SemVer display strings.
 
-    Formula: `major * 1_000_000 + minor * 10_000 + patch * 100` (minimum 1, assumes minor/patch < 100).
+    Formula: `major * 1_000_000 + minor * 10_000 + patch * 100` (minimum 1, requires minor/patch < 100).
     Examples:
       - `v0.8.49` -> `84900`
       - `v0.8.50` -> `85000`
       - `v1.0.0`  -> `1000000`
     """
-    m = re.search(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", display_version.strip())
+    m = re.match(r"[vV]?(-?\d+)(?:\.(-?\d+))?(?:\.(-?\d+))?", display_version.strip())
     if not m:
         return 1
     major = int(m.group(1))
     minor = int(m.group(2)) if m.group(2) is not None else 0
     patch = int(m.group(3)) if m.group(3) is not None else 0
+    if major < 0 or not 0 <= minor < 100 or not 0 <= patch < 100:
+        raise ValueError(f"versionCode requires major >= 0 and minor, patch in 0..99: {display_version}")
     code = major * 1_000_000 + minor * 10_000 + patch * 100
-    return max(1, min(code, MAX_ANDROID_VERSION_CODE))
+    if code > MAX_ANDROID_VERSION_CODE:
+        raise ValueError(f"versionCode exceeds {MAX_ANDROID_VERSION_CODE}: {display_version}")
+    return max(1, code)
 
 
 def default_output_parent(repo: Path, userprofile: str | None = None) -> Path:
@@ -597,15 +601,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.version_name is not None and not explicit_ver_name:
         raise ValueError("--version-name must not be blank")
 
+    display_version = detect_display_version(repo)
+    derived_code = compute_android_version_code(display_version)
     sdk_root = resolve_android_sdk(repo, explicit=args.android_sdk)
     aapt2 = find_aapt2(sdk_root)
     env = dict(os.environ, ANDROID_HOME=str(sdk_root), ANDROID_SDK_ROOT=str(sdk_root))
 
-    display_version = detect_display_version(repo)
     include_original = (not args.public) and (args.original_assets is not None)
     edition = "original" if include_original else "public"
     version_name = explicit_ver_name if explicit_ver_name is not None else format_android_version_name(display_version)
-    version_code = args.version_code if args.version_code is not None else compute_android_version_code(display_version)
+    version_code = args.version_code if args.version_code is not None else derived_code
 
     out_dir = args.output.resolve() if args.output is not None else default_output_parent(repo)
     apk_filename = f"{APP_NAME}-{display_version}-android-{edition}.apk"

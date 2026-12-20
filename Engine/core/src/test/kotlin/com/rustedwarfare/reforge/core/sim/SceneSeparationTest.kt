@@ -28,7 +28,7 @@ class SceneSeparationTest {
         val batch = ScenarioCatalog.devBenchmarkEntries()
         assertEquals(batch.map { it.id }, ScenarioCatalog.allIds())
         val mass = ScenarioCatalog.massBenchmarkEntries()
-        assertEquals((batch + mass).map { it.id }, ScenarioCatalog.launchIds())
+        assertEquals((batch + mass).map { it.id } + "cross-sea-3v3", ScenarioCatalog.launchIds())
         assertEquals(2, mass.size)
         val detached = derived.toMap()
         assertSame(detached, ScenarioCatalog.authenticPackDefinitions(detached))

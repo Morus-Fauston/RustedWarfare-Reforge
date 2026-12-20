@@ -149,6 +149,7 @@ class SandboxSession(
         SimHotspotCollector().also { context.hotspotCollector = it }
     internal var lastPublishFrameNanos: Long = 0L
         private set
+    internal val projectileCountForProfiler: Int get() = if (isOpen) context.projectileCountForProfiler else 0
     internal val liveUnitCountForProfiler: Int
         get() = if (isOpen) context.liveUnitCountForProfiler else 0
     internal val activeFlowFieldCountForProfiler: Int

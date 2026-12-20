@@ -16,6 +16,128 @@ import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
 class LiveHotspotProfilerTest {
+    @Test fun repeatedLongFramesDoNotPollMobileCountersEveryFrame() {
+        var polls = 0
+        val mobile = object : RuntimeMemoryTelemetry {
+            override val minPollNanos = 500_000_000L
+            override fun currentThreadAllocatedBytes(): Long? = null
+            override fun totalGcCountAndTimeMs() = (++polls).toLong() to 0L
+        }
+        val p = LiveHotspotProfiler(telemetry = mobile)
+        p.resetMatch()
+        repeat(100) { i ->
+            val start = 1L + i * 60_000_000L
+            p.beginMatchFrame(start)
+            p.endMatchFrame(i.toLong(), 1, 0.0, 8, 1.0, 1, 0, 0, start + 55_000_000L)
+        }
+        val events = JsonReader().parse(p.toSummaryJson())["slowdownEvents"]
+        assertEquals(64, events.size)
+        assertTrue(polls in 10..14)
+        assertTrue(events.all { it.getLong("gcFromFrame") <= it.getLong("step") &&
+            it.getLong("gcToFrame") >= it.getLong("step") })
+    }
+
+    @Test
+    fun projectileCountSurvivesFogPerspectiveChanges() {
+        val scene = com.rustedwarfare.reforge.core.sim.ScenarioCatalog.crossSea
+            .buildScenario((com.rustedwarfare.reforge.core.content.ContentLoader.loadBuiltInCorePack()
+                as com.rustedwarfare.reforge.core.content.ContentResult.Success).value.units)
+        val duel = scene.units.toMutableList()
+        for ((owner, x) in listOf("p5" to 2100.0, "p6" to 2200.0)) {
+            val idx = duel.indexOfFirst { it.ownerPlayerId == owner && it.typeId == "gunBoat" }
+            duel[idx] = duel[idx].copy(position = Position(x, 1320.0))
+        }
+        val session = SandboxSession(scene.copy(units = duel), options = SandboxOptions(mode = SandboxMode.MEMORY))
+        session.use {
+            var ticks = 0
+            while (it.observation.projectiles.isEmpty() && ticks++ < 120) it.tick()
+            val total = it.projectileCountForProfiler
+            assertTrue(total > 0)
+            assertEquals(total, it.observation.projectiles.size)
+            assertTrue(it.setSpectatorPerspective("p1"))
+            assertTrue(it.observation.projectiles.size < total)
+            assertEquals(total, it.projectileCountForProfiler)
+        }
+        assertEquals(0, session.projectileCountForProfiler)
+    }
+
+    @Test
+    fun glCountersSeeBothDrawOverloadsAndIgnoreRepeatedBindings() {
+        val api = com.badlogic.gdx.graphics.GL20::class.java
+        var forwarded = 0
+        val raw = java.lang.reflect.Proxy.newProxyInstance(api.classLoader, arrayOf(api)) { _, _, _ ->
+            forwarded++
+            null
+        } as com.badlogic.gdx.graphics.GL20
+        val gl = FrameGlCounters(raw)
+        repeat(2) {
+            gl.glBindTexture(3553, 1)
+            gl.glUseProgram(17)
+            gl.glDrawArrays(4, 0, 3)
+        }
+        gl.glBindTexture(3553, 2)
+        gl.glDrawElements(4, 3, 5123, 0)
+        gl.glDrawElements(4, 3, 5123, java.nio.ShortBuffer.allocate(3))
+        assertEquals(9, forwarded)
+        assertEquals(4, gl.draws)
+        assertEquals(2, gl.textures)
+        assertEquals(1, gl.shaders)
+    }
+
+    @Test
+    fun ledgerKeepsOnlyOwnLatestTenMatchesAndRecordsActiveSlowWindows(@org.junit.jupiter.api.io.TempDir root: Path) {
+        val other = Files.write(root.resolve("keep.json"), byteArrayOf(42))
+        val p = LiveHotspotProfiler(warmupFramesToSkip = 0, telemetry = Counters())
+        val paths = (1..12).map { match ->
+            p.resetMatch(mapId = "private/path/map-$match")
+            repeat(70) { i ->
+                val start = (i + 1) * 20_000_000L
+                p.beginMatchFrame(start)
+                p.recordDraws(90 + i, 10, 3)
+                p.endMatchFrame(i.toLong(), 1, 0.0, 8, 1.0, 170, 2, 4,
+                    start + if (i == 1 || i == 2) 51_000_000L else 2_000_000L,
+                    projectiles = 32, active = i != 1)
+            }
+            val path = p.writeManagedSummary(root)
+            assertEquals(path, p.writeManagedSummary(root))
+            path
+        }
+        assertTrue(Files.exists(other))
+        assertEquals(paths.takeLast(10), paths.filter { Files.exists(it) })
+        val text = Files.readString(paths.last())
+        assertFalse(text.contains("private/path"))
+        val json = JsonReader().parse(text)
+        val events = json["slowdownEvents"]
+        assertTrue(events.size >= 2)
+        assertEquals(2, events[0].getInt("step"))
+        assertEquals(92, events[0].getInt("renderCalls"))
+        assertEquals(32, events[0].getInt("projectiles"))
+        assertEquals(12, events[0]["stagesMs"].size)
+        assertTrue(events.any { it.getString("reason") == "rate" })
+        assertEquals(159, json["renderCalls"].getInt("max"))
+        assertTrue(p.formatOverlayLines().any { it.contains("159/10/3") })
+    }
+
+    @Test
+    fun gcBreakdownUsesIntervalDeltas() {
+        var n = 0L
+        val reader = object : RuntimeMemoryTelemetry {
+            override fun currentThreadAllocatedBytes(): Long? = null
+            override fun totalGcCountAndTimeMs() = (10L + n * 4) to (100L + n * 12)
+            override fun blockingGcCountAndTimeMs() = (2L + n) to (20L + n * 5)
+        }
+        val p = LiveHotspotProfiler(telemetry = reader)
+        p.resetMatch()
+        p.beginMatchFrame(1L)
+        n++
+        p.endMatchFrame(1, 1, 0.0, 1, 1.0, 1, 0, 0, 6_000_000L)
+        val resources = JsonReader().parse(p.toSummaryJson())["resources"]
+        assertEquals(1L, resources.getLong("blockingGcCountDelta"))
+        assertEquals(5L, resources.getLong("blockingGcMsDelta"))
+        assertEquals(3L, resources.getLong("nonBlockingGcCountDelta"))
+        assertEquals(7L, resources.getLong("nonBlockingGcMsDelta"))
+    }
+
     @Test
     fun invalidEndpointsCannotProduceZeroTelemetry() {
         val reader = object : RuntimeMemoryTelemetry {

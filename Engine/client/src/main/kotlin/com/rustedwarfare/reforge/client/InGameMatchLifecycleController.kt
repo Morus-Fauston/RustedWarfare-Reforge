@@ -7,6 +7,8 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
+import com.rustedwarfare.reforge.client.outgame.SkirmishAiDifficulty
 import com.rustedwarfare.reforge.core.sim.SimulationKernelWarmup
 import java.nio.file.Path
 import com.rustedwarfare.reforge.client.assets.*
@@ -40,7 +42,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         onActivated: () -> Unit,
     ): PreparedMatch = PreparedMatch.prepare(request) {
         val resume = request.resume
-        val scenario = resume?.match?.scenario ?: loaded.scenario
+        // Static presets prune unspawned definitions. The six-seat economy must retain production targets.
+        val crossSea = resume == null && loaded.catalogEntry === ScenarioCatalog.crossSea
+        val scenario = if (crossSea) {
+            loaded.scenario.copy(unitDefinitions = requireNotNull(loaded.contentPack).content.units)
+        } else resume?.match?.scenario ?: loaded.scenario
         loaded.preparationTiming?.let { timing ->
             screen.evidence.record("load-background-ready") {
                 mapOf(
@@ -52,7 +58,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             }
         }
         val graphicsStartedNanos = System.nanoTime()
-        val loadedGraphics = own(SandboxGraphics.load(loaded, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme))
+        val graphicsInput = if (crossSea) {
+            val resources = SandboxRenderResources.from(scenario)
+            val bound = loaded.visuals?.let { resources.bindVisuals(it, useScenarioTerrain = false) } ?: resources
+            loaded.copy(scenario = scenario, renderResources = bound)
+        } else loaded
+        val loadedGraphics = own(SandboxGraphics.load(graphicsInput, activeRoot, fullBattlefield = true, uiTheme = resolvedMatchTheme))
         screen.applyProjectionViewportMetrics(loadedGraphics.projection, viewport, battlefieldWidth, battlefieldHeight)
         screen.evidence.record("load-graphics-ready") {
             mapOf(
@@ -65,7 +76,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val generationEvidence = screen.evidence.withGeneration(generation)
         val cameraCues = request.configuration.testScenario?.cameraCues.orEmpty()
         SimulationKernelWarmup.warmUpOnce(scenario)
-        val effectiveOptions = loaded.effectiveOptions(request.configuration.options)
+        val options = loaded.effectiveOptions(request.configuration.options)
+        val effectiveOptions = if (crossSea) options.copy(
+            mode = SandboxMode.MEMORY, shareAlliedVision = true, spectatorMode = true, deploymentEnabled = false,
+            seatAiDifficulties = scenario.players.associate { it.playerId to SkirmishAiDifficulty.NORMAL },
+        ) else options
         val pendingSession = own(SandboxSession(
             scenario, generationEvidence, effectiveOptions,
             generation = generation, cameraCues = cameraCues,
@@ -285,8 +300,13 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
     }
 
     fun flushHotspotSummaryIfReady() {
-        val out = screen.hotspotSummaryPath ?: return
         if (screen.hotspotProfiler.totalMatchFrames <= 0L) return
+        screen.diagnosticsDirectory?.let { root ->
+            runCatching { screen.hotspotProfiler.writeManagedSummary(root) }.onFailure { error ->
+                Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)
+            }
+        }
+        val out = screen.hotspotSummaryPath ?: return
         runCatching { screen.hotspotProfiler.writeSummaryJson(out) }.onFailure { err ->
             Gdx.app?.error("hotspot-profiler", "Failed to write hotspot-summary.json to $out", err)
         }

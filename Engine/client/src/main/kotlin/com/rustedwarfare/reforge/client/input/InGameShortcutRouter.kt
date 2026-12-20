@@ -58,6 +58,10 @@ internal interface InGameShortcutHost {
     fun closeInMatchSettings()
     fun toggleMinimapColorMode() = Unit
     fun jumpToRecentAlert(): Boolean = false
+    fun selectRate(rate: OfflineRate, generation: Long) {
+        stepClock.setRate(rate)
+        notifyHudDirty()
+    }
     fun notifyHudDirty()
 }
 
@@ -225,6 +229,19 @@ internal class InGameShortcutRouter(
                     !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.settlementOverlay.blocksBattlefieldInput &&
                     host.stage.keyboardFocus !is TextField
                 ) {
+                    val delta = when (keycode) {
+                        Input.Keys.EQUALS, Input.Keys.PLUS, Input.Keys.NUMPAD_ADD -> 1
+                        Input.Keys.MINUS, Input.Keys.NUMPAD_SUBTRACT -> -1
+                        else -> 0
+                    }
+                    if (delta != 0 && !host.stepClock.isPaused && host.session?.isMatchFinished != true &&
+                        !host.messageStreamState.historyOpen && !host.hasActiveShellModal()
+                    ) {
+                        val rates = OfflineRate.entries
+                        val i = (host.stepClock.rate.ordinal + delta).coerceIn(rates.indices)
+                        host.selectRate(rates[i], gen)
+                        return true
+                    }
                     if (keycode == Input.Keys.SPACE && host.session?.isMatchFinished != true) {
                         host.togglePauseInternal(gen)
                         return true

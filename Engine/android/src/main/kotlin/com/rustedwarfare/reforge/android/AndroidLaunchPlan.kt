@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.android
 import android.content.res.AssetManager
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.diagnostics.RuntimeMemoryTelemetry
 import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
 import com.rustedwarfare.reforge.client.assets.DefaultBaseContentPack
 import com.rustedwarfare.reforge.client.audio.PlaybackSoundFactory
@@ -180,6 +181,7 @@ internal object AndroidBundledOriginalVisualsAssets {
  * - `initialRoot` aligned to [DefaultBaseContentPack] (`reforge-core`, 112 standard skirmish units / 115 declarations)
  */
 internal class ResolvedAndroidLaunch(
+    val diagnosticsDirectory: Path,
     val initialRoot: Path,
     val evidence: ClientEvidence,
     val androidEvidence: AndroidEvidence?,
@@ -209,6 +211,8 @@ internal class ResolvedAndroidLaunch(
         openSetup = openSetup,
         userSettingsStore = userSettingsStore,
         isAndroidPlatform = true,
+        diagnosticsDirectory = diagnosticsDirectory,
+        memoryTelemetry = ArtMemoryTelemetry(),
     )
 }
 
@@ -505,6 +509,7 @@ internal object AndroidLaunchPlan {
             normLegacy
         }
         return ResolvedAndroidLaunch(
+            diagnosticsDirectory = normFiles.resolve("diagnostics"),
             initialRoot = initialRoot,
             evidence = effectiveEvidence,
             androidEvidence = androidEvidence,
@@ -517,4 +522,21 @@ internal object AndroidLaunchPlan {
             useImmersiveMode = true,
         )
     }
+}
+
+/** ART exposes process-wide GC counters; process bytes are not a render-thread allocation metric. */
+internal class ArtMemoryTelemetry(
+    private val stat: (String) -> String? = { android.os.Debug.getRuntimeStat(it) },
+) : RuntimeMemoryTelemetry {
+    override val minPollNanos = 500_000_000L
+    override val allocationAvailable = false
+    override fun currentThreadAllocatedBytes(): Long? = null
+    override fun totalGcCountAndTimeMs() = counters("art.gc.gc-count", "art.gc.gc-time")
+    override fun blockingGcCountAndTimeMs() = counters("art.gc.blocking-gc-count", "art.gc.blocking-gc-time")
+
+    private fun counters(count: String, time: String): Pair<Long, Long>? = runCatching {
+        val n = stat(count)?.toLongOrNull() ?: return null
+        val ms = stat(time)?.toLongOrNull() ?: return null
+        if (n >= 0 && ms >= 0) n to ms else null
+    }.getOrNull()
 }

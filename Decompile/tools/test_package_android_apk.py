@@ -60,6 +60,28 @@ class PackageAndroidApkTest(unittest.TestCase):
         self.assertLess(c50, c100)
         self.assertEqual(pkg.compute_android_version_code("dev"), 1)
 
+    def test_version_code_rejects_decimal_slot_collisions(self) -> None:
+        code = pkg.compute_android_version_code
+        self.assertEqual((code("v0.9.88"), code("v0.10.0")), (98_800, 100_000))
+        self.assertLess(code("v0.9.99"), code("v0.10.0"))
+        self.assertLess(code("v0.99.99"), code("v1.0.0"))
+        for version in ("v0.100.0", "v0.9.100", "v-1.0.0", "v1.-1.0", "v1.0.-1", "v2100.0.1"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "versionCode"):
+                code(version)
+
+    def test_explicit_code_does_not_bypass_invalid_display_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine = root / "Engine"
+            engine.mkdir()
+            (engine / ("gradlew.bat" if os.name == "nt" else "gradlew")).touch()
+            with (
+                mock.patch.object(pkg, "detect_display_version", return_value="v0.9.100"),
+                mock.patch.object(pkg, "resolve_android_sdk", side_effect=AssertionError("validation must precede SDK access")),
+                self.assertRaisesRegex(ValueError, "versionCode"),
+            ):
+                pkg.main(["--repo", str(root), "--version-code", "100001", "--public"])
+
     def test_default_output_parent_prefers_desktop_and_falls_back(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

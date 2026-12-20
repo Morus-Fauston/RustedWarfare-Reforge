@@ -72,7 +72,7 @@ internal class HudInMatchModalRenderer(
             UiStrings.get(if (snap.simPaused) "resume" else "pause", lang),
             bodyFont(), active = snap.simPaused, drawRightSep = true, alpha = alpha,
         )
-        val showRate8 = snap.isAllAiSpectator && actors.rate8.isVisible && actors.rate8.width > 0f
+        val showRate8 = actors.rate8.isVisible && actors.rate8.width > 0f
         val consoleActor = actors.console
         val hasConsole = showConsoleButton && consoleActor != null && consoleActor.isVisible && consoleActor.width > 0f
         drawSystemCell(batch, white, actors.rate1, "1×", countMonoFont(), active = snap.activeRate == OfflineRate.NORMAL, drawRightSep = true, alpha = alpha)

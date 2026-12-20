@@ -5,6 +5,7 @@
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "core": [
+      "com.rustedwarfare.reforge.core.sim.CrossSeaBenchmarkTest",
       "com.rustedwarfare.reforge.core.content.CombatContentLoadTest",
       "com.rustedwarfare.reforge.core.content.CommandCenterContentLoadTest",
       "com.rustedwarfare.reforge.core.content.FactoryContentLoadTest",

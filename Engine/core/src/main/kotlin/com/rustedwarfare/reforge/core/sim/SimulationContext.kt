@@ -357,6 +357,7 @@ class SimulationContext internal constructor(
     internal val pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>>
         get() = steps.current.pendingKnowledgeDiscoveries
     var hotspotCollector: SimHotspotCollector? = null
+    val projectileCountForProfiler: Int get() = projectiles.size
     val liveUnitCountForProfiler: Int get() = units.values.count { it.alive }
     val activeFlowFieldCountForProfiler: Int get() = steps.current.flowFields.activeSubscriberFieldCount()
     val cachedFlowFieldCountForProfiler: Int get() = steps.current.flowFields.activeFieldCount()

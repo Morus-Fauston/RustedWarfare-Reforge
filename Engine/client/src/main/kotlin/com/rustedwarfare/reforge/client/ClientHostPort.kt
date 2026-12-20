@@ -30,6 +30,7 @@ internal interface ClientHostPort {
     val soundFactory: PlaybackSoundFactory
     val uiAudio: ClientUiAudioRouter? get() = null
     val hotspotProfiler: LiveHotspotProfiler
+    val diagnosticsDirectory: Path? get() = null
     val hotspotSummaryPath: Path?
 
     val isHostPaused: Boolean get() = false

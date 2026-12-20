@@ -157,6 +157,7 @@ internal class InGameSimulationDriver(
         if (profilingMatchFrame) {
             hotspotProfiler.beginMatchFrame()
         } else if (current != null) {
+            hotspotProfiler.suspendWindow()
             current.simHotspotCollector.reset()
             current.drainPublishFrameNanos()
         }

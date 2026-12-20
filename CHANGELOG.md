@@ -1,5 +1,74 @@
 # Changelog
 
+## v0.10.0 (2026-12-20 22:47)
+
+### 新增
+
+- **性能诊断账本**：桌面与 Android 在换局或退局时保存最近十局摘要。有效倍速持续低于目标的 90% 或单帧工作超过 50 毫秒时，记录步号、全场单位与弹体数、各阶段耗时及垃圾回收区间。暂停或打开对局菜单时不触发掉速事件。
+- **绘制与内存统计**：F3+H 增加实际绘制、纹理绑定变化和着色器切换计数。桌面记录当前线程分配与回收统计，Android 低频读取运行时计数，区分阻塞与非阻塞回收。无法取得的读数保留为空。
+- **跨海混战**：使用内置内容的六席 3 对 3 场景可通过 `--scene cross-sea-3v3` 打开。双方从隔海对峙的两岸出发，在记忆迷雾下争夺三座岛屿的矿点。
+
+### 调整
+
+- **离线倍速**：人类参战、沙盒和观战均可通过顶栏选择 1、2、4、8 倍速，或用加减键逐档调整。实际推进速度取决于负载。
+
+### 修复
+
+- **版本编码**：打包时拒绝负版本号、次版本或修订号超过两位及编码超限的输入。即使显式指定安装版本码，也先检查源版本，防止十进制进位碰撞。
+- **缓存发布**：桌面视觉缓存原子移动遇短暂拒绝访问时，按 4、8、16 毫秒退避重试。持续失败时给出目标路径和占用排查提示。
+
+### 技术
+
+- **验证**：补充迷雾视角切换、连续慢帧、十局留存、三种模式的倍速按钮、缓存占用和打包脚本回归。公开测试说明同步至单根构建入口。已在桌面实跑六席场景，Android 回收统计通过宿主注入测试，尚未用真机测量。
+
+### 文件变更
+
+| 公开路径 | 变更 |
+| --- | --- |
+| `CITATION.cff` | 版本同步 |
+| `CONTEXT.md` | 文档 |
+| `Decompile/tools/package_android_apk.py` | 打包 |
+| `Decompile/tools/test_package_android_apk.py` | 测试 |
+| `Engine/android/src/main/kotlin/com/rustedwarfare/reforge/android/AndroidLaunchPlan.kt` | 诊断 |
+| `Engine/android/src/test/kotlin/com/rustedwarfare/reforge/android/AndroidLauncherProductionConfigTest.kt` | 测试 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapShellRouterAndHostPort.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ClientHostPort.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchLifecycleController.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 版本同步 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/diagnostics/LiveHotspotProfiler.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/diagnostics/PerformanceLedger.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/hud/HudInMatchModalRenderer.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/hud/InGameHudOverlay.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/input/InGameShortcutRouter.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/render/InGameMatchRenderPipeline.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/session/SandboxSession.kt` | 诊断 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP024007RtsSelectionMultiFactoryAndHotkeysTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/LiveHotspotProfilerTest.kt` | 测试 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CrossSeaBenchmark.kt` | 场景 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ScenarioCatalog.kt` | 场景 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 全场弹体计数 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/CrossSeaBenchmarkTest.kt` | 测试 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/SceneSeparationTest.kt` | 测试 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/VisualAssetCache.kt` | 缓存发布 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt` | 诊断 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/CrossSeaProfileTest.kt` | 测试 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/VisualAssetCacheTest.kt` | 测试 |
+| `Engine/research/src/main/kotlin/com/rustedwarfare/reforge/research/ResearchStateHash.kt` | 版本同步 |
+| `README.md` | 文档 |
+| `SimulationTest/public/README.md` | 文档 |
+| `SimulationTest/public/suites/platform-basics.json` | 套件登记 |
+| `SimulationTest/public/suites/production-combat.json` | 套件登记 |
+| `CHANGELOG.md` | 文档 |
+| `CHANGELOG.txt` | 文档 |
+
+---
+
 ## v0.9.88 (2026-12-20 18:02)
 
 ### 技术

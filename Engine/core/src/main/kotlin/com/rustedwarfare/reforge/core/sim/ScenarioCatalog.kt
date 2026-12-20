@@ -423,7 +423,9 @@ object ScenarioCatalog {
     internal fun authenticPackDefinitions(definitions: Map<String, UnitDefinition>): Map<String, UnitDefinition> =
         (definitions as? BenchmarkDefinitions)?.original ?: definitions
 
-    private val byIdMap: Map<String, ScenarioCatalogEntry> = (entriesList + massBenchmarkList).associateBy { it.id }
+    val crossSea: ScenarioCatalogEntry get() = CrossSeaBenchmark.entry
+
+    private val byIdMap: Map<String, ScenarioCatalogEntry> = (entriesList + massBenchmarkList + CrossSeaBenchmark.entry).associateBy { it.id }
 
     /** All built-in A/B development benchmark entries (strictly excludes C-F holdouts & 500-unit mass benchmarks). */
     fun devBenchmarkEntries(): List<ScenarioCatalogEntry> = entriesList
@@ -433,7 +435,7 @@ object ScenarioCatalog {
 
     fun byId(id: String): ScenarioCatalogEntry? = byIdMap[id]
 
-    /** Interactive and CLI launch includes the two large maps, unlike the default batch. */
+    /** Interactive and CLI launch includes the naval and cross-sea maps, unlike the default batch. */
     fun launchIds(): List<String> = byIdMap.keys.toList()
 
     fun allIds(): List<String> = entriesList.map { it.id }

@@ -106,6 +106,7 @@
       "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest"
     ],
     "pc": [
+      "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",
       "com.rustedwarfare.reforge.pc.VisualAssetCacheTest",
       "com.rustedwarfare.reforge.pc.VisualAssetPlaceholderTest",
