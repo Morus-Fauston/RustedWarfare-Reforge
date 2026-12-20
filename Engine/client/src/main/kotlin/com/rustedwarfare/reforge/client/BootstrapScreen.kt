@@ -717,6 +717,7 @@ class BootstrapScreen(
 
         val hudDrawStart = if (profilingMatchFrame) System.nanoTime() else 0L
         stage.act(Gdx.graphics.deltaTime)
+        if (outGameShell.screensInitialized && mapPickerScreen.isVisible) mapPickerScreen.prepareFrame()
         stage.draw()
         inGameScreen.renderModalLayerAndEndFrame(batch, viewport, profilingMatchFrame, hudDrawStart)
     }

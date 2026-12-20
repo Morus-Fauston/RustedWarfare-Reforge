@@ -111,6 +111,7 @@ class UiP004MainMenuAndMapPickerTest {
     fun mapPickerOpenSelectionCancelAndEscapeBackCleanupContract() {
         var openedCount = 0
         var closedCount = 0
+        var pickerOrNull: MapPickerScreen? = null
         lateinit var picker: MapPickerScreen
         val shell = AppShell(
             initialRoute = OutGameRoute.SKIRMISH_LOBBY,
@@ -120,21 +121,25 @@ class UiP004MainMenuAndMapPickerTest {
                 }
             },
         )
-        picker = MapPickerScreen(
-            skin = Skin(),
-            themeProvider = { UiTheme.DEFAULT },
-            fontsProvider = { null },
-            fallbackFontProvider = { error("Unused in headless controller test") },
-            onNavigateOpen = {
-                openedCount++
-                shell.push(OutGameRoute.MAP_PICKER)
-            },
-            onNavigateClose = {
-                closedCount++
-                shell.pop()
-            },
-        )
+        val original = OutGameMapCatalog.defaultOriginalDirectory
+        val userMaps = OutGameMapCatalog.defaultUserMapsDirectory
+        OutGameMapCatalog.configureDirectories(null, null)
         try {
+            picker = MapPickerScreen(
+                skin = Skin(),
+                themeProvider = { UiTheme.DEFAULT },
+                fontsProvider = { null },
+                fallbackFontProvider = { error("Unused in headless controller test") },
+                onNavigateOpen = {
+                    openedCount++
+                    shell.push(OutGameRoute.MAP_PICKER)
+                },
+                onNavigateClose = {
+                    closedCount++
+                    shell.pop()
+                },
+            )
+            pickerOrNull = picker
             var callerSelectedMap = "river_crossing"
             picker.open(
                 currentMapId = callerSelectedMap,
@@ -185,7 +190,8 @@ class UiP004MainMenuAndMapPickerTest {
             assertTrue(MapPickerScreen.isPillBadgeStyle(UiTheme.WHITE))
             assertTrue(MapPickerScreen.isPillBadgeStyle(UiTheme.BONE))
         } finally {
-            picker.close()
+            OutGameMapCatalog.configureDirectories(original, userMaps)
+            pickerOrNull?.close()
         }
     }
 

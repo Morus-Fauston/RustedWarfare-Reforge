@@ -53,6 +53,7 @@
       "com.rustedwarfare.reforge.client.replay.ReplaySessionTest",
       "com.rustedwarfare.reforge.client.UiP004ShellSettingsThemeTest",
       "com.rustedwarfare.reforge.client.UiP004MainMenuAndMapPickerTest",
+      "com.rustedwarfare.reforge.client.PickerStreamTest",
       "com.rustedwarfare.reforge.client.UiP004SkirmishLobbyTest",
       "com.rustedwarfare.reforge.client.UiP004SandboxAndLoadingTest",
       "com.rustedwarfare.reforge.client.UiP004SettingsAndPacksTest",
@@ -108,6 +109,7 @@
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",
+      "com.rustedwarfare.reforge.pc.PickerWindowTest",
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",
       "com.rustedwarfare.reforge.pc.VisualAssetCacheTest",
       "com.rustedwarfare.reforge.pc.VisualAssetPlaceholderTest",

@@ -503,8 +503,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         onMapSelected: (MapPickerEntry) -> Unit,
     ) {
         val extraCustom = screen.skirmishMapState.selected?.let { sel ->
-            val known = OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-            if (known == null) listOf(OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)) else emptyList()
+            listOf(OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map))
         }.orEmpty()
         screen.mapPickerScreen.open(currentMapId, filter, extraCustom, onMapSelected)
     }

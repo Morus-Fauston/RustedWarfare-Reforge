@@ -105,8 +105,8 @@ internal object OutGameMapPreviewRenderer {
         targetHeightPx: Int = 256,
         theme: UiTheme,
     ): IntArray {
-        val wPx = targetWidthPx.coerceIn(64, 1024)
-        val hPx = targetHeightPx.coerceIn(64, 1024)
+        val wPx = targetWidthPx.coerceIn(32, 1024)
+        val hPx = targetHeightPx.coerceIn(32, 1024)
         val buf = IntArray(wPx * hPx)
 
         val c = theme.colors
@@ -189,13 +189,7 @@ internal object OutGameMapPreviewRenderer {
         val wPx = targetWidthPx.coerceIn(64, 1024)
         val hPx = targetHeightPx.coerceIn(64, 1024)
         val buf = renderTacticalRgbaBuffer(map, wPx, hPx, theme)
-        val pm = Pixmap(wPx, hPx, Pixmap.Format.RGBA8888)
-        pm.blending = Pixmap.Blending.None
-        for (py in 0 until hPx) {
-            val rowOff = py * wPx
-            for (px in 0 until wPx) pm.drawPixel(px, py, buf[rowOff + px])
-        }
-        return pm
+        return pixelBuffer(wPx, hPx, buf)
     }
 
     /**
@@ -386,12 +380,19 @@ internal object OutGameMapPreviewRenderer {
         val wPx = safeCols * t
         val hPx = safeRows * t
         val buf = renderDemoMapSvgBlueprintRgbaBuffer(theme = theme, cols = safeCols, rows = safeRows, cellPx = t)
-        val pm = Pixmap(wPx, hPx, Pixmap.Format.RGBA8888)
-        pm.blending = Pixmap.Blending.None
-        for (py in 0 until hPx) {
-            val rowOff = py * wPx
-            for (px in 0 until wPx) pm.drawPixel(px, py, buf[rowOff + px])
+        return pixelBuffer(wPx, hPx, buf)
+    }
+
+    internal fun pixelBuffer(width: Int, height: Int, buf: IntArray): Pixmap {
+        require(buf.size == width * height)
+        val pm = Pixmap(width, height, Pixmap.Format.RGBA8888)
+        try {
+            pm.blending = Pixmap.Blending.None
+            pm.pixels.duplicate().order(java.nio.ByteOrder.BIG_ENDIAN).asIntBuffer().put(buf)
+            return pm
+        } catch (failure: Throwable) {
+            pm.dispose()
+            throw failure
         }
-        return pm
     }
 }
