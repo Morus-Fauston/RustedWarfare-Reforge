@@ -27,7 +27,7 @@ internal fun StateWriter.writePublication(state: StepState) {
     results(state, state.pendingActionResults)
     results(state, state.deferredWindowActionResults)
     val committed = checkNotNull(state.committedObservation)
-    stream.boolean(committed.sampleId.contains(":deferred:"))
+    stream.boolean(state.publication.deferred)
     stream.boolean(committed === state.latestObservation)
     stream.list(committed.events) { writeEvent(it) }
     results(state, committed.actionResults)
@@ -46,13 +46,12 @@ internal fun StateReader.readPublication(context: SimulationContext) {
     state.deferredWindowActionResults = results(state).toMutableList()
     val deferred = stream.boolean()
     val latest = stream.boolean()
-    state.unmaterializedObservations.clear()
-    val frame = context.observations.makeObservation(state.stepIndex, state.simulationTime, true, state.revision,
+    val frame = if (deferred) null else context.observations.makeObservation(state.stepIndex, state.simulationTime, true, state.revision,
         includeDeferredWindow = false, includeCurrentPending = false, drainDeferredWindow = false, registerUnmaterialized = false)
     val restored = Observation(
-        sampleId = if (deferred) "${world.id}:deferred:${state.stepIndex}" else frame.sampleId,
+        sampleId = frame?.sampleId ?: "${world.id}:deferred:${state.stepIndex}",
         worldId = world.id,
-        scenarioId = frame.scenarioId,
+        scenarioId = checkNotNull(context.currentScenario).scenarioId,
         stepIndex = state.stepIndex,
         simulationTime = state.simulationTime,
         events = stream.list { readEvent() },
@@ -61,10 +60,9 @@ internal fun StateReader.readPublication(context: SimulationContext) {
         projectileEvents = stream.list { readProjectileEventObservation() },
         soundTriggers = stream.list { readSoundTriggerObservation() },
         timedSoundTriggers = optional { stream.list { long() to readSoundTriggerObservation() } },
-        combat = frame.combat, economy = frame.economy, production = frame.production, upgrades = frame.upgrades,
-        construction = frame.construction, matchOutcome = frame.matchOutcome,
-    ) { frame.ensureMaterialized() }
-    state.committedObservation = restored
-    state.latestObservation = restored.takeIf { latest }
-    if (!deferred) state.unmaterializedObservations.add(restored)
+        combat = frame?.combat, economy = frame?.economy, production = frame?.production, upgrades = frame?.upgrades,
+        construction = frame?.construction, matchOutcome = state.matchRuntime?.observe(),
+        payloadSupplier = if (frame == null) PublicationWindow.emptyPayload else frame::ensureMaterialized,
+    )
+    state.publication.restore(restored, deferred, latest)
 }

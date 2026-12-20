@@ -137,7 +137,7 @@ class DiagnosticSceneProjectorTest {
             }
             Observation(
                 sampleId = "s$step", worldId = "w0", scenarioId = "sc0",
-                stepIndex = step, simulationTime = step / 60.0,
+                stepIndex = step, simulationTime = (step + 1).toDouble(),
                 units = listOf(
                     UnitObservation(
                         unitId = "stalled", ownerPlayerId = "p1", typeId = "c_tank",
@@ -216,7 +216,7 @@ class DiagnosticSceneProjectorTest {
             }
             Observation(
                 sampleId = "s$step", worldId = "w0", scenarioId = "sc0",
-                stepIndex = step, simulationTime = step / 60.0,
+                stepIndex = step, simulationTime = (step + 1).toDouble(),
                 units = listOf(
                     UnitObservation("u1", "p1", "c_tank", u1Pos, 90.0, if (step < 5L || u1Arrived) 0.0 else 0.1, 0.0,
                         if (step < 5L || u1Arrived) null else goal, emptyList(), if (step < 5L || u1Arrived) MovementState.IDLE else MovementState.MOVING),
@@ -295,12 +295,12 @@ class DiagnosticSceneProjectorTest {
         // Deduplicates :initial: vs step0 in keyframes
         val zeroStepKeyframes = sequence.keyframes.filter { it.frame.stepIndex == 0L }
         assertEquals(1, zeroStepKeyframes.size, "Must not emit duplicate step=0 keyframes when :initial: and step0 coexist")
-        assertFalse(DiagnosticSceneProjector.isInitialSample(zeroStepKeyframes.single().frame.sampleId))
+        assertEquals(1.0 / 60.0, zeroStepKeyframes.single().frame.elapsedSeconds)
         assertEquals(0.0, sequence.frames[0].elapsedSeconds, 1e-6)
         assertEquals(1.0 / 60.0, sequence.frames[1].elapsedSeconds, 1e-6)
 
         // Step 119 corresponds to frames[120] (since frames[0] is :initial:, frames[1] is step0, ..., frames[120] is step119: span from -1 to 119 = 120!)
-        val atStep120 = sequence.frames.first { !DiagnosticSceneProjector.isInitialSample(it.sampleId) && it.stepIndex == 120L }
+        val atStep120 = sequence.frames.first { it.stepIndex == 120L }
         assertTrue(atStep120.units.single { it.unitId == "slotSwap" }.stalledHighlight,
             "Same actionId with internal slot target reassignment must remain stalled-highlighted at 2s")
         assertFalse(atStep120.units.single { it.unitId == "reordered" }.stalledHighlight,

@@ -54,7 +54,10 @@ class CheckpointContinuityTest {
     }
 
     internal fun sample(ctx: SimulationContext, step: Long): Map<String, String> {
-        val frame = ctx.advance(Step(step, 1.0, "sim-tick"))
+        return domains(ctx, ctx.advance(Step(step, 1.0, "sim-tick")))
+    }
+
+    internal fun domains(ctx: SimulationContext, frame: Observation): Map<String, String> {
         val trace = ctx.drainStepDiagnostics(ctx.world)
         val actions = trace.submissions
         val state = ctx.currentStepState
@@ -106,6 +109,10 @@ class CheckpointContinuityTest {
         @JvmStatic fun main(args: Array<String>) {
             val run = CheckpointContinuityTest()
             run.directory = java.nio.file.Paths.get(args[0])
+            if (args[1] == "publication") {
+                PublicationWindowTest().writeWindows(run.directory)
+                return
+            }
             val simulation = if (args[1] == "bridge") run.bridgeCut() else run.seaCut()
             try {
                 run.saves.save(run.header.copy(stepIndex = simulation.stepIndex, simSeconds = simulation.simulationTime / 60)) { writeWorld(simulation) }
@@ -113,7 +120,7 @@ class CheckpointContinuityTest {
         }
     }
 
-    private fun writeFromSeparateProcess(mode: String = "sea") {
+    internal fun writeFromSeparateProcess(mode: String = "sea") {
         val home = java.io.File(System.getProperty("java.home"), "bin")
         val executable = home.resolve(if (java.io.File.separatorChar == '/') "java" else "java.exe")
         val classpath = generateSequence(javaClass.classLoader) { it.parent }

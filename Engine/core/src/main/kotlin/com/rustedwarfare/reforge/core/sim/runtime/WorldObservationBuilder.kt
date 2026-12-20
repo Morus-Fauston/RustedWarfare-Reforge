@@ -42,30 +42,23 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         }
     }
 
-    internal fun collectAiBatchEventsAndResults(): Triple<List<Event>, List<ActionResult>, IdentityHashMap<ActionResult, String>> =
-        aiDirectObserver.collectAiBatchEventsAndResults()
-
     internal fun observeAiSeatDirectly(
         world: WorldHandle,
         input: Scenario,
         playerId: String,
-        rawEvents: List<Event>,
-        rawActionResults: List<ActionResult>,
-        actionResultOwners: IdentityHashMap<ActionResult, String>,
+        baseline: PublicationWindow.Baseline,
         reclaimedOwners: Map<String, String>,
     ): PlayerObservation = aiDirectObserver.observeAiSeatDirectly(
         world = world,
         input = input,
         playerId = playerId,
-        rawEvents = rawEvents,
-        rawActionResults = rawActionResults,
-        actionResultOwners = actionResultOwners,
+        baseline = baseline,
         reclaimedOwners = reclaimedOwners,
     )
 
     fun observe(): Observation {
         check(!context.isClosed) { "Simulation is closed" }
-        return context.latestObservation ?: recordObservation()
+        return context.currentStepState.publication.observe(this)
     }
 
     fun observePlayer(world: WorldHandle, playerId: String): PlayerObservation {
@@ -461,59 +454,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
 
     internal fun materializeRetainedSnapshotsBeforeInPlaceMutation() {
         if (context.aiSession.inAiBatchSubmission) return
-        val state = context.currentStepState
-        // Never drain `deferredWindow*` or replace a `:deferred:` placeholder here: its payload supplier is
-        // stateless/empty, and any deferred events/projectiles/sounds must remain intact until a real external
-        // `observe()` or a rendering-frame `CandidateStep.publish(materializeObservation = true)` merges them.
-        if (state.committedObservation?.sampleId?.contains(":deferred:") != true) {
-            context.committedObservation?.ensureMaterialized()
-        }
-        context.latestObservation?.ensureMaterialized()
-        if (state.unmaterializedObservations.isNotEmpty()) {
-            val pending = state.unmaterializedObservations.toList()
-            state.unmaterializedObservations.clear()
-            for (obs in pending) {
-                obs.ensureMaterialized()
-            }
-        }
-    }
-
-    private fun recordObservation(): Observation {
-        val state = context.currentStepState
-        val wasDeferredPlaceholder = state.committedObservation?.sampleId?.contains(":deferred:") == true
-        if (wasDeferredPlaceholder) {
-            val hasBetweenStepPending = context.pendingEvents.isNotEmpty() ||
-                state.pendingCohortMissionEvents.isNotEmpty() ||
-                context.pendingActionResults.isNotEmpty() ||
-                context.pendingProjectileEvents.isNotEmpty() ||
-                state.pendingSoundTriggers.isNotEmpty()
-            val settledCommitted = makeObservation(
-                observedStep = context.stepIndex,
-                observedTime = context.simulationTime,
-                advanced = context.hasAdvanced,
-                observedRevision = context.revision,
-                includeDeferredWindow = true,
-                includeCurrentPending = false,
-            )
-            context.setCommittedObservation(settledCommitted)
-            val built = if (hasBetweenStepPending) {
-                makeObservation(
-                    observedStep = context.stepIndex,
-                    observedTime = context.simulationTime,
-                    advanced = context.hasAdvanced,
-                    observedRevision = context.revision,
-                    includeDeferredWindow = false,
-                    includeCurrentPending = true,
-                )
-            } else {
-                settledCommitted
-            }
-            context.setLatestObservation(built)
-            return built
-        }
-        val built = makeObservation(context.stepIndex, context.simulationTime, context.hasAdvanced, context.revision)
-        context.setLatestObservation(built)
-        return built
+        context.currentStepState.publication.materializeRetained()
     }
 
     internal fun makeObservation(
@@ -528,68 +469,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
     ): Observation {
         val currentScenario = checkNotNull(context.currentScenario)
         val capturedState = context.currentStepState
-        val deferredEvents = if (includeDeferredWindow && capturedState.deferredWindowEvents.isNotEmpty()) {
-            capturedState.deferredWindowEvents.toList().also {
-                if (drainDeferredWindow) capturedState.deferredWindowEvents.clear()
-            }
-        } else emptyList()
-        val deferredResults = if (includeDeferredWindow && capturedState.deferredWindowActionResults.isNotEmpty()) {
-            capturedState.deferredWindowActionResults.toList().also {
-                if (drainDeferredWindow) capturedState.deferredWindowActionResults.clear()
-            }
-        } else emptyList()
-        val deferredCohortEvents = if (includeDeferredWindow && capturedState.deferredWindowCohortMissionEvents.isNotEmpty()) {
-            capturedState.deferredWindowCohortMissionEvents.toList().also {
-                if (drainDeferredWindow) capturedState.deferredWindowCohortMissionEvents.clear()
-            }
-        } else emptyList()
-        val deferredProjEvents = if (includeDeferredWindow && capturedState.deferredWindowProjectileEvents.isNotEmpty()) {
-            capturedState.deferredWindowProjectileEvents.toList().also {
-                if (drainDeferredWindow) capturedState.deferredWindowProjectileEvents.clear()
-            }
-        } else emptyList()
-
-        val mergedEvents = when {
-            deferredEvents.isEmpty() -> if (includeCurrentPending) context.pendingEvents.toList() else emptyList()
-            !includeCurrentPending || context.pendingEvents.isEmpty() -> deferredEvents
-            else -> deferredEvents + context.pendingEvents
-        }
-        val mergedActionResults = when {
-            deferredResults.isEmpty() -> if (includeCurrentPending) context.pendingActionResults.toList() else emptyList()
-            !includeCurrentPending || context.pendingActionResults.isEmpty() -> deferredResults
-            else -> deferredResults + context.pendingActionResults
-        }
-        val mergedCohortEvents = when {
-            deferredCohortEvents.isEmpty() -> if (includeCurrentPending) capturedState.pendingCohortMissionEvents.toList() else emptyList()
-            !includeCurrentPending || capturedState.pendingCohortMissionEvents.isEmpty() -> deferredCohortEvents
-            else -> deferredCohortEvents + capturedState.pendingCohortMissionEvents
-        }
-        val mergedProjectileEvents = when {
-            deferredProjEvents.isEmpty() -> if (includeCurrentPending) context.pendingProjectileEvents.toList() else emptyList()
-            !includeCurrentPending || context.pendingProjectileEvents.isEmpty() -> deferredProjEvents
-            else -> deferredProjEvents + context.pendingProjectileEvents
-        }
-        val timedSounds: List<Pair<Long, SoundTriggerObservation>>?
-        val mergedSounds: List<SoundTriggerObservation>
-        val hasDeferredSounds = includeDeferredWindow && capturedState.deferredWindowSoundTriggers.isNotEmpty()
-        val currentSounds = if (includeCurrentPending) capturedState.pendingSoundTriggers else emptyList()
-        if (!hasDeferredSounds) {
-            timedSounds = null
-            mergedSounds = currentSounds.toList()
-        } else {
-            val combined = ArrayList<Pair<Long, SoundTriggerObservation>>(
-                capturedState.deferredWindowSoundTriggers.size + currentSounds.size,
-            )
-            combined.addAll(capturedState.deferredWindowSoundTriggers)
-            for (trigger in currentSounds) {
-                combined.add(observedStep to trigger)
-            }
-            if (drainDeferredWindow) {
-                capturedState.deferredWindowSoundTriggers.clear()
-            }
-            timedSounds = Collections.unmodifiableList(combined)
-            mergedSounds = combined.map { it.second }
-        }
+        val contents = capturedState.publication.contents(
+            observedStep, includeDeferredWindow, includeCurrentPending, drainDeferredWindow,
+        )
         val gen = context.currentWorldGeneration
         lateinit var obsRef: Observation
         val ledger = capturedState.productionLedger
@@ -625,25 +507,22 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             scenarioId = currentScenario.scenarioId,
             stepIndex = observedStep,
             simulationTime = observedTime,
-            events = mergedEvents,
-            actionResults = mergedActionResults,
-            projectileEvents = mergedProjectileEvents,
-            soundTriggers = mergedSounds,
+            events = contents.events,
+            actionResults = contents.results,
+            projectileEvents = contents.projectiles,
+            soundTriggers = contents.sounds,
             combat = lazyCombat,
             economy = lazyEconomy,
             production = lazyProduction,
             upgrades = lazyUpgrades,
             construction = lazyConstruction,
-            timedSoundTriggers = timedSounds,
+            timedSoundTriggers = contents.timedSounds,
             matchOutcome = capturedState.matchRuntime?.observe(),
-            cohortMissionEvents = mergedCohortEvents,
+            cohortMissionEvents = contents.missions,
         ) {
             buildWorldObservationPayload(currentScenario, capturedState, observedTime)
         }
-        if (registerUnmaterialized) {
-            capturedState.unmaterializedObservations.removeAll { it.isMaterialized }
-            capturedState.unmaterializedObservations += obsRef
-        }
+        if (registerUnmaterialized) capturedState.publication.retain(obsRef)
         return obsRef
     }
 

@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.navigation.*
+import com.rustedwarfare.reforge.core.sim.runtime.PublicationWindow
 
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.UnitDefinition
@@ -131,10 +132,8 @@ object DiagnosticSceneProjector {
     const val DEFAULT_STALL_SPEED_FRACTION: Double = 0.12
     const val STEPS_PER_SECOND: Double = 60.0
 
-    fun isInitialSample(sampleId: String): Boolean = sampleId.contains(":initial:")
-
-    fun elapsedSecondsFor(sampleId: String, stepIndex: Long): Double =
-        if (isInitialSample(sampleId)) 0.0 else (stepIndex + 1L) / STEPS_PER_SECOND
+    fun elapsedSecondsFor(simulationTime: Double, stepIndex: Long): Double =
+        if (PublicationWindow.isInitial(simulationTime, stepIndex)) 0.0 else (stepIndex + 1L) / STEPS_PER_SECOND
 
     fun mobileShapeForView(unit: UnitObservation, definitions: Map<String, UnitDefinition>): MovementCollisionShape? {
         if (!unit.alive || unit.carriedBy != null || unit.attachment != null) return null
@@ -264,7 +263,7 @@ object DiagnosticSceneProjector {
             sampleId = sampleId,
             stepIndex = stepIndex,
             simulationTime = simulationTime,
-            elapsedSeconds = elapsedSecondsFor(sampleId, stepIndex),
+            elapsedSeconds = elapsedSecondsFor(simulationTime, stepIndex),
             units = primitives,
             activeMoveCount = activeMoveCount,
             arrivedCount = arrivedCount,
@@ -286,7 +285,6 @@ object DiagnosticSceneProjector {
 
         private val historyByUnit = HashMap<String, ArrayDeque<HistorySample>>()
         private val arrivedUnits = HashSet<String>()
-        private var lastIngestedSampleKey: String? = null
         private var lastTickPoint: Long? = null
         private var cachedProjectedSource: Any? = null
         private var cachedScene: DiagnosticFrameScene? = null
@@ -294,7 +292,6 @@ object DiagnosticSceneProjector {
         fun reset() {
             historyByUnit.clear()
             arrivedUnits.clear()
-            lastIngestedSampleKey = null
             lastTickPoint = null
             cachedProjectedSource = null
             cachedScene = null
@@ -302,7 +299,7 @@ object DiagnosticSceneProjector {
 
         fun ingest(observation: Observation) {
             ingestFrame(
-                sampleId = observation.sampleId,
+                simulationTime = observation.simulationTime,
                 stepIndex = observation.stepIndex,
                 units = observation.units,
                 events = observation.events,
@@ -312,7 +309,7 @@ object DiagnosticSceneProjector {
 
         fun ingestPlayer(observation: PlayerObservation) {
             ingestFrame(
-                sampleId = observation.sampleId,
+                simulationTime = observation.simulationTime,
                 stepIndex = observation.stepIndex,
                 units = observation.units,
                 events = observation.events,
@@ -323,7 +320,7 @@ object DiagnosticSceneProjector {
         fun updateAndProject(observation: Observation): DiagnosticFrameScene {
             if (cachedProjectedSource === observation && cachedScene != null) return cachedScene!!
             ingest(observation)
-            val tickPoint = tickPointOf(observation.sampleId, observation.stepIndex)
+            val tickPoint = tickPointOf(observation.simulationTime, observation.stepIndex)
             val (stalledSet, displacements) = currentStalledSet(tickPoint, observation.units)
             return projectUnits(
                 sampleId = observation.sampleId,
@@ -343,7 +340,7 @@ object DiagnosticSceneProjector {
         fun updateAndProjectPlayer(observation: PlayerObservation): DiagnosticFrameScene {
             if (cachedProjectedSource === observation && cachedScene != null) return cachedScene!!
             ingestPlayer(observation)
-            val tickPoint = tickPointOf(observation.sampleId, observation.stepIndex)
+            val tickPoint = tickPointOf(observation.simulationTime, observation.stepIndex)
             val (stalledSet, displacements) = currentStalledSet(tickPoint, observation.units)
             return projectUnits(
                 sampleId = observation.sampleId,
@@ -360,23 +357,21 @@ object DiagnosticSceneProjector {
             }
         }
 
-        private fun tickPointOf(sampleId: String, stepIndex: Long): Long =
-            if (isInitialSample(sampleId)) -1L else stepIndex
+        private fun tickPointOf(simulationTime: Double, stepIndex: Long): Long =
+            if (PublicationWindow.isInitial(simulationTime, stepIndex)) -1L else stepIndex
 
         private fun ingestFrame(
-            sampleId: String,
+            simulationTime: Double,
             stepIndex: Long,
             units: List<UnitObservation>,
             events: List<Event>,
             viewerPlayerId: String?,
         ) {
-            val tickPoint = tickPointOf(sampleId, stepIndex)
-            val sampleKey = (if (isInitialSample(sampleId)) "init:" else "step:") + stepIndex
+            val tickPoint = tickPointOf(simulationTime, stepIndex)
             if (lastTickPoint != null && tickPoint < lastTickPoint!!) {
                 reset()
             }
-            val sameStepReingest = (lastIngestedSampleKey == sampleKey)
-            lastIngestedSampleKey = sampleKey
+            val sameStepReingest = lastTickPoint == tickPoint
             lastTickPoint = tickPoint
             cachedProjectedSource = null
             cachedScene = null
@@ -521,7 +516,7 @@ object DiagnosticSceneProjector {
                 emptyList()
             } else {
                 val step = obs.stepIndex
-                val isInit = isInitialSample(obs.sampleId)
+                val isInit = PublicationWindow.isInitial(obs.simulationTime, obs.stepIndex)
                 gates.mapIndexed { gi, gate ->
                     val beforeSet = seenBeforeEntry[gi]
                     val enteredSet = enteredByGate[gi]
@@ -567,7 +562,7 @@ object DiagnosticSceneProjector {
                 }
             }
             val frame = if (frameGateStats.isEmpty()) rawFrame else rawFrame.copy(gateStats = frameGateStats)
-            if (!isInitialSample(obs.sampleId)) {
+            if (!PublicationWindow.isInitial(obs.simulationTime, obs.stepIndex)) {
                 if (firstPublishedStep == null && obs.events.any { it.kind == "movement-started" }) {
                     firstPublishedStep = obs.stepIndex
                 }
@@ -612,7 +607,7 @@ object DiagnosticSceneProjector {
         val effectiveFirstMoveStep = firstMoveStep ?: firstPublishedStep
 
         val peakFrame = frames
-            .filter { !isInitialSample(it.sampleId) && (it.stalledCount > 0 || it.hardContactCount > 0) }
+            .filter { !PublicationWindow.isInitial(it.simulationTime, it.stepIndex) && (it.stalledCount > 0 || it.hardContactCount > 0) }
             .maxWithOrNull(compareBy<DiagnosticFrameScene>(
                 { it.stalledCount + it.hardContactCount * 2 },
                 { it.stalledCount },
@@ -621,18 +616,18 @@ object DiagnosticSceneProjector {
             ))
         val peakStep = peakFrame?.stepIndex
 
-        val hasInitialAndStepZero = frames.size >= 2 && isInitialSample(frames[0].sampleId) &&
-            !isInitialSample(frames[1].sampleId) && frames[1].stepIndex == 0L
-        val baseStep = frames.first { !isInitialSample(it.sampleId) || !hasInitialAndStepZero }.stepIndex
+        val hasInitialAndStepZero = frames.size >= 2 && PublicationWindow.isInitial(frames[0].simulationTime, frames[0].stepIndex) &&
+            !PublicationWindow.isInitial(frames[1].simulationTime, frames[1].stepIndex) && frames[1].stepIndex == 0L
+        val baseStep = frames[if (hasInitialAndStepZero) 1 else 0].stepIndex
 
         val keyframes = frames.mapIndexedNotNull { idx, frame ->
             if (hasInitialAndStepZero && idx == 0) return@mapIndexedNotNull null
             val reasons = LinkedHashSet<DiagnosticKeyframeKind>()
             if ((frame.stepIndex - baseStep) % intervalSteps == 0L) reasons.add(DiagnosticKeyframeKind.INTERVAL)
-            if (!isInitialSample(frame.sampleId)) {
+            if (!PublicationWindow.isInitial(frame.simulationTime, frame.stepIndex)) {
                 if (frame.stepIndex == effectiveFirstMoveStep) reasons.add(DiagnosticKeyframeKind.FIRST_MOVE)
                 if (frame.stepIndex == firstContactStep) reasons.add(DiagnosticKeyframeKind.FIRST_CONTACT)
-                if (peakFrame != null && frame.sampleId == peakFrame.sampleId && frame.stepIndex == peakStep) {
+                if (frame === peakFrame) {
                     reasons.add(DiagnosticKeyframeKind.PEAK_CONGESTION)
                 }
                 if (frame.stepIndex == lastArrivalStep) reasons.add(DiagnosticKeyframeKind.LAST_ARRIVAL)
@@ -642,7 +637,7 @@ object DiagnosticSceneProjector {
         }
 
         val focus = peakFrame?.let { pf ->
-            val obs = observations.first { o -> o.sampleId == pf.sampleId && o.stepIndex == pf.stepIndex }
+            val obs = observations[frames.indexOfFirst { it === pf }]
             computeFocusRegion(pf, obs, definitions)
         }
 

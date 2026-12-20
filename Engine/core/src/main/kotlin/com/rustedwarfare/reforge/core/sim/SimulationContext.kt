@@ -331,15 +331,8 @@ class SimulationContext internal constructor(
         get() = steps.current.pendingProjectileEvents
     internal val pendingActionResults: MutableList<ActionResult>
         get() = steps.current.pendingActionResults
-    internal var latestObservation: Observation?
-        get() = steps.current.latestObservation
-        private set(value) { steps.current.latestObservation = value }
-    internal var committedObservation: Observation?
-        get() = steps.current.committedObservation
-        private set(value) { steps.current.committedObservation = value }
-    internal fun setLatestObservation(value: Observation?) { latestObservation = value }
-    internal fun clearLatestObservation() { latestObservation = null }
-    internal fun setCommittedObservation(value: Observation?) { committedObservation = value }
+    internal val committedObservation: Observation? get() = steps.current.committedObservation
+    internal fun clearLatestObservation() = steps.current.publication.invalidate()
     internal val scheduledActions: MutableList<Action>
         get() = steps.current.scheduledActions
     internal val actionIds = mutableSetOf<String>()
@@ -759,7 +752,7 @@ class SimulationContext internal constructor(
     internal fun invalidateObservation() {
         revision += 1
         if (!aiSession.markDirtyIfInBatch()) {
-            latestObservation = null
+            clearLatestObservation()
         }
     }
 
