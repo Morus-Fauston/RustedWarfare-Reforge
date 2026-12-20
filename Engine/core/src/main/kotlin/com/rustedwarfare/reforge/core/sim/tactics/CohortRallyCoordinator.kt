@@ -35,6 +35,7 @@ internal object CohortRallyCoordinator {
 
         for (mission in registry.missions.values) {
             updateDecoupledPacing(mission, state, registry)
+            registry.pacingScratch.clear()
             if (mission.kind != CohortMissionKind.RALLY_WAIT) continue
             evaluateRallyMission(context, state, map, executionStep, mission, registry)
         }
@@ -46,8 +47,9 @@ internal object CohortRallyCoordinator {
         registry: CohortMissionRegistry,
     ) {
         // Only evaluate straggler lag among members whose active head task is THIS mission.
-        val headUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
-        for (uid in mission.activeMembers) {
+        val headUnits = registry.pacingScratch.also { it.clear() }
+        for (index in 0 until mission.activeMembers.size) {
+            val uid = mission.activeMembers.id(index)
             val u = state.units[uid] ?: continue
             if (!ScheduledCommandCapacityValidator.isUnitCommandActive(u) || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
             val head = u.taskQueue.head
@@ -150,7 +152,8 @@ internal object CohortRallyCoordinator {
     ) {
         val allActiveUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
         val rallyHeadUnits = ArrayList<MutableUnit>(mission.activeMembers.size)
-        for (uid in mission.activeMembers) {
+        for (index in 0 until mission.activeMembers.size) {
+            val uid = mission.activeMembers.id(index)
             val u = state.units[uid] ?: continue
             if (!ScheduledCommandCapacityValidator.isUnitCommandActive(u) || u.carriedBy != null || u.ownerPlayerId != mission.actorPlayerId) continue
             if (!hasRallyTask(u, mission.missionId)) continue

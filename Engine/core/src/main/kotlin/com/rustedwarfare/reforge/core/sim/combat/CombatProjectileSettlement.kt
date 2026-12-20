@@ -193,16 +193,17 @@ internal class CombatProjectileSettlement(
         if (projectile.missile != null && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetMissile(projectile)
         if (projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
         val target = runtime.currentStepState.projectileTarget(projectile)
-        if (target == null && projectile.ground == null && projectile.nuclearTarget == null) {
+        val nuclearTarget = projectile.nuclearTarget
+        if (target == null && projectile.ground == null && nuclearTarget == null) {
             projectile.age += delta.toFloat()
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
             combat.retireProjectile(projectile)
             return
         }
-        if (projectile.nuclearTarget != null && projectile.age == 0f) {
+        if (nuclearTarget != null && projectile.age == 0f) {
             combat.emitWorldSound("reforge:events/nuke-launch", projectile.position, .27f, .8f)
         }
-        val hit = if (projectile.nuclearTarget != null) BallisticFlight.move(projectile, projectile.nuclearTarget, 0f, delta)
+        val hit = if (nuclearTarget != null) BallisticFlight.move(projectile, nuclearTarget, 0f, delta)
         else if (projectile.instant && projectile.ground == null) {
             projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
             true
@@ -215,8 +216,8 @@ internal class CombatProjectileSettlement(
             revealNuclearFog(projectile)
         }
         if (hit) {
-            if (projectile.nuclearTarget != null) {
-                projectile.position = projectile.nuclearTarget
+            if (nuclearTarget != null) {
+                projectile.position = nuclearTarget
                 projectile.height = 0.0
                 projectile.expansion = AreaExpansion(DeathExplosionProfile(5400f, 250f, 75f, nuclear = true), 75f)
                 projectile.hitApplied = true

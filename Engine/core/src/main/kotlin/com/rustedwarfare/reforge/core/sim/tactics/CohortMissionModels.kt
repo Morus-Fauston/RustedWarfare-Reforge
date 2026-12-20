@@ -1,5 +1,9 @@
 package com.rustedwarfare.reforge.core.sim.tactics
 
+import com.rustedwarfare.reforge.core.sim.runtime.OrderedIds
+import com.rustedwarfare.reforge.core.sim.runtime.overwriteFrom
+import com.rustedwarfare.reforge.core.sim.runtime.sameOrder
+import com.rustedwarfare.reforge.core.sim.runtime.syncOrdered
 import com.rustedwarfare.reforge.core.sim.CohortMissionKind
 import com.rustedwarfare.reforge.core.sim.CohortMissionSummary
 import com.rustedwarfare.reforge.core.sim.Position
@@ -98,13 +102,11 @@ internal class PatrolLegSpec(
         cachedHasDistinctSlots = distinct
     }
 
-    fun copyForFork(): PatrolLegSpec {
+    fun copyForFork(recycle: PatrolLegSpec? = null): PatrolLegSpec {
         ensureAnchorComputed()
-        return PatrolLegSpec(
-            legId = legId,
-            slotByUnitId = LinkedHashMap(slotByUnitId),
-            headingByUnitId = LinkedHashMap(headingByUnitId),
-        ).also {
+        return (recycle?.takeIf { it.legId == legId } ?: PatrolLegSpec(legId)).also {
+            it.slotByUnitId.syncOrdered(slotByUnitId)
+            it.headingByUnitId.syncOrdered(headingByUnitId)
             it.cachedCommonAnchor = cachedCommonAnchor
             it.cachedHasDistinctSlots = cachedHasDistinctSlots
             it.anchorDirty = false
@@ -129,8 +131,8 @@ internal class CohortMissionRecord(
     waypoints: List<Position> = emptyList(),
 ) {
     val key: CohortMissionKey = CohortMissionKey(actorPlayerId, missionId)
-    val initialMemberIds: LinkedHashSet<String> = LinkedHashSet(initialMembers)
-    val activeMembers: LinkedHashSet<String> = LinkedHashSet(initialMembers)
+    val initialMemberIds = OrderedIds().apply { if (initialMembers.isNotEmpty()) addAll(initialMembers) }
+    val activeMembers = OrderedIds().apply { if (initialMembers.isNotEmpty()) addAll(initialMembers) }
     var currentLegIndex: Int = 0
     var lapIndex: Int = 0
     var lastLegAdvanceStep: Long = -1L
@@ -186,7 +188,7 @@ internal class CohortMissionRecord(
 
     fun sealCurrentLapAndAdvance() {
         val frozenArrivals = LinkedHashMap<Int, Set<String>>(activeLapArrivalsByLegId.size * 2)
-        for ((lid, units) in activeLapArrivalsByLegId) {
+        if (activeLapArrivalsByLegId.isNotEmpty()) for ((lid, units) in activeLapArrivalsByLegId) {
             frozenArrivals[lid] = java.util.Collections.unmodifiableSet(LinkedHashSet(units))
         }
         sealedLaps[lapIndex] = SealedLapLedger(
@@ -217,41 +219,47 @@ internal class CohortMissionRecord(
         return realArrivalsForLapAndLegId(lap, stableLegId)
     }
 
-    fun copyForFork(): CohortMissionRecord =
-        CohortMissionRecord(missionId, actorPlayerId, kind, initialMemberIds, waypoints).also { copy ->
-            copy.activeMembers.clear()
-            copy.activeMembers.addAll(activeMembers)
-            copy.currentLegIndex = currentLegIndex
-            copy.lapIndex = lapIndex
-            copy.lastLegAdvanceStep = lastLegAdvanceStep
-            copy.nextPatrolLegId = nextPatrolLegId
-            copy.arrivedUnitIds.addAll(arrivedUnitIds)
-            copy.currentlyInZoneUnitIds.addAll(currentlyInZoneUnitIds)
-            copy.individualArrivalCountByUnit.putAll(individualArrivalCountByUnit)
-            // Sealed historical laps are strictly immutable and shared by reference across CoW forks.
-            copy.sealedLaps.putAll(sealedLaps)
-            copy.activeLapVisitedLegIds.addAll(activeLapVisitedLegIds)
-            for ((lid, units) in activeLapArrivalsByLegId) {
-                copy.activeLapArrivalsByLegId[lid] = LinkedHashSet(units)
-            }
-            copy.unreachableUnitIds.addAll(unreachableUnitIds)
-            copy.tempBlockedRevisionByUnit.putAll(tempBlockedRevisionByUnit)
-            copy.detachedReasons.putAll(detachedReasons)
-            copy.decoupledPacingUnitIds.addAll(decoupledPacingUnitIds)
-            copy.stragglerLagTicksByUnit.putAll(stragglerLagTicksByUnit)
-            for (i in 0 until patrolLegs.size) {
-                copy.patrolLegs.add(patrolLegs[i].copyForFork())
-            }
-            copy.rallyTier = rallyTier
-            copy.rallyTimeoutSteps = rallyTimeoutSteps
-            copy.rallyStartedStep = rallyStartedStep
-            copy.rallyReleaseReason = rallyReleaseReason
-            copy.rallyEngagedCount = rallyEngagedCount
-            copy.rallyMissingShortfallCount = rallyMissingShortfallCount
-            copy.rallyAnchor = rallyAnchor
-            copy.rallyApproachLinkId = rallyApproachLinkId
-            copy.hasFormationSlots = hasFormationSlots
+    fun copyForFork(recycle: CohortMissionRecord? = null): CohortMissionRecord {
+        val copy = recycle?.takeIf { it.key == key && it.kind == kind }
+            ?: CohortMissionRecord(missionId, actorPlayerId, kind, emptySet())
+        copy.initialMemberIds.copyFrom(initialMemberIds)
+        copy.activeMembers.copyFrom(activeMembers)
+        copy.waypoints.overwriteFrom(waypoints)
+        copy.currentLegIndex = currentLegIndex
+        copy.lapIndex = lapIndex
+        copy.lastLegAdvanceStep = lastLegAdvanceStep
+        copy.nextPatrolLegId = nextPatrolLegId
+        copy.arrivedUnitIds.syncOrdered(arrivedUnitIds)
+        copy.currentlyInZoneUnitIds.syncOrdered(currentlyInZoneUnitIds)
+        copy.individualArrivalCountByUnit.syncOrdered(individualArrivalCountByUnit)
+        // Sealed historical laps are strictly immutable and shared by reference across CoW forks.
+        copy.sealedLaps.syncOrdered(sealedLaps)
+        copy.activeLapVisitedLegIds.overwriteFrom(activeLapVisitedLegIds)
+        if (!copy.activeLapArrivalsByLegId.keys.sameOrder(activeLapArrivalsByLegId.keys)) copy.activeLapArrivalsByLegId.clear()
+        if (activeLapArrivalsByLegId.isNotEmpty()) for ((lid, units) in activeLapArrivalsByLegId) {
+            copy.activeLapArrivalsByLegId.getOrPut(lid) { LinkedHashSet() }.syncOrdered(units)
         }
+        copy.unreachableUnitIds.syncOrdered(unreachableUnitIds)
+        copy.tempBlockedRevisionByUnit.syncOrdered(tempBlockedRevisionByUnit)
+        copy.detachedReasons.syncOrdered(detachedReasons)
+        copy.decoupledPacingUnitIds.syncOrdered(decoupledPacingUnitIds)
+        copy.stragglerLagTicksByUnit.syncOrdered(stragglerLagTicksByUnit)
+        for (i in 0 until patrolLegs.size) {
+            if (i == copy.patrolLegs.size) copy.patrolLegs.add(patrolLegs[i].copyForFork())
+            else copy.patrolLegs[i] = patrolLegs[i].copyForFork(copy.patrolLegs[i])
+        }
+        copy.rallyTier = rallyTier
+        copy.rallyTimeoutSteps = rallyTimeoutSteps
+        copy.rallyStartedStep = rallyStartedStep
+        copy.rallyReleaseReason = rallyReleaseReason
+        copy.rallyEngagedCount = rallyEngagedCount
+        copy.rallyMissingShortfallCount = rallyMissingShortfallCount
+        copy.rallyAnchor = rallyAnchor
+        copy.rallyApproachLinkId = rallyApproachLinkId
+        copy.hasFormationSlots = hasFormationSlots
+        while (copy.patrolLegs.size > patrolLegs.size) copy.patrolLegs.removeAt(copy.patrolLegs.lastIndex)
+        return copy
+    }
 
     fun toSummary(): CohortMissionSummary {
         val activeCount = activeMembers.size

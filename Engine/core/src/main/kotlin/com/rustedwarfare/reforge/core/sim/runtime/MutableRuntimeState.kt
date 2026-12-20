@@ -8,8 +8,8 @@ import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.units.*
 
 internal data class MutableUnit(
-    val unitId: String,
-    val ownerPlayerId: String,
+    var unitId: String,
+    var ownerPlayerId: String,
     var typeId: String,
     var definition: UnitDefinition,
     var position: Position,
@@ -22,8 +22,8 @@ internal data class MutableUnit(
     var health: Double? = definition.maximumHealth,
     var height: Double = definition.movement.flight?.startingHeightOffset ?: 0.0,
     /** Host identity and deterministic traversal order, never player DTO fields. */
-    val objectId: Long? = null,
-    val updateKey: String = unitId,
+    var objectId: Long? = null,
+    var updateKey: String = unitId,
     var birthRemaining: Float = 0f,
     /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`, `centrifugalEjecting`, `factoryExitPhasing`). */
     var stateFlags: Int = 0,
@@ -290,23 +290,16 @@ internal data class MutableUnit(
         }
     }
 
-    /**
-     * Per-step COW unit fork (`ENG-P024-003` Top 3): shares all 5 sub-runtimes by reference and
-     * marks them with [SHARED_OWNER_EPOCH] (`-1L`) so BOTH the source unit (e.g., live unit after
-     * a mid-step `MovementPlanningCoordinator` snapshot) AND the forked copy clone on first write,
-     * preserving 100% snapshot isolation and atomic step rollback while eliminating 70%+ sub-runtime
-     * allocations on stationary buildings and regular ground units.
-     */
-    fun forkCopy(nextEpoch: Long = copyEpoch + 1L): MutableUnit {
-        submersibleRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        flightRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        nav.markShared()
-        val isAlive = alive
-        val clonedCombat = if (isAlive) combat?.copy() else combat
-        val clonedNamed = if (isAlive) {
+    /** Short-lived, read-only planning snapshot. Movement skips wrecks. */
+    fun forkCopy(): MutableUnit = forkCopy(copyEpoch + 1L, copyWeapons = alive)
+
+    /** A search world owns even the wrecks' weapons: it resets implicit random state. */
+    fun forkCopy(nextEpoch: Long): MutableUnit = forkCopy(nextEpoch, copyWeapons = true)
+
+    private fun forkCopy(nextEpoch: Long, copyWeapons: Boolean): MutableUnit {
+        shareComponents()
+        val clonedCombat = if (copyWeapons) combat?.copy() else combat
+        val clonedNamed = if (copyWeapons) {
             namedWeaponSlots?.let { weapons ->
                 Array(weapons.size) { i ->
                     val state = weapons[i]
@@ -328,6 +321,68 @@ internal data class MutableUnit(
             it.copyEpoch = nextEpoch
             it.slotIndex = slotIndex
         }
+    }
+
+    private fun shareComponents(shareFlight: Boolean = true, shareBuilder: Boolean = true) {
+        submersibleRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        if (shareFlight) flightRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        if (shareBuilder) builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        nav.markShared()
+    }
+
+    /** Scalar shell belongs to one recyclable lane. Components detach on first mutation. */
+    internal fun copyFrom(source: MutableUnit, nextEpoch: Long) {
+        // A recently written component has a single owner. Only overwrite a private buffer
+        // from this lane. A search fork or a silent component marks both sides shared.
+        val flight = source.flightRuntime
+        val builder = source.builderRuntime
+        val hotFlight = flight != null && source.copyEpoch > 0 && flight.ownerEpoch == source.copyEpoch
+        val hotBuilder = builder != null && source.copyEpoch > 0 && builder.ownerEpoch == source.copyEpoch &&
+            (source.definition.income != null || source.definition.builder != null ||
+                source.definition.maintenance != null || builder.constructionProgress < 1f)
+        source.shareComponents(!hotFlight, !hotBuilder)
+        unitId = source.unitId
+        ownerPlayerId = source.ownerPlayerId
+        typeId = source.typeId
+        definition = source.definition
+        position = source.position
+        heading = source.heading
+        speed = source.speed
+        angularVelocity = source.angularVelocity
+        nav = source.nav
+        movementState = source.movementState
+        health = source.health
+        height = source.height
+        objectId = source.objectId
+        updateKey = source.updateKey
+        birthRemaining = source.birthRemaining
+        stateFlags = source.stateFlags
+        terrainSpeedMultiplier = source.terrainSpeedMultiplier
+        lastAttackPathAttemptStep = source.lastAttackPathAttemptStep
+        taskQueue = source.taskQueue
+        attackCommand = source.attackCommand
+        sharedWeaponTargetId = source.sharedWeaponTargetId
+        tacticalCombatTargetId = source.tacticalCombatTargetId
+        submersibleRuntime = source.submersibleRuntime
+        flightRuntime = if (hotFlight) {
+            val buffer = flightRuntime?.takeIf { it.ownerEpoch == copyEpoch && it !== flight } ?: FlightRuntime()
+            buffer.overwriteFrom(checkNotNull(flight), nextEpoch)
+        } else flight
+        builderRuntime = if (hotBuilder) {
+            val buffer = builderRuntime?.takeIf { it.ownerEpoch == copyEpoch && it !== builder } ?: BuilderRuntime()
+            buffer.overwriteFrom(checkNotNull(builder), nextEpoch)
+        } else builder
+        attachmentRuntime = source.attachmentRuntime
+        specialRuntime = source.specialRuntime
+        _localProgressTime = source._localProgressTime
+        _lastAvoidHeadingDeg = source._lastAvoidHeadingDeg
+        _movementRequested = source._movementRequested
+        ownerTeamId = source.ownerTeamId
+        ownerTeamResolved = source.ownerTeamResolved
+        slotIndex = source.slotIndex
+        copyEpoch = nextEpoch
     }
 
     private companion object {
@@ -426,11 +481,11 @@ internal data class MutableUnit(
 
     var constructionPreparation: Float
         get() = builderRuntime?.constructionPreparation ?: 0f
-        set(v) { if (builderRuntime == null && v == 0f) return; ensureBuilder().constructionPreparation = v }
+        set(v) { if (constructionPreparation.toRawBits() == v.toRawBits() || builderRuntime == null && v == 0f) return; ensureBuilder().constructionPreparation = v }
 
     var constructionWorking: Boolean
         get() = builderRuntime?.constructionWorking ?: false
-        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().constructionWorking = v }
+        set(v) { if (constructionWorking == v) return; ensureBuilder().constructionWorking = v }
 
     var nanoHeading: Double?
         get() = builderRuntime?.nanoHeading
@@ -438,7 +493,7 @@ internal data class MutableUnit(
 
     var previousWorkTargetActive: Boolean
         get() = builderRuntime?.previousWorkTargetActive ?: false
-        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().previousWorkTargetActive = v }
+        set(v) { if (previousWorkTargetActive == v) return; ensureBuilder().previousWorkTargetActive = v }
 
     var repairScanElapsed: Float
         get() = builderRuntime?.repairScanElapsed ?: 0f
@@ -446,7 +501,7 @@ internal data class MutableUnit(
 
     var reclaimed: Boolean
         get() = builderRuntime?.reclaimed ?: false
-        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().reclaimed = v }
+        set(v) { if (reclaimed == v) return; ensureBuilder().reclaimed = v }
 
     var incomeElapsed: Float
         get() = builderRuntime?.incomeElapsed ?: 0f
@@ -454,7 +509,7 @@ internal data class MutableUnit(
 
     var productionSide: Boolean
         get() = builderRuntime?.productionSide ?: false
-        set(v) { if (builderRuntime == null && !v) return; ensureBuilder().productionSide = v }
+        set(v) { if (productionSide == v) return; ensureBuilder().productionSide = v }
 
     var factoryRally: Position?
         get() = builderRuntime?.factoryRally
@@ -570,7 +625,7 @@ internal data class MutableUnit(
 
     var nativeTransportPlacement: Boolean
         get() = specialRuntime?.nativeTransportPlacement ?: false
-        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().nativeTransportPlacement = v }
+        set(v) { if (nativeTransportPlacement == v) return; ensureSpecial().nativeTransportPlacement = v }
 
     var customActionState: CustomActionState
         get() = specialRuntime?.customActionState ?: SpecialSystemsRuntime.DEFAULT_CUSTOM_ACTION
@@ -606,7 +661,7 @@ internal data class MutableUnit(
 
     var energyRecharging: Boolean
         get() = specialRuntime?.energyRecharging ?: false
-        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().energyRecharging = v }
+        set(v) { if (energyRecharging == v) return; ensureSpecial().energyRecharging = v }
 
     var mechState: MechState?
         get() = specialRuntime?.mechState
@@ -614,7 +669,7 @@ internal data class MutableUnit(
 
     var destroyedWithoutHealth: Boolean
         get() = specialRuntime?.destroyedWithoutHealth ?: false
-        set(v) { if (specialRuntime == null && !v) return; ensureSpecial().destroyedWithoutHealth = v }
+        set(v) { if (destroyedWithoutHealth == v) return; ensureSpecial().destroyedWithoutHealth = v }
     val immortalTarget: Boolean get() = specialRuntime?.immortalTarget ?: false
     val exhibitionPedestal: Boolean get() = specialRuntime?.exhibitionPedestal ?: false
     val pacifistShowcase: Boolean get() = specialRuntime?.pacifistShowcase ?: false

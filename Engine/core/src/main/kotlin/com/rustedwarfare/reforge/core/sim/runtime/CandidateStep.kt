@@ -156,54 +156,58 @@ internal data class StepState(
         tvRollbackCount = 0
     }
 
-    private fun adoptTemporaryVisionRollbackScratch(source: StepState?) {
-        if (source == null || source.tvRollbackRefs.isEmpty()) return
-        source.clearTemporaryVisionRollback()
-        tvRollbackRefs = source.tvRollbackRefs
-        tvRollbackRemaining = source.tvRollbackRemaining
-        tvRollbackCount = 0
-        source.tvRollbackRefs = emptyArray()
-        source.tvRollbackRemaining = FloatArray(0)
-    }
+    private val pool = StepCopyPool()
 
     fun fork(
         planningRollback: PathSearchRollback,
         recycleFrom: StepState? = null,
     ): StepState {
         val nextEpoch = forkEpoch + 1L
-        val forkedUnits = if (recycleFrom != null) {
-            recycleFrom.units.also { it.clear() }
-        } else {
-            LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
-        }
-        val forkedSlots = slots.forkInto(recycleFrom?.slots)
+        val dst = recycleFrom ?: StepState()
+        require(dst !== this && dst.canSafelyRecycle())
+        val forkedUnits = dst.units
+        // Retain the common prefix, including its map nodes. A deletion or reorder
+        // invalidates only the suffix, never the source traversal order.
+        val previousUnits = forkedUnits.entries.iterator()
+        var previousCount = forkedUnits.size
+        val forkedSlots = slots.forkInto(dst.slots)
+        dst.pool.begin()
         var anyVisMeta = hasVisibilityMetadataUnits
         for ((unitId, unit) in units) {
             if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
-            forkedUnits[unitId] = unit.forkCopy(nextEpoch).also { forkedSlots.attachCopy(it) }
+            val work = dst.pool.unit(unit, nextEpoch)
+            if (previousCount > 0) {
+                previousCount--
+                val row = previousUnits.next()
+                if (row.key == unitId) {
+                    if (row.value !== work) row.setValue(work)
+                } else {
+                    previousUnits.remove()
+                    while (previousCount > 0) {
+                        previousCount--
+                        previousUnits.next()
+                        previousUnits.remove()
+                    }
+                    forkedUnits[unitId] = work
+                }
+            } else forkedUnits[unitId] = work
+            forkedSlots.attachCopy(work)
         }
-        val forkedProjectiles = if (recycleFrom != null) {
-            recycleFrom.projectiles.also { it.clear() }
-        } else {
-            ArrayList<MutableProjectile>(projectiles.size)
+        while (previousCount > 0) {
+            previousCount--
+            previousUnits.next()
+            previousUnits.remove()
         }
-        val forkedBeams = if (recycleFrom != null) {
-            recycleFrom.recycleBeamMaps()
-            recycleFrom.activeBeamsBySource
-        } else {
-            OrderedIdTable<OrderedIdTable<MutableProjectile>>()
-        }
+        val forkedProjectiles = dst.projectiles
+        forkedProjectiles.clear()
+        dst.recycleBeamMaps()
+        val forkedBeams = dst.activeBeamsBySource
         var forkedInFlightNukes = 0
         forkedSlots.beginExpansions()
         for (i in projectiles.indices) {
             val projectile = projectiles[i]
             val isInFlightNuke = projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)
-            val cloned = projectile.copy(
-                expansion = projectile.expansion?.let { area -> forkedSlots.copyExpansion(area) },
-                countedAsInFlightNuke = isInFlightNuke,
-            )
-            cloned.targetCell = projectile.targetCell
-            cloned.targetGeneration = projectile.targetGeneration
+            val cloned = dst.pool.projectile(i, projectile, forkedSlots, isInFlightNuke)
             if (isInFlightNuke) forkedInFlightNukes++
             forkedProjectiles.add(cloned)
             if (cloned.beam && cloned.alive) {
@@ -217,90 +221,89 @@ internal data class StepState(
                 inner[weaponKey] = cloned
             }
         }
-        fun <T> reuseList(target: MutableList<T>?, source: List<T>): MutableList<T> {
-            val out = target?.also { it.clear() } ?: ArrayList(source.size)
-            if (source.isNotEmpty()) out.addAll(source)
-            return out
+        dst.scheduledActionGroups.syncLookup(scheduledActionGroups)
+        dst.scheduledActionBatchTokens.syncLookup(scheduledActionBatchTokens)
+        dst.queuedTaskGroups.copyFrom(queuedTaskGroups)
+        dst.pendingFlowStart.copyFrom(pendingFlowStart)
+        if (!dst.landingSites.keys.sameOrder(landingSites.keys)) dst.landingSites.clear()
+        for ((req, sites) in landingSites) dst.landingSites[req] = sites.fork(planningRollback)
+        dst.actionResultOwners.syncLookup(actionResultOwners)
+        dst.attachedUnitIds.syncOrdered(attachedUnitIds)
+        dst.unmaterializedObservations.clear()
+        dst.pendingKnowledgeDiscoveries.clear()
+        for ((pid, cells) in pendingKnowledgeDiscoveries) {
+            dst.pendingKnowledgeDiscoveries[pid] = dst.pool.discovery(dst.pendingKnowledgeDiscoveries.size, cells)
         }
-        fun <K, V> reuseMap(target: MutableMap<K, V>?, source: Map<K, V>, factory: () -> MutableMap<K, V>): MutableMap<K, V> {
-            val out = target?.also { it.clear() } ?: factory()
-            if (source.isNotEmpty()) out.putAll(source)
-            return out
+
+        // Diagnostic histories other than path samples append only on successful publication.
+        // Immutable values (including vision blocks) retain their original sharing semantics.
+        dst.temporaryVision = temporaryVision
+        dst.combatFrame = combatFrame
+        dst.actionClock = actionClock
+        dst.nextObjectId = nextObjectId
+        dst.lastBirthSerial = lastBirthSerial
+        dst.buildingWork = buildingWork
+        dst.productionLedger = productionLedger
+        dst.ordinaryUpgrades = ordinaryUpgrades
+        dst.missileTargets = missileTargets
+        dst.spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex)
+        dst.buildingTerrain = buildingTerrain
+        dst.buildingKnowledge = buildingKnowledge
+        dst.pendingBuildingDiscoveries = pendingBuildingDiscoveries
+        dst.stepIndex = stepIndex
+        dst.simulationTime = simulationTime
+        dst.hasAdvanced = hasAdvanced
+        dst.revision = revision
+        dst.pendingEvents.overwriteFrom(pendingEvents)
+        dst.pendingCohortMissionEvents.overwriteFrom(pendingCohortMissionEvents)
+        dst.pendingProjectileEvents.overwriteFrom(pendingProjectileEvents)
+        dst.pendingSoundTriggers.overwriteFrom(pendingSoundTriggers)
+        dst.pendingActionResults.overwriteFrom(pendingActionResults)
+        dst.deferredWindowEvents.overwriteFrom(deferredWindowEvents)
+        dst.deferredWindowCohortMissionEvents.overwriteFrom(deferredWindowCohortMissionEvents)
+        dst.deferredWindowProjectileEvents.overwriteFrom(deferredWindowProjectileEvents)
+        dst.deferredWindowActionResults.overwriteFrom(deferredWindowActionResults)
+        dst.deferredWindowSoundTriggers.overwriteFrom(deferredWindowSoundTriggers)
+        dst.latestObservation = latestObservation
+        dst.committedObservation = committedObservation
+        dst.scheduledActions.overwriteFrom(scheduledActions)
+        dst.movePlanning = movePlanning.fork(planningRollback)
+        dst.flowFields = flowFields.fork(planningRollback)
+        dst.gateWorkDeferred = gateWorkDeferred
+        dst.driverPassages = driverPassages.fork(planningRollback)
+        dst.passageTracker.syncLookup(passageTracker)
+        dst.landingOccupancy = landingOccupancy.fork(planningRollback)
+        dst.landingsShortOfBudget = landingsShortOfBudget
+        dst.separationInterventions = separationInterventions
+        dst.lp2dCount = lp2dCount
+        dst.lp3dFallbackCount = lp3dFallbackCount
+        dst.factoryStagingGroups.syncLookup(factoryStagingGroups)
+        dst.factoryRallyGroups.syncLookup(factoryRallyGroups)
+        dst.playerActionRevisions.syncOrdered(playerActionRevisions)
+        dst.terrainSpace = terrainSpace.fork(dst.terrainSpace)
+        dst.knowledgeStores = knowledgeStores
+        dst.automaticVisionSnapshots = automaticVisionSnapshots
+        dst.automaticVisionState = automaticVisionState
+        dst.pathDiagnostics = pathDiagnostics?.let { samples ->
+            (dst.pathDiagnostics ?: ArrayList()).also { it.overwriteFrom(samples) }
         }
-        val forkedScheduledGroups = (recycleFrom?.scheduledActionGroups?.also { it.clear() } ?: IdentityHashMap(scheduledActionGroups.size)).also {
-            if (scheduledActionGroups.isNotEmpty()) it.putAll(scheduledActionGroups)
-        }
-        val forkedScheduledBatchTokens = (recycleFrom?.scheduledActionBatchTokens?.also { it.clear() } ?: IdentityHashMap(scheduledActionBatchTokens.size)).also {
-            if (scheduledActionBatchTokens.isNotEmpty()) it.putAll(scheduledActionBatchTokens)
-        }
-        val forkedQueuedGroups = recycleFrom?.queuedTaskGroups ?: OrderedIdTable()
-        forkedQueuedGroups.copyFrom(queuedTaskGroups)
-        val forkedPendingFlow = recycleFrom?.pendingFlowStart ?: OrderedIds()
-        forkedPendingFlow.copyFrom(pendingFlowStart)
-        val forkedLandingSites = (recycleFrom?.landingSites?.also { it.clear() } ?: mutableMapOf()).also {
-            for ((req, sites) in landingSites) it[req] = sites.fork(planningRollback)
-        }
-        val forkedActionResultOwners = (recycleFrom?.actionResultOwners?.also { it.clear() } ?: IdentityHashMap(actionResultOwners.size)).also {
-            if (actionResultOwners.isNotEmpty()) it.putAll(actionResultOwners)
-        }
-        val forkedAttachedUnitIds = (recycleFrom?.attachedUnitIds?.also { it.clear() } ?: LinkedHashSet(attachedUnitIds.size)).also {
-            if (attachedUnitIds.isNotEmpty()) it.addAll(attachedUnitIds)
-        }
-        val forkedUnmaterialized = recycleFrom?.unmaterializedObservations?.also { it.clear() } ?: mutableListOf()
-        val forkedDiscoveries = (recycleFrom?.pendingKnowledgeDiscoveries?.also { it.clear() } ?: linkedMapOf()).also {
-            for ((pid, cells) in pendingKnowledgeDiscoveries) it[pid] = LinkedHashMap(cells)
-        }
-        return copy(
-            slots = forkedSlots,
-            units = forkedUnits,
-            spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex),
-            projectiles = forkedProjectiles,
-            activeBeamsBySource = forkedBeams,
-            interceptableDirty = true,
-            interceptableIndex = null,
-            inFlightNuclearCount = forkedInFlightNukes,
-            forkEpoch = nextEpoch,
-            hasVisibilityMetadataUnits = anyVisMeta,
-            pendingEvents = reuseList(recycleFrom?.pendingEvents, pendingEvents),
-            pendingCohortMissionEvents = reuseList(recycleFrom?.pendingCohortMissionEvents, pendingCohortMissionEvents),
-            pendingProjectileEvents = reuseList(recycleFrom?.pendingProjectileEvents, pendingProjectileEvents),
-            pendingSoundTriggers = reuseList(recycleFrom?.pendingSoundTriggers, pendingSoundTriggers),
-            pendingActionResults = reuseList(recycleFrom?.pendingActionResults, pendingActionResults),
-            deferredWindowEvents = reuseList(recycleFrom?.deferredWindowEvents, deferredWindowEvents),
-            deferredWindowCohortMissionEvents = reuseList(recycleFrom?.deferredWindowCohortMissionEvents, deferredWindowCohortMissionEvents),
-            deferredWindowProjectileEvents = reuseList(recycleFrom?.deferredWindowProjectileEvents, deferredWindowProjectileEvents),
-            deferredWindowActionResults = reuseList(recycleFrom?.deferredWindowActionResults, deferredWindowActionResults),
-            deferredWindowSoundTriggers = reuseList(recycleFrom?.deferredWindowSoundTriggers, deferredWindowSoundTriggers),
-            unmaterializedObservations = forkedUnmaterialized,
-            scheduledActions = reuseList(recycleFrom?.scheduledActions, scheduledActions),
-            scheduledActionGroups = forkedScheduledGroups,
-            scheduledActionBatchTokens = forkedScheduledBatchTokens,
-            queuedTaskGroups = forkedQueuedGroups,
-            movePlanning = movePlanning.fork(planningRollback),
-            flowFields = flowFields.fork(planningRollback),
-            pendingFlowStart = forkedPendingFlow,
-            driverPassages = driverPassages.fork(planningRollback),
-            passageTracker = reuseMap(recycleFrom?.passageTracker, passageTracker) { HashMap(passageTracker.size) },
-            landingOccupancy = landingOccupancy.fork(planningRollback),
-            landingSites = forkedLandingSites,
-            factoryStagingGroups = reuseMap(recycleFrom?.factoryStagingGroups, factoryStagingGroups) { HashMap(factoryStagingGroups.size) },
-            factoryRallyGroups = reuseMap(recycleFrom?.factoryRallyGroups, factoryRallyGroups) { HashMap(factoryRallyGroups.size) },
-            actionResultOwners = forkedActionResultOwners,
-            playerActionRevisions = reuseMap(recycleFrom?.playerActionRevisions, playerActionRevisions) { HashMap(playerActionRevisions.size) },
-            terrainSpace = terrainSpace.fork(),
-            attachedUnitIds = forkedAttachedUnitIds,
-            pathDiagnostics = pathDiagnostics?.toMutableList(),
-            pendingKnowledgeDiscoveries = forkedDiscoveries,
-            matchRuntime = matchRuntime?.fork(),
-            wreckDeathSteps = reuseMap(recycleFrom?.wreckDeathSteps, wreckDeathSteps) { LinkedHashMap(wreckDeathSteps.size * 2 + 4) },
-            cohortMissions = cohortMissions.fork(),
-            // Motion samples are staged separately and appended only on successful publication.
-            // Do not recopy the already committed, potentially long diagnostic history per step.
-            // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
-        ).also {
-            it.publication.inherit(publication)
-            it.adoptTemporaryVisionRollbackScratch(recycleFrom)
-        }
+        dst.planningWorkDiagnostics = planningWorkDiagnostics
+        dst.motionDiagnostics = motionDiagnostics
+        dst.routeContinuationDiagnostics = routeContinuationDiagnostics
+        dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+        dst.interceptableDirty = true
+        dst.interceptableIndex = null
+        dst.inFlightNuclearCount = forkedInFlightNukes
+        dst.forkEpoch = nextEpoch
+        dst.hasVisibilityMetadataUnits = anyVisMeta
+        dst.blueprintPool = blueprintPool
+        dst.destroyedBuildingLog = destroyedBuildingLog
+        dst.fogBuildingGhosts = fogBuildingGhosts
+        dst.lastScheduledBlueprintRevision = lastScheduledBlueprintRevision
+        dst.wreckDeathSteps.syncOrdered(wreckDeathSteps)
+        dst.cohortMissions = cohortMissions.fork(dst.cohortMissions)
+        dst.publication.inherit(publication)
+        return dst
     }
 
     private fun recycleBeamMaps() {
@@ -317,12 +320,11 @@ internal data class StepState(
     fun canSafelyRecycle(): Boolean = publication.canRecycle()
 
     /**
-     * Releases all retained object references while keeping backing container arrays warm for the
+     * Drops frame references and keeps lane-owned entity shells and registries for the
      * next step's [fork] call (`ENG-P024-003` Top 3). Must ONLY be called after a step commits
      * and [canSafelyRecycle] returns `true`.
      */
     fun prepareForRecycle() {
-        units.clear()
         projectiles.clear()
         recycleBeamMaps()
         clearTemporaryVisionRollback()
@@ -337,12 +339,7 @@ internal data class StepState(
         scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
-        passageTracker.clear()
-        landingSites.clear()
-        factoryStagingGroups.clear()
-        factoryRallyGroups.clear()
         actionResultOwners.clear()
-        playerActionRevisions.clear()
         attachedUnitIds.clear()
         pendingKnowledgeDiscoveries.clear()
         knowledgeStores = null
@@ -352,18 +349,14 @@ internal data class StepState(
         buildingKnowledge = emptyMap()
         pendingBuildingDiscoveries = emptyMap()
         missileTargets = null
-        matchRuntime = null
         interceptableIndex = null
-        pathDiagnostics = null
         planningWorkDiagnostics = null
-        cohortMissions = CohortMissionRegistry()
         motionDiagnostics = null
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
         fogBuildingGhosts = FogBuildingGhostMemory.EMPTY
         lastScheduledBlueprintRevision = -1L
-        wreckDeathSteps.clear()
         spatialIndex.prepareForRecycle()
     }
 

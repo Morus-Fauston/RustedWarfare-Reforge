@@ -22,6 +22,17 @@ internal class MutablePlayerMatchStats(
     var unitsLost: Int = 0,
     var totalIncomeCredits: Double = 0.0,
 ) {
+    fun copyFrom(source: MutablePlayerMatchStats) {
+        status = source.status
+        eliminationReason = source.eliminationReason
+        eliminatedAtStep = source.eliminatedAtStep
+        unitsProduced = source.unitsProduced
+        buildingsConstructed = source.buildingsConstructed
+        unitsKilled = source.unitsKilled
+        unitsLost = source.unitsLost
+        totalIncomeCredits = source.totalIncomeCredits
+    }
+
     fun copy(): MutablePlayerMatchStats = MutablePlayerMatchStats(
         playerId = playerId,
         teamId = teamId,
@@ -62,21 +73,25 @@ internal class MatchRuntimeState(
     var finishedAtStep: Long? = null,
     var finishedAtTime: Double? = null,
 ) {
-    fun fork(): MatchRuntimeState {
-        val copiedParticipants = LinkedHashMap<String, MutablePlayerMatchStats>((participants.size * 4) / 3 + 2)
-        for ((k, v) in participants) copiedParticipants[k] = v.copy()
-        return MatchRuntimeState(
-            publishMatchOutcome = publishMatchOutcome,
-            winMode = winMode,
-            incomeMultiplier = incomeMultiplier,
-            initialDistinctTeamCount = initialDistinctTeamCount,
-            participants = copiedParticipants,
-            outcomeKind = outcomeKind,
-            winningTeamId = winningTeamId,
-            winningPlayerIds = winningPlayerIds,
-            finishedAtStep = finishedAtStep,
-            finishedAtTime = finishedAtTime,
-        )
+    fun fork(recycle: MatchRuntimeState? = null): MatchRuntimeState {
+        val dst = recycle?.takeIf {
+            it.publishMatchOutcome == publishMatchOutcome && it.winMode == winMode &&
+                it.incomeMultiplier.toRawBits() == incomeMultiplier.toRawBits() &&
+                it.initialDistinctTeamCount == initialDistinctTeamCount
+        } ?: MatchRuntimeState(publishMatchOutcome, winMode, incomeMultiplier, initialDistinctTeamCount, LinkedHashMap())
+        if (!dst.participants.keys.sameOrder(participants.keys)) dst.participants.clear()
+        for ((id, src) in participants) {
+            val stats = dst.participants[id]
+            if (stats != null && stats.playerId == src.playerId && stats.teamId == src.teamId &&
+                stats.normalizedTeamKey == src.normalizedTeamKey
+            ) stats.copyFrom(src) else dst.participants[id] = src.copy()
+        }
+        dst.outcomeKind = outcomeKind
+        dst.winningTeamId = winningTeamId
+        dst.winningPlayerIds = winningPlayerIds
+        dst.finishedAtStep = finishedAtStep
+        dst.finishedAtTime = finishedAtTime
+        return dst
     }
 
     fun observe(): MatchOutcomeObservation? {
@@ -203,6 +218,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     buildingTerrainSyncedRef = it
                 }
             }
+        }
+        val task = worker.headTask
+        if (task?.automaticRepair != true && task?.kind != UnitTaskKind.BUILD &&
+            task?.kind != UnitTaskKind.CONSTRUCT && task?.kind != UnitTaskKind.RECLAIM
+        ) {
+            checkNotNull(st.productionLedger)
+            worker.constructionWorking = false
+            BuildingWork.finishActivity(worker, st.units, step.delta)
+            return
         }
         val frame = BuildingWorkFrame(
             input,
@@ -457,8 +481,10 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     fun advanceUpgrade(unit: MutableUnit) {
         if (unit.definition.upgrades == null) return
         val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return
+        val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
+        if (!ledger.upgradeAtHead(unit.unitId)) return
         val defBefore = unit.definition
-        val events = applyUpgradeChange(upgrades.advance(unit, checkNotNull(stepRuntime.currentStepState.productionLedger)))
+        val events = applyUpgradeChange(upgrades.advance(unit, ledger))
         if (events.isNotEmpty()) {
             stepRuntime.currentStepState.pendingEvents += events
         }
@@ -503,6 +529,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     fun advanceProduction(factory: MutableUnit, input: Scenario) {
         val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
         val production = checkNotNull(factory.definition.production)
+        require(production.speedMultiplier.isFinite() && production.speedMultiplier > 0f)
+        if (ledger.queues[factory.unitId]?.firstOrNull() !is PendingProduction) return
         val mobile = production.exitProfile == FactoryExitProfile.AUTHORED_MOBILE
         val map = if (mobile) stepRuntime.currentStepState.buildingTerrain?.collisionMap ?: input.map else input.map
         val tick = ledger.advance(factory.unitId, production.speedMultiplier, Transport.allowsProductionCompletion(factory, stepRuntime.currentStepState.units)) { type ->

@@ -1,5 +1,8 @@
 package com.rustedwarfare.reforge.core.sim.tactics
 
+import com.rustedwarfare.reforge.core.sim.runtime.syncLookup
+import com.rustedwarfare.reforge.core.sim.runtime.sameOrder
+import com.rustedwarfare.reforge.core.sim.runtime.syncOrdered
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.CohortMissionKind
 import com.rustedwarfare.reforge.core.sim.CohortMissionSummary
@@ -97,25 +100,32 @@ internal class CohortMissionRegistry(
     fun missionByPlayerAndId(playerId: String, missionId: Long): CohortMissionRecord? =
         missions[CohortMissionKey(playerId, missionId)]
 
-    fun fork(): CohortMissionRegistry {
-        val forkedMissions = LinkedHashMap<CohortMissionKey, CohortMissionRecord>(missions.size)
-        for ((k, rec) in missions) {
-            forkedMissions[k] = rec.copyForFork()
+    fun fork(recycle: CohortMissionRegistry? = null): CohortMissionRegistry {
+        val dst = recycle ?: CohortMissionRegistry()
+        if (dst.missions.keys.sameOrder(missions.keys)) {
+            val work = dst.missions.entries.iterator()
+            for (mission in missions.values) {
+                val row = work.next()
+                val copy = mission.copyForFork(row.value)
+                if (copy !== row.value) row.setValue(copy)
+            }
+        } else {
+            val previous = HashMap(dst.missions)
+            dst.missions.clear()
+            for ((key, mission) in missions) dst.missions[key] = mission.copyForFork(previous[key])
         }
-        return CohortMissionRegistry(
-            nextMissionIdByPlayer = HashMap(nextMissionIdByPlayer),
-            revisionByPlayer = HashMap(revisionByPlayer),
-            nextAutoBatchSeqByPlayer = HashMap(nextAutoBatchSeqByPlayer),
-            nextSubmissionSeqByPlayer = HashMap(nextSubmissionSeqByPlayer),
-            missions = forkedMissions,
-            unitToMissionKey = HashMap(unitToMissionKey),
-            pendingGroupSingletons = IdentityHashMap(pendingGroupSingletons),
-            activeGroupMissions = IdentityHashMap(activeGroupMissions),
-            pendingBatchSingletons = HashMap(pendingBatchSingletons),
-            activeBatchMissions = HashMap(activeBatchMissions),
-            activePatrolAppendLegs = HashMap(activePatrolAppendLegs),
-            formationHoldByUnit = LinkedHashMap(formationHoldByUnit),
-        )
+        dst.nextMissionIdByPlayer.syncLookup(nextMissionIdByPlayer)
+        dst.revisionByPlayer.syncLookup(revisionByPlayer)
+        dst.nextAutoBatchSeqByPlayer.syncLookup(nextAutoBatchSeqByPlayer)
+        dst.nextSubmissionSeqByPlayer.syncLookup(nextSubmissionSeqByPlayer)
+        dst.unitToMissionKey.syncLookup(unitToMissionKey)
+        dst.pendingGroupSingletons.syncLookup(pendingGroupSingletons)
+        dst.activeGroupMissions.syncLookup(activeGroupMissions)
+        dst.pendingBatchSingletons.syncLookup(pendingBatchSingletons)
+        dst.activeBatchMissions.syncLookup(activeBatchMissions)
+        dst.activePatrolAppendLegs.syncLookup(activePatrolAppendLegs)
+        dst.formationHoldByUnit.syncOrdered(formationHoldByUnit)
+        return dst
     }
 
     /**
@@ -631,20 +641,22 @@ internal class CohortMissionRegistry(
         if (active != null) {
             missions[active.key]?.let { finalizeMissionPatrolAnchors(it) }
         }
-        if (activePatrolAppendLegs.isNotEmpty()) {
-            val pendingBindings = ArrayList<PatrolAppendBinding>()
-            val iter = activePatrolAppendLegs.entries.iterator()
-            while (iter.hasNext()) {
-                val entry = iter.next()
-                if (entry.key.batchKey == key) {
-                    pendingBindings.add(entry.value)
-                    iter.remove()
-                }
-            }
-            for (i in 0 until pendingBindings.size) {
-                finalizePatrolAppendBinding(pendingBindings[i], state)
-            }
-        }
+        sealPatrolAppends(state, key)
+    }
+
+    private fun sealPatrolAppends(state: StepState, batch: BatchScopeKey? = null) {
+        if (activePatrolAppendLegs.isEmpty()) return
+        // Subset splits consume mission IDs. A restored linked map and a warmed hash map
+        // must use the same checkpoint key order, independent of capacity or insertion.
+        val keys = activePatrolAppendLegs.keys.filterTo(ArrayList()) { batch == null || it.batchKey == batch }
+        if (keys.size > 1) keys.sortWith(compareBy(
+            { it.batchKey.ownerPlayerId }, { it.batchKey.batchId },
+            { it.missionKey.ownerPlayerId }, { it.missionKey.missionId },
+        ))
+        // Remove all selected entries before finalization, which may itself detach a mission.
+        val pending = keys.map { activePatrolAppendLegs.getValue(it) }
+        for (key in keys) activePatrolAppendLegs.remove(key)
+        for (binding in pending) finalizePatrolAppendBinding(binding, state)
     }
 
     private fun finalizePatrolAppendBinding(binding: PatrolAppendBinding, state: StepState) {
@@ -763,16 +775,14 @@ internal class CohortMissionRegistry(
         for (active in activeBatchMissions.values) {
             missions[active.key]?.let { finalizeMissionPatrolAnchors(it) }
         }
-        val pendingBindings = ArrayList<PatrolAppendBinding>(activePatrolAppendLegs.values)
-        activePatrolAppendLegs.clear()
-        for (i in 0 until pendingBindings.size) {
-            finalizePatrolAppendBinding(pendingBindings[i], state)
-        }
+        sealPatrolAppends(state)
         pendingBatchSingletons.clear()
         activeBatchMissions.clear()
         pendingGroupSingletons.clear()
         activeGroupMissions.clear()
     }
+
+    internal val pacingScratch = ArrayList<MutableUnit>()
 
     fun reconcileStep(state: StepState) {
         // Always prune dead/reclaimed/carried formation hold entries even when no cohort mission is active.
@@ -787,7 +797,8 @@ internal class CohortMissionRegistry(
 
         val deadOrGone = ArrayList<Pair<CohortMissionKey, Pair<String, CohortDetachReason>>>()
         for ((mKey, mission) in missions) {
-            for (uid in mission.activeMembers) {
+            for (index in 0 until mission.activeMembers.size) {
+                val uid = mission.activeMembers.id(index)
                 val unit = state.units[uid]
                 when {
                     unit == null || !unit.alive -> deadOrGone.add(mKey to (uid to CohortDetachReason.DEAD))
@@ -809,13 +820,18 @@ internal class CohortMissionRegistry(
             detachMember(mKey, uid, reason, state.units[uid])
         }
         for ((mKey, mission) in missions) {
-            for (uid in mission.activeMembers) {
+            for (index in 0 until mission.activeMembers.size) {
+                val uid = mission.activeMembers.id(index)
                 val u = state.units[uid] ?: continue
                 val headMid = u.taskQueue.head?.cohortMissionId
                 if (headMid != null) {
-                    val headKey = CohortMissionKey(u.ownerPlayerId, headMid)
-                    if (headKey in missions) {
-                        unitToMissionKey[uid] = headKey
+                    val cached = unitToMissionKey[uid]
+                    if (cached != null && cached.missionId == headMid && cached.ownerPlayerId == u.ownerPlayerId) continue
+                    if (headMid == mKey.missionId && u.ownerPlayerId == mKey.ownerPlayerId) {
+                        unitToMissionKey[uid] = mKey
+                    } else {
+                        val headKey = CohortMissionKey(u.ownerPlayerId, headMid)
+                        if (headKey in missions) unitToMissionKey[uid] = headKey
                     }
                 }
             }
@@ -846,7 +862,8 @@ internal class CohortMissionRegistry(
         val out = LinkedHashMap<String, Long>()
         for (mission in missions.values) {
             if (mission.actorPlayerId != playerId) continue
-            for (uid in mission.activeMembers) {
+            for (index in 0 until mission.activeMembers.size) {
+                val uid = mission.activeMembers.id(index)
                 val headKey = unitToMissionKey[uid]
                 val effectiveMid = if (headKey != null && headKey.ownerPlayerId == playerId) {
                     headKey.missionId

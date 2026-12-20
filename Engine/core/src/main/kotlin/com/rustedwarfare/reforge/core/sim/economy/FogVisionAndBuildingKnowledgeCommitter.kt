@@ -38,6 +38,8 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
     private var cachedStaticGroundGids: IntArray? = null
     private var cachedRouteTypesDefsRef: Map<String, UnitDefinition>? = null
     private var cachedNonLandNonAirRouteTypes: List<MovementType>? = null
+    private val quantizedScratch = ArrayList<QuantizedVisionSource>()
+    private val sourceIds = ArrayList<String>()
     private val unitVisionCache = HashMap<String, CachedUnitVision>()
     private var buildingMaskScratch: LongArray = LongArray(0)
     private var buildingChangedSeatsScratch: BooleanArray = BooleanArray(0)
@@ -54,6 +56,8 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         cachedStaticGroundGids = null
         cachedRouteTypesDefsRef = null
         cachedNonLandNonAirRouteTypes = null
+        quantizedScratch.clear()
+        sourceIds.clear()
         unitVisionCache.clear()
         fogGhostAdvanceScratch.reset()
         buildingSeatRebuildsCountForTest = 0L
@@ -231,7 +235,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             cached.yBits = yBits
             cached.radius = radius
             cached.geometry = geometry
-            cached.quantized = computed
+            if (cached.quantized != computed) cached.quantized = computed
             return cached
         }
         val created = CachedUnitVision(
@@ -293,8 +297,8 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             }
         }
         val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
-        val quantized = ArrayList<QuantizedVisionSource>(expectedCount)
-        val sourcesById = HashMap<String, QuantizedVisionSource>((expectedCount * 4) / 3 + 4)
+        val quantized = quantizedScratch.also { it.clear() }
+        sourceIds.clear()
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
             val radius = MatchRuleEngine.effectiveFogSightRange(unit)
@@ -303,7 +307,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             val qs = entry.quantized
             if (qs != null) {
                 quantized.add(qs)
-                sourcesById[entry.sourceKey] = qs
+                sourceIds.add(entry.sourceKey)
             }
         }
         val tempVision = state.temporaryVision
@@ -312,7 +316,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             val qs = QuantizedVisionSource.fromCoordinates(temp.owner, temp.position.x, temp.position.y, 15, geometry)
             if (qs != null) {
                 quantized.add(qs)
-                sourcesById["t:$ti"] = qs
+                sourceIds.add("t:$ti")
             }
         }
         val vision = AutomaticVision.projectPreQuantized(
@@ -322,7 +326,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             players = input.players,
             quantized = quantized,
             sharing = rules.shareAlliedVision,
-            sourcesById = sourcesById,
+            sourcesById = FrozenRows.snapshot(prevById, sourceIds, quantized, (expectedCount * 4) / 3 + 4),
         )
         if (prevSnapshots != null && vision.state === prevVisionState) {
             return buildUnchangedKnowledgeCommit(input, rules, oldStores, prevSnapshots, vision.state, state)

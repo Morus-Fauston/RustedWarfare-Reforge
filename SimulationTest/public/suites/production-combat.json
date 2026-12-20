@@ -270,6 +270,8 @@
       "com.rustedwarfare.reforge.core.sim.EngP019009FullRosterAndAiAuditTest",
       "com.rustedwarfare.reforge.core.sim.EngP021004CombatHotPathBenchmarkAndDeterminismTest",
       "com.rustedwarfare.reforge.core.sim.SimulationWindowTest",
+      "com.rustedwarfare.reforge.core.sim.CandidatePoolTest",
+      "com.rustedwarfare.reforge.core.sim.PoolAllocationTest",
       "com.rustedwarfare.reforge.core.sim.UnitSlotsTest",
       "com.rustedwarfare.reforge.core.sim.EngP022001AiHostAndPlacementPreviewTest",
       "com.rustedwarfare.reforge.core.sim.EngP023001TenSeatCoreHotspotFixesTest",
