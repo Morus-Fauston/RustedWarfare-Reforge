@@ -66,6 +66,7 @@ internal data class MutableUnit(
         check(index in slots.indices) { "Unknown named weapon slot '$name' for ${definition.id}" }
         return slots[index]
     }
+    internal var slotIndex = -1
     internal var copyEpoch: Long = 0L
 
     var bodyReversing: Boolean
@@ -323,7 +324,10 @@ internal data class MutableUnit(
             builderRuntime = builderRuntime,
             attachmentRuntime = attachmentRuntime,
             specialRuntime = specialRuntime,
-        ).also { it.copyEpoch = nextEpoch }
+        ).also {
+            it.copyEpoch = nextEpoch
+            it.slotIndex = slotIndex
+        }
     }
 
     private companion object {

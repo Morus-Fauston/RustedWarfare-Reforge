@@ -24,6 +24,33 @@ internal class NamedWeaponFrame(
     var map: MapDefinition,
     var beamOffsets: Map<String, Position> = emptyMap(),
 ) {
+    var slots: UnitSlots? = null
+    var pendingScan: (() -> List<MutableUnit>)? = null
+
+    fun fallbackCandidates(): List<MutableUnit> {
+        pendingScan?.let {
+            pendingScan = null
+            candidates = it()
+        }
+        return candidates
+    }
+
+    private var targets = arrayOfNulls<MutableUnit>(0)
+
+    fun prepareTargets(n: Int) {
+        if (targets.size < n) targets = arrayOfNulls(n)
+        else targets.fill(null)
+    }
+
+    fun select(i: Int, target: MutableUnit?) { targets[i] = target }
+
+    fun target(i: Int, state: MutableCombat): MutableUnit? {
+        val id = state.targetId ?: return null
+        val u = targets[i]
+        if (u != null && u.unitId == id && slots?.get(u.slotIndex) === u) return u
+        return units[id]
+    }
+
     fun reset(
         worldSeed: Int,
         counter: Int,
@@ -50,6 +77,9 @@ internal class NamedWeaponFrame(
     }
 
     fun clearReferences() {
+        pendingScan = null
+        slots = null
+        targets.fill(null)
         this.units = emptyMap()
         this.candidates = emptyList()
         this.primary = null
@@ -109,10 +139,11 @@ internal object NamedWeaponRuntime {
         val slots = assembly.slots
         val parentIndices = assembly.parentIndices
         val slotCount = slots.size
+        frame.prepareTargets(slotCount)
         val actorId = checkNotNull(unit.objectId)
         val states = checkNotNull(unit.namedWeaponSlots)
         val mainNanoTurret = unit.definition.builder?.mainNanoTurret
-        val noTargetsAvailable = frame.primary == null && frame.candidates.isEmpty()
+        val noTargetsAvailable = frame.primary == null && frame.pendingScan == null && frame.candidates.isEmpty()
         var anyTarget = false
         var anyWarmup = false
         var anySlave = false
@@ -139,8 +170,9 @@ internal object NamedWeaponRuntime {
                 continue
             }
             val target = if (noTargetsAvailable) null else {
-                targetSlot(unit, i, definition, state, frame.primary, frame.candidates, frame.players, frame.map)
+                targetSlot(unit, i, definition, state, frame.primary, frame, frame.players, frame.map)
             }
+            frame.select(i, target)
             if (state.targetId != target?.unitId) {
                 state.targetId = target?.unitId
                 if (target != null && target === frame.manual) {
@@ -176,8 +208,7 @@ internal object NamedWeaponRuntime {
             val definition = slot.definition
             if (definition.slave) continue
             val state = states[i]
-            val targetId = state.targetId ?: continue
-            val target = frame.units[targetId] ?: continue
+            val target = frame.target(i, state) ?: continue
             val weapon = slot.profile
             if (weapon.projectile.beam != null) {
                 state.offset = if (hasBeamOffsets) frame.beamOffsets[definition.name] ?: Position(0.0, 0.0) else Position(0.0, 0.0)
@@ -200,9 +231,10 @@ internal object NamedWeaponRuntime {
             val state = states[i]
             val parentIdx = parentIndices[i]
             val parent = states[parentIdx]
-            val target = parent.targetId?.let { frame.units[it] }?.takeIf {
+            val target = frame.target(parentIdx, parent)?.takeIf {
                 qualifies(unit, it, definition, frame.players, frame.map, slotIndex = i)
             }
+            frame.select(i, target)
             state.targetId = target?.unitId
             state.turretHeading = parent.turretHeading
             state.aimReady = target != null && parent.aimReady
@@ -212,8 +244,7 @@ internal object NamedWeaponRuntime {
             val slot = slots[i]
             val definition = slot.definition
             val state = states[i]
-            val targetId = state.targetId ?: continue
-            val target = frame.units[targetId] ?: continue
+            val target = frame.target(i, state) ?: continue
             if (!state.aimReady || !qualifies(unit, target, definition, frame.players, frame.map, slotIndex = i)) continue
             if (!WeaponEnergy.canFire(unit, definition.energyUsage)) continue
             val weapon = slot.profile
@@ -315,13 +346,14 @@ internal object NamedWeaponRuntime {
         weapon: NamedWeaponDefinition,
         state: MutableCombat,
         primary: MutableUnit?,
-        candidates: List<MutableUnit>,
+        frame: NamedWeaponFrame,
         players: List<Player>,
         map: MapDefinition,
     ): MutableUnit? {
         if (primary != null && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
         val combat = unit.definition.combat
         if (combat?.multiTargeting != true || (combat.namedWeapons?.ordered?.size ?: 0) <= 1) return null
+        val candidates = frame.fallbackCandidates()
         val prevId = state.targetId
         if (prevId != null) {
             for (i in 0 until candidates.size) {

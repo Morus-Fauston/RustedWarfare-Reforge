@@ -510,6 +510,7 @@ internal object UnitAttachments {
                 child.attachmentCooldown = cancel.action.ticks
             }
             if (child.reclaimed) {
+                state.slots.release(child)
                 state.units.remove(childId)
                 iter.remove()
             }

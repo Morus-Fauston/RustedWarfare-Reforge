@@ -314,7 +314,10 @@ internal data class MutableProjectile(
     val instantReuseLast: Boolean = false,
     var alive: Boolean = true,
     var countedAsInFlightNuke: Boolean = false,
-)
+) {
+    var targetCell = -1
+    var targetGeneration = 0L
+}
 
 internal data class AttachmentRetargetMount(val index: Int, val weapon: NamedWeaponDefinition)
 
@@ -325,11 +328,43 @@ internal data class ScoutPayload(
 )
 
 internal data class AreaExpansion(
-    val profile: DeathExplosionProfile,
+    var profile: DeathExplosionProfile,
     var remaining: Float,
     var radius: Float = 0f,
-    val hitUnitIds: MutableSet<String> = linkedSetOf(),
-)
+    val hitUnitIds: OrderedIds = OrderedIds(),
+) {
+    private var hitAt = IntArray(0)
+    private var rebuilt = false
+
+    fun copyHits(source: AreaExpansion) {
+        rebuilt = source.rebuilt
+        if (source.hitAt.size > hitAt.size) hitAt = IntArray(source.hitAt.size)
+        source.hitAt.copyInto(hitAt)
+        hitAt.fill(0, source.hitAt.size)
+    }
+
+    // The wire retains ordered public identities. Rebuild local cell offsets once after loading.
+    fun prepareHits(state: StepState) {
+        if (hitAt.size < state.slots.limit) hitAt = hitAt.copyOf(state.slots.limit * 2)
+        if (rebuilt) return
+        rebuilt = true
+        for (i in 0 until hitUnitIds.size) {
+            val index = state.units[hitUnitIds.id(i)]?.slotIndex ?: -1
+            if (index >= 0) hitAt[index] = i + 1
+        }
+    }
+
+    fun hasHit(target: MutableUnit): Boolean {
+        val i = target.slotIndex
+        if (i !in hitAt.indices) return target.unitId in hitUnitIds
+        val offset = hitAt[i]
+        return offset > 0 && hitUnitIds.id(offset - 1) == target.unitId
+    }
+
+    fun recordHit(target: MutableUnit) {
+        if (hitUnitIds.add(target.unitId) && target.slotIndex in hitAt.indices) hitAt[target.slotIndex] = hitUnitIds.size
+    }
+}
 
 internal data class GroundShot(val x: Float, val y: Float, val height: Float, val profile: GroundProjectileProfile)
 

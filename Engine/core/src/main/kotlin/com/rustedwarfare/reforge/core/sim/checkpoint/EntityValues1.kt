@@ -656,7 +656,7 @@ internal fun StateReader.readAreaExpansion(): AreaExpansion = AreaExpansion(
     profile = readDeathExplosionProfile(),
     remaining = stream.float(),
     radius = stream.float(),
-    hitUnitIds = LinkedHashSet(stream.list { stream.string() }),
+    hitUnitIds = stream.list { stream.string() }.toCollection(OrderedIds()),
 )
 
 internal fun StateWriter.writeLinearProjectileAcceleration(value: LinearProjectileAcceleration) {

@@ -40,7 +40,7 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
     private fun coreUnits(): Map<String, UnitDefinition> =
         assertIs<ContentResult.Success<LoadedContentSet>>(ContentLoader.loadBuiltInCoreContentSet()).value.units
 
-    private fun buildTenFactionMeleeScenario(defs: Map<String, UnitDefinition>): Scenario {
+    internal fun buildTenFactionMeleeScenario(defs: Map<String, UnitDefinition>): Scenario {
         val map = coastalMap()
         val players = (0 until 10).map { i ->
             Player("p$i", if (i == 0) PlayerControl.LOCAL else PlayerControl.NONE, teamId = "team${i % 5}")
@@ -113,7 +113,7 @@ class EngP021004CombatHotPathBenchmarkAndDeterminismTest {
         )
     }
 
-    private fun digestObservation(digest: MessageDigest, obs: Observation) {
+    internal fun digestObservation(digest: MessageDigest, obs: Observation) {
         val buf = ByteBuffer.allocate(8)
         fun putLong(v: Long) {
             buf.clear(); buf.putLong(v); digest.update(buf.array(), 0, 8)

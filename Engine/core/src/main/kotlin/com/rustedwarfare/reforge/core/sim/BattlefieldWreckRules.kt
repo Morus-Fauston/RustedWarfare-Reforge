@@ -89,7 +89,7 @@ object BattlefieldWreckRules {
     }
 
     private fun removeWreckUnit(state: StepState, unitId: String) {
-        state.units.remove(unitId)
+        state.units.remove(unitId)?.let { state.slots.release(it) }
         state.spatialIndex.remove(unitId)
         state.movePlanning.cancel(unitId)
         state.pendingFlowStart.remove(unitId)

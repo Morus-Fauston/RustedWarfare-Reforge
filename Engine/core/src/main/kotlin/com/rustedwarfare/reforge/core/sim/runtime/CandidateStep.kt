@@ -38,6 +38,7 @@ internal class BuildingCommit(
  * only observePlayer mutates belong to that layer, outside this single-writer transaction.
  */
 internal data class StepState(
+    var slots: UnitSlots = UnitSlots(),
     var units: MutableMap<String, MutableUnit> = linkedMapOf(),
     var projectiles: MutableList<MutableProjectile> = mutableListOf(),
     var temporaryVision: List<TemporaryVision> = emptyList(),
@@ -73,7 +74,7 @@ internal data class StepState(
     var scheduledActions: MutableList<Action> = mutableListOf(),
     var movePlanning: MovePlanning = MovePlanning(),
     var flowFields: ChunkedFlowFieldAdapter = ChunkedFlowFieldAdapter(),
-    var pendingFlowStart: MutableSet<String> = linkedSetOf(),
+    var pendingFlowStart: OrderedIds = OrderedIds(),
     var gateWorkDeferred: Boolean = false,
     var driverPassages: DriverPassageSurvey = DriverPassageSurvey(),
     var passageTracker: MutableMap<String, PassageEntry> = HashMap(),
@@ -100,8 +101,8 @@ internal data class StepState(
     var matchRuntime: MatchRuntimeState? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
     var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
-    var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
-    var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
+    var queuedTaskGroups: OrderedIdTable<GroupMoveRequest> = OrderedIdTable(),
+    var activeBeamsBySource: OrderedIdTable<OrderedIdTable<MutableProjectile>> = OrderedIdTable(),
     var interceptableDirty: Boolean = true,
     var interceptableIndex: InterceptableProjectileIndex? = null,
     var inFlightNuclearCount: Int = 0,
@@ -115,6 +116,13 @@ internal data class StepState(
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
 ) {
     val publication = PublicationWindow(this)
+
+    fun rebuildSlots(players: List<Player>) {
+        slots.rebuild(units.values, players)
+        for (i in 0 until activeBeamsBySource.size) {
+            slots.setBeams(units[activeBeamsBySource.id(i)], activeBeamsBySource.item(i))
+        }
+    }
 
     // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
     private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
@@ -161,7 +169,6 @@ internal data class StepState(
     fun fork(
         planningRollback: PathSearchRollback,
         recycleFrom: StepState? = null,
-        beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null,
     ): StepState {
         val nextEpoch = forkEpoch + 1L
         val forkedUnits = if (recycleFrom != null) {
@@ -169,10 +176,11 @@ internal data class StepState(
         } else {
             LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
         }
+        val forkedSlots = slots.forkInto(recycleFrom?.slots)
         var anyVisMeta = hasVisibilityMetadataUnits
         for ((unitId, unit) in units) {
             if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
-            forkedUnits[unitId] = unit.forkCopy(nextEpoch)
+            forkedUnits[unitId] = unit.forkCopy(nextEpoch).also { forkedSlots.attachCopy(it) }
         }
         val forkedProjectiles = if (recycleFrom != null) {
             recycleFrom.projectiles.also { it.clear() }
@@ -180,28 +188,29 @@ internal data class StepState(
             ArrayList<MutableProjectile>(projectiles.size)
         }
         val forkedBeams = if (recycleFrom != null) {
-            recycleFrom.drainActiveBeamMapsInto(beamMapPool)
+            recycleFrom.recycleBeamMaps()
             recycleFrom.activeBeamsBySource
         } else {
-            linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+            OrderedIdTable<OrderedIdTable<MutableProjectile>>()
         }
         var forkedInFlightNukes = 0
-        for (projectile in projectiles) {
+        forkedSlots.beginExpansions()
+        for (i in projectiles.indices) {
+            val projectile = projectiles[i]
             val isInFlightNuke = projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)
             val cloned = projectile.copy(
-                expansion = projectile.expansion?.let { area -> area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds)) },
+                expansion = projectile.expansion?.let { area -> forkedSlots.copyExpansion(area) },
                 countedAsInFlightNuke = isInFlightNuke,
             )
+            cloned.targetCell = projectile.targetCell
+            cloned.targetGeneration = projectile.targetGeneration
             if (isInFlightNuke) forkedInFlightNukes++
             forkedProjectiles.add(cloned)
             if (cloned.beam && cloned.alive) {
                 val weaponKey = cloned.sourceWeaponName ?: ""
                 val inner = forkedBeams[cloned.sourceUnitId] ?: run {
-                    val map = if (beamMapPool != null && beamMapPool.isNotEmpty()) {
-                        beamMapPool.removeAt(beamMapPool.size - 1)
-                    } else {
-                        linkedMapOf()
-                    }
+                    val map = forkedSlots.borrowBeamTable()
+                    forkedSlots.setBeams(forkedUnits[cloned.sourceUnitId], map)
                     forkedBeams[cloned.sourceUnitId] = map
                     map
                 }
@@ -224,12 +233,10 @@ internal data class StepState(
         val forkedScheduledBatchTokens = (recycleFrom?.scheduledActionBatchTokens?.also { it.clear() } ?: IdentityHashMap(scheduledActionBatchTokens.size)).also {
             if (scheduledActionBatchTokens.isNotEmpty()) it.putAll(scheduledActionBatchTokens)
         }
-        val forkedQueuedGroups = (recycleFrom?.queuedTaskGroups?.also { it.clear() } ?: HashMap(queuedTaskGroups.size)).also {
-            if (queuedTaskGroups.isNotEmpty()) it.putAll(queuedTaskGroups)
-        }
-        val forkedPendingFlow = (recycleFrom?.pendingFlowStart?.also { it.clear() } ?: LinkedHashSet(pendingFlowStart.size)).also {
-            if (pendingFlowStart.isNotEmpty()) it.addAll(pendingFlowStart)
-        }
+        val forkedQueuedGroups = recycleFrom?.queuedTaskGroups ?: OrderedIdTable()
+        forkedQueuedGroups.copyFrom(queuedTaskGroups)
+        val forkedPendingFlow = recycleFrom?.pendingFlowStart ?: OrderedIds()
+        forkedPendingFlow.copyFrom(pendingFlowStart)
         val forkedLandingSites = (recycleFrom?.landingSites?.also { it.clear() } ?: mutableMapOf()).also {
             for ((req, sites) in landingSites) it[req] = sites.fork(planningRollback)
         }
@@ -244,6 +251,7 @@ internal data class StepState(
             for ((pid, cells) in pendingKnowledgeDiscoveries) it[pid] = LinkedHashMap(cells)
         }
         return copy(
+            slots = forkedSlots,
             units = forkedUnits,
             spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex),
             projectiles = forkedProjectiles,
@@ -295,12 +303,9 @@ internal data class StepState(
         }
     }
 
-    private fun drainActiveBeamMapsInto(pool: ArrayList<MutableMap<String, MutableProjectile>>?) {
-        if (pool != null && activeBeamsBySource.isNotEmpty()) {
-            for (inner in activeBeamsBySource.values) {
-                inner.clear()
-                if (pool.size < MAX_POOLED_BEAM_MAPS) pool.add(inner)
-            }
+    private fun recycleBeamMaps() {
+        for (i in 0 until activeBeamsBySource.size) {
+            slots.recycleBeamTable(activeBeamsBySource.item(i))
         }
         activeBeamsBySource.clear()
     }
@@ -316,10 +321,10 @@ internal data class StepState(
      * next step's [fork] call (`ENG-P024-003` Top 3). Must ONLY be called after a step commits
      * and [canSafelyRecycle] returns `true`.
      */
-    fun prepareForRecycle(beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null) {
+    fun prepareForRecycle() {
         units.clear()
         projectiles.clear()
-        drainActiveBeamMapsInto(beamMapPool)
+        recycleBeamMaps()
         clearTemporaryVisionRollback()
         pendingEvents.clear()
         pendingCohortMissionEvents.clear()
@@ -365,7 +370,6 @@ internal data class StepState(
     fun validate(input: Scenario) = CandidateStepValidation.validate(this, input)
 
     companion object {
-        private const val MAX_POOLED_BEAM_MAPS = 64
 
         @Volatile
         internal var strictCandidateValidation: Boolean =
@@ -423,14 +427,12 @@ internal class CandidateSteps {
         private set
     private var recycledState: StepState? = null
     private var reusableTranslations: UnitContact.Translations? = null
-    private val beamMapPool = ArrayList<MutableMap<String, MutableProjectile>>(8)
 
     fun reset() {
         current = StepState()
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
-        beamMapPool.clear()
     }
 
     /** Installs a freshly constructed fog-scrubbed [StepState] on an independent search clone. */
@@ -439,7 +441,6 @@ internal class CandidateSteps {
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
-        beamMapPool.clear()
     }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
@@ -458,7 +459,7 @@ internal class CandidateSteps {
         val recycle = recycledState
         recycledState = null
         val forkStart = if (profiler != null) System.nanoTime() else 0L
-        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle, beamMapPool = beamMapPool)
+        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val pooledTranslations = reusableTranslations
         reusableTranslations = null
@@ -472,7 +473,7 @@ internal class CandidateSteps {
             candidate.releasePreviousKnowledge(previous.state)
             planningRollback.commit()
             if (previous.state.canSafelyRecycle()) {
-                previous.state.prepareForRecycle(beamMapPool)
+                previous.state.prepareForRecycle()
                 recycledState = previous.state
             }
             candidate.translations.clearForRecycle()
@@ -571,14 +572,7 @@ internal class CandidateStep(
                 state.scheduledActionBatchTokens.remove(act)
             }
         }
-        if (state.queuedTaskGroups.isNotEmpty()) {
-            val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)
-            for (u in state.units.values) {
-                if (!u.alive) continue
-                for (t in u.tasks) liveTaskIds.add(t.actionId)
-            }
-            state.queuedTaskGroups.keys.retainAll(liveTaskIds)
-        }
+        state.slots.taskGroups.prune(state.queuedTaskGroups, state.slots)
         state.stepIndex = step.stepIndex
         state.hasAdvanced = true
         state.simulationTime = nextTime

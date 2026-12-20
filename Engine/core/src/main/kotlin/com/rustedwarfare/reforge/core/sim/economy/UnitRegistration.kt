@@ -805,6 +805,7 @@ internal object UnitRegistration {
             MapBounds.cell(unit.position.y, input.map.tileHeight, input.map.heightTiles),
         )
         state.units[unit.unitId] = unit
+        state.slots.bind(unit, input.players)
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
         state.buildingTerrain = terrain

@@ -24,7 +24,7 @@ internal object SearchForkStateScrubber {
 
     data class ScrubbedProjectilesResult(
         val projectiles: MutableList<MutableProjectile>,
-        val activeBeams: MutableMap<String, MutableMap<String, MutableProjectile>>,
+        val activeBeams: OrderedIdTable<OrderedIdTable<MutableProjectile>>,
         val inFlightNuclearCount: Int,
         val nextObjectId: Long,
     )
@@ -384,7 +384,7 @@ internal object SearchForkStateScrubber {
         val oldToNewId = HashMap<Long, Long>((visible.size * 4) / 3 + 2)
         var nextObjId = startingObjectId
         val outProjectiles = ArrayList<MutableProjectile>(visible.size)
-        val outBeams = linkedMapOf<String, MutableMap<String, MutableProjectile>>()
+        val outBeams = OrderedIdTable<OrderedIdTable<MutableProjectile>>()
         var inFlightNukes = 0
 
         for (p in visible) {
@@ -410,7 +410,7 @@ internal object SearchForkStateScrubber {
                 targetUnitId = safeTargetId,
                 interception = mappedInterception,
                 expansion = p.expansion?.let { area ->
-                    area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds.filter { it in survivingUnitIds }))
+                    area.copy(hitUnitIds = area.hitUnitIds.filterTo(OrderedIds()) { it in survivingUnitIds })
                 },
                 countedAsInFlightNuke = isInFlightNuke,
             )
@@ -418,7 +418,7 @@ internal object SearchForkStateScrubber {
             outProjectiles.add(cloned)
             if (cloned.beam && cloned.alive && cloned.sourceUnitId.isNotEmpty()) {
                 val weaponKey = cloned.sourceWeaponName ?: ""
-                outBeams.getOrPut(cloned.sourceUnitId) { linkedMapOf() }[weaponKey] = cloned
+                outBeams.getOrPut(cloned.sourceUnitId) { OrderedIdTable() }[weaponKey] = cloned
             }
         }
         return ScrubbedProjectilesResult(

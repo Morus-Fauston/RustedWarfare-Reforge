@@ -162,6 +162,8 @@ class SandboxUnitControlTest {
     fun a_second_command_cannot_edit_an_attachment_when_its_parent_died_in_the_same_step() = WaterTestScene.withMap { map ->
         OfflineSandboxHost(moduleScene(map), deploymentEnabled = true).use { host ->
             val (module, step) = installGun(host)
+            host.context.assertLiveSlots()
+            val childCell = host.context.units.getValue(module.unitId).slotIndex
             val destroy = request(host, 1, "/destroy spider")
             val health = request(host, 2, "/health ${module.unitId} +1")
             assertEquals(SandboxCommandStatus.QUEUED, host.submit(destroy).status)
@@ -174,6 +176,8 @@ class SandboxUnitControlTest {
             assertNull(host.receipt(2)!!.unitChange)
             assertEquals(host.receipt(2), host.submit(health))
             assertTrue(Event("attachment-removed", module.unitId) in frame.events)
+            host.context.assertLiveSlots()
+            assertNull(host.context.currentStepState.slots[childCell])
         }
     }
 

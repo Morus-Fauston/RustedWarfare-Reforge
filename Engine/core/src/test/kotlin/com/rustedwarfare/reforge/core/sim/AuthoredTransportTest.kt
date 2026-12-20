@@ -101,7 +101,11 @@ class AuthoredTransportTest {
                 assertEquals(2, cargo().capacity)
                 assertEquals("invalid-passenger", assertIs<ActionResult.Rejected>(load("wrong-medium")).error.code)
                 assertIs<ActionResult.Rejected>(load("enemy"))
+                val slot = context.units.getValue("parcel").slotIndex
+                val generation = context.currentStepState.slots.slotGeneration(slot)
                 assertIs<ActionResult.Accepted>(load("parcel"))
+                context.assertLiveSlots()
+                assertEquals(slot, context.units.getValue("parcel").slotIndex)
                 assertEquals(2, cargo().occupiedSlots)
                 assertEquals(listOf("parcel"), cargo().passengerIds)
                 assertEquals("transport-full", assertIs<ActionResult.Rejected>(load("overflow")).error.code)
@@ -122,6 +126,9 @@ class AuthoredTransportTest {
                 assertTrue(observation.events.any { it.kind == "unit-unloaded" && it.unitId == "parcel" })
                 assertTrue(cargo().passengerIds.orEmpty().isEmpty())
                 assertNull(context.observe().units.single { it.unitId == "parcel" }.carriedBy)
+                context.assertLiveSlots()
+                assertEquals(slot, context.units.getValue("parcel").slotIndex)
+                assertEquals(generation, context.currentStepState.slots.slotGeneration(slot))
             } finally {
                 context.close()
             }
