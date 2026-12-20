@@ -273,10 +273,17 @@ class PackagePortableWindowsTest(unittest.TestCase):
             saves.mkdir(parents=True)
             file = saves / "slot-1.sav"
             header = json.dumps({"slotId": "slot-1", "stepIndex": 37}).encode()
-            data = b"RWRESAVE" + struct.pack(">II", 1, len(header)) + header
-            data += struct.pack(">I", 20) + bytes(20)
-            data += struct.pack(">I", zlib.crc32(data))
-            signed = data + hashlib.sha256(data).digest()
+
+            def signed_save(version: int) -> bytes:
+                data = b"RWRESAVE" + struct.pack(">II", version, len(header)) + header
+                data += struct.pack(">I", 20) + bytes(20)
+                data += struct.pack(">I", zlib.crc32(data))
+                return data + hashlib.sha256(data).digest()
+
+            file.write_bytes(signed_save(1))
+            with self.assertRaisesRegex(RuntimeError, "Invalid quick save header"):
+                pkg.portable_save_step(file)
+            signed = signed_save(2)
             file.write_bytes(signed)
             self.assertEqual(37, pkg.portable_save_step(file))
             pkg.check_save_locations(root)

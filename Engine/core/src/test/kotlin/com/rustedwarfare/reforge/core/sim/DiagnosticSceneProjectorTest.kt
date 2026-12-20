@@ -7,6 +7,68 @@ import kotlin.math.hypot
 import kotlin.test.*
 
 class DiagnosticSceneProjectorTest {
+    private fun stationary(id: String) = UnitObservation(
+        id, "p1", "tank", Position(100.0, 120.0), 0.0, 0.0, 0.0, null, emptyList(), MovementState.IDLE,
+    )
+
+    @Test fun repeatedPublicationKeepsProjectionButANewObjectAtTheSameStepReplacesIt() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = listOf(stationary("u"))
+        fun full(vararg events: Event) = Observation("sample", "w", "s", 9L, 10.0, units, events.toList(), emptyList())
+        val arrived = Event("movement-arrived", "u")
+        val started = Event("movement-started", "u")
+        val first = full(started, arrived)
+        tracker.ingest(first)
+        val scene = tracker.updateAndProject(first)
+        assertTrue(scene.units.single().arrived)
+        tracker.ingest(first)
+        assertSame(scene, tracker.updateAndProject(first))
+        assertNotSame(scene, tracker.updateAndProject(full(started, arrived)))
+        assertFalse(tracker.updateAndProject(full(arrived, started)).units.single().arrived)
+        assertTrue(tracker.updateAndProject(first).units.single().arrived)
+        tracker.reset()
+        assertFalse(tracker.updateAndProject(full()).units.single().arrived)
+    }
+
+    @Test fun playerAndSpectatorAtOneTickClearHiddenUnitsAndNeverShareArrivalState() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = listOf(stationary("u"))
+        fun player(id: String, visible: Boolean, vararg events: Event) = PlayerObservation(
+            "sample", "w", "s", id, 9L, 10.0, null, null, if (visible) units else emptyList(),
+            events.toList(), emptyList(),
+        )
+        val arrived = Event("movement-arrived", "u")
+        val own = player("p1", true, arrived)
+        tracker.ingestPlayer(own)
+        val scene = tracker.updateAndProjectPlayer(own)
+        assertTrue(scene.units.single().arrived)
+        tracker.ingestPlayer(own)
+        assertSame(scene, tracker.updateAndProjectPlayer(own))
+        assertFalse(tracker.updateAndProjectPlayer(player("p2", true, arrived)).units.single().arrived)
+        val all = Observation("sample", "w", "s", 9L, 10.0, units, listOf(arrived), emptyList())
+        assertTrue(tracker.updateAndProject(all).units.single().arrived)
+        tracker.ingestPlayer(player("p1", false, arrived))
+        assertFalse(tracker.updateAndProjectPlayer(player("p1", true)).units.single().arrived)
+        tracker.ingestPlayer(own)
+        val replaced = player("p1", true, Event("movement-started", "u"))
+        assertFalse(tracker.updateAndProjectPlayer(replaced).units.single().arrived)
+    }
+
+    @Test fun idlePublicationDoesNotAllocateAnIndexForEveryVisibleUnit() {
+        val tracker = DiagnosticSceneProjector.LiveTracker(TestContentFactory.openScenario().unitDefinitions)
+        val units = List(4096) { stationary("u$it") }
+        fun frame(step: Long) = Observation("s$step", "w", "s", step, step.toDouble(), units,
+            listOf(Event("movement-started", "u7")), emptyList())
+        val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        repeat(6) { tracker.ingest(frame(it.toLong())) }
+        val next = frame(9)
+        val before = bean.currentThreadAllocatedBytes
+        tracker.ingest(next)
+        val bytes = bean.currentThreadAllocatedBytes - before
+        assertTrue(before >= 0L, "Thread allocation measurement unavailable")
+        assertTrue(bytes in 0L..32768L, "Unexpected visible-unit index allocation: $bytes bytes")
+    }
+
     @Test fun projects_circle_and_rectangle_hulls_buffers_velocity_and_guidance_vectors() {
         val base = TestContentFactory.openScenario()
         val tank = base.unitDefinitions.getValue("tank")

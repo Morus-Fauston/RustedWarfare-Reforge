@@ -28,11 +28,22 @@ Windows LWJGL3 桌面客户端启动器与分发打包模块，共用 `core` 与
 - `installDist` 包含启动脚本与依赖库，不包含 JRE，需本机可用的 `JAVA_HOME` 或 `PATH` 中的 Java（推荐使用 JDK 25）。
 - 仅引擎分发的内容包组织示例见 [`SimulationTest/public/inputs/engine-only-packs/README.md`](../../SimulationTest/public/inputs/engine-only-packs/README.md)。
 
+## 桌面回归
+
+唯一 Gradle 构建根是 `Engine/`。回到仓库根目录，从 [quick_test.py](../../SimulationTest/tools/quick_test.py) 按类快筛，或用 [public_batch.py](../../SimulationTest/ci/public_batch.py) 跑公开矩阵。分层与回执见[测试说明](../../SimulationTest/README.md)。
+
+```powershell
+python -B SimulationTest/tools/quick_test.py --client CollisionBoxViewTest
+python -B SimulationTest/ci/public_batch.py --kind gl-visual --pc CatalogVisualTest
+```
+
+第二条命令需要有 OpenGL 支持的桌面环境。
+
 ## 常用启动参数
 
 | 参数 | 说明 |
 | :--- | :--- |
-| `--mode sandbox\|demo` | 启动模式（默认 `sandbox` 进入主菜单） |
+| `--mode sandbox` | 启动模式（默认 `sandbox` 进入主菜单） |
 | `--development true` | 开启开发/测试沙盒入口、`F3` / `F3+B/R/D/G/H` 调试视图与 `/` 沙盒控制台 |
 | `--inputs <DIR>` | 显式指定玩法内容目录 |
 | `--map <TMX>` | 预选遭遇战地图路径 |

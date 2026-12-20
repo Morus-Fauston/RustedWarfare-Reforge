@@ -281,23 +281,24 @@ object DiagnosticSceneProjector {
         private val definitions: Map<String, UnitDefinition>,
         private val windowSteps: Int = DEFAULT_STALL_WINDOW_STEPS,
     ) {
-        private data class HistorySample(val tickPoint: Long, val position: Position, val orderIdentity: String)
+        private data class HistorySample(val tickPoint: Long, val position: Position, val orderIdentity: String, val seen: Any)
 
         private val historyByUnit = HashMap<String, ArrayDeque<HistorySample>>()
-        private val arrivedUnits = HashSet<String>()
+        private val arrivedUnits = HashMap<String, Any?>()
         private var lastTickPoint: Long? = null
-        private var cachedProjectedSource: Any? = null
+        private var lastIngestedSource: Any? = null
         private var cachedScene: DiagnosticFrameScene? = null
 
         fun reset() {
             historyByUnit.clear()
             arrivedUnits.clear()
             lastTickPoint = null
-            cachedProjectedSource = null
+            lastIngestedSource = null
             cachedScene = null
         }
 
         fun ingest(observation: Observation) {
+            if (lastIngestedSource === observation) return
             ingestFrame(
                 simulationTime = observation.simulationTime,
                 stepIndex = observation.stepIndex,
@@ -305,9 +306,11 @@ object DiagnosticSceneProjector {
                 events = observation.events,
                 viewerPlayerId = null,
             )
+            lastIngestedSource = observation
         }
 
         fun ingestPlayer(observation: PlayerObservation) {
+            if (lastIngestedSource === observation) return
             ingestFrame(
                 simulationTime = observation.simulationTime,
                 stepIndex = observation.stepIndex,
@@ -315,11 +318,12 @@ object DiagnosticSceneProjector {
                 events = observation.events,
                 viewerPlayerId = observation.playerId,
             )
+            lastIngestedSource = observation
         }
 
         fun updateAndProject(observation: Observation): DiagnosticFrameScene {
-            if (cachedProjectedSource === observation && cachedScene != null) return cachedScene!!
             ingest(observation)
+            cachedScene?.let { return it }
             val tickPoint = tickPointOf(observation.simulationTime, observation.stepIndex)
             val (stalledSet, displacements) = currentStalledSet(tickPoint, observation.units)
             return projectUnits(
@@ -328,18 +332,17 @@ object DiagnosticSceneProjector {
                 simulationTime = observation.simulationTime,
                 units = observation.units,
                 definitions = definitions,
-                arrivedUnitIds = arrivedUnits.toSet(),
+                arrivedUnitIds = arrivedUnits.keys,
                 stalledUnitIds = stalledSet,
                 windowDisplacements = displacements,
             ).also {
-                cachedProjectedSource = observation
                 cachedScene = it
             }
         }
 
         fun updateAndProjectPlayer(observation: PlayerObservation): DiagnosticFrameScene {
-            if (cachedProjectedSource === observation && cachedScene != null) return cachedScene!!
             ingestPlayer(observation)
+            cachedScene?.let { return it }
             val tickPoint = tickPointOf(observation.simulationTime, observation.stepIndex)
             val (stalledSet, displacements) = currentStalledSet(tickPoint, observation.units)
             return projectUnits(
@@ -348,11 +351,10 @@ object DiagnosticSceneProjector {
                 simulationTime = observation.simulationTime,
                 units = observation.units,
                 definitions = definitions,
-                arrivedUnitIds = arrivedUnits.toSet(),
+                arrivedUnitIds = arrivedUnits.keys,
                 stalledUnitIds = stalledSet,
                 windowDisplacements = displacements,
             ).also {
-                cachedProjectedSource = observation
                 cachedScene = it
             }
         }
@@ -373,32 +375,26 @@ object DiagnosticSceneProjector {
             }
             val sameStepReingest = lastTickPoint == tickPoint
             lastTickPoint = tickPoint
-            cachedProjectedSource = null
+            lastIngestedSource = null
             cachedScene = null
 
-            val unitMap = HashMap<String, UnitObservation>(units.size * 2)
-            for (u in units) unitMap[u.unitId] = u
-
+            // Stage events in order. The unit pass confirms only living, visible arrivals
+            // belonging to this viewer. A new marker also distinguishes two views of one tick.
+            val seen = Any()
             for (ev in events) {
                 val id = ev.unitId ?: continue
-                val u = unitMap[id]
-                // In PlayerObservation mode, only track persistent arrival state for the viewer's own units
-                // because enemy tasks/moveTarget are stripped by fog-of-war projection.
-                val trackArrival = (viewerPlayerId == null) || (u?.ownerPlayerId == viewerPlayerId)
                 when (ev.kind) {
-                    "movement-arrived" -> if (trackArrival && u?.alive == true) arrivedUnits.add(id)
+                    "movement-arrived" -> arrivedUnits[id] = null
                     "movement-started" -> arrivedUnits.remove(id)
                 }
             }
 
-            val aliveVisibleIds = HashSet<String>(units.size)
             for (unit in units) {
                 if (!unit.alive) {
                     arrivedUnits.remove(unit.unitId)
                     historyByUnit.remove(unit.unitId)
                     continue
                 }
-                aliveVisibleIds.add(unit.unitId)
                 if (viewerPlayerId != null && unit.ownerPlayerId != viewerPlayerId) {
                     arrivedUnits.remove(unit.unitId)
                 }
@@ -417,7 +413,7 @@ object DiagnosticSceneProjector {
                         if (sameStepReingest && deque.isNotEmpty() && deque.last().tickPoint == tickPoint) {
                             deque.removeLast()
                         }
-                        deque.addLast(HistorySample(tickPoint, unit.position, orderKey))
+                        deque.addLast(HistorySample(tickPoint, unit.position, orderKey, seen))
                         while (deque.size > 1 && tickPoint - deque.first().tickPoint > windowSteps) {
                             deque.removeFirst()
                         }
@@ -426,11 +422,13 @@ object DiagnosticSceneProjector {
                     historyByUnit.remove(unit.unitId)
                     if (unit.speed > 1e-4 || unit.movementState == MovementState.MOVING) {
                         arrivedUnits.remove(unit.unitId)
+                    } else {
+                        arrivedUnits.replace(unit.unitId, seen)
                     }
                 }
             }
-            historyByUnit.keys.retainAll(aliveVisibleIds)
-            arrivedUnits.retainAll(aliveVisibleIds)
+            historyByUnit.values.removeIf { it.last().seen !== seen }
+            arrivedUnits.values.removeIf { it !== seen }
         }
 
         private fun currentStalledSet(

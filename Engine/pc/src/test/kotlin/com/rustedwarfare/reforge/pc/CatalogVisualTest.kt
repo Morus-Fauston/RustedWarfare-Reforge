@@ -180,6 +180,13 @@ class CatalogVisualTest {
                     }
                     check(screen.saveControls.allowed)
                     both("skirmish")
+                    for (enabled in listOf(true, false)) {
+                        check(Gdx.input.inputProcessor.keyDown(Input.Keys.F3))
+                        check(Gdx.input.inputProcessor.keyUp(Input.Keys.F3))
+                        screen.render()
+                        check(screen.inGameScreen.debugLayerState.enabled == enabled)
+                        if (enabled) both("skirmish-debug")
+                    }
                     clickUiButton(screen, "open-menu")
                     screen.render()
                     clickUiButton(screen, "match-save")
@@ -245,7 +252,8 @@ class CatalogVisualTest {
 
     @Test
     fun catalogAndMatchWindows() {
-        val dir = System.getProperty("cohort.visual.catalog.dir")?.let { Path.of(it) }
+        val dir = (System.getProperty("cohort.visual.catalog.dir") ?: System.getenv("RTS_CATALOG_CAPTURE_DIR"))
+            ?.let { Path.of(it) }
         val manifest = mutableListOf<String>()
         fun git(vararg args: String): String {
             val process = ProcessBuilder("git", *args).directory(repoRoot().toFile()).start()
