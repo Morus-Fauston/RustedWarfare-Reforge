@@ -8,6 +8,7 @@ import kotlin.math.ceil
 
 /** Owned by one match. All storage used by capture is reserved before the first frame. */
 internal class PerformanceLedger(capacity: Int) {
+    var thermalStatus: Int? = null
     private val calls = IntArray(capacity)
     private val textures = IntArray(capacity)
     private val shaders = IntArray(capacity)
@@ -64,6 +65,7 @@ internal class PerformanceLedger(capacity: Int) {
             event.calls = draws
             event.textures = binds
             event.shaders = programs
+            event.thermal = thermalStatus
             event.memory = null
             stages.copyInto(event.stages)
         }
@@ -99,6 +101,7 @@ internal class PerformanceLedger(capacity: Int) {
         var calls = 0
         var textures = 0
         var shaders = 0
+        var thermal: Int? = null
         var memory: MemoryInterval? = null
         val stages = LongArray(HotspotStage.COUNT)
 
@@ -107,7 +110,7 @@ internal class PerformanceLedger(capacity: Int) {
             val times = HotspotStage.ALL.joinToString(",") { """"${it.key}":${stages[it.ordinal] / 1e6}""" }
             return """{"reason":"$reason","step":$step,"workMs":${work / 1e6},"target":$requested,"actual":$actual,
                 "liveUnits":$units,"projectiles":$projectiles,"renderCalls":$calls,"textureSwitches":$textures,
-                "shaderSwitches":$shaders,"thermalStatus":null,"gcFromFrame":${memory?.firstFrame},"gcToFrame":${memory?.lastFrame},
+                "shaderSwitches":$shaders,"thermalStatus":$thermal,"gcFromFrame":${memory?.firstFrame},"gcToFrame":${memory?.lastFrame},
                 "gcCountDelta":${memory?.gcCountDelta},"gcMsDelta":${memory?.gcCollectionMsDelta},"stagesMs":{$times}}"""
         }
     }

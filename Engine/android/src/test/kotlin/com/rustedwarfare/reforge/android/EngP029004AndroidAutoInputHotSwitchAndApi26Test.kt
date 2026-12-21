@@ -31,6 +31,22 @@ import kotlin.test.assertTrue
  * 3. Unconditional `:Engine:android` compiled `.class` constant-pool `minSdk = 26` verification.
  */
 class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
+    @Test fun bridgeDoesNotTouchNewPlatformServicesOnApi26() {
+        val bridge = AndroidPlatformBridge(26)
+        bridge.applyCutout(null)
+        assertTrue(bridge.insets(null).contentEquals(IntArray(8)))
+        bridge.requestMode(null, 120)
+        assertTrue(bridge.prefer(119.9f, 60f, 120))
+        assertTrue(bridge.prefer(144f, 120f, 0))
+        assertFalse(bridge.prefer(120f, 60f, 30))
+        bridge.observeThermal(null)
+        bridge.beginWork(null, 8_333_333L)
+        bridge.finishWork(4_000_000L)
+        assertEquals(-1, bridge.thermalStatus)
+        bridge.closeHints()
+        bridge.closeThermal()
+    }
+
 
     @Test
     fun `detector constants match official Android framework InputDevice MotionEvent and KeyEvent values`() {
@@ -312,18 +328,34 @@ class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
             "java/lang/invoke/StringConcatFactory.makeConcat(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
         )
         val sdkGatedAllowlist = setOf(
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "Class android/view/DisplayCutout",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "Class android/view/RoundedCorner",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "DescriptorType android/view/DisplayCutout",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "DescriptorType android/view/RoundedCorner",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetBottom()I)",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetLeft()I)",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetRight()I)",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetTop()I)",
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class" to "OwnerClass android/view/RoundedCorner (getRadius()I)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/graphics/Insets",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/view/WindowInsets.getMandatorySystemGestureInsets()Landroid/graphics/Insets;",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/graphics/Insets",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/graphics/Insets (bottomI)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/os/PowerManager.getCurrentThermalStatus()I",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/os/PowerManager\$OnThermalStatusChangedListener",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/os/PowerManager\$OnThermalStatusChangedListener",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/os/PowerManager.addThermalStatusListener(Landroid/os/PowerManager\$OnThermalStatusChangedListener;)V",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/os/PowerManager.removeThermalStatusListener(Landroid/os/PowerManager\$OnThermalStatusChangedListener;)V",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/os/PerformanceHintManager",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/os/PerformanceHintManager\$Session",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/os/PerformanceHintManager (createHintSession([IJ)Landroid/os/PerformanceHintManager\$Session;)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/os/PerformanceHintManager\$Session",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/os/PerformanceHintManager\$Session (updateTargetWorkDuration(J)V)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/os/PerformanceHintManager\$Session (reportActualWorkDuration(J)V)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/os/PerformanceHintManager\$Session (close()V)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/view/DisplayCutout",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/view/RoundedCorner",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/view/DisplayCutout",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/view/RoundedCorner",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetBottom()I)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetLeft()I)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetRight()I)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/view/DisplayCutout (getSafeInsetTop()I)",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "OwnerClass android/view/RoundedCorner (getRadius()I)",
         )
 
         fun extractObjectTypes(descriptor: String, out: MutableSet<String>) {
@@ -474,11 +506,11 @@ class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
         assertTrue(totalScanned >= 15, "Expected >= 15 compiled :android .class files, scanned $totalScanned")
         assertTrue(violations.isEmpty(), ":android minSdk=26 bytecode violations:\n${violations.joinToString("\n")}")
 
-        // Negative self-test: AndroidLauncher exposing DisplayCutout in a field signature MUST be caught even on AndroidLauncher.class
+        // Negative self-test: AndroidPlatformBridge exposing DisplayCutout in a field signature MUST be caught even on AndroidPlatformBridge.class
         val baos = ByteArrayOutputStream(128)
         DataOutputStream(baos).apply {
             writeInt(0xCAFEBABE.toInt()); writeShort(0); writeShort(61); writeShort(7)
-            writeByte(1); writeUTF("com/rustedwarfare/reforge/android/AndroidLauncher") // 1
+            writeByte(1); writeUTF("com/rustedwarfare/reforge/android/AndroidPlatformBridge") // 1
             writeByte(7); writeShort(1) // 2
             writeByte(1); writeUTF("java/lang/Object") // 3
             writeByte(7); writeShort(3) // 4
@@ -488,10 +520,10 @@ class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
             writeShort(1); writeShort(0x0002); writeShort(5); writeShort(6); writeShort(0)
             writeShort(0); writeShort(0); flush()
         }
-        val declViolations = scanBytes("com/rustedwarfare/reforge/android/AndroidLauncher.class", baos.toByteArray())
+        val declViolations = scanBytes("com/rustedwarfare/reforge/android/AndroidPlatformBridge.class", baos.toByteArray())
         assertTrue(
             declViolations.any { it.contains("DeclarationType android/view/DisplayCutout") },
-            "Android scanner must reject DeclarationType android/view/DisplayCutout on AndroidLauncher.class: $declViolations",
+            "Android scanner must reject DeclarationType android/view/DisplayCutout on AndroidPlatformBridge.class: $declViolations",
         )
     }
 

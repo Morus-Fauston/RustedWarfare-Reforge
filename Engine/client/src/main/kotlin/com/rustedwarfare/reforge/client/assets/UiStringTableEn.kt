@@ -744,6 +744,8 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "settings.minimapDock" to "Minimap Position",
     "settings.minimapDock.sidebarTop" to "Sidebar Top",
     "settings.minimapDock.sidebarLeft" to "Sidebar Left",
+    "settings.frameRateLimit" to "Frame limit (FPS)",
+    "settings.nativeFps" to "Native",
     "settings.displaySafeAreaAvoidance" to "Safe-Area Inset",
 )
 

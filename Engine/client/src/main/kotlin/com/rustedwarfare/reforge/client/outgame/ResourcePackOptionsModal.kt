@@ -335,12 +335,11 @@ internal class ResourcePackOptionsModal(
         noticeBoxH = if (hasLockedMedia) 32f else 0f
         val noticeExtra = if (hasLockedMedia) 42f else 0f
         val rowsCount = max(1, optionSlots.size)
-        val rowStep = 48f
         val headerH = 44f
         val footerH = 54f
 
         cardW = min(560f, max(380f, stageWidth - 48f)).roundToInt().toFloat()
-        cardH = min(stageHeight - 40f, headerH + footerH + 20f + noticeExtra + rowsCount * rowStep).roundToInt().toFloat()
+        cardH = min(stageHeight - 40f, headerH + footerH + 20f + noticeExtra + rowsCount * 48f).roundToInt().toFloat()
         cardX = ((stageWidth - cardW) * 0.5f).roundToInt().toFloat()
         cardY = ((stageHeight - cardH) * 0.5f).roundToInt().toFloat()
 
@@ -358,7 +357,8 @@ internal class ResourcePackOptionsModal(
         val padX = 22f
         val innerW = cardW - padX * 2f
         val ctrlW = min(296f, innerW * 0.56f).roundToInt().toFloat()
-        val ctrlH = 32f
+        val rowStep = (rowsStartTopY - cardY - footerH - 10f) / rowsCount
+        val ctrlH = min(32f, rowStep - 4f)
 
         rowCenterYs.clear()
         optionSlots.forEachIndexed { idx, slot ->
@@ -428,7 +428,7 @@ internal class ResourcePackOptionsModal(
         optionSlots.forEachIndexed { idx, slot ->
             val cy = rowCenterYs.getOrNull(idx) ?: return@forEachIndexed
             if (idx < optionSlots.lastIndex) {
-                OutGameDraw.fillRect(batch, white, cardX + padX, (cy - 24f).roundToInt().toFloat(), innerW, 1f, theme.colors.hair, parentAlpha)
+                OutGameDraw.fillRect(batch, white, cardX + padX, ((cy + rowCenterYs[idx + 1]) * 0.5f).roundToInt().toFloat(), innerW, 1f, theme.colors.hair, parentAlpha)
             }
             val rawLabel = slot.option.localizedLabel()
             val fitLbl = OutGameDraw.ellipsizeMiddle(rowFont, rawLabel, maxLblW, glyphLayout)

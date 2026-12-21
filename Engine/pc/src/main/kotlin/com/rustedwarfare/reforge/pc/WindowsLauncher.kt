@@ -221,8 +221,6 @@ fun main(args: Array<String>) {
                 }
                 setWindowSizeLimits(960, 640, -1, -1)
                 setPauseWhenLostFocus(!options.backgroundInput)
-                setForegroundFPS(60)
-                useVsync(true)
                 disableAudio(false)
             }
             evidence.record("launch") {
@@ -238,6 +236,9 @@ fun main(args: Array<String>) {
                         themeId = options.cliThemeId,
                     ),
                 )
+                val fps = userSettingsStore.effective.frameRateLimit.fps
+                config.setForegroundFPS(fps)
+                config.useVsync(fps == 0)
                 val directSetup = options.development || args.contains("--inputs") || options.skirmishMap != null || options.catalogSceneId != null
                 val screen = BootstrapScreen(inputs, evidence,
                     visualSettings = visualSettings, soundFactory = PcPlaybackSoundFactory(),
@@ -254,6 +255,10 @@ fun main(args: Array<String>) {
                     userSettingsStore = userSettingsStore,
                     diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
                     hotspotSummaryPath = options.hotspotSummary, initialReplay = options.replay)
+                screen.applyDesktopLimit = { limit ->
+                    com.badlogic.gdx.Gdx.graphics.setForegroundFPS(limit)
+                    com.badlogic.gdx.Gdx.graphics.setVSync(limit == 0)
+                }
                 screen.chooseExternalFile = {
                     java.awt.EventQueue.invokeLater {
                         val picker = javax.swing.JFileChooser()

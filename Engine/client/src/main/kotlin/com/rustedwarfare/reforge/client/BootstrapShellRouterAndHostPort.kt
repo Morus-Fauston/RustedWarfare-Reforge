@@ -54,7 +54,7 @@ internal class BootstrapHostPortAdapter(
             }
         )
     override fun inMatchSettingsActor(): Actor? =
-        if (screen.outGameShell.screensInitialized) screen.outGameShell.settingsScreen else null
+        if (screen.outGameShell.screensInitialized) screen.outGameShell.settingsScreen.parent else null
     override fun requestRestartMatch() = screen.launchCoordinator.requestLoad()
     override fun requestLeaveMatch() = screen.launchCoordinator.leaveMatch()
     override fun openInMatchSettings() = onOpenInMatchSettings()

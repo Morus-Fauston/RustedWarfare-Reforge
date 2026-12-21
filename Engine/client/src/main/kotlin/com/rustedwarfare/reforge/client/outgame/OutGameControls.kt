@@ -429,12 +429,14 @@ internal class SegmentedControl<T>(
             layout.width + 18f
         }
         val sumNatural = naturalWidths.sum().coerceAtLeast(1f)
+        val even = naturalWidths.any { width * it / sumNatural < 32f }
         var cursorX = 0f
         for (i in segmentActorsList.indices) {
             val segW = if (i == segmentActorsList.lastIndex) {
                 max(0f, width - cursorX)
             } else {
-                (width * (naturalWidths[i] / sumNatural)).roundToInt().toFloat()
+                val share = if (even) 1f / naturalWidths.size else naturalWidths[i] / sumNatural
+                (width * share).roundToInt().toFloat()
             }
             segmentActorsList[i].setBounds(cursorX, 0f, segW, height)
             cursorX += segW
@@ -509,7 +511,7 @@ internal class SegmentedControl<T>(
                 hovered -> theme.colors.boneHi
                 else -> theme.colors.text
             }
-            val text = labelOf(item)
+            val text = OutGameDraw.ellipsizeMiddle(font, labelOf(item), width - 4f, glyphLayout)
             glyphLayout.setText(font, text)
             val prev = font.color.cpy()
             font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)

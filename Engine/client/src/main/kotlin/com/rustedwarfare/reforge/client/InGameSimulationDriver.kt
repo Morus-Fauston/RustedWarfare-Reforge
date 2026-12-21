@@ -48,6 +48,19 @@ internal class InGameSimulationDriver(
         uiAudio = uiAudio,
     )
 
+    private var nativeHz = 60
+    private var nextDisplaySample = 0L
+
+    private fun targetFps(now: Long): Int {
+        val limit = userSettingsProvider().frameRateLimit.fps
+        if (limit > 0) return limit
+        if (nextDisplaySample == 0L || now >= nextDisplaySample) {
+            nativeHz = Gdx.graphics.displayMode.refreshRate.takeIf { it > 0 } ?: 60
+            nextDisplaySample = now + 500_000_000L
+        }
+        return nativeHz
+    }
+
     internal companion object {
         fun advanceFrame(
             clock: OfflineStepClock,
@@ -72,8 +85,8 @@ internal class InGameSimulationDriver(
         }
 
         // Reserve the recent draw cost plus input and publication time, even during catch-up.
-        fun simulationBudget(renderNanos: Long): Long =
-            (18_000_000L - renderNanos - 1_000_000L).coerceAtLeast(1_000_000L)
+        fun simulationBudget(renderNanos: Long, fps: Int = 60): Long =
+            (1_080_000_000L / fps.coerceAtLeast(1) - renderNanos - 1_000_000L).coerceAtLeast(1_000_000L)
 
         fun canFitStep(
             completed: Int,
@@ -224,7 +237,7 @@ internal class InGameSimulationDriver(
             try {
                 val simFrameStartNanos = System.nanoTime()
                 if (!current.isMatchFinished) {
-                    val frameBudgetNs = simulationBudget(hotspotProfiler.recentRenderNanos)
+                    val frameBudgetNs = simulationBudget(hotspotProfiler.recentRenderNanos, targetFps(simFrameStartNanos))
                     lastPacingFrame = advanceFrame(
                         stepClock, current, elapsed,
                         canContinueFrame = { completed ->

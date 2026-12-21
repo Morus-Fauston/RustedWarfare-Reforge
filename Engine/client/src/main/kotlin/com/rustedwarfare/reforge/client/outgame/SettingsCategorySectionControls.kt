@@ -129,6 +129,21 @@ internal class SettingsCategorySectionControls(
         },
     )
 
+    private fun fpsLabel(limit: FrameRateLimit): String =
+        if (limit.fps > 0) limit.fps.toString() else UiStrings.get("settings.nativeFps")
+
+    private val frameLimit = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = FrameRateLimit.entries,
+        initialSelected = settingsStore.effective.frameRateLimit,
+        labelOf = ::fpsLabel,
+        soundSink = soundSink,
+        onSelected = { value -> settingsStore.update { it.copy(frameRateLimit = value) } },
+    )
+
     val displaySafeAreaAvoidanceSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -326,6 +341,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(uiScaleSegmented)
         parent.addActor(hudLayoutDensitySegmented)
         parent.addActor(minimapDockSegmented)
+        parent.addActor(frameLimit)
         parent.addActor(displaySafeAreaAvoidanceSegmented)
         parent.addActor(healthBarModeSegmented)
         parent.addActor(fogEffectModeSegmented)
@@ -347,6 +363,7 @@ internal class SettingsCategorySectionControls(
         muteSegmented.isVisible = false
         hudLayoutDensitySegmented.isVisible = false
         minimapDockSegmented.isVisible = false
+        frameLimit.isVisible = false
         displaySafeAreaAvoidanceSegmented.isVisible = false
         healthBarModeSegmented.isVisible = false
         fogEffectModeSegmented.isVisible = false
@@ -368,6 +385,7 @@ internal class SettingsCategorySectionControls(
         muteSegmented.setOptionsAndSelection(listOf(false, true), eff.muted)
         hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
+        frameLimit.setOptionsAndSelection(FrameRateLimit.entries, eff.frameRateLimit)
         displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         fogEffectModeSegmented.setOptionsAndSelection(FogEffectMode.entries, eff.fogEffectMode)
@@ -404,6 +422,7 @@ internal class SettingsCategorySectionControls(
                 uiScaleSegmented.isVisible = true
                 hudLayoutDensitySegmented.isVisible = true
                 minimapDockSegmented.isVisible = true
+                frameLimit.isVisible = true
                 displaySafeAreaAvoidanceSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
                 fogEffectModeSegmented.isVisible = true
@@ -411,6 +430,7 @@ internal class SettingsCategorySectionControls(
                 outRows += "settings.uiScale" to uiScaleSegmented
                 outRows += "settings.hudDensity" to hudLayoutDensitySegmented
                 outRows += "settings.minimapDock" to minimapDockSegmented
+                outRows += "settings.frameRateLimit" to frameLimit
                 outRows += "settings.displaySafeAreaAvoidance" to displaySafeAreaAvoidanceSegmented
                 outRows += "settings.healthBarMode" to healthBarModeSegmented
                 outRows += "settings.fogEffect" to fogEffectModeSegmented
@@ -456,6 +476,7 @@ internal class SettingsCategorySectionControls(
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
                 out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
+                out += DrawnAction("settings-frame-limit", frameLimit, fpsLabel(frameLimit.selected), enabled = true)
                 out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-fog-effect", fogEffectModeSegmented, fogEffectModeSegmented.selected.localizedLabel(), enabled = true)

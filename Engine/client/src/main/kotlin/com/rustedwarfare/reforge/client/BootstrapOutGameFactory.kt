@@ -122,7 +122,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             },
             soundSink = screen.outGameSoundSink,
         ).also {
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
         val createdControlIcons = OutGameControlIcons()
@@ -155,7 +155,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             originalDirectoryProvider = { screen.packSettings.currentOriginalDirectory() },
             soundSink = screen.outGameSoundSink,
         ).also {
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
         screen.outGameShell.skirmishLobbyScreen = SkirmishLobbyScreen(
@@ -193,7 +193,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             soundSink = screen.outGameSoundSink,
         ).also {
             it.onLoadMatch = { screen.saveControls.show(false) }
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
     }
@@ -258,7 +258,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             originalDirectoryProvider = { screen.packSettings.currentOriginalDirectory() },
             soundSink = screen.outGameSoundSink,
         ).also {
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
         screen.outGameShell.matchLoadingScreen = MatchLoadingScreen(
@@ -272,7 +272,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             soundSink = screen.outGameSoundSink,
         ).also {
             it.isVisible = false
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
         screen.lastObservedTouchControls = screen.effectiveTouchControls
@@ -371,7 +371,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             soundSink = screen.outGameSoundSink,
         ).also {
             it.isVisible = false
-            screen.stage.addActor(it)
+            screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
     }

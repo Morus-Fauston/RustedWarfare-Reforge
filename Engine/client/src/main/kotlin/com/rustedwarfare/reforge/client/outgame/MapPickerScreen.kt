@@ -455,9 +455,15 @@ internal class MapPickerScreen(
     private var scan: java.util.concurrent.FutureTask<List<MapPickerEntry>>? = null
 
     fun noticeY(width: Float): Float? {
-        val right = customTmxToggleButton.x + customTmxToggleButton.width
-        if (customTmxExpanded || !customTmxToggleButton.isVisible || importFileButton.x - right < width + 24f) return null
-        return panelShell.y + customTmxToggleButton.y + customTmxToggleButton.height * .5f
+        if (customTmxExpanded || !customTmxToggleButton.isVisible) return null
+        val center = (stage?.width ?: return null) * .5f
+        val start = customTmxToggleButton.run {
+            localToStageCoordinates(com.badlogic.gdx.math.Vector2(this.width, height * .5f))
+        }
+        val end = importFileButton.localToStageCoordinates(com.badlogic.gdx.math.Vector2())
+        // The notice renderer uses stage coordinates, even inside a scaled, asymmetric page.
+        if (center - width * .5f < start.x + 12f || center + width * .5f > end.x - 12f) return null
+        return start.y
     }
 
     fun refreshManaged() {

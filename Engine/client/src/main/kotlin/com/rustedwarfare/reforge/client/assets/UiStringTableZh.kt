@@ -743,5 +743,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "settings.minimapDock" to "小地图位置",
     "settings.minimapDock.sidebarTop" to "侧栏顶部",
     "settings.minimapDock.sidebarLeft" to "侧栏左侧",
+    "settings.frameRateLimit" to "帧率上限 (FPS)",
+    "settings.nativeFps" to "原生",
     "settings.displaySafeAreaAvoidance" to "屏幕安全区避让",
 )

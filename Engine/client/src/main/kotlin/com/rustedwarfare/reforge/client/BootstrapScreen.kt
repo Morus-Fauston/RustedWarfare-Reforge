@@ -81,6 +81,7 @@ class BootstrapScreen(
     @Volatile
     private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
 
+    private var activeDisplaySafeInsets = DisplaySafeInsets.ZERO
     internal var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
         private set
 
@@ -122,8 +123,9 @@ class BootstrapScreen(
         if (rawDisplayInsetsPx == raw) return
         rawDisplayInsetsPx = raw
         val nextSafe = recomputeDisplaySafeInsets()
-        if (presentationReady && nextSafe && inGameScreen.hasSession) {
-            inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+        if (presentationReady && nextSafe) {
+            cancelStageFocusAndDropdowns()
+            if (inGameScreen.hasSession) inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
             updateHud()
         }
     }
@@ -134,7 +136,12 @@ class BootstrapScreen(
         } else {
             DisplaySafeInsets.ZERO
         }
-        if (next == displaySafeInsets) return false
+        val shell = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
+            DisplaySafeInsets.fromShellPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        } else DisplaySafeInsets.ZERO
+        if (next == displaySafeInsets && shell == activeDisplaySafeInsets) return false
+        activeDisplaySafeInsets = shell
+        outGameShell.invalidate()
         displaySafeInsets = next
         return true
     }
@@ -645,6 +652,11 @@ class BootstrapScreen(
         outGameShell.invalidate()
     }
 
+    var thermalStatus: Int? = null
+    val frameRateLimit: FrameRateLimit get() = effectiveSettingsStore.effective.frameRateLimit
+    var applyDesktopLimit: ((Int) -> Unit)? = null
+    private var lastLimit: FrameRateLimit? = null
+    private val avoidance = AvoidancePolicy(isAndroidPlatform, Runtime.getRuntime().availableProcessors())
     private var frameGl: FrameGlCounters? = null
 
     override fun render() {
@@ -663,6 +675,13 @@ class BootstrapScreen(
             battlefieldHeight = battlefieldHeight,
         )
 
+        if (frameRateLimit != lastLimit) {
+            lastLimit = frameRateLimit
+            applyDesktopLimit?.invoke(frameRateLimit.fps)
+        }
+        hotspotProfiler.sampleThermal(thermalStatus)
+        inGameScreen.session?.avoidanceThreads = if (applyDesktopLimit != null) 1 else
+            avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
         val profilingMatchFrame = try {
             inGameScreen.stepSimulation(paused || saveControls.open, launchCoordinator.loading, launchCoordinator.generation)
         } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
@@ -752,6 +771,7 @@ class BootstrapScreen(
             StartupPage.MAPS -> OutGameShellModule.Page.MAPS
         }
         outGameShell.syncIfNeeded(
+            activeDisplaySafeInsets = activeDisplaySafeInsets,
             stage = stage,
             stageWidth = viewport.worldWidth,
             stageHeight = viewport.worldHeight,

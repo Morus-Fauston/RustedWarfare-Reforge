@@ -91,7 +91,7 @@ class AndroidMinSdk26BytecodeApiGuardTest {
     object Api26BytecodeScanner {
         const val MIN_SDK: Int = 26
         private const val SYMBOL_RESOURCE = "android-api26-symbols.txt.gz"
-        private const val ANDROID_LAUNCHER_CLASS = "com/rustedwarfare/reforge/android/AndroidLauncher.class"
+        private const val PLATFORM_BRIDGE_CLASS = "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class"
 
         private val GUARDED_PREFIXES = listOf(
             "java/",
@@ -122,24 +122,40 @@ class AndroidMinSdk26BytecodeApiGuardTest {
 
         /**
          * Strict `(classFile, finding)` allowlist for framework APIs explicitly protected behind
-         * `if (Build.VERSION.SDK_INT >= VERSION_CODES.P / VERSION_CODES.S)` inside `AndroidLauncher`.
+         * `sdk = Build.VERSION.SDK_INT, API 28 / 29 / 30 / 31` inside `AndroidPlatformBridge`.
          * Note: `DeclarationType` findings (`super_class`, `interfaces`, `fields[]`, `methods[]`
-         * signatures) are NEVER allowlisted even in `AndroidLauncher.class`, ensuring ART class
+         * signatures) are NEVER allowlisted even in `AndroidPlatformBridge.class`, ensuring ART class
          * verification on Android 8.0 (API 26–27) never encounters an unresolved signature type.
          */
         val EXPLICIT_SDK_GATED_ALLOWLIST: Set<Pair<String, String>> = setOf(
-            ANDROID_LAUNCHER_CLASS to "Class android/view/DisplayCutout",
-            ANDROID_LAUNCHER_CLASS to "Class android/view/RoundedCorner",
-            ANDROID_LAUNCHER_CLASS to "DescriptorType android/view/DisplayCutout",
-            ANDROID_LAUNCHER_CLASS to "DescriptorType android/view/RoundedCorner",
-            ANDROID_LAUNCHER_CLASS to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
-            ANDROID_LAUNCHER_CLASS to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
-            ANDROID_LAUNCHER_CLASS to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",
-            ANDROID_LAUNCHER_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetBottom()I)",
-            ANDROID_LAUNCHER_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetLeft()I)",
-            ANDROID_LAUNCHER_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetRight()I)",
-            ANDROID_LAUNCHER_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetTop()I)",
-            ANDROID_LAUNCHER_CLASS to "OwnerClass android/view/RoundedCorner (getRadius()I)",
+            PLATFORM_BRIDGE_CLASS to "DescriptorType android/graphics/Insets",
+            PLATFORM_BRIDGE_CLASS to "Method android/view/WindowInsets.getMandatorySystemGestureInsets()Landroid/graphics/Insets;",
+            PLATFORM_BRIDGE_CLASS to "Class android/graphics/Insets",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/graphics/Insets (bottomI)",
+            PLATFORM_BRIDGE_CLASS to "Method android/os/PowerManager.getCurrentThermalStatus()I",
+            PLATFORM_BRIDGE_CLASS to "Class android/os/PowerManager\$OnThermalStatusChangedListener",
+            PLATFORM_BRIDGE_CLASS to "DescriptorType android/os/PowerManager\$OnThermalStatusChangedListener",
+            PLATFORM_BRIDGE_CLASS to "Method android/os/PowerManager.addThermalStatusListener(Landroid/os/PowerManager\$OnThermalStatusChangedListener;)V",
+            PLATFORM_BRIDGE_CLASS to "Method android/os/PowerManager.removeThermalStatusListener(Landroid/os/PowerManager\$OnThermalStatusChangedListener;)V",
+            PLATFORM_BRIDGE_CLASS to "Class android/os/PerformanceHintManager",
+            PLATFORM_BRIDGE_CLASS to "DescriptorType android/os/PerformanceHintManager\$Session",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/os/PerformanceHintManager (createHintSession([IJ)Landroid/os/PerformanceHintManager\$Session;)",
+            PLATFORM_BRIDGE_CLASS to "Class android/os/PerformanceHintManager\$Session",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/os/PerformanceHintManager\$Session (updateTargetWorkDuration(J)V)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/os/PerformanceHintManager\$Session (reportActualWorkDuration(J)V)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/os/PerformanceHintManager\$Session (close()V)",
+            PLATFORM_BRIDGE_CLASS to "Class android/view/DisplayCutout",
+            PLATFORM_BRIDGE_CLASS to "Class android/view/RoundedCorner",
+            PLATFORM_BRIDGE_CLASS to "DescriptorType android/view/DisplayCutout",
+            PLATFORM_BRIDGE_CLASS to "DescriptorType android/view/RoundedCorner",
+            PLATFORM_BRIDGE_CLASS to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
+            PLATFORM_BRIDGE_CLASS to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
+            PLATFORM_BRIDGE_CLASS to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetBottom()I)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetLeft()I)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetRight()I)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/view/DisplayCutout (getSafeInsetTop()I)",
+            PLATFORM_BRIDGE_CLASS to "OwnerClass android/view/RoundedCorner (getRadius()I)",
         )
 
         fun isGuardedPlatformClass(internalName: String): Boolean =
@@ -517,12 +533,20 @@ class AndroidMinSdk26BytecodeApiGuardTest {
         }
         assertTrue(hits.isEmpty(), "Found API 27+ stdlib calls in cross-platform production sources:\n${hits.joinToString("\n")}")
 
-        // Verify AndroidLauncher preserves explicit SDK_INT >= P and SDK_INT >= S version gates
-        val launcherSource = Files.readAllBytes(
-            repoRoot.resolve("Engine/android/src/main/kotlin/com/rustedwarfare/reforge/android/AndroidLauncher.kt"),
+        // Verify AndroidPlatformBridge preserves explicit SDK_INT >= P and SDK_INT >= S version gates
+        val bridgeSource = Files.readAllBytes(
+            repoRoot.resolve("Engine/android/src/main/kotlin/com/rustedwarfare/reforge/android/AndroidPlatformBridge.kt"),
         ).toString(Charsets.UTF_8)
-        assertTrue(launcherSource.contains("Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P"))
-        assertTrue(launcherSource.contains("Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S"))
+        assertTrue(bridgeSource.contains("private val sdk: Int = android.os.Build.VERSION.SDK_INT"))
+        assertTrue(bridgeSource.contains("sdk >= android.os.Build.VERSION_CODES.P"))
+        for ((method, threshold) in mapOf(
+            "insets" to 28, "requestMode" to 28, "observeThermal" to 29, "closeThermal" to 29,
+            "beginWork" to 31, "finishWork" to 31, "closeHints" to 31,
+        )) {
+            val body = bridgeSource.substringAfter("fun $method(").substringAfter('{').trimStart()
+            assertTrue(body.startsWith("if (sdk < $threshold"), "$method must start with its SDK gate")
+        }
+        assertTrue(bridgeSource.contains("sdk >= android.os.Build.VERSION_CODES.S"))
     }
 
     @Test
@@ -670,9 +694,9 @@ class AndroidMinSdk26BytecodeApiGuardTest {
                 .any { it.contains("Method java/util/List.copyOf(Ljava/util/Collection;)Ljava/util/List;") },
         )
 
-        // 4. Even on AndroidLauncher.class, exposing an API 28 type (DisplayCutout) in a field signature MUST be caught!
+        // 4. Even on AndroidPlatformBridge.class, exposing an API 28 type (DisplayCutout) in a field signature MUST be caught!
         val badLauncherFieldSig = synthesizeJava17ClassBytes(
-            thisClassName = "com/rustedwarfare/reforge/android/AndroidLauncher",
+            thisClassName = "com/rustedwarfare/reforge/android/AndroidPlatformBridge",
             refTag = 10,
             refOwner = "java/lang/Object",
             refName = "<init>",
@@ -680,13 +704,13 @@ class AndroidMinSdk26BytecodeApiGuardTest {
             fieldDescriptor = "Landroid/view/DisplayCutout;",
         )
         val launcherDeclFindings = Api26BytecodeScanner.scanClassBytes(
-            "com/rustedwarfare/reforge/android/AndroidLauncher.class",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class",
             badLauncherFieldSig,
             index,
         )
         assertTrue(
             launcherDeclFindings.any { it.contains("DeclarationType android/view/DisplayCutout") },
-            "DeclarationType on AndroidLauncher.class must never be exempted by SDK_INT local code allowlist: $launcherDeclFindings",
+            "DeclarationType on AndroidPlatformBridge.class must never be exempted by SDK_INT local code allowlist: $launcherDeclFindings",
         )
     }
 

@@ -46,6 +46,15 @@ class SandboxSession(
     )
     private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
     private val context = commandHost.context
+    internal val parallelAvoidanceBatches: Long get() = context.shardedAvoidanceStats().parallelBatches
+    internal var avoidanceThreads: Int
+        get() = context.kinematicsConfig.avoidanceThreads
+        set(count) {
+            if (count != avoidanceThreads) {
+                context.configureKinematics(context.kinematicsConfig.copy(avoidanceThreads = count))
+            }
+        }
+
     private val commandWorld = context.world
     private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence) { nextStep }
 

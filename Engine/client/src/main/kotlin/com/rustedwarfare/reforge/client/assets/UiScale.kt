@@ -51,6 +51,17 @@ internal data class DisplaySafeInsets(
 
     companion object {
         val ZERO: DisplaySafeInsets = DisplaySafeInsets()
+
+        /** Shell pages have interactive controls on both edges, unlike the in-match sidebar. */
+        fun fromShellPixels(raw: RawDisplayInsetsPx, scale: Float): DisplaySafeInsets {
+            if (scale <= 0f || !scale.isFinite()) return ZERO
+            return DisplaySafeInsets(
+                left = maxOf(0, raw.cutoutLeftPx, raw.cornerTopLeftRadiusPx, raw.cornerBottomLeftRadiusPx) / scale,
+                right = maxOf(0, raw.cutoutRightPx, raw.cornerTopRightRadiusPx, raw.cornerBottomRightRadiusPx) / scale,
+                top = raw.cutoutTopPx.coerceAtLeast(0) / scale,
+                bottom = raw.cutoutBottomPx.coerceAtLeast(0) / scale,
+            )
+        }
         const val MAX_SAFE_LEFT_REF: Float = 120f
         const val MAX_SAFE_RIGHT_REF: Float = 16f
         const val MAX_SAFE_VERTICAL_REF: Float = 48f

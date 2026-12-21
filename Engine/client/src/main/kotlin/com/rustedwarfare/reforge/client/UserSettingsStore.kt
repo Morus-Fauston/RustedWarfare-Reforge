@@ -39,6 +39,10 @@ enum class BuiltInUiThemeId(
     }
 }
 
+enum class FrameRateLimit(val fps: Int) {
+    FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
+}
+
 /**
  * Runtime input control preference (`ENG-P024-009` / `ADR-020`):
  * - [AUTO]: desktop always uses keyboard/mouse; Android uses touch unless an external mouse/keyboard is attached.
@@ -236,8 +240,8 @@ data class UserSettings internal constructor(
     internal val hudLayoutDensity: HudLayoutDensity? = null,
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
     internal val minimapDockPosition: MinimapDockPosition? = null,
-    /** Opt-in in-game HUD display cutout / rounded-corner horizontal avoidance (`ADR-023` §6); default `false` for full edge-to-edge layout. */
-    val displaySafeAreaAvoidance: Boolean = false,
+    val displaySafeAreaAvoidance: Boolean = true,
+    val frameRateLimit: FrameRateLimit = FrameRateLimit.FPS_60,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
     val windowEdgeScroll: Boolean = true,
@@ -563,6 +567,7 @@ class UserSettingsStore(
                     s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
                 }
                 .add("displaySafeAreaAvoidance", s.displaySafeAreaAvoidance)
+                .add("frameRateLimit", s.frameRateLimit.name)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
                 .add("windowEdgeScroll", s.windowEdgeScroll)
@@ -701,7 +706,9 @@ class UserSettingsStore(
                     require(v.isString) { "Expected string for 'minimapDockPosition'" }
                     MinimapDockPosition.fromCodeOrNull(v.asString())
                 },
-                displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", false),
+                displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", true),
+                frameRateLimit = FrameRateLimit.entries.firstOrNull { it.name == root.getString("frameRateLimit", "") }
+                    ?: FrameRateLimit.FPS_60,
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

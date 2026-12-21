@@ -149,41 +149,11 @@ class AndroidLauncher : AndroidApplication() {
     private fun detectPlatformFormFactor(config: Configuration = resources.configuration): DeviceFormFactor =
         if (config.smallestScreenWidthDp >= 600) DeviceFormFactor.TABLET else DeviceFormFactor.PHONE
 
+    private val platform = AndroidPlatformBridge()
+
     private fun extractRawDisplayInsets(insets: WindowInsets?): RawDisplayInsetsPx {
-        if (insets == null) return RawDisplayInsetsPx.ZERO
-        var cutL = 0
-        var cutR = 0
-        var cutT = 0
-        var cutB = 0
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            val cutout = insets.displayCutout
-            if (cutout != null) {
-                cutL = cutout.safeInsetLeft
-                cutR = cutout.safeInsetRight
-                cutT = cutout.safeInsetTop
-                cutB = cutout.safeInsetBottom
-            }
-        }
-        var cTL = 0
-        var cTR = 0
-        var cBL = 0
-        var cBR = 0
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            cTL = insets.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
-            cTR = insets.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0
-            cBL = insets.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
-            cBR = insets.getRoundedCorner(android.view.RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
-        }
-        return RawDisplayInsetsPx(
-            cutoutLeftPx = cutL,
-            cutoutRightPx = cutR,
-            cutoutTopPx = cutT,
-            cutoutBottomPx = cutB,
-            cornerTopLeftRadiusPx = cTL,
-            cornerTopRightRadiusPx = cTR,
-            cornerBottomLeftRadiusPx = cBL,
-            cornerBottomRightRadiusPx = cBR,
-        )
+        val p = platform.insets(insets)
+        return RawDisplayInsetsPx(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
     }
 
     private fun dispatchDisplayInsets(raw: RawDisplayInsetsPx) {
@@ -214,26 +184,10 @@ class AndroidLauncher : AndroidApplication() {
         decor.requestApplyInsets()
     }
 
-    private fun applyDisplayCutoutEdgeToEdge() {
-        val win = window ?: return
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            val desiredMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else {
-                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            val attrs = win.attributes
-            if (attrs.layoutInDisplayCutoutMode != desiredMode) {
-                attrs.layoutInDisplayCutoutMode = desiredMode
-                win.attributes = attrs
-            }
-        }
-    }
-
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyDisplayCutoutEdgeToEdge()
+            platform.applyCutout(window)
             window?.decorView?.requestApplyInsets()
         }
     }
@@ -246,7 +200,7 @@ class AndroidLauncher : AndroidApplication() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyDisplayCutoutEdgeToEdge()
+        platform.applyCutout(window)
         val launchIntent = intent
         val transition = LaunchHost()
         preparation = LaunchPreparation({ prepareLaunch(launchIntent, savedInstanceState != null) }, { it.androidEvidence?.close() })
@@ -255,6 +209,7 @@ class AndroidLauncher : AndroidApplication() {
                 disableAudio = false
                 useImmersiveMode = true
             })
+            platform.observeThermal(this)
             if (savedInstanceState == null) receiveView(launchIntent)
         } catch (failure: Throwable) {
             preparation?.close()
@@ -318,6 +273,36 @@ class AndroidLauncher : AndroidApplication() {
         private var transition: StartupTransition? = null
         private var failed = false
         private var first = true
+        private var lastStart = 0L
+        private var requested = -1
+        private var refresh = 60
+        private var nextSample = 0L
+
+        private fun renderFrame(screen: BootstrapScreen) {
+            val fps = screen.frameRateLimit.fps
+            if (requested != fps) {
+                requested = fps
+                nextSample = 0L
+                runOnUiThread { if (!isDestroyed) platform.requestMode(window, fps) }
+            }
+            val now = System.nanoTime()
+            if (nextSample == 0L || now >= nextSample) {
+                // AndroidGraphics.getDisplayMode allocates metrics and mode objects.
+                refresh = Gdx.graphics.displayMode.refreshRate.takeIf { it > 0 } ?: 60
+                nextSample = now + 500_000_000L
+            }
+            val target = if (fps == 0) refresh else minOf(fps, refresh)
+            val period = 1_000_000_000L / target
+            if (fps in 1 until refresh && lastStart != 0L) {
+                val remaining = lastStart + period - System.nanoTime()
+                if (remaining > 0) java.util.concurrent.locks.LockSupport.parkNanos(remaining)
+            }
+            platform.beginWork(this@AndroidLauncher, period)
+            screen.thermalStatus = platform.thermalStatus.takeIf { it >= 0 }
+            lastStart = System.nanoTime()
+            screen.render()
+            platform.finishWork(System.nanoTime() - lastStart)
+        }
 
         override fun render() {
             if (sandbox == null) {
@@ -357,14 +342,14 @@ class AndroidLauncher : AndroidApplication() {
             }
             sandbox?.let { screen ->
                 pendingImports.poll()?.let { input -> screen.receiveExternalFile { openDocument(input) } }
-                screen.render()
+                renderFrame(screen)
             }
         }
 
         override fun resize(width: Int, height: Int) { sandbox?.resize(width, height) }
-        override fun pause() { releaseSplash(); sandbox?.pause() }
+        override fun pause() { platform.closeHints(); requested = -1; lastStart = 0L; releaseSplash(); sandbox?.pause() }
         override fun resume() { sandbox?.resume() }
-        override fun dispose() { releaseSplash(); sandbox?.dispose() }
+        override fun dispose() { platform.closeHints(); releaseSplash(); sandbox?.dispose() }
         private fun releaseSplash() {
             transition?.close()
             transition = null
@@ -425,6 +410,8 @@ class AndroidLauncher : AndroidApplication() {
     override fun onDestroy() {
         preparation?.close()
         unregisterExternalInputListener()
+        platform.closeThermal()
+        platform.closeHints()
         runCatching { window?.decorView?.setOnApplyWindowInsetsListener(null) }
         try { super.onDestroy() }
         finally {
