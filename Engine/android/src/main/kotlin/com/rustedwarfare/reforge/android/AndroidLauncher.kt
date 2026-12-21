@@ -5,8 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.badlogic.gdx.ApplicationAdapter
-import com.rustedwarfare.reforge.client.assets.ExternalDocument
-import com.rustedwarfare.reforge.client.assets.StartupTransition
+import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
+import com.rustedwarfare.reforge.client.BootstrapScreen.StartupTransition
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.hardware.input.InputManager

@@ -39,10 +39,6 @@ enum class BuiltInUiThemeId(
     }
 }
 
-enum class FrameRateLimit(val fps: Int) {
-    FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
-}
-
 /**
  * Runtime input control preference (`ENG-P024-009` / `ADR-020`):
  * - [AUTO]: desktop always uses keyboard/mouse; Android uses touch unless an external mouse/keyboard is attached.
@@ -260,6 +256,10 @@ data class UserSettings internal constructor(
     /** Known external content pack directory/manifest paths keyed by pack ID. */
     val knownContentPackPaths: Map<String, String> = emptyMap(),
 ) {
+    enum class FrameRateLimit(val fps: Int) {
+        FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
+    }
+
     fun optionsForPack(packId: String): Map<String, String> {
         val stored = resourcePackOptions[packId].orEmpty()
         return if (packId == BASE_RESOURCE_PACK_ID) {
@@ -707,8 +707,8 @@ class UserSettingsStore(
                     MinimapDockPosition.fromCodeOrNull(v.asString())
                 },
                 displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", true),
-                frameRateLimit = FrameRateLimit.entries.firstOrNull { it.name == root.getString("frameRateLimit", "") }
-                    ?: FrameRateLimit.FPS_60,
+                frameRateLimit = UserSettings.FrameRateLimit.entries.firstOrNull { it.name == root.getString("frameRateLimit", "") }
+                    ?: UserSettings.FrameRateLimit.FPS_60,
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
                 cameraZoomSensitivity = optFloat("cameraZoomSensitivity", 1.0f),
                 windowEdgeScroll = optBoolean("windowEdgeScroll", true),

@@ -9,7 +9,7 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.utils.Align
 
 /** GL-thread-only first frame. Does not depend on the installed packs or settings store. */
-class StartupTransition(private val chinese: Boolean) : AutoCloseable {
+internal class StartupTransitionRenderer(private val chinese: Boolean) : AutoCloseable {
     private val waiting = if (chinese) "正在准备游戏资源…" else "Preparing game assets..."
     private val failure = if (chinese) "资源准备失败，请检查存储空间并重启游戏" else "Setup failed. Check storage and restart."
     private val batch = SpriteBatch()

@@ -57,6 +57,11 @@ class BootstrapScreen(
     private var initialReplay: Path? = null,
     benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
 ) : ApplicationAdapter() {
+    class StartupTransition(chinese: Boolean) : AutoCloseable {
+        private val renderer = StartupTransitionRenderer(chinese)
+        fun draw(failed: Boolean) = renderer.draw(failed)
+        override fun close() = renderer.close()
+    }
     internal enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
 
     internal val clientEvidence: ClientEvidence get() = evidence
@@ -216,6 +221,10 @@ class BootstrapScreen(
     }
     var chooseExternalFile: () -> Unit = {}
     internal val imports = BootstrapImports(this, visualSettings)
+    /** The import worker opens streams without exposing platform URIs or paths to pack readers. */
+    class ExternalDocument(
+        val name: String, val open: () -> java.io.InputStream, val thumbnail: (() -> java.io.InputStream?)? = null,
+    )
     fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
 
     internal val packState = ContentPackSelectionSession()
@@ -635,13 +644,13 @@ class BootstrapScreen(
     var shareDiagnostics: ((Path) -> Unit)? = null
     internal val benchmark = BenchmarkController(this)
     fun requestBenchmark(original: Boolean, seed: Long, steps: Int, fps: Int, receipt: (Path?) -> Unit) {
-        benchmark.request(SeaBenchmark(original, seed, steps, FrameRateLimit.entries.single { it.fps == fps }, receipt))
+        benchmark.request(SeaBenchmark(original, seed, steps, UserSettings.FrameRateLimit.entries.single { it.fps == fps }, receipt))
     }
 
     var thermalStatus: Int? = null
-    val frameRateLimit: FrameRateLimit get() = benchmark.userSettings().frameRateLimit
+    val frameRateLimit: UserSettings.FrameRateLimit get() = benchmark.userSettings().frameRateLimit
     var applyDesktopLimit: ((Int) -> Unit)? = null
-    private var lastLimit: FrameRateLimit? = null
+    private var lastLimit: UserSettings.FrameRateLimit? = null
     private val avoidance = AvoidancePolicy(isAndroidPlatform, Runtime.getRuntime().availableProcessors())
     private var frameGl: FrameGlCounters? = null
 

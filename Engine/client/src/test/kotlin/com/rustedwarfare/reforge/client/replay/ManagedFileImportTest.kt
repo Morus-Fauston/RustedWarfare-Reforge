@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.replay
+import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
 
 import com.rustedwarfare.reforge.client.assets.*
 import java.io.ByteArrayOutputStream

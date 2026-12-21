@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color

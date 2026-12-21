@@ -121,7 +121,7 @@ class ManagedImportCaptureTest {
                                 profile?.profileId ?: "public", profile?.identity ?: "public",
                             ))
                             for (lang in UiLanguage.entries) {
-                                com.rustedwarfare.reforge.client.assets.StartupTransition(lang == UiLanguage.ZH).use {
+                                com.rustedwarfare.reforge.client.BootstrapScreen.StartupTransition(lang == UiLanguage.ZH).use {
                                     it.draw(false)
                                     snap("loading-${lang.code}")
                                     it.draw(true)

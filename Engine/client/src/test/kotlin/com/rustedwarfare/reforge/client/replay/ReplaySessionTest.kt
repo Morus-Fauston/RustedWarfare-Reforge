@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.replay
+import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
 
 import com.rustedwarfare.reforge.client.save.*
 import com.rustedwarfare.reforge.core.sim.replay.*

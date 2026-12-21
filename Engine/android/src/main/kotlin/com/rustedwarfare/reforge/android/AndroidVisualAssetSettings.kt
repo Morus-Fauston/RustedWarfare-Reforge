@@ -7,7 +7,7 @@ import com.rustedwarfare.reforge.client.assets.ContentPackChoice
 import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
 import com.rustedwarfare.reforge.client.assets.ResourceImageLayer
 import com.rustedwarfare.reforge.client.assets.ResourcePackSelectionCodec
-import com.rustedwarfare.reforge.client.assets.readManagedResources
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 import com.rustedwarfare.reforge.client.assets.ResourceImageComposer
 import com.rustedwarfare.reforge.client.assets.ResourceImagePreparation
 import com.rustedwarfare.reforge.client.assets.ResourcePackMetadata
@@ -56,7 +56,7 @@ class AndroidVisualAssetSettings(
     }
     override val initialError: String? = saved.exceptionOrNull()?.message
 
-    override fun checkImagePack(path: Path) = readManagedResources(
+    override fun checkImagePack(path: Path) = PreparedImagePack.readManaged(
         if (Files.isDirectory(path)) listOf("pack.json", "pack.hjson").map(path::resolve).single { Files.isRegularFile(it) }
         else path,
     )

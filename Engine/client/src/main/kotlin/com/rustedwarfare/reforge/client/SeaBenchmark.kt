@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.client.UserSettings.FrameRateLimit
 
 import com.badlogic.gdx.Gdx
 import com.rustedwarfare.reforge.client.assets.UiStrings

@@ -300,9 +300,9 @@ fun main(args: Array<String>) {
     }
 }
 
-internal fun desktopDocument(path: Path): com.rustedwarfare.reforge.client.assets.ExternalDocument {
+internal fun desktopDocument(path: Path): com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument {
     val name = path.fileName.toString()
-    return com.rustedwarfare.reforge.client.assets.ExternalDocument(name, { Files.newInputStream(path) }) {
+    return com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument(name, { Files.newInputStream(path) }) {
         val companion = path.resolveSibling(name.substringBeforeLast('.') + "_map.png")
         if (Files.isRegularFile(companion, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.newInputStream(companion) else null
     }

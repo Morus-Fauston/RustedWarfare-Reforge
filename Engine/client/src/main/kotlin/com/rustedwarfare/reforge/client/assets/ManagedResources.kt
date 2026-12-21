@@ -8,7 +8,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 /** Managed mobile packs are immutable generations. No platform image decoder or GL object is needed here. */
-fun readManagedResources(manifest: Path): PreparedImagePack {
+internal fun readManagedResources(manifest: Path): PreparedImagePack {
     val root = manifest.parent
     require(root.toRealPath() == root && manifest.fileName.toString() in setOf("pack.json", "pack.hjson"))
     val inputs = linkedMapOf<Path, ContentSourceIdentity>()

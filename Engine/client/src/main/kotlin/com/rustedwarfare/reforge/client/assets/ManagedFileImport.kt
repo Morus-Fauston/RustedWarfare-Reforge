@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
 
 import com.rustedwarfare.reforge.client.ReforgeVersion
 import com.rustedwarfare.reforge.client.replay.ReplayArchive
@@ -10,13 +11,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.UUID
-
-/** No host file path or URI reaches the pack readers. Openers run on the import worker. */
-class ExternalDocument(
-    val name: String,
-    val open: () -> InputStream,
-    val thumbnail: (() -> InputStream?)? = null,
-)
 
 internal enum class ManagedKind(val folder: String) {
     CONTENT("mods"), RESOURCE("resourcepacks"), MAP("maps"), REPLAY("replays"),

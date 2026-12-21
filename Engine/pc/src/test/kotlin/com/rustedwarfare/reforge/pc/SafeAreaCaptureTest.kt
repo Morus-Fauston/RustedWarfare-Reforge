@@ -251,7 +251,7 @@ class SafeAreaCaptureTest {
                                 }
                                 13 -> {
                                     snap("sandbox-left")
-                                    for (value in com.rustedwarfare.reforge.client.FrameRateLimit.entries) {
+                                    for (value in com.rustedwarfare.reforge.client.UserSettings.FrameRateLimit.entries) {
                                         settings.update { it.copy(frameRateLimit = value) }
                                         screen.render()
                                         if (value.fps == 30) {
