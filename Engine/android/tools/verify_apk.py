@@ -18,10 +18,97 @@ EXPECTED_MIPMAP_DENSITIES = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
 EXPECTED_MIPMAP_NAMES = ("ic_launcher.png", "ic_launcher_round.png")
 
 
-def _has_res_entry(entries: set[str], folder_prefix: str, filename: str) -> bool:
-    """Match an AAPT2 packaged resource entry allowing optional version qualifiers (e.g. -v4)."""
-    pattern = re.compile(rf"^res/{re.escape(folder_prefix)}(?:-[^/]+)?/{re.escape(filename)}$")
-    return any(pattern.match(entry) for entry in entries)
+ABIS = ("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+
+
+def resource_icons(aapt2: Path, apk: Path, badging: str, entries: set[str]) -> dict:
+    # AGP optimizes physical resource filenames. Resolve logical names through resources.arsc.
+    dump = subprocess.run([str(aapt2), "dump", "resources", str(apk)], capture_output=True,
+                          text=True, encoding="utf8", errors="replace", check=True, timeout=120).stdout
+    icons = {}
+    current = None
+    for line in dump.splitlines():
+        if line.strip().startswith(("resource ", "type ")):
+            current = None
+            match = re.search(r"resource 0x[0-9a-f]+ ((?:mipmap|drawable)/ic_launcher\w*)", line)
+            if match:
+                current = match.group(1)
+        if current:
+            match = re.search(r"\(([^)]*)\) \(file\) (res/\S+)", line)
+            if match and match.group(2) in entries:
+                qualifier = match.group(1).split('-')[0]
+                icons[current, qualifier] = match.group(2)
+    adaptive = all(icons.get((folder.split('-')[0] + '/' + Path(name).stem,
+                              'anydpi' if folder.startswith('mipmap') else ''), '').endswith('.xml')
+                   for folder, name in EXPECTED_ADAPTIVE_XMLS)
+    legacy = all(icons.get(('mipmap/' + Path(name).stem, density), '').endswith('.png')
+                 for density in EXPECTED_MIPMAP_DENSITIES for name in EXPECTED_MIPMAP_NAMES)
+    launcher = {path for (key, _), path in icons.items() if key == 'mipmap/ic_launcher'}
+    paths = set(re.findall(r"^application-icon[^:]*:'([^']+)'", badging, re.M))
+    if not adaptive or not legacy or not paths or not paths.issubset(launcher):
+        raise ValueError('Official launcher icons missing from the packaged resource table')
+    return icons
+
+
+def verify_signature(apk: Path, aapt2: Path, optimized: bool) -> str:
+    result = subprocess.run([
+        "java", "-jar", str(aapt2.parent / "lib/apksigner.jar"), "verify", "--verbose", "--print-certs", str(apk),
+    ], capture_output=True, text=True, encoding="utf8", errors="replace", check=True, timeout=120)
+    for version in (("v2", "v3") if optimized else ("v2",)):
+        if not re.search(rf"^Verified using {version} scheme .*: true\s*$", result.stdout, re.M):
+            raise ValueError("APK signature missing " + version)
+    hashes = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$", result.stdout, re.M)
+    if len(hashes) != 1:
+        raise ValueError("Expected one verified signing identity")
+    return hashes[0].lower()
+
+
+def verify_variant(apk: Path, aapt2: Path, variant: str):
+    xml = subprocess.run([str(aapt2), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"],
+                         capture_output=True, text=True, encoding="utf8", errors="replace", check=True, timeout=120).stdout
+    def enabled(attr, body):
+        return bool(re.search(rf":{attr}\([^)]*\)=(?:true|0xffffffff)\s*$", body, re.M))
+
+    if "E: application" not in xml or enabled("debuggable", xml) != (variant == "debug"):
+        raise ValueError("Unexpected debuggable manifest state")
+    _, tag, attrs = xml.partition("E: profileable")
+    attrs = attrs.split("E:", 1)[0]
+    if bool(tag) != (variant == "profileable") or (tag and not (enabled("shell", attrs) and enabled("enabled", attrs))):
+        raise ValueError("Unexpected shell profiling state")
+
+
+def verify_delivery(apk: Path, aapt2: Path, variant: str, abi: str | None, private: bool) -> dict:
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "verify_release.py"
+    spec = importlib.util.spec_from_file_location("verify_release", path)
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    optimized = variant != "debug"
+    verify_variant(apk, aapt2, variant)
+    certificate = verify_signature(apk, aapt2, optimized)
+    with zipfile.ZipFile(apk) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)) or archive.testzip() is not None:
+            raise ValueError("Corrupt or duplicate APK entries")
+        actual = {n.split('/')[1] for n in names if n.startswith('lib/') and n.endswith('.so')}
+        if actual != ({abi} if abi else set(ABIS)):
+            raise ValueError(f"Wrong ABI set {actual}")
+        for suffix in ("zip", "sha256"):
+            if ("assets/bundled-original-visuals." + suffix in names) != private:
+                raise ValueError("Unexpected private assets")
+        required = ("fonts/JetBrainsMono-Regular.ttf", "fonts/NotoSansSC-Bold.otf", "fonts/NotoSansSC-Regular.otf",
+                    "assets/licenses/OFL-1.1-JetBrainsMono.txt", "assets/licenses/OFL-1.1-NotoSansSC.txt",
+                    "com/badlogic/gdx/utils/lsans-15.fnt", "com/badlogic/gdx/utils/lsans-15.png",
+                    "assets/licenses/Apache-2.0.txt", "assets/licenses/THIRD-PARTY-NOTICES.txt")
+        if any(not archive.getinfo(name).file_size for name in required):
+            raise ValueError("Empty font or license")
+        sounds = [name for name in names if name.startswith("sounds/") and name.endswith(".wav")]
+        if len(sounds) < 36 or any(not archive.read(name).startswith(b"RIFF") for name in sounds):
+            raise ValueError("Missing packaged sound")
+    classes = release.check_archive(apk, release.fixture_classes(), "apk", optimized=optimized)
+    return {"certificateSha256": certificate, "variant": variant, "classes": classes,
+            "abis": sorted(actual), "r8AndBaseline": optimized}
+
 
 
 def load_protected_original_hashes(repo_root: Path) -> set[str]:
@@ -61,7 +148,9 @@ def load_protected_original_hashes(repo_root: Path) -> set[str]:
     return hashes
 
 
-def verify(apk: Path, aapt2: Path, repo_root: Path | None = None) -> dict:
+def verify(apk: Path, aapt2: Path, repo_root: Path | None = None, *,
+           variant: str = "release", abi: str | None = None, private: bool = False) -> dict:
+    delivery = verify_delivery(apk, aapt2, variant, abi, private)
     badging = subprocess.run(
         [str(aapt2), "dump", "badging", str(apk)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
@@ -77,21 +166,7 @@ def verify(apk: Path, aapt2: Path, repo_root: Path | None = None) -> dict:
         entries = set(archive.namelist())
         dex = b"".join(archive.read(name) for name in entries if name.endswith(".dex"))
 
-        adaptive_icons_ok = all(
-            _has_res_entry(entries, folder, fname) for folder, fname in EXPECTED_ADAPTIVE_XMLS
-        )
-        legacy_mipmaps_ok = all(
-            _has_res_entry(entries, f"mipmap-{density}", fname)
-            for density in EXPECTED_MIPMAP_DENSITIES
-            for fname in EXPECTED_MIPMAP_NAMES
-        )
-        badging_has_custom_icon = (
-            "sym_def_app_icon" not in badging.stdout
-            and any(
-                line.startswith("application-icon") and "ic_launcher" in line
-                for line in badging.stdout.splitlines()
-            )
-        )
+        icons = resource_icons(aapt2, apk, badging.stdout, entries)
 
         if protected_hashes:
             for name in sorted(entries):
@@ -117,14 +192,15 @@ def verify(apk: Path, aapt2: Path, repo_root: Path | None = None) -> dict:
             ),
             "no_original_sandbox_assets": not any("/Rusted Warfare/" in entry or entry.endswith("/game-lib.jar")
                                                    for entry in entries),
-            "official_launcher_icon_badging": badging_has_custom_icon,
-            "official_adaptive_and_monochrome_icons": adaptive_icons_ok,
-            "official_legacy_mipmap_icons": legacy_mipmaps_ok,
+            "official_launcher_icon_badging": bool(icons),
+            "official_adaptive_and_monochrome_icons": bool(icons),
+            "official_legacy_mipmap_icons": bool(icons),
             "zero_original_protected_hash_collisions": len(protected_hashes) >= 700 and len(collisions) == 0,
         }
-        for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
+        for abi in delivery["abis"]:
             checks[f"native_{abi}"] = f"lib/{abi}/libgdx.so" in entries
     return {
+        "delivery": delivery,
         "apk": str(apk.resolve()), "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
         "size": apk.stat().st_size, "checks": checks,
         "protectedOriginalHashCount": len(protected_hashes),
@@ -139,8 +215,11 @@ def main() -> int:
     parser.add_argument("apk", type=Path)
     parser.add_argument("--aapt2", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--variant", choices=("debug", "release", "profileable"), default="release")
+    parser.add_argument("--abi", choices=ABIS)
+    parser.add_argument("--private", action="store_true")
     args = parser.parse_args()
-    result = verify(args.apk, args.aapt2)
+    result = verify(args.apk, args.aapt2, variant=args.variant, abi=args.abi, private=args.private)
     rendered = json.dumps(result, indent=2)
     if args.output:
         args.output.write_text(rendered, encoding="utf-8")
