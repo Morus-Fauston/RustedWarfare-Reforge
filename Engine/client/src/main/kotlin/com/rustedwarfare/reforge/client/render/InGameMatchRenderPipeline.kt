@@ -71,36 +71,42 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
             TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
-            batch.begin()
-            g.drawTerrain(batch, current.frame, settings.fogEffectMode, paused = simFrozen, deltaSec = frameDt)
-            if (profilingMatchFrame) {
-                batch.flush()
-                screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
-            }
-            val entStart = if (profilingMatchFrame) System.nanoTime() else 0L
             val linePreviewItems = screen.mapInput.touchLinePlacementPreview?.items.orEmpty()
             val singlePreviewForRender = if (linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
-            g.drawEntities(batch, current.frame, singlePreviewForRender, current.selectedIds)
-            TacticalBattlefieldOverlay.drawConstructionGhosts(
-                batch = batch,
-                session = current,
-                projection = g.projection,
-                activePreview = singlePreviewForRender,
-                spriteProvider = { g.unitBodyRegion(it) },
-                stampPreview = screen.mapInput.blueprintStampPreview,
-                rebuildMode = screen.mapInput.blueprintRebuildMode,
-                ghostDrawer = g.createBuildingGhostDrawer(batch),
-                linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
-            )
-            batch.end()
-            screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
-                g.drawGroundActionAreaFill(shapes, preview)
+            val entStart: Long
+            batch.shader = g.playerColorShader
+            try {
+                batch.begin()
+                g.drawTerrain(batch, current.frame, settings.fogEffectMode, paused = simFrozen, deltaSec = frameDt)
+                if (profilingMatchFrame) {
+                    batch.flush()
+                    screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
+                }
+                entStart = if (profilingMatchFrame) System.nanoTime() else 0L
+                g.drawEntities(batch, current.frame, singlePreviewForRender, current.selectedIds)
+                TacticalBattlefieldOverlay.drawConstructionGhosts(
+                    batch = batch,
+                    session = current,
+                    projection = g.projection,
+                    activePreview = singlePreviewForRender,
+                    spriteProvider = { g.unitBodyRegion(it) },
+                    stampPreview = screen.mapInput.blueprintStampPreview,
+                    rebuildMode = screen.mapInput.blueprintRebuildMode,
+                    ghostDrawer = g.createBuildingGhostDrawer(batch),
+                    linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
+                )
+                screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
+                    batch.end()
+                    g.drawGroundActionAreaFill(shapes, preview)
+                    batch.begin()
+                }
+                g.drawHealthBarFills(batch, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
+                batch.end()
+            } finally {
+                batch.shader = null
             }
             Gdx.gl.glEnable(GL20.GL_BLEND)
             Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            g.drawHealthBarFills(shapes, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
-            shapes.end()
             shapes.begin(ShapeRenderer.ShapeType.Line)
             g.drawOverlay(
                 shapes, current.frame, current.selectedIds, screen.mapInput.box,

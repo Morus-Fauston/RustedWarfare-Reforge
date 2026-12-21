@@ -1,6 +1,15 @@
 package com.rustedwarfare.reforge.pc
 
 import org.junit.jupiter.api.Tag
+import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer
+import com.rustedwarfare.reforge.client.render.*
+import com.rustedwarfare.reforge.core.sim.Player
+import com.rustedwarfare.reforge.core.sim.PlayerControl
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.UnitSpawn
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
@@ -128,6 +137,181 @@ class CrossSeaProfileTest {
         if (original != null) assertTrue(json["visualAssets"].getString("source") == VisualAssetSource.ORIGINAL.value)
     }
 
+    @Test fun mixedFleet(@org.junit.jupiter.api.io.TempDir output: Path) {
+        drawFleet(output) { graphics, frame, batch, _ ->
+            batch.begin()
+            graphics.drawHealthBarFills(batch, frame, setOf("shield"), true)
+            batch.end()
+            assertTrue(batch.renderCalls == 1, "All bars must share a texture")
+        }
+    }
+
+    internal fun drawFleet(
+        output: Path,
+        bars: (SandboxGraphics, SandboxFrame, SpriteBatch, ShapeRenderer) -> Unit,
+    ) {
+        val root = sequenceOf(Path.of(""), Path.of(".."), Path.of("../.."))
+            .map { it.toAbsolutePath().normalize() }.first { Files.isDirectory(it.resolve("Engine/core/src")) }
+        val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
+        val scenario = mixedScene(entry.buildScenario(pack.units))
+        ResourceImagePackApplicationFixture().use { fixture ->
+            val args = if (original != null) arrayOf("--original-assets", original.toString()) else emptyArray()
+            val backend = PcVisualAssetSettings(fixture.store, fixture.cache, root, WindowsLaunchOptions.parse(args, root))
+            val visuals = backend.prepare(backend.initialSelection)
+            if (original != null) check(visuals.selection.source == VisualAssetSource.ORIGINAL)
+            val resources = SandboxRenderResources.from(scenario).withVisuals(visuals)
+            SandboxSession(scenario).use { session ->
+                repeat(200) {
+                    if (session.observation.projectiles.count { it.beam != null } < 2) session.tick()
+                }
+                val frame = session.frame
+                check(BeamPresentation.project(frame.observation, resources).size >= 2)
+                check(frame.observation.units.any { it.unitId == "shield" && it.shield != null })
+                check(frame.observation.units.map { it.ownerPlayerId }.toSet().size == 6)
+                val config = Lwjgl3ApplicationConfiguration().apply {
+                    setWindowedMode(1440, 960)
+                    setInitialVisible(false)
+                    useVsync(false)
+                }
+                val failure = AtomicReference<Throwable>()
+                Lwjgl3Application(object : ApplicationAdapter() {
+                    override fun create() {
+                        try {
+                            SandboxGraphics.load(resources, root, fullBattlefield = true).use { graphics ->
+                                val parts = UnitSceneProjector.projectScene(frame.observation, resources, graphics.projection)
+                                    .unitsByLayer.flatten()
+                                check(parts.any { it.mechLegs.isNotEmpty() })
+                                check(parts.any { it.rotor != null })
+                                check(parts.any { it.shadows.isNotEmpty() })
+                                check(parts.any { it.turrets.isNotEmpty() })
+                                val metrics = captureFleet(output, graphics, frame, resources, bars)
+                                Files.writeString(output.resolve("fleet.txt"),
+                                    "${visuals.selection.source} ${visuals.profileId} ${visuals.identity} " +
+                                        "step=${frame.observation.stepIndex} ${Gdx.gl.glGetString(GL20.GL_RENDERER)}\n$metrics")
+                            }
+                        } catch (error: Throwable) {
+                            failure.set(error)
+                        } finally {
+                            Gdx.app.exit()
+                        }
+                    }
+                }, config)
+                failure.get()?.let { throw it }
+            }
+        }
+    }
+
+    private fun mixedScene(base: Scenario): Scenario {
+        val players = (1..6).map { Player("p$it", if (it == 1) PlayerControl.LOCAL else PlayerControl.NONE, "t$it") }
+        val units = buildList {
+            for (i in 1..6) {
+                val y = 470.0 + i * 95
+                for ((type, x) in listOf("mechGun" to 900, "c_tank" to 990, "c_helicopter" to 1100, "gunBoat" to 1440)) {
+                    add(UnitSpawn("$type-$i", "p$i", type, Position(x.toDouble(), y), 20.0, pacifistShowcase = true))
+                }
+            }
+            add(UnitSpawn("legs", "p4", "modularSpider", Position(430.0, 285.0), 45.0, pacifistShowcase = true))
+            add(UnitSpawn("flame", "p3", "mechFlame", Position(555.0, 230.0), 12.0, pacifistShowcase = true))
+            add(UnitSpawn("air", "p5", "c_interceptor", Position(555.0, 345.0), 30.0, pacifistShowcase = true))
+            add(UnitSpawn("shield", "p3", "experimentalHoverTank", Position(1300.0, 855.0), 30.0, pacifistShowcase = true))
+            for (i in 0..2) {
+                val y = 610.0 + i * 190
+                add(UnitSpawn("left$i", "p1", "aaBeamGunship", Position(1960.0, y), 0.0))
+                add(UnitSpawn("right$i", "p2", "aaBeamGunship", Position(2190.0, y), 180.0))
+            }
+        }
+        return base.copy(
+            players = players, units = units, automaticVision = null, matchRulesContract = null,
+            combatContract = checkNotNull(base.combatContract).copy(
+                unitObjectIds = units.mapIndexed { i, unit -> unit.unitId to (100L + i) }.toMap(),
+                nextObjectId = units.size + 200L,
+            ),
+        )
+    }
+
+    private fun captureFleet(
+        output: Path, graphics: SandboxGraphics, frame: SandboxFrame, resources: SandboxRenderResources,
+        bars: (SandboxGraphics, SandboxFrame, SpriteBatch, ShapeRenderer) -> Unit,
+    ): String {
+        val batch = SpriteBatch()
+        val shapes = ShapeRenderer()
+        val metrics = StringBuilder()
+        try {
+            val camera = com.badlogic.gdx.graphics.OrthographicCamera().apply { setToOrtho(false, 960f, 640f) }
+            batch.projectionMatrix = camera.combined
+            shapes.projectionMatrix = camera.combined
+            for ((name, center) in listOf("units" to 1190.0, "beams" to 2075.0, "ghosts" to 480.0, "parts" to 990.0, "layers" to 480.0)) {
+                if (name == "parts" || name == "layers") {
+                    camera.setToOrtho(false, 352f, 235f)
+                    if (name == "layers") {
+                        camera.position.y = 390f
+                        camera.update()
+                    }
+                    batch.projectionMatrix = camera.combined
+                }
+                val focus = when (name) {
+                    "parts" -> Position(center + 304.0, 800.0 - 202.5)
+                    "layers" -> Position(center + 304.0, 320.0)
+                    else -> Position(center, 800.0)
+                }
+                graphics.projection.restoreCamera(MapCamera(focus, 2.5))
+                if (name == "layers") {
+                    val scene = UnitSceneProjector.projectScene(frame.observation, resources, graphics.projection)
+                    for (p in scene.unitsByLayer.flatten().filter { it.unit.unitId in setOf("legs", "air", "flame") }) {
+                        metrics.appendLine("${p.unit.typeId} body=${p.bodyX},${p.bodyY} shadows=${p.shadows}")
+                        for (leg in p.mechLegs) metrics.appendLine("leg ${leg.anchorX},${leg.anchorY} to ${leg.footX},${leg.footY}")
+                    }
+                }
+                Gdx.gl.glClearColor(0.12f, 0.15f, 0.17f, 1f)
+                Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
+                batch.begin()
+                graphics.drawTerrain(batch, frame)
+                batch.flush()
+                val before = batch.renderCalls
+                val raw = Gdx.gl
+                val raw20 = Gdx.gl20
+                val counters = FrameGlCounters(raw)
+                try {
+                    counters.begin()
+                    Gdx.gl = counters
+                    Gdx.gl20 = counters
+                    graphics.drawEntities(batch, frame)
+                    batch.flush()
+                } finally {
+                    Gdx.gl = raw
+                    Gdx.gl20 = raw20
+                }
+                metrics.appendLine("$name entities draws=${counters.draws} textures=${counters.textures} shaders=${counters.shaders}")
+                if (name == "ghosts") {
+                    val drawer = graphics.createBuildingGhostDrawer(batch)
+                    try {
+                        PlacementState.entries.forEachIndexed { i, state ->
+                            check(drawer.drawGhost("landFactory", Position(255.0 + i * 220, 800.0), "p2",
+                                BuildingGhostProjection.tintForPlacementState(state)))
+                        }
+                    } finally {
+                        drawer.end()
+                    }
+                }
+                batch.end()
+                metrics.appendLine("$name calls=${batch.renderCalls - before}")
+                snapshot(output.resolve("$name.png"))
+                if (name == "units") {
+                    Gdx.gl.glEnable(GL20.GL_BLEND)
+                    Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+                    bars(graphics, frame, batch, shapes)
+                    graphics.drawMinimap(shapes, frame, batch)
+                    snapshot(output.resolve("bars.png"))
+                }
+                check(Gdx.gl.glGetError() == GL20.GL_NO_ERROR)
+            }
+        } finally {
+            batch.dispose()
+            shapes.dispose()
+        }
+        return metrics.toString()
+    }
+
     private fun snapshot(path: Path) {
         val pixels = com.badlogic.gdx.graphics.Pixmap.createFromFrameBuffer(0, 0,
             Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
@@ -136,6 +320,31 @@ class CrossSeaProfileTest {
         } finally {
             pixels.dispose()
         }
+    }
+
+    // Diagnostic mode only. Never mix this frame with a timing comparison.
+    private fun traceDraws(output: Path, draw: () -> Unit) {
+        val raw = Gdx.gl
+        val previous = Gdx.gl20
+        val sites = mutableMapOf<String, Int>()
+        val tracer = object : com.badlogic.gdx.graphics.GL20 by raw {
+            override fun glBindTexture(target: Int, texture: Int) {
+                raw.glBindTexture(target, texture)
+                val site = Throwable().stackTrace.asSequence()
+                    .filter { it.className.startsWith("com.rustedwarfare") }
+                    .drop(2).take(3).joinToString("/") { it.className.substringAfterLast('.') + ":" + it.lineNumber }
+                sites[site] = (sites[site] ?: 0) + 1
+            }
+        }
+        try {
+            Gdx.gl = tracer
+            Gdx.gl20 = tracer
+            draw()
+        } finally {
+            Gdx.gl = raw
+            Gdx.gl20 = previous
+        }
+        Files.write(output.resolve("draws.txt"), sites.entries.sortedByDescending { it.value }.map { "${it.value} ${it.key}" })
     }
 
     private fun runWindow(app: BootstrapScreen, output: Path) {
@@ -172,8 +381,14 @@ class CrossSeaProfileTest {
                         Gdx.app.exit()
                     }
                 }
+                private val traceOneFrame = System.getenv("RWRE_SEA_TRACE") == "1"
+
                 override fun render() = guard {
-                    app.render()
+                    if (traceOneFrame && phase == 4 && frames % 60 == 0 && !Files.exists(output.resolve("draws.txt"))) {
+                        traceDraws(output) { app.render() }
+                    } else {
+                        app.render()
+                    }
                     frames++
                     check(System.nanoTime() - start < 180_000_000_000L) { "Timeout at $phase: ${app.automationStatus().keys}" }
                     val session = app.activeMatchSession

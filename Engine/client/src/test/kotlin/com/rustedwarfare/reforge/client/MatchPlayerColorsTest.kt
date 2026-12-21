@@ -96,7 +96,53 @@ class MatchPlayerColorsTest {
         assertFalse(MatchPlayerColors.FRAGMENT_SHADER.contains("#version"))
         assertTrue(MatchPlayerColors.FRAGMENT_SHADER.contains("#ifdef GL_ES"))
         assertTrue(MatchPlayerColors.FRAGMENT_SHADER.contains("precision mediump float;"))
-        assertTrue(MatchPlayerColors.FRAGMENT_SHADER.contains(MatchPlayerColors.UNIFORM_PLAYER_COLOR))
+        assertFalse(MatchPlayerColors.FRAGMENT_SHADER.contains("u_playerColor"))
+        val vertex = MatchPlayerColors.VERTEX_SHADER
+        assertTrue(vertex.contains("v_team"))
+        // Decode before any lowp varying can round the alpha LSB away.
+        assertTrue(vertex.contains("floor(a_color.a * 255.0 + 0.5)"))
+        assertTrue(vertex.contains("if (team > 0.5)"))
+        assertFalse(vertex.contains("floor(v_color.a"))
+        assertTrue(MatchPlayerColors.FRAGMENT_SHADER.contains("varying TEAM_PRECISION vec4 v_team"))
+    }
+
+    @Test fun packedVertexDistinguishesAllTeamModesFromEveryOrdinaryAlpha() {
+        for (alpha in 0..255) {
+            val raw = com.badlogic.gdx.graphics.Color.toFloatBits(255, 0, 255, alpha)
+            assertEquals(0, (raw.toRawBits() ushr 24) and 1)
+        }
+        val colors = MatchPlayerColors.PALETTE_RGB + listOf(0, 0x00ff00, 0xffffff, MatchPlayerColors.NEUTRAL_RGB)
+        for (rgb in colors) {
+            val modes = mutableSetOf<Int>()
+            for (tint in MatchPlayerColors.materials) {
+                val packed = MatchPlayerColors.teamVertex(rgb, tint)
+                assertTrue(packed.isFinite())
+                val abgr = packed.toRawBits()
+                val alpha = abgr ushr 24
+                assertEquals(1, alpha and 1)
+                assertTrue(modes.add(alpha))
+                assertEquals(tint, MatchPlayerColors.materials[alpha / 2])
+                assertEquals(rgb, Integer.reverseBytes(abgr) ushr 8)
+            }
+            assertEquals(12, modes.size)
+        }
+    }
+
+    @Test fun beamBodiesPrecedeAllCapsAndStatusRectsShareOneSprite() {
+        val calls = mutableListOf<String>()
+        BeamPresentation.inPasses(listOf(4, 7, 11)) { item, caps ->
+            calls += (if (caps) "caps" else "beam") + item
+        }
+        assertEquals(listOf("beam4", "beam7", "beam11", "caps4", "caps7", "caps11"), calls)
+        val white = com.badlogic.gdx.graphics.g2d.TextureRegion()
+        val rects = mutableListOf<List<Float>>()
+        com.rustedwarfare.reforge.client.overlay.statusBarRects(white, 7f, 9f, 32f, 4f, 0.5f, 1f) {
+            region, fill, x, y, width, height ->
+            assertTrue(region === white)
+            assertEquals(rects.isNotEmpty(), fill)
+            rects += listOf(x, y, width, height)
+        }
+        assertEquals(listOf(listOf(7f, 9f, 32f, 4f), listOf(8f, 10f, 15f, 2f)), rects)
     }
 
     @Test

@@ -54,11 +54,20 @@ internal class InGameSimulationDriver(
             session: SandboxSession,
             realSeconds: Double,
             canContinueFrame: (Int) -> Boolean,
+            drainPublishedSounds: () -> Unit = {},
             tick: (Boolean) -> Unit,
         ): OfflinePacingFrame {
-            val frame = clock.advanceWithLastFlag(realSeconds, canContinueFrame, tick)
+            var published = session.publishedFrameCount
+            val frame = clock.advanceWithLastFlag(realSeconds, canContinueFrame) { last ->
+                tick(last)
+                if (session.publishedFrameCount != published) {
+                    published = session.publishedFrameCount
+                    drainPublishedSounds()
+                }
+            }
             // An earlier publish says nothing about the last step if the budget cut the frame short.
             session.flushPendingRenderFrame()
+            if (session.publishedFrameCount != published) drainPublishedSounds()
             return frame
         }
 
@@ -222,17 +231,19 @@ internal class InGameSimulationDriver(
                             val simElapsed = System.nanoTime() - simFrameStartNanos
                             canFitStep(completed, simElapsed, frameBudgetNs, current.isMatchFinished, stepClock.rate.multiplier)
                         },
+                        drainPublishedSounds = {
+                            sounds?.let { player ->
+                                val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
+                                player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
+                                if (profilingMatchFrame) {
+                                    hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - sndStart)
+                                }
+                            }
+                        },
                     ) { isLastSubstep ->
                         val publishRender = isLastSubstep || current.requiresPerStepObservation(scriptedCamera != null)
                         current.tick(publishRenderFrame = publishRender)
                         if (publishRender) scriptedCamera?.let(current::updateCamera)
-                        sounds?.let { player ->
-                            val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
-                            player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
-                            if (profilingMatchFrame) {
-                                hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - sndStart)
-                            }
-                        }
                     }
                     if (profilingMatchFrame) hotspotProfiler.addDiscardedSteps(stepClock.discardedSteps)
                 } else {

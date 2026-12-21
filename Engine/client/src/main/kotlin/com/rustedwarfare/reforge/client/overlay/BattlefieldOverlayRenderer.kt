@@ -47,11 +47,12 @@ internal class BattlefieldOverlayRenderer internal constructor(
     }
 
     /**
-     * Draws dark backing troughs and filled health/shield bars in the `ShapeType.Filled` pass,
+     * Draws dark backing troughs and filled health/shield bars with the same atlas pixel,
      * paired with crisp 1px outer borders in [drawOverlay].
      */
     internal fun drawHealthBarFills(
-        shapes: ShapeRenderer,
+        batch: SpriteBatch,
+        white: TextureRegion,
         context: BattlefieldFrameContext,
         selectedIds: Set<String>,
         alwaysShowHealthBars: Boolean = false,
@@ -92,28 +93,27 @@ internal class BattlefieldOverlayRenderer internal constructor(
 
             if (drawHp && health != null && maximum != null && maximum > 0.0) {
                 val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
-                shapes.setColor(0.05f, 0.07f, 0.09f, 0.86f)
-                shapes.rect(bx, by, barW, barH)
-                val ringRgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
-                if (ratio <= 0.28f) {
-                    shapes.setColor(0.94f, 0.30f, 0.24f, 0.96f)
-                } else if (ratio <= 0.58f) {
-                    shapes.setColor(0.95f, 0.74f, 0.24f, 0.96f)
-                } else {
-                    setRgbColor(shapes, ringRgb, 0.96f)
+                val rgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
+                statusBarRects(white, bx, by, barW, barH, ratio, 1f) { region, fill, left, bottom, w, h ->
+                    when {
+                        !fill -> batch.setColor(0.05f, 0.07f, 0.09f, 0.86f)
+                        ratio <= 0.28f -> batch.setColor(0.94f, 0.30f, 0.24f, 0.96f)
+                        ratio <= 0.58f -> batch.setColor(0.95f, 0.74f, 0.24f, 0.96f)
+                        else -> batch.setColor((rgb ushr 16 and 255) / 255f, (rgb ushr 8 and 255) / 255f, (rgb and 255) / 255f, 0.96f)
+                    }
+                    batch.draw(region, left, bottom, w, h)
                 }
-                shapes.rect(bx + 1f, by + 1f, ((barW - 2f) * ratio).coerceAtLeast(0f), (barH - 2f).coerceAtLeast(1f))
             }
             if (drawShield && shield.maximum > 0f) {
-                val sRatio = (shield.current / shield.maximum).coerceIn(0f, 1f)
-                val sy = by + barH + 1.5f
-                val shH = 3f
-                shapes.setColor(0.05f, 0.08f, 0.11f, 0.82f)
-                shapes.rect(bx, sy, barW, shH)
-                shapes.setColor(0.24f, 0.86f, 0.98f, 0.95f)
-                shapes.rect(bx + 1f, sy + 0.5f, ((barW - 2f) * sRatio).coerceAtLeast(0f), (shH - 1f).coerceAtLeast(1f))
+                val ratio = (shield.current / shield.maximum).coerceIn(0f, 1f)
+                statusBarRects(white, bx, by + barH + 1.5f, barW, 3f, ratio, 0.5f) { region, fill, left, bottom, w, h ->
+                    if (fill) batch.setColor(0.24f, 0.86f, 0.98f, 0.95f)
+                    else batch.setColor(0.05f, 0.08f, 0.11f, 0.82f)
+                    batch.draw(region, left, bottom, w, h)
+                }
             }
         }
+        batch.color = Color.WHITE
     }
 
     internal fun drawOverlay(
@@ -441,4 +441,12 @@ internal class BattlefieldOverlayRenderer internal constructor(
             twoSegmentArc: Boolean = false,
         ) = BattlefieldTacticalOverlayRenderer.drawDashedCircle(shapes, cx, cy, radius, dashArcPx, gapArcPx, twoSegmentArc)
     }
+}
+
+internal inline fun statusBarRects(
+    white: TextureRegion, left: Float, bottom: Float, width: Float, height: Float, ratio: Float, insetY: Float,
+    draw: (TextureRegion, Boolean, Float, Float, Float, Float) -> Unit,
+) {
+    draw(white, false, left, bottom, width, height)
+    draw(white, true, left + 1f, bottom + insetY, (width - 2f) * ratio, height - 2f * insetY)
 }
