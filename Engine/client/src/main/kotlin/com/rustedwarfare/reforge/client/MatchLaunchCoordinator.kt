@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.client.save.*
+import com.rustedwarfare.reforge.client.replay.*
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.utils.viewport.ScreenViewport
@@ -254,6 +255,16 @@ internal class MatchLaunchCoordinator(
 
     fun requestLoad() = requestLoad(null)
 
+    fun replay(path: Path) {
+        check(launch.canEdit && !loading)
+        val tape = ReplayArchive.load(path)
+        val pack = packState.choice() ?: builtInSavePack()
+        val maps = listOf(skirmishLobbyState.selectedMap, freeSandboxLobbyState.selectedMap) +
+            OutGameMapCatalog.entries(MapPickerFilter.ALL)
+        val config = launch.configuration.forReplay(tape, pack, maps, visualState?.selection ?: launch.configuration.visuals)
+        requestLoad(null, replay = config)
+    }
+
     // Keep the current world, generation and controls until the loader has rechecked
     // all sources and prepared the replacement. A failed load must leave a playable game.
     private var replacement: SandboxLoad? = null
@@ -309,6 +320,7 @@ internal class MatchLaunchCoordinator(
                 displayName = config.skirmishMapName,
                 skirmishLaunchConfig = config.skirmishLaunchConfig,
                 prepareVisuals = prepare,
+                embeddedTerrain = config.embeddedTerrain,
             )
         } else if (testScenario != null) {
             loader.requestTestScenario(testScenario, prepare)
@@ -329,7 +341,7 @@ internal class MatchLaunchCoordinator(
             visuals = visualState?.selection ?: launch.configuration.visuals,
             contentPack = game.pack, testScenario = null,
             skirmishMapPath = config.tmxPath, skirmishMapName = config.mapDisplayName,
-            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config, resumedMap = game.entry,
+            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config, resumedMap = game.entry, replay = null, embeddedTerrain = null,
         )
     }
 
@@ -340,13 +352,17 @@ internal class MatchLaunchCoordinator(
         return launch.start().copy(resume = game)
     }
 
-    private fun requestLoad(rebuilt: ContentPackChoice?, resume: SavedGame? = null) {
+    private fun requestLoad(rebuilt: ContentPackChoice?, resume: SavedGame? = null, replay: SandboxConfiguration? = null) {
         if (loading) {
             evidence.record("load-request-ignored") { mapOf("generation" to generation, "reason" to "already-loading") }
             return
         }
         try {
-            val request = if (resume != null) {
+            val request = if (replay != null) {
+                qualification.cancel()
+                launch.configure(replay)
+                launch.start()
+            } else if (resume != null) {
                 resumeRequest(resume)
             } else if (launch.canEdit) {
                 if (rebuilt == null) refreshContentQualification() else qualification.cancel()
@@ -364,7 +380,7 @@ internal class MatchLaunchCoordinator(
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
                     catalogScenarioId = catalog?.entry?.id,
                     skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
-                    resumedMap = null,
+                    resumedMap = null, replay = null, embeddedTerrain = null,
                 ))
                 launch.start()
             } else {
@@ -481,7 +497,7 @@ internal class MatchLaunchCoordinator(
         cancelStageFocusAndDropdowns()
         appShell.enterMatch()
         val activated = loaded.contentPack
-        inGameScreen.saveControls?.activated(request, activated)
+        if (request.configuration.replay == null) inGameScreen.saveControls?.activated(request, activated)
         if (outGameShell.screensInitialized) {
             outGameShell.settingsScreen.dismissAllModals()
             outGameShell.settingsScreen.inMatchMode = false
@@ -510,7 +526,7 @@ internal class MatchLaunchCoordinator(
             catalogSelectedByFreeSandbox = false
         }
         launch.exit()
-        launch.configure(launch.configuration.copy(options = launch.configuration.options.copy(deploymentEnabled = false)))
+        launch.configure(launch.configuration.copy(replay = null, embeddedTerrain = null, options = launch.configuration.options.copy(deploymentEnabled = false)))
         if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
         if (visualState?.busy == true) visualState.cancel()
         if (cancelled && !released) appShell.cancelLoading() else appShell.returnToLobby()

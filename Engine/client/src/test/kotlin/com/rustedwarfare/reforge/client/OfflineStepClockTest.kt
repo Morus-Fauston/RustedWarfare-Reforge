@@ -5,6 +5,23 @@ import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.session.*
 
 class OfflineStepClockTest {
+    @Test fun shortSpikesHaveTwoTenthsOfASecondOfCapacityAtEachRate() {
+        for (rate in OfflineRate.entries) {
+            val clock = OfflineStepClock().apply { setRate(rate) }
+            val cap = rate.multiplier * 12.0
+            val limit = if (rate == OfflineRate.OCTUPLE) 12 else 8
+            val frame = clock.advance((cap + 0.25) / (60 * rate.multiplier)) {}
+            assertEquals(OfflinePacingFrame(limit, cap - limit), frame)
+            assertEquals(0.25, clock.discardedSteps, 1e-9)
+            var consumed = limit.toDouble()
+            repeat(12) {
+                consumed += clock.advance(1.0 / 60) {}.executedSteps + clock.discardedSteps
+            }
+            assertEquals(cap + 12 * rate.multiplier, consumed)
+            assertEquals(OfflinePacingFrame(0, 0.0), clock.advance(0.0) {})
+        }
+    }
+
     @Test fun upshift_preserves_fraction_and_rejected_frame_time_never_changes_the_existing_budget() {
         val clock = OfflineStepClock()
         assertEquals(OfflinePacingFrame(0, .5), clock.advance(1.0 / 120) {})
@@ -57,9 +74,9 @@ class OfflineStepClockTest {
         val clock = OfflineStepClock()
         clock.setRate(OfflineRate.QUADRUPLE)
         var completed = 0
-        assertEquals(OfflinePacingFrame(8, 112.0), clock.advance(.5) { completed++ })
+        assertEquals(OfflinePacingFrame(8, 40.0), clock.advance(.5) { completed++ })
         clock.setPaused(true)
-        assertEquals(OfflinePacingFrame(0, 112.0), clock.advance(60.0) { completed++ })
+        assertEquals(OfflinePacingFrame(0, 40.0), clock.advance(60.0) { completed++ })
         assertEquals(8, completed)
         assertEquals(OfflineRate.QUADRUPLE, clock.rate)
         clock.setPaused(false)
@@ -73,8 +90,8 @@ class OfflineStepClockTest {
     @Test fun ordinary_frames_keep_bounded_backlog_but_slowing_discards_old_wall_catchup() {
         val clock = OfflineStepClock()
         clock.setRate(OfflineRate.QUADRUPLE)
-        assertEquals(OfflinePacingFrame(8, 112.0), clock.advance(.5) {})
-        assertEquals(OfflinePacingFrame(8, 104.0), clock.advance(0.0) {})
+        assertEquals(OfflinePacingFrame(8, 40.0), clock.advance(.5) {})
+        assertEquals(OfflinePacingFrame(8, 32.0), clock.advance(0.0) {})
         clock.setRate(OfflineRate.NORMAL)
         assertEquals(OfflinePacingFrame(0, 0.0), clock.advance(0.0) {})
         assertEquals(OfflinePacingFrame(1, 0.0), clock.advance(1.0 / 60) {})
@@ -173,9 +190,102 @@ class OfflineStepClockTest {
                 "4x render frame must materialize full sorted Observation only ONCE on the final substep")
             assertTrue(session.observation.events.any { it.kind == "movement-started" },
                 "Events emitted on intermediate substeps must be preserved in end-of-frame PlayerObservation, got=${session.observation.events}")
+            // A per-step observer can disappear after an intermediate publish
+            // (for example, when the last pending unload has been serviced).
+            val beforeCut = session.publishedFrameCount
+            val firstStep = session.nextStep
+            val elapsedNs = longArrayOf(5_000_000L, 9_500_000L, 11_500_000L)
+            val cut = InGameSimulationDriver.advanceFrame(stepClock, session, 1.0 / 60, { done ->
+                InGameSimulationDriver.canFitStep(done, elapsedNs[done - 1], 16_000_000L)
+            }) { last ->
+                session.tick(publishRenderFrame = last || session.nextStep == firstStep)
+            }
+            assertEquals(OfflinePacingFrame(3, 1.0), cut)
+            assertEquals(firstStep + 2, session.observation.stepIndex)
+            assertEquals(beforeCut + 2, session.publishedFrameCount)
+            InGameSimulationDriver.advanceFrame(stepClock, session, 0.0, { true }) { last ->
+                session.tick(publishRenderFrame = last)
+            }
+            assertEquals(firstStep + 3, session.observation.stepIndex)
+            assertEquals(beforeCut + 3, session.publishedFrameCount)
             assertFalse("observation" in lightweightEvents,
                 "Lightweight non-observation sink must never serialize per-step observations")
         }
+    }
+
+    @Test fun floatFrameDeltasClearRecoveredDebtWithinTenFramesAtFiftyHz() {
+        val clock = OfflineStepClock().apply { setRate(OfflineRate.OCTUPLE) }
+        clock.advanceWithLastFlag(0.5, canContinueFrame = { false }) {}
+        val dt = (1f / 50f).toDouble()
+        var accounted = 0.0
+        repeat(10) {
+            val frame = clock.advance(dt) {}
+            accounted += frame.executedSteps + clock.discardedSteps
+            if (it == 0) assertEquals(95.0 + dt * 480 - 96.0, clock.discardedSteps, 1e-9)
+            else if (it < 9) assertEquals(0.0, clock.discardedSteps)
+            else {
+                assertTrue(frame.pendingSteps < 1.0)
+                assertEquals(95.0 + dt * 480 * 10, accounted + frame.pendingSteps, 1e-9)
+            }
+        }
+    }
+
+    @Test fun predictionReservesPublicationTimeAndHonoursTheSimulationFloor() {
+        val minimum = InGameSimulationDriver.simulationBudget(16_500_000L)
+        assertEquals(1_000_000L, minimum)
+        assertTrue(InGameSimulationDriver.canFitStep(1, 300_000L, minimum))
+        val budget = InGameSimulationDriver.simulationBudget(1_000_000L)
+        assertTrue(InGameSimulationDriver.canFitStep(3, 11_500_000L, budget, target = 8))
+        assertFalse(InGameSimulationDriver.canFitStep(3, 11_500_000L, budget, target = 4))
+        assertTrue(InGameSimulationDriver.canFitStep(7, 13_000_000L, budget))
+        assertFalse(InGameSimulationDriver.canFitStep(7, 13_900_000L, budget))
+    }
+
+    @Test fun replay_tail_does_not_count_empty_callbacks_as_completed_ticks() {
+        val clock = OfflineStepClock()
+        clock.setRate(OfflineRate.OCTUPLE)
+        var remaining = 1
+        val frame = clock.advanceWithLastFlag(1.0 / 60.0, canContinueFrame = { completed ->
+            InGameSimulationDriver.canFitStep(completed, 100L, 10_000_000L, remaining == 0)
+        }) { remaining-- }
+        assertEquals(0, remaining)
+        assertEquals(OfflinePacingFrame(1, 7.0), frame)
+    }
+
+    @Test fun overloaded_frames_keep_progress_and_bound_the_debt_while_reserving_render_time() {
+        val profiler = LiveHotspotProfiler()
+        val clock = OfflineStepClock()
+        clock.setRate(OfflineRate.OCTUPLE)
+        val cold = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
+        assertEquals(17_000_000L - profiler.recentRenderNanos, cold)
+        repeat(120) { i ->
+            profiler.beginMatchFrame()
+            val budget = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
+            if (i > 40) assertTrue(budget in 9_000_000L..9_100_000L)
+            var elapsed = 0L
+            val frame = clock.advanceWithLastFlag(.5, canContinueFrame = { completed ->
+                InGameSimulationDriver.canFitStep(completed, elapsed, budget)
+            }) { elapsed += 18_000_000L }
+            assertEquals(1, frame.executedSteps)
+            assertEquals(95.0, frame.pendingSteps)
+            assertEquals(if (i == 0) 144.0 else 239.0, clock.discardedSteps)
+            profiler.addDiscardedSteps(clock.discardedSteps)
+            profiler.addClientStageNanos(HotspotStage.RENDER_HUD, 5_000_000L)
+            profiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, 3_000_000L)
+            profiler.endMatchFrame(i.toLong(), 1, 95.0, 8, clock.actualMultiplier, 0, 0, 0)
+        }
+        assertEquals(28585.0, profiler.buildSummary().discardedSteps)
+        assertTrue(profiler.toSummaryJson().contains("\"discardedSteps\": 28585.0000"))
+        assertFalse(InGameSimulationDriver.canFitStep(2, 6_500_000L,
+            InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)))
+        assertTrue(InGameSimulationDriver.canFitStep(2, 6_500_000L, cold))
+        assertEquals(12, clock.advance(0.0) {}.executedSteps)
+        assertEquals(0.0, clock.discardedSteps)
+        repeat(6) { assertEquals(12, clock.advance(0.0) {}.executedSteps) }
+        assertEquals(OfflinePacingFrame(11, 0.0), clock.advance(0.0) {})
+        profiler.resetMatch()
+        assertEquals(0.0, profiler.buildSummary().discardedSteps)
+        assertEquals(cold, InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos))
     }
 
     @Test fun frame_budget_guard_guarantees_forward_progress_and_carries_remaining_substeps() {

@@ -4,7 +4,7 @@
 
 # RustedWarfare-Reforge
 
-> **Independent Kotlin RTS Engine & Client (`v0.9.88` · `1.0 RC` Candidate)**<br>
+> **Independent Kotlin RTS Engine & Client (`v0.10.5` · `1.0 RC` Candidate)**<br>
 > 独立 Kotlin 即时战略引擎与多端客户端——不依赖任何原版运行时，离线本地权威模拟，支持外部内容包与可选用户自备素材。有时间我自己重写一下（）这AI自己给我补的README，我都没时间自己去写。
 
 ---
@@ -108,7 +108,7 @@ All building plans live in a player-wide blueprint pool with zero upfront cost u
 | :--- | :--- |
 | `` ` `` or `0` | Full-map no-fog view (`全图无迷雾`) |
 | `1` – `9` | Switch live fog-of-war perspective to seat `1`–`9` |
-| Top Bar `1×` / `2×` / `4×` / `8×` | Simulation speed (`8×` available exclusively in all-AI spectator mode with frame-budget protection) |
+| Top Bar `1×` / `2×` / `4×` / `8×`, `+` / `-` | Select or step through offline simulation speeds in skirmish, sandbox and spectator mode |
 | Top-Left Scoreboard Header | Collapse / expand live per-seat credits, income rate, mobile & building counts |
 | `Left Click` any unit / factory | Read-only inspection of HP, shields, cargo, and active production/upgrade queues |
 
@@ -227,7 +227,7 @@ If you use RustedWarfare-Reforge or `RWRE-Bench v1` in academic work, please cit
 @software{sun_rustedwarfare_reforge,
   author  = {Sun, Sijie},
   title   = {RustedWarfare-Reforge: Headless Deterministic RTS Kinematics and Multi-Agent Research Platform},
-  version = {0.9.88},
+  version = {0.10.5},
   year    = {2026},
   license = {Apache-2.0},
   url     = {https://github.com/Morus-Fauston/RustedWarfare-Reforge}

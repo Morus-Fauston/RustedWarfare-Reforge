@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.runtime.FrozenRows
 import com.rustedwarfare.reforge.core.content.BuildProfile
 import com.rustedwarfare.reforge.core.navigation.*
 import java.math.BigDecimal
@@ -129,20 +130,14 @@ internal class ProductionLedger(
         val current = checkNotNull(preciseBalances)
         val prev = current.getValue(owner)
         if (prev.toRawBits() == nextBalance.toRawBits()) return this
-        val updated = LinkedHashMap<String, Double>((current.size * 4) / 3 + 2)
-        updated.putAll(current)
-        updated[owner] = nextBalance
-        return withTrustedState(preciseBalances = Collections.unmodifiableMap(updated))
+        return withTrustedState(preciseBalances = FrozenRows.replace(current, owner, nextBalance))
     }
 
     private fun withUpdatedIntegerBalance(owner: String, nextBalance: Long): ProductionLedger {
         val current = checkNotNull(integerBalances)
         val prev = current.getValue(owner)
         if (prev == nextBalance) return this
-        val updated = LinkedHashMap<String, Long>((current.size * 4) / 3 + 2)
-        updated.putAll(current)
-        updated[owner] = nextBalance
-        return withTrustedState(integerBalances = Collections.unmodifiableMap(updated))
+        return withTrustedState(integerBalances = FrozenRows.replace(current, owner, nextBalance))
     }
 
     private fun changedQueue(factoryId: String, items: List<PendingFactoryWork>): Map<String, List<PendingFactoryWork>> {
@@ -160,10 +155,7 @@ internal class ProductionLedger(
         val nextList = ArrayList<PendingFactoryWork>(items.size)
         nextList.add(newHead)
         for (i in 1 until items.size) nextList.add(items[i])
-        val updated = LinkedHashMap<String, List<PendingFactoryWork>>((queues.size * 4) / 3 + 2)
-        updated.putAll(queues)
-        updated[factoryId] = Collections.unmodifiableList(nextList)
-        return Collections.unmodifiableMap(updated)
+        return FrozenRows.replace(queues, factoryId, Collections.unmodifiableList(nextList))
     }
 
     private fun poppedQueueHead(

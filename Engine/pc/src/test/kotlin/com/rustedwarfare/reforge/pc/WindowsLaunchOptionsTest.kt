@@ -14,10 +14,18 @@ import com.rustedwarfare.reforge.client.assets.VisualAssetSource
 import kotlin.test.assertIs
 
 class WindowsLaunchOptionsTest {
+    @Test fun replayUsesAnExplicitFileInsteadOfScenarioOverrides(@org.junit.jupiter.api.io.TempDir root: java.nio.file.Path) {
+        val file = Files.createFile(root.resolve("match.rwrereplay"))
+        val args = arrayOf("--replay", file.toString())
+        assertEquals(file, WindowsLaunchOptions.parse(args, root).replay)
+        assertFailsWith<IllegalArgumentException> { WindowsLaunchOptions.parse(args + arrayOf("--scene", "cross-sea-3v3"), root) }
+        assertFailsWith<IllegalArgumentException> { WindowsLaunchOptions.parse(arrayOf("--replay", "missing"), root) }
+    }
+
     @Test fun rejectsEveryRepeatedKeyBeforeInterpretingItsValue() {
         val root = java.nio.file.Path.of(".")
         val keys = listOf(
-            "--mode", "--inputs", "--map", "--scene", "--theme-pack", "--development", "--diagnostics",
+            "--replay", "--mode", "--inputs", "--map", "--scene", "--theme-pack", "--development", "--diagnostics",
             "--hotspot-summary", "--evidence", "--background-input", "--background-size", "--touch",
             "--visuals", "--original-assets", "--lang", "--theme",
         )

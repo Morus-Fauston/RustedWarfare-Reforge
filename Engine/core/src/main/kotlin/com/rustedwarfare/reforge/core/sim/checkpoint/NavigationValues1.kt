@@ -80,14 +80,18 @@ internal fun StateReader.readChunkedField(): ChunkedField {
         indices = IntArray(count) { stream.int().also { require(it in 0 until cells) } }
         return penalties
     }
+    val tileWidth = stream.int()
+    val tileHeight = stream.int()
+    val chunksX = stream.int().also { require(it in 1..width) }
+    val chunksY = stream.int().also { require(it in 1..height) }
     return ChunkedField(
         key = key,
         width = width,
         height = height,
-        tileWidth = stream.int(),
-        tileHeight = stream.int(),
-        chunksX = stream.int(),
-        chunksY = stream.int(),
+        tileWidth = tileWidth,
+        tileHeight = tileHeight,
+        chunksX = chunksX,
+        chunksY = chunksY,
         requiredRings = stream.int(),
         wideCorridorRings = stream.int(),
         terrain = planning(),
@@ -106,8 +110,8 @@ internal fun StateReader.readChunkedField(): ChunkedField {
         dirX = live.x,
         dirY = live.y,
         liveValid = stream.boolean(),
-        chunkDirty = stream.readBooleanArray(),
-        chunkBuilt = stream.readBooleanArray(),
+        chunkDirty = stream.chunkFlags(chunksX * chunksY),
+        chunkBuilt = stream.chunkFlags(chunksX * chunksY),
         gateThroatMask = readTopologyBitMask(),
         wideYieldMask = readTopologyBitMask(),
         congestionPenalty = penalties(),
@@ -138,7 +142,7 @@ internal fun StateWriter.writeAuthorizedTerrainSpace(value: AuthorizedTerrainSpa
 }
 
 internal fun StateReader.readAuthorizedTerrainSpace(): AuthorizedTerrainSpace = AuthorizedTerrainSpace(
-    noFogPlanning = stream.map { MovementType.entries[stream.int()] to readCachedPlanningTerrain() },
+    noFogPlanning = stream.map { stream.ordinal(MovementType.entries) to readCachedPlanningTerrain() },
     playerPlanning = stream.map { readPlayerPlanningKey() to readCachedPlanningTerrain() },
 )
 
@@ -179,7 +183,7 @@ internal fun StateWriter.writeOrder(value: MovePlanning.Order) {
 
 internal fun StateReader.readOrder(): MovePlanning.Order = MovePlanning.Order(
     action = readMoveAction(),
-    repair = optional { ManeuverRepair.entries[stream.int()] },
+    repair = optional { stream.ordinal(ManeuverRepair.entries) },
     fastLaneEligible = stream.boolean(),
 )
 
@@ -278,7 +282,7 @@ internal fun StateWriter.writeFieldKey(value: ChunkedFlowFieldAdapter.FieldKey) 
 
 internal fun StateReader.readFieldKey(): ChunkedFlowFieldAdapter.FieldKey = ChunkedFlowFieldAdapter.FieldKey(
     ownerId = stream.string(),
-    movementType = MovementType.entries[stream.int()],
+    movementType = stream.ordinal(MovementType.entries),
     clearanceBand = stream.int(),
     goalCol = stream.int(),
     goalRow = stream.int(),
@@ -338,7 +342,7 @@ internal fun StateReader.readCachedPlanningTerrain(): CachedPlanningTerrain = Ca
     knowledge = optional { knowledge() },
     terrain = planning(),
     buildings = optional { LinkedHashSet(stream.list { Pair(stream.int(), stream.int()) }) },
-    movementType = MovementType.entries[stream.int()],
+    movementType = stream.ordinal(MovementType.entries),
     groundKnowledge = optional { knowledge() },
     ground = optional { planning() },
 )
@@ -350,7 +354,7 @@ internal fun StateWriter.writePlayerPlanningKey(value: PlayerPlanningKey) {
 
 internal fun StateReader.readPlayerPlanningKey(): PlayerPlanningKey = PlayerPlanningKey(
     owner = stream.string(),
-    movementType = MovementType.entries[stream.int()],
+    movementType = stream.ordinal(MovementType.entries),
 )
 
 internal fun StateWriter.writeMixedLandingBays(value: MixedLandingBays) {
@@ -399,8 +403,8 @@ internal fun StateWriter.writeSlenderParallelBerthPlan(value: SlenderParallelBer
 
 internal fun StateReader.readSlenderParallelBerthPlan(): SlenderParallelBerthPlan = SlenderParallelBerthPlan(
     entries = stream.map { stream.string() to readBerthSlot() },
-    domainMembers = stream.map { MovementType.entries[stream.int()] to stream.list { stream.string() } },
-    lockedDomains = LinkedHashSet(stream.list { MovementType.entries[stream.int()] }),
+    domainMembers = stream.map { stream.ordinal(MovementType.entries) to stream.list { stream.string() } },
+    lockedDomains = LinkedHashSet(stream.list { stream.ordinal(MovementType.entries) }),
 )
 
 internal fun StateWriter.writePocketTopology(value: PocketTopology) {
@@ -523,7 +527,7 @@ internal fun StateReader.readTacticalRouteRequest(): TacticalRouteRequest = Tact
     hull = optional { readHullRoute() },
     occupancy = optional { readRouteOccupancy() },
     occupantIds = stream.list { stream.string() },
-    reason = PathSearchReason.entries[stream.int()],
+    reason = stream.ordinal(PathSearchReason.entries),
     isRepair = stream.boolean(),
     collectDiagnostics = stream.boolean(),
     inputPreparationNanos = stream.long(),
@@ -531,7 +535,7 @@ internal fun StateReader.readTacticalRouteRequest(): TacticalRouteRequest = Tact
     preservedSuffix = stream.list { readPosition() },
     fallbackFullTarget = optional { readPosition() },
     isCircleShape = stream.boolean(),
-    unreachablePolicy = TacticalUnreachablePolicy.entries[stream.int()],
+    unreachablePolicy = stream.ordinal(TacticalUnreachablePolicy.entries),
 )
 
 internal fun StateWriter.writeExactPathSearch(value: ExactPathSearch) {
@@ -577,7 +581,7 @@ internal fun StateReader.readMovePlanningInput(): MovePlanningInput = MovePlanni
     members = stream.list { readMovePlanningMember() },
     occupants = stream.list { readMovePlanningOccupant() },
     collectDiagnostics = stream.boolean(),
-    repair = optional { ManeuverRepair.entries[stream.int()] },
+    repair = optional { stream.ordinal(ManeuverRepair.entries) },
     segmentPeers = stream.list { readMovePlanningOccupant() },
 )
 
@@ -621,7 +625,7 @@ internal fun StateWriter.writeMovePlanningPose(value: MovePlanningPose) {
 internal fun StateReader.readMovePlanningPose(): MovePlanningPose = MovePlanningPose(
     position = readPosition(),
     heading = stream.double(),
-    layer = optional { ContactLayer.entries[stream.int()] },
+    layer = optional { stream.ordinal(ContactLayer.entries) },
     shape = readMovementCollisionShape(),
 )
 
@@ -691,7 +695,7 @@ internal fun StateReader.readWitness(): MixedLandingBays.Witness = MixedLandingB
     terrain = planning(),
     traffic = stream.list { readObstacle() },
     origin = readPose(),
-    stage = MixedLandingBays.Stage.entries[stream.int()],
+    stage = stream.ordinal(MixedLandingBays.Stage.entries),
     path = optional { stream.list { readPosition() } },
     leg = stream.int(),
     from = readPose(),
@@ -805,7 +809,7 @@ internal fun StateReader.readClearPathSearch(): ClearPathSearch = ClearPathSearc
     value.usesCorridorFunnel = stream.boolean()
     value.usesPrimitiveFrontier = stream.boolean()
     value.targetDirectBlocked = optional { stream.readLongArray() }
-    value.phase = ClearanceAStarPolicy.SearchPhase.entries[stream.int()]
+    value.phase = stream.ordinal(ClearanceAStarPolicy.SearchPhase.entries)
     value.startKey = optional { readPathGridKey() }
     value.startStateIndex = stream.int()
     value.goal = optional { Pair(stream.int(), stream.int()) }
@@ -873,7 +877,7 @@ internal fun StateReader.readRangePathSearch(): RangePathSearch = RangePathSearc
     occupancy = optional { readRouteOccupancy() },
     counters = optional { readPathSearchCounters() },
 ).also { value ->
-    value.phase = ClearanceAStarPolicy.SearchPhase.entries[stream.int()]
+    value.phase = stream.ordinal(ClearanceAStarPolicy.SearchPhase.entries)
     value.startCellCol = stream.int()
     value.startCellRow = stream.int()
     value.startIdx = stream.int()
@@ -891,4 +895,9 @@ internal fun StateReader.readRangePathSearch(): RangePathSearch = RangePathSearc
         value.circle = CircularTerrain(value.terrainR, value.boundR)
         value.circleShape = MovementCollisionShape.Circle(value.terrainR)
     }
+}
+
+internal fun CheckpointReader.chunkFlags(expected: Int): BooleanArray {
+    require(int() == expected) { "Invalid navigation chunk flags" }
+    return BooleanArray(expected) { boolean() }
 }

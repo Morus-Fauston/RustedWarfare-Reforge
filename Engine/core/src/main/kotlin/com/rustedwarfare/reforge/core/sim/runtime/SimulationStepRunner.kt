@@ -22,8 +22,11 @@ internal class SimulationStepRunner(
     private val unitStepAdvance = SimulationUnitStepAdvance(context)
     private var stepBoardingIndexActive: Boolean = false
     private var stepHasAnyLoadTask: Boolean = false
-    private val stepLoadActorsByTargetId = HashMap<String, MutableList<MutableUnit>>()
+    private val boarders = BoardingBuckets()
+    private val waitingForFlow = StepMarks()
+    private val fastStartedUnits = ArrayList<MutableUnit>()
     private val stepUnitIterationScratch = ArrayList<MutableUnit>(256)
+    private val collectStepUnit = java.util.function.BiConsumer<String, MutableUnit> { _, unit -> stepUnitIterationScratch.add(unit) }
     private var stepUnitIterationScratchInUse: Boolean = false
 
     internal fun resetTransientState() {
@@ -36,7 +39,8 @@ internal class SimulationStepRunner(
     internal fun clearStepBoardingIndex() {
         stepBoardingIndexActive = false
         stepHasAnyLoadTask = false
-        stepLoadActorsByTargetId.clear()
+        boarders.clear()
+        fastStartedUnits.clear()
     }
 
     internal fun advanceInternal(
@@ -171,7 +175,7 @@ internal class SimulationStepRunner(
                 prof.addNanos(SimHotspotStage.NAV_PLAN, now - phaseMark)
                 phaseMark = now
             }
-            val activeOwners = context.combat.beginStepOwnerBounds(context.units.values)
+            val hasMultipleAliveOwners = context.combat.beginStepOwnerBounds(context.units.values)
             context.spatialIndex.forceStrictHardHull = context.kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
             context.spatialIndex.beginStep(canDisplace = ::canDisplaceInContact)
             context.stepDiagnostics?.freeze(step.stepIndex, context.spatialIndex)
@@ -188,7 +192,6 @@ internal class SimulationStepRunner(
             }
             val loopTimers = if (prof != null) LongArray(2) else null
             context.blueprintScheduler.scheduleStep(currentScenario, step.stepIndex)
-            val hasMultipleAliveOwners = hasHostileOwnerPair(activeOwners, currentScenario.players)
             runUnitStepLoop(
                 candidate = candidate,
                 currentScenario = currentScenario,
@@ -390,12 +393,12 @@ internal class SimulationStepRunner(
             }
         }
         if (context.trafficSeparationEnabled && candidate.state.pendingFlowStart.isNotEmpty()) {
-            var fastStartedUnits: ArrayList<MutableUnit>? = null
-            val pendingIds = candidate.state.pendingFlowStart.toList()
-            for (uid in pendingIds) {
+            val pending = candidate.state.pendingFlowStart
+            waitingForFlow.begin(pending.size)
+            for (p in 0 until pending.size) {
+                val uid = pending.id(p)
                 val u = context.units[uid]
                 if (u == null || !u.alive || u.carriedBy != null || u.attachment != null || u.moveTarget != null) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     continue
                 }
                 val lm = u.landingMember
@@ -405,7 +408,6 @@ internal class SimulationStepRunner(
                     (!headTask.kind.isPointMarch && headTask.motionContract?.isSharedCluster != true) ||
                     (headTask.kind == UnitTaskKind.ATTACK_MOVE && u.tacticalCombatTargetId != null)
                 ) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     continue
                 }
                 val uTerrain = context.planningTerrainFor(u, currentScenario.map)
@@ -415,11 +417,9 @@ internal class SimulationStepRunner(
                     headTask.target == lm.group.click ||
                     (field != null && field.goalWasNearestFallback && headTask.target == field.effectiveGoalWorld)
                 if (!matchesGroupGoal) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     continue
                 }
                 if (field == null) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
@@ -429,7 +429,6 @@ internal class SimulationStepRunner(
                         selectionSize = lm.group.members.size,
                     )
                 } else if (candidate.state.flowFields.hasValidGuidanceFor(u, uTerrain)) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     val effectiveTarget = when {
                         isFormationSlot -> checkNotNull(headTask.target)
                         field.goalWasNearestFallback -> field.effectiveGoalWorld
@@ -463,10 +462,8 @@ internal class SimulationStepRunner(
                     )
                     candidate.state.landingOccupancy.update(u)
                     context.pendingEvents += Event("movement-started", u.unitId)
-                    val started = fastStartedUnits ?: ArrayList<MutableUnit>(16).also { fastStartedUnits = it }
-                    started.add(u)
+                    fastStartedUnits.add(u)
                 } else if (candidate.state.flowFields.isUnreachableInCompletedField(u, uTerrain)) {
-                    candidate.state.pendingFlowStart.remove(uid)
                     val fallbackTarget = if (isFormationSlot) checkNotNull(headTask.target) else lm.group.click
                     candidate.state.movePlanning.enqueue(
                         MoveAction(
@@ -475,10 +472,13 @@ internal class SimulationStepRunner(
                         ),
                         selectionSize = lm.group.members.size,
                     )
+                } else {
+                    waitingForFlow.add(p)
                 }
             }
+            pending.retain(waitingForFlow)
             val startedList = fastStartedUnits
-            if (startedList != null) {
+            if (startedList.isNotEmpty()) {
                 if (prof != null) {
                     val now = System.nanoTime()
                     prof.addNanos(SimHotspotStage.NAV_FLOW, now - phaseMark)
@@ -508,7 +508,7 @@ internal class SimulationStepRunner(
         val stepUnitsSnapshot: List<MutableUnit> = if (reuseIterScratch) {
             stepUnitIterationScratchInUse = true
             stepUnitIterationScratch.clear()
-            stepUnitIterationScratch.addAll(context.orderedUnits())
+            context.units.forEach(collectStepUnit)
             stepUnitIterationScratch
         } else {
             context.orderedUnits().toList()
@@ -660,33 +660,12 @@ internal class SimulationStepRunner(
         }
     }
 
-    private fun hasHostileOwnerPair(aliveOwners: Set<String>, players: List<Player>): Boolean {
-        if (aliveOwners.size <= 1) return false
-        var firstOwner: String? = null
-        var firstTeam: String? = null
-        for (ownerId in aliveOwners) {
-            var ownerTeam: String? = null
-            for (i in 0 until players.size) {
-                val p = players[i]
-                if (p.playerId == ownerId) {
-                    ownerTeam = p.teamId
-                    break
-                }
-            }
-            if (firstOwner == null) {
-                firstOwner = ownerId
-                firstTeam = ownerTeam
-            } else if (firstTeam == null || ownerTeam == null || firstTeam != ownerTeam) {
-                return true
-            }
-        }
-        return false
-    }
-
     private fun refreshStepBoardingIndex() {
-        stepLoadActorsByTargetId.clear()
+        boarders.clear()
         stepHasAnyLoadTask = false
-        for (actor in context.units.values) {
+        val slots = context.currentStepState.slots
+        for (index in 0 until slots.limit) {
+            val actor = slots[index] ?: continue
             if (!actor.alive || actor.carriedBy != null) continue
             val tasks = actor.tasks
             if (tasks.isEmpty()) continue
@@ -695,10 +674,7 @@ internal class SimulationStepRunner(
                 if (task.kind != UnitTaskKind.LOAD_INTO && task.kind != UnitTaskKind.LOAD_UP) continue
                 val targetId = task.targetUnitId ?: continue
                 stepHasAnyLoadTask = true
-                val bucket = stepLoadActorsByTargetId.getOrPut(targetId) { ArrayList(2) }
-                if (actor !in bucket) {
-                    bucket.add(actor)
-                }
+                context.units[targetId]?.let { boarders.add(it, actor, slots) }
             }
         }
         stepBoardingIndexActive = true
@@ -716,7 +692,7 @@ internal class SimulationStepRunner(
                 return true
             }
         }
-        val actorsTargetingUnit = stepLoadActorsByTargetId[unit.unitId]
+        val actorsTargetingUnit = boarders[unit, context.currentStepState.slots]
         if (actorsTargetingUnit != null) {
             for (i in 0 until actorsTargetingUnit.size) {
                 val actor = actorsTargetingUnit[i]

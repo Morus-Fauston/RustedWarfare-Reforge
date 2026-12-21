@@ -79,7 +79,9 @@ internal fun StateReader.readEntities(state: StepState) {
     state.units = ordered.associateByTo(linkedMapOf()) { it.unitId }
     require(ordered.size == state.units.size)
     state.projectiles = stream.list { projectile() }.toMutableList()
-    state.activeBeamsBySource = stream.map { string() to map { string() to projectile() } }
+    state.activeBeamsBySource = stream.map {
+        string() to map { string() to projectile() }.toMap(OrderedIdTable())
+    }.toMap(OrderedIdTable())
     state.inFlightNuclearCount = stream.int()
     state.temporaryVision = stream.list { readTemporaryVision() }
     state.attachedUnitIds = LinkedHashSet(stream.list { string() })

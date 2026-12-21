@@ -5,6 +5,8 @@
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "core": [
+      "com.rustedwarfare.reforge.core.sim.CrossSeaBenchmarkTest",
+      "com.rustedwarfare.reforge.core.sim.replay.ReplayContractTest",
       "com.rustedwarfare.reforge.core.content.CombatContentLoadTest",
       "com.rustedwarfare.reforge.core.content.CommandCenterContentLoadTest",
       "com.rustedwarfare.reforge.core.content.FactoryContentLoadTest",
@@ -267,6 +269,10 @@
       "com.rustedwarfare.reforge.core.sim.EngP019007AirSeaCoreModTest",
       "com.rustedwarfare.reforge.core.sim.EngP019009FullRosterAndAiAuditTest",
       "com.rustedwarfare.reforge.core.sim.EngP021004CombatHotPathBenchmarkAndDeterminismTest",
+      "com.rustedwarfare.reforge.core.sim.SimulationWindowTest",
+      "com.rustedwarfare.reforge.core.sim.CandidatePoolTest",
+      "com.rustedwarfare.reforge.core.sim.PoolAllocationTest",
+      "com.rustedwarfare.reforge.core.sim.UnitSlotsTest",
       "com.rustedwarfare.reforge.core.sim.EngP022001AiHostAndPlacementPreviewTest",
       "com.rustedwarfare.reforge.core.sim.EngP023001TenSeatCoreHotspotFixesTest",
       "com.rustedwarfare.reforge.core.sim.MechFlameCombatTest",

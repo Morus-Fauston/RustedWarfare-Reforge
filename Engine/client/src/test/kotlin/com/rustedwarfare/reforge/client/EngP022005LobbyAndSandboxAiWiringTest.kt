@@ -25,7 +25,7 @@ class EngP022005LobbyAndSandboxAiWiringTest {
     @Test
     fun `skirmish lobby mounts live BasicSkirmishAiController for EASY NORMAL HARD without Phase 9 placeholder`() {
         val defs = coreDefinitions()
-        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "ring_atoll" }
+        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null).first { it.slug == "ring_atoll" }
         val mapPath = ringAtoll.tmxPath ?: Paths.get("ring_atoll.tmx")
         val lobby = SkirmishLobbyState(initialMap = ringAtoll, freeSandboxMode = false)
         // Out-of-the-box default is 1v1 (2 seats, `ENG-P024-009`); add 2 AI seats to test EASY/NORMAL/HARD across 3 AI seats
@@ -91,7 +91,7 @@ class EngP022005LobbyAndSandboxAiWiringTest {
     @Test
     fun `free sandbox defaults IDLE seats to NoOpAiController and activates live AI when switched to HARD`() {
         val defs = coreDefinitions()
-        val mapEntry = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "river_crossing" }
+        val mapEntry = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null).first { it.slug == "river_crossing" }
         val mapPath = mapEntry.tmxPath ?: Paths.get("river_crossing.tmx")
 
         // 1. Default Free Sandbox: AI dummy seat defaults to IDLE -> NoOpAiController
@@ -163,7 +163,7 @@ class EngP022005LobbyAndSandboxAiWiringTest {
     @Test
     fun `RANDOM spawn assignment preserves each AI seat difficulty on its shuffled playerId`() {
         val defs = coreDefinitions()
-        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "ring_atoll" }
+        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null).first { it.slug == "ring_atoll" }
         val mapPath = ringAtoll.tmxPath ?: Paths.get("ring_atoll.tmx")
         val lobby = SkirmishLobbyState(initialMap = ringAtoll, freeSandboxMode = false)
         assertNotNull(lobby.addAiSeat())

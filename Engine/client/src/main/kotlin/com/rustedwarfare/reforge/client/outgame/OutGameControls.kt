@@ -165,6 +165,7 @@ internal class OutGameButton(
         private set
 
     private val glyphLayout = GlyphLayout()
+    private val savedButtonInk = Color()
 
     init {
         touchable = Touchable.enabled
@@ -294,7 +295,7 @@ internal class OutGameButton(
         val tx = x + (width - totalW) * 0.5f
         val ty = drawY + (height + glyphLayout.height) * 0.5f
 
-        val prevFontCol = font.color.cpy()
+        val prevFontCol = savedButtonInk.set(font.color)
         font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
         font.draw(batch, text, tx, ty)
         font.color = prevFontCol
@@ -612,8 +613,9 @@ internal class OutGameTextInput(
         }
     }
 
-    override fun draw(batch: Batch, parentAlpha: Float) {
-        val saved = batch.packedColor
+    override fun act(delta: Float) {
+        super.act(delta)
+        if (!isVisible) return
         val theme = themeProvider.currentTheme()
         val font = fontsProvider()?.body ?: fallbackFontProvider()
         if (textField != null && (lastTheme !== theme || lastFont !== font || lastLang != UiStrings.currentLanguage)) {
@@ -623,6 +625,11 @@ internal class OutGameTextInput(
             textField.style = buildStyle(theme)
             textField.messageText = UiStrings.get(placeholderKey)
         }
+    }
+
+    override fun draw(batch: Batch, parentAlpha: Float) {
+        val saved = batch.packedColor
+        val theme = themeProvider.currentTheme()
         val white = skin.getRegion("white")
         val focused = textField != null && stage?.keyboardFocus === textField
         val bg = if (!enabled) theme.colors.solid else theme.colors.well

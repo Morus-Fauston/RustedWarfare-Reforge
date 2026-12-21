@@ -1,0 +1,161 @@
+package com.rustedwarfare.reforge.core.sim.replay
+
+import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.content.UnitDefinition
+import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
+import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+
+/** targetStep is inclusive. By default run a fresh opening, or resume the original save boundary. */
+class ReplayDriver(
+    private val tape: ReplayTape,
+    private val map: MapDefinition,
+    private val definitions: Map<String, UnitDefinition>,
+    targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+) : AutoCloseable {
+    val host: OfflineSandboxHost
+    val scenario get() = requireNotNull(host.context.currentScenario)
+    val nextStep get() = if (host.context.hasAdvanced) host.context.stepIndex + 1 else 0L
+    val ended get() = nextStep > tape.lastStep
+    private var failed = false
+    private var cursor = 0
+    private val replayGroups = ArrayList<GroupMoveRequest>()
+
+    init {
+        require(targetStep in -1..tape.lastStep)
+        require(tape.terrainHash == replayMapHash(map)) { "Replay terrain mismatch" }
+        // A slowdown can be sampled between two input events without an intervening tick.
+        // The group reference table is scoped to the whole step. Replay such a step intact
+        // from the preceding boundary to preserve identity with the already queued orders.
+        val anchor = tape.anchors.lastOrNull {
+            it.step <= targetStep && !(tape.frames.getOrNull(it.offset - 1)?.step == it.step &&
+                tape.frames.getOrNull(it.offset)?.step == it.step)
+        }
+        host = checkedReplay { if (anchor == null) fresh() else restore(anchor) }
+        try {
+            host.context.isReplayWorld = true
+            if (ended) applyInputs(tape.lastStep)
+            while (nextStep <= targetStep) advance()
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun fresh(): OfflineSandboxHost {
+        var pending: SimulationContext? = null
+        try {
+            return tape.initial.unpack {
+                val budget = int().also { require(it > 0) }
+                with(StateReader(this, map, definitions)) {
+                    val input = readScenario()
+                    val ctx = SimulationContext(movePlanningBudgetPerStep = budget)
+                    pending = ctx
+                    require(ctx.initialize(input) is InitResult.Accepted)
+                    readOrders(ctx)
+                    readSeats(ctx.aiSession) { null }
+                    readHost(ctx)
+                }
+            }.also { pending = null }
+        } finally {
+            pending?.close()
+        }
+    }
+
+    private fun restore(anchor: Anchor): OfflineSandboxHost {
+        val (header, payload) = SaveEnvelope.verify(anchor.save.inputStream(), anchor.save.size.toLong(), "slot-1", true)
+        require(header.stepIndex == anchor.step && header.mapId == tape.identity.mapId &&
+            header.engineVersion == tape.identity.engineVersion && header.contentDigestSha256 == tape.identity.contentHash)
+        var pending: RestoredMatch? = null
+        try {
+            val restored = SaveEnvelope.decode(requireNotNull(payload)) { readWorld(map, definitions).also { pending = it } }
+            require(restored.nextStep == anchor.step + 1)
+            cursor = anchor.offset
+            return requireNotNull(restored.host).also { pending = null }
+        } finally {
+            pending?.context?.close()
+        }
+    }
+
+    fun advance(materializeObservation: Boolean = true): Observation {
+        check(!failed && !ended) { "Replay stopped" }
+        val next = nextStep
+        try {
+            applyInputs(next - 1)
+            val frame = host.advance(Step(next, 1.0, "sim-tick"), materializeObservation)
+            if (!ended || cursor == tape.frames.size) return frame
+            // Immediate orders such as surrender can end a game without another simulation tick.
+            applyInputs(next)
+            return host.context.observe()
+        } catch (failure: Exception) {
+            failed = true
+            throw ReplayFailure(next, failure)
+        }
+    }
+
+    private fun applyInputs(step: Long) {
+        replayGroups.clear()
+        while (cursor < tape.frames.size && tape.frames[cursor].step == step) {
+            feed(tape.frames[cursor])
+            cursor++
+        }
+    }
+
+    private fun feed(frame: ReplayFrame) {
+        val ctx = host.context
+        ctx.feedingReplay = true
+        try {
+            frame.payload.unpack {
+                val reader = StateReader(this, map, definitions).also { it.world = ctx.world }
+                when (frame.kind) {
+                    "sandbox" -> {
+                        require(frame.seat == "host")
+                        require(host.submit(reader.readSandboxCommandRequest()).status == SandboxCommandStatus.QUEUED)
+                    }
+                    "cohort" -> reader.applyBatch(frame.seat)
+                    else -> {
+                        val expectedError = string()
+                        // Preserve the rejection path without granting a foreign input local authority.
+                        reader.world = if (boolean()) WorldHandle("foreign") else ctx.world
+                        val action = reader.readBody(frame.kind)
+                        require(action.actorPlayerId.replaySeat() == frame.seat)
+                        val group = reader.optional {
+                            val index = int()
+                            if (index == replayGroups.size) {
+                                reader.world = if (boolean()) WorldHandle("foreign") else ctx.world
+                                replayGroups.add(reader.readGroupMoveRequest())
+                            }
+                            require(index in replayGroups.indices)
+                            replayGroups[index]
+                        }
+                        val result = ctx.submitRecorded(action, group)
+                        require((result as? ActionResult.Rejected)?.error?.code.orEmpty() == expectedError) {
+                            "Replay action result mismatch at ${frame.step}"
+                        }
+                    }
+                }
+            }
+        } finally {
+            ctx.feedingReplay = false
+        }
+    }
+
+    private fun StateReader.applyBatch(seat: String) {
+        val group = optional { readGroupMoveRequest() }
+        val expected = ArrayList<Boolean>()
+        val actions = stream.list {
+            val kind = string()
+            val body = boundedBytes(4 shl 20)
+            expected.add(boolean())
+            body.unpack { StateReader(this, map, definitions).apply { world = host.context.world }.readBody(kind) }
+        }
+        require(actions.isNotEmpty() && actions.first().actorPlayerId.replaySeat() == seat &&
+            actions.all { it.actorPlayerId == actions.first().actorPlayerId })
+        val results = host.context.submitCohortBatch(actions, group)
+        require(expected == results.map { it is ActionResult.Accepted })
+    }
+
+    override fun close() = host.close()
+}
+
+class ReplayFailure(step: Long, cause: Exception) : IllegalArgumentException("Invalid replay at step $step", cause)

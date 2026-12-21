@@ -233,6 +233,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         val stagedUnits = LinkedHashMap(current.units)
         val stagedAttached = LinkedHashSet(current.attachedUnitIds)
         val staged = current.copy(
+            slots = current.slots.forkInto(null, shareUnits = true),
             units = stagedUnits,
             spatialIndex = current.spatialIndex.fork(stagedUnits),
             attachedUnitIds = stagedAttached,
@@ -260,6 +261,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             UnitRegistration.sandbox(staged, input, spawn, id)
             generated[entry.alias] = id
         }
+        current.slots = staged.slots
         current.units = staged.units
         current.spatialIndex = staged.spatialIndex
         current.attachedUnitIds = staged.attachedUnitIds

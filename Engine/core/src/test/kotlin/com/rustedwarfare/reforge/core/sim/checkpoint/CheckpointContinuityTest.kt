@@ -269,6 +269,7 @@ class CheckpointContinuityTest {
                 assertEquals(0, live.sampleKinematicsSafetyMetrics().terrainPenetrationCount, "baseline $step")
             }
         } finally { live.close() }
+        writeTrace("checkpoint", expected)
         for (threads in listOf(1, 4, 8)) {
             val ctx = restore(input, threads)
             try {

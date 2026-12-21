@@ -193,7 +193,7 @@ internal object CombatTargetQuery {
 
     /**
      * Zero-allocation exact equivalent of `nearestEnemy(actor, spatialIndex.queryAllLayersCenterBox(...), ...)`
-     * breaking exact distance ties by ascending `updateKey` (matching `UNIT_KEY_COMPARATOR` order).
+     * breaking exact distance ties by ascending `updateKey` (matching stable combat order).
      */
     fun nearestEnemyInSpatialIndex(
         actor: MutableUnit,
@@ -267,7 +267,7 @@ internal object CombatTargetQuery {
 
     /**
      * Zero-allocation exact equivalent of `patrolEnemy(actor, spatialIndex.queryAllLayersCenterBox(...), ...)`
-     * breaking exact float distance ties by ascending `updateKey` (matching `UNIT_KEY_COMPARATOR` order).
+     * breaking exact float distance ties by ascending `updateKey` (matching stable combat order).
      */
     fun patrolEnemyInSpatialIndex(
         actor: MutableUnit,

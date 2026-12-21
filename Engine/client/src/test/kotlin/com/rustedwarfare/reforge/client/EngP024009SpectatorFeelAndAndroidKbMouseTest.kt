@@ -972,6 +972,15 @@ class EngP024009SpectatorFeelAndAndroidKbMouseTest {
                 assertEquals(0, outGameBackCalls)
                 assertTrue(dirtyCount > 0)
 
+                for (rate in listOf(2, 4, 8, 8)) {
+                    assertTrue(processor.keyDown(Input.Keys.EQUALS))
+                    assertEquals(rate, host.stepClock.rate.multiplier)
+                }
+                for (rate in listOf(4, 2, 1, 1)) {
+                    assertTrue(processor.keyDown(Input.Keys.MINUS))
+                    assertEquals(rate, host.stepClock.rate.multiplier)
+                }
+
                 // Pressing Android BACK again while in target mode cancels target mode cleanly
                 assertTrue(mapInput.beginBlueprintCopyArea())
                 assertTrue(mapInput.hasActiveTargetState)

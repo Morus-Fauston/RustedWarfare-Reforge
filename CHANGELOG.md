@@ -1,5 +1,145 @@
 # Changelog
 
+## v0.10.5 (2026-12-21 12:24)
+
+### 体验优化
+
+- **高速对局**：8 倍速最多保留 96 步待追赶的墙钟时间，每帧最多推进 12 步。驱动器按最近的渲染耗时和当前平均步耗时决定何时让出时间处理镜头与输入。持续过载时有效倍速会回落，模拟仍逐步执行。诊断面板显示绘制调用次数，账本记录放弃追赶的步数。
+- **录像**：掉速时只标记模拟步号，周期检查点改为每 14,400 步同步写入一次。按 8 倍速运行时约隔 30 秒。跳转可能需要重演更长的片段，单步计算和写入检查点仍可能造成长帧。
+- **桌面压测**：六席跨海高密度场景的五次暖跑中，目标 8 倍速，稳态有效倍速中位数约 7.32 倍。限制追赶减少了持续积压，密集寻路时仍可能掉速。此结果来自桌面 OpenGL 预检，未验证手机帧率。
+
+### 修复
+
+- **回放编队与计时**：跳转时若检查点切在同一步的多条命令之间，就从更早的完整状态重演，保留编队共享的移动计划。到达录像末尾后，当前帧不再多计空步。
+
+### 技术
+
+- **模拟与验证**：释放揭图后过大的临时工作表，复用不可变任务队列的校验结果。补充帧预算、检查点和回放测试，客户端公开声明数量检查恢复通过。
+
+---
+
+## v0.10.4 (2026-12-21 02:10)
+
+### 体验优化
+
+- **主菜单**：蓝图背景改用连续浮点位移和线性采样，缓慢转向时不再隔一两秒跳一格。
+- **选图**：后台读取地图资料，优先显示伴生预览，缺图时再合成。卡片先显示占位，纹理每帧最多上传一张，按最近使用顺序保留至多 128 张。拖动列表松手后继续滑行，拖动过的卡片不会误选。
+- **滚动开销**：预热地图名字符并缓存折行，分层绘制卡片。同机桌面 OpenGL 对比 1280×720 下 50 张图、五轮往返，12 卡同屏的绘制调用峰值由 279 次降至 26 次。就绪后全部滚动帧的渲染工作耗时 P99 从 1.93 降至 0.24 毫秒。缓存用更多显存换取复用，未测手机触控与帧时。
+
+### 技术
+
+- **验证**：补充极端宽高比、缓存淘汰、取消加载和资源释放回归。客户端扩展测试仍有一项公开声明数量检查未通过。
+
+---
+
+## v0.10.3 (2026-12-21 01:31)
+
+### 技术
+
+- **模拟步进**：两组工作缓冲交替复用单位、武器、弹体和统计数据。旧观测尚未读取时保留原状态，推进失败时丢弃本次改动。修复搜索副本可能改写阵亡单位武器状态、读档后拆分巡逻队可能改变任务编号的问题。
+- **分配与耗时**：同机对比 v0.10.0，六席跨海和 500 单位登陆的非导航模拟分配估计分别下降约 86% 和 97%，主线程整步分配分别下降约 16% 和 42%。缓冲会保留历史峰值容量，首次扩容和回退仍有分配。首批交替压测期间主机一度饱和，复制与提交中位耗时在登陆场景下降约 24%，在跨海场景上升约 36%，两场整步耗时均上升约 20%。限制起跑负载并单独热身复测跨海后，复制与提交中位耗时下降约 5%。这些结果未覆盖手机实机。
+- **验证**：覆盖中途异常、跨步延迟读取和搜索隔离，逐步比对存读档、录像和多线程运行结果。
+
+---
+
+## v0.10.2 (2026-12-21 00:32)
+
+### 技术
+
+- **模拟步进**：用内部槽位和代次校验加快目标查找。装卸、溅射、持续光束、任务扫描和胜负统计复用缓冲，减少反复建表。单位死亡后，旧锁定不会指向复用该槽位的新单位。存档、录像和观测继续使用原有身份。
+- **多武器战斗**：优先沿用合格的主目标，只有需要另选目标时才收集和排序备选。同机交叉测试中，六席跨海和十阵营混战的战斗阶段中位耗时分别下降约 8% 至 10% 和 34% 至 35%。跨海场景分批测量时有波动，复制和提交阶段的中位耗时仍上升约 3% 至 7%。
+- **验证**：覆盖高频出生销毁、装卸、附着移除、光束复用与失败回滚，逐步对照多线程、跨进程续跑、录像和迷雾搜索的状态摘要。
+
+---
+
+## v0.10.1 (2026-12-20 23:30)
+
+### 新增
+
+- **对局录像**：离线遭遇战和自由沙盒自动保留最近十局录像。可从测试与沙盒页回放最近一局，桌面也可用 `--replay <path>` 打开指定文件。回放可切换席位、全图和 1 至 8 倍速，不能改写原局命令。
+- **诊断包**：沙盒页可将最近录像、性能摘要和脱敏环境清单导出为 ZIP，结算页可导出当前录像。桌面复制导出路径，Android 保存在应用管理的目录中。
+
+### 修复
+
+- **大厅与存档**：查看开局设置时保留待发随机种子，比较配置时计入种子。读取检查点时显式校验引用、枚举和导航分块长度，拒绝越界值。
+
+### 技术
+
+- **确定性回放**：动作按模拟步记录，包括画面发布后才触发的卸载和影响世界状态的拒绝结果。支持从开局重演，或通过周期性和首次掉速时的压缩检查点定位。长局达到锚点存储预算后，定位较晚时刻需要多推进一些步。
+- **内容校验**：核对引擎版本、生效内容和地图地形。默认使用本地地图，程序可选内嵌压缩地形，不附带外部图像。检查点生成和文件读写仍有同步开销。
+- **验证**：补充跨实例逐步状态对账、损坏录像、终拍投降、自动卸载与诊断包测试，实跑桌面跨进程录制和播放。
+
+---
+
+## v0.10.0 (2026-12-20 22:47)
+
+### 新增
+
+- **性能诊断账本**：桌面与 Android 在换局或退局时保存最近十局摘要。有效倍速持续低于目标的 90% 或单帧工作超过 50 毫秒时，记录步号、全场单位与弹体数、各阶段耗时及垃圾回收区间。暂停或打开对局菜单时不触发掉速事件。
+- **绘制与内存统计**：F3+H 增加实际绘制、纹理绑定变化和着色器切换计数。桌面记录当前线程分配与回收统计，Android 低频读取运行时计数，区分阻塞与非阻塞回收。无法取得的读数保留为空。
+- **跨海混战**：使用内置内容的六席 3 对 3 场景可通过 `--scene cross-sea-3v3` 打开。双方从隔海对峙的两岸出发，在记忆迷雾下争夺三座岛屿的矿点。
+
+### 调整
+
+- **离线倍速**：人类参战、沙盒和观战均可通过顶栏选择 1、2、4、8 倍速，或用加减键逐档调整。实际推进速度取决于负载。
+
+### 修复
+
+- **版本编码**：打包时拒绝负版本号、次版本或修订号超过两位及编码超限的输入。即使显式指定安装版本码，也先检查源版本，防止十进制进位碰撞。
+- **缓存发布**：桌面视觉缓存原子移动遇短暂拒绝访问时，按 4、8、16 毫秒退避重试。持续失败时给出目标路径和占用排查提示。
+
+### 技术
+
+- **验证**：补充迷雾视角切换、连续慢帧、十局留存、三种模式的倍速按钮、缓存占用和打包脚本回归。公开测试说明同步至单根构建入口。已在桌面实跑六席场景，Android 回收统计通过宿主注入测试，尚未用真机测量。
+
+### 文件变更
+
+| 公开路径 | 变更 |
+| --- | --- |
+| `CITATION.cff` | 版本同步 |
+| `CONTEXT.md` | 文档 |
+| `Decompile/tools/package_android_apk.py` | 打包 |
+| `Decompile/tools/test_package_android_apk.py` | 测试 |
+| `Engine/android/src/main/kotlin/com/rustedwarfare/reforge/android/AndroidLaunchPlan.kt` | 诊断 |
+| `Engine/android/src/test/kotlin/com/rustedwarfare/reforge/android/AndroidLauncherProductionConfigTest.kt` | 测试 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapScreen.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/BootstrapShellRouterAndHostPort.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ClientHostPort.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchActorFactory.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchLifecycleController.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameMatchScreen.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/InGameSimulationDriver.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt` | 版本同步 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/diagnostics/LiveHotspotProfiler.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/diagnostics/PerformanceLedger.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/hud/HudInMatchModalRenderer.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/hud/InGameHudOverlay.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/input/InGameShortcutRouter.kt` | 倍速 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/render/InGameMatchRenderPipeline.kt` | 诊断 |
+| `Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/session/SandboxSession.kt` | 诊断 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP021006PhaseEightPt3RendezvousTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP024007RtsSelectionMultiFactoryAndHotkeysTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/EngP024009SpectatorFeelAndAndroidKbMouseTest.kt` | 测试 |
+| `Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/LiveHotspotProfilerTest.kt` | 测试 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/CrossSeaBenchmark.kt` | 场景 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/ScenarioCatalog.kt` | 场景 |
+| `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/SimulationContext.kt` | 全场弹体计数 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/CrossSeaBenchmarkTest.kt` | 测试 |
+| `Engine/core/src/test/kotlin/com/rustedwarfare/reforge/core/sim/SceneSeparationTest.kt` | 测试 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/VisualAssetCache.kt` | 缓存发布 |
+| `Engine/pc/src/main/kotlin/com/rustedwarfare/reforge/pc/WindowsLauncher.kt` | 诊断 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/CrossSeaProfileTest.kt` | 测试 |
+| `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/VisualAssetCacheTest.kt` | 测试 |
+| `Engine/research/src/main/kotlin/com/rustedwarfare/reforge/research/ResearchStateHash.kt` | 版本同步 |
+| `README.md` | 文档 |
+| `SimulationTest/public/README.md` | 文档 |
+| `SimulationTest/public/suites/platform-basics.json` | 套件登记 |
+| `SimulationTest/public/suites/production-combat.json` | 套件登记 |
+| `CHANGELOG.md` | 文档 |
+| `CHANGELOG.txt` | 文档 |
+
+---
+
 ## v0.9.88 (2026-12-20 18:02)
 
 ### 技术

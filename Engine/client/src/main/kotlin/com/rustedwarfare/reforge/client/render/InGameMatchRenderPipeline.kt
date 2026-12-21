@@ -243,6 +243,9 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         if (profilingMatchFrame && current != null) {
             val endNs = System.nanoTime()
             screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, endNs - hudDrawStartNanos)
+            (Gdx.gl as? FrameGlCounters)?.let { counts ->
+                screen.hotspotProfiler.recordDraws(counts.draws, counts.textures, counts.shaders)
+            }
             screen.hotspotProfiler.endMatchFrame(
                 stepIndex = current.observation.stepIndex,
                 executedSubsteps = screen.lastPacingFrame.executedSteps,
@@ -253,6 +256,9 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 activeFlowFields = current.activeFlowFieldCountForProfiler,
                 cachedFlowFields = current.cachedFlowFieldCountForProfiler,
                 endNanos = endNs,
+                projectiles = current.projectileCountForProfiler,
+                active = !screen.stepClock.isPaused && !screen.hudMenuOpen && !screen.inMatchSettingsOpen &&
+                    !screen.settlementOverlay.blocksBattlefieldInput && !current.isMatchFinished,
             )
         }
     }
@@ -420,5 +426,62 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 mapOf("x" to (c + 0.5) * map.tileWidth, "y" to (r + 0.5) * map.tileHeight)
             }
         }
+    }
+}
+
+/** Counts actual GL submissions across sprite, shape and stage batches without polling glGetError. */
+internal class FrameGlCounters(val raw: GL20) : GL20 by raw {
+    var draws = 0
+        private set
+    var textures = 0
+        private set
+    var shaders = 0
+        private set
+    private var program = -1
+    private var unit = GL20.GL_TEXTURE0
+    private val bound = IntArray(32) { -1 }
+
+    fun begin() {
+        draws = 0
+        textures = 0
+        shaders = 0
+        program = -1
+        unit = GL20.GL_TEXTURE0
+        bound.fill(-1)
+    }
+
+    override fun glDrawArrays(mode: Int, first: Int, count: Int) {
+        raw.glDrawArrays(mode, first, count)
+        draws++
+    }
+
+    override fun glDrawElements(mode: Int, count: Int, type: Int, indices: Int) {
+        raw.glDrawElements(mode, count, type, indices)
+        draws++
+    }
+
+    override fun glDrawElements(mode: Int, count: Int, type: Int, indices: java.nio.Buffer?) {
+        raw.glDrawElements(mode, count, type, indices)
+        draws++
+    }
+
+    override fun glActiveTexture(texture: Int) {
+        raw.glActiveTexture(texture)
+        unit = texture
+    }
+
+    override fun glBindTexture(target: Int, texture: Int) {
+        raw.glBindTexture(target, texture)
+        val i = unit - GL20.GL_TEXTURE0
+        if (target == GL20.GL_TEXTURE_2D && i in bound.indices && bound[i] != texture) {
+            bound[i] = texture
+            textures++
+        }
+    }
+
+    override fun glUseProgram(program: Int) {
+        raw.glUseProgram(program)
+        if (this.program != program) shaders++
+        this.program = program
     }
 }

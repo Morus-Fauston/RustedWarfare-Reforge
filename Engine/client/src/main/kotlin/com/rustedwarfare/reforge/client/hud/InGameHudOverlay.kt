@@ -349,12 +349,8 @@ internal class InGameHudOverlay(
         btnRate1.setActiveBounds(cx, sysY, wRate1, sysBarH); cx += wRate1
         btnRate2.setActiveBounds(cx, sysY, wRate2, sysBarH); cx += wRate2
         btnRate4.setActiveBounds(cx, sysY, wRate4, sysBarH); cx += wRate4
-        if (hudSnapshot.isAllAiSpectator) {
-            val wRate8 = measureSystemCellWidth("8×", countMonoFont())
-            btnRate8.setActiveBounds(cx, sysY, wRate8, sysBarH); cx += wRate8
-        } else {
-            btnRate8.disable()
-        }
+        val wRate8 = measureSystemCellWidth("8×", countMonoFont())
+        btnRate8.setActiveBounds(cx, sysY, wRate8, sysBarH); cx += wRate8
         if (showDebugButton) {
             val wDebug = measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
             btnDebug.setActiveBounds(cx, sysY, wDebug, sysBarH); cx += wDebug
@@ -584,9 +580,7 @@ internal class InGameHudOverlay(
         cx += measureSystemCellWidth("1×", countMonoFont())
         cx += measureSystemCellWidth("2×", countMonoFont())
         cx += measureSystemCellWidth("4×", countMonoFont())
-        if (hudSnapshot.isAllAiSpectator) {
-            cx += measureSystemCellWidth("8×", countMonoFont())
-        }
+        cx += measureSystemCellWidth("8×", countMonoFont())
         if (showTouchDebugButton) {
             cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
         }
@@ -656,7 +650,7 @@ internal class InGameHudOverlay(
         list += DrawnAction("set-speed:1", btnRate1, "1×", enabled = true)
         list += DrawnAction("set-speed:2", btnRate2, "2×", enabled = true)
         list += DrawnAction("set-speed:4", btnRate4, "4×", enabled = true)
-        if (snap.isAllAiSpectator && btnRate8.isVisible) {
+        if (btnRate8.isVisible) {
             list += DrawnAction("set-speed:8", btnRate8, "8×", enabled = true)
         }
         if (showDebugButton) {

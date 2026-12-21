@@ -430,6 +430,7 @@ internal class OutGameShellModule {
             mainMenuScreen.updateLayout(stageWidth, stageHeight)
             mainMenuScreen.toFront()
         }
+        if (!mapPicking && mapPickerScreen.isVisible) mapPickerScreen.close()
         mapPickerScreen.isVisible = mapPicking
         if (mapPicking) {
             mapPickerScreen.updateLayout(stageWidth, stageHeight)

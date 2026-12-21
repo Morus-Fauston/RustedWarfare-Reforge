@@ -34,8 +34,8 @@ import com.rustedwarfare.reforge.client.session.*
  * 1. Real LibGDX `Pixmap` tileset synthesis across all discovered skirmish maps (48 Steam maps locally),
  *    verifying CPU tileset cache hit ratio, golden ore pools, and 100% immunity to official `*_map.png` thumbnails;
  * 2. Out-game real-GL captures across Skirmish Lobby (`Shore to Shore` 2:1 wide + `Two cold sides` square snow),
- *    fullscreen `MapPickerScreen` 4-column grid, and `MatchLoadingScreen` briefing card — verifying pure self-rendered
- *    biome terrain + golden ore + centered `fitRect` + crisp Reforge spawn badges with zero baked official numbers;
+ *    fullscreen `MapPickerScreen` 4-column grid with companion or synthesized thumbnails, and
+ *    `MatchLoadingScreen` briefing card. Lobby and briefing still show synthesized terrain with spawn badges.
  * 3. In-game real-GL captures with verified original RW sprites & Blue P1 faction color (`colorIndex=1`) so
  *    `playerColorShader` is unmistakable, showing side-by-side:
  *    - Live cursor placement preview (`landFactory` & `c_turret_t1` CLEAR green tint + full `backs`/`body`/`turrets` + exact grid);
@@ -287,6 +287,7 @@ class EngP025006GlGhostAndMapPreviewCaptureTest {
 
                 var phase = 0
                 var countdown = 0
+                var pickerDeadline = 0L
                 var loadStartedNanos = 0L
                 var capturedLoadingScreen = false
                 var showcaseCenter = Position(400.0, 400.0)
@@ -358,12 +359,19 @@ class EngP025006GlGhostAndMapPreviewCaptureTest {
                                 // Open fullscreen MapPickerScreen
                                 clickUiButton(bs, "skirmish-maps")
                                 phase = 3
+                                pickerDeadline = System.nanoTime() + 60_000_000_000L
                                 countdown = 5
                             }
                             false
                         }
-                        // Phase 3: Capture MapPickerScreen 4-column grid of self-rendered cards
+                        // Phase 3: Capture the ready grid, including the selected map.
                         3 -> {
+                            val picker = bs.mapPickerScreen
+                            if (picker.visibleEntries().isEmpty() || picker.uploads < picker.visibleEntries().size) {
+                                check(System.nanoTime() < pickerDeadline) { "Map thumbnails not ready" }
+                                Thread.sleep(2)
+                                return@runGlHost false
+                            }
                             if (--countdown <= 0) {
                                 assertTrue(bs.mapPickerScreen.isVisible, "MapPickerScreen must be visible")
                                 if (captureDir != null) {
@@ -372,7 +380,7 @@ class EngP025006GlGhostAndMapPreviewCaptureTest {
                                         Gdx.graphics.backBufferWidth,
                                         Gdx.graphics.backBufferHeight,
                                     )
-                                    manifestLines += "03-map-picker-grid-1920x1080.png | Fullscreen MapPickerScreen 4-col grid (all self-rendered fitRect + compact numbered Reforge spawn badges)"
+                                    manifestLines += "03-map-picker-grid-1920x1080.png | Fullscreen MapPickerScreen 4-col grid (numbered companion or synthesized previews)"
                                 }
                                 // Select Shore to Shore from MapPickerScreen to return to Lobby
                                 assertTrue(bs.mapPickerScreen.selectMap(shoreEntry.id), "Must select Shore to Shore in MapPickerScreen")

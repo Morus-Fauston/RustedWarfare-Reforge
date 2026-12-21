@@ -32,10 +32,15 @@ internal object SaveEnvelope {
     class UnsupportedFormat : Exception()
 
     fun write(channel: FileChannel, header: SaveSlotHeader, encode: CheckpointWriter.() -> Unit) {
+        write(Channels.newOutputStream(channel), header, encode)
+        channel.force(true)
+    }
+
+    internal fun write(output: OutputStream, header: SaveSlotHeader, encode: CheckpointWriter.() -> Unit) {
         val bytes = header.encode()
         require(bytes.size in 1..MAX_HEADER)
         val hash = MessageDigest.getInstance("SHA-256")
-        val digest = DigestOutputStream(Channels.newOutputStream(channel).buffered(), hash)
+        val digest = DigestOutputStream(output.buffered(), hash)
         val crc = CRC32()
         val data = DataOutputStream(CheckedOutputStream(digest, crc))
         data.writeLong(MAGIC)
@@ -46,14 +51,17 @@ internal object SaveEnvelope {
         val gzip = object : GZIPOutputStream(LimitedOutput(compressed, MAX_COMPRESSED), 65536) {
             init { def.setLevel(java.util.zip.Deflater.BEST_SPEED) }
         }
-        DataOutputStream(LimitedOutput(gzip, MAX_RAW).buffered()).use { CheckpointWriter(it).encode() }
+        LimitedOutput(gzip, MAX_RAW).use { sink ->
+            val block = PayloadBuffer(sink)
+            CheckpointWriter(DataOutputStream(block)).encode()
+            block.drain()
+        }
         data.writeInt(compressed.size())
         compressed.writeTo(data)
         data.writeInt(crc.value.toInt())
         digest.on(false)
         data.write(hash.digest())
         data.flush()
-        channel.force(true)
     }
 
     private class Header(val value: SaveSlotHeader, val length: Int)
@@ -79,9 +87,12 @@ internal object SaveEnvelope {
 
     /** The caller owns the fresh handle. A rename during verification cannot change the file we read. */
     fun verify(channel: FileChannel, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> {
-        val size = channel.size()
+        return verify(Channels.newInputStream(channel), channel.size(), slot, retainPayload)
+    }
+
+    internal fun verify(input: InputStream, size: Long, slot: String, retainPayload: Boolean): Pair<SaveSlotHeader, ByteArray?> {
         val hash = MessageDigest.getInstance("SHA-256")
-        val digest = DigestInputStream(Channels.newInputStream(channel).buffered(), hash)
+        val digest = DigestInputStream(input.buffered(), hash)
         val crc = CRC32()
         val data = DataInputStream(CheckedInputStream(digest, crc))
         val header = header(data, size, slot)
@@ -108,6 +119,33 @@ internal object SaveEnvelope {
         val gzip = GZIPInputStream(payload.inputStream(), 65536)
         return DataInputStream(LimitedInput(gzip).buffered()).use { input ->
             CheckpointReader(input).read().also { require(input.read() == -1) }
+        }
+    }
+
+    // A committed checkpoint has exactly one writer. Batch its many small scalar writes
+    // without taking a BufferedOutputStream monitor per field on the simulation thread.
+    private class PayloadBuffer(private val sink: OutputStream) : OutputStream() {
+        private val bytes = ByteArray(8192)
+        private var used = 0
+
+        override fun write(b: Int) {
+            if (used == bytes.size) drain()
+            bytes[used++] = b.toByte()
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len > bytes.size - used) drain()
+            if (len >= bytes.size) {
+                sink.write(b, off, len)
+            } else {
+                b.copyInto(bytes, used, off, off + len)
+                used += len
+            }
+        }
+
+        fun drain() {
+            if (used > 0) sink.write(bytes, 0, used)
+            used = 0
         }
     }
 

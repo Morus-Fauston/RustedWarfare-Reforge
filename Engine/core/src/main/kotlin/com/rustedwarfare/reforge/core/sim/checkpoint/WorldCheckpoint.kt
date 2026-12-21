@@ -80,6 +80,7 @@ fun CheckpointReader.readWorld(
         readLedger(state)
         require(state.hasAdvanced)
         readEntities(state)
+        state.rebuildSlots(input.players)
         state.cohortMissions = readCohortMissionRegistry()
         readSight(context)
         readIndex(state)

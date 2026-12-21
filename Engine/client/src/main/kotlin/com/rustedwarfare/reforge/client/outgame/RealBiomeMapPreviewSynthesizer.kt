@@ -160,6 +160,7 @@ internal object RealBiomeMapPreviewSynthesizer {
         visuals: PreparedVisualAssets? = null,
         originalDirectory: Path? = OutGameMapCatalog.defaultOriginalDirectory,
     ): String {
+        PickerIo.current.lookups++
         val normOrig = originalDirectory?.toAbsolutePath()?.normalize()?.toString().orEmpty()
         val visId = visuals?.identity.orEmpty()
         val visProfile = visuals?.profileId.orEmpty()
@@ -270,20 +271,12 @@ internal object RealBiomeMapPreviewSynthesizer {
         originalDirectory: Path? = OutGameMapCatalog.defaultOriginalDirectory,
     ): Pixmap {
         val synthesized = synthesizeRgbaBuffer(map, maxEdgePx, theme, visuals, originalDirectory)
-        val pm = Pixmap(synthesized.width, synthesized.height, Pixmap.Format.RGBA8888)
-        pm.blending = Pixmap.Blending.None
-        val pixels = synthesized.pixels
-        for (py in 0 until synthesized.height) {
-            val rowOff = py * synthesized.width
-            for (px in 0 until synthesized.width) {
-                pm.drawPixel(px, py, pixels[rowOff + px])
-            }
-        }
-        return pm
+        return OutGameMapPreviewRenderer.pixelBuffer(synthesized.width, synthesized.height, synthesized.pixels)
     }
 
     private fun resolveOriginalTilesetRoot(originalDirectory: Path?): Path? {
         if (originalDirectory == null) return null
+        PickerIo.current.lookups++
         val norm = originalDirectory.toAbsolutePath().normalize()
         val direct = norm.resolve("assets/tilesets")
         val flat = norm.resolve("tilesets")

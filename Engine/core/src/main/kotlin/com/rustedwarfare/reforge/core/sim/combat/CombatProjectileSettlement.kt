@@ -147,7 +147,7 @@ internal class CombatProjectileSettlement(
         }
         if (projectile.beam) {
             val sourceUnit = runtime.currentStepState.units[projectile.sourceUnitId]?.takeIf { it.alive && !it.reclaimed && it.carriedBy == null }
-            val targetUnit = runtime.currentStepState.units[projectile.targetUnitId]
+            val targetUnit = runtime.currentStepState.projectileTarget(projectile)
             if (projectile.instantReuseLast && (sourceUnit == null || targetUnit == null || !targetUnit.alive || targetUnit.reclaimed || targetUnit.carriedBy != null)) {
                 projectile.age += delta.toFloat()
                 runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
@@ -190,19 +190,20 @@ internal class CombatProjectileSettlement(
             updateDeathExplosion(projectile, delta)
             return
         }
-        if (projectile.missile != null && runtime.currentStepState.units[projectile.targetUnitId]?.alive == false) retargetMissile(projectile)
-        if (projectile.retargetOnDeath && runtime.currentStepState.units[projectile.targetUnitId]?.alive == false) retargetOrdinaryMissile(projectile)
-        val target = runtime.currentStepState.units[projectile.targetUnitId]
-        if (target == null && projectile.ground == null && projectile.nuclearTarget == null) {
+        if (projectile.missile != null && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetMissile(projectile)
+        if (projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
+        val target = runtime.currentStepState.projectileTarget(projectile)
+        val nuclearTarget = projectile.nuclearTarget
+        if (target == null && projectile.ground == null && nuclearTarget == null) {
             projectile.age += delta.toFloat()
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("target-ended", projectileObservation(projectile))
             combat.retireProjectile(projectile)
             return
         }
-        if (projectile.nuclearTarget != null && projectile.age == 0f) {
+        if (nuclearTarget != null && projectile.age == 0f) {
             combat.emitWorldSound("reforge:events/nuke-launch", projectile.position, .27f, .8f)
         }
-        val hit = if (projectile.nuclearTarget != null) BallisticFlight.move(projectile, projectile.nuclearTarget, 0f, delta)
+        val hit = if (nuclearTarget != null) BallisticFlight.move(projectile, nuclearTarget, 0f, delta)
         else if (projectile.instant && projectile.ground == null) {
             projectile.remainingLife = maxOf(0.0, projectile.remainingLife - delta)
             true
@@ -215,8 +216,8 @@ internal class CombatProjectileSettlement(
             revealNuclearFog(projectile)
         }
         if (hit) {
-            if (projectile.nuclearTarget != null) {
-                projectile.position = projectile.nuclearTarget
+            if (nuclearTarget != null) {
+                projectile.position = nuclearTarget
                 projectile.height = 0.0
                 projectile.expansion = AreaExpansion(DeathExplosionProfile(5400f, 250f, 75f, nuclear = true), 75f)
                 projectile.hitApplied = true
@@ -327,6 +328,7 @@ internal class CombatProjectileSettlement(
 
     private fun updateDeathExplosion(projectile: MutableProjectile, delta: Double) {
         val area = checkNotNull(projectile.expansion)
+        area.prepareHits(runtime.currentStepState)
         if (area.profile.nuclear && !projectile.hitApplied) {
             if (projectile.revealFogPending) revealNuclearFog(projectile)
             projectile.hitApplied = true
@@ -352,7 +354,7 @@ internal class CombatProjectileSettlement(
             val pHeight = projectile.height.toFloat()
             val curRadiusSq = area.radius * area.radius
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(projectile.position, area.radius.toDouble() + 1.0) { target ->
-                if (!target.alive || target.carriedBy != null || target.health == null || target.unitId in area.hitUnitIds ||
+                if (!target.alive || target.carriedBy != null || target.health == null || area.hasHit(target) ||
                     target.height.toFloat() < -5f && pHeight >= -2f ||
                     !area.profile.nuclear && sourceOwnerId != null && target.ownerPlayerId != sourceOwnerId && team != null &&
                     teams[target.ownerPlayerId] == team
@@ -362,14 +364,14 @@ internal class CombatProjectileSettlement(
                 if (squared > curRadiusSq) return@forEachInAllLayersCenterBoxUnordered
                 targets.add(target)
             }
-            if (targets.size > 1) targets.sortWith(CombatSimulation.UNIT_KEY_COMPARATOR)
+            if (targets.size > 1) combat.targetOrder.sort(targets)
             for (i in 0 until targets.size) {
                 val target = targets[i]
-                if (!target.alive || target.unitId in area.hitUnitIds) continue
+                if (!target.alive || area.hasHit(target)) continue
                 val squared = GroundMath.square(px, py, target.position.x.toFloat(), target.position.y.toFloat())
                 val distance = GroundMath.sqrt(squared)
                 if (distance > area.radius) continue
-                area.hitUnitIds += target.unitId
+                area.recordHit(target)
                 val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
                 applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId)
             }
@@ -475,7 +477,7 @@ internal class CombatProjectileSettlement(
                 if (distance >= 120.0 * 120.0) return@forEachInAllLayersCenterBoxUnordered
                 scratch.add(candidate)
             }
-            if (scratch.size > 1) scratch.sortWith(CombatSimulation.UNIT_KEY_COMPARATOR)
+            if (scratch.size > 1) combat.targetOrder.sort(scratch)
             for (i in 0 until scratch.size) {
                 val candidate = scratch[i]
                 val distance = ScreenPlane.distanceSquared(center, candidate.position)
@@ -522,7 +524,7 @@ internal class CombatProjectileSettlement(
                 if (squared > radiusSq) return@forEachInAllLayersCenterBoxUnordered
                 targets.add(target)
             }
-            if (targets.size > 1) targets.sortWith(CombatSimulation.UNIT_KEY_COMPARATOR)
+            if (targets.size > 1) combat.targetOrder.sort(targets)
             for (i in 0 until targets.size) {
                 val target = targets[i]
                 if (!target.alive) continue
@@ -578,7 +580,7 @@ internal class CombatProjectileSettlement(
                 if (distanceSquared > currentRadiusSq) return@forEachInAllLayersCenterBoxUnordered
                 targets.add(target)
             }
-            if (targets.size > 1) targets.sortWith(CombatSimulation.UNIT_KEY_COMPARATOR)
+            if (targets.size > 1) combat.targetOrder.sort(targets)
             for (i in 0 until targets.size) {
                 val target = targets[i]
                 if (!target.alive) continue
@@ -641,6 +643,7 @@ internal class CombatProjectileSettlement(
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) {
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
+        stepState.slots.release(target)
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)
         target.spiderBlink = null

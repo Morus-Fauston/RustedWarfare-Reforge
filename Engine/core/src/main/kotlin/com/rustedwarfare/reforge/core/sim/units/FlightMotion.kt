@@ -49,8 +49,8 @@ internal object FlightMotion : VerticalPoseController {
         val cappedRate = minOf(rate, abs(difference) * .015 + .1)
         val nextHeight = approach(unit.height, desired, cappedRate * delta)
         if (acceptsHeight(nextHeight)) unit.height = nextHeight
-        check(listOf(unit.height, unit.heightPhase, unit.rotorPhase, unit.rotorHeightOffset,
-                desired, rate, cappedRate).all { it.isFinite() }) {
+        check(unit.height.isFinite() && unit.heightPhase.isFinite() && unit.rotorPhase.isFinite() &&
+            unit.rotorHeightOffset.isFinite() && desired.isFinite() && rate.isFinite() && cappedRate.isFinite()) {
             "Non-finite flight height for ${unit.unitId}"
         }
         return null

@@ -17,6 +17,30 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 class VisualAssetCacheTest {
+    @Test fun generation_publish_retries_only_brief_access_denials_and_reports_the_destination() {
+        for (transient in listOf(true, false)) VisualAssetTestFixture().use { fixture ->
+            var attempts = 0
+            var destination: Path? = null
+            val service = PcVisualAssetService(fixture.cache, fixture.profile) { source, target, replace ->
+                if (!replace) {
+                    attempts++
+                    destination = target
+                    if (!transient || attempts <= 2) throw java.nio.file.AccessDeniedException(source.toString())
+                }
+                moveVisualAtomically(source, target, replace)
+            }
+            if (transient) {
+                service.prepare(fixture.root).verify()
+                assertEquals(3, attempts)
+            } else {
+                val error = assertFailsWith<IllegalArgumentException> { service.prepare(fixture.root) }
+                assertTrue(attempts in 3..6)
+                assertTrue(error.message.orEmpty().contains(requireNotNull(destination).toString()))
+                assertTrue(Files.notExists(fixture.cache.resolve(fixture.profile.key).resolve("ready.json")))
+            }
+        }
+    }
+
     @Test fun another_jvm_holding_the_profile_lock_is_busy_and_releases_cleanly() {
         VisualAssetTestFixture().use { fixture ->
             val cache = Files.createDirectories(fixture.cache.resolve(fixture.profile.key))

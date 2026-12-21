@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.client.outgame
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
@@ -49,32 +48,20 @@ internal class MapPickerScreen(
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
-    var selectedMapId: String = OutGameMapCatalog.defaultEntry().id
+    var selectedMapId: String = ""
         private set
 
     var activeFilter: MapPickerFilter = MapPickerFilter.SKIRMISH
         private set
 
-    private data class CardTextureKey(
-        val mapId: String,
-        val widthTiles: Int,
-        val heightTiles: Int,
-        val visualContext: String,
-        val themeId: String,
-        val wellBits: Int,
-        val boneHiBits: Int,
-        val allyBits: Int,
-        val p3Bits: Int,
-    )
-
     private var selectionCallback: ((MapPickerEntry) -> Unit)? = null
-    private var entries: List<MapPickerEntry> = OutGameMapCatalog.entries(activeFilter)
-    private val textureCache = LinkedHashMap<CardTextureKey, Texture>()
+    private var entries: List<MapPickerEntry> = emptyList()
     private val cardActors = mutableListOf<MapCardActor>()
     private var lastGridCols = -1
     private var lastGridCardSize = -1f
-    private var lastEntriesSignature = ""
+    private var rebuild = true
     private var lastAppliedScrollTheme: UiTheme? = null
+    private var lastViewportHeight = 0f
     private var lastLayoutWidth = 0f
     private var lastLayoutHeight = 0f
     private var customTmxExpanded: Boolean = false
@@ -153,7 +140,7 @@ internal class MapPickerScreen(
             if (!err.isNullOrBlank()) {
                 val font = fontsProvider()?.small ?: fallbackFontProvider()
                 footerGlyph.setText(font, err)
-                val prev = font.color.cpy()
+                val prev = tint.set(font.color)
                 val col = theme.colors.foe
                 font.setColor(col.r, col.g, col.b, col.a * parentAlpha)
                 font.draw(batch, err, x + customTmxToggleButton.x + customTmxToggleButton.width + 12f, y + height - 12f)
@@ -176,7 +163,7 @@ internal class MapPickerScreen(
             customTmxError = null
             selectedMapId = loaded.id
             val cb = selectionCallback
-            selectionCallback = null
+            clearPendingSelectionCallback()
             cb?.invoke(loaded)
             onNavigateClose()
             true
@@ -201,6 +188,11 @@ internal class MapPickerScreen(
     private val gridContainer = object : WidgetGroup() {
         override fun getPrefWidth(): Float = gridPrefWidth
         override fun getPrefHeight(): Float = gridPrefHeight
+
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            validate()
+            paintGrid(batch, parentAlpha * color.a)
+        }
     }.apply {
         setTransform(false)
     }
@@ -227,7 +219,8 @@ internal class MapPickerScreen(
             ).apply {
                 setScrollingDisabled(true, false)
                 setFadeScrollBars(false)
-                setSmoothScrolling(false)
+                setSmoothScrolling(true)
+                setCancelTouchFocus(true)
                 setOverscroll(false, false)
                 addListener(object : InputListener() {
                     override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
@@ -260,29 +253,26 @@ internal class MapPickerScreen(
         extraEntries: List<MapPickerEntry> = emptyList(),
         onMapSelected: (MapPickerEntry) -> Unit,
     ) {
+        close()
         activeFilter = filter
-        val base = OutGameMapCatalog.entries(filter)
-        val merged = ArrayList<MapPickerEntry>(base.size + extraEntries.size)
-        for (extra in extraEntries) {
-            if (base.none { it.id == extra.id }) merged += extra
-        }
-        merged.addAll(base)
-        entries = merged
-        selectedMapId = currentMapId?.takeIf { id -> entries.any { it.id == id || it.slug == id } }
-            ?.let { id -> entries.first { it.id == id || it.slug == id }.id }
-            ?: currentMapId
-            ?: entries.firstOrNull()?.id.orEmpty()
+        extraMaps = extraEntries
+        selectedMapId = currentMapId.orEmpty()
         selectionCallback = onMapSelected
-        lastEntriesSignature = ""
+        refreshDirectory()
         onNavigateOpen()
     }
 
     /** Selects [mapId] programmatically or via card click, invoking the registered callback and returning to caller. */
     fun selectMap(mapId: String): Boolean {
         val chosen = entries.firstOrNull { it.id == mapId || it.slug == mapId } ?: return false
+        if (catalogRevision != OutGameMapCatalog.revision || scan != null) return false
+        if (!chosen.selectable) {
+            stream?.request(chosen.id, visible = true)
+            return false
+        }
         selectedMapId = chosen.id
         val cb = selectionCallback
-        selectionCallback = null
+        clearPendingSelectionCallback()
         cb?.invoke(chosen)
         onNavigateClose()
         return true
@@ -297,6 +287,7 @@ internal class MapPickerScreen(
     /** Clears any pending selection callback when leaving `MAP_PICKER` via Esc / system Back without re-popping route. */
     fun clearPendingSelectionCallback() {
         selectionCallback = null
+        close()
     }
 
     val hasPendingSelectionCallback: Boolean
@@ -363,12 +354,18 @@ internal class MapPickerScreen(
         val gap = if (cols == 4) 20f else 14f
         val innerAvailW = max(180f, viewportW - padX * 2f - 10f)
         val cardSize = floor((innerAvailW - gap * (cols - 1)) / cols.toFloat()).coerceAtLeast(110f)
-        val sig = entries.joinToString("|") { it.id }
+        if (scan == null && entries.isNotEmpty() && stage != null && catalogRevision == OutGameMapCatalog.revision) {
+            bindPage(theme)
+        }
+        val font = fontsProvider()?.tooltipTitle ?: fallbackFontProvider()
 
-        if (cols != lastGridCols || cardSize != lastGridCardSize || sig != lastEntriesSignature) {
+        if (cols != lastGridCols || cardSize != lastGridCardSize || rebuild || font !== boundFont || UiStrings.currentLanguage != boundLanguage ||
+            viewportH != lastViewportHeight) {
             lastGridCols = cols
             lastGridCardSize = cardSize
-            lastEntriesSignature = sig
+            rebuild = false
+            lastViewportHeight = viewportH
+            if (entries.isNotEmpty()) bindFonts(theme)
             rebuildGrid(cols, cardSize, gap, padX, padY, viewportW, viewportH)
         }
     }
@@ -398,6 +395,7 @@ internal class MapPickerScreen(
             val cx = padX + colIdx * (cardSize + gap)
             val cy = gridPrefHeight - padY - cardSize - rowIdx * (cardSize + gap)
             card.setBounds(cx, cy, cardSize, cardSize)
+            card.bind(themeProvider.currentTheme())
             cardActors += card
             gridContainer.addActor(card)
         }
@@ -405,40 +403,149 @@ internal class MapPickerScreen(
         scrollPane?.layout()
     }
 
-    private fun ensureCardTexture(entry: MapPickerEntry, theme: UiTheme): Texture {
+    private var source: PickerSource? = null
+    private var stream: PickerStream<String, PickerImage, PickerTile>? = null
+    private var boundFont: BitmapFont? = null
+    private var boundLanguage: UiLanguage? = null
+    private var catalogRevision = -1L
+    private var extraMaps = emptyList<MapPickerEntry>()
+    private var badgeColors = emptyList<Color>()
+    private var badgeLabels = emptyList<GlyphLayout>()
+    private lateinit var badgeFont: BitmapFont
+    private lateinit var titleFont: BitmapFont
+    private val tint = Color()
+    internal var titleLayouts = 0
+        private set
+    internal val uploads get() = stream?.uploads ?: 0
+    internal var synchronousLoads = 0
+        private set
+
+    override fun draw(batch: Batch, parentAlpha: Float) {
+        val io = PickerIo.current
+        val before = io.lookups + io.parses
+        super.draw(batch, parentAlpha)
+        synchronousLoads += io.lookups + io.parses - before
+    }
+
+    internal fun uploadedHandles(): List<Int> = cardActors.mapNotNull { stream?.get(it.entry.id)?.texture?.textureObjectHandle }
+    internal val companionCount get() = cardActors.count { stream?.get(it.entry.id)?.companion == true }
+
+    private var scan: java.util.concurrent.FutureTask<List<MapPickerEntry>>? = null
+
+    private fun refreshDirectory() {
+        close()
+        catalogRevision = OutGameMapCatalog.revision
+        entries = emptyList()
+        val filter = activeFilter
+        // A controller without a stage has no render loop to deliver completion.
+        if (stage == null) {
+            acceptDirectory(OutGameMapCatalog.entries(filter))
+            return
+        }
+        lateinit var job: java.util.concurrent.FutureTask<List<MapPickerEntry>>
+        job = java.util.concurrent.FutureTask { OutGameMapCatalog.entries(filter, cancelled = { job.isCancelled }) }
+        scan = job
+        Thread(job, "map-directory").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun acceptDirectory(base: List<MapPickerEntry>) {
+        val extras = extraMaps.filter { extra ->
+            base.none { it.id == extra.id || (it.tmxPath != null && it.tmxPath == extra.tmxPath) }
+        }
+        entries = extras + base
+        selectedMapId = entries.firstOrNull { it.id == selectedMapId || it.slug == selectedMapId }?.id
+            ?: selectedMapId.ifEmpty { entries.firstOrNull()?.id.orEmpty() }
+        rebuild = true
+    }
+
+    private fun bindPage(theme: UiTheme) {
         val visuals = visualsProvider()
-        val origDir = originalDirectoryProvider()
-        val key = CardTextureKey(
-            mapId = entry.id,
-            widthTiles = entry.mapDefinition.widthTiles,
-            heightTiles = entry.mapDefinition.heightTiles,
-            visualContext = RealBiomeMapPreviewSynthesizer.visualContextSignature(visuals, origDir),
-            themeId = theme.id,
-            wellBits = Color.rgba8888(theme.colors.well),
-            boneHiBits = Color.rgba8888(theme.colors.boneHi),
-            allyBits = Color.rgba8888(theme.outGame.ally),
-            p3Bits = Color.rgba8888(theme.palettes.playerColor(2)),
-        )
-        textureCache[key]?.let { return it }
-        if (textureCache.size >= 64) {
-            val oldest = textureCache.entries.first()
-            oldest.value.dispose()
-            textureCache.remove(oldest.key)
+        if (source?.theme === theme && source?.visuals === visuals) return
+        close()
+        PickerIo.current.lookups++
+        val context = PickerSource(theme, visuals, originalDirectoryProvider())
+        val index = entries.associateBy { it.id }
+        source = context
+        stream = PickerStream<String, PickerImage, PickerTile>(
+            capacity = 128,
+            load = { context.load(index.getValue(it)) },
+            discard = { it.pixels.dispose() },
+            upload = { it.upload() },
+            release = { it.texture.dispose() },
+        ).also { loader -> entries.take(128).forEach { loader.request(it.id) } }
+    }
+
+    private fun bindFonts(theme: UiTheme) {
+        titleFont = fontsProvider()?.tooltipTitle ?: fallbackFontProvider()
+        badgeFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
+        boundFont = titleFont
+        boundLanguage = UiStrings.currentLanguage
+        // Preparing the whole character run warms the incremental atlas before any scrolling.
+        GlyphLayout(titleFont, entries.joinToString(" ") { it.localizedTitle() })
+        badgeColors = List(10) { theme.palettes.playerColor(it) }
+        badgeLabels = List(10) { GlyphLayout(badgeFont, (it + 1).toString()) }
+    }
+
+    internal fun prepareFrame() {
+        if (lastLayoutWidth <= 0f) return
+        if (catalogRevision != OutGameMapCatalog.revision) {
+            refreshDirectory()
+            updateLayout(lastLayoutWidth, lastLayoutHeight)
+            return
         }
-        val pm = RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(
-            map = entry.mapDefinition,
-            maxEdgePx = 256,
-            theme = theme,
-            visuals = visuals,
-            originalDirectory = origDir,
-        )
-        val tex = try {
-            Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
-        } finally {
-            pm.dispose()
+        scan?.let { job ->
+            if (!job.isDone) return
+            scan = null
+            val found = try {
+                job.get()
+            } catch (failure: java.util.concurrent.ExecutionException) {
+                Gdx.app.error("maps", "Cannot scan map directory", failure.cause)
+                emptyList()
+            }
+            if (catalogRevision != OutGameMapCatalog.revision) return
+            acceptDirectory(found)
+            updateLayout(lastLayoutWidth, lastLayoutHeight)
         }
-        textureCache[key] = tex
-        return tex
+        if (source?.visuals !== visualsProvider() && entries.isNotEmpty()) {
+            updateLayout(lastLayoutWidth, lastLayoutHeight)
+        }
+        val loader = stream ?: return
+        loader.pump()
+        val clip = gridContainer.cullingArea
+        for (card in cardActors) {
+            if (clip != null && (card.y + card.height < clip.y || card.y > clip.y + clip.height)) continue
+            val key = card.entry.id
+            if (loader[key] == null) loader.request(key, visible = true)
+        }
+    }
+
+    // The grid is untransformed. Preserve Scene2D hit targets and the ScrollPane scissor,
+    // but submit all visible cards in material order instead of recursing per child.
+    private val visibleCards = ArrayList<MapCardActor>(20)
+
+    private fun paintGrid(batch: Batch, alpha: Float) {
+        val loader = stream ?: return
+        val theme = source?.theme ?: return
+        val clip = gridContainer.cullingArea
+        val saved = batch.packedColor
+        val white = skin.getRegion("white")
+        visibleCards.clear()
+        for (card in cardActors) {
+            if (clip != null && (card.y + card.height <= clip.y || card.y >= clip.y + clip.height)) continue
+            card.tile = loader[card.entry.id]
+            visibleCards.add(card)
+            card.plate(batch, white, theme, alpha)
+        }
+        batch.setColor(1f, 1f, 1f, alpha)
+        for (card in visibleCards) card.image(batch)
+        // Pins must cover generated previews. They share a single white pass across the grid.
+        for (card in visibleCards) card.pins(batch, white, theme, alpha)
+        for (card in visibleCards) card.numbers(batch, alpha)
+        for (card in visibleCards) card.label(batch, theme, alpha)
+        batch.packedColor = saved
     }
 
     internal fun drawnActions(): List<DrawnAction> {
@@ -446,7 +553,7 @@ internal class MapPickerScreen(
         val out = ArrayList<DrawnAction>(cardActors.size + 4)
         out += topBar.drawnBackAction()
         for (card in cardActors) {
-            out += DrawnAction("map-picker-card:${card.entry.id}", card, card.entry.localizedTitle(), enabled = true)
+            out += DrawnAction("map-picker-card:${card.entry.id}", card, card.entry.localizedTitle(), enabled = card.entry.selectable)
         }
         if (onLoadCustomTmxPath != null && customTmxToggleButton.isVisible) {
             out += DrawnAction("map-picker-tmx-toggle", customTmxToggleButton, customTmxToggleButton.labelProvider(), enabled = customTmxToggleButton.enabled)
@@ -459,14 +566,20 @@ internal class MapPickerScreen(
     }
 
     override fun close() {
-        for (tex in textureCache.values) {
-            runCatching { tex.dispose() }
-        }
-        textureCache.clear()
+        // Cancel cooperatively between files: interrupting an NIO read can mimic a bad map.
+        scan?.cancel(false)
+        scan = null
+        stream?.close()
+        stream = null
+        source = null
+        visibleCards.clear()
+        boundFont = null
+        rebuild = true
     }
 
     private inner class MapCardActor(val entry: MapPickerEntry) : Actor() {
-        private val glyphLayout = GlyphLayout()
+        private var downX = 0f
+        private var downY = 0f
         private var hovered = false
         private var pressed = false
 
@@ -483,15 +596,27 @@ internal class MapPickerScreen(
 
                 override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
                     if (pointer != 0) return false
+                    downX = event.stageX
+                    downY = event.stageY
                     pressed = true
                     return true
+                }
+
+                override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+                    if (pointer == 0 && moved(event)) pressed = false
+                }
+
+                private fun moved(event: InputEvent): Boolean {
+                    val dx = event.stageX - downX
+                    val dy = event.stageY - downY
+                    return dx * dx + dy * dy > 12f * 12f
                 }
 
                 override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                     if (pointer != 0) return
                     val wasPressed = pressed
                     pressed = false
-                    if (wasPressed && x in 0f..width && y in 0f..height) {
+                    if (wasPressed && entry.selectable && !event.isTouchFocusCancel && !moved(event) && x in 0f..width && y in 0f..height) {
                         soundSink.play(ClientUiSoundCue.UI_CLICK)
                         selectMap(entry.id)
                     }
@@ -499,109 +624,112 @@ internal class MapPickerScreen(
             })
         }
 
-        override fun draw(batch: Batch, parentAlpha: Float) {
-            val savedColor = batch.packedColor
-            val theme = themeProvider.currentTheme()
-            val white = skin.getRegion("white")
-            val tex = ensureCardTexture(entry, theme)
+        var tile: PickerTile? = null
+        private val title = GlyphLayout()
+        private var pill = false
+        private var inset = 0f
+        private var band = 0f
+        private var left = 0f
+        private var bottom = 0f
+        private var pinSize = 0f
+        private val px = FloatArray(10)
+        private val py = FloatArray(10)
+        private var fit = MapPreviewFitRect(0f, 0f, 1f, 1f)
 
-            // Fill card well then aspect-fit self-rendered real-biome terrain into `fitRect`
-            OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.well, parentAlpha)
-            val fit = MapPreviewFitRect.forMap(x, y, width, height, entry.mapDefinition)
-            batch.setColor(1f, 1f, 1f, parentAlpha)
-            batch.draw(tex, fit.x, fit.y, fit.width, fit.height)
-
-            // Always overlay compact numbered Reforge spawn badges aligned to exact `fitRect`
-            val pinSize = if (kotlin.math.min(fit.width, fit.height) >= 160f) 16f else 14f
-            val pinFrameColor = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
-            val numFont = fontsProvider()?.smallMono ?: fontsProvider()?.keyBold ?: fallbackFontProvider()
-            val darkInk = if (theme.colors.ink.r < 0.3f) theme.colors.ink else theme.outGame.textStrong
-            val lightInk = if (theme.colors.ink.r > 0.7f) theme.colors.ink else theme.outGame.textStrong
-            entry.spawnPointsNormalized.forEachIndexed { idx, (nx, ny) ->
-                val px = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat()
-                val py = (fit.spawnCenterY(ny) - pinSize * 0.5f).roundToInt().toFloat()
-                val pCol = theme.palettes.playerColor(idx)
-                OutGameDraw.fillRect(batch, white, px - 1f, py - 1f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, parentAlpha)
-                OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, pCol, parentAlpha)
-                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 1f, pinFrameColor, parentAlpha)
-                val numText = (idx + 1).toString()
-                glyphLayout.setText(numFont, numText)
-                val luma = 0.2126f * pCol.r + 0.7152f * pCol.g + 0.0722f * pCol.b
-                val numColor = if (luma >= 0.44f) darkInk else lightInk
-                val prev = numFont.color.cpy()
-                numFont.setColor(numColor.r, numColor.g, numColor.b, numColor.a * parentAlpha)
-                numFont.draw(batch, numText, px + (pinSize - glyphLayout.width) * 0.5f, py + (pinSize + glyphLayout.height) * 0.5f)
-                numFont.color = prev
+        fun bind(theme: UiTheme) {
+            pill = isPillBadgeStyle(theme)
+            inset = if (pill) 17f else 12f
+            val available = (width - 2f * inset).coerceAtLeast(1f)
+            val name = entry.localizedTitle()
+            title.setText(titleFont, name, Color.WHITE, available, Align.right, true)
+            if (title.height > height * 0.4f) {
+                val short = OutGameDraw.ellipsizeMiddle(titleFont, name, available)
+                title.setText(titleFont, short, Color.WHITE, available, Align.right, true)
             }
+            titleLayouts++
+            band = title.height + if (pill) 26f else 20f
+        }
 
-            // Bottom-right localized map title:
-            // - Light themes (`mapCardLabelPillBorder.a >= 0.05f`): crisp bordered pill badge (`white` & `bone`)
-            // - Dark theme (`mapCardLabelPillBorder.a < 0.05f`): smooth bottom dark gradient band + shadowed text
-            val mapTitle = entry.localizedTitle()
-            val pillBg = theme.outGame.mapCardLabelPillBg
-            val pillBorder = theme.outGame.mapCardLabelPillBorder
-            val font = fontsProvider()?.tooltipTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
-            val pill = isPillBadgeStyle(theme)
-            val padH = 9f
-            val inset = if (pill) 8f + padH else 12f
-            val titleWidth = (width - 2f * inset).coerceAtLeast(1f)
-            // Measure and draw with the same wrapping constraint, even for unbroken map names.
-            glyphLayout.setText(font, mapTitle, font.color, titleWidth, Align.left, true)
-            val tx = x + inset
-
+        fun plate(batch: Batch, white: TextureRegion, theme: UiTheme, a: Float) {
+            left = gridContainer.x + x
+            bottom = gridContainer.y + y
+            OutGameDraw.fillRect(batch, white, left, bottom, width, height, theme.colors.well, a)
+            val bg = theme.outGame.mapCardLabelPillBg
             if (pill) {
-                val padV = 5f
-                val pillW = glyphLayout.width + padH * 2f
-                val pillH = glyphLayout.height + padV * 2f + 2f
-                val pillX = x + width - 8f - pillW
-                val pillY = y + 8f
-                OutGameDraw.fillRect(batch, white, pillX, pillY, pillW, pillH, pillBg, parentAlpha)
-                OutGameDraw.strokeRect(batch, white, pillX, pillY, pillW, pillH, 1f, pillBorder, parentAlpha)
-
-                val prev = font.color.cpy()
-                val fg = theme.outGame.mapCardLabelFg
-                font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
-                font.draw(batch, mapTitle, tx, pillY + (pillH + glyphLayout.height) * 0.5f, titleWidth, Align.right, true)
-                font.color = prev
+                val w = title.width + 18f
+                val h = title.height + 12f
+                val x0 = left + width - w - 8f
+                OutGameDraw.fillRect(batch, white, x0, bottom + 8f, w, h, bg, a)
+                OutGameDraw.strokeRect(batch, white, x0, bottom + 8f, w, h, 1f, theme.outGame.mapCardLabelPillBorder, a)
             } else {
-                // Smooth bottom dark gradient band (`height = 56f`, mockup `.mp-card::after`)
-                val bandH = max(56f, glyphLayout.height + 28f).coerceAtMost(height)
-                val strips = 16
-                val stripH = bandH / strips.toFloat()
-                val maxAlpha = pillBg.a.coerceIn(0.65f, 0.92f)
-                for (s in 0 until strips) {
-                    val t = 1f - (s.toFloat() / strips.toFloat())
-                    val alpha = (t * t * maxAlpha).coerceIn(0f, 0.92f)
-                    val col = Color(pillBg.r, pillBg.g, pillBg.b, alpha)
-                    OutGameDraw.fillRect(batch, white, x, y + s * stripH, width, stripH + 0.5f, col, parentAlpha)
-                }
-
-                val ty = y + 11f + glyphLayout.height
-                val prev = font.color.cpy()
-                font.setColor(pillBg.r, pillBg.g, pillBg.b, 0.94f * parentAlpha)
-                font.draw(batch, mapTitle, tx + 1f, ty - 1f, titleWidth, Align.right, true)
-                val fg = theme.outGame.mapCardLabelFg
-                font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
-                font.draw(batch, mapTitle, tx, ty, titleWidth, Align.right, true)
-                font.color = prev
-            }
-
-            // Card border: 2px `rust` highlight when selected, 1px `value` on hover, 1px `line` default
-            val isSelected = entry.id == selectedMapId
-            when {
-                isSelected -> {
-                    val halo = theme.colors.rust.cpy().apply { a = 0.28f }
-                    OutGameDraw.strokeRect(batch, white, x - 1f, y - 1f, width + 2f, height + 2f, 1f, halo, parentAlpha)
-                    OutGameDraw.strokeRect(batch, white, x, y, width, height, 2f, theme.colors.rust, parentAlpha)
-                }
-                hovered -> {
-                    OutGameDraw.strokeRect(batch, white, x, y, width, height, 1f, theme.colors.value, parentAlpha)
-                }
-                else -> {
-                    OutGameDraw.strokeRect(batch, white, x, y, width, height, 1f, theme.colors.line, parentAlpha)
+                val dy = band / 16f
+                for (i in 0 until 16) {
+                    val t = 1f - i / 16f
+                    OutGameDraw.fillRect(batch, white, left, bottom + i * dy, width, dy + 0.5f, bg, t * t * a)
                 }
             }
-            batch.packedColor = savedColor
+            val selected = selectedMapId == entry.id
+            val line = when {
+                selected -> theme.colors.rust
+                hovered -> theme.colors.value
+                else -> theme.colors.line
+            }
+            OutGameDraw.strokeRect(batch, white, left, bottom, width, height, if (selected) 2f else 1f, line, a)
+        }
+
+        fun image(batch: Batch) {
+            val image = tile ?: return
+            if (fitSource !== image) {
+                fitSource = image
+                fit = MapPreviewFitRect.compute(3f, band, width - 6f, height - band - 3f, image.worldWidth, image.worldHeight)
+                pinSize = if (minOf(fit.width, fit.height) >= 160f) 16f else 14f
+                image.spawns.forEachIndexed { i, (nx, ny) ->
+                    px[i] = (fit.spawnCenterX(nx) - pinSize * 0.5f).roundToInt().toFloat().coerceIn(3f, width - pinSize - 3f)
+                    py[i] = (fit.spawnCenterY(ny) - pinSize * 0.5f).roundToInt().toFloat().coerceIn(band, height - pinSize - 3f)
+                }
+            }
+            batch.draw(image.texture, left + fit.x, bottom + fit.y, fit.width, fit.height)
+        }
+
+        private var fitSource: PickerTile? = null
+
+        fun pins(batch: Batch, white: TextureRegion, theme: UiTheme, a: Float) {
+            val image = tile ?: return
+            for (i in image.spawns.indices) {
+                val x0 = left + px[i]
+                val y0 = bottom + py[i]
+                OutGameDraw.fillRect(batch, white, x0 - 1f, y0 - 1f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, a)
+                OutGameDraw.fillRect(batch, white, x0, y0, pinSize, pinSize, badgeColors[i], a)
+                OutGameDraw.strokeRect(batch, white, x0, y0, pinSize, pinSize, 1f, theme.colors.ink, a)
+            }
+        }
+
+        fun numbers(batch: Batch, a: Float) {
+            val image = tile ?: return
+            for (i in image.spawns.indices) {
+                val c = badgeColors[i]
+                val light = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b >= 0.44f
+                val layout = badgeLabels[i]
+                setInk(layout, if (light) Color.BLACK else Color.WHITE, a)
+                badgeFont.draw(batch, layout, left + px[i] + (pinSize - layout.width) / 2f, bottom + py[i] + (pinSize + layout.height) / 2f)
+            }
+        }
+
+        private fun setInk(layout: GlyphLayout, color: Color, alpha: Float) {
+            tint.set(color)
+            tint.a *= alpha
+            if (layout.colors.size > 1) layout.colors.set(1, tint.toIntBits())
+        }
+
+        fun label(batch: Batch, theme: UiTheme, a: Float) {
+            val tx = left + inset
+            val ty = bottom + title.height + if (pill) 14f else 11f
+            if (!pill) {
+                setInk(title, theme.outGame.mapCardLabelPillBg, a)
+                titleFont.draw(batch, title, tx + 1f, ty - 1f)
+            }
+            setInk(title, theme.outGame.mapCardLabelFg, a)
+            titleFont.draw(batch, title, tx, ty)
         }
     }
 

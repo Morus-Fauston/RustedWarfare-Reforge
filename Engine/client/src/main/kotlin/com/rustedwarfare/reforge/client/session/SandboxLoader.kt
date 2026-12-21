@@ -210,6 +210,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         originalDirectory: Path? = null,
         displayName: String? = null,
         skirmishLaunchConfig: SkirmishLaunchConfig? = null,
+        embeddedTerrain: com.rustedwarfare.reforge.core.content.MapDefinition? = null,
         prepareVisuals: (() -> PreparedVisualAssets)? = null,
     ) {
         cancel()
@@ -244,7 +245,9 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             } else null
             val effectivePack = checked ?: autoPack ?: if (controlledDefs == null) fallbackCatalogPack(root) else null
             val definitions = effectivePack?.content?.units ?: controlledDefs ?: ControlledScenario.prepare(root).scenario.unitDefinitions
-            val built = TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName, skirmishLaunchConfig)
+            val built = if (embeddedTerrain == null) {
+                TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName, skirmishLaunchConfig)
+            } else TmxSkirmishScenarioBuilder.buildFromMap(mapPath, embeddedTerrain, definitions, displayName, skirmishLaunchConfig)
             val scene = built.scenario
             val scenarioPreparedNanos = System.nanoTime()
             val visuals = prepareVisuals?.invoke()?.let { before -> effectivePack?.let { contentPackVisuals(before, it) } ?: before }
@@ -266,7 +269,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 inputRoot = root.toAbsolutePath().normalize(),
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
-                inputs = ScenarioInputs(listOf(mapPath)),
+                inputs = if (embeddedTerrain == null) ScenarioInputs(listOf(mapPath)) else ScenarioInputs(),
             startupNotices = built.startupNotices,
                 resolvedLocalPlayerId = built.localPlayerId,
                 playerColorOverrides = built.playerColorOverrides,

@@ -261,60 +261,63 @@ internal data class MutableCombat(
 )
 
 internal data class MutableProjectile(
-    val objectId: Long,
-    val sourceUnitId: String,
+    var objectId: Long,
+    var sourceUnitId: String,
     var targetUnitId: String?,
     var position: Position,
     var heading: Double,
     var remainingLife: Double,
     var offset: Position,
-    val scatter: Float,
+    var scatter: Float,
     var speed: Double,
-    val damage: Double,
+    var damage: Double,
     var height: Double = 0.0,
     var age: Float = 0f,
     var deflectionHealth: Float = 1f,
     var intercepted: Boolean = false,
-    val instant: Boolean = false,
-    val nonDeflectable: Boolean = false,
-    val ground: GroundShot? = null,
+    var instant: Boolean = false,
+    var nonDeflectable: Boolean = false,
+    var ground: GroundShot? = null,
     var verticalSpeed: Float = 0f,
     var groundDistanceSquared: Float? = null,
-    val missile: NativeMissileProfile? = null,
+    var missile: NativeMissileProfile? = null,
     var missileReachedApex: Boolean = false,
     var missileRawAz: Float = 0f,
     var expansion: AreaExpansion? = null,
-    val sourceWeaponName: String? = null,
-    val nuclearTarget: Position? = null,
-    val acceleration: LinearProjectileAcceleration? = null,
-    val splash: OrdinarySplashProfile? = null,
-    val retargetOnDeath: Boolean = false,
-    val ballistic: CustomBallisticProfile? = null,
+    var sourceWeaponName: String? = null,
+    var nuclearTarget: Position? = null,
+    var acceleration: LinearProjectileAcceleration? = null,
+    var splash: OrdinarySplashProfile? = null,
+    var retargetOnDeath: Boolean = false,
+    var ballistic: CustomBallisticProfile? = null,
     var ballisticReachedApex: Boolean = false,
     var ballisticRawAz: Float = 0f,
-    val appearance: ProjectileAppearance = ProjectileAppearance.STANDARD,
-    val lightning: Boolean = false,
+    var appearance: ProjectileAppearance = ProjectileAppearance.STANDARD,
+    var lightning: Boolean = false,
     var hitApplied: Boolean = false,
-    val lightningSegment: LightningSegment? = null,
-    val damageModifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
-    val beam: Boolean = false,
+    var lightningSegment: LightningSegment? = null,
+    var damageModifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
+    var beam: Boolean = false,
     var beamSegment: BeamSegment? = null,
-    val alwaysVisibleInFog: Boolean = false,
+    var alwaysVisibleInFog: Boolean = false,
     var revealFogPending: Boolean = nuclearTarget != null,
-    val nukeTagged: Boolean = false,
+    var nukeTagged: Boolean = false,
     var interception: InterceptionCourse? = null,
-    val scoutPayload: ScoutPayload? = null,
-    val sourceOwnerId: String? = null,
-    val attachmentRetargetMount: AttachmentRetargetMount? = null,
-    val steering: ProjectileSteering? = null,
-    val endOfLife: ProjectileProfile? = null,
-    val derivedOnExpiry: Boolean = false,
-    val hitSound: FireSoundProfile? = null,
-    val laserEffect: Boolean = false,
-    val instantReuseLast: Boolean = false,
+    var scoutPayload: ScoutPayload? = null,
+    var sourceOwnerId: String? = null,
+    var attachmentRetargetMount: AttachmentRetargetMount? = null,
+    var steering: ProjectileSteering? = null,
+    var endOfLife: ProjectileProfile? = null,
+    var derivedOnExpiry: Boolean = false,
+    var hitSound: FireSoundProfile? = null,
+    var laserEffect: Boolean = false,
+    var instantReuseLast: Boolean = false,
     var alive: Boolean = true,
     var countedAsInFlightNuke: Boolean = false,
-)
+) {
+    var targetCell = -1
+    var targetGeneration = 0L
+}
 
 internal data class AttachmentRetargetMount(val index: Int, val weapon: NamedWeaponDefinition)
 
@@ -325,11 +328,43 @@ internal data class ScoutPayload(
 )
 
 internal data class AreaExpansion(
-    val profile: DeathExplosionProfile,
+    var profile: DeathExplosionProfile,
     var remaining: Float,
     var radius: Float = 0f,
-    val hitUnitIds: MutableSet<String> = linkedSetOf(),
-)
+    val hitUnitIds: OrderedIds = OrderedIds(),
+) {
+    private var hitAt = IntArray(0)
+    private var rebuilt = false
+
+    fun copyHits(source: AreaExpansion) {
+        rebuilt = source.rebuilt
+        if (source.hitAt.size > hitAt.size) hitAt = IntArray(source.hitAt.size)
+        source.hitAt.copyInto(hitAt)
+        hitAt.fill(0, source.hitAt.size)
+    }
+
+    // The wire retains ordered public identities. Rebuild local cell offsets once after loading.
+    fun prepareHits(state: StepState) {
+        if (hitAt.size < state.slots.limit) hitAt = hitAt.copyOf(state.slots.limit * 2)
+        if (rebuilt) return
+        rebuilt = true
+        for (i in 0 until hitUnitIds.size) {
+            val index = state.units[hitUnitIds.id(i)]?.slotIndex ?: -1
+            if (index >= 0) hitAt[index] = i + 1
+        }
+    }
+
+    fun hasHit(target: MutableUnit): Boolean {
+        val i = target.slotIndex
+        if (i !in hitAt.indices) return target.unitId in hitUnitIds
+        val offset = hitAt[i]
+        return offset > 0 && hitUnitIds.id(offset - 1) == target.unitId
+    }
+
+    fun recordHit(target: MutableUnit) {
+        if (hitUnitIds.add(target.unitId) && target.slotIndex in hitAt.indices) hitAt[target.slotIndex] = hitUnitIds.size
+    }
+}
 
 internal data class GroundShot(val x: Float, val y: Float, val height: Float, val profile: GroundProjectileProfile)
 

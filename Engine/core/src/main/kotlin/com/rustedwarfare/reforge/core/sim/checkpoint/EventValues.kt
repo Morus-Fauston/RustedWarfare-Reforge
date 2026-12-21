@@ -26,7 +26,7 @@ internal fun StateReader.readKinematicsExperimentConfig(): KinematicsExperimentC
     orcaMaxNeighbors = stream.int(),
     adaptiveOpenWaterNeighbors = stream.boolean(),
     enableSoftSeparation = stream.boolean(),
-    envelopeMode = EnvelopeMode.entries[stream.int()],
+    envelopeMode = stream.ordinal(EnvelopeMode.entries),
     enableFlowGateCongestion = stream.boolean(),
     avoidanceThreads = stream.int(),
 )
@@ -85,12 +85,12 @@ internal fun StateWriter.writeCohortMissionEvent(value: CohortMissionEvent) {
 }
 
 internal fun StateReader.readCohortMissionEvent(): CohortMissionEvent = CohortMissionEvent(
-    kind = CohortMissionEventKind.entries[stream.int()],
+    kind = stream.ordinal(CohortMissionEventKind.entries),
     missionId = stream.long(),
     ownerPlayerId = stream.string(),
     stepIndex = stream.long(),
-    rallyTier = optional { RallyThresholdTier.entries[stream.int()] },
-    releaseReason = optional { RallyReleaseReason.entries[stream.int()] },
+    rallyTier = optional { stream.ordinal(RallyThresholdTier.entries) },
+    releaseReason = optional { stream.ordinal(RallyReleaseReason.entries) },
     arrivedCount = stream.int(),
     effectiveCount = stream.int(),
     missingShortfallCount = stream.int(),

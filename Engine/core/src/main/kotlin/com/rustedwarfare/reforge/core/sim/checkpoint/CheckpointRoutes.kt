@@ -22,7 +22,7 @@ internal fun StateWriter.writeRoutes(value: StepState) {
 
 internal fun StateReader.readRoutes(value: StepState) {
     value.terrainSpace = readAuthorizedTerrainSpace()
-    value.pendingFlowStart = LinkedHashSet(stream.list { stream.string() })
+    value.pendingFlowStart = stream.list { stream.string() }.toCollection(OrderedIds())
     value.gateWorkDeferred = stream.boolean()
     value.passageTracker = stream.map { stream.string() to passage() }
     value.landingsShortOfBudget = stream.boolean()

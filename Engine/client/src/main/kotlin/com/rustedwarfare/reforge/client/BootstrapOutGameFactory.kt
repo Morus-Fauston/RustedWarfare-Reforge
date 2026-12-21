@@ -170,7 +170,10 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     onChosen(chosen)
                 }
             },
-            onStartMatch = { config -> screen.launchCoordinator.launchFromSkirmishLobby(config) },
+            onStartMatch = { config ->
+                screen.launchCoordinator.launchFromSkirmishLobby(config)
+                screen.skirmishLobbyState.beginNextGame()
+            },
             onConfigMutated = {
                 screen.launchCoordinator.loadError = null
                 screen.outGameShell.invalidate()
@@ -201,7 +204,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             fallbackFontProvider = { screen.themeController.fallbackFont ?: screen.skin.getFont("default") },
             canStartBaseProvider = { screen.visualState?.canStart != false && screen.packState.canStart },
             canStartTestSceneProvider = { screen.visualState?.canStart != false && !screen.packState.busy },
-            statusMessageProvider = { currentLobbyStatusMessage() },
+            statusMessageProvider = { currentLobbyStatusMessage() ?: screen.exportNotice },
             onNavigateBack = { screen.appShell.handleBackKey(requireMainMenuExitConfirm = false) },
             onOpenMapPicker = { currentId, onChosen ->
                 openMapPicker(currentId, MapPickerFilter.FREE_SANDBOX, onChosen)
@@ -219,7 +222,11 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                 }
             },
             onTestSceneMutated = { onTestSceneSelectionChanged() },
-            onEnterFreeSandbox = { config -> screen.launchCoordinator.launchFromFreeSandbox(config) },
+            onReplayAction = { screen.replayAction(it) },
+            onEnterFreeSandbox = { config ->
+                screen.launchCoordinator.launchFromFreeSandbox(config)
+                screen.freeSandboxLobbyState.beginNextGame()
+            },
             canRebuild = {
                 screen.launch.canEdit && !screen.packState.busy &&
                     screen.visualState?.canStart != false
@@ -496,8 +503,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         onMapSelected: (MapPickerEntry) -> Unit,
     ) {
         val extraCustom = screen.skirmishMapState.selected?.let { sel ->
-            val known = OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-            if (known == null) listOf(OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)) else emptyList()
+            listOf(OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map))
         }.orEmpty()
         screen.mapPickerScreen.open(currentMapId, filter, extraCustom, onMapSelected)
     }

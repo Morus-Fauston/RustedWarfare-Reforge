@@ -20,11 +20,11 @@ import com.rustedwarfare.reforge.core.sim.tactics.*
 internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     private var cachedTeamsPlayers: List<Player>? = null
     private var cachedTeamsByPlayer: Map<String, String?> = emptyMap()
-    private var stepOwnerBounds: MutableMap<String, DoubleArray>? = null
+    private var stepOwnerBounds: OwnerBounds? = null
     private var stepInitialUnitCount: Int = -1
-    private val stepOwnerBoundsScratch = HashMap<String, DoubleArray>(16)
+    private val stepOwnerBoundsScratch = OwnerBounds()
     private val namedWeaponCandidateScratch = ArrayList<MutableUnit>(32)
-    private val beamOffsetsScratch = HashMap<String, Position>(4)
+    private val beamOffsetsScratch = OrderedIdTable<Position>()
     private var reusableNamedWeaponFrame: NamedWeaponFrame? = null
     private var activeNamedWeaponActor: MutableUnit? = null
     private val preboundNamedWeaponFire: (MutableUnit, MutableCombat, CombatProfile, Double, NamedWeaponDefinition, Int) -> Unit =
@@ -33,9 +33,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
     private val settlement = CombatProjectileSettlement(runtime, this)
 
-    internal companion object {
-        val UNIT_KEY_COMPARATOR: Comparator<MutableUnit> = Comparator { a, b -> a.updateKey.compareTo(b.updateKey) }
-    }
+    internal val targetOrder = TargetOrder()
 
     internal fun untrackInFlightNuke(projectile: MutableProjectile) {
         if (projectile.countedAsInFlightNuke) {
@@ -44,62 +42,14 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
     }
 
-    internal fun beginStepOwnerBounds(units: Collection<MutableUnit>): Set<String> {
-        val bounds = stepOwnerBoundsScratch
-        for (box in bounds.values) {
-            box[0] = Double.POSITIVE_INFINITY
-            box[1] = Double.NEGATIVE_INFINITY
-            box[2] = Double.POSITIVE_INFINITY
-            box[3] = Double.NEGATIVE_INFINITY
-        }
-        val activeOwners = HashSet<String>(bounds.size * 2 + 4)
-        for (u in units) {
-            if (!u.alive || u.carriedBy != null || u.health == null) continue
-            val own = u.ownerPlayerId
-            activeOwners.add(own)
-            val box = bounds[own] ?: DoubleArray(4).also {
-                it[0] = Double.POSITIVE_INFINITY
-                it[1] = Double.NEGATIVE_INFINITY
-                it[2] = Double.POSITIVE_INFINITY
-                it[3] = Double.NEGATIVE_INFINITY
-                bounds[own] = it
-            }
-            val ux = u.position.x
-            val uy = u.position.y
-            if (ux < box[0]) box[0] = ux
-            if (ux > box[1]) box[1] = ux
-            if (uy < box[2]) box[2] = uy
-            if (uy > box[3]) box[3] = uy
-        }
-        // Drop stale owners with no live units this step so empty boxes never hold +Inf/-Inf
-        if (bounds.size > activeOwners.size) {
-            bounds.keys.retainAll(activeOwners)
-        }
-        stepOwnerBounds = bounds
+    internal fun beginStepOwnerBounds(units: Collection<MutableUnit>): Boolean {
+        stepOwnerBounds = stepOwnerBoundsScratch
         stepInitialUnitCount = units.size
-        return bounds.keys
+        return stepOwnerBoundsScratch.begin(runtime.currentStepState.slots, checkNotNull(runtime.currentScenario).players)
     }
 
-    /**
-     * Incrementally expands [stepOwnerBounds] for a displaced or newly spawned unit instead of
-     * nulling the whole map for the remainder of the step.
-     */
     internal fun expandStepOwnerBounds(ownerPlayerId: String, position: Position) {
-        val bounds = stepOwnerBounds ?: return
-        val box = bounds[ownerPlayerId] ?: DoubleArray(4).also {
-            it[0] = position.x
-            it[1] = position.x
-            it[2] = position.y
-            it[3] = position.y
-            bounds[ownerPlayerId] = it
-            return
-        }
-        val ux = position.x
-        val uy = position.y
-        if (ux < box[0]) box[0] = ux
-        if (ux > box[1]) box[1] = ux
-        if (uy < box[2]) box[2] = uy
-        if (uy > box[3]) box[3] = uy
+        stepOwnerBounds?.expand(ownerPlayerId, position)
     }
 
     internal fun endStepOwnerBounds() {
@@ -133,19 +83,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     ): Boolean {
         val ownerBoxes = stepOwnerBounds ?: return true
         if (runtime.currentStepState.units.size != stepInitialUnitCount) return true
-        val cx = center.x
-        val cy = center.y
-        val teams = if (actorTeamId != null) teamsByPlayer(players) else emptyMap()
-        for ((otherOwner, box) in ownerBoxes) {
-            if (otherOwner == actorOwnerId) continue
-            if (actorTeamId != null && teams[otherOwner] == actorTeamId) continue
-            if (cx >= box[0] - rangeWithMargin && cx <= box[1] + rangeWithMargin &&
-                cy >= box[2] - rangeWithMargin && cy <= box[3] + rangeWithMargin
-            ) {
-                return true
-            }
-        }
-        return false
+        return ownerBoxes.hostile(actorOwnerId, actorTeamId, center, rangeWithMargin, players)
     }
 
     internal fun isStepOwnerBoundsActiveForTest(): Boolean = stepOwnerBounds != null
@@ -171,7 +109,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             }
         }
         if (projectile.beam) {
-            step.activeBeamsBySource.getOrPut(projectile.sourceUnitId) { linkedMapOf() }[projectile.sourceWeaponName ?: ""] = projectile
+            val map = step.activeBeamsBySource.getOrPut(projectile.sourceUnitId) { step.slots.borrowBeamTable() }
+            map[projectile.sourceWeaponName ?: ""] = projectile
+            step.slots.setBeams(step.units[projectile.sourceUnitId], map)
         }
         if (!projectile.instant && !projectile.nonDeflectable) {
             step.interceptableDirty = true
@@ -187,7 +127,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             val map = step.activeBeamsBySource[projectile.sourceUnitId]
             if (map != null) {
                 map.remove(projectile.sourceWeaponName ?: "")
-                if (map.isEmpty()) step.activeBeamsBySource.remove(projectile.sourceUnitId)
+                if (map.isEmpty()) {
+                    step.activeBeamsBySource.remove(projectile.sourceUnitId)
+                    step.slots.setBeams(step.units[projectile.sourceUnitId], null)
+                    step.slots.recycleBeamTable(map)
+                }
             }
         }
         if (!projectile.instant && !projectile.nonDeflectable) {
@@ -223,9 +167,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     fun retainedPatrolTarget(unit: MutableUnit): MutableUnit? {
-        val oldId = unit.primaryCombatTargetId ?: return null
+        if (unit.primaryCombatTargetId == null) return null
         val input = checkNotNull(runtime.currentScenario)
-        val target = runtime.currentStepState.units[oldId]?.takeIf {
+        val target = runtime.currentStepState.primaryTarget(unit)?.takeIf {
             CombatTargetQuery.isEnemy(unit, it, input.players) &&
                 CombatTargetQuery.canAttackAirCategory(unit, it, input.map) &&
                 runtime.isVisibleTo(unit.ownerPlayerId, it.position, it.nativeTransportPlacement)
@@ -288,7 +232,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     fun updateWeapon(
         unit: MutableUnit,
         delta: Double,
-        preferredTarget: MutableUnit? = unit.tacticalCombatTargetId?.let { runtime.currentStepState.units[it] },
+        preferredTarget: MutableUnit? = runtime.currentStepState.tacticalTarget(unit),
         hasAnyHostileOnMap: Boolean = true,
     ) {
         if (unit.immortalTarget || unit.exhibitionPedestal || unit.pacifistShowcase) return
@@ -317,21 +261,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             preferredTarget == null && state.targetId == null
         ) {
             val range = UnitCombat.range(unit) + 64.0
-            val ux = unit.position.x
-            val uy = unit.position.y
-            val ownId = unit.ownerPlayerId
-            val ownTeam = CombatTargetQuery.teamId(unit, input.players)
-            val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
-            var anyHostileBoxInRange = false
-            for ((otherOwner, box) in ownerBoxes) {
-                if (otherOwner == ownId) continue
-                if (ownTeam != null && teams[otherOwner] == ownTeam) continue
-                if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
-                    anyHostileBoxInRange = true
-                    break
-                }
-            }
-            if (!anyHostileBoxInRange) return
+            if (!ownerBoxes.hostile(unit, runtime.currentStepState.slots, range)) return
         }
         val vision = runtime.visionFor(unit.ownerPlayerId)
         fun eligible(target: MutableUnit) =
@@ -358,7 +288,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         } else {
             manualTarget
                 ?: preferredTarget?.takeIf { eligible(it) && inRange(it) }
-                ?: runtime.currentStepState.units[state.targetId]?.takeIf { eligible(it) && inRange(it) }
+                ?: runtime.currentStepState.primaryTarget(unit)?.takeIf { eligible(it) && inRange(it) }
                 ?: CombatTargetQuery.nearestEnemyInSpatialIndex(unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision)
         }
         if (target == null) {
@@ -382,6 +312,32 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         fireWeapon(unit, target, state, weapon)
     }
 
+    // The first independent turret that cannot use the primary pays for one stable scan.
+    // All target selection precedes aiming and firing, so positions and visibility are unchanged.
+    private val scanAlternatives: () -> List<MutableUnit> = {
+        val unit = checkNotNull(activeNamedWeaponActor)
+        val input = checkNotNull(runtime.currentScenario)
+        val vision = runtime.visionFor(unit.ownerPlayerId)
+        val globalRange = UnitCombat.range(unit)
+        val scratch = namedWeaponCandidateScratch
+        val actorOwner = unit.ownerPlayerId
+        val actorTeam = CombatTargetQuery.teamId(unit, input.players)
+        val maxBoxRange = globalRange + 1e-6
+        val maxRangeSq = maxBoxRange * maxBoxRange
+        runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
+            if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
+            if (actorTeam != null && CombatTargetQuery.teamId(candidate, input.players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+            if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
+            if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
+            scratch.add(candidate)
+        }
+        if (scratch.size > 1) {
+            targetOrder.sort(scratch)
+        }
+        scratch
+    }
+
     private fun updateNamedWeapons(
         unit: MutableUnit,
         delta: Double,
@@ -396,47 +352,14 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val skipSpatialScan = !patrol && preferredTarget == null && unit.attackCommand == null &&
             ownerBoxes != null && (
                 !hasAnyHostileOnMap || (
-                    runtime.currentStepState.units.size == stepInitialUnitCount && run {
-                        val range = globalRange + 64.0
-                        val ux = unit.position.x
-                        val uy = unit.position.y
-                        val ownId = unit.ownerPlayerId
-                        val ownTeam = CombatTargetQuery.teamId(unit, input.players)
-                        val teams = if (ownTeam != null) teamsByPlayer(input.players) else emptyMap()
-                        var anyHostileBoxInRange = false
-                        for ((otherOwner, box) in ownerBoxes) {
-                            if (otherOwner == ownId) continue
-                            if (ownTeam != null && teams[otherOwner] == ownTeam) continue
-                            if (ux >= box[0] - range && ux <= box[1] + range && uy >= box[2] - range && uy <= box[3] + range) {
-                                anyHostileBoxInRange = true
-                                break
-                            }
-                        }
-                        !anyHostileBoxInRange
-                    }
+                    runtime.currentStepState.units.size == stepInitialUnitCount &&
+                        !ownerBoxes.hostile(unit, runtime.currentStepState.slots, globalRange + 64.0)
                 )
             )
         val vision = runtime.visionFor(unit.ownerPlayerId)
         val scratch = namedWeaponCandidateScratch
         scratch.clear()
         try {
-            if (!skipSpatialScan) {
-                val actorOwner = unit.ownerPlayerId
-                val actorTeam = CombatTargetQuery.teamId(unit, input.players)
-                val maxBoxRange = globalRange + 1e-6
-                val maxRangeSq = maxBoxRange * maxBoxRange
-                runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
-                    if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
-                    if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
-                    if (actorTeam != null && CombatTargetQuery.teamId(candidate, input.players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
-                    if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
-                    if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
-                    scratch.add(candidate)
-                }
-                if (scratch.size > 1) {
-                    scratch.sortWith(UNIT_KEY_COMPARATOR)
-                }
-            }
             fun globalEligible(target: MutableUnit) =
                 CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision) &&
                     ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
@@ -458,18 +381,23 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 if (retained != null && clock.patrolDispatchTimer == 0f) clock.patrolDispatchTimer = interval
                 retained?.takeIf(::globalEligible)
             } else {
-                (manual ?: runtime.currentStepState.units[unit.sharedWeaponTargetId]?.takeIf(::globalEligible)
-                    ?: if (scratch.isEmpty()) null else CombatTargetQuery.nearestEnemy(unit, scratch, input.players, input.map, vision = null)).also {
+                (manual ?: runtime.currentStepState.primaryTarget(unit)?.takeIf(::globalEligible)
+                    ?: if (skipSpatialScan) null else CombatTargetQuery.nearestEnemyInSpatialIndex(
+                        unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision,
+                    )).also {
                     unit.sharedWeaponTargetId = it?.unitId
                 }
             }
-            val weaponCandidates: List<MutableUnit> = if (patrol && unit.primaryCombatTargetId == null) emptyList() else scratch
-            val unitBeams = runtime.currentStepState.activeBeamsBySource[unit.unitId]
+            val allowFallback = !skipSpatialScan && (!patrol || unit.primaryCombatTargetId != null) &&
+                unit.definition.combat?.let { it.multiTargeting && (it.namedWeapons?.ordered?.size ?: 0) > 1 } == true
+            val unitBeams = runtime.currentStepState.slots.beamsOf(unit)
             val beamOffsets: Map<String, Position> = if (unitBeams.isNullOrEmpty()) {
                 emptyMap()
             } else {
                 beamOffsetsScratch.clear()
-                for ((name, beam) in unitBeams) {
+                for (i in 0 until unitBeams.size) {
+                    val name = unitBeams.id(i)
+                    val beam = unitBeams.item(i)
                     if (beam.alive && name.isNotEmpty()) beamOffsetsScratch[name] = beam.offset
                 }
                 beamOffsetsScratch
@@ -480,7 +408,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 delta = delta,
                 players = input.players,
                 units = runtime.currentStepState.units,
-                candidates = weaponCandidates,
+                candidates = scratch,
                 primary = primary,
                 manual = manual,
                 map = input.map,
@@ -491,12 +419,14 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 delta,
                 input.players,
                 runtime.currentStepState.units,
-                weaponCandidates,
+                scratch,
                 primary,
                 manual,
                 input.map,
                 beamOffsets,
             ).also { reusableNamedWeaponFrame = it }
+            frame.pendingScan = if (allowFallback) scanAlternatives else null
+            frame.slots = runtime.currentStepState.slots
             val prevActor = activeNamedWeaponActor
             activeNamedWeaponActor = unit
             try {
@@ -573,7 +503,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val isBeamShot = weapon.projectile.beam != null || (weapon.projectile.instant && weapon.projectile.laserEffect)
         if (isBeamShot) {
             val beamKey = definition?.name ?: ""
-            var previous = runtime.currentStepState.activeBeamsBySource[unit.unitId]?.get(beamKey)?.takeIf { it.alive }
+            var previous = runtime.currentStepState.slots.beamsOf(unit)?.get(beamKey)?.takeIf { it.alive }
             if (previous != null && (weapon.projectile.beam == null || (weapon.projectile.instantReuseLast && previous.targetUnitId != target.unitId))) {
                 if (retireProjectile(previous)) {
                     runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(previous))

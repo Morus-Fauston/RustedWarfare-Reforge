@@ -131,7 +131,12 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
         return UnitTaskQueue(next, size)
     }
 
+    // Every edit constructs a new queue, including an append into the inactive slot.
+    // Only cache a successful check of this immutable value, never a unit or its world.
+    private var validated = false
+
     fun validateCandidate() {
+        if (validated) return
         require(slots.size == 30 && size in 0..29) {
             "Invalid task queue capacity"
         }
@@ -176,6 +181,7 @@ internal class UnitTaskQueue private constructor(private val slots: List<UnitTas
                 }
             }
         }
+        validated = true
     }
 
     companion object {

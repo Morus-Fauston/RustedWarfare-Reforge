@@ -5,6 +5,7 @@ import com.badlogic.gdx.utils.JsonWriter.OutputType
 import java.nio.ByteBuffer
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Collections
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -158,13 +159,38 @@ internal class VisualAssetCache(private val cache: Path, private val profile: Vi
         Files.write(staging.resolve("manifest.json"), manifest)
         read(staging, manifest, fixedImages).verify()
         val generation = cache.resolve("generations/$id")
-        beforePublish()
-        atomicMove(staging, generation, false)
+        publish(staging, generation, false, beforePublish)
         val temporary = Files.createTempFile(cache, "ready-", ".tmp")
         Files.writeString(temporary, "{\"generation\":\"$id\",\"manifestSha256\":\"${visualHash(manifest)}\"}")
-        beforePublish()
-        atomicMove(temporary, ready, true)
+        publish(temporary, ready, true, beforePublish)
         return read(generation, manifest, fixedImages)
+    }
+
+    // Windows scanners can hold a just-written directory briefly. Revalidate before every attempt.
+    private fun publish(source: Path, target: Path, replace: Boolean, beforePublish: () -> Unit) {
+        var delayMs = 4L
+        while (true) {
+            checkVisualCancellation()
+            beforePublish()
+            try {
+                atomicMove(source, target, replace)
+                return
+            } catch (denied: AccessDeniedException) {
+                if (delayMs > 16L) {
+                    throw AccessDeniedException(source.toString(), target.toString(),
+                        "Cache publication denied after 4 attempts; check open handles and permissions").apply {
+                        initCause(denied)
+                    }
+                }
+                try {
+                    Thread.sleep(delayMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw CancellationException("Visual preparation cancelled")
+                }
+                delayMs *= 2
+            }
+        }
     }
 
     /** Restores one fixed generation; caller still proves source/qualification independently. */

@@ -210,6 +210,7 @@ internal class SubPageTopBar(
     private val onBack: () -> Unit,
 ) : Group() {
     private val glyphLayout = GlyphLayout()
+    private val savedInk = Color()
     private var backHovered = false
     private var backPressed = false
 
@@ -228,7 +229,7 @@ internal class SubPageTopBar(
             val font = fontsProvider()?.command ?: fallbackFontProvider()
             val text = UiStrings.get("nav.back")
             glyphLayout.setText(font, text)
-            val prevColor = font.color.cpy()
+            val prevColor = savedInk.set(font.color)
             font.setColor(fg.r, fg.g, fg.b, fg.a * parentAlpha)
             val tx = x + (width - glyphLayout.width) * 0.5f
             val ty = y + pressOffset + (height + glyphLayout.height) * 0.5f
@@ -288,7 +289,7 @@ internal class SubPageTopBar(
         val font = fontsProvider()?.subPageTitle ?: fontsProvider()?.title ?: fallbackFontProvider()
         val titleText = UiStrings.get(titleKey)
         glyphLayout.setText(font, titleText)
-        val prevFontColor = font.color.cpy()
+        val prevFontColor = savedInk.set(font.color)
         font.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
         val tx = x + (width - glyphLayout.width) * 0.5f
         val ty = y + (height + glyphLayout.height) * 0.5f
@@ -329,8 +330,7 @@ internal open class OutGamePanelShell(
         val white = skin.getRegion("white")
         val shadow = theme.outGame.panelShadow
         if (shadow.a > 0f) {
-            val softShadow = shadow.cpy().apply { a *= 0.42f }
-            OutGameDraw.fillRect(batch, white, x - 3f, y - 6f, width + 6f, height + 4f, softShadow, parentAlpha)
+            OutGameDraw.fillRect(batch, white, x - 3f, y - 6f, width + 6f, height + 4f, shadow, parentAlpha * 0.42f)
             OutGameDraw.fillRect(batch, white, x - 1f, y - 3f, width + 2f, height + 2f, shadow, parentAlpha)
         }
         OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.solid, parentAlpha)

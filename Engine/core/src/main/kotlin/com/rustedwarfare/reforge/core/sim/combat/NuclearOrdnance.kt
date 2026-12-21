@@ -162,6 +162,7 @@ internal object NuclearOrdnance {
 
     fun validate(unit: MutableUnit) {
         val state = unit.ordnance
+        if (state === SpecialSystemsRuntime.DEFAULT_ORDNANCE) return
         val kind = unit.definition.nuclearSilo?.kind
         val mobileAmmo = state.ammo.takeIf {
             unit.definition.customActions?.actions?.any { it.ammoProduction != null } == true ||

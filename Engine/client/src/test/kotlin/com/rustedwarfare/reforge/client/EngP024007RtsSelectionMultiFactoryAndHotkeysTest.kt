@@ -202,6 +202,111 @@ class EngP024007RtsSelectionMultiFactoryAndHotkeysTest {
         }
     }
 
+    private fun newHudStage(): com.badlogic.gdx.scenes.scene2d.Stage {
+        val dummyViewport = object : com.badlogic.gdx.utils.viewport.Viewport() {
+            init {
+                camera = com.badlogic.gdx.graphics.OrthographicCamera()
+                setWorldSize(960f, 640f)
+                setScreenBounds(0, 0, 960, 640)
+            }
+            override fun apply(centerCamera: Boolean) = Unit
+        }
+        val dummyBatch = object : com.badlogic.gdx.graphics.g2d.Batch {
+            private val mat = com.badlogic.gdx.math.Matrix4()
+            private val col = com.badlogic.gdx.graphics.Color(1f, 1f, 1f, 1f)
+            override fun begin() = Unit
+            override fun end() = Unit
+            override fun setColor(tint: com.badlogic.gdx.graphics.Color) { col.set(tint) }
+            override fun setColor(r: Float, g: Float, b: Float, a: Float) { col.set(r, g, b, a) }
+            override fun getColor(): com.badlogic.gdx.graphics.Color = col
+            override fun setPackedColor(packedColor: Float) = Unit
+            override fun getPackedColor(): Float = col.toFloatBits()
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int, flipX: Boolean, flipY: Boolean) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int, flipX: Boolean, flipY: Boolean) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float, u: Float, v: Float, u2: Float, v2: Float) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float) = Unit
+            override fun draw(texture: com.badlogic.gdx.graphics.Texture, spriteVertices: FloatArray, offset: Int, count: Int) = Unit
+            override fun draw(region: TextureRegion, x: Float, y: Float) = Unit
+            override fun draw(region: TextureRegion, x: Float, y: Float, width: Float, height: Float) = Unit
+            override fun draw(region: TextureRegion, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float) = Unit
+            override fun draw(region: TextureRegion, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float, clockwise: Boolean) = Unit
+            override fun draw(region: TextureRegion, width: Float, height: Float, transform: com.badlogic.gdx.math.Affine2) = Unit
+            override fun flush() = Unit
+            override fun disableBlending() = Unit
+            override fun enableBlending() = Unit
+            override fun setBlendFunction(srcFunc: Int, dstFunc: Int) = Unit
+            override fun setBlendFunctionSeparate(srcFuncColor: Int, dstFuncColor: Int, srcFuncAlpha: Int, dstFuncAlpha: Int) = Unit
+            override fun getBlendSrcFunc(): Int = 0
+            override fun getBlendDstFunc(): Int = 0
+            override fun getBlendSrcFuncAlpha(): Int = 0
+            override fun getBlendDstFuncAlpha(): Int = 0
+            override fun getProjectionMatrix(): com.badlogic.gdx.math.Matrix4 = mat
+            override fun getTransformMatrix(): com.badlogic.gdx.math.Matrix4 = mat
+            override fun setProjectionMatrix(projection: com.badlogic.gdx.math.Matrix4) = Unit
+            override fun setTransformMatrix(transform: com.badlogic.gdx.math.Matrix4) = Unit
+            override fun setShader(shader: com.badlogic.gdx.graphics.glutils.ShaderProgram?) = Unit
+            override fun getShader(): com.badlogic.gdx.graphics.glutils.ShaderProgram? = null
+            override fun isBlendingEnabled(): Boolean = true
+            override fun isDrawing(): Boolean = false
+            override fun dispose() = Unit
+        }
+        return com.badlogic.gdx.scenes.scene2d.Stage(dummyViewport, dummyBatch)
+    }
+
+    @Test
+    fun speedButtonsDriveTheLiveClockForSkirmishSandboxAndSpectator() = withHeadlessGdx {
+        val scene = buildRichRtsScenario()
+        for (mode in listOf("skirmish", "sandbox", "spectator")) {
+            val spectator = mode == "spectator"
+            val sandbox = mode == "sandbox"
+            val scenario = scene.copy(players = listOf(
+                Player("p1", if (spectator) PlayerControl.AI else PlayerControl.LOCAL),
+                Player("p2", PlayerControl.AI),
+            ))
+            val options = SandboxOptions(mode = SandboxMode.MEMORY, deploymentEnabled = sandbox, spectatorMode = spectator)
+            SandboxSession(scenario, options = options).use { live ->
+                assertEquals(spectator, live.isAllAiSpectator)
+                assertEquals(sandbox, live.canDeploy)
+                val screen = BootstrapScreen().inGameScreen
+                screen.session = live
+                val factory = InGameMatchActorFactory(screen)
+                val skin = Skin()
+                val font = BitmapFont(BitmapFont.BitmapFontData(), TextureRegion(), true)
+                val overlay = InGameHudOverlay(
+                    skin = skin, fontsProvider = { null }, fallbackFontProvider = { font }, unitIconProvider = { null },
+                    callbacks = factory.createHudCallbacks({ false }, { false }, { 1L }),
+                )
+                val stage = newHudStage()
+                try {
+                    stage.addActor(overlay)
+                    for (rate in listOf(2, 4, 8, 1)) {
+                        val snap = HudSidebarProjection.project(live, menuOpen = false, simPaused = false, activeRate = screen.stepClock.rate)
+                        overlay.update(960f, 640f, 600.0, 400.0, snap, HudEventStream(), 160f)
+                        val button = overlay.drawnActions().single { it.actionId == "set-speed:$rate" }.actor
+                        assertTrue(button.isVisible && button.width > 0)
+                        for (kind in listOf(InputEvent.Type.touchDown, InputEvent.Type.touchUp)) {
+                            button.fire(InputEvent().apply {
+                                type = kind
+                                this.stage = stage
+                                pointer = 0
+                                this.button = Input.Buttons.LEFT
+                                stageX = button.x + 4f
+                                stageY = button.y + 4f
+                            })
+                        }
+                        assertEquals(rate, screen.stepClock.rate.multiplier, mode)
+                    }
+                } finally {
+                    stage.dispose()
+                    font.dispose()
+                    skin.dispose()
+                }
+            }
+        }
+    }
+
     @Test
     fun hudTypeChips_supportPrimarySwitchCtrlAndDoubleClickRetainShiftRightAndTouchLongPressRemove() = withHeadlessGdx {
         val scene = buildRichRtsScenario()
@@ -246,56 +351,7 @@ class EngP024007RtsSelectionMultiFactoryAndHotkeysTest {
                 return snap
             }
 
-            val dummyViewport = object : com.badlogic.gdx.utils.viewport.Viewport() {
-                init {
-                    camera = com.badlogic.gdx.graphics.OrthographicCamera()
-                    setWorldSize(960f, 640f)
-                    setScreenBounds(0, 0, 960, 640)
-                }
-                override fun apply(centerCamera: Boolean) = Unit
-            }
-            val dummyBatch = object : com.badlogic.gdx.graphics.g2d.Batch {
-                private val mat = com.badlogic.gdx.math.Matrix4()
-                private val col = com.badlogic.gdx.graphics.Color(1f, 1f, 1f, 1f)
-                override fun begin() = Unit
-                override fun end() = Unit
-                override fun setColor(tint: com.badlogic.gdx.graphics.Color) { col.set(tint) }
-                override fun setColor(r: Float, g: Float, b: Float, a: Float) { col.set(r, g, b, a) }
-                override fun getColor(): com.badlogic.gdx.graphics.Color = col
-                override fun setPackedColor(packedColor: Float) = Unit
-                override fun getPackedColor(): Float = col.toFloatBits()
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int, flipX: Boolean, flipY: Boolean) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int, flipX: Boolean, flipY: Boolean) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float, u: Float, v: Float, u2: Float, v2: Float) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, x: Float, y: Float, width: Float, height: Float) = Unit
-                override fun draw(texture: com.badlogic.gdx.graphics.Texture, spriteVertices: FloatArray, offset: Int, count: Int) = Unit
-                override fun draw(region: TextureRegion, x: Float, y: Float) = Unit
-                override fun draw(region: TextureRegion, x: Float, y: Float, width: Float, height: Float) = Unit
-                override fun draw(region: TextureRegion, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float) = Unit
-                override fun draw(region: TextureRegion, x: Float, y: Float, originX: Float, originY: Float, width: Float, height: Float, scaleX: Float, scaleY: Float, rotation: Float, clockwise: Boolean) = Unit
-                override fun draw(region: TextureRegion, width: Float, height: Float, transform: com.badlogic.gdx.math.Affine2) = Unit
-                override fun flush() = Unit
-                override fun disableBlending() = Unit
-                override fun enableBlending() = Unit
-                override fun setBlendFunction(srcFunc: Int, dstFunc: Int) = Unit
-                override fun setBlendFunctionSeparate(srcFuncColor: Int, dstFuncColor: Int, srcFuncAlpha: Int, dstFuncAlpha: Int) = Unit
-                override fun getBlendSrcFunc(): Int = 0
-                override fun getBlendDstFunc(): Int = 0
-                override fun getBlendSrcFuncAlpha(): Int = 0
-                override fun getBlendDstFuncAlpha(): Int = 0
-                override fun getProjectionMatrix(): com.badlogic.gdx.math.Matrix4 = mat
-                override fun getTransformMatrix(): com.badlogic.gdx.math.Matrix4 = mat
-                override fun setProjectionMatrix(projection: com.badlogic.gdx.math.Matrix4) = Unit
-                override fun setTransformMatrix(transform: com.badlogic.gdx.math.Matrix4) = Unit
-                override fun setShader(shader: com.badlogic.gdx.graphics.glutils.ShaderProgram?) = Unit
-                override fun getShader(): com.badlogic.gdx.graphics.glutils.ShaderProgram? = null
-                override fun isBlendingEnabled(): Boolean = true
-                override fun isDrawing(): Boolean = false
-                override fun dispose() = Unit
-            }
-            val stage = com.badlogic.gdx.scenes.scene2d.Stage(dummyViewport, dummyBatch)
+            val stage = newHudStage()
             stage.addActor(overlay)
 
             fun fireChipClick(idx: Int, button: Int = Input.Buttons.LEFT) {

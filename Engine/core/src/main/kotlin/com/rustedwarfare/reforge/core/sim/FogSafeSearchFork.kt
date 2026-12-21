@@ -340,7 +340,7 @@ internal object FogSafeSearchFork {
             scheduledActions = mutableListOf(),
             movePlanning = MovePlanning(),
             flowFields = ChunkedFlowFieldAdapter(),
-            pendingFlowStart = linkedSetOf(),
+            pendingFlowStart = OrderedIds(),
             gateWorkDeferred = false,
             driverPassages = DriverPassageSurvey(),
             passageTracker = HashMap(),
@@ -367,7 +367,7 @@ internal object FogSafeSearchFork {
             matchRuntime = forkMatchRuntime,
             scheduledActionGroups = IdentityHashMap(),
             scheduledActionBatchTokens = IdentityHashMap(),
-            queuedTaskGroups = HashMap(),
+            queuedTaskGroups = OrderedIdTable(),
             activeBeamsBySource = projectileResult.activeBeams,
             interceptableDirty = true,
             interceptableIndex = null,
@@ -381,6 +381,7 @@ internal object FogSafeSearchFork {
             cohortMissions = forkCohortMissions,
         )
 
+        forkedState.rebuildSlots(scrubbedScenario.players)
         val singleThreadConfig = parent.kinematicsConfig.copy(avoidanceThreads = 1)
         val forkContext = SimulationContext(
             movePlanningBudgetPerStep = parent.movePlanningBudgetPerStep,

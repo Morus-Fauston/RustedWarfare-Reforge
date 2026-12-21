@@ -38,6 +38,7 @@ internal class BuildingCommit(
  * only observePlayer mutates belong to that layer, outside this single-writer transaction.
  */
 internal data class StepState(
+    var slots: UnitSlots = UnitSlots(),
     var units: MutableMap<String, MutableUnit> = linkedMapOf(),
     var projectiles: MutableList<MutableProjectile> = mutableListOf(),
     var temporaryVision: List<TemporaryVision> = emptyList(),
@@ -73,7 +74,7 @@ internal data class StepState(
     var scheduledActions: MutableList<Action> = mutableListOf(),
     var movePlanning: MovePlanning = MovePlanning(),
     var flowFields: ChunkedFlowFieldAdapter = ChunkedFlowFieldAdapter(),
-    var pendingFlowStart: MutableSet<String> = linkedSetOf(),
+    var pendingFlowStart: OrderedIds = OrderedIds(),
     var gateWorkDeferred: Boolean = false,
     var driverPassages: DriverPassageSurvey = DriverPassageSurvey(),
     var passageTracker: MutableMap<String, PassageEntry> = HashMap(),
@@ -100,8 +101,8 @@ internal data class StepState(
     var matchRuntime: MatchRuntimeState? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
     var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
-    var queuedTaskGroups: HashMap<String, GroupMoveRequest> = HashMap(),
-    var activeBeamsBySource: MutableMap<String, MutableMap<String, MutableProjectile>> = linkedMapOf(),
+    var queuedTaskGroups: OrderedIdTable<GroupMoveRequest> = OrderedIdTable(),
+    var activeBeamsBySource: OrderedIdTable<OrderedIdTable<MutableProjectile>> = OrderedIdTable(),
     var interceptableDirty: Boolean = true,
     var interceptableIndex: InterceptableProjectileIndex? = null,
     var inFlightNuclearCount: Int = 0,
@@ -115,6 +116,13 @@ internal data class StepState(
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
 ) {
     val publication = PublicationWindow(this)
+
+    fun rebuildSlots(players: List<Player>) {
+        slots.rebuild(units.values, players)
+        for (i in 0 until activeBeamsBySource.size) {
+            slots.setBeams(units[activeBeamsBySource.id(i)], activeBeamsBySource.item(i))
+        }
+    }
 
     // Non-constructor scratch for bit-exact rollback of in-place TemporaryVision countdowns.
     private var tvRollbackRefs: Array<TemporaryVision?> = emptyArray()
@@ -148,159 +156,159 @@ internal data class StepState(
         tvRollbackCount = 0
     }
 
-    private fun adoptTemporaryVisionRollbackScratch(source: StepState?) {
-        if (source == null || source.tvRollbackRefs.isEmpty()) return
-        source.clearTemporaryVisionRollback()
-        tvRollbackRefs = source.tvRollbackRefs
-        tvRollbackRemaining = source.tvRollbackRemaining
-        tvRollbackCount = 0
-        source.tvRollbackRefs = emptyArray()
-        source.tvRollbackRemaining = FloatArray(0)
-    }
+    private val pool = StepCopyPool()
 
     fun fork(
         planningRollback: PathSearchRollback,
         recycleFrom: StepState? = null,
-        beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null,
     ): StepState {
         val nextEpoch = forkEpoch + 1L
-        val forkedUnits = if (recycleFrom != null) {
-            recycleFrom.units.also { it.clear() }
-        } else {
-            LinkedHashMap<String, MutableUnit>((units.size * 4) / 3 + 2)
-        }
+        val dst = recycleFrom ?: StepState()
+        require(dst !== this && dst.canSafelyRecycle())
+        val forkedUnits = dst.units
+        // Retain the common prefix, including its map nodes. A deletion or reorder
+        // invalidates only the suffix, never the source traversal order.
+        val previousUnits = forkedUnits.entries.iterator()
+        var previousCount = forkedUnits.size
+        val forkedSlots = slots.forkInto(dst.slots)
+        dst.pool.begin()
         var anyVisMeta = hasVisibilityMetadataUnits
         for ((unitId, unit) in units) {
             if (!anyVisMeta && (unit.reclaimed || unit.nativeTransportPlacement)) anyVisMeta = true
-            forkedUnits[unitId] = unit.forkCopy(nextEpoch)
+            val work = dst.pool.unit(unit, nextEpoch)
+            if (previousCount > 0) {
+                previousCount--
+                val row = previousUnits.next()
+                if (row.key == unitId) {
+                    if (row.value !== work) row.setValue(work)
+                } else {
+                    previousUnits.remove()
+                    while (previousCount > 0) {
+                        previousCount--
+                        previousUnits.next()
+                        previousUnits.remove()
+                    }
+                    forkedUnits[unitId] = work
+                }
+            } else forkedUnits[unitId] = work
+            forkedSlots.attachCopy(work)
         }
-        val forkedProjectiles = if (recycleFrom != null) {
-            recycleFrom.projectiles.also { it.clear() }
-        } else {
-            ArrayList<MutableProjectile>(projectiles.size)
+        while (previousCount > 0) {
+            previousCount--
+            previousUnits.next()
+            previousUnits.remove()
         }
-        val forkedBeams = if (recycleFrom != null) {
-            recycleFrom.drainActiveBeamMapsInto(beamMapPool)
-            recycleFrom.activeBeamsBySource
-        } else {
-            linkedMapOf<String, MutableMap<String, MutableProjectile>>()
-        }
+        val forkedProjectiles = dst.projectiles
+        forkedProjectiles.clear()
+        dst.recycleBeamMaps()
+        val forkedBeams = dst.activeBeamsBySource
         var forkedInFlightNukes = 0
-        for (projectile in projectiles) {
+        forkedSlots.beginExpansions()
+        for (i in projectiles.indices) {
+            val projectile = projectiles[i]
             val isInFlightNuke = projectile.alive && projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)
-            val cloned = projectile.copy(
-                expansion = projectile.expansion?.let { area -> area.copy(hitUnitIds = LinkedHashSet(area.hitUnitIds)) },
-                countedAsInFlightNuke = isInFlightNuke,
-            )
+            val cloned = dst.pool.projectile(i, projectile, forkedSlots, isInFlightNuke)
             if (isInFlightNuke) forkedInFlightNukes++
             forkedProjectiles.add(cloned)
             if (cloned.beam && cloned.alive) {
                 val weaponKey = cloned.sourceWeaponName ?: ""
                 val inner = forkedBeams[cloned.sourceUnitId] ?: run {
-                    val map = if (beamMapPool != null && beamMapPool.isNotEmpty()) {
-                        beamMapPool.removeAt(beamMapPool.size - 1)
-                    } else {
-                        linkedMapOf()
-                    }
+                    val map = forkedSlots.borrowBeamTable()
+                    forkedSlots.setBeams(forkedUnits[cloned.sourceUnitId], map)
                     forkedBeams[cloned.sourceUnitId] = map
                     map
                 }
                 inner[weaponKey] = cloned
             }
         }
-        fun <T> reuseList(target: MutableList<T>?, source: List<T>): MutableList<T> {
-            val out = target?.also { it.clear() } ?: ArrayList(source.size)
-            if (source.isNotEmpty()) out.addAll(source)
-            return out
+        dst.scheduledActionGroups.syncLookup(scheduledActionGroups)
+        dst.scheduledActionBatchTokens.syncLookup(scheduledActionBatchTokens)
+        dst.queuedTaskGroups.copyFrom(queuedTaskGroups)
+        dst.pendingFlowStart.copyFrom(pendingFlowStart)
+        if (!dst.landingSites.keys.sameOrder(landingSites.keys)) dst.landingSites.clear()
+        for ((req, sites) in landingSites) dst.landingSites[req] = sites.fork(planningRollback)
+        dst.actionResultOwners.syncLookup(actionResultOwners)
+        dst.attachedUnitIds.syncOrdered(attachedUnitIds)
+        dst.unmaterializedObservations.clear()
+        dst.pendingKnowledgeDiscoveries.clear()
+        for ((pid, cells) in pendingKnowledgeDiscoveries) {
+            dst.pendingKnowledgeDiscoveries[pid] = dst.pool.discovery(dst.pendingKnowledgeDiscoveries.size, cells)
         }
-        fun <K, V> reuseMap(target: MutableMap<K, V>?, source: Map<K, V>, factory: () -> MutableMap<K, V>): MutableMap<K, V> {
-            val out = target?.also { it.clear() } ?: factory()
-            if (source.isNotEmpty()) out.putAll(source)
-            return out
+
+        // Diagnostic histories other than path samples append only on successful publication.
+        // Immutable values (including vision blocks) retain their original sharing semantics.
+        dst.temporaryVision = temporaryVision
+        dst.combatFrame = combatFrame
+        dst.actionClock = actionClock
+        dst.nextObjectId = nextObjectId
+        dst.lastBirthSerial = lastBirthSerial
+        dst.buildingWork = buildingWork
+        dst.productionLedger = productionLedger
+        dst.ordinaryUpgrades = ordinaryUpgrades
+        dst.missileTargets = missileTargets
+        dst.spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex)
+        dst.buildingTerrain = buildingTerrain
+        dst.buildingKnowledge = buildingKnowledge
+        dst.pendingBuildingDiscoveries = pendingBuildingDiscoveries
+        dst.stepIndex = stepIndex
+        dst.simulationTime = simulationTime
+        dst.hasAdvanced = hasAdvanced
+        dst.revision = revision
+        dst.pendingEvents.overwriteFrom(pendingEvents)
+        dst.pendingCohortMissionEvents.overwriteFrom(pendingCohortMissionEvents)
+        dst.pendingProjectileEvents.overwriteFrom(pendingProjectileEvents)
+        dst.pendingSoundTriggers.overwriteFrom(pendingSoundTriggers)
+        dst.pendingActionResults.overwriteFrom(pendingActionResults)
+        dst.deferredWindowEvents.overwriteFrom(deferredWindowEvents)
+        dst.deferredWindowCohortMissionEvents.overwriteFrom(deferredWindowCohortMissionEvents)
+        dst.deferredWindowProjectileEvents.overwriteFrom(deferredWindowProjectileEvents)
+        dst.deferredWindowActionResults.overwriteFrom(deferredWindowActionResults)
+        dst.deferredWindowSoundTriggers.overwriteFrom(deferredWindowSoundTriggers)
+        dst.latestObservation = latestObservation
+        dst.committedObservation = committedObservation
+        dst.scheduledActions.overwriteFrom(scheduledActions)
+        dst.movePlanning = movePlanning.fork(planningRollback)
+        dst.flowFields = flowFields.fork(planningRollback)
+        dst.gateWorkDeferred = gateWorkDeferred
+        dst.driverPassages = driverPassages.fork(planningRollback)
+        dst.passageTracker.syncLookup(passageTracker)
+        dst.landingOccupancy = landingOccupancy.fork(planningRollback)
+        dst.landingsShortOfBudget = landingsShortOfBudget
+        dst.separationInterventions = separationInterventions
+        dst.lp2dCount = lp2dCount
+        dst.lp3dFallbackCount = lp3dFallbackCount
+        dst.factoryStagingGroups.syncLookup(factoryStagingGroups)
+        dst.factoryRallyGroups.syncLookup(factoryRallyGroups)
+        dst.playerActionRevisions.syncOrdered(playerActionRevisions)
+        dst.terrainSpace = terrainSpace.fork(dst.terrainSpace)
+        dst.knowledgeStores = knowledgeStores
+        dst.automaticVisionSnapshots = automaticVisionSnapshots
+        dst.automaticVisionState = automaticVisionState
+        dst.pathDiagnostics = pathDiagnostics?.let { samples ->
+            (dst.pathDiagnostics ?: ArrayList()).also { it.overwriteFrom(samples) }
         }
-        val forkedScheduledGroups = (recycleFrom?.scheduledActionGroups?.also { it.clear() } ?: IdentityHashMap(scheduledActionGroups.size)).also {
-            if (scheduledActionGroups.isNotEmpty()) it.putAll(scheduledActionGroups)
-        }
-        val forkedScheduledBatchTokens = (recycleFrom?.scheduledActionBatchTokens?.also { it.clear() } ?: IdentityHashMap(scheduledActionBatchTokens.size)).also {
-            if (scheduledActionBatchTokens.isNotEmpty()) it.putAll(scheduledActionBatchTokens)
-        }
-        val forkedQueuedGroups = (recycleFrom?.queuedTaskGroups?.also { it.clear() } ?: HashMap(queuedTaskGroups.size)).also {
-            if (queuedTaskGroups.isNotEmpty()) it.putAll(queuedTaskGroups)
-        }
-        val forkedPendingFlow = (recycleFrom?.pendingFlowStart?.also { it.clear() } ?: LinkedHashSet(pendingFlowStart.size)).also {
-            if (pendingFlowStart.isNotEmpty()) it.addAll(pendingFlowStart)
-        }
-        val forkedLandingSites = (recycleFrom?.landingSites?.also { it.clear() } ?: mutableMapOf()).also {
-            for ((req, sites) in landingSites) it[req] = sites.fork(planningRollback)
-        }
-        val forkedActionResultOwners = (recycleFrom?.actionResultOwners?.also { it.clear() } ?: IdentityHashMap(actionResultOwners.size)).also {
-            if (actionResultOwners.isNotEmpty()) it.putAll(actionResultOwners)
-        }
-        val forkedAttachedUnitIds = (recycleFrom?.attachedUnitIds?.also { it.clear() } ?: LinkedHashSet(attachedUnitIds.size)).also {
-            if (attachedUnitIds.isNotEmpty()) it.addAll(attachedUnitIds)
-        }
-        val forkedUnmaterialized = recycleFrom?.unmaterializedObservations?.also { it.clear() } ?: mutableListOf()
-        val forkedDiscoveries = (recycleFrom?.pendingKnowledgeDiscoveries?.also { it.clear() } ?: linkedMapOf()).also {
-            for ((pid, cells) in pendingKnowledgeDiscoveries) it[pid] = LinkedHashMap(cells)
-        }
-        return copy(
-            units = forkedUnits,
-            spatialIndex = spatialIndex.fork(forkedUnits, recycleFrom = recycleFrom?.spatialIndex),
-            projectiles = forkedProjectiles,
-            activeBeamsBySource = forkedBeams,
-            interceptableDirty = true,
-            interceptableIndex = null,
-            inFlightNuclearCount = forkedInFlightNukes,
-            forkEpoch = nextEpoch,
-            hasVisibilityMetadataUnits = anyVisMeta,
-            pendingEvents = reuseList(recycleFrom?.pendingEvents, pendingEvents),
-            pendingCohortMissionEvents = reuseList(recycleFrom?.pendingCohortMissionEvents, pendingCohortMissionEvents),
-            pendingProjectileEvents = reuseList(recycleFrom?.pendingProjectileEvents, pendingProjectileEvents),
-            pendingSoundTriggers = reuseList(recycleFrom?.pendingSoundTriggers, pendingSoundTriggers),
-            pendingActionResults = reuseList(recycleFrom?.pendingActionResults, pendingActionResults),
-            deferredWindowEvents = reuseList(recycleFrom?.deferredWindowEvents, deferredWindowEvents),
-            deferredWindowCohortMissionEvents = reuseList(recycleFrom?.deferredWindowCohortMissionEvents, deferredWindowCohortMissionEvents),
-            deferredWindowProjectileEvents = reuseList(recycleFrom?.deferredWindowProjectileEvents, deferredWindowProjectileEvents),
-            deferredWindowActionResults = reuseList(recycleFrom?.deferredWindowActionResults, deferredWindowActionResults),
-            deferredWindowSoundTriggers = reuseList(recycleFrom?.deferredWindowSoundTriggers, deferredWindowSoundTriggers),
-            unmaterializedObservations = forkedUnmaterialized,
-            scheduledActions = reuseList(recycleFrom?.scheduledActions, scheduledActions),
-            scheduledActionGroups = forkedScheduledGroups,
-            scheduledActionBatchTokens = forkedScheduledBatchTokens,
-            queuedTaskGroups = forkedQueuedGroups,
-            movePlanning = movePlanning.fork(planningRollback),
-            flowFields = flowFields.fork(planningRollback),
-            pendingFlowStart = forkedPendingFlow,
-            driverPassages = driverPassages.fork(planningRollback),
-            passageTracker = reuseMap(recycleFrom?.passageTracker, passageTracker) { HashMap(passageTracker.size) },
-            landingOccupancy = landingOccupancy.fork(planningRollback),
-            landingSites = forkedLandingSites,
-            factoryStagingGroups = reuseMap(recycleFrom?.factoryStagingGroups, factoryStagingGroups) { HashMap(factoryStagingGroups.size) },
-            factoryRallyGroups = reuseMap(recycleFrom?.factoryRallyGroups, factoryRallyGroups) { HashMap(factoryRallyGroups.size) },
-            actionResultOwners = forkedActionResultOwners,
-            playerActionRevisions = reuseMap(recycleFrom?.playerActionRevisions, playerActionRevisions) { HashMap(playerActionRevisions.size) },
-            terrainSpace = terrainSpace.fork(),
-            attachedUnitIds = forkedAttachedUnitIds,
-            pathDiagnostics = pathDiagnostics?.toMutableList(),
-            pendingKnowledgeDiscoveries = forkedDiscoveries,
-            matchRuntime = matchRuntime?.fork(),
-            wreckDeathSteps = reuseMap(recycleFrom?.wreckDeathSteps, wreckDeathSteps) { LinkedHashMap(wreckDeathSteps.size * 2 + 4) },
-            cohortMissions = cohortMissions.fork(),
-            // Motion samples are staged separately and appended only on successful publication.
-            // Do not recopy the already committed, potentially long diagnostic history per step.
-            // Vision source counts and knowledge blocks are immutable; sharing them is a fork.
-        ).also {
-            it.publication.inherit(publication)
-            it.adoptTemporaryVisionRollbackScratch(recycleFrom)
-        }
+        dst.planningWorkDiagnostics = planningWorkDiagnostics
+        dst.motionDiagnostics = motionDiagnostics
+        dst.routeContinuationDiagnostics = routeContinuationDiagnostics
+        dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+        dst.interceptableDirty = true
+        dst.interceptableIndex = null
+        dst.inFlightNuclearCount = forkedInFlightNukes
+        dst.forkEpoch = nextEpoch
+        dst.hasVisibilityMetadataUnits = anyVisMeta
+        dst.blueprintPool = blueprintPool
+        dst.destroyedBuildingLog = destroyedBuildingLog
+        dst.fogBuildingGhosts = fogBuildingGhosts
+        dst.lastScheduledBlueprintRevision = lastScheduledBlueprintRevision
+        dst.wreckDeathSteps.syncOrdered(wreckDeathSteps)
+        dst.cohortMissions = cohortMissions.fork(dst.cohortMissions)
+        dst.publication.inherit(publication)
+        return dst
     }
 
-    private fun drainActiveBeamMapsInto(pool: ArrayList<MutableMap<String, MutableProjectile>>?) {
-        if (pool != null && activeBeamsBySource.isNotEmpty()) {
-            for (inner in activeBeamsBySource.values) {
-                inner.clear()
-                if (pool.size < MAX_POOLED_BEAM_MAPS) pool.add(inner)
-            }
+    private fun recycleBeamMaps() {
+        for (i in 0 until activeBeamsBySource.size) {
+            slots.recycleBeamTable(activeBeamsBySource.item(i))
         }
         activeBeamsBySource.clear()
     }
@@ -312,14 +320,13 @@ internal data class StepState(
     fun canSafelyRecycle(): Boolean = publication.canRecycle()
 
     /**
-     * Releases all retained object references while keeping backing container arrays warm for the
+     * Drops frame references and keeps lane-owned entity shells and registries for the
      * next step's [fork] call (`ENG-P024-003` Top 3). Must ONLY be called after a step commits
      * and [canSafelyRecycle] returns `true`.
      */
-    fun prepareForRecycle(beamMapPool: ArrayList<MutableMap<String, MutableProjectile>>? = null) {
-        units.clear()
+    fun prepareForRecycle() {
         projectiles.clear()
-        drainActiveBeamMapsInto(beamMapPool)
+        recycleBeamMaps()
         clearTemporaryVisionRollback()
         pendingEvents.clear()
         pendingCohortMissionEvents.clear()
@@ -332,12 +339,7 @@ internal data class StepState(
         scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
-        passageTracker.clear()
-        landingSites.clear()
-        factoryStagingGroups.clear()
-        factoryRallyGroups.clear()
         actionResultOwners.clear()
-        playerActionRevisions.clear()
         attachedUnitIds.clear()
         pendingKnowledgeDiscoveries.clear()
         knowledgeStores = null
@@ -347,25 +349,20 @@ internal data class StepState(
         buildingKnowledge = emptyMap()
         pendingBuildingDiscoveries = emptyMap()
         missileTargets = null
-        matchRuntime = null
         interceptableIndex = null
-        pathDiagnostics = null
         planningWorkDiagnostics = null
-        cohortMissions = CohortMissionRegistry()
         motionDiagnostics = null
         routeContinuationDiagnostics = null
         blueprintPool = ConstructionBlueprintPool.EMPTY
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
         fogBuildingGhosts = FogBuildingGhostMemory.EMPTY
         lastScheduledBlueprintRevision = -1L
-        wreckDeathSteps.clear()
         spatialIndex.prepareForRecycle()
     }
 
     fun validate(input: Scenario) = CandidateStepValidation.validate(this, input)
 
     companion object {
-        private const val MAX_POOLED_BEAM_MAPS = 64
 
         @Volatile
         internal var strictCandidateValidation: Boolean =
@@ -423,14 +420,12 @@ internal class CandidateSteps {
         private set
     private var recycledState: StepState? = null
     private var reusableTranslations: UnitContact.Translations? = null
-    private val beamMapPool = ArrayList<MutableMap<String, MutableProjectile>>(8)
 
     fun reset() {
         current = StepState()
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
-        beamMapPool.clear()
     }
 
     /** Installs a freshly constructed fog-scrubbed [StepState] on an independent search clone. */
@@ -439,7 +434,6 @@ internal class CandidateSteps {
         recycledState = null
         reusableTranslations?.clearForRecycle()
         reusableTranslations = null
-        beamMapPool.clear()
     }
 
     fun advance(input: Scenario, step: Step, actions: List<Action>,
@@ -458,7 +452,7 @@ internal class CandidateSteps {
         val recycle = recycledState
         recycledState = null
         val forkStart = if (profiler != null) System.nanoTime() else 0L
-        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle, beamMapPool = beamMapPool)
+        val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val pooledTranslations = reusableTranslations
         reusableTranslations = null
@@ -472,7 +466,7 @@ internal class CandidateSteps {
             candidate.releasePreviousKnowledge(previous.state)
             planningRollback.commit()
             if (previous.state.canSafelyRecycle()) {
-                previous.state.prepareForRecycle(beamMapPool)
+                previous.state.prepareForRecycle()
                 recycledState = previous.state
             }
             candidate.translations.clearForRecycle()
@@ -571,14 +565,7 @@ internal class CandidateStep(
                 state.scheduledActionBatchTokens.remove(act)
             }
         }
-        if (state.queuedTaskGroups.isNotEmpty()) {
-            val liveTaskIds = HashSet<String>(state.queuedTaskGroups.size * 2)
-            for (u in state.units.values) {
-                if (!u.alive) continue
-                for (t in u.tasks) liveTaskIds.add(t.actionId)
-            }
-            state.queuedTaskGroups.keys.retainAll(liveTaskIds)
-        }
+        state.slots.taskGroups.prune(state.queuedTaskGroups, state.slots)
         state.stepIndex = step.stepIndex
         state.hasAdvanced = true
         state.simulationTime = nextTime

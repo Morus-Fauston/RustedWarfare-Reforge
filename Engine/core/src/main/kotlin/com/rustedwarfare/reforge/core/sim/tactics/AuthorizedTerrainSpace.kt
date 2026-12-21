@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.tactics
+import com.rustedwarfare.reforge.core.sim.runtime.syncLookup
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeRules
@@ -52,10 +53,9 @@ internal class AuthorizedTerrainSpace(
 
     constructor() : this(HashMap(), HashMap())
 
-    fun fork(): AuthorizedTerrainSpace = AuthorizedTerrainSpace(
-        HashMap(noFogPlanning),
-        HashMap(playerPlanning),
-    ).also {
+    fun fork(recycle: AuthorizedTerrainSpace? = null): AuthorizedTerrainSpace = (recycle ?: AuthorizedTerrainSpace()).also {
+        it.noFogPlanning.syncLookup(noFogPlanning)
+        it.playerPlanning.syncLookup(playerPlanning)
         it.slot0Owner = slot0Owner
         it.slot0Type = slot0Type
         it.slot0Entry = slot0Entry

@@ -77,6 +77,7 @@ internal data class HotspotSummary(
     val lastStepIndex: Long,
     val requestedRateMultiplier: Int,
     val effectiveRateMultiplier: Double,
+    val discardedSteps: Double,
     val maxPendingSteps: Double,
     val finalPendingSteps: Double,
     val meanSubstepsPerFrame: Double,
@@ -90,13 +91,16 @@ internal data class HotspotSummary(
     val frameIntervalMs: HotspotPercentilesMs,
     val stagesMs: Map<String, HotspotPercentilesMs>,
     val slowFramesTop10: List<SlowFrameSnapshot>,
+    val ledgerFields: String,
 )
 
 /**
  * Reflection-guarded JVM thread allocation & GC pause reader so `:Engine:client` remains 100% safe
  * on Android runtimes where `java.lang.management.ManagementFactory` is absent.
  */
-internal interface RuntimeMemoryTelemetry {
+interface RuntimeMemoryTelemetry {
+    val minPollNanos: Long get() = 0L
+    fun blockingGcCountAndTimeMs(): Pair<Long, Long>? = null
     val allocationAvailable: Boolean get() = true
     val gcAvailable: Boolean get() = true
     fun currentThreadAllocatedBytes(): Long?
@@ -171,6 +175,8 @@ internal data class MemoryTotals(
     val gcCollectionMsDelta: Long?,
     val firstAllocationGap: String?,
     val firstGcGap: String?,
+    val blockingCount: Long?,
+    val blockingMs: Long?,
 ) {
     val meanAllocatedBytesPerFrame = totalAllocatedBytes?.toDouble()?.div(frames)
     val allocationRateMiBPerSec = if (elapsedNanos > 0) {
@@ -190,6 +196,10 @@ private class MemorySampler(
     private var bytes: Long? = null
     private var gc: Pair<Long, Long>? = null
     private var allocationFrames = 0L
+    private var blocking: Pair<Long, Long>? = null
+    private var blockingCount = 0L
+    private var blockingMs = 0L
+    private var breakdownValid = true
     private var gcFrames = 0L
     private var totalBytes = 0L
     private var totalCount = 0L
@@ -205,7 +215,12 @@ private class MemorySampler(
         telemetry.totalGcCountAndTimeMs()?.takeIf { it.first >= 0L && it.second >= 0L }
     }.getOrNull()
 
+    private fun readBlocking() = runCatching {
+        telemetry.blockingGcCountAndTimeMs()?.takeIf { it.first >= 0L && it.second >= 0L }
+    }.getOrNull()
+
     fun begin() {
+        blocking = readBlocking()
         thread = Thread.currentThread()
         start = clock()
         bytes = readBytes()
@@ -252,6 +267,15 @@ private class MemorySampler(
                 else -> "counter rollback"
             }
         }
+        val previous = blocking
+        val next = readBlocking()
+        blocking = next
+        if (breakdownValid && previous != null && next != null && count != null && time != null &&
+            next.first - previous.first in 0L..count && next.second - previous.second in 0L..time
+        ) {
+            blockingCount += next.first - previous.first
+            blockingMs += next.second - previous.second
+        } else breakdownValid = false
         val interval = MemoryInterval(frames, completedFrames - 1L, allocation, count, time)
         frames = completedFrames
         elapsed = now - start
@@ -268,6 +292,8 @@ private class MemorySampler(
             totalBytes.takeIf { frames > 0 && allocationFrames == frames },
             totalCount.takeIf { gcComplete }, totalTime.takeIf { gcComplete },
             allocationGap, gcGap,
+            blockingCount.takeIf { gcComplete && breakdownValid },
+            blockingMs.takeIf { gcComplete && breakdownValid },
         )
     }
 }
@@ -312,6 +338,8 @@ internal class LiveHotspotProfiler(
     private var previousMatchFrameStartNanos: Long = 0L
     private var matchFirstFrameNanos: Long = 0L
     private var matchLastFrameEndNanos: Long = 0L
+    private var ledger = PerformanceLedger(ringCapacity)
+    private var lastPollNanos = 0L
     private var sampler = MemorySampler(telemetry, telemetryClock)
     private var frameOpen: Boolean = false
 
@@ -326,6 +354,14 @@ internal class LiveHotspotProfiler(
     private var lastStepIndex: Long = 0L
     private var requestedRateMultiplier: Int = 1
     private var latestEffectiveMultiplier: Double? = null
+    private var discardedSteps = 0.0
+    var recentRenderNanos = 0L
+        private set
+
+    fun addDiscardedSteps(steps: Double) {
+        discardedSteps = (discardedSteps + steps).coerceAtMost(Double.MAX_VALUE)
+    }
+
     private var maxPendingSteps: Double = 0.0
     private var finalPendingSteps: Double = 0.0
     private var peakLiveUnits: Int = 0
@@ -366,12 +402,15 @@ internal class LiveHotspotProfiler(
         lastStepIndex = 0L
         requestedRateMultiplier = 1
         latestEffectiveMultiplier = null
+        discardedSteps = 0.0
+        recentRenderNanos = 0L
         maxPendingSteps = 0.0
         finalPendingSteps = 0.0
         peakLiveUnits = 0
         finalLiveUnits = 0
         peakActiveFlowFields = 0
         peakCachedFlowFields = 0
+        ledger = PerformanceLedger(ringCapacity)
         sampler = MemorySampler(telemetry, telemetryClock)
         totalSelfOverheadNanos = 0L
         slowFramesTop10.clear()
@@ -385,7 +424,10 @@ internal class LiveHotspotProfiler(
 
     fun beginMatchFrame(nowNanos: Long = System.nanoTime()) {
         scratchFrameStages.fill(0L)
-        if (totalMatchFrames == 0L) sampler.begin()
+        if (totalMatchFrames == 0L) {
+            sampler.begin()
+            lastPollNanos = nowNanos
+        }
         activeFrameStartNanos = nowNanos
         frameOpen = true
     }
@@ -408,6 +450,9 @@ internal class LiveHotspotProfiler(
     fun absorbSimCollector(collector: SimHotspotCollector): Int =
         collector.drainTo(scratchFrameStages)
 
+    fun recordDraws(calls: Int, textures: Int, shaders: Int) = ledger.recordDraws(calls, textures, shaders)
+    fun suspendWindow() = ledger.suspendWindow()
+
     fun endMatchFrame(
         stepIndex: Long,
         executedSubsteps: Int,
@@ -418,6 +463,8 @@ internal class LiveHotspotProfiler(
         activeFlowFields: Int,
         cachedFlowFields: Int,
         endNanos: Long = System.nanoTime(),
+        projectiles: Int = 0,
+        active: Boolean = true,
     ) {
         if (!frameOpen) return
         val overheadStart = System.nanoTime()
@@ -433,6 +480,12 @@ internal class LiveHotspotProfiler(
         if (totalMatchFrames == 0L) matchFirstFrameNanos = activeFrameStartNanos
         matchLastFrameEndNanos = endNanos
 
+        var renderNanos = 0L
+        for (i in HotspotStage.RENDER_TERRAIN.ordinal..HotspotStage.RENDER_HUD.ordinal) {
+            renderNanos += scratchFrameStages[i]
+        }
+        // Exponential moving average. Limit the influence of a single startup stall.
+        recentRenderNanos += (renderNanos.coerceAtMost(16_666_667L) - recentRenderNanos) / 8
         val frameIndex = totalMatchFrames++
         if (firstStepIndex < 0L) firstStepIndex = stepIndex
         lastStepIndex = stepIndex
@@ -452,10 +505,17 @@ internal class LiveHotspotProfiler(
 
         val workMs = nanosToMs(workNanos)
         val isSlow = workMs > slowFrameThresholdMs
-        val sampleJvmTelemetry = (frameIndex and 63L) == 0L ||
+        val capture = ledger.trigger(active, endNanos, workNanos, requestedRate, actualMultiplier)
+        val sampleJvmTelemetry = capture || (frameIndex and 63L) == 0L ||
             (isSlow && (slowFramesTop10.size < MAX_SLOW_FRAMES || workMs > slowFramesTop10.last().frameWorkMs))
-        val interval = if (sampleJvmTelemetry) sampler.sample(totalMatchFrames) else null
+        val poll = if (telemetry.minPollNanos > 0) endNanos - lastPollNanos >= telemetry.minPollNanos else sampleJvmTelemetry
+        val interval = if (poll) {
+            lastPollNanos = endNanos
+            sampler.sample(totalMatchFrames)
+        } else null
 
+        ledger.finish(capture, frameIndex >= warmupFramesToSkip, stepIndex, workNanos, actualMultiplier,
+            liveUnits, projectiles, scratchFrameStages, interval)
         if (frameIndex < warmupFramesToSkip) {
             skippedWarmupCount++
         } else {
@@ -596,14 +656,14 @@ internal class LiveHotspotProfiler(
             ),
             String.format(
                 Locale.ROOT,
-                "ui map %s · hud %s · slow %d · first %df alloc %s · gc %s",
+                "ui map %s · hud %s · slow %d · first %df alloc %s · gc %s · ${ledger.overlay()}",
                 fmt(mini), fmt(hud), slowFrameCount, memory.frames, allocation, gc,
             ),
         )
     }
 
     fun buildSummary(): HotspotSummary {
-        if (!frameOpen) sampler.sample(totalMatchFrames)
+        if (!frameOpen) sampler.sample(totalMatchFrames)?.let(ledger::completeIntervals)
         val n = ringCount
         val workStats = computePercentiles(frameWorkRing, n)
         val intervalStats = computePercentiles(frameIntervalRing, n)
@@ -643,6 +703,7 @@ internal class LiveHotspotProfiler(
             lastStepIndex = lastStepIndex,
             requestedRateMultiplier = requestedRateMultiplier,
             effectiveRateMultiplier = round4(computedEffectiveRate),
+            discardedSteps = discardedSteps,
             maxPendingSteps = round4(maxPendingSteps),
             finalPendingSteps = round4(finalPendingSteps),
             meanSubstepsPerFrame = round4(meanSubsteps),
@@ -656,6 +717,7 @@ internal class LiveHotspotProfiler(
             frameIntervalMs = intervalStats,
             stagesMs = stagesMap,
             slowFramesTop10 = slowFramesTop10.toList(),
+            ledgerFields = ledger.fields(),
         )
     }
 
@@ -679,6 +741,7 @@ internal class LiveHotspotProfiler(
             """{"mean":${num(p.mean)},"p50":${num(p.p50)},"p95":${num(p.p95)},"p99":${num(p.p99)},"max":${num(p.max)}}"""
 
         sb.append("{\n")
+        sb.append("  ").append(summary.ledgerFields).append('\n')
         sb.append("  \"schemaVersion\": ").append(summary.schemaVersion).append(",\n")
         sb.append("  \"generatedAtUtc\": ").append(strOrNull(summary.generatedAtUtc)).append(",\n")
         sb.append("  \"mapId\": ").append(strOrNull(summary.mapId)).append(",\n")
@@ -699,6 +762,7 @@ internal class LiveHotspotProfiler(
         sb.append("    \"lastStepIndex\": ").append(summary.lastStepIndex).append(",\n")
         sb.append("    \"requestedRateMultiplier\": ").append(summary.requestedRateMultiplier).append(",\n")
         sb.append("    \"effectiveRateMultiplier\": ").append(num(summary.effectiveRateMultiplier)).append(",\n")
+        sb.append("    \"discardedSteps\": ").append(num(summary.discardedSteps)).append(",\n")
         sb.append("    \"maxPendingSteps\": ").append(num(summary.maxPendingSteps)).append(",\n")
         sb.append("    \"finalPendingSteps\": ").append(num(summary.finalPendingSteps)).append(",\n")
         sb.append("    \"meanSubstepsPerFrame\": ").append(num(summary.meanSubstepsPerFrame)).append("\n")
@@ -709,7 +773,7 @@ internal class LiveHotspotProfiler(
         sb.append("    \"peakActiveFlowFields\": ").append(summary.peakActiveFlowFields).append(",\n")
         sb.append("    \"peakCachedFlowFields\": ").append(summary.peakCachedFlowFields).append(",\n")
         val memory = summary.memory
-        sb.append("    \"memoryScope\": \"first frame start to last poll including warmup and gaps, current thread allocation and JVM collection time\",\n")
+        sb.append("    \"memoryScope\": \"first frame start to last poll including warmup and gaps, current thread allocation and runtime collection time\",\n")
         sb.append("    \"firstAllocationGap\": ").append(strOrNull(memory.firstAllocationGap)).append(",\n")
         sb.append("    \"firstGcGap\": ").append(strOrNull(memory.firstGcGap)).append(",\n")
         sb.append("    \"memoryFrames\": ").append(memory.frames).append(",\n")
@@ -719,6 +783,10 @@ internal class LiveHotspotProfiler(
         sb.append("    \"totalAllocatedBytes\": ").append(memory.totalAllocatedBytes).append(",\n")
         sb.append("    \"allocationRateMiBPerSec\": ").append(memory.allocationRateMiBPerSec).append(",\n")
         sb.append("    \"meanAllocatedBytesPerFrame\": ").append(memory.meanAllocatedBytesPerFrame).append(",\n")
+        sb.append("    \"blockingGcCountDelta\": ").append(memory.blockingCount).append(",\n")
+        sb.append("    \"blockingGcMsDelta\": ").append(memory.blockingMs).append(",\n")
+        sb.append("    \"nonBlockingGcCountDelta\": ").append(memory.blockingCount?.let { memory.gcCountDelta?.minus(it) }).append(",\n")
+        sb.append("    \"nonBlockingGcMsDelta\": ").append(memory.blockingMs?.let { memory.gcCollectionMsDelta?.minus(it) }).append(",\n")
         sb.append("    \"gcCountDelta\": ").append(memory.gcCountDelta).append(",\n")
         sb.append("    \"gcCollectionMsDelta\": ").append(memory.gcCollectionMsDelta).append("\n")
         sb.append("  },\n")
@@ -777,6 +845,10 @@ internal class LiveHotspotProfiler(
         }
         sb.append("}\n")
         return sb.toString()
+    }
+
+    fun writeManagedSummary(root: Path): Path = ledger.publish(root) { path ->
+        writeSummaryJson(path, buildSummary().copy(mapId = "local", visualIdentity = null, visualProfile = null))
     }
 
     fun writeSummaryJson(path: Path, summary: HotspotSummary = buildSummary()) {

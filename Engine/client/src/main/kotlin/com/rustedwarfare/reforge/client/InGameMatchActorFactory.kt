@@ -317,7 +317,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
         screen.actorsInitialized = true
     }
 
-    private fun createHudCallbacks(
+    internal fun createHudCallbacks(
         isHostPaused: () -> Boolean,
         isHostLoading: () -> Boolean,
         activeGenerationProvider: () -> Long,
@@ -340,11 +340,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
 
         override fun onSelectRate(rate: OfflineRate) {
             if (isHostPaused() || isHostLoading() || screen.session?.isOpen != true) return
-            if (rate == OfflineRate.OCTUPLE && screen.session?.isAllAiSpectator != true) return
-            screen.stepClock.setRate(rate)
-            screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
-            screen.simDriver.recordSimulationControl("speed", activeGenerationProvider(), screen.session)
-            screen.onHudDirty()
+            screen.selectRate(rate, activeGenerationProvider())
         }
 
         override fun onMenuResume() {

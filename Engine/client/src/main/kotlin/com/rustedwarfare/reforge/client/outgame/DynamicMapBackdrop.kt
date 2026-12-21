@@ -7,8 +7,6 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
-import com.badlogic.gdx.utils.GdxNativesLoader
-import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.nio.file.Files
@@ -23,7 +21,6 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
@@ -80,16 +77,18 @@ internal class MapPickerEntry private constructor(
         explicitMaxPlayers = explicitMaxPlayers,
     )
 
-    private val lazyMap: MapDefinition by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val lazyMap = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         eagerMapDefinition ?: checkNotNull(mapDefinitionLoader).invoke()
     }
 
     private val lazySpawns: List<Pair<Float, Float>> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        eagerSpawnPointsNormalized ?: checkNotNull(spawnPointsLoader).invoke(lazyMap)
+        eagerSpawnPointsNormalized ?: checkNotNull(spawnPointsLoader).invoke(lazyMap.value)
     }
 
     val mapDefinition: MapDefinition
-        get() = eagerMapDefinition ?: lazyMap
+        get() = eagerMapDefinition ?: lazyMap.value
+
+    internal val selectable: Boolean get() = eagerMapDefinition != null || lazyMap.isInitialized()
 
     val spawnPointsNormalized: List<Pair<Float, Float>>
         get() = eagerSpawnPointsNormalized ?: lazySpawns
@@ -172,7 +171,7 @@ internal class MapPickerEntry private constructor(
             catalogSceneId = null,
             eagerMapDefinition = null,
             mapDefinitionLoader = {
-                when (val res = ContentLoader.loadMap(tmxPath, fallbackRoots)) {
+                when (val res = PickerIo.load(tmxPath, fallbackRoots)) {
                     is ContentResult.Success -> res.value
                     is ContentResult.Failure -> error("Failed to load skirmish map $tmxPath: ${res.error.describe()}")
                 }
@@ -237,10 +236,15 @@ internal object OutGameMapCatalog {
         }
     }
 
+    @Volatile var revision = 0L
+        private set
+
     fun invalidateCache() {
         synchronized(lock) {
+            revision++
             cachedKey = null
             cachedEntries = null
+            fingerprints = emptyMap()
         }
     }
 
@@ -265,8 +269,9 @@ internal object OutGameMapCatalog {
         filter: MapPickerFilter = MapPickerFilter.SKIRMISH,
         originalDirectory: Path? = defaultOriginalDirectory,
         userMapsDirectory: Path? = defaultUserMapsDirectory,
+        cancelled: () -> Boolean = { false },
     ): List<MapPickerEntry> {
-        val all = ensureEntries(originalDirectory, userMapsDirectory)
+        val all = ensureEntries(originalDirectory, userMapsDirectory, cancelled)
         return when (filter) {
             MapPickerFilter.SKIRMISH -> all
             MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> massSandboxEntriesCache + all
@@ -285,7 +290,7 @@ internal object OutGameMapCatalog {
     ): MapPickerEntry? {
         if (idOrPath.isNullOrBlank()) return null
         val norm = idOrPath.trim()
-        val list = ensureEntries(originalDirectory, userMapsDirectory)
+        val list = entries(MapPickerFilter.SKIRMISH, originalDirectory, userMapsDirectory)
         list.firstOrNull { it.id.equals(norm, ignoreCase = true) || it.slug.equals(norm, ignoreCase = true) }
             ?.let { return it }
         val asPath = runCatching { Paths.get(norm).toAbsolutePath().normalize() }.getOrNull()
@@ -357,6 +362,7 @@ internal object OutGameMapCatalog {
     }
 
     fun resolveSiblingMapThumbnail(tmxPath: Path): Path? {
+        PickerIo.current.lookups++
         val abs = tmxPath.toAbsolutePath().normalize()
         val stem = abs.fileName?.toString()?.removeSuffix(".tmx") ?: return null
         val sibling = abs.resolveSibling("${stem}_map.png")
@@ -407,6 +413,7 @@ internal object OutGameMapCatalog {
 
     private fun resolveOriginalSkirmishDir(originalDirectory: Path?): Path? {
         if (originalDirectory == null) return null
+        PickerIo.current.lookups++
         val norm = originalDirectory.toAbsolutePath().normalize()
         val candidates = listOf(
             norm.resolve("assets/maps/skirmish"),
@@ -419,7 +426,9 @@ internal object OutGameMapCatalog {
         dir: Path,
         fallbackRoots: List<Path>,
         idPrefix: String,
+        cancelled: () -> Boolean,
     ): List<MapPickerEntry> {
+        PickerIo.current.lookups++
         if (!Files.isDirectory(dir)) return emptyList()
         val tmxFiles = Files.list(dir).use { stream ->
             stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".tmx", ignoreCase = true) }
@@ -429,6 +438,7 @@ internal object OutGameMapCatalog {
         val out = ArrayList<MapPickerEntry>(tmxFiles.size)
         val usedIds = HashSet<String>()
         for (tmx in tmxFiles) {
+            checkScan(cancelled)
             val normPath = tmx.toAbsolutePath().normalize()
             val stem = normPath.fileName.toString().removeSuffix(".tmx")
             val meta = parseMapStemMetadata(stem)
@@ -451,7 +461,7 @@ internal object OutGameMapCatalog {
                 )
                 continue
             }
-            val loaded = when (val res = ContentLoader.loadMap(normPath, fallbackRoots)) {
+            val loaded = when (val res = PickerIo.load(normPath, fallbackRoots)) {
                 is ContentResult.Success -> res.value
                 is ContentResult.Failure -> continue
             }
@@ -472,18 +482,37 @@ internal object OutGameMapCatalog {
         return out
     }
 
-    private fun areCachedEntriesLive(entries: List<MapPickerEntry>): Boolean =
-        entries.all { entry -> entry.tmxPath == null || Files.isRegularFile(entry.tmxPath) }
+    // A cached entry owns its lazy map and normalized spawn metadata. Rebind the catalog
+    // on replacement, including when a sibling PNG appears between page visits.
+    private data class Fingerprint(val bytes: Long, val modified: java.nio.file.attribute.FileTime, val key: Any?)
+    private var fingerprints = emptyMap<Path, Fingerprint?>()
 
-    private fun ensureEntries(originalDirectory: Path?, userMapsDirectory: Path?): List<MapPickerEntry> {
+    private fun stamp(path: Path): Fingerprint? = try {
+        PickerIo.current.lookups++
+        val info = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+        if (info.isRegularFile) Fingerprint(info.size(), info.lastModifiedTime(), info.fileKey()) else null
+    } catch (_: java.io.IOException) {
+        null
+    }
+
+    private fun areCachedEntriesLive(entries: List<MapPickerEntry>): Boolean = entries.all { entry ->
+        val path = entry.tmxPath ?: return@all true
+        val stamp = stamp(path)
+        stamp != null && stamp == fingerprints[path] && entry.thumbnailPath == resolveSiblingMapThumbnail(path)
+    }
+
+    private fun checkScan(cancelled: () -> Boolean) {
+        if (cancelled() || Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
+    }
+
+    private fun ensureEntries(originalDirectory: Path?, userMapsDirectory: Path?, cancelled: () -> Boolean): List<MapPickerEntry> {
+        PickerIo.current.lookups++
         val key = CatalogCacheKey(
             originalDir = originalDirectory?.toAbsolutePath()?.normalize(),
             userMapsDir = userMapsDirectory?.toAbsolutePath()?.normalize(),
         )
-        if (cachedKey == key) {
-            cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
-        }
         synchronized(lock) {
+            checkScan(cancelled)
             if (cachedKey == key) {
                 cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
             }
@@ -491,22 +520,24 @@ internal object OutGameMapCatalog {
             val discovered = ArrayList<MapPickerEntry>()
 
             resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->
-                discovered += scanTmxDirectory(skDir, fallbackRoots, idPrefix = "orig")
+                discovered += scanTmxDirectory(skDir, fallbackRoots, "orig", cancelled)
             }
             key.userMapsDir?.let { uDir ->
-                discovered += scanTmxDirectory(uDir, fallbackRoots, idPrefix = "user")
+                discovered += scanTmxDirectory(uDir, fallbackRoots, "user", cancelled)
             }
 
+            checkScan(cancelled)
             if (discovered.isEmpty()) {
                 val tilesetDir = TilesetAtlasResolver.placeholderTilesetDir()
                 val mapsDir = TilesetAtlasResolver.packagedMapsDir()
                 for ((fileName, fallbackSpawns) in packagedFallbackFiles) {
+                    checkScan(cancelled)
                     val targetTmx = mapsDir.resolve(fileName)
                     if (!Files.isRegularFile(targetTmx)) {
                         val stream = OutGameMapCatalog::class.java.getResourceAsStream("/maps/skirmish/$fileName") ?: continue
                         stream.use { Files.write(targetTmx, it.readBytes()) }
                     }
-                    val loaded = when (val res = ContentLoader.loadMap(targetTmx, listOf(tilesetDir))) {
+                    val loaded = when (val res = PickerIo.load(targetTmx, listOf(tilesetDir))) {
                         is ContentResult.Success -> res.value
                         is ContentResult.Failure -> error("Failed to load packaged skirmish map $fileName: ${res.error.describe()}")
                     }
@@ -530,6 +561,9 @@ internal object OutGameMapCatalog {
                     .thenBy { it.localizedTitle(UiLanguage.EN).lowercase(Locale.ROOT) }
                     .thenBy { it.id },
             )
+            val current = sorted.mapNotNull { it.tmxPath }.associateWith(::stamp)
+            checkScan(cancelled)
+            fingerprints = current
             cachedKey = key
             cachedEntries = sorted
             return sorted
@@ -539,7 +573,7 @@ internal object OutGameMapCatalog {
 
 /**
  * Shared out-game slowly panning constructivist blueprint backdrop (`八期界面演示稿.html` `mapSVG` & UI Supplement §2.2):
- * - Renders 1:1 unstretched `20px` crisp blueprint grid + meandering river + `2x2` quad ore markers via `TextureFilter.Nearest`;
+ * - Renders 1:1 unstretched `20px` crisp blueprint grid + meandering river + `2x2` quad ore markers via `TextureFilter.Linear`;
  * - Applies `theme.outGame.mapScrim` on `MAIN_MENU` / `LOADING` and `theme.outGame.mapScrimDeep` on secondary pages;
  * - Slowly pans over a 200-second alternate cycle with **zero simulation running**.
  */
@@ -565,13 +599,18 @@ internal class DynamicMapBackdrop(
     private var cachedKey: TextureCacheKey? = null
     private var backdropTexture: Texture? = null
     private var backdropRegion: TextureRegion? = null
-    private var elapsedSeconds: Float = 0f
+    private var elapsedSeconds = 0.0
 
     val panProgress: Float
         get() {
             val cycle = (elapsedSeconds / PAN_HALF_PERIOD_SECONDS) % 2f
-            return if (cycle <= 1f) cycle else 2f - cycle
+            return min(cycle, 2.0 - cycle).toFloat()
         }
+
+    // Keep elapsed progress linear for callers. Ease at both turns without quantizing the grid.
+    private val phase: Float get() = ((1.0 - cos(PI * elapsedSeconds / PAN_HALF_PERIOD_SECONDS)) * 0.5).toFloat()
+    internal val panX: Float get() = -160f * phase
+    internal val panY: Float get() = -110f * phase
 
     init {
         touchable = Touchable.disabled
@@ -618,7 +657,7 @@ internal class DynamicMapBackdrop(
                 cellPx = cellPx,
             )
             val tex = try {
-                Texture(pm).also { it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest) }
+                Texture(pm).also { it.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear) }
             } finally {
                 pm.dispose()
             }
@@ -634,12 +673,8 @@ internal class DynamicMapBackdrop(
         backdropRegion?.let { region ->
             val texW = region.regionWidth.toFloat()
             val texH = region.regionHeight.toFloat()
-            val phase = panProgress
-            // Snap to integer logical coordinates so 1px blueprint grid lines remain 100% razor-sharp!
-            val drawX = (-panSpanX * phase).roundToInt().toFloat()
-            val drawY = (-panSpanY * phase).roundToInt().toFloat()
             batch.setColor(1f, 1f, 1f, parentAlpha)
-            batch.draw(region, drawX, drawY, texW, texH)
+            batch.draw(region, panX, panY, texW, texH)
         }
 
         val scrim = if (deepScrimProvider()) og.mapScrimDeep else og.mapScrim

@@ -59,7 +59,7 @@ internal fun StateReader.readConstructionBlueprint(): ConstructionBlueprint = Co
     position = readPosition(),
     desiredTypeId = stream.string(),
     upgradeChainFromRoot = immutable(stream.list { stream.string() }),
-    recruitmentScope = BlueprintRecruitmentScope.entries[stream.int()],
+    recruitmentScope = stream.ordinal(BlueprintRecruitmentScope.entries),
     createdAtStep = stream.long(),
 )
 

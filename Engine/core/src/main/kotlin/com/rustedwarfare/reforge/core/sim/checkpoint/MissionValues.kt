@@ -88,7 +88,7 @@ internal fun StateWriter.writeCohortMissionRecord(value: CohortMissionRecord) {
 internal fun StateReader.readCohortMissionRecord(): CohortMissionRecord = CohortMissionRecord(
     missionId = stream.long(),
     actorPlayerId = stream.string(),
-    kind = CohortMissionKind.entries[stream.int()],
+    kind = stream.ordinal(CohortMissionKind.entries),
     initialMembers = LinkedHashSet(stream.list { stream.string() }),
     waypoints = stream.list { readPosition() },
 ).also { value ->
@@ -115,17 +115,17 @@ internal fun StateReader.readCohortMissionRecord(): CohortMissionRecord = Cohort
     value.tempBlockedRevisionByUnit.clear()
     value.tempBlockedRevisionByUnit.putAll(stream.map { stream.string() to stream.long() })
     value.detachedReasons.clear()
-    value.detachedReasons.putAll(stream.map { stream.string() to CohortDetachReason.entries[stream.int()] })
+    value.detachedReasons.putAll(stream.map { stream.string() to stream.ordinal(CohortDetachReason.entries) })
     value.decoupledPacingUnitIds.clear()
     value.decoupledPacingUnitIds.addAll(LinkedHashSet(stream.list { stream.string() }))
     value.stragglerLagTicksByUnit.clear()
     value.stragglerLagTicksByUnit.putAll(stream.map { stream.string() to stream.int() })
     value.patrolLegs.clear()
     value.patrolLegs.addAll(stream.list { readPatrolLegSpec() }.toMutableList())
-    value.rallyTier = RallyThresholdTier.entries[stream.int()]
+    value.rallyTier = stream.ordinal(RallyThresholdTier.entries)
     value.rallyTimeoutSteps = optional { stream.long() }
     value.rallyStartedStep = stream.long()
-    value.rallyReleaseReason = RallyReleaseReason.entries[stream.int()]
+    value.rallyReleaseReason = stream.ordinal(RallyReleaseReason.entries)
     value.rallyEngagedCount = stream.int()
     value.rallyMissingShortfallCount = stream.int()
     value.rallyAnchor = optional { readPosition() }
@@ -149,13 +149,13 @@ internal fun StateWriter.writePendingCohortUnit(value: CohortMissionRegistry.Pen
 internal fun StateReader.readPendingCohortUnit(): CohortMissionRegistry.PendingCohortUnit = CohortMissionRegistry.PendingCohortUnit(
     unitId = stream.string(),
     actorPlayerId = stream.string(),
-    kind = CohortMissionKind.entries[stream.int()],
+    kind = stream.ordinal(CohortMissionKind.entries),
     actionId = stream.string(),
     target = optional { readPosition() },
     heading = optional { stream.double() },
     batchAppend = stream.boolean(),
     queuedBehindPrior = stream.boolean(),
-    rallyTier = RallyThresholdTier.entries[stream.int()],
+    rallyTier = stream.ordinal(RallyThresholdTier.entries),
     rallyTimeoutSteps = optional { stream.long() },
 )
 
@@ -169,9 +169,9 @@ internal fun StateWriter.writeActiveBatchBinding(value: CohortMissionRegistry.Ac
 
 internal fun StateReader.readActiveBatchBinding(): CohortMissionRegistry.ActiveBatchBinding = CohortMissionRegistry.ActiveBatchBinding(
     key = readCohortMissionKey(),
-    kind = CohortMissionKind.entries[stream.int()],
+    kind = stream.ordinal(CohortMissionKind.entries),
     batchAppend = stream.boolean(),
-    rallyTier = RallyThresholdTier.entries[stream.int()],
+    rallyTier = stream.ordinal(RallyThresholdTier.entries),
     rallyTimeoutSteps = optional { stream.long() },
 )
 

@@ -124,6 +124,15 @@ class CatalogVisualTest {
                     for (language in UiLanguage.entries) {
                         screen.setLanguage(language, persist = false)
                         repeat(3) { screen.render() }
+                        val picker = screen.mapPickerScreen
+                        if (picker.isVisible) {
+                            val until = System.nanoTime() + 60_000_000_000L
+                            while (picker.visibleEntries().isEmpty() || picker.uploads < picker.visibleEntries().size) {
+                                check(System.nanoTime() < until) { "Map thumbnails not ready for $label" }
+                                screen.render()
+                                Thread.sleep(2)
+                            }
+                        }
                         check(Gdx.graphics.backBufferWidth == width && Gdx.graphics.backBufferHeight == height)
                         val file = "$label-${language.code}-${width}x$height.png"
                         if (capture != null) saveCurrentFramebufferPng(capture.resolve(file), width, height)
@@ -179,7 +188,11 @@ class CatalogVisualTest {
                         return
                     }
                     check(screen.saveControls.allowed)
+                    check(!live.isAllAiSpectator)
+                    clickUiButton(screen, "set-speed:8")
                     both("skirmish")
+                    check(screen.automationStatus()["rate"] == 8)
+                    clickUiButton(screen, "set-speed:1")
                     for (enabled in listOf(true, false)) {
                         check(Gdx.input.inputProcessor.keyDown(Input.Keys.F3))
                         check(Gdx.input.inputProcessor.keyUp(Input.Keys.F3))

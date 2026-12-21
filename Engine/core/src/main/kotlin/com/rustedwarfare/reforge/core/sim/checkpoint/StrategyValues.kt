@@ -36,14 +36,14 @@ internal fun StateReader.readDecisionAuditRecord(): DecisionAuditRecord = Decisi
     step = stream.long(),
     observedStep = stream.long(),
     playerId = stream.string(),
-    difficulty = optional { BasicAiDifficulty.entries[stream.int()] },
-    personality = optional { AiPersonality.entries[stream.int()] },
+    difficulty = optional { stream.ordinal(BasicAiDifficulty.entries) },
+    personality = optional { stream.ordinal(AiPersonality.entries) },
     ownUnits = stream.int(),
     visibleEnemies = stream.int(),
     credits = optional { stream.double() },
-    phases = java.util.Collections.unmodifiableMap(stream.map { SquadPhase.entries[stream.int()] to stream.int() }),
-    reason = DecisionReason.entries[stream.int()],
-    reasons = immutable(stream.list { DecisionReason.entries[stream.int()] }),
+    phases = java.util.Collections.unmodifiableMap(stream.map { stream.ordinal(SquadPhase.entries) to stream.int() }),
+    reason = stream.ordinal(DecisionReason.entries),
+    reasons = immutable(stream.list { stream.ordinal(DecisionReason.entries) }),
     target = optional { readPosition() },
     candidates = immutable(stream.list { readDecisionCandidate() }),
     actionIds = immutable(stream.list { stream.string() }),
@@ -93,10 +93,10 @@ internal fun StateWriter.writeBasicAiProfile(value: BasicAiProfile) {
 }
 
 internal fun StateReader.readBasicAiProfile(): BasicAiProfile = BasicAiProfile(
-    difficulty = BasicAiDifficulty.entries[stream.int()],
+    difficulty = stream.ordinal(BasicAiDifficulty.entries),
     economyCadenceSeconds = stream.double(),
     tacticalCadenceSeconds = stream.double(),
-    maxTechTier = AiUnitTier.entries[stream.int()],
+    maxTechTier = stream.ordinal(AiUnitTier.entries),
     allowExperimentalUnits = stream.boolean(),
     allowOffensiveNukes = stream.boolean(),
     allowAntiNuke = stream.boolean(),
@@ -128,7 +128,7 @@ internal fun StateReader.readBasicAiProfile(): BasicAiProfile = BasicAiProfile(
     maxFactoryUpgradeDepth = stream.int(),
     maxUpgradedFactories = stream.int(),
     maxCombatUnitCost = stream.long(),
-    personality = AiPersonality.entries[stream.int()],
+    personality = stream.ordinal(AiPersonality.entries),
 )
 
 internal fun StateWriter.writeAiPlacementConfig(value: AiPlacementConfig) {
@@ -201,8 +201,8 @@ internal fun StateReader.readAiDomainProfile(): AiDomainProfile = AiDomainProfil
     navigableWaterComponentIds = LinkedHashSet(stream.list { stream.int() }),
     allowOffensiveLandProduction = stream.boolean(),
     allowSeaFactory = stream.boolean(),
-    domainWeights = stream.map { AiCombatDomain.entries[stream.int()] to stream.double() },
-    theatreConnectivity = AiTheatreConnectivity.entries[stream.int()],
+    domainWeights = stream.map { stream.ordinal(AiCombatDomain.entries) to stream.double() },
+    theatreConnectivity = stream.ordinal(AiTheatreConnectivity.entries),
 )
 
 internal fun StateWriter.writeSquadOrderRecord(value: SquadOrderRecord) {
@@ -251,7 +251,7 @@ internal fun StateWriter.writeAiTacticalProductionHints(value: AiTacticalProduct
 internal fun StateReader.readAiTacticalProductionHints(): AiTacticalProductionHints = AiTacticalProductionHints(
     enemyAirThreatWeight = stream.double(),
     enemySubThreatWeight = stream.double(),
-    preferredCounterDomain = optional { AiCombatDomain.entries[stream.int()] },
+    preferredCounterDomain = optional { stream.ordinal(AiCombatDomain.entries) },
     primaryFrontTarget = optional { readPosition() },
     assaultStrengthMultiplier = stream.double(),
     rememberedHostileBuildingAnchors = stream.list { Pair(readPosition(), optional { stream.string() }) },
@@ -302,7 +302,7 @@ internal fun StateReader.readWave(): AttackWaveTracker.Wave = AttackWaveTracker.
     from = readPosition(),
     target = readPosition(),
     path = stream.list { stream.int() },
-    movement = MovementType.entries[stream.int()],
+    movement = stream.ordinal(MovementType.entries),
     members = stream.map { stream.string() to readMember() },
     progressStep = stream.long(),
 ).also { value ->
@@ -321,7 +321,7 @@ internal fun StateWriter.writeRouteEvent(value: RouteEvent) {
 }
 
 internal fun StateReader.readRouteEvent(): RouteEvent = RouteEvent(
-    reason = RouteReason.entries[stream.int()],
+    reason = stream.ordinal(RouteReason.entries),
     sector = stream.int(),
     strength = stream.double(),
 )
@@ -353,7 +353,7 @@ internal fun StateReader.readMarch(): AiSquadMissions.March = AiSquadMissions.Ma
     actions = stream.list { stream.string() },
     observed = readPosition(),
     movedAt = stream.long(),
-    phase = SquadPhase.entries[stream.int()],
+    phase = stream.ordinal(SquadPhase.entries),
     mission = optional { stream.long() },
     secondStation = optional { readPosition() },
 )
@@ -367,7 +367,7 @@ internal fun StateWriter.writeSquadStatus(value: SquadStatus) {
 
 internal fun StateReader.readSquadStatus(): SquadStatus = SquadStatus(
     member = stream.string(),
-    phase = SquadPhase.entries[stream.int()],
+    phase = stream.ordinal(SquadPhase.entries),
     missionId = optional { stream.long() },
     goal = optional { readPosition() },
 )

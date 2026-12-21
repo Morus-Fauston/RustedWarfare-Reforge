@@ -98,6 +98,7 @@ class OfflineSandboxHost internal constructor(
             input.world.id, SandboxCommandStatus.REJECTED, code = code, errorPosition = position)
         if (closed || !context.isCurrentSandboxWorld(world)) return rejected("closed")
         if (input.world !== world || input.generation != generation) return rejected("stale-world")
+        if (context.readOnlyInput) return rejected("replay-readonly")
         if (!deploymentEnabled) return rejected("deployment-disabled")
         if (input.sequence <= 0L) return rejected("invalid-request-sequence")
         val oversized = (input.batch?.entries?.size ?: 0) > SandboxCommands.MAX_BATCH_SIZE ||
@@ -150,6 +151,7 @@ class OfflineSandboxHost internal constructor(
             if (command == SandboxCommand.Help) SandboxCommandStatus.HELP else SandboxCommandStatus.QUEUED, command)
         requests[request.sequence] = SeenRequest(request, receipt)
         if (command != SandboxCommand.Help) pending[request.sequence] = request to command
+        if (receipt.status == SandboxCommandStatus.QUEUED) context.externalRecorder?.queued(request)
         return receipt
     }
 

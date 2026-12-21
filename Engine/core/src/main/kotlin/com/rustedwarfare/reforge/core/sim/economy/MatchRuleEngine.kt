@@ -22,6 +22,17 @@ internal class MutablePlayerMatchStats(
     var unitsLost: Int = 0,
     var totalIncomeCredits: Double = 0.0,
 ) {
+    fun copyFrom(source: MutablePlayerMatchStats) {
+        status = source.status
+        eliminationReason = source.eliminationReason
+        eliminatedAtStep = source.eliminatedAtStep
+        unitsProduced = source.unitsProduced
+        buildingsConstructed = source.buildingsConstructed
+        unitsKilled = source.unitsKilled
+        unitsLost = source.unitsLost
+        totalIncomeCredits = source.totalIncomeCredits
+    }
+
     fun copy(): MutablePlayerMatchStats = MutablePlayerMatchStats(
         playerId = playerId,
         teamId = teamId,
@@ -62,21 +73,25 @@ internal class MatchRuntimeState(
     var finishedAtStep: Long? = null,
     var finishedAtTime: Double? = null,
 ) {
-    fun fork(): MatchRuntimeState {
-        val copiedParticipants = LinkedHashMap<String, MutablePlayerMatchStats>((participants.size * 4) / 3 + 2)
-        for ((k, v) in participants) copiedParticipants[k] = v.copy()
-        return MatchRuntimeState(
-            publishMatchOutcome = publishMatchOutcome,
-            winMode = winMode,
-            incomeMultiplier = incomeMultiplier,
-            initialDistinctTeamCount = initialDistinctTeamCount,
-            participants = copiedParticipants,
-            outcomeKind = outcomeKind,
-            winningTeamId = winningTeamId,
-            winningPlayerIds = winningPlayerIds,
-            finishedAtStep = finishedAtStep,
-            finishedAtTime = finishedAtTime,
-        )
+    fun fork(recycle: MatchRuntimeState? = null): MatchRuntimeState {
+        val dst = recycle?.takeIf {
+            it.publishMatchOutcome == publishMatchOutcome && it.winMode == winMode &&
+                it.incomeMultiplier.toRawBits() == incomeMultiplier.toRawBits() &&
+                it.initialDistinctTeamCount == initialDistinctTeamCount
+        } ?: MatchRuntimeState(publishMatchOutcome, winMode, incomeMultiplier, initialDistinctTeamCount, LinkedHashMap())
+        if (!dst.participants.keys.sameOrder(participants.keys)) dst.participants.clear()
+        for ((id, src) in participants) {
+            val stats = dst.participants[id]
+            if (stats != null && stats.playerId == src.playerId && stats.teamId == src.teamId &&
+                stats.normalizedTeamKey == src.normalizedTeamKey
+            ) stats.copyFrom(src) else dst.participants[id] = src.copy()
+        }
+        dst.outcomeKind = outcomeKind
+        dst.winningTeamId = winningTeamId
+        dst.winningPlayerIds = winningPlayerIds
+        dst.finishedAtStep = finishedAtStep
+        dst.finishedAtTime = finishedAtTime
+        return dst
     }
 
     fun observe(): MatchOutcomeObservation? {
@@ -105,9 +120,9 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private var buildingTerrainSyncedEvents: Int = -1
     private var buildingTerrainSyncedUnitCount: Int = -1
     private var buildingTerrainSyncedRef: BuildingTerrain? = null
-    private val survivingPlayersScratch = HashSet<String>(16)
+    private val survivors = StepMarks()
+    private var participants = arrayOfNulls<MutablePlayerMatchStats>(0)
     private val newlyEliminatedScratch = ArrayList<Pair<MutablePlayerMatchStats, MatchEliminationReason>>(4)
-    private val activeTeamsScratch = LinkedHashSet<String>(8)
     internal val buildingSeatRebuildsCountForTest: Long
         get() = visionCommitter.buildingSeatRebuildsCountForTest
 
@@ -204,6 +219,15 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 }
             }
         }
+        val task = worker.headTask
+        if (task?.automaticRepair != true && task?.kind != UnitTaskKind.BUILD &&
+            task?.kind != UnitTaskKind.CONSTRUCT && task?.kind != UnitTaskKind.RECLAIM
+        ) {
+            checkNotNull(st.productionLedger)
+            worker.constructionWorking = false
+            BuildingWork.finishActivity(worker, st.units, step.delta)
+            return
+        }
         val frame = BuildingWorkFrame(
             input,
             stepRuntime.currentStepState.units,
@@ -235,6 +259,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         change.reclaimedUnitId?.let { id ->
             stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
+            stepRuntime.currentStepState.slots.release(removed)
             val cargoIds = removed.transportState?.passengerIds
             Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
             stepRuntime.currentStepState.spatialIndex.remove(id)
@@ -456,8 +481,10 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     fun advanceUpgrade(unit: MutableUnit) {
         if (unit.definition.upgrades == null) return
         val upgrades = stepRuntime.currentStepState.ordinaryUpgrades ?: return
+        val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
+        if (!ledger.upgradeAtHead(unit.unitId)) return
         val defBefore = unit.definition
-        val events = applyUpgradeChange(upgrades.advance(unit, checkNotNull(stepRuntime.currentStepState.productionLedger)))
+        val events = applyUpgradeChange(upgrades.advance(unit, ledger))
         if (events.isNotEmpty()) {
             stepRuntime.currentStepState.pendingEvents += events
         }
@@ -502,6 +529,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     fun advanceProduction(factory: MutableUnit, input: Scenario) {
         val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
         val production = checkNotNull(factory.definition.production)
+        require(production.speedMultiplier.isFinite() && production.speedMultiplier > 0f)
+        if (ledger.queues[factory.unitId]?.firstOrNull() !is PendingProduction) return
         val mobile = production.exitProfile == FactoryExitProfile.AUTHORED_MOBILE
         val map = if (mobile) stepRuntime.currentStepState.buildingTerrain?.collisionMap ?: input.map else input.map
         val tick = ledger.advance(factory.unitId, production.speedMultiplier, Transport.allowsProductionCompletion(factory, stepRuntime.currentStepState.units)) { type ->
@@ -636,22 +665,27 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             return
         }
         val input = checkNotNull(stepRuntime.currentScenario)
+        val players = input.players
+        survivors.begin(players.size)
+        if (participants.size < players.size) participants = arrayOfNulls(players.size)
         var activeParticipantCount = 0
-        for (stats in runtime.participants.values) {
-            if (stats.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
+        for (i in players.indices) {
+            val stats = runtime.participants[players[i].playerId]
+            participants[i] = stats
+            if (stats?.status == MatchPlayerStatus.ACTIVE) activeParticipantCount++
         }
-        val survivingPlayers = survivingPlayersScratch
+        var remaining = activeParticipantCount
         val newlyEliminated = newlyEliminatedScratch
-        survivingPlayers.clear()
         newlyEliminated.clear()
         try {
             if (activeParticipantCount > 0) {
-                for (unit in stepRuntime.currentStepState.units.values) {
+                val slots = stepRuntime.currentStepState.slots
+                for (cell in 0 until slots.limit) {
+                    val unit = slots[cell] ?: continue
                     if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
                     val ownerId = unit.ownerPlayerId
-                    if (ownerId in survivingPlayers) continue
-                    val ownerStats = runtime.participants[ownerId]
-                    if (ownerStats == null || ownerStats.status != MatchPlayerStatus.ACTIVE) continue
+                    val i = slots.playerIndex(cell)
+                    if (i < 0 || i in survivors || participants[i]?.status != MatchPlayerStatus.ACTIVE) continue
                     val qualifies = when (runtime.winMode) {
                         MatchWinMode.STANDARD -> {
                             if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
@@ -674,14 +708,19 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                         MatchWinMode.SANDBOX -> true
                     }
                     if (qualifies) {
-                        survivingPlayers.add(ownerId)
-                        if (survivingPlayers.size >= activeParticipantCount) break
+                        survivors.add(i)
+                        if (--remaining == 0) break
                     }
                 }
             }
-            for (stats in runtime.participants.values) {
+            var firstTeam: String? = null
+            var multipleTeams = false
+            for (i in players.indices) {
+                val stats = participants[i] ?: continue
                 if (stats.status != MatchPlayerStatus.ACTIVE) continue
-                if (stats.playerId !in survivingPlayers) {
+                if (firstTeam == null) firstTeam = stats.normalizedTeamKey
+                else if (stats.normalizedTeamKey != firstTeam) multipleTeams = true
+                if (i !in survivors) {
                     val reason = if (runtime.winMode == MatchWinMode.STANDARD) {
                         MatchEliminationReason.LOST_SURVIVAL_PIVOT
                     } else {
@@ -690,17 +729,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                     newlyEliminated += stats to reason
                 }
             }
-            if (newlyEliminated.isEmpty() && runtime.initialDistinctTeamCount < 2) return
-            if (newlyEliminated.isEmpty()) {
-                // Fast zero-allocation ongoing check: if >=2 distinct active teams remain, match continues unchanged.
-                activeTeamsScratch.clear()
-                for (stats in runtime.participants.values) {
-                    if (stats.status == MatchPlayerStatus.ACTIVE) {
-                        activeTeamsScratch.add(stats.normalizedTeamKey)
-                        if (activeTeamsScratch.size >= 2) return
-                    }
-                }
-            }
+            if (newlyEliminated.isEmpty() && (runtime.initialDistinctTeamCount < 2 || multipleTeams)) return
             val events = ArrayList<Event>(newlyEliminated.size * 2 + 2)
             for (i in 0 until newlyEliminated.size) {
                 val (stats, reason) = newlyEliminated[i]
@@ -711,9 +740,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 stepRuntime.currentStepState.pendingEvents += events
             }
         } finally {
-            survivingPlayers.clear()
+            participants.fill(null, 0, players.size)
             newlyEliminated.clear()
-            activeTeamsScratch.clear()
         }
     }
 

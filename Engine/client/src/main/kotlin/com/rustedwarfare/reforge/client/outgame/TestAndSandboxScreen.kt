@@ -49,6 +49,7 @@ internal class TestAndSandboxScreen(
     private val onNavigateBack: () -> Unit,
     private val onOpenMapPicker: (currentMapId: String, onChosen: (MapPickerEntry) -> Unit) -> Unit,
     private val onLoadCustomTmxPath: (rawPath: String) -> MapPickerEntry?,
+    private val onReplayAction: (Boolean) -> Unit = {},
     private val onTestSceneMutated: () -> Unit = {},
     private val rebuilding: () -> Boolean = { false },
     private val cancelRebuild: () -> Unit = {},
@@ -210,6 +211,17 @@ internal class TestAndSandboxScreen(
         fallbackMapProvider = { freeSandboxState.selectedMap.mapDefinition },
     )
 
+    private fun replayButton(key: String, export: Boolean) = OutGameButton(
+        skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider, fallbackFontProvider = fallbackFontProvider,
+        labelProvider = { UiStrings.get(key) }, variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink, clickSound = ClientUiSoundCue.UI_MODAL_OPEN, onClick = {
+            UnifiedDropdown.closeAllOpenDropdowns(stage)
+            stage?.unfocusAll()
+            onReplayAction(export)
+        },
+    )
+    private val replayButton = replayButton("replay.latest", false)
+    private val exportButton = replayButton("replay.export", true)
     val selectMapButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -450,6 +462,8 @@ internal class TestAndSandboxScreen(
         panelShell.addActor(sceneListGroup)
         panelShell.addActor(freePreviewActor)
         panelShell.addActor(scenePreviewActor)
+        panelShell.addActor(replayButton)
+        panelShell.addActor(exportButton)
         panelShell.addActor(selectMapButton)
         panelShell.addActor(freeTmxPathInput)
         panelShell.addActor(sceneJsonPathInput)
@@ -687,6 +701,8 @@ internal class TestAndSandboxScreen(
         freePreviewActor.isVisible = isFree
         scenePreviewActor.isVisible = !isFree && development
         selectMapButton.isVisible = isFree
+        replayButton.isVisible = isFree
+        exportButton.isVisible = isFree
         freeTmxPathInput.isVisible = isFree
         sceneJsonPathInput.isVisible = !isFree && development
     }
@@ -698,6 +714,8 @@ internal class TestAndSandboxScreen(
         fastBuildSegmented.enabled = editable
         cameraControlSegmented.enabled = editable
         slotTableView.enabled = editable
+        replayButton.enabled = editable
+        exportButton.enabled = editable
         selectMapButton.enabled = editable
         freeTmxPathInput.enabled = editable
         sceneJsonPathInput.enabled = editable
@@ -861,7 +879,10 @@ internal class TestAndSandboxScreen(
             val selectMapBtnH = 34f
             val selectMapBtnY = pathRowY + pathRowH + 8f
             selectMapButton.setBounds(rightPadX, selectMapBtnY, rightInnerW, selectMapBtnH)
-            val previewBottomY = selectMapBtnY + selectMapBtnH + 12f
+            val replayY = selectMapBtnY + selectMapBtnH + 8f
+            replayButton.setBounds(rightPadX, replayY, half, selectMapBtnH)
+            exportButton.setBounds(rightPadX + half + 8f, replayY, half, selectMapBtnH)
+            val previewBottomY = replayY + selectMapBtnH + 12f
             freePreviewActor.setBounds(rightPadX, previewBottomY, rightInnerW, max(120f, previewTopY - previewBottomY))
         } else {
             val previewBottomY = pathRowY + pathRowH + 12f
@@ -887,6 +908,8 @@ internal class TestAndSandboxScreen(
             out += DrawnAction("sandbox-starting-credits", startingCreditsDropdown, freeSandboxState.startingCredits.localizedLabel(), enabled = startingCreditsDropdown.enabled)
             out += DrawnAction("sandbox-fast-build", fastBuildSegmented, UiStrings.get(if (freeSandboxState.fastBuild) "common.on" else "common.off"), enabled = fastBuildSegmented.enabled)
             out += slotTableView.drawnActions("sandbox")
+            out += DrawnAction("replay-latest", replayButton, replayButton.labelProvider(), enabled = replayButton.enabled)
+            out += DrawnAction("replay-export", exportButton, exportButton.labelProvider(), enabled = exportButton.enabled)
             out += DrawnAction("skirmish-maps", selectMapButton, UiStrings.get("lobby.selectMap"), enabled = selectMapButton.enabled)
             out += DrawnAction("sandbox-tmx-input", freeTmxPathInput, freeTmxPathInput.text, enabled = freeTmxPathInput.enabled)
             out += DrawnAction("sandbox-tmx-load", loadPathButton, UiStrings.get("common.load"), enabled = loadPathButton.enabled)

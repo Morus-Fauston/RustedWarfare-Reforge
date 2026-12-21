@@ -68,6 +68,21 @@ class AndroidLauncherProductionConfigTest {
     }
 
     @Test
+    fun artRuntimeCountersAreMillisecondsAndUnavailableValuesRemainUnknown() {
+        val stats = mutableMapOf("art.gc.gc-count" to "12", "art.gc.gc-time" to "300",
+            "art.gc.blocking-gc-count" to "2", "art.gc.blocking-gc-time" to "40")
+        val reader = ArtMemoryTelemetry { stats[it] }
+        assertEquals(12L to 300L, reader.totalGcCountAndTimeMs())
+        assertEquals(2L to 40L, reader.blockingGcCountAndTimeMs())
+        assertNull(reader.currentThreadAllocatedBytes())
+        stats["art.gc.gc-count"] = "invalid"
+        stats["art.gc.blocking-gc-time"] = "-1"
+        assertNull(reader.totalGcCountAndTimeMs())
+        assertNull(reader.blockingGcCountAndTimeMs())
+        assertNull(ArtMemoryTelemetry { error("stats disabled") }.totalGcCountAndTimeMs())
+    }
+
+    @Test
     fun productionDefaultEnablesAudioDisablesEvidenceFlushAndMountsUnifiedAppShellWithDefaultBasePack() {
         val tempRoot = Files.createTempDirectory("android-launcher-prod-test-").toAbsolutePath().normalize()
         try {
@@ -97,6 +112,7 @@ class AndroidLauncherProductionConfigTest {
             // 2. Production default completely disables AndroidEvidence per-tick observation JSONL disk flushing
             assertSame(ClientEvidence.NONE, plan.evidence, "Production default must use ClientEvidence.NONE")
             assertNull(plan.androidEvidence)
+            assertEquals(filesDir.resolve("diagnostics"), plan.diagnosticsDirectory)
             assertFalse(plan.evidence.capturesObservations)
             assertFalse(Files.exists(runsDir), "Production launch must not create runs/run-* diagnostic directories")
 
