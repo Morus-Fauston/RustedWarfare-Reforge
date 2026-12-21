@@ -75,5 +75,20 @@
                 <data android:mimeType="application/x-rwrereplay" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".Benchmark"
+            android:targetActivity=".AndroidLauncher"
+            android:permission="android.permission.DUMP"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.rustedwarfare.reforge.android.BENCHMARK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <provider
+            android:name=".DiagnosticProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

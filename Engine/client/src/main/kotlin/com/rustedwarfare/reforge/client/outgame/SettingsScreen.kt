@@ -63,6 +63,7 @@ internal class SettingsScreen(
             onThemeChanged(BuiltInUiThemeId.DARK)
         }
     },
+    private val onBenchmark: () -> Unit = {},
     private val onImportFile: () -> Unit = {},
     private val onImportResourcePackPath: (rawPath: String) -> Unit = {},
     private val onExtractOriginalResourcePath: (rawPath: String) -> Unit = {},
@@ -225,6 +226,10 @@ internal class SettingsScreen(
     )
 
     // Dual-column pack managers + top-right folder button.
+    private val benchmarkButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("bench.run") },
+        soundSink = soundSink, onClick = onBenchmark,
+    )
     private val importFileButton = OutGameButton(
         skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("import.button") },
         soundSink = soundSink, onClick = onImportFile,
@@ -456,6 +461,7 @@ internal class SettingsScreen(
         panelShell.addActor(panelInteriorActor)
         navActors.forEach(panelShell::addActor)
         sectionControls.attachTo(panelShell, uiScaleSegmented)
+        panelShell.addActor(benchmarkButton)
         panelShell.addActor(importFileButton)
         panelShell.addActor(openFolderButton)
         panelShell.addActor(resourcePackManager)
@@ -556,6 +562,7 @@ internal class SettingsScreen(
     private fun syncCategoryVisibility() {
         sectionControls.hideAll()
         uiScaleSegmented.isVisible = false
+        benchmarkButton.isVisible = !inMatchMode && currentCategory == SettingsCategory.ABOUT
         importFileButton.isVisible = false
         openFolderButton.isVisible = false
         resourcePackManager.isVisible = false
@@ -656,6 +663,7 @@ internal class SettingsScreen(
                 contentPackManager.setBounds(rightStartX, mgrBottomPad, mainInnerW, mgrH)
             }
         } else if (currentCategory == SettingsCategory.ABOUT) {
+            benchmarkButton.setBounds(rightStartX + mainInnerW - 204f, paneHeaderBottomY + 8f, 204f, 32f)
             val kvH = 46f
             val btnW = 72f
             val btnH = 30f
@@ -699,6 +707,7 @@ internal class SettingsScreen(
                 out += contentPackManager.drawnActions()
             }
             SettingsCategory.ABOUT -> {
+                if (benchmarkButton.isVisible) out += DrawnAction("settings-benchmark", benchmarkButton, benchmarkButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-view-license", viewLicenseButton, UiStrings.get("common.view"), enabled = true)
                 out += DrawnAction("settings-view-third-party", viewThirdPartyButton, UiStrings.get("common.view"), enabled = true)
             }

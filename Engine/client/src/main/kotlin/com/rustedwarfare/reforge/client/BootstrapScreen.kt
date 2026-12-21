@@ -55,6 +55,7 @@ class BootstrapScreen(
     memoryTelemetry: RuntimeMemoryTelemetry? = null,
     internal val diagnosticsDirectory: Path? = null,
     private var initialReplay: Path? = null,
+    benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
 ) : ApplicationAdapter() {
     internal enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
 
@@ -318,6 +319,7 @@ class BootstrapScreen(
     )
 
     internal val launchCoordinator: MatchLaunchCoordinator = MatchLaunchCoordinator(
+        benchmarkPack = benchmarkPack,
         initialRoot = initialRoot,
         initialContent = initialContent,
         development = development,
@@ -630,30 +632,14 @@ class BootstrapScreen(
 
     internal var exportNotice: String? = null
 
-    internal fun replayAction(export: Boolean, path: Path? = null) {
-        exportNotice = null
-        launchCoordinator.loadError = null
-        try {
-            val archive = diagnosticsDirectory?.let { com.rustedwarfare.reforge.client.replay.ReplayArchive(it) }
-            if (export) {
-                val files = requireNotNull(archive)
-                val active = inGameScreen.session
-                val target = if (active == null) files.exportLatest() else {
-                    val tape = requireNotNull(active.recorder).snapshot()
-                    files.export(requireNotNull(files.store(hotspotProfiler, tape)))
-                }
-                if (!isAndroidPlatform) Gdx.app.clipboard.contents = target.toAbsolutePath().toString()
-                exportNotice = UiStrings.get(if (isAndroidPlatform) "replay.exported" else "replay.copied")
-            } else launchCoordinator.replay(path ?: requireNotNull(archive).latestPlayable())
-        } catch (failure: Exception) {
-            launchCoordinator.loadError = UiStrings.get("replay.unavailable")
-            Gdx.app?.error("replay", "Replay operation failed", failure)
-        }
-        outGameShell.invalidate()
+    var shareDiagnostics: ((Path) -> Unit)? = null
+    internal val benchmark = BenchmarkController(this)
+    fun requestBenchmark(original: Boolean, seed: Long, steps: Int, fps: Int, receipt: (Path?) -> Unit) {
+        benchmark.request(SeaBenchmark(original, seed, steps, FrameRateLimit.entries.single { it.fps == fps }, receipt))
     }
 
     var thermalStatus: Int? = null
-    val frameRateLimit: FrameRateLimit get() = effectiveSettingsStore.effective.frameRateLimit
+    val frameRateLimit: FrameRateLimit get() = benchmark.userSettings().frameRateLimit
     var applyDesktopLimit: ((Int) -> Unit)? = null
     private var lastLimit: FrameRateLimit? = null
     private val avoidance = AvoidancePolicy(isAndroidPlatform, Runtime.getRuntime().availableProcessors())
@@ -668,6 +654,7 @@ class BootstrapScreen(
             replayAction(false, it)
         }
         launchCoordinator.refreshContentQualification()
+        benchmark.beginIfReady()
         launchCoordinator.stepLoadingAndPollActivation(
             deltaSeconds = Gdx.graphics.deltaTime,
             viewport = viewport,
@@ -679,6 +666,7 @@ class BootstrapScreen(
             lastLimit = frameRateLimit
             applyDesktopLimit?.invoke(frameRateLimit.fps)
         }
+        benchmark.beforeFrame()
         hotspotProfiler.sampleThermal(thermalStatus)
         inGameScreen.session?.avoidanceThreads = if (applyDesktopLimit != null) 1 else
             avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
@@ -706,6 +694,8 @@ class BootstrapScreen(
         } else drawFrame(false)
         saveControls.draw()
         imports.draw()
+        benchmark.afterFrame()
+        benchmark.overlay.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
@@ -890,6 +880,7 @@ class BootstrapScreen(
 
     override fun pause() {
         if (disposed) return
+        benchmark.cancel()
         paused = true
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()

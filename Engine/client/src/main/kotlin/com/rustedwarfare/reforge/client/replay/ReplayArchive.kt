@@ -63,7 +63,7 @@ internal class ReplayArchive(private val diagnostics: Path) {
 
     fun exportLatest(): Path = export(latest())
 
-    fun export(file: Path): Path {
+    fun export(file: Path, benchmark: com.rustedwarfare.reforge.client.SeaBenchmark? = null, thermal: Int? = null): Path {
         require(file in history())
         val replay = load(file)
         val ledger = summary(file)
@@ -75,7 +75,8 @@ internal class ReplayArchive(private val diagnostics: Path) {
             else -> "Other"
         }
         val cores = Runtime.getRuntime().availableProcessors()
-        val environment = """{"os":"$os","processors":$cores,"step":${replay.lastStep},"commands":${replay.commandCount}}"""
+        val benchmarkFields = benchmark?.environment(thermal).orEmpty()
+        val environment = """{"os":"$os","processors":$cores,"step":${replay.lastStep},"commands":${replay.commandCount}$benchmarkFields}"""
         return publishFile(diagnostics.resolve("recent-diagnostics.zip")) { tmp ->
             ZipOutputStream(Files.newOutputStream(tmp).buffered()).use { zip ->
                 fun entry(name: String, bytes: ByteArray) {

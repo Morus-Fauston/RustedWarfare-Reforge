@@ -87,6 +87,8 @@ class SafeAreaCaptureTest {
             )
             val invalid = Files.write(fixture.root.resolve("incomplete.zip"), byteArrayOf(1, 2))
             screen.chooseExternalFile = { screen.receiveExternalFile { desktopDocument(invalid) } }
+            var shared: Path? = null
+            screen.shareDiagnostics = { shared = it }
             var left = 108
             var right = 52
             val caps = mutableListOf<Int>()
@@ -165,7 +167,7 @@ class SafeAreaCaptureTest {
                             val status = state["loading"]
                             check(System.nanoTime() < limit) { "Timeout at step $step, status $status" }
                             // Map thumbnails arrive independently of list publication.
-                            if (step == 16 && status == true) {
+                            if (step == 23 && status == true) {
                                 snap("loading")
                                 step++
                                 Gdx.app.exit()
@@ -180,7 +182,12 @@ class SafeAreaCaptureTest {
                             }
                             when (step) {
                                 0 -> { snap("home"); click("main-menu-settings") }
-                                1 -> click("settings-nav-video")
+                                1 -> {
+                                    click("settings-nav-about")
+                                    screen.render()
+                                    snap("about")
+                                    click("settings-nav-video")
+                                }
                                 2 -> {
                                     snap("video")
                                     clickUiButton(screen, "settings-frame-limit", 40)
@@ -247,12 +254,72 @@ class SafeAreaCaptureTest {
                                     for (value in com.rustedwarfare.reforge.client.FrameRateLimit.entries) {
                                         settings.update { it.copy(frameRateLimit = value) }
                                         screen.render()
+                                        if (value.fps == 30) {
+                                            click("startup-back")
+                                            screen.render()
+                                            click("main-menu-settings")
+                                            screen.render()
+                                            click("settings-nav-video")
+                                        }
+                                        if (screen.settingsScreen.isVisible) {
+                                            screen.settingsScreen.syncControlsFromStore()
+                                            screen.render()
+                                            snap("cap-${value.fps}")
+                                        }
                                     }
                                     check(caps == listOf(60, 120, 30, 60, 120, 0)) { "$caps" }
                                     click("startup-back")
+                                    screen.render()
+                                    click("main-menu-sandbox")
                                 }
-                                14 -> click("skirmish-setup")
+                                14 -> click("benchmark")
                                 15 -> {
+                                    if (!screen.benchmark.overlay.open) {
+                                        if (screen.activeMatchSession != null) wait = 0
+                                        return
+                                    }
+                                    snap("result")
+                                    val input = Gdx.input.inputProcessor
+                                    val point = screen.viewport.project(Vector2(screen.viewport.worldWidth / 2 + 104, screen.viewport.worldHeight / 2 - 116))
+                                    input.touchDown(point.x.toInt(), 720 - point.y.toInt(), 0, 0)
+                                    input.touchUp(point.x.toInt(), 720 - point.y.toInt(), 0, 0)
+                                    val exported = checkNotNull(shared)
+                                    Files.copy(exported, captures.resolve("benchmark.zip"))
+                                    check(Files.size(exported) > 0L)
+                                    input.keyDown(com.badlogic.gdx.Input.Keys.ESCAPE)
+                                    input.keyUp(com.badlogic.gdx.Input.Keys.ESCAPE)
+                                    check(!screen.benchmark.overlay.open)
+                                }
+                                16 -> click("replay-latest")
+                                17 -> {
+                                    check(screen.launchCoordinator.loadError == null) { "Replay load failed" }
+                                    val session = screen.activeMatchSession ?: return
+                                    check(session.recorder == null && session.isAllAiSpectator)
+                                    if (session.observation.stepIndex < 30) return
+                                    saveFramebufferPng(captures.resolve("replay.png"), 1280, 720)
+                                    screen.launchCoordinator.leaveMatch()
+                                }
+                                18 -> {
+                                    shared = null
+                                    screen.requestBenchmark(original != null, 99, 1200, 120) {
+                                        shared = checkNotNull(it)
+                                    }
+                                }
+                                19 -> {
+                                    if (!screen.benchmark.overlay.open) return
+                                    Files.copy(checkNotNull(shared), captures.resolve("second.zip"))
+                                    check(screen.frameRateLimit.fps == 0)
+                                    screen.benchmark.overlay.close()
+                                    var cancelled = false
+                                    screen.requestBenchmark(false, 41, 1200, 30) { cancelled = it == null }
+                                    screen.render()
+                                    screen.pause()
+                                    check(cancelled && screen.frameRateLimit.fps == 0)
+                                    screen.resume()
+                                }
+                                20 -> click("startup-back")
+                                21 -> click("skirmish-setup")
+                                22 -> {
                                     if (!(state["uiButtons"] as Map<*, *>).containsKey("start-match")) return
                                     click("start-match")
                                 }
@@ -271,7 +338,7 @@ class SafeAreaCaptureTest {
                 UiStrings.currentLanguage = previous
             }
             failure.get()?.let { throw it }
-            assertTrue(step == 17)
+            assertTrue(step == 24)
         }
     }
 }

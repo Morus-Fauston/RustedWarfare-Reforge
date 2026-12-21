@@ -118,6 +118,14 @@ class AndroidLauncherProductionConfigTest {
 
             // 3. Default base content pack aligned to shared DefaultBaseContentPack ("reforge:core") + playable .tmx maps
             assertEquals(stagedBaseRoot, plan.initialRoot)
+            val other = AndroidLaunchPlan.resolve(
+                filesDir = filesDir, cacheDir = cacheDir, runsParentDir = runsDir,
+                packagedBasePackRoot = stagedBaseRoot, legacySandboxRoot = legacyRoot,
+                debuggable = false, useLegacySandboxRootExtra = true,
+            )
+            assertEquals(legacyRoot.toAbsolutePath().normalize(), other.initialRoot)
+            assertEquals(stagedBaseRoot, other.loadBenchmarkPack().pack.root)
+            assertEquals(plan.loadBenchmarkPack().content.fingerprint, other.loadBenchmarkPack().content.fingerprint)
             assertTrue(Files.isRegularFile(plan.initialRoot.resolve("pack.json")))
             val packResult = ContentLoader.loadContentPack(plan.initialRoot)
             assertTrue(packResult is ContentResult.Success, "Expected DefaultBaseContentPack to load cleanly: $packResult")

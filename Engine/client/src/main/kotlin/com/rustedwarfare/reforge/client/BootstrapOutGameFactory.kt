@@ -233,6 +233,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                 }
             },
             onTestSceneMutated = { onTestSceneSelectionChanged() },
+            onBenchmark = { screen.benchmark.request(SeaBenchmark(original = it, fps = screen.frameRateLimit)) },
+            hasShore = { screen.packSettings.currentOriginalDirectory()?.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")
+                ?.let { java.nio.file.Files.isRegularFile(it) } == true },
             onReplayAction = { screen.replayAction(it) },
             onEnterFreeSandbox = { config ->
                 screen.launchCoordinator.launchFromFreeSandbox(config)
@@ -361,6 +364,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onSetResourcePackOption = { packId, optionId, value -> screen.packSettings.setSettingsResourcePackOption(packId, optionId, value) },
             onResetResourcePackOptions = { packId -> screen.packSettings.resetSettingsResourcePackOptions(packId) },
             onImportFile = screen.hostPort::chooseExternalFile,
+            onBenchmark = { screen.benchmark.request(SeaBenchmark(fps = screen.frameRateLimit)) },
             onImportResourcePackPath = { rawPath -> screen.packSettings.importResourcePackPath(rawPath) },
             onExtractOriginalResourcePath = { rawPath -> screen.packSettings.extractOriginalResourcePath(rawPath) },
             onMoveContentPack = { packId, delta -> screen.packSettings.moveSettingsContentPack(packId, delta) },

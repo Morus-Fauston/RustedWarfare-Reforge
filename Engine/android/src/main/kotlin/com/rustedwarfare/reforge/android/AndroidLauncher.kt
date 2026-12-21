@@ -210,7 +210,10 @@ class AndroidLauncher : AndroidApplication() {
                 useImmersiveMode = true
             })
             platform.observeThermal(this)
-            if (savedInstanceState == null) receiveView(launchIntent)
+            if (savedInstanceState == null) {
+                receiveView(launchIntent)
+                launchIntent?.let { receiveBenchmark(it) }
+            }
         } catch (failure: Throwable) {
             preparation?.close()
             throw failure
@@ -318,6 +321,7 @@ class AndroidLauncher : AndroidApplication() {
                     evidence = plan.androidEvidence
                     val screen = plan.createBootstrapScreen()
                     try {
+                        screen.shareDiagnostics = ::shareZip
                         screen.chooseExternalFile = { runOnUiThread { chooseDocument() } }
                         screen.setPlatformDeviceFormFactor(detectPlatformFormFactor())
                         screen.create()
@@ -342,6 +346,7 @@ class AndroidLauncher : AndroidApplication() {
             }
             sandbox?.let { screen ->
                 pendingImports.poll()?.let { input -> screen.receiveExternalFile { openDocument(input) } }
+                pollBenchmark(screen)
                 renderFrame(screen)
             }
         }
@@ -377,6 +382,23 @@ class AndroidLauncher : AndroidApplication() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveView(intent)
+        receiveBenchmark(intent)
+    }
+
+    private val benchmark = java.util.concurrent.atomic.AtomicReference<BenchmarkRun?>()
+
+    private fun receiveBenchmark(input: Intent) {
+        BenchmarkRun.parse(input, packageName)?.let { benchmark.compareAndSet(null, it) }
+    }
+
+    private fun pollBenchmark(screen: BootstrapScreen) {
+        val run = benchmark.getAndSet(null) ?: return
+        val root = getExternalFilesDir("diagnostics")?.toPath() ?: return
+        screen.requestBenchmark(run.scene == "shore", run.seed, run.steps, run.fps) { bundle ->
+            runCatching { run.publish(root, bundle) }.onFailure {
+                Gdx.app.error("diagnostics", "Cannot publish benchmark receipt", it)
+            }
+        }
     }
 
     private fun receiveView(input: Intent?) {

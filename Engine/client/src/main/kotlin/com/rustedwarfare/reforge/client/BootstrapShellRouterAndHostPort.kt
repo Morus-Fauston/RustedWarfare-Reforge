@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.rustedwarfare.reforge.client.BootstrapScreen.StartupPage
 import java.nio.file.Path
+import com.badlogic.gdx.Gdx
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.diagnostics.*
@@ -23,6 +24,10 @@ internal class BootstrapHostPortAdapter(
     override val touchControls: Boolean get() = screen.effectiveTouchControls
     override val deviceFormFactor: DeviceFormFactor get() = screen.effectiveDeviceFormFactor
     override val isAndroidPlatform: Boolean get() = screen.isAndroidPlatform
+    override fun shareDiagnostics(path: Path) {
+        if (screen.isAndroidPlatform) requireNotNull(screen.shareDiagnostics).invoke(path)
+        else Gdx.app.clipboard.contents = path.toAbsolutePath().toString()
+    }
     override fun chooseExternalFile() = screen.chooseExternalFile()
     override val development: Boolean get() = screen.developmentFlag
     override val evidence: ClientEvidence get() = screen.clientEvidence
@@ -40,7 +45,7 @@ internal class BootstrapHostPortAdapter(
     override fun fallbackFont(): BitmapFont = screen.themeController.fallbackFont ?: screen.skin.getFont("default")
     override fun commandIcon(name: String): TextureRegion? = screen.themeController.commandIcons?.icon(name)
     override fun effectiveAudioVolume(): Float = effectiveAudioVolumeProvider()
-    override fun currentUserSettings(): UserSettings = screen.effectiveSettingsStore.effective
+    override fun currentUserSettings(): UserSettings = screen.benchmark.userSettings()
     override fun updateUserSettings(transform: (UserSettings) -> UserSettings) {
         screen.effectiveSettingsStore.update(transform)
     }

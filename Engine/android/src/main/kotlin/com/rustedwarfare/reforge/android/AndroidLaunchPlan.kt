@@ -192,6 +192,7 @@ internal object AndroidBundledOriginalVisualsAssets {
  */
 internal class ResolvedAndroidLaunch(
     val diagnosticsDirectory: Path,
+    private val benchmarkRoot: Path,
     val initialRoot: Path,
     val evidence: ClientEvidence,
     val androidEvidence: AndroidEvidence?,
@@ -208,6 +209,15 @@ internal class ResolvedAndroidLaunch(
         useImmersiveMode = this@ResolvedAndroidLaunch.useImmersiveMode
     }
 
+    // Always use the installed APK payload, even when a different menu pack is selected.
+    fun loadBenchmarkPack(): com.rustedwarfare.reforge.client.assets.ContentPackChoice {
+        val pack = when (val loaded = com.rustedwarfare.reforge.core.content.ContentLoader.loadContentPack(benchmarkRoot)) {
+            is com.rustedwarfare.reforge.core.content.ContentResult.Success -> loaded.value
+            is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> error(loaded.error.describe())
+        }
+        return com.rustedwarfare.reforge.client.assets.ContentPackChoice(pack, pack.units.keys.first())
+    }
+
     fun createBootstrapScreen(
         soundFactory: PlaybackSoundFactory = GdxPlaybackSoundFactory,
     ): BootstrapScreen = BootstrapScreen(
@@ -222,6 +232,7 @@ internal class ResolvedAndroidLaunch(
         userSettingsStore = userSettingsStore,
         isAndroidPlatform = true,
         diagnosticsDirectory = diagnosticsDirectory,
+        benchmarkPack = ::loadBenchmarkPack,
         memoryTelemetry = ArtMemoryTelemetry(),
     )
 }
@@ -520,6 +531,7 @@ internal object AndroidLaunchPlan {
         }
         return ResolvedAndroidLaunch(
             diagnosticsDirectory = normFiles.resolve("diagnostics"),
+            benchmarkRoot = normBasePack,
             initialRoot = initialRoot,
             evidence = effectiveEvidence,
             androidEvidence = androidEvidence,

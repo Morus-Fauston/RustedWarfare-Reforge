@@ -115,6 +115,8 @@ internal class PerformanceLedger(capacity: Int) {
         }
     }
 
+    fun medianDrawCalls(): Int = if (frames == 0) 0 else calls.copyOf(frames).apply { sort() }[(frames - 1) / 2]
+
     fun fields(): String {
         fun stats(source: IntArray): String {
             val sorted = source.copyOf(frames).apply { sort() }
