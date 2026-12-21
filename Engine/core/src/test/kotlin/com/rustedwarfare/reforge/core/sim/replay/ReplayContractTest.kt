@@ -55,6 +55,80 @@ class ReplayContractTest {
         }
     }
 
+    @Test fun anchorWritesAcrossBlockBoundariesKeepTheExactCheckpointBytes() {
+        val header = SaveSlotHeader("slot-1", SaveMatchMode.SKIRMISH, "coasts", "Coasts", 60, 1.0,
+            "6", 0, "v1", "a".repeat(64), emptyList())
+        val expected = java.io.ByteArrayOutputStream()
+        val anchor = java.io.ByteArrayOutputStream()
+        val pattern = ByteArray(65537) { (it * 37).toByte() }
+        fun CheckpointWriter.values() {
+            for (n in listOf(0, 7, 8191, 8192, 8193, 65537)) {
+                int(n)
+                block(pattern, n)
+                repeat(2050) { boolean(it % 2 == 0); long(-it.toLong()) }
+                string("地形")
+            }
+        }
+        CheckpointWriter(java.io.DataOutputStream(expected)).values()
+        SaveEnvelope.write(anchor, header) { values() }
+        val payload = SaveEnvelope.verify(anchor.toByteArray().inputStream(), anchor.size().toLong(), "slot-1", true)
+        val raw = java.util.zip.GZIPInputStream(assertNotNull(payload.second).inputStream()).use { it.readBytes() }
+        assertContentEquals(expected.toByteArray(), raw)
+    }
+
+    @Test fun defaultAnchorsAreSpacedFourMinutesApartInSimulationTime() {
+        val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
+        val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))
+            .copy(unitDefinitions = pack.units)
+        OfflineSandboxHost(scene).use { host ->
+            val recorder = ReplayRecorder(host, ReplayIdentity("v1", "a".repeat(64), "coasts"))
+            for (step in listOf(0L, 3599L, 14398L, 14399L)) {
+                host.advance(Step(step, 1.0, "sim-tick"))
+                recorder.committed()
+            }
+            assertEquals(listOf(14399L), recorder.snapshot().keySteps)
+        }
+    }
+
+    @Test fun anchorBetweenOrdersDoesNotSplitSharedGroupReferences() {
+        val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
+        val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))
+            .copy(unitDefinitions = pack.units)
+        val id = ReplayIdentity("v1", "a".repeat(64), "coasts")
+        val oracle = CheckpointContinuityTest()
+        for (reuse in listOf(false, true)) {
+            val truth = mutableListOf<Map<String, String>>()
+            val tape = OfflineSandboxHost(scene).use { host ->
+                val ctx = host.context
+                val recorder = ReplayRecorder(host, id, interval = 1)
+                host.advance(Step(0, 1.0, "sim-tick"))
+                ctx.enableStepDiagnostics(ctx.world)
+                fun group(x: Double) = assertNotNull(ctx.requestFormationGroupMove("p1",
+                    mapOf("coast-7" to Position(x, 200.0), "coast-9" to Position(x, 240.0)), Position(x, 220.0)))
+                val first = group(860.0)
+                val second = if (reuse) first else group(900.0)
+                assertIs<ActionResult.Accepted>(ctx.submitGroupMove(
+                    MoveAction("first", "p1", "coast-7", first.click, ctx.world), first))
+                recorder.committed()
+                assertIs<ActionResult.Accepted>(ctx.submitGroupMove(
+                    MoveAction("second", "p1", "coast-9", second.click, ctx.world), second))
+                for (step in 1L..3L) {
+                    truth += oracle.domains(ctx, host.advance(Step(step, 1.0, "sim-tick")))
+                }
+                ReplayTape.decode(recorder.snapshot().encode(), id)
+            }
+            assertEquals(1, tape.anchors.single().offset)
+            for (start in listOf(-1L, 0L, 1L)) ReplayDriver(tape, scene.map, pack.units, start).use { driver ->
+                if (start == -1L) driver.advance()
+                val ctx = driver.host.context
+                ctx.enableStepDiagnostics(ctx.world)
+                for (i in maxOf(0, start.toInt())..truth.lastIndex) {
+                    assertEquals(truth[i], oracle.domains(ctx, driver.advance()), "reuse=$reuse start=$start i=$i")
+                }
+            }
+        }
+    }
+
     @Test fun terminalCommandsAfterLastCommitAreAppliedEvenOnTheFinalAnchor() {
         val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))
@@ -132,7 +206,6 @@ class ReplayContractTest {
                 }
                 val view = host.advance(Step(step, 1.0, "sim-tick"))
                 recorder.committed()
-                if (step in 12L..14L) recorder.firstSlowdown()
                 truth += oracle.domains(ctx, view)
                 // A rendering client checks this only at a publication boundary.
                 if (!unloaded && step >= 31 && step % 4 == 3L &&
@@ -151,7 +224,7 @@ class ReplayContractTest {
             driver.host.context.enableStepDiagnostics(driver.host.context.world)
             assertEquals(truth[30], oracle.domains(driver.host.context, driver.advance()))
         }
-        assertEquals(listOf(12L, 23L, 47L), tape.keySteps)
+        assertEquals(listOf(23L, 47L), tape.keySteps)
         assertEquals(9, tape.commandCount)
         assertEquals(31L, tape.commandSteps("unload").single())
         val forged = tape.frames.first()

@@ -14,6 +14,21 @@ import java.lang.reflect.Modifier
 import kotlin.test.*
 
 class CandidatePoolTest {
+    @Test fun openingTerrainDiscoveryDoesNotPinAnOversizedScratchTable() {
+        val pool = StepCopyPool()
+        val opening = (0 until 8192).associate { (it to 3) to 4L }
+        val large = pool.discovery(0, opening)
+        assertEquals(opening, large)
+        val small = linkedMapOf((3 to 2) to 9L, (2 to 4) to 3L)
+        val steady = pool.discovery(0, small)
+        assertTrue(large !== steady)
+        assertEquals(small.entries.toList(), steady.entries.toList())
+        val next = pool.discovery(0, linkedMapOf((2 to 4) to 5L, (3 to 2) to 13L))
+        assertSame(steady, next)
+        assertEquals(listOf((2 to 4) to 5L, (3 to 2) to 13L), next.toList())
+        assertEquals(9L, small.getValue(3 to 2))
+    }
+
     private fun scene() = BuildingTestContent.scenario().copy(
         matchRulesContract = MatchRulesContract(),
         automaticVision = KnowledgeRules(TerrainRetention.MEMORY, PathInformationSource.PLAYER_KNOWLEDGE, shareAlliedVision = true),

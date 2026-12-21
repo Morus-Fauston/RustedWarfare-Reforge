@@ -24,7 +24,13 @@ class ReplayDriver(
     init {
         require(targetStep in -1..tape.lastStep)
         require(tape.terrainHash == replayMapHash(map)) { "Replay terrain mismatch" }
-        val anchor = tape.anchors.lastOrNull { it.step <= targetStep }
+        // A slowdown can be sampled between two input events without an intervening tick.
+        // The group reference table is scoped to the whole step. Replay such a step intact
+        // from the preceding boundary to preserve identity with the already queued orders.
+        val anchor = tape.anchors.lastOrNull {
+            it.step <= targetStep && !(tape.frames.getOrNull(it.offset - 1)?.step == it.step &&
+                tape.frames.getOrNull(it.offset)?.step == it.step)
+        }
         host = checkedReplay { if (anchor == null) fresh() else restore(anchor) }
         try {
             host.context.isReplayWorld = true

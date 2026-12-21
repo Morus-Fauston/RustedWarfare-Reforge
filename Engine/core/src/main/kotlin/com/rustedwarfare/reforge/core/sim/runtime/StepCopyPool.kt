@@ -28,6 +28,10 @@ internal class StepCopyPool {
 
     fun discovery(i: Int, cells: Map<Pair<Int, Int>, Long>): MutableMap<Pair<Int, Int>, Long> {
         if (i == discoveries.size) discoveries.add(LinkedHashMap())
+        // A map-sized opening reveal can leave tens of thousands of empty buckets.
+        // LinkedHashMap.clear scans every bucket even for a one-tile delta.
+        val previous = discoveries[i].size
+        if (previous >= 1024 && cells.size < previous / 8) discoveries[i] = LinkedHashMap()
         return discoveries[i].also { it.syncOrdered(cells) }
     }
 

@@ -680,7 +680,6 @@ class BootstrapScreen(
                 Gdx.gl20 = raw20
             }
         } else drawFrame(false)
-        if (profilingMatchFrame && hotspotProfiler.hasSlowdown) inGameScreen.session?.recorder?.firstSlowdown()
         saveControls.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())

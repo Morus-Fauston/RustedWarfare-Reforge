@@ -8,7 +8,7 @@ import com.rustedwarfare.reforge.core.sim.replay.*
 class RecordingPlan internal constructor(
     private val identity: ReplayIdentity,
     private val launch: SkirmishLaunchConfig?,
-    private val interval: Int = 3600,
+    private val interval: Int = ReplayRecorder.DEFAULT_INTERVAL,
 ) {
     internal fun start(host: OfflineSandboxHost): ReplayRecorder {
         val config = launch ?: return ReplayRecorder(host, identity, interval)

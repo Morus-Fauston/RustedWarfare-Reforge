@@ -48,6 +48,40 @@ internal class InGameSimulationDriver(
         uiAudio = uiAudio,
     )
 
+    internal companion object {
+        fun advanceFrame(
+            clock: OfflineStepClock,
+            session: SandboxSession,
+            realSeconds: Double,
+            canContinueFrame: (Int) -> Boolean,
+            tick: (Boolean) -> Unit,
+        ): OfflinePacingFrame {
+            val frame = clock.advanceWithLastFlag(realSeconds, canContinueFrame, tick)
+            // An earlier publish says nothing about the last step if the budget cut the frame short.
+            session.flushPendingRenderFrame()
+            return frame
+        }
+
+        // Reserve the recent draw cost plus input and publication time, even during catch-up.
+        fun simulationBudget(renderNanos: Long): Long =
+            (18_000_000L - renderNanos - 1_000_000L).coerceAtLeast(1_000_000L)
+
+        fun canFitStep(
+            completed: Int,
+            elapsed: Long,
+            budget: Long,
+            finished: Boolean = false,
+            target: Int = 1,
+        ): Boolean {
+            val average = elapsed / completed
+            // Intermediate steps usually defer observation until the last step.
+            // Allow up to half a step (at most 1 ms) for that publication.
+            // With fewer than half the target steps there are fewer events to publish.
+            val publication = minOf(average / 2, if (completed * 2 < target) 500_000L else 1_000_000L)
+            return !finished && elapsed + average + publication < budget
+        }
+    }
+
     private val touchControls: Boolean get() = touchControlsProvider()
     private val development: Boolean get() = developmentProvider()
     val stepClock = OfflineStepClock()
@@ -180,29 +214,18 @@ internal class InGameSimulationDriver(
             sounds?.beginFrame()
             try {
                 val simFrameStartNanos = System.nanoTime()
-                var publishedInLoop = false
                 if (!current.isMatchFinished) {
-                    val targetBaseSteps = stepClock.rate.multiplier
-                    val maxCatchupSteps = if (targetBaseSteps >= 8) 12 else targetBaseSteps + 1
-                    val frameBudgetNs = if (targetBaseSteps >= 8) 15_500_000L else 13_500_000L
-                    val catchupBudgetNs = if (targetBaseSteps >= 8) 13_500_000L else 12_500_000L
-                    lastPacingFrame = stepClock.advanceWithLastFlag(
-                        realSeconds = elapsed,
-                        canRunExtraCatchup = { (System.nanoTime() - simFrameStartNanos) < 12_000_000L },
+                    val frameBudgetNs = simulationBudget(hotspotProfiler.recentRenderNanos)
+                    lastPacingFrame = advanceFrame(
+                        stepClock, current, elapsed,
                         canContinueFrame = { completed ->
                             val simElapsed = System.nanoTime() - simFrameStartNanos
-                            val avgStepNs = simElapsed / completed
-                            val budgetNs = if (completed < targetBaseSteps) frameBudgetNs else catchupBudgetNs
-                            completed < maxCatchupSteps && (simElapsed + avgStepNs) < budgetNs
+                            canFitStep(completed, simElapsed, frameBudgetNs, current.isMatchFinished, stepClock.rate.multiplier)
                         },
                     ) { isLastSubstep ->
-                        if (current.isMatchFinished) return@advanceWithLastFlag
                         val publishRender = isLastSubstep || current.requiresPerStepObservation(scriptedCamera != null)
                         current.tick(publishRenderFrame = publishRender)
-                        if (publishRender) {
-                            publishedInLoop = true
-                            scriptedCamera?.let(current::updateCamera)
-                        }
+                        if (publishRender) scriptedCamera?.let(current::updateCamera)
                         sounds?.let { player ->
                             val sndStart = if (profilingMatchFrame) System.nanoTime() else 0L
                             player.consume(current.consumeSounds(checkNotNull(graphics).projection.soundListener()))
@@ -211,12 +234,9 @@ internal class InGameSimulationDriver(
                             }
                         }
                     }
+                    if (profilingMatchFrame) hotspotProfiler.addDiscardedSteps(stepClock.discardedSteps)
                 } else {
                     lastPacingFrame = OfflinePacingFrame(0, 0.0)
-                }
-                if (lastPacingFrame.executedSteps > 0 && !publishedInLoop) {
-                    current.flushPendingRenderFrame()
-                    scriptedCamera?.let(current::updateCamera)
                 }
                 if (profilingMatchFrame) {
                     hotspotProfiler.absorbSimCollector(current.simHotspotCollector)

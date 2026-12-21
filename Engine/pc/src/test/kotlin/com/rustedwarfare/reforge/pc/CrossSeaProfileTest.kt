@@ -26,6 +26,7 @@ import com.rustedwarfare.reforge.client.outgame.*
 
 @Tag("gl-visual")
 class CrossSeaProfileTest {
+    private val capture = System.getenv("RWRE_SEA_CAPTURE") == "1"
     private val playback = System.getenv("RWRE_SEA_REPLAY")?.let { Path.of(it) }
     private val original = System.getenv("RWRE_SEA_ORIGINAL")?.let { Path.of(it) }
     private val tmx = original?.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")
@@ -92,6 +93,7 @@ class CrossSeaProfileTest {
                     settings.update { it.copy(enabledResourcePacks = listOf(VisualAssetSource.ORIGINAL.resourcePackId, UserSettings.BASE_RESOURCE_PACK_ID)) }
                 }
                 val app = BootstrapScreen(
+                    development = capture,
                     initialRoot = packRoot, evidence = ClientEvidence.NONE, visualSettings = backend,
                     soundFactory = PcPlaybackSoundFactory(), initialContent = tmx == null, openSetup = true,
                     initialSkirmishMap = tmx, initialCatalogSceneId = if (tmx == null && playback == null) entry.id else null,
@@ -110,13 +112,30 @@ class CrossSeaProfileTest {
             val archive = com.rustedwarfare.reforge.client.replay.ReplayArchive(output.resolve("diagnostics"))
             val tape = com.rustedwarfare.reforge.client.replay.ReplayArchive.load(archive.latest())
             check(tape.lastStep >= steps)
-            check(Files.isRegularFile(archive.exportLatest()))
+            val zip = archive.exportLatest()
+            java.util.zip.ZipFile(zip.toFile()).use { bundle ->
+                val bytes = bundle.getInputStream(bundle.getEntry("match.rwrereplay")).use { it.readBytes() }
+                check(bytes.contentEquals(Files.readAllBytes(archive.latest())))
+                check(bundle.getEntry("hotspot-summary.json").size > 0L)
+            }
+            Files.writeString(output.resolve("anchors.txt"),
+                "seed=${tape.seed} anchors=${tape.keySteps} last=${tape.lastStep} commands=${tape.commandCount}")
         }
         val json = com.badlogic.gdx.utils.JsonReader().parse(Files.readString(output.resolve("hotspot-summary.json")))
         assertTrue(json["renderCalls"].getDouble("mean") > 0)
         assertTrue(json["pacing"].getInt("requestedRateMultiplier") == 8)
         assertTrue(json["stagesMs"].size == 12)
         if (original != null) assertTrue(json["visualAssets"].getString("source") == VisualAssetSource.ORIGINAL.value)
+    }
+
+    private fun snapshot(path: Path) {
+        val pixels = com.badlogic.gdx.graphics.Pixmap.createFromFrameBuffer(0, 0,
+            Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
+        try {
+            com.badlogic.gdx.graphics.PixmapIO.writePNG(com.badlogic.gdx.files.FileHandle(path.toFile()), pixels, 1, true)
+        } finally {
+            pixels.dispose()
+        }
     }
 
     private fun runWindow(app: BootstrapScreen, output: Path) {
@@ -137,6 +156,12 @@ class CrossSeaProfileTest {
             recording.enable("jdk.ObjectAllocationSample").withStackTrace()
             Lwjgl3Application(object : ApplicationAdapter() {
                 var frames = 0
+                var startTime = 0L
+                var startStep = 0L
+                var peakProjectiles = 0
+                var peakUnits = 0
+                var shown = false
+                var captured = false
                 var phase = if (playback != null) 2 else 0
                 override fun create() = guard { app.create() }
                 override fun resize(width: Int, height: Int) = guard { app.resize(width, height) }
@@ -169,7 +194,10 @@ class CrossSeaProfileTest {
                             phase = 1
                             frames = 0
                         }
-                        1 -> if (frames == 3) { clickUiButton(app, "start-match"); phase = 2 }
+                        1 -> if (frames == 3) {
+                            app.launchCoordinator.launchFromSkirmishLobby(app.skirmishLobbyState.buildLaunchConfig(73L))
+                            phase = 2
+                        }
                         2 -> if (session != null && session.isOpen) {
                             check(session.isAllAiSpectator && session.registeredAiControllerIds.size == 6)
                             if (playback != null) {
@@ -177,19 +205,53 @@ class CrossSeaProfileTest {
                                 check(session.setSpectatorPerspective(null))
                                 check(session.command(com.rustedwarfare.reforge.core.sim.Position(1.0, 1.0)) == null)
                             }
+                            if (capture && original != null) {
+                                // Frame the coast and opposing ships instead of the spectator spawn at the map edge.
+                                app.inGameScreen.setCameraForAutomation(1250.0, 800.0, 1.1)
+                            }
                             clickUiButton(app, "set-speed:8")
                             phase = 3
                         } else if (frames > 600) error("Load failed: ${app.automationStatus().filterKeys { it.contains("error", true) }}")
                         3 -> if (checkNotNull(session).observation.stepIndex >= minOf(steps / 4, 600)) {
                             check(app.automationStatus()["rate"] == 8)
                             recording.start()
+                            startStep = session.observation.stepIndex
+                            startTime = System.nanoTime()
                             phase = 4
                         }
-                        4 -> if (checkNotNull(session).observation.stepIndex >= steps) {
-                            recording.stop()
-                            recording.dump(output.resolve("window.jfr"))
-                            phase = 5
-                            Gdx.app.exit()
+                        4 -> {
+                            val step = checkNotNull(session).observation.stepIndex
+                            peakProjectiles = maxOf(peakProjectiles, session.projectileCountForProfiler)
+                            peakUnits = maxOf(peakUnits, session.liveUnitCountForProfiler)
+                            if (capture && step >= steps * 2 / 3 && !captured) {
+                                if (!shown && playback == null) {
+                                    with(Gdx.input.inputProcessor) {
+                                        keyDown(Input.Keys.F3)
+                                        keyUp(Input.Keys.F3)
+                                        keyDown(Input.Keys.F3)
+                                        keyDown(Input.Keys.H)
+                                        keyUp(Input.Keys.H)
+                                        keyUp(Input.Keys.F3)
+                                    }
+                                    check(app.inGameScreen.debugLayerState.showHotspots)
+                                    shown = true
+                                } else if (session.projectileCountForProfiler > 0 || step >= steps - 20) {
+                                    val name = if (playback == null) "hotspots" else "playback"
+                                    snapshot(output.resolve("$name-$step.png"))
+                                    captured = true
+                                }
+                            }
+                            if (step >= steps) {
+                                val elapsed = System.nanoTime() - startTime
+                                recording.stop()
+                                recording.dump(output.resolve("window.jfr"))
+                                Files.writeString(output.resolve("window.txt"),
+                                    "start=$startStep end=$step ns=$elapsed units=$peakUnits projectiles=$peakProjectiles " +
+                                        "gl=${Gdx.gl.glGetString(com.badlogic.gdx.graphics.GL20.GL_RENDERER)}")
+                                check(!capture || captured)
+                                phase = 5
+                                Gdx.app.exit()
+                            }
                         }
                     }
                 }

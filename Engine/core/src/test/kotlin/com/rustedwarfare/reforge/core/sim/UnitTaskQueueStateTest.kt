@@ -10,6 +10,8 @@ class UnitTaskQueueStateTest {
     @Test fun full_append_validates_the_hidden_slot_and_pop_moves_it_to_the_next_append_position() {
         var original = UnitTaskQueue()
         repeat(29) { original = original.append(point("active-$it")) }
+        // Validating the immutable predecessor cannot bless a new hidden slot.
+        repeat(2) { original.validateCandidate() }
         val snapshot = original.tasks
         val invalid = UnitTask(UnitTaskKind.MOVE, "invalid-spare", Position(Double.NaN, 100.0))
         val full = original.append(invalid)

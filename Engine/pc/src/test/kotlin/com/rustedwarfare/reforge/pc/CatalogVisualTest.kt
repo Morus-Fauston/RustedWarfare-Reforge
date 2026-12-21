@@ -188,7 +188,11 @@ class CatalogVisualTest {
                         return
                     }
                     check(screen.saveControls.allowed)
+                    check(!live.isAllAiSpectator)
+                    clickUiButton(screen, "set-speed:8")
                     both("skirmish")
+                    check(screen.automationStatus()["rate"] == 8)
+                    clickUiButton(screen, "set-speed:1")
                     for (enabled in listOf(true, false)) {
                         check(Gdx.input.inputProcessor.keyDown(Input.Keys.F3))
                         check(Gdx.input.inputProcessor.keyUp(Input.Keys.F3))

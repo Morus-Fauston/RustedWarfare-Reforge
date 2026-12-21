@@ -77,6 +77,7 @@ internal data class HotspotSummary(
     val lastStepIndex: Long,
     val requestedRateMultiplier: Int,
     val effectiveRateMultiplier: Double,
+    val discardedSteps: Double,
     val maxPendingSteps: Double,
     val finalPendingSteps: Double,
     val meanSubstepsPerFrame: Double,
@@ -353,6 +354,14 @@ internal class LiveHotspotProfiler(
     private var lastStepIndex: Long = 0L
     private var requestedRateMultiplier: Int = 1
     private var latestEffectiveMultiplier: Double? = null
+    private var discardedSteps = 0.0
+    var recentRenderNanos = 0L
+        private set
+
+    fun addDiscardedSteps(steps: Double) {
+        discardedSteps = (discardedSteps + steps).coerceAtMost(Double.MAX_VALUE)
+    }
+
     private var maxPendingSteps: Double = 0.0
     private var finalPendingSteps: Double = 0.0
     private var peakLiveUnits: Int = 0
@@ -393,6 +402,8 @@ internal class LiveHotspotProfiler(
         lastStepIndex = 0L
         requestedRateMultiplier = 1
         latestEffectiveMultiplier = null
+        discardedSteps = 0.0
+        recentRenderNanos = 0L
         maxPendingSteps = 0.0
         finalPendingSteps = 0.0
         peakLiveUnits = 0
@@ -440,7 +451,6 @@ internal class LiveHotspotProfiler(
         collector.drainTo(scratchFrameStages)
 
     fun recordDraws(calls: Int, textures: Int, shaders: Int) = ledger.recordDraws(calls, textures, shaders)
-    val hasSlowdown: Boolean get() = ledger.hasSlowdown
     fun suspendWindow() = ledger.suspendWindow()
 
     fun endMatchFrame(
@@ -470,6 +480,12 @@ internal class LiveHotspotProfiler(
         if (totalMatchFrames == 0L) matchFirstFrameNanos = activeFrameStartNanos
         matchLastFrameEndNanos = endNanos
 
+        var renderNanos = 0L
+        for (i in HotspotStage.RENDER_TERRAIN.ordinal..HotspotStage.RENDER_HUD.ordinal) {
+            renderNanos += scratchFrameStages[i]
+        }
+        // Exponential moving average. Limit the influence of a single startup stall.
+        recentRenderNanos += (renderNanos.coerceAtMost(16_666_667L) - recentRenderNanos) / 8
         val frameIndex = totalMatchFrames++
         if (firstStepIndex < 0L) firstStepIndex = stepIndex
         lastStepIndex = stepIndex
@@ -687,6 +703,7 @@ internal class LiveHotspotProfiler(
             lastStepIndex = lastStepIndex,
             requestedRateMultiplier = requestedRateMultiplier,
             effectiveRateMultiplier = round4(computedEffectiveRate),
+            discardedSteps = discardedSteps,
             maxPendingSteps = round4(maxPendingSteps),
             finalPendingSteps = round4(finalPendingSteps),
             meanSubstepsPerFrame = round4(meanSubsteps),
@@ -745,6 +762,7 @@ internal class LiveHotspotProfiler(
         sb.append("    \"lastStepIndex\": ").append(summary.lastStepIndex).append(",\n")
         sb.append("    \"requestedRateMultiplier\": ").append(summary.requestedRateMultiplier).append(",\n")
         sb.append("    \"effectiveRateMultiplier\": ").append(num(summary.effectiveRateMultiplier)).append(",\n")
+        sb.append("    \"discardedSteps\": ").append(num(summary.discardedSteps)).append(",\n")
         sb.append("    \"maxPendingSteps\": ").append(num(summary.maxPendingSteps)).append(",\n")
         sb.append("    \"finalPendingSteps\": ").append(num(summary.finalPendingSteps)).append(",\n")
         sb.append("    \"meanSubstepsPerFrame\": ").append(num(summary.meanSubstepsPerFrame)).append("\n")

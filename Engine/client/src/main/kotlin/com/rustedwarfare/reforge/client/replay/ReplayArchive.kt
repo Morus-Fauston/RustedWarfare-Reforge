@@ -10,7 +10,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** Only manage files paired with the profiler's opaque game key. Never follow archive-supplied paths. */
-class ReplayArchive(private val diagnostics: Path) {
+internal class ReplayArchive(private val diagnostics: Path) {
     private val root = diagnostics.resolveSibling("replays")
     private val pattern = Regex("[0-9]{13}-[0-9a-f-]{36}[.]rwrereplay")
 

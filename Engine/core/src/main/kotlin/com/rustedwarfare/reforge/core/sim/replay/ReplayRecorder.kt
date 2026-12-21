@@ -16,11 +16,15 @@ internal fun replayMapHash(map: com.rustedwarfare.reforge.core.content.MapDefini
 class ReplayRecorder(
     private val host: OfflineSandboxHost,
     private val identity: ReplayIdentity,
-    private val interval: Int = 3600,
+    private val interval: Int = DEFAULT_INTERVAL,
     private val seed: Long = requireNotNull(host.context.currentScenario).aiWorldSeed(),
     private val mode: SaveMatchMode = SaveMatchMode.SKIRMISH,
     launch: CheckpointWriter.() -> Unit = {},
 ) {
+    companion object {
+        const val DEFAULT_INTERVAL = 14_400
+    }
+
     private val ctx = host.context
     private val scenario = requireNotNull(ctx.currentScenario)
     private val terrainHash = replayMapHash(scenario.map)
@@ -38,7 +42,6 @@ class ReplayRecorder(
     private val anchors = ArrayList<Anchor>()
     private val replayGroups = IdentityHashMap<GroupMoveRequest, Int>()
     private var groupStep = Long.MIN_VALUE
-    private var anchoredSlowdown = false
     private var anchorBytes = 0
     private val step get() = if (ctx.hasAdvanced) ctx.stepIndex else -1L
 
@@ -103,13 +106,6 @@ class ReplayRecorder(
 
     fun committed() {
         if ((ctx.stepIndex + 1) % interval == 0L) mark()
-    }
-
-    fun firstSlowdown() {
-        if (!anchoredSlowdown && ctx.hasAdvanced) {
-            mark()
-            anchoredSlowdown = true
-        }
     }
 
     private fun mark() {
