@@ -41,6 +41,7 @@ internal class MapPickerScreen(
     private val fallbackFontProvider: () -> BitmapFont,
     private val onNavigateOpen: () -> Unit,
     private val onNavigateClose: () -> Unit,
+    private val onImportFile: () -> Unit = {},
     private val onLoadCustomTmxPath: ((String) -> MapPickerEntry?)? = null,
     private val customTmxErrorProvider: () -> String? = { null },
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
@@ -84,6 +85,10 @@ internal class MapPickerScreen(
         themeProvider = themeProvider,
     )
 
+    private val importFileButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("import.button") },
+        soundSink = soundSink, onClick = onImportFile,
+    )
     val customTmxToggleButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -143,7 +148,8 @@ internal class MapPickerScreen(
                 val prev = tint.set(font.color)
                 val col = theme.colors.foe
                 font.setColor(col.r, col.g, col.b, col.a * parentAlpha)
-                font.draw(batch, err, x + customTmxToggleButton.x + customTmxToggleButton.width + 12f, y + height - 12f)
+                val start = customTmxToggleButton.x + customTmxToggleButton.width + 12f
+                font.draw(batch, err, x + start, y + height - 12f, 0, err.length, max(1f, importFileButton.x - start - 10f), Align.left, false, "…")
                 font.color = prev
             }
             batch.packedColor = saved
@@ -234,6 +240,7 @@ internal class MapPickerScreen(
         }
         if (onLoadCustomTmxPath != null) {
             panelShell.addActor(customTmxFooterActor)
+            panelShell.addActor(importFileButton)
             panelShell.addActor(customTmxToggleButton)
             panelShell.addActor(customTmxPathInput)
             panelShell.addActor(customTmxLoadButton)
@@ -253,13 +260,27 @@ internal class MapPickerScreen(
         extraEntries: List<MapPickerEntry> = emptyList(),
         onMapSelected: (MapPickerEntry) -> Unit,
     ) {
-        close()
-        activeFilter = filter
-        extraMaps = extraEntries
-        selectedMapId = currentMapId.orEmpty()
-        selectionCallback = onMapSelected
-        refreshDirectory()
+        restore(PendingSelection(currentMapId.orEmpty(), filter, extraEntries, onMapSelected))
         onNavigateOpen()
+    }
+
+    internal class PendingSelection(
+        val selectedId: String,
+        val filter: MapPickerFilter,
+        val extras: List<MapPickerEntry>,
+        val select: (MapPickerEntry) -> Unit,
+    )
+
+    internal fun pendingSelection() = selectionCallback?.let {
+        PendingSelection(selectedMapId, activeFilter, extraMaps, it)
+    }
+
+    internal fun restore(selection: PendingSelection) {
+        activeFilter = selection.filter
+        extraMaps = selection.extras
+        selectedMapId = selection.selectedId
+        selectionCallback = selection.select
+        refreshDirectory()
     }
 
     /** Selects [mapId] programmatically or via card click, invoking the registered callback and returning to caller. */
@@ -325,6 +346,7 @@ internal class MapPickerScreen(
             val toggleW = 148f
             val toggleH = 28f
             val toggleY = if (customTmxExpanded) 46f else 8f
+            importFileButton.setBounds(panelShell.width - padX - 144f, toggleY, 144f, toggleH)
             customTmxToggleButton.setBounds(padX, toggleY, toggleW, toggleH)
             customTmxPathInput.isVisible = customTmxExpanded
             customTmxLoadButton.isVisible = customTmxExpanded
@@ -432,6 +454,16 @@ internal class MapPickerScreen(
 
     private var scan: java.util.concurrent.FutureTask<List<MapPickerEntry>>? = null
 
+    fun noticeY(width: Float): Float? {
+        val right = customTmxToggleButton.x + customTmxToggleButton.width
+        if (customTmxExpanded || !customTmxToggleButton.isVisible || importFileButton.x - right < width + 24f) return null
+        return panelShell.y + customTmxToggleButton.y + customTmxToggleButton.height * .5f
+    }
+
+    fun refreshManaged() {
+        if (isVisible && stage != null) refreshDirectory()
+    }
+
     private fun refreshDirectory() {
         close()
         catalogRevision = OutGameMapCatalog.revision
@@ -443,7 +475,21 @@ internal class MapPickerScreen(
             return
         }
         lateinit var job: java.util.concurrent.FutureTask<List<MapPickerEntry>>
-        job = java.util.concurrent.FutureTask { OutGameMapCatalog.entries(filter, cancelled = { job.isCancelled }) }
+        val directory = OutGameMapCatalog.defaultUserMapsDirectory
+        val original = originalDirectoryProvider()
+        job = java.util.concurrent.FutureTask {
+            val base = OutGameMapCatalog.entries(filter, cancelled = { job.isCancelled })
+            val additions = directory?.let { managedFiles(it, ".tmx") }.orEmpty().mapNotNull { file ->
+                if (job.isCancelled) return@mapNotNull null
+                val stem = file.fileName.toString().removeSuffix(".tmx")
+                when (val loaded = PickerIo.load(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))) {
+                    is com.rustedwarfare.reforge.core.content.ContentResult.Success ->
+                        OutGameMapCatalog.entryFromCustomTmx(file, stem, loaded.value)
+                    is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> null
+                }
+            }
+            additions + base
+        }
         scan = job
         Thread(job, "map-directory").apply {
             isDaemon = true
@@ -556,6 +602,7 @@ internal class MapPickerScreen(
             out += DrawnAction("map-picker-card:${card.entry.id}", card, card.entry.localizedTitle(), enabled = card.entry.selectable)
         }
         if (onLoadCustomTmxPath != null && customTmxToggleButton.isVisible) {
+            out += DrawnAction("map-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
             out += DrawnAction("map-picker-tmx-toggle", customTmxToggleButton, customTmxToggleButton.labelProvider(), enabled = customTmxToggleButton.enabled)
             if (customTmxExpanded) {
                 out += DrawnAction("map-picker-tmx-input", customTmxPathInput, customTmxPathInput.text, enabled = customTmxPathInput.enabled)

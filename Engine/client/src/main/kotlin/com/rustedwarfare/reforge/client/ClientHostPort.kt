@@ -25,6 +25,7 @@ internal interface ClientHostPort {
     val deviceFormFactor: DeviceFormFactor get() = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
     /** Static platform identity for Android system back-key, GL context rebuild, and storage rules. */
     val isAndroidPlatform: Boolean get() = false
+    fun chooseExternalFile() = Unit
     val development: Boolean
     val evidence: ClientEvidence
     val soundFactory: PlaybackSoundFactory

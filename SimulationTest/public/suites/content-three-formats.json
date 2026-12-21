@@ -9,6 +9,7 @@
       "com.rustedwarfare.reforge.core.content.ThreeFormatProductionContentTest",
       "com.rustedwarfare.reforge.core.content.ThreeFormatEconomyContentTest",
       "com.rustedwarfare.reforge.core.content.DeclaredTankContentTest",
+      "com.rustedwarfare.reforge.core.content.ManagedArchiveTest",
       "com.rustedwarfare.reforge.core.content.ContentPackLoadTest",
       "com.rustedwarfare.reforge.core.content.ContentPackCompositionTest",
       "com.rustedwarfare.reforge.core.content.PackDiagnosticsTest",

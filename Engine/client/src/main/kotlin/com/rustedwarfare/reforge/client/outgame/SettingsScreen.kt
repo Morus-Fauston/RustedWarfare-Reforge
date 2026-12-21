@@ -63,6 +63,7 @@ internal class SettingsScreen(
             onThemeChanged(BuiltInUiThemeId.DARK)
         }
     },
+    private val onImportFile: () -> Unit = {},
     private val onImportResourcePackPath: (rawPath: String) -> Unit = {},
     private val onExtractOriginalResourcePath: (rawPath: String) -> Unit = {},
     private val onMoveContentPack: (packId: String, delta: Int) -> Unit = { _, _ -> },
@@ -224,6 +225,10 @@ internal class SettingsScreen(
     )
 
     // Dual-column pack managers + top-right folder button.
+    private val importFileButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("import.button") },
+        soundSink = soundSink, onClick = onImportFile,
+    )
     val openFolderButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -451,6 +456,7 @@ internal class SettingsScreen(
         panelShell.addActor(panelInteriorActor)
         navActors.forEach(panelShell::addActor)
         sectionControls.attachTo(panelShell, uiScaleSegmented)
+        panelShell.addActor(importFileButton)
         panelShell.addActor(openFolderButton)
         panelShell.addActor(resourcePackManager)
         panelShell.addActor(contentPackManager)
@@ -550,6 +556,7 @@ internal class SettingsScreen(
     private fun syncCategoryVisibility() {
         sectionControls.hideAll()
         uiScaleSegmented.isVisible = false
+        importFileButton.isVisible = false
         openFolderButton.isVisible = false
         resourcePackManager.isVisible = false
         contentPackManager.isVisible = false
@@ -564,11 +571,13 @@ internal class SettingsScreen(
             SettingsCategory.CONTROLS,
             -> sectionControls.activateCategoryRows(currentCategory, uiScaleSegmented, currentRowSpecs)
             SettingsCategory.RESOURCE_PACKS -> {
+                importFileButton.isVisible = !inMatchMode
                 openFolderButton.isVisible = true
                 openFolderButton.enabled = !inMatchMode
                 resourcePackManager.isVisible = true
             }
             SettingsCategory.CONTENT_PACKS -> {
+                importFileButton.isVisible = !inMatchMode
                 openFolderButton.isVisible = true
                 openFolderButton.enabled = !inMatchMode
                 contentPackManager.isVisible = true
@@ -633,6 +642,9 @@ internal class SettingsScreen(
             val folderLabel = openFolderButton.labelProvider()
             glyphLayout.setText(btnFont, folderLabel)
             val folderBtnW = max(124f, (glyphLayout.width + 26f).roundToInt().toFloat())
+            glyphLayout.setText(btnFont, importFileButton.labelProvider())
+            val importW = max(132f, glyphLayout.width + 30f)
+            importFileButton.setBounds(rightStartX + mainInnerW - folderBtnW - importW - 8f, paneHeaderBottomY + 8f, importW, 30f)
             openFolderButton.setBounds(rightStartX + mainInnerW - folderBtnW, paneHeaderBottomY + 8f, folderBtnW, 30f)
 
             val mgrBottomPad = 16f
@@ -677,10 +689,12 @@ internal class SettingsScreen(
             SettingsCategory.CONTROLS,
             -> sectionControls.appendCategoryDrawnActions(currentCategory, uiScaleSegmented, out)
             SettingsCategory.RESOURCE_PACKS -> {
+                if (importFileButton.isVisible) out += DrawnAction("settings-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-open-resource-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)
                 out += resourcePackManager.drawnActions()
             }
             SettingsCategory.CONTENT_PACKS -> {
+                if (importFileButton.isVisible) out += DrawnAction("settings-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-open-content-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)
                 out += contentPackManager.drawnActions()
             }

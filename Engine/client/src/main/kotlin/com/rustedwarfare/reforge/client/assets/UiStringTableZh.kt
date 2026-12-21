@@ -3,6 +3,15 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 internal val uiStringTableZh: Map<String, String> = mapOf(
+    "import.button" to "导入文件…",
+    "import.wait" to "正在检查文件…",
+    "import.failed" to "导入失败，文件损坏、超限或不受支持",
+    "import.CONTENT" to "内容包已导入，可在设置中启用",
+    "import.RESOURCE" to "资源包已导入，可在设置中启用",
+    "import.MAP" to "地图已加入选图列表",
+    "import.REPLAY" to "录像已导入，可在测试与沙盒中回放",
+    "import.duplicate" to "已存在同名包，请检查包列表",
+    "import.storage" to "无法读取或写入文件，请检查权限和空间",
     "save.lobby" to "读取存档",
     "save.write" to "保存对局",
     "save.read" to "读取对局",

@@ -23,8 +23,10 @@ class ReplaySessionTest {
     @Test fun publishedUnloadIsRecordedOnceAndReplaysAtDifferentCadence() {
         val fixtures = Paths.get(System.getProperty("public.fixtures.dir"))
         val base = ControlledScenario.load(fixtures.resolve("platform-basics/maintenance"))
-        val defs = assertIs<ContentResult.Success<LoadedContentPack>>(
-            ContentLoader.loadContentPack(fixtures.resolve("authored-roles/package"))).value.units
+        val loaded = assertIs<ContentResult.Success<LoadedContentPack>>(
+            ContentLoader.loadContentPack(fixtures.resolve("authored-roles/package"))).value
+        val defs = loaded.units
+        val choice = ContentPackChoice(loaded, "support_hover")
         val scene = base.copy(
             unitDefinitions = defs, maintenanceContract = null,
             units = listOf(
@@ -35,7 +37,7 @@ class ReplaySessionTest {
             combatContract = CombatContract(12345, -1, mapOf("carrier" to 8L, "cargo" to 9L, "watch" to 10L), 11L),
             economyContract = EconomyContract(base.players.associate { it.playerId to 4000L }),
         )
-        val id = ReplayIdentity("test", "a".repeat(64), "transport")
+        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, choice.content.fingerprint, "pack")
         val archive = ReplayArchive(temp.resolve("diagnostics"))
         val expected = mutableListOf<List<Pair<Position, Int?>>>()
         fun sample(game: SandboxSession) = game.observation.units.map { it.position to it.transport?.passengerCount }
@@ -76,7 +78,16 @@ class ReplaySessionTest {
             }
             zip.getInputStream(zip.getEntry("match.rwrereplay")).use { it.readBytes() }
         }
-        val tape = ReplayTape.decode(bytes, id)
+        val imported = ManagedFileImport(temp, null, ::readManagedResources).receive(
+            ExternalDocument("match.rwrereplay", { bytes.inputStream() }),
+        )
+        assertEquals("replays", imported.kind.folder)
+        assertEquals(imported.file, archive.latestPlayable())
+        assertEquals(file, archive.latest())
+        val tape = ReplayArchive.load(archive.latestPlayable())
+        assertEquals(id, tape.identity)
+        val routed = SandboxConfiguration(loaded.root, SandboxOptions()).forReplay(tape, choice, emptyList(), VisualAssetSelection())
+        assertSame(tape, routed.replay)
         SandboxSession(scene, playback = ReplayDriver(tape, scene.map, defs)).use { copy ->
             assertTrue(copy.isAllAiSpectator)
             assertTrue(copy.setSpectatorPerspective("p1"))

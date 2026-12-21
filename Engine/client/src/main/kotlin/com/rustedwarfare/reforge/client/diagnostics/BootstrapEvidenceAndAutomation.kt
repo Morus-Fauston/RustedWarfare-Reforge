@@ -343,6 +343,9 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                 val lobbyActive = screen.startupPage == BootstrapScreen.StartupPage.SETUP && screen.skirmishLobbyScreen.isVisible
                 val sandboxActive = screen.startupPage == BootstrapScreen.StartupPage.DEVELOPMENT && screen.testAndSandboxScreen.isVisible
                 when {
+                    screen.mapPickerScreen.isVisible -> {
+                        for (da in screen.mapPickerScreen.drawnActions()) registerActor(da.actionId, da.actor, da.enabled)
+                    }
                     mainMenuActive -> {
                         for (da in screen.mainMenuScreen.drawnActions()) {
                             if (da.button != "left") continue
@@ -396,6 +399,8 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             !screen.outGameShell.startButton.isDisabled && screen.launchCoordinator.canStartMatch()
         return mapOf(
             "canStart" to (current == null && !screen.launchCoordinator.loading && (lobbyCanStart || legacyCanStart)),
+            "sandboxMap" to screen.freeSandboxLobbyState.selectedMap.tmxPath?.fileName?.toString(),
+            "importStatus" to screen.imports.status,
             "visualBusy" to (screen.visualState?.busy == true),
             "loading" to screen.launchCoordinator.loading,
             "hasSession" to inGameSnap["hasSession"],

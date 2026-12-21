@@ -5,6 +5,7 @@
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
     "client": [
+      "com.rustedwarfare.reforge.client.replay.ManagedFileImportTest",
       "com.rustedwarfare.reforge.client.AiSeatSelectionTest",
       "com.rustedwarfare.reforge.client.VisualAssetBindingTest",
       "com.rustedwarfare.reforge.client.VisualAssetSelectionTest",

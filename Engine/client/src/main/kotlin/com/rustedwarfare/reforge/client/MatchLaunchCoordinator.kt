@@ -462,7 +462,7 @@ internal class MatchLaunchCoordinator(
                     followScriptedCamera = nextLoadFollowScriptedCamera,
                     visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
                     prepareTheme = {
-                        if (request === expectedLoad && initialUiThemePacks.isEmpty()) {
+                        if (generation == request.generation && initialUiThemePacks.isEmpty()) {
                             loaded.visuals?.let(onApplyLoadedMatchVisualTheme)
                         }
                     },

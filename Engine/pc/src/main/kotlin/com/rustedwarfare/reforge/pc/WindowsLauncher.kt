@@ -254,6 +254,18 @@ fun main(args: Array<String>) {
                     userSettingsStore = userSettingsStore,
                     diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
                     hotspotSummaryPath = options.hotspotSummary, initialReplay = options.replay)
+                screen.chooseExternalFile = {
+                    java.awt.EventQueue.invokeLater {
+                        val picker = javax.swing.JFileChooser()
+                        picker.fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                            "*.rwmod, *.zip, *.tmx, *.rwrereplay", "rwmod", "zip", "tmx", "rwrereplay",
+                        )
+                        if (picker.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                            val path = picker.selectedFile.toPath()
+                            screen.receiveExternalFile { desktopDocument(path) }
+                        }
+                    }
+                }
                 val client = if (sink == null) screen else WindowPerfSampling(screen, evidence)
                 val application = if (options.backgroundInput)
                     BackgroundClientInput(client, output, runId, evidence, { screen.inputGeneration },
@@ -280,5 +292,13 @@ fun main(args: Array<String>) {
             PcCrashLogger.emitStderrNotice(written, failure)
         }
         throw failure
+    }
+}
+
+internal fun desktopDocument(path: Path): com.rustedwarfare.reforge.client.assets.ExternalDocument {
+    val name = path.fileName.toString()
+    return com.rustedwarfare.reforge.client.assets.ExternalDocument(name, { Files.newInputStream(path) }) {
+        val companion = path.resolveSibling(name.substringBeforeLast('.') + "_map.png")
+        if (Files.isRegularFile(companion, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.newInputStream(companion) else null
     }
 }

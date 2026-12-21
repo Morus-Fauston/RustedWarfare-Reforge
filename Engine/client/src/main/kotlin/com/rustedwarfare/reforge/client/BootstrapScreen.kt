@@ -206,6 +206,10 @@ class BootstrapScreen(
     internal val visualState = visualSettings?.let {
         VisualAssetSettingsSession(it, userSettingsStore?.effective?.allEffectivePackOptions().orEmpty())
     }
+    var chooseExternalFile: () -> Unit = {}
+    internal val imports = BootstrapImports(this, visualSettings)
+    fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
+
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
@@ -633,7 +637,7 @@ class BootstrapScreen(
                 }
                 if (!isAndroidPlatform) Gdx.app.clipboard.contents = target.toAbsolutePath().toString()
                 exportNotice = UiStrings.get(if (isAndroidPlatform) "replay.exported" else "replay.copied")
-            } else launchCoordinator.replay(path ?: requireNotNull(archive).latest())
+            } else launchCoordinator.replay(path ?: requireNotNull(archive).latestPlayable())
         } catch (failure: Exception) {
             launchCoordinator.loadError = UiStrings.get("replay.unavailable")
             Gdx.app?.error("replay", "Replay operation failed", failure)
@@ -645,6 +649,7 @@ class BootstrapScreen(
 
     override fun render() {
         if (!presentationReady || disposed) return
+        imports.poll()
         packSettings.pollContent(clientEvidence)
         initialReplay?.let {
             initialReplay = null
@@ -681,6 +686,7 @@ class BootstrapScreen(
             }
         } else drawFrame(false)
         saveControls.draw()
+        imports.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
@@ -901,6 +907,7 @@ class BootstrapScreen(
         disposed = true
         Gdx.input?.inputProcessor = null
         listOf<() -> Unit>(
+            { imports.close() },
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },

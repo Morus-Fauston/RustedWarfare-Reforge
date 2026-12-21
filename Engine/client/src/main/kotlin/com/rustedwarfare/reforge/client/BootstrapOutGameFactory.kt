@@ -12,9 +12,16 @@ import com.rustedwarfare.reforge.client.outgame.*
  */
 internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
     fun buildOutGameScreensAndPanels(created: MutableList<() -> Unit>) {
+        val shell = screen.outGameShell
+        val category = if (shell.screensInitialized) shell.settingsScreen.currentCategory else null
+        val pending = if (shell.screensInitialized && screen.appShell.currentRoute == OutGameRoute.MAP_PICKER) {
+            shell.mapPickerScreen.pendingSelection()
+        } else null
         buildPrimaryOutGameScreens(created)
         buildSandboxLoadingAndSettingsScreens(created)
         buildLegacyBridgePanels()
+        category?.let(screen.settingsScreen::selectCategory)
+        pending?.let(screen.mapPickerScreen::restore)
     }
 
     private fun buildPrimaryOutGameScreens(created: MutableList<() -> Unit>) {
@@ -131,6 +138,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             fallbackFontProvider = { screen.themeController.fallbackFont ?: screen.skin.getFont("default") },
             onNavigateOpen = { screen.showStartupPage(BootstrapScreen.StartupPage.MAPS) },
             onNavigateClose = { screen.appShell.handleBackKey(requireMainMenuExitConfirm = false) },
+            onImportFile = screen.hostPort::chooseExternalFile,
             onLoadCustomTmxPath = { rawPath ->
                 val origDir = screen.packSettings.currentOriginalDirectory()
                 if (screen.skirmishMapState.selectPath(rawPath, origDir)) {
@@ -161,13 +169,14 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             canStartProvider = { screen.launchCoordinator.canStartFromSkirmishLobby() },
             statusMessageProvider = { currentLobbyStatusMessage() },
             onNavigateBack = { screen.appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onOpenMapPicker = { currentId, onChosen ->
+            // Resolve the destination on return. SAF may have disposed the actor that opened this picker.
+            onOpenMapPicker = { currentId, _ ->
                 openMapPicker(currentId, MapPickerFilter.SKIRMISH) { chosen ->
                     screen.launchCoordinator.lobbyExplicitMapChosen = true
                     chosen.tmxPath?.let { tmx ->
                         screen.skirmishMapState.select(tmx, screen.packSettings.currentOriginalDirectory(), chosen.localizedTitle())
                     }
-                    onChosen(chosen)
+                    screen.skirmishLobbyScreen.applySelectedMap(chosen)
                 }
             },
             onStartMatch = { config ->
@@ -206,9 +215,11 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             canStartTestSceneProvider = { screen.visualState?.canStart != false && !screen.packState.busy },
             statusMessageProvider = { currentLobbyStatusMessage() ?: screen.exportNotice },
             onNavigateBack = { screen.appShell.handleBackKey(requireMainMenuExitConfirm = false) },
-            onOpenMapPicker = { currentId, onChosen ->
-                openMapPicker(currentId, MapPickerFilter.FREE_SANDBOX, onChosen)
+            // Resolve the destination on return. SAF may have disposed the actor that opened this picker.
+            onOpenMapPicker = { currentId, _ ->
+                openMapPicker(currentId, MapPickerFilter.FREE_SANDBOX) { screen.testAndSandboxScreen.applySelectedMap(it) }
             },
+            onImportFile = screen.hostPort::chooseExternalFile,
             onLoadCustomTmxPath = { rawPath ->
                 val origDir = screen.packSettings.currentOriginalDirectory()
                 val probe = SkirmishMapSelectionState()
@@ -349,6 +360,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onGetResourcePackOptionValues = { packId -> screen.effectiveSettingsStore.effective.optionsForPack(packId) },
             onSetResourcePackOption = { packId, optionId, value -> screen.packSettings.setSettingsResourcePackOption(packId, optionId, value) },
             onResetResourcePackOptions = { packId -> screen.packSettings.resetSettingsResourcePackOptions(packId) },
+            onImportFile = screen.hostPort::chooseExternalFile,
             onImportResourcePackPath = { rawPath -> screen.packSettings.importResourcePackPath(rawPath) },
             onExtractOriginalResourcePath = { rawPath -> screen.packSettings.extractOriginalResourcePath(rawPath) },
             onMoveContentPack = { packId, delta -> screen.packSettings.moveSettingsContentPack(packId, delta) },

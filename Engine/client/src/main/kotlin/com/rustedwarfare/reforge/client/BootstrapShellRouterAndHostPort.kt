@@ -23,6 +23,7 @@ internal class BootstrapHostPortAdapter(
     override val touchControls: Boolean get() = screen.effectiveTouchControls
     override val deviceFormFactor: DeviceFormFactor get() = screen.effectiveDeviceFormFactor
     override val isAndroidPlatform: Boolean get() = screen.isAndroidPlatform
+    override fun chooseExternalFile() = screen.chooseExternalFile()
     override val development: Boolean get() = screen.developmentFlag
     override val evidence: ClientEvidence get() = screen.clientEvidence
     override val soundFactory: PlaybackSoundFactory get() = screen.soundFactoryForHost

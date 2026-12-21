@@ -4,6 +4,15 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
 internal val uiStringTableEn: Map<String, String> = mapOf(
+    "import.button" to "Import file…",
+    "import.wait" to "Checking file…",
+    "import.failed" to "Import failed. Invalid, oversized or unsupported file.",
+    "import.CONTENT" to "Content pack imported. Enable it in Settings.",
+    "import.RESOURCE" to "Resource pack imported. Enable it in Settings.",
+    "import.MAP" to "Map added to the map picker.",
+    "import.REPLAY" to "Replay imported. Play it in Test & Sandbox.",
+    "import.duplicate" to "Pack ID already in use. Check your pack list.",
+    "import.storage" to "File access failed. Check permissions and storage.",
     "save.lobby" to "Load game",
     "save.write" to "Save match",
     "save.read" to "Load match",

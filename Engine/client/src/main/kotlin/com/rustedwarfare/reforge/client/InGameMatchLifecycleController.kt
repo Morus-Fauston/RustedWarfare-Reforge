@@ -136,15 +136,15 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
             }
         }
-        preloadMatchFonts(loaded, scenario, pendingSession)
         val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
         val publishReady = screen.evidence.prepareLoadReady(generation, loaded)
         val previousSession = screen.session
         val previousGraphics = screen.graphics
         val previousSounds = screen.sounds
         val oldGeneration = previousSession?.generation
-        prepareTheme()
-        Activation(
+        themedActivation(
+            prepareTheme = prepareTheme,
+            preloadFonts = { preloadMatchFonts(loaded, scenario, pendingSession) },
             install = {
                 screen.graphics = loadedGraphics
                 screen.activeVisuals = loaded.visuals
@@ -536,4 +536,17 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val hit = screen.stage.hit(point.x, point.y, true)
         return hit == null || hit === screen.stage.root || screen.hudOverlay.isPauseOnlyScrimActor(hit)
     }
+}
+
+// Theme rebuilding may throw. Run it only after the generation check and ownership transfer.
+internal fun themedActivation(
+    prepareTheme: () -> Unit,
+    preloadFonts: () -> Unit,
+    install: () -> Unit,
+    retire: () -> Unit,
+    announce: () -> Unit,
+) = Activation(install, retire) {
+    prepareTheme()
+    preloadFonts()
+    announce()
 }

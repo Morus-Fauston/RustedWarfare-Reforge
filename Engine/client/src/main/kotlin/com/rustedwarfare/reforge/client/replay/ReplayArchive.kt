@@ -54,6 +54,13 @@ internal class ReplayArchive(private val diagnostics: Path) {
     fun latest(): Path = history().firstOrNull { Files.isRegularFile(summary(it), NOFOLLOW_LINKS) }
         ?: throw IllegalStateException("No recent recording")
 
+    fun latestPlayable(): Path {
+        val local = runCatching { latest() }.getOrNull()
+        val imported = com.rustedwarfare.reforge.client.assets.managedFiles(root, ".rwrereplay").firstOrNull()
+        return listOfNotNull(imported, local).maxByOrNull { Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }
+            ?: error("No playable recording")
+    }
+
     fun exportLatest(): Path = export(latest())
 
     fun export(file: Path): Path {
