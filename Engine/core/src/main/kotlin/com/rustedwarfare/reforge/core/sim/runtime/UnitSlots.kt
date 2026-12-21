@@ -29,7 +29,10 @@ internal class UnitSlots {
     private val expansions = ArrayList<AreaExpansion>()
     private var usedExpansions = 0
 
-    fun beginExpansions() { usedExpansions = 0 }
+    fun beginExpansions() {
+        expansions.retireAfter(usedExpansions)
+        usedExpansions = 0
+    }
 
     fun copyExpansion(source: AreaExpansion): AreaExpansion {
         if (usedExpansions == expansions.size) expansions.add(AreaExpansion(source.profile, source.remaining))
@@ -101,6 +104,10 @@ internal class UnitSlots {
     fun forkInto(recycled: UnitSlots?, shareUnits: Boolean = false): UnitSlots {
         val dst = recycled ?: UnitSlots()
         dst.grow(limit)
+        if (shareUnits && dst.limit > limit) {
+            dst.cells.fill(null, limit, dst.limit)
+            dst.beams.fill(null, limit, dst.limit)
+        }
         if (shareUnits) cells.copyInto(dst.cells, endIndex = limit)
         else dst.cells.fill(null, 0, dst.limit)
         if (shareUnits) beams.copyInto(dst.beams, endIndex = limit)

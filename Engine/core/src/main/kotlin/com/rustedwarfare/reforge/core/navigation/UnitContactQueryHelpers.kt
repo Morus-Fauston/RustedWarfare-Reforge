@@ -320,38 +320,44 @@ internal class RouteObstacles(
 ) : RouteOccupancy {
     private val n = obsX.size
     private val shapeReach = UnitContact.boundingRadius(shape)
-    private val obsBodies = arrayOfNulls<UnitContact.Body>(n)
+    private val obsBodies = Array(n) { UnitContact.Body(checkNotNull(obsShapes[it]), obsHeadings[it]) }
+    private val circleBody = if (shape is MovementCollisionShape.Circle) UnitContact.Body(shape, 0.0) else null
 
-      override val nearestBoundaryCount: Int get() = if (shape is MovementCollisionShape.Circle) n else 0
-      override fun nearestBoundary(index: Int, target: Position): Position? {
-        val moving = shape as? MovementCollisionShape.Circle ?: return null
-        val circle = obsShapes[index] as? MovementCollisionShape.Circle ?: return null
+    override val nearestBoundaryCount: Int get() = if (shape is MovementCollisionShape.Circle) n else 0
+    override fun nearestBoundary(index: Int, target: Position, out: DoubleArray): Boolean {
+        val moving = shape as? MovementCollisionShape.Circle ?: return false
+        val circle = obsShapes[index] as? MovementCollisionShape.Circle ?: return false
         val ox = obsX[index]
         val oy = obsY[index]
         val dx = target.x - ox
         val dy = target.y - oy
         val length = hypot(dx, dy)
-        if (length == 0.0) return null
+        if (length == 0.0) return false
         // Stay outside the hard Minkowski boundary under binary64 rounding.
         var reach = moving.radius + circle.radius
         repeat(8) { reach = Math.nextUp(reach) }
-        return Position(ox + dx * reach / length, oy + dy * reach / length)
-      }
-      override fun allows(start: Position, target: Position, fromHeading: Double, toHeading: Double): Boolean {
+        out[0] = ox + dx * reach / length
+        out[1] = oy + dy * reach / length
+        return true
+    }
+
+    override fun allows(start: Position, target: Position, fromHeading: Double, toHeading: Double): Boolean =
+        allowsAt(start, target.x, target.y, fromHeading, toHeading)
+
+    override fun allowsAt(start: Position, x: Double, y: Double, fromHeading: Double, toHeading: Double): Boolean {
         val before = fromHeading
         val after = toHeading
         val sx = start.x
         val sy = start.y
-        val tx = target.x
-        val ty = target.y
+        val tx = x
+        val ty = y
         val minX = minOf(sx, tx) - shapeReach
         val maxX = maxOf(sx, tx) + shapeReach
         val minY = minOf(sy, ty) - shapeReach
         val maxY = maxOf(sy, ty) + shapeReach
         val driftX = tx - sx
         val driftY = ty - sy
-        var movingBody: UnitContact.Body? = null
-        var driftPos: Position? = null
+        var movingBody = circleBody
         for (i in 0 until n) {
             val r = obsReach[i]
             val ox = obsX[i]
@@ -359,7 +365,6 @@ internal class RouteObstacles(
             // Exact swept+rotation AABB cull: shapeReach is the circumscribed disk of `shape` at any heading.
             if (ox + r < minX || ox - r > maxX || oy + r < minY || oy - r > maxY) continue
             val fixedShape = checkNotNull(obsShapes[i])
-            val offset = Position(sx - ox, sy - oy)
             if (shape is MovementCollisionShape.Rectangle && before != after) {
                 val heading = when (fixedShape) {
                     is MovementCollisionShape.Circle -> RectangularTurn.againstCircle(
@@ -368,18 +373,17 @@ internal class RouteObstacles(
                     )
                     is MovementCollisionShape.Rectangle -> RectangularTurn.againstRectangle(
                         shape, fixedShape,
-                        offset, obsHeadings[i], before, after,
+                        Position(sx - ox, sy - oy), obsHeadings[i], before, after,
                     )
                 }
                 if (heading != after) return false
             }
             val moving = movingBody ?: UnitContact.Body(shape, after).also { movingBody = it }
-            val fixedBody = obsBodies[i] ?: UnitContact.Body(fixedShape, obsHeadings[i]).also { obsBodies[i] = it }
+            val fixedBody = obsBodies[i]
             if (driftX == 0.0 && driftY == 0.0) {
-                if (moving.overlaps(fixedBody, offset)) return false
+                if (moving.overlapsAt(fixedBody, sx - ox, sy - oy)) return false
             } else {
-                val d = driftPos ?: Position(driftX, driftY).also { driftPos = it }
-                if (moving.entry(fixedBody, offset, d, 1.0) != 1.0) return false
+                if (moving.entryPrim(fixedBody, sx - ox, sy - oy, driftX, driftY, 1.0) != 1.0) return false
             }
         }
         return true

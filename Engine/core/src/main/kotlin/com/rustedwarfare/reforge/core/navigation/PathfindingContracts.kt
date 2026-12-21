@@ -45,6 +45,18 @@ internal class PathSearchRollback {
     private var commitHooks: MutableList<() -> Unit>? = null
     private var committed: Boolean = false
 
+    // Coalesce only consecutive records for the same frontier. Generic undo
+    // actions and other searches must still see the exact reverse order.
+    fun pose(routes: ClearanceAStarPolicy.Frontier): PoseUndo? {
+        if (committed) return null
+        val last = changes?.lastOrNull()
+        if (last is PoseUndo && last.routes === routes) return last
+        val batch = routes.spareUndo ?: PoseUndo(routes)
+        routes.spareUndo = null
+        record(batch)
+        return batch
+    }
+
     fun record(undo: () -> Unit) {
         if (committed) return
         val recorded = changes ?: mutableListOf<() -> Unit>().also { changes = it }
@@ -59,6 +71,7 @@ internal class PathSearchRollback {
 
     fun commit() {
         committed = true
+        changes?.forEach { if (it is PoseUndo) it.release() }
         changes = null
         val hooks = commitHooks
         commitHooks = null
@@ -69,6 +82,54 @@ internal class PathSearchRollback {
         commitHooks = null
         changes?.asReversed()?.forEach { it() }
         changes = null
+    }
+}
+
+/** Reverse log for an uninterrupted run of queue and pose-table operations. */
+internal class PoseUndo(val routes: ClearanceAStarPolicy.Frontier) : () -> Unit {
+    private var count = 0
+    private var slots = IntArray(32)
+    private var costs = IntArray(32)
+    private var refs = arrayOfNulls<Any>(32)
+
+    fun added(node: ClearanceAStarPolicy.Node) = append(REMOVE, 0, node)
+    fun popped(node: ClearanceAStarPolicy.Node) = append(PUSH, 0, node)
+    fun inserted(key: PathGridKey) = append(ERASE, 0, key)
+    fun dense(slot: Int, cost: Int, key: PathGridKey?) = append(slot, cost, key)
+
+    private fun append(slot: Int, cost: Int, ref: Any?) {
+        if (count == slots.size) {
+            slots = slots.copyOf(count * 2)
+            costs = costs.copyOf(count * 2)
+            refs = refs.copyOf(count * 2)
+        }
+        slots[count] = slot
+        costs[count] = cost
+        refs[count++] = ref
+    }
+
+    override fun invoke() {
+        for (i in count - 1 downTo 0) {
+            when (val slot = slots[i]) {
+                REMOVE -> check(routes.open.remove(refs[i] as ClearanceAStarPolicy.Node))
+                PUSH -> routes.open += refs[i] as ClearanceAStarPolicy.Node
+                ERASE -> routes.states.remove(refs[i] as PathGridKey)
+                else -> routes.setDense(slot, costs[i], refs[i] as PathGridKey?)
+            }
+        }
+        release()
+    }
+
+    fun release() {
+        refs.fill(null, 0, count)
+        count = 0
+        if (slots.size <= 4096 && slots.size > (routes.spareUndo?.slots?.size ?: 0)) routes.spareUndo = this
+    }
+
+    private companion object {
+        const val REMOVE = -1
+        const val PUSH = -2
+        const val ERASE = -3
     }
 }
 
@@ -164,7 +225,7 @@ internal class PathClearanceCache(
     }
 
     fun rectangularArrival(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
-                           from: Position, target: Position, fromHeading: Double): Double? =
+                           from: Position, target: Position, fromHeading: Double): Double =
         rectangleChecks.arrival(map, terrain, hull, from, target, fromHeading)
 
     fun rectangularTargetArrival(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
@@ -197,7 +258,7 @@ internal class PathClearanceCache(
         private val local = BoundedChecks<NeighborSource, List<PathGridKey>>()
 
         fun arrival(map: PlanningTerrain, terrain: HullTerrainGrid, hull: RectangularDeparture,
-                    from: Position, target: Position, heading: Double): Double? {
+                    from: Position, target: Position, heading: Double): Double {
             val next = hull.headingTowards(from, target, heading)
             // Zero-allocation open-interior fast path: when both endpoints stay `boundingRadius` inside
             // map bounds and the swept bounding-radius box has zero blocked tiles, both the straight
@@ -213,7 +274,7 @@ internal class PathClearanceCache(
                 return next
             }
             val movesClear = sweeps.getOrPut(Sweep(map, hull.shape, from, target, next)) {
-                RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
+                terrain.rectangle(hull.shape, next).canReach(terrain, from, target)
             }
             if (movesClear) {
                 val turnsClear = turns.getOrPut(Turn(map, hull.shape, from, heading, next)) {
@@ -222,9 +283,9 @@ internal class PathClearanceCache(
                 if (turnsClear) return next
             }
             if (hull.canLeverAt(from) || (hull.canReverseDepartAt(from, heading) && from != target)) {
-                return hull.arrival(terrain, from, target, heading)
+                return hull.arrivalHeading(terrain, from, target, heading)
             }
-            return null
+            return Double.NaN
         }
 
         /**
@@ -282,10 +343,10 @@ internal class PathClearanceCache(
                 return next
             }
             val movesClear = if (isLong) {
-                RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
+                terrain.rectangle(hull.shape, next).canReach(terrain, from, target)
             } else {
                 sweeps.getOrPut(Sweep(map, hull.shape, from, target, next)) {
-                    RectangularTerrain(hull.shape, next).canReach(terrain, from, target)
+                    terrain.rectangle(hull.shape, next).canReach(terrain, from, target)
                 }
             }
             if (movesClear) {
@@ -325,8 +386,10 @@ internal class PathClearanceCache(
 
 internal fun interface RouteOccupancy {
     fun allows(start: Position, target: Position, fromHeading: Double, toHeading: Double): Boolean
+    fun allowsAt(start: Position, x: Double, y: Double, fromHeading: Double, toHeading: Double): Boolean =
+        allows(start, Position(x, y), fromHeading, toHeading)
     val simplifyRoute: Boolean get() = false
     val nearestBoundaryCount: Int get() = 0
-    fun nearestBoundary(index: Int, target: Position): Position? = null
+    fun nearestBoundary(index: Int, target: Position, out: DoubleArray): Boolean = false
 }
 

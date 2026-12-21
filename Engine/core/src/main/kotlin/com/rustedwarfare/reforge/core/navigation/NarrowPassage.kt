@@ -74,6 +74,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
     private var eDirYBuf = DoubleArray(64)
     private var eAimXBuf = DoubleArray(64)
     private var eAimYBuf = DoubleArray(64)
+    private var eTerrainBuf = arrayOfNulls<PlanningTerrain>(64)
     private var eOwnerBuf = arrayOfNulls<String>(64)
     private var eMoveIdBuf = arrayOfNulls<String>(64)
     private var surfIndicesBuf = IntArray(64)
@@ -91,6 +92,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         eDirYBuf = DoubleArray(cap)
         eAimXBuf = DoubleArray(cap)
         eAimYBuf = DoubleArray(cap)
+        eTerrainBuf = arrayOfNulls(cap)
         eOwnerBuf = arrayOfNulls(cap)
         eMoveIdBuf = arrayOfNulls(cap)
         surfIndicesBuf = IntArray(cap)
@@ -148,7 +150,6 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         try {
         for (u in units) {
             if (isEligibleMover(u)) {
-                eligibleById[u.unitId] = u
                 eligibleList.add(u)
             } else {
                 if (u.passageEntry != null) u.updateNavigation { it.withPassageEntry(null) }
@@ -156,6 +157,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             }
         }
         if (entranceTracker.isNotEmpty()) {
+            for (u in eligibleList) eligibleById[u.unitId] = u
             val iter = entranceTracker.entries.iterator()
             while (iter.hasNext()) {
                 val (id, prev) = iter.next()
@@ -177,7 +179,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             val unit = eligibleList[idx]
             val type = UnitLocomotion.movement(unit).type
             val terrain = terrainFor(unit, type)
-            ownTerrain[unit.unitId] = terrain
+            eTerrainBuf[idx] = terrain
             // Exact O(1) open-field pruning: if unit has no active/tracked passage entry and its Chebyshev
             // obstacle clearance exceeds the full approach horizon plus half the narrow-passage max width,
             // no narrow passage can intersect the unit's lookahead segment on this step.
@@ -218,6 +220,13 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             return emptySet()
         }
 
+        // Only a contested approach needs these lookup tables. The common
+        // open-water pass keeps terrain results aligned with the eligible list.
+        for (i in 0 until nEligible) {
+            val u = eligibleList[i]
+            eligibleById[u.unitId] = u
+            ownTerrain[u.unitId] = checkNotNull(eTerrainBuf[i])
+        }
         val additional = collectAdditionalPassageApproaches(
             proposals = proposals,
             eligibleById = eligibleById,
@@ -242,6 +251,7 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
             ownTerrain.clear()
             proposals.clear()
             for (i in 0 until populatedEligible) {
+                eTerrainBuf[i] = null
                 eOwnerBuf[i] = null
                 eMoveIdBuf[i] = null
             }
@@ -737,7 +747,9 @@ internal class PassageAdmission(definitions: Collection<UnitDefinition>) {
         var checked: HashSet<NarrowPassage>? = null
         var from = unit.position
         var distance = 0.0
-        for (target in unit.pathPoints) {
+        val path = unit.pathPoints
+        for (pathIndex in path.indices) {
+            val target = path[pathIndex]
             val dx = target.x - from.x
             val dy = target.y - from.y
             val length = kotlin.math.sqrt(dx * dx + dy * dy)

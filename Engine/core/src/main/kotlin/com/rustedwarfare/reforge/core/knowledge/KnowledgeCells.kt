@@ -28,21 +28,34 @@ internal class KnowledgeCells private constructor(
         if (changes.isEmpty()) return this
         val next = blocks.copyOf()
         var nextMasks: Array<ByteArray?>? = null
-        val copied = HashSet<Int>()
-        val copiedMask = HashSet<Int>()
-        for (change in changes) {
-            val block = change.index / BLOCK_SIZE
-            val offset = change.index % BLOCK_SIZE
-            if (copied.add(block)) next[block] = blocks[block]?.copyOf()
-                ?: Array(minOf(BLOCK_SIZE, size - block * BLOCK_SIZE)) { UNKNOWN }
-            checkNotNull(next[block])[offset] = change.after
-            if (change.beforeLayerMask != change.afterLayerMask) {
-                val nm = nextMasks ?: maskBlocks.copyOf().also { nextMasks = it }
-                if (copiedMask.add(block)) {
-                    nm[block] = maskBlocks[block]?.copyOf() ?: ByteArray(minOf(BLOCK_SIZE, size - block * BLOCK_SIZE))
+        val local = workspace.get()
+        val page = if (local.active) PageBuffer() else local
+        page.active = true
+        var current = -1
+        try {
+            // A block may recur later in the same batch. Always start from
+            // the last sealed value in next, not from an earlier snapshot.
+            for (change in changes) {
+                val block = change.index / BLOCK_SIZE
+                val offset = change.index % BLOCK_SIZE
+                if (current != block) {
+                    if (current >= 0) next[current] = page.seal()
+                    current = block
+                    page.load(next[block], minOf(BLOCK_SIZE, size - block * BLOCK_SIZE))
                 }
-                checkNotNull(nm[block])[offset] = change.afterLayerMask
+                page.values[offset] = change.after
+                if (change.beforeLayerMask != change.afterLayerMask) {
+                    val nm = nextMasks ?: maskBlocks.copyOf().also { nextMasks = it }
+                    if (nm[block] === maskBlocks[block]) {
+                        nm[block] = maskBlocks[block]?.copyOf() ?: ByteArray(minOf(BLOCK_SIZE, size - block * BLOCK_SIZE))
+                    }
+                    checkNotNull(nm[block])[offset] = change.afterLayerMask
+                }
             }
+            if (current >= 0) next[current] = page.seal()
+        } finally {
+            page.values.fill(UNKNOWN)
+            page.active = false
         }
         // No builder or input array survives publication with mutation access to these blocks.
         return KnowledgeCells(size, next, nextMasks ?: maskBlocks)
@@ -91,7 +104,28 @@ internal class KnowledgeCells private constructor(
         }
     }
 
+    private class PageBuffer {
+        var active = false
+        val values = Array(BLOCK_SIZE) { UNKNOWN }
+        private var length = 0
+        private val pages = arrayOfNulls<Array<CellKnowledge>>(512)
+
+        fun load(before: Array<CellKnowledge>?, count: Int) {
+            length = count
+            if (before == null) values.fill(UNKNOWN) else before.copyInto(values)
+        }
+
+        fun seal(): Array<CellKnowledge> {
+            if (length != BLOCK_SIZE) return values.copyOfRange(0, length)
+            val slot = (values.contentHashCode() * -1640531527) ushr 23
+            val old = pages[slot]
+            if (old != null && old.contentEquals(values)) return old
+            return values.copyOf().also { pages[slot] = it }
+        }
+    }
+
     companion object {
+        private val workspace = ThreadLocal.withInitial { PageBuffer() }
         private const val BLOCK_SIZE = 64
         val UNKNOWN = CellKnowledge(false, null)
         private val EMPTY = KnowledgeCells(0, emptyArray(), emptyArray())

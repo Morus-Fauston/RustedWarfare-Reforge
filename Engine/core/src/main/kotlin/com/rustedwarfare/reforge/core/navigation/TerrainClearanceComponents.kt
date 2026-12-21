@@ -118,21 +118,22 @@ internal object TerrainClearanceComponents {
         }
 
         val nextCompChunks = prior.chunks.clone()
-        var lastClonedIdx = -1
-        val clonedFlags = if (droppedCount > 1) BooleanArray(nextCompChunks.size) else null
+        var staged = 0
+        // The neighbor queue is no longer needed after the connectivity test.
+        scratch.ensureQueueCapacity(droppedCount)
         for (i in 0 until droppedCount) {
             val u = dropped[i]
             val cIdx = u ushr TerrainClearanceField.CHUNK_SHIFT
-            if (clonedFlags != null) {
-                if (!clonedFlags[cIdx]) {
-                    nextCompChunks[cIdx] = nextCompChunks[cIdx].copyOf()
-                    clonedFlags[cIdx] = true
-                }
-            } else if (cIdx != lastClonedIdx) {
-                nextCompChunks[cIdx] = nextCompChunks[cIdx].copyOf()
-                lastClonedIdx = cIdx
+            val old = prior.chunks[cIdx]
+            if (nextCompChunks[cIdx] === old) {
+                nextCompChunks[cIdx] = scratch.stageIds(staged, old.size, old)
+                scratch.queue[staged++] = cIdx
             }
             nextCompChunks[cIdx][u and TerrainClearanceField.CHUNK_MASK] = 0
+        }
+        for (i in 0 until staged) {
+            val index = scratch.queue[i]
+            nextCompChunks[index] = scratch.sealIds(i, nextCompChunks[index])
         }
         return TerrainClearanceField.ComponentTable(
             chunks = nextCompChunks,
@@ -193,11 +194,11 @@ internal object TerrainClearanceComponents {
     ): TerrainClearanceField.ComponentTable {
         val n = width * height
         val chunkCount = (n + TerrainClearanceField.CHUNK_SIZE - 1) ushr TerrainClearanceField.CHUNK_SHIFT
+        val scratch = TerrainClearanceField.scratchPool.get()
         val compChunks = Array(chunkCount) { cIdx ->
             val start = cIdx shl TerrainClearanceField.CHUNK_SHIFT
-            IntArray(min(n, start + TerrainClearanceField.CHUNK_SIZE) - start)
+            scratch.stageIds(cIdx, min(n - start, TerrainClearanceField.CHUNK_SIZE))
         }
-        val scratch = TerrainClearanceField.scratchPool.get()
         scratch.ensureQueueCapacity(n)
         val queue = scratch.queue
 
@@ -281,6 +282,7 @@ internal object TerrainClearanceComponents {
             bounds[bOff + 2] = minRow
             bounds[bOff + 3] = maxRow
         }
+        for (i in compChunks.indices) compChunks[i] = scratch.sealIds(i, compChunks[i])
         return TerrainClearanceField.ComponentTable(
             chunks = compChunks,
             maxId = nextId,

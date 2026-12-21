@@ -58,7 +58,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     progressBefore: Double,
     correctionBefore: Double,
     steering: SteeringIntent,
-    heading: HeadingResolution,
+    heading: TurnIntegration,
 ) {
     val nativeDeparture = host.isNativeSeaDeparture(unit)
     val maneuverLeg = steering.maneuverLeg
@@ -147,7 +147,7 @@ internal fun UnitMovementOrchestrator.integrateAndResolveContact(
     val hull = heading.hull
     val circle = heading.circle
     val hullTerrain = heading.hullTerrain
-    val rectangle = hull?.let { RectangularTerrain(it, unit.heading) }
+    val rectangle = hull?.let { checkNotNull(hullTerrain).rectangle(it, unit.heading) }
     if (hull == null && !steering.avoidanceApplied &&
         movement.type != MovementType.WATER && !UnitLocomotion.containsPosition(unit, map, candidate)
     ) {
@@ -427,7 +427,7 @@ private fun UnitMovementOrchestrator.integrateVelocityAndStepDisplacement(
     requestedFraction: Double,
     aimForSample: Position?,
     steering: SteeringIntent,
-    heading: HeadingResolution,
+    heading: TurnIntegration,
     leverShiftDist: Double,
 ): Position {
     val rawDisplacement = if (sliding) {
@@ -466,9 +466,11 @@ private fun UnitMovementOrchestrator.integrateVelocityAndStepDisplacement(
                 val curTurn = ScreenPlane.difference(unit.heading, headingBefore)
                 if (abs(curTurn) > maxStepTurn + 1e-9) {
                     val preClamped = ScreenPlane.normalize(headingBefore + curTurn.coerceIn(-maxStepTurn, maxStepTurn))
-                    val preFits = heading.hull == null || heading.hullTerrain == null || (
-                        UnitContact.poseFits(heading.hull, unit.position, preClamped, heading.hullTerrain) &&
-                            UnitContact.turn(unit, heading.hull, unit.heading, preClamped, host.spatialIndex) == preClamped
+                    val hull = heading.hull
+                    val terrain = heading.hullTerrain
+                    val preFits = hull == null || terrain == null || (
+                        UnitContact.poseFits(hull, unit.position, preClamped, terrain) &&
+                            UnitContact.turn(unit, hull, unit.heading, preClamped, host.spatialIndex) == preClamped
                         )
                     if (preFits) {
                         val adj = ScreenPlane.difference(preClamped, unit.heading)
@@ -512,7 +514,7 @@ private fun resolveStepCandidatePosition(
     delta: Double,
     finalForSample: Boolean,
     maneuverLeg: ManeuverLeg?,
-    heading: HeadingResolution,
+    heading: TurnIntegration,
     displacement: Position,
 ): Position {
     val finishNearestWaterLeg = maneuverLeg != null && finalForSample && movement.type == MovementType.WATER &&
@@ -552,7 +554,7 @@ private fun UnitMovementOrchestrator.enforceNonInPlaceStepCurvature(
     candidate: Position,
     boundedPosition: Position,
     initialResolved: Position,
-    heading: HeadingResolution,
+    heading: TurnIntegration,
     hull: MovementCollisionShape.Rectangle?,
     translationTerrain: HullTerrainGrid?,
     producerCells: Set<Pair<Int, Int>>,
@@ -670,7 +672,7 @@ private fun updatePostStepNavDiagnostics(
     integratedSpeed: Double,
     nativeDeparture: Boolean,
     steering: SteeringIntent,
-    heading: HeadingResolution,
+    heading: TurnIntegration,
     translationSupported: Boolean,
     nonInPlaceUnitClipped: Boolean,
     terrainCorrected: Boolean,

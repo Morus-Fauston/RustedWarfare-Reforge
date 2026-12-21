@@ -16,9 +16,18 @@ internal class FogKnowledgeState(
     val movementType: MovementType,
     val fixedKnown: Set<Pair<Int, Int>> = emptySet(),
 ) {
+    // Keep serialization order in fixedKnown. Only the immutable lookup index is sorted.
+    private val fixedCells = if (fixedKnown.isEmpty()) null else LongArray(fixedKnown.size).also { cells ->
+        var i = 0
+        for ((x, y) in fixedKnown) cells[i++] = packedCell(x, y)
+        cells.sort()
+    }
+
+    private fun packedCell(x: Int, y: Int) = (y.toLong() shl 32) or (x.toLong() and 0xffffffffL)
+
     fun isUnknownBaseCell(baseCol: Int, baseRow: Int): Boolean {
         if (baseCol !in 0 until snapshot.width || baseRow !in 0 until snapshot.height) return false
-        if (fixedKnown.isNotEmpty() && (baseCol to baseRow) in fixedKnown) return false
+        if (fixedCells != null && fixedCells.binarySearch(packedCell(baseCol, baseRow)) >= 0) return false
         return snapshot.isUnknownForMovement(baseCol, baseRow, movementType)
     }
 
@@ -101,6 +110,12 @@ class PlanningTerrain internal constructor(
                 throw PlanningException("invalid-blocking", "Blocking count must match planning dimensions")
             TopologyBitMask.fromBooleanArray(this)
         }, Unit)
+
+    @Volatile private var authorizedGrid: HullTerrainGrid? = null
+
+    internal fun hullGrid(): HullTerrainGrid = authorizedGrid ?: synchronized(clearanceLock) {
+        authorizedGrid ?: HullTerrainGrid.buildAuthorized(this).also { authorizedGrid = it }
+    }
 
     /**
      * Returns the immutable clearance distance field & 4-connected component topology over the

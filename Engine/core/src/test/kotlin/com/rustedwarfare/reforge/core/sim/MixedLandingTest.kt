@@ -11,6 +11,46 @@ import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 
 class MixedLandingTest {
+    @Test fun contactRepairKeepsObstaclesButSkipsUnusableMovingGroupForks() {
+        val base = scenario({ _, _ -> false }, Position(340.0, 260.0))
+        val big = base.unitDefinitions.getValue("big")
+        for (turn in listOf(false, true)) {
+            val mover = TestContentFactory.unitWith(big, movement = big.movement.copy(canTurnInPlace = turn),
+                movementCollision = MovementCollisionShape.Circle(18.0))
+            val scene = base.copy(unitDefinitions = base.unitDefinitions + ("big" to mover))
+            OfflineSandboxHost(scene).use { host ->
+                val ctx = host.context
+                val a = ctx.units.getValue("a")
+                val b = ctx.units.getValue("b")
+                val move = MoveAction("go", "p1", "a", click, ctx.world)
+                val groupA = GroupMoveRequest(ctx.world, null, "p1", click, setOf("a"))
+                val groupB = GroupMoveRequest(ctx.world, null, "p1", click, setOf("b"))
+                a.taskQueue = a.taskQueue.append(UnitTask(UnitTaskKind.MOVE, "go", target = click))
+                a.updateNavigation {
+                    it.withMoveTarget(click, MotionContract.sharedCluster(click))
+                        .withLandingMember(LandingMember(groupA, claimed = click, claimedHeading = 90.0))
+                }
+                b.updateNavigation {
+                    it.withMoveTarget(click, MotionContract.sharedCluster(click)).withLandingMember(LandingMember(groupB))
+                }
+                fun snapshot() = ctx.movementPlanning.movePlanningInput(scene.map, move, ManeuverRepair.CONTACT, 1.0)
+                val moving = snapshot()
+                assertEquals(1, moving.members.size)
+                assertTrue(moving.occupants.isEmpty())
+                assertEquals(if (turn) 1 else 0, moving.segmentPeers.size)
+                b.position = Position(181.0, 260.0)
+                assertTrue(UnitContact.inContact(a, b, ctx.spatialIndex.forceStrictHardHull))
+                val touching = snapshot()
+                val fork = touching.occupants.single().body
+                assertNotSame(b, fork)
+                b.position = Position(330.0, 260.0)
+                assertEquals(Position(181.0, 260.0), fork.position)
+                b.updateNavigation { it.withLandingMember(null) }
+                assertEquals(1, snapshot().segmentPeers.size)
+            }
+        }
+    }
+
     private val click = Position(420.0, 260.0)
 
     private fun scenario(blocked: (Int, Int) -> Boolean, smallStart: Position): Scenario {

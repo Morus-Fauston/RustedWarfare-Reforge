@@ -8,6 +8,56 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 
 class ReplayContractTest {
+    @Test fun bufferedPrimitivesMatchTheWireAcrossDrainsAndInvalidStrings() {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = SaveEnvelope.PayloadBuffer(bytes, ByteArray(31))
+        val fast = CheckpointWriter(java.io.DataOutputStream(buffer), buffer)
+        val direct = java.io.ByteArrayOutputStream()
+        val reference = java.io.DataOutputStream(direct)
+        val random = kotlin.random.Random(383)
+        for (i in 0..511) {
+            val a = random.nextLong()
+            val b = random.nextInt()
+            val text = when (i % 4) {
+                0 -> "x".repeat(i)
+                1 -> "雪🌊"
+                2 -> "a\u0000b"
+                else -> ""
+            }
+            fast.long(a)
+            fast.int(b)
+            fast.boolean(i % 2 == 0)
+            fast.string(text)
+            reference.writeLong(a)
+            reference.writeInt(b)
+            reference.writeBoolean(i % 2 == 0)
+            val utf = text.encodeToByteArray()
+            reference.writeInt(utf.size)
+            reference.write(utf)
+        }
+        buffer.drain()
+        assertContentEquals(direct.toByteArray(), bytes.toByteArray())
+        assertFails { fast.string("\ud800") }
+        buffer.drain()
+        assertEquals(direct.size(), bytes.size())
+    }
+
+    @Test fun repeatedAnchorsOwnTheirBytesAndReuseTheCompressionWorkspace() {
+        val header = SaveSlotHeader("slot-1", SaveMatchMode.SKIRMISH, "coasts", "Coasts", 60, 1.0,
+            "6", 0, "v1", "a".repeat(64), emptyList())
+        val block = kotlin.random.Random(73).nextBytes(128 * 1024)
+        val buffer = SaveEnvelope.AnchorBuffer()
+        fun encode(size: Int) = buffer.encode(header) { block(block, size) }
+        val first = encode(block.size)
+        val expected = java.io.ByteArrayOutputStream()
+        SaveEnvelope.write(expected, header) { block(block, block.size) }
+        assertFails { buffer.encode(header) { error("aborted") } }
+        val small = encode(1)
+        assertTrue(small.size < first.size)
+        assertContentEquals(expected.toByteArray(), first)
+        assertContentEquals(first, encode(block.size))
+    }
+
     @Test fun staleCapabilitiesAndUnknownActorsPreserveRejectionResults() {
         val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))

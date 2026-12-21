@@ -14,6 +14,24 @@ import java.lang.reflect.Modifier
 import kotlin.test.*
 
 class CandidatePoolTest {
+    @Test fun idleTailIsRetiredWhileLiveCellsKeepTheirShells() {
+        OfflineSandboxHost(scene()).use { host ->
+            val source = host.context.currentStepState.units.getValue("a").copy()
+            val pool = StepCopyPool()
+            source.slotIndex = 0
+            val first = pool.unit(source, 1)
+            source.slotIndex = 127
+            val last = pool.unit(source, 1)
+            repeat(4) {
+                pool.begin()
+                source.slotIndex = 0
+                assertSame(first, pool.unit(source, 2L + it))
+            }
+            source.slotIndex = 127
+            assertNotSame(last, pool.unit(source, 6))
+        }
+    }
+
     @Test fun openingTerrainDiscoveryDoesNotPinAnOversizedScratchTable() {
         val pool = StepCopyPool()
         val opening = (0 until 8192).associate { (it to 3) to 4L }

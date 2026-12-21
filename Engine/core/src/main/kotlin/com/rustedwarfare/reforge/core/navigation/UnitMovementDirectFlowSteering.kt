@@ -729,8 +729,9 @@ private fun resolveRawDirectFlowAim(
     steeringTarget: Position,
 ): Position = when {
     locSolve != null && locSolve.applied -> {
-        val probeOffset = ScreenPlane.displacement(locSolve.targetHeadingDeg, maxOf(32.0, sqrt(d2)))
-        Position(unit.position.x + probeOffset.x, unit.position.y + probeOffset.y)
+        val angle = Math.toRadians(locSolve.targetHeadingDeg)
+        val distance = maxOf(32.0, sqrt(d2))
+        Position(unit.position.x + kotlin.math.sin(angle) * distance, unit.position.y + -kotlin.math.cos(angle) * distance)
     }
     terminalDecision?.flankAim != null -> terminalDecision.flankAim
     enRouteParallelAim != null -> enRouteParallelAim

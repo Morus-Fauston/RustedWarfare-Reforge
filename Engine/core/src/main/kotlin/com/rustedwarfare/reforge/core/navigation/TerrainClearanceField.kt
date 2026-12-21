@@ -10,7 +10,7 @@ import kotlin.math.min
  *
  * - [chunks] holds per-cell Chebyshev (L-infinity) distance in tiles to the **nearest blocked
  *   obstacle cell only** (map borders are checked separately by [allowsCenter] / [allowsDiskClearance]),
- *   partitioned into fixed `1024`-cell (`2 KB`) copy-on-write blocks so local fog/building deltas
+ *   partitioned into fixed `64`-cell (`128 B`) copy-on-write blocks so local fog/building deltas
  *   clone only touched blocks instead of copying `245 KB` across `350x350` on every step:
  *   - `0`: cell itself is blocked
  *   - `1`: cell is passable and at least one 8-neighbor is blocked
@@ -34,7 +34,11 @@ internal class TerrainClearanceField private constructor(
         val bounds: IntArray,
         val toBase: IntArray? = null,
     ) {
-        fun get(index: Int): Int = chunks[index ushr CHUNK_SHIFT][index and CHUNK_MASK]
+        // The independent 2x2 corridor builder still publishes 1024-cell pages.
+        // A single short final page has no stride and always starts at zero.
+        private val shift = if (chunks.size <= 1) 0 else Integer.numberOfTrailingZeros(chunks[0].size)
+        fun get(index: Int): Int = if (chunks.size == 1) chunks[0][index]
+            else chunks[index ushr shift][index and ((1 shl shift) - 1)]
     }
 
     private val componentCacheLock = Any()
@@ -187,14 +191,14 @@ internal class TerrainClearanceField private constructor(
 
     /**
      * Incrementally updates the Chebyshev clearance field after [changedIndices] flip their
-     * blocked state in [newBlocked]. Uses copy-on-write 1024-cell chunks and carries forward
+     * blocked state in [newBlocked]. Uses copy-on-write 64-cell chunks and carries forward
      * canonical component tables whenever local obstacle additions preserve component seeds & connectivity.
      */
     fun withChangedCells(
         newBlocked: TopologyBitMask,
         changedIndices: IntArray,
     ): TerrainClearanceField {
-        if (changedIndices.isEmpty()) return this
+        if (changedIndices.none { newBlocked[it] != (clearanceRingsAt(it) == 0) }) return this
         val total = width * height
         if (changedIndices.size * 8 >= total) {
             val rebuilt = computeChebyshevClearanceChunks(width, height, newBlocked)
@@ -254,7 +258,7 @@ internal class TerrainClearanceField private constructor(
 
     companion object {
         const val MAX_CLEARANCE: Int = 32_767
-        internal const val CHUNK_SHIFT: Int = 10
+        internal const val CHUNK_SHIFT: Int = 6
         internal const val CHUNK_SIZE: Int = 1 shl CHUNK_SHIFT
         internal const val CHUNK_MASK: Int = CHUNK_SIZE - 1
         internal const val MAX_COMPONENT_INCREMENTAL_DELTA: Int = 128
@@ -263,6 +267,69 @@ internal class TerrainClearanceField private constructor(
         internal const val LOCAL_CONNECTIVITY_BFS_LIMIT: Int = 512
 
         internal class BrushfireScratch {
+            private val pending = ArrayList<ShortArray>()
+            private val indices = IntArray(512)
+            private val pages = arrayOfNulls<ShortArray>(4096)
+            var used = 0
+
+            private var flat = ShortArray(0)
+            private val part = ShortArray(CHUNK_SIZE)
+
+            fun sweepBuffer(n: Int): ShortArray {
+                if (n > 262144) return ShortArray(n)
+                if (flat.size < n) flat = ShortArray(n)
+                return flat
+            }
+
+            fun sealRange(source: ShortArray, start: Int, end: Int): ShortArray {
+                if (end - start != CHUNK_SIZE) return source.copyOfRange(start, end)
+                return seal(source.copyInto(part, 0, start, end))
+            }
+
+            private fun seal(cells: ShortArray): ShortArray {
+                val slot = (cells.contentHashCode() * -1640531527) ushr 20
+                val cached = pages[slot]
+                if (cached != null && cached.contentEquals(cells)) return cached
+                return cells.copyOf().also { pages[slot] = it }
+            }
+
+            fun stage(index: Int, old: ShortArray): ShortArray {
+                if (used == indices.size || old.size != CHUNK_SIZE) return old.copyOf()
+                if (used == pending.size) pending.add(ShortArray(CHUNK_SIZE))
+                indices[used] = index
+                return old.copyInto(pending[used++])
+            }
+
+            fun publish(next: Array<ShortArray>, prior: Array<ShortArray>) {
+                for (i in 0 until used) {
+                    val index = indices[i]
+                    val cells = pending[i]
+                    next[index] = if (prior[index].contentEquals(cells)) prior[index] else seal(cells)
+                }
+                used = 0
+            }
+
+            // Mutable staging never escapes a component build. Fully equal
+            // published pages can be reused by any immutable component table.
+            private val componentStage = ArrayList<IntArray>()
+            private val componentPages = arrayOfNulls<IntArray>(512)
+
+            fun stageIds(slot: Int, size: Int, before: IntArray? = null): IntArray {
+                if (slot >= 1024 || size != CHUNK_SIZE) return before?.copyOf() ?: IntArray(size)
+                while (componentStage.size <= slot) componentStage.add(IntArray(size))
+                val ids = componentStage[slot]
+                if (before == null) ids.fill(0) else before.copyInto(ids)
+                return ids
+            }
+
+            fun sealIds(slot: Int, ids: IntArray): IntArray {
+                if (slot >= 1024 || ids.size != CHUNK_SIZE) return ids
+                val key = (ids.contentHashCode() * -1640531527) ushr 23
+                val prior = componentPages[key]
+                if (prior != null && prior.contentEquals(ids)) return prior
+                return ids.copyOf().also { componentPages[key] = it }
+            }
+
             var queue: IntArray = IntArray(256)
             var invalidated: BooleanArray = BooleanArray(0)
             var oldVal: ShortArray = ShortArray(0)
@@ -336,23 +403,23 @@ internal class TerrainClearanceField private constructor(
             return TerrainClearanceField(width, height, chunks)
         }
 
-        private fun packShortChunks(flat: ShortArray): Array<ShortArray> {
-            val total = flat.size
+        private fun packShortChunks(flat: ShortArray, total: Int): Array<ShortArray> {
+            val scratch = scratchPool.get()
             val chunkCount = (total + CHUNK_SIZE - 1) ushr CHUNK_SHIFT
             return Array(chunkCount) { cIdx ->
                 val start = cIdx shl CHUNK_SHIFT
                 val end = min(total, start + CHUNK_SIZE)
-                flat.copyOfRange(start, end)
+                scratch.sealRange(flat, start, end)
             }
         }
 
         /**
          * Two-pass exact Chebyshev (L-infinity) distance transform to nearest blocked cell in O(W*H),
-         * packed into 1024-cell COW chunks.
+         * packed into 64-cell COW chunks.
          */
         private fun computeChebyshevClearanceChunks(width: Int, height: Int, blocked: TopologyBitMask): Array<ShortArray> {
             val n = width * height
-            val dist = ShortArray(n)
+            val dist = scratchPool.get().sweepBuffer(n)
             val inf = MAX_CLEARANCE
             // Pass 1: top-left to bottom-right
             for (y in 0 until height) {
@@ -411,11 +478,11 @@ internal class TerrainClearanceField private constructor(
                     dist[idx] = best.coerceAtMost(inf).toShort()
                 }
             }
-            return packShortChunks(dist)
+            return packShortChunks(dist, n)
         }
 
         /**
-         * Exact local incremental brushfire update over copy-on-write 1024-cell chunks:
+         * Exact local incremental brushfire update over copy-on-write 64-cell chunks:
          * - Clones only chunks whose clearance values actually mutate;
          * - If a wave on a vast empty map expands past `n ushr 2` cells, seamlessly switches to the
          *   cache-linear 2-pass sweep (`computeChebyshevClearanceChunks`) for exact bit-for-bit parity.
@@ -434,8 +501,9 @@ internal class TerrainClearanceField private constructor(
             for (idx in changedIndices) {
                 if (blocked[idx]) hasLower = true else hasRaise = true
             }
+            val scratch = scratchPool.get()
+            scratch.used = 0
             val nextChunks = priorChunks.clone()
-            val clonedChunk = BooleanArray(nextChunks.size)
             val fallbackWaveLimit = max(512, n ushr 2)
 
             fun getDist(idx: Int): Int =
@@ -444,15 +512,13 @@ internal class TerrainClearanceField private constructor(
             fun setDist(idx: Int, value: Int) {
                 val cIdx = idx ushr CHUNK_SHIFT
                 var chunk = nextChunks[cIdx]
-                if (!clonedChunk[cIdx]) {
-                    chunk = chunk.copyOf()
+                if (chunk[idx and CHUNK_MASK].toInt() == value) return
+                if (chunk === priorChunks[cIdx]) {
+                    chunk = scratch.stage(cIdx, chunk)
                     nextChunks[cIdx] = chunk
-                    clonedChunk[cIdx] = true
                 }
                 chunk[idx and CHUNK_MASK] = value.toShort()
             }
-
-            val scratch = scratchPool.get()
 
             // Phase A: handle newly unblocked cells (raise clearance in affected cone)
             if (hasRaise) {
@@ -640,6 +706,7 @@ internal class TerrainClearanceField private constructor(
                     }
                 }
             }
+            scratch.publish(nextChunks, priorChunks)
             return nextChunks
         }
     }

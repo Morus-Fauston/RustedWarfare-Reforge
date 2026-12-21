@@ -90,15 +90,16 @@ internal object UnitMovementOrchestrator {
             return
         }
 
-        val heading = resolveHeadingAndTurn(
-            host, unit, map, movement, maximumSpeed, delta, headingBefore, steering, translations,
-        )
-
-        integrateAndResolveContact(
-            host, unit, map, movement, maximumSpeed, air, sliding, delta, executionStep, translations, motionSamples,
-            positionBefore, headingBefore, speedBefore, angularVelocityBefore, commandBefore,
-            originBefore, progressBefore, correctionBefore, steering, heading,
-        )
+        withTurnIntegration { heading ->
+            resolveHeadingAndTurn(
+                host, unit, map, movement, maximumSpeed, delta, headingBefore, steering, translations, heading,
+            )
+            integrateAndResolveContact(
+                host, unit, map, movement, maximumSpeed, air, sliding, delta, executionStep, translations, motionSamples,
+                positionBefore, headingBefore, speedBefore, angularVelocityBefore, commandBefore,
+                originBefore, progressBefore, correctionBefore, steering, heading,
+            )
+        }
     }
 
     /** Phase 1: Returns true if the unit is locked or waiting on bay/publication/passage admission. */
@@ -453,6 +454,8 @@ internal object UnitMovementOrchestrator {
         }
     }
 
+    private val noTerminal = TerminalEvaluation(null, CohortCoordinator.ConvergenceAdvice.NONE)
+
     internal fun evaluateTerminalLandingAndConvergence(
         host: UnitMovementHost,
         unit: MutableUnit,
@@ -463,7 +466,7 @@ internal object UnitMovementOrchestrator {
         delta: Double,
         terrainSlot: TerrainSlot,
     ): TerminalEvaluation {
-        val lmCur = unit.landingMember ?: return TerminalEvaluation(null, CohortCoordinator.ConvergenceAdvice.NONE)
+        val lmCur = unit.landingMember ?: return noTerminal
         val tHardR = maxOf(1.0, unit.definition.movementCollision.boundingRadius)
         val gdx = target.x - unit.position.x
         val gdy = target.y - unit.position.y
@@ -479,7 +482,7 @@ internal object UnitMovementOrchestrator {
                     it.withLandingMember(lmCur.copy(flankSign = 0, lowProgressTicks = 0L, bestDistToGoal = Double.POSITIVE_INFINITY))
                 }
             }
-            return TerminalEvaluation(null, CohortCoordinator.ConvergenceAdvice.NONE)
+            return noTerminal
         }
         val tTerrain = terrainSlot.get()
         val tPool = host.landingSitesFor(lmCur.group, map)
@@ -532,7 +535,8 @@ internal object UnitMovementOrchestrator {
         headingBefore: Double,
         steering: SteeringIntent,
         translations: UnitContact.Translations,
-    ): HeadingResolution {
+        out: TurnIntegration,
+    ) {
         val maneuverLeg = steering.maneuverLeg
         val shape = if (unit.birthRemaining > 0f) null else UnitLocomotion.terrainHull(unit, map)
         val hull = shape as? MovementCollisionShape.Rectangle
@@ -577,16 +581,16 @@ internal object UnitMovementOrchestrator {
         val allowsFluidLeverEscape = !nearShoreFinalDocking &&
             host.canDisplaceInContact(unit) &&
             UnitLocomotion.isFluidOrHoverMedium(unit, movement)
-        val rotCanPush: ((MutableUnit, MutableUnit) -> Boolean)? = if (unit.birthRemaining == 0f) {
-            { pusher, blocker ->
-                host.canDisplaceInContact(blocker) && !(unit.landingMember != null &&
-                    blocker.ownerPlayerId == unit.ownerPlayerId &&
-                    blocker.landingMember?.parked == true &&
-                    blocker.landingMember?.group === unit.landingMember?.group) &&
-                    !host.isLoadingPairAtContact(pusher, blocker)
-            }
-        } else null
         val rotRes = if (hull != null && hullTerrain != null && rawLegalHeading != requestedHeading) {
+            val rotCanPush: ((MutableUnit, MutableUnit) -> Boolean)? = if (unit.birthRemaining == 0f) {
+                { pusher, blocker ->
+                    host.canDisplaceInContact(blocker) && !(unit.landingMember != null &&
+                        blocker.ownerPlayerId == unit.ownerPlayerId &&
+                        blocker.landingMember?.parked == true &&
+                        blocker.landingMember?.group === unit.landingMember?.group) &&
+                        !host.isLoadingPairAtContact(pusher, blocker)
+                }
+            } else null
             UnitContact.resolveRotationalSweepAndLeverEscape(
                 unit = unit,
                 hull = hull,
@@ -608,9 +612,10 @@ internal object UnitMovementOrchestrator {
                 limitAttachmentTurn = { from, cand -> host.limitAttachmentTurn(unit, map, from, cand) },
                 limitAttachmentPos = { cand -> host.limitAttachmentTranslation(unit, map, cand) },
             )
-        } else UnitContact.RotationalResolution(rawLegalHeading, unit.position)
+        } else null
 
-        val legalHeading = rotRes.heading
+        val legalHeading = rotRes?.heading ?: rawLegalHeading
+        val turnCenter = rotRes?.center ?: unit.position
         val turnProbe = if (nearShoreLeg && unit.terrainCorrectionTime > 0.0 && boundedHeading == requestedHeading) {
             val wanted = ScreenPlane.desired(unit.position, maneuverLeg.target)
             val arc = movement.maxTurnSpeed * delta
@@ -696,25 +701,20 @@ internal object UnitMovementOrchestrator {
                 syncTurret = true,
             )
         }
-        return HeadingResolution(
-            requestedHeading = requestedHeading,
-            terrainHeading = terrainHeading,
-            boundedHeading = boundedHeading,
-            legalHeading = legalHeading,
-            speedTarget = speedTarget,
-            requestedFraction = requestedFraction,
-            nearShoreLeg = nearShoreLeg,
-            forwardTurnEscape = forwardTurnEscape,
-            sailClearOfBank = sailClearOfBank || wallPinnedTurnEscape,
-            shape = shape,
-            hull = hull,
-            circle = circle,
-            collisionMap = collisionMap,
-            hullTerrain = hullTerrain,
-            postTurnCenter = rotRes.center,
-            rotationalDisplaced = rotRes.displaced,
-            leverShifted = rotRes.leverShifted,
-        )
+        out.requestedHeading = requestedHeading
+        out.boundedHeading = boundedHeading
+        out.legalHeading = legalHeading
+        out.speedTarget = speedTarget
+        out.requestedFraction = requestedFraction
+        out.forwardTurnEscape = forwardTurnEscape
+        out.sailClearOfBank = sailClearOfBank || wallPinnedTurnEscape
+        out.shape = shape
+        out.circle = circle
+        out.map = collisionMap
+        out.hullTerrain = hullTerrain
+        out.center = turnCenter
+        out.rotationalDisplaced = rotRes?.displaced ?: emptyList()
+        out.leverShifted = rotRes?.leverShifted == true
     }
 
     /** Phase 4: Velocity integration, terrain sweep, contact push settlement, spatial-index sync, and sample capture. */
@@ -741,7 +741,7 @@ internal object UnitMovementOrchestrator {
         }
     }
 
-    private fun maintainManeuverWaypoints(
+    private inline fun maintainManeuverWaypoints(
         host: UnitMovementHost,
         unit: MutableUnit,
         map: MapDefinition,
@@ -784,7 +784,7 @@ internal object UnitMovementOrchestrator {
             unit.definition.movementCollision is MovementCollisionShape.Circle
         ) {
             val point = maneuverAim()
-            val roundoff = 128.0 * Math.ulp(maxOf(abs(unit.position.x), abs(unit.position.y), abs(point.x), abs(point.y)))
+            val roundoff = 128.0 * Math.ulp(maxOf(maxOf(abs(unit.position.x), abs(unit.position.y)), maxOf(abs(point.x), abs(point.y))))
             val onSegment = ScreenPlane.distanceSquared(unit.position, point) <= roundoff * roundoff
             val first = unit.pathPoints.first()
             val withinTurn = unit.landingMember != null &&

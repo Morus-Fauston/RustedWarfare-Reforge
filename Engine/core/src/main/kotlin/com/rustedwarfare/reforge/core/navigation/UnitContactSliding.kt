@@ -199,16 +199,16 @@ internal fun UnitContact.Translations.parkedPeerTangentSlide(
         if (!parkedPeer && headOnCos >= 0.25) return null
         tangent = Position(-raw.y / separation, raw.x / separation)
     } else {
-        val toOther = CapsuleGeometry.contactNormalFirstToSecond(
+        tangent = CapsuleGeometry.withContactNormal(
             ownPairShape, unit.position, unit.heading,
             otherPairShape, other.position, other.heading,
-        )
-        val normal = Position(-toOther.x, -toOther.y)
-        val normalDotDrift = normal.x * drift.x + normal.y * drift.y
-        if (normalDotDrift >= 0.0) return null
-        val headOnCos = -normalDotDrift / length
-        if (!parkedPeer && headOnCos >= 0.25) return null
-        tangent = Position(-normal.y, normal.x)
+        ) { x, y ->
+            val normalDotDrift = -x * drift.x + -y * drift.y
+            if (normalDotDrift >= 0.0) return null
+            val headOnCos = -normalDotDrift / length
+            if (!parkedPeer && headOnCos >= 0.25) return null
+            Position(y, -x)
+        }
     }
     val aim = if (parkedPeer) checkNotNull(unit.moveTarget) else (unit.pathPoints.firstOrNull() ?: checkNotNull(unit.moveTarget))
     val toward = UnitContact.subtract(aim, unit.position)

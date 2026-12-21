@@ -110,7 +110,11 @@ internal data class RectangularDeparture(
             ScreenPlane.normalize(direct + 180.0) else direct
     }
 
-    override fun arrival(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double? {
+    override fun arrival(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double? =
+        arrivalHeading(terrain, start, target, from).takeUnless { it.isNaN() }
+
+    /** All valid simulation headings are finite. NaN denotes a blocked leg. */
+    fun arrivalHeading(terrain: HullTerrainGrid, start: Position, target: Position, from: Double): Double {
         val to = headingTowards(start, target, from)
         val reach = shape.boundingRadius
         val minX = minOf(start.x, target.x) - reach
@@ -122,7 +126,7 @@ internal data class RectangularDeparture(
         ) {
             return to
         }
-        val hull = RectangularTerrain(shape, to)
+        val hull = terrain.rectangle(shape, to)
         if (hull.canReach(terrain, start, target) &&
             RectangularTurn.resolve(terrain, shape, start, from, to) == to
         ) {
@@ -133,20 +137,21 @@ internal data class RectangularDeparture(
             val ay = CapsuleGeometry.spineAxisY(shape, from)
             val rx = -ay
             val ry = ax
-            val startHull = RectangularTerrain(shape, from)
+            val startHull = terrain.rectangle(shape, from)
             val maxShift = shape.halfSegment + 2.0
-            for (sign in doubleArrayOf(1.0, -1.0)) {
+            for (side in 0..1) {
+                val sign = if (side == 0) 1.0 else -1.0
                 val leverStart = Position(start.x + rx * sign * maxShift, start.y + ry * sign * maxShift)
                 if (!startHull.canReach(terrain, start, leverStart)) continue
                 if (!UnitContact.poseFits(shape, leverStart, from, terrain)) continue
                 val leverTo = headingTowards(leverStart, target, from)
                 if (!UnitContact.poseFits(shape, leverStart, leverTo, terrain)) continue
                 if (RectangularTurn.resolve(terrain, shape, leverStart, from, leverTo) != leverTo) continue
-                val leverHull = RectangularTerrain(shape, leverTo)
+                val leverHull = terrain.rectangle(shape, leverTo)
                 if (leverHull.canReach(terrain, leverStart, target)) {
                     // The turn offset is not a waypoint. The published leg still starts
                     // at the original center, so its clearance disk must pass as well.
-                    if (!CircularTerrain(shape.capRadius).canReach(terrain, start, target)) return null
+                    if (!CircularTerrain(shape.capRadius).canReach(terrain, start, target)) return Double.NaN
                     return to
                 }
             }
@@ -155,7 +160,7 @@ internal data class RectangularDeparture(
             val direct = ScreenPlane.desired(start, target)
             if (kotlin.math.abs(ScreenPlane.difference(direct, from)) > 100.0) {
                 val revHeading = ScreenPlane.normalize(direct + 180.0)
-                val revHull = RectangularTerrain(shape, revHeading)
+                val revHull = terrain.rectangle(shape, revHeading)
                 if (revHull.canReach(terrain, start, target) &&
                     RectangularTurn.resolve(terrain, shape, start, from, revHeading) == revHeading
                 ) {
@@ -163,7 +168,7 @@ internal data class RectangularDeparture(
                 }
             }
         }
-        return null
+        return Double.NaN
     }
 }
 

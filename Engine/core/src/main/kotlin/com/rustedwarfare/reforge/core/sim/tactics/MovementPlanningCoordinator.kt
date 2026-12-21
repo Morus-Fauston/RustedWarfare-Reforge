@@ -102,24 +102,36 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             if (observer.landingMember?.claimed != null) {
                 val layerUnits = UnitContact.layer(observer)?.let { context.spatialIndex.allInLayer(SpatialLayer.fromContact(it)) } ?: emptyList()
                 val out = ArrayList<MovePlanningOccupant>()
+                // CONTACT requires the saved and current hull to match before
+                // checkFirstSegment. Non-turning hulls ignore moving groups
+                // regardless of which group was saved in the previous slice.
+                val cannotTurn = when (val hull = members.single().hull) {
+                    is RectangularDeparture -> !hull.canTurnInPlace
+                    is HullRoute.Circle -> !hull.canTurnInPlace
+                    null -> false
+                }
                 for (i in 0 until layerUnits.size) {
                     val other = layerUnits[i]
                     if (other.unitId == observer.unitId || !UnitContact.shareLayer(observer, other) || !knowsRouteOccupant(observer, other)) continue
                     val peer = other.landingMember?.group === observer.landingMember?.group
                     val parkedPeer = isParkedPeer(observer, other)
                     val forceStrict = context.spatialIndex.forceStrictHardHull
-                    val copiedOther = if (!peer || parkedPeer || UnitContact.inContact(observer, other, forceStrict)) other.forkCopy() else null
-                    if (copiedOther != null && (!peer || parkedPeer)) {
+                    val segment = (!peer || parkedPeer) &&
+                        !(cannotTurn && other.moveTarget != null && other.landingMember != null)
+                    val obstacle = parkedPeer || (!peer && other.moveTarget == null) ||
+                        UnitContact.inContact(observer, other, forceStrict)
+                    if (!segment && !obstacle) continue
+                    val copiedOther = other.forkCopy()
+                    val pose = movePlanningPose(other)
+                    if (segment) {
                         segmentPeers += MovePlanningOccupant(
-                            copiedOther, movePlanningPose(other),
+                            copiedOther, pose,
                             idle = other.moveTarget == null, obstructsRoute = true,
                         )
                     }
-                    if (copiedOther != null && (parkedPeer || UnitContact.inContact(observer, other, forceStrict) ||
-                            (!peer && other.moveTarget == null))
-                    ) {
+                    if (obstacle) {
                         out += MovePlanningOccupant(
-                            copiedOther, movePlanningPose(other), idle = false, obstructsRoute = true,
+                            copiedOther, pose, idle = false, obstructsRoute = true,
                             fixed = parkedPeer || !context.canDisplaceInContact(other) || !UnitContact.canPushMass(observer, other),
                         )
                     }
@@ -177,14 +189,15 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                     !skippedByFirstSegment
                 if (!addSegmentPeer && !blocksTarget) continue
                 val copiedOther = other.forkCopy()
+                val pose = movePlanningPose(other)
                 if (addSegmentPeer) {
                     segmentPeers += MovePlanningOccupant(
-                        copiedOther, movePlanningPose(other),
+                        copiedOther, pose,
                         idle = otherIdle, obstructsRoute = true,
                     )
                 }
                 if (blocksTarget) {
-                    out += MovePlanningOccupant(copiedOther, movePlanningPose(other), idle = true, obstructsRoute = true, fixed = true)
+                    out += MovePlanningOccupant(copiedOther, pose, idle = true, obstructsRoute = true, fixed = true)
                 }
             }
             out

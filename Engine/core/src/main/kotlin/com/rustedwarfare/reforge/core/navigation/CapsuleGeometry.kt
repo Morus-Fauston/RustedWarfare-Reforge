@@ -27,8 +27,9 @@ internal object CapsuleGeometry {
 
     /** Unit spine vector in world coordinates (`forward` when `length >= width`, `right` when `length < width`). */
     fun spineAxis(shape: MovementCollisionShape.Rectangle, headingDeg: Double): Position {
-        val fwd = ScreenPlane.displacement(headingDeg, 1.0)
-        return if (shape.length >= shape.width) fwd else Position(-fwd.y, fwd.x)
+        val radians = Math.toRadians(headingDeg)
+        return if (shape.length >= shape.width) Position(sin(radians), -cos(radians))
+        else Position(cos(radians), sin(radians))
     }
 
     fun spineAxisX(shape: MovementCollisionShape.Rectangle, headingDeg: Double): Double {
@@ -345,7 +346,13 @@ internal object CapsuleGeometry {
         second: MovementCollisionShape,
         c2: Position,
         h2Deg: Double,
-    ): Position {
+    ): Position = withContactNormal(first, c1, h1Deg, second, c2, h2Deg) { x, y -> Position(x, y) }
+
+    inline fun <T> withContactNormal(
+        first: MovementCollisionShape, c1: Position, h1Deg: Double,
+        second: MovementCollisionShape, c2: Position, h2Deg: Double,
+        consume: (Double, Double) -> T,
+    ): T {
         val ax1: Double; val ay1: Double; val hs1: Double; val r1: Double
         when (first) {
             is MovementCollisionShape.Circle -> { ax1 = 1.0; ay1 = 0.0; hs1 = 0.0; r1 = first.radius }
@@ -367,11 +374,11 @@ internal object CapsuleGeometry {
         val dx = buf[2] - buf[0]
         val dy = buf[3] - buf[1]
         val len = hypot(dx, dy)
-        if (len > 1e-9) return Position(dx / len, dy / len)
+        if (len > 1e-9) return consume(dx / len, dy / len)
         val cDx = c2.x - c1.x
         val cDy = c2.y - c1.y
         val cLen = hypot(cDx, cDy)
-        return if (cLen > 1e-9) Position(cDx / cLen, cDy / cLen) else Position(ax1, ay1)
+        return if (cLen > 1e-9) consume(cDx / cLen, cDy / cLen) else consume(ax1, ay1)
     }
 
     private val tlOut4: ThreadLocal<DoubleArray> = ThreadLocal.withInitial { DoubleArray(4) }
@@ -483,9 +490,8 @@ internal object CapsuleGeometry {
             val rx = -ay
             val ry = ax
             val totalH = hs1 + hs2
-            val localStart = Position(offX * ax + offY * ay, offX * rx + offY * ry)
-            val localDrift = Position(driftX * ax + driftY * ay, driftX * rx + driftY * ry)
-            return roundRectangleEntry(localStart, localDrift, reach, -totalH, totalH, 0.0, 0.0, limit)
+            return roundedBoxEntry(offX * ax + offY * ay, offX * rx + offY * ry,
+                driftX * ax + driftY * ay, driftX * rx + driftY * ry, reach, totalH, 0.0, limit)
         }
 
         // General non-parallel capsule-vs-capsule: rounded parallelogram P + Disk(reach)
@@ -566,14 +572,9 @@ internal object CapsuleGeometry {
         toleranceScale: Double = 0.0,
     ): Boolean {
         val scale = maxOf(
-            boundR,
-            toleranceScale,
-            abs(cx),
-            abs(cy),
-            abs(left),
-            abs(right),
-            abs(top),
-            abs(bottom),
+            maxOf(boundR, toleranceScale),
+            maxOf(abs(cx), abs(cy)),
+            maxOf(maxOf(abs(left), abs(right)), maxOf(abs(top), abs(bottom))),
         )
         val effR = capR - 4.0 * Math.ulp(scale)
         val distSq = PlanningSegmentClearance.segmentDistanceSquaredToRectPrim(
@@ -642,7 +643,7 @@ internal object CapsuleGeometry {
         if (driftX == 0.0 && driftY == 0.0 || limit <= 0.0) return limit
         val startReach = (capR - rounding).coerceAtLeast(0.0)
         if (hs <= 0.0) {
-            return roundRectangleEntry(Position(offX, offY), Position(driftX, driftY), startReach, -hx, hx, -hy, hy, limit)
+            return roundedBoxEntry(offX, offY, driftX, driftY, startReach, hx, hy, limit)
         }
         val reach = capR.coerceAtLeast(0.0)
         val sx = abs(ax) * hs

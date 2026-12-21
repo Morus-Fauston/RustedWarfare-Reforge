@@ -8,25 +8,43 @@ internal class StepCopyPool {
     private val discoveries = ArrayList<LinkedHashMap<Pair<Int, Int>, Long>>()
     private var usedUnbound = 0
 
-    fun begin() { usedUnbound = 0 }
+    private var boundEnd = 0
+    private var shotEnd = 0
+    private var discoveryEnd = 0
+
+    // The previous copy is no longer published. Drop its unused suffix, keeping
+    // the backing arrays and the hot prefix, including stable sparse slot IDs.
+    fun begin() {
+        cells.retireAfter(boundEnd)
+        unbound.retireAfter(usedUnbound)
+        shots.retireAfter(shotEnd)
+        discoveries.retireAfter(discoveryEnd)
+        boundEnd = 0
+        usedUnbound = 0
+        shotEnd = 0
+        discoveryEnd = 0
+    }
 
     fun unit(source: MutableUnit, epoch: Long): MutableUnit {
         val bound = source.slotIndex >= 0
         val buffers = if (bound) cells else unbound
         val i = if (bound) source.slotIndex else usedUnbound++
+        if (bound && i >= boundEnd) boundEnd = i + 1
         if (i >= buffers.size) {
-            val capacity = maxOf(i + 1, 4, buffers.size + buffers.size / 2)
-            while (buffers.size < capacity) buffers.add(UnitBuffer(source))
+            buffers.ensureCapacity(i + 1)
+            while (buffers.size <= i) buffers.add(UnitBuffer(source))
         }
         return buffers[i].overwrite(source, epoch)
     }
 
     fun projectile(i: Int, source: MutableProjectile, slots: UnitSlots, inFlight: Boolean): MutableProjectile {
-        if (i == shots.size) repeat(maxOf(8, shots.size / 2)) { shots.add(source.copy(expansion = null)) }
+        shotEnd = i + 1
+        if (i == shots.size) { shots.add(source.copy(expansion = null)) }
         return shots[i].also { it.copyFrom(source, slots, inFlight) }
     }
 
     fun discovery(i: Int, cells: Map<Pair<Int, Int>, Long>): MutableMap<Pair<Int, Int>, Long> {
+        discoveryEnd = i + 1
         if (i == discoveries.size) discoveries.add(LinkedHashMap())
         // A map-sized opening reveal can leave tens of thousands of empty buckets.
         // LinkedHashMap.clear scans every bucket even for a one-tile delta.
@@ -213,4 +231,8 @@ internal fun FlightRuntime.overwriteFrom(source: FlightRuntime, epoch: Long): Fl
     waterSettled = source.waterSettled
     ownerEpoch = epoch
     return this
+}
+
+internal fun <T> ArrayList<T>.retireAfter(used: Int) {
+    while (size > used) removeAt(lastIndex)
 }

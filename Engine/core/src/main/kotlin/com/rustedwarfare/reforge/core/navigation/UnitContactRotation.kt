@@ -244,11 +244,12 @@ internal fun UnitContact.resolveRotationalSweepAndLeverEscapeImpl(
         val ownPair = unit.definition.pairHardCoreShape(other.definition, forceStrict)
         val otherPair = other.definition.pairHardCoreShape(unit.definition, forceStrict)
         if (posesOverlap(ownPair, unit.position, probeHeading, otherPair, other.position, other.heading)) {
-            val n = CapsuleGeometry.contactNormalFirstToSecond(
+            CapsuleGeometry.withContactNormal(
                 otherPair, other.position, other.heading, ownPair, unit.position, probeHeading,
-            )
-            sumNx += n.x
-            sumNy += n.y
+            ) { x, y ->
+                sumNx += x
+                sumNy += y
+            }
         }
     }
 
@@ -553,11 +554,10 @@ private fun UnitContact.propagateRotationalPushChain(
             if (depth >= UnitContact.MAX_PUSH_DEPTH || translations.isSettled(nb.unitId) || !canPush(curUnit, nb) || !canPushMass(unit, nb)) {
                 return false
             }
-            val nNorm = CapsuleGeometry.contactNormalFirstToSecond(
-                curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading,
-            )
             val extra = maxOf(0.0, -nbClr) + 1e-3
-            val nextPos = Position(nbPos.x + nNorm.x * extra, nbPos.y + nNorm.y * extra)
+            val nextPos = CapsuleGeometry.withContactNormal(
+                curPairShape, curDest, curUnit.heading, nbPairShape, nbPos, nb.heading,
+            ) { x, y -> Position(nbPos.x + x * extra, nbPos.y + y * extra) }
             if (distance(nb.position, nextPos) > allowedStepFor(nb) * 0.98) return false
             shiftedMap[nb.unitId] = nb to nextPos
             queue.addLast(nb to (depth + 1))
