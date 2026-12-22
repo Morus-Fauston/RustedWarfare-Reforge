@@ -5,6 +5,9 @@ import com.rustedwarfare.reforge.client.BuiltInUiThemeId
 import com.rustedwarfare.reforge.client.assets.BundledVisualPipeline
 import com.rustedwarfare.reforge.client.assets.ContentPackChoice
 import com.rustedwarfare.reforge.client.assets.PreparedVisualAssets
+import com.rustedwarfare.reforge.client.assets.ResourceImageLayer
+import com.rustedwarfare.reforge.client.assets.ResourcePackSelectionCodec
+import com.rustedwarfare.reforge.client.assets.PreparedImagePack
 import com.rustedwarfare.reforge.client.assets.ResourceImageComposer
 import com.rustedwarfare.reforge.client.assets.ResourceImagePreparation
 import com.rustedwarfare.reforge.client.assets.ResourcePackMetadata
@@ -44,7 +47,19 @@ class AndroidVisualAssetSettings(
             listOf(BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
         }
 
-    override val initialError: String? = null
+    private val catalog = userSettingsStore.file.resolveSibling("resource-catalog.json")
+    @Volatile private var saved = runCatching {
+        if (Files.isRegularFile(catalog)) {
+            val lines = Files.readAllLines(catalog)
+            ResourcePackSelectionCodec.read(lines[0], lines[1])
+        } else null
+    }
+    override val initialError: String? = saved.exceptionOrNull()?.message
+
+    override fun checkImagePack(path: Path) = PreparedImagePack.readManaged(
+        if (Files.isDirectory(path)) listOf("pack.json", "pack.hjson").map(path::resolve).single { Files.isRegularFile(it) }
+        else path,
+    )
 
     override val initialSelection: VisualAssetSelection
         get() = VisualAssetSelection(
@@ -52,7 +67,8 @@ class AndroidVisualAssetSettings(
             originalDirectory = bundledOriginalVisualsRoot?.takeIf { hasBundledOriginal },
         ).let { sel ->
             val opts = userSettingsStore.effective.allEffectivePackOptions()
-            var cur = sel
+            val stack = saved.getOrNull()
+            var cur = if (stack == null) sel else sel.copy(packs = stack)
             for ((packId, map) in opts) {
                 for ((optId, optVal) in map) {
                     cur = cur.withPackOption(packId, optId, optVal)
@@ -102,9 +118,20 @@ class AndroidVisualAssetSettings(
                 emptyList()
             }
             val baseSounds = cachedBaseSounds
+            val users = normalizedSelection.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }.map { id ->
+                val expected = normalizedSelection.packs.catalog.single { it.id == id }
+                val pack = checkImagePack(expected.manifest)
+                require(pack.catalogEntry == expected)
+                pack to pack.resolveActiveVariant(normalizedSelection.optionsFor(id))
+            }
+            val userLayers = users.map { (pack, variant) ->
+                ResourceImageLayer(pack.metadata, variant.images, pack.identity, pack.sources, pack::verifySources)
+                    .withSounds(variant.sounds, variant.soundEvents)
+            }
+            val patches = users.flatMap { it.second.uiThemePatchesLowToHigh.asReversed() }
             val images = ResourceImageComposer.compose(
                 composedBase.baseImages.withSounds(baseSounds.sounds, baseSounds.events),
-                originalLayers,
+                (userLayers + originalLayers).sortedBy { normalizedSelection.packs.enabled.indexOf(it.metadata.id.value) },
             )
             val sounds = ResourceSoundComposer.compose(images)
             val chosenTheme = BuiltInUiThemeId.fromCodeOrDefault(
@@ -112,7 +139,7 @@ class AndroidVisualAssetSettings(
                 userSettingsStore.effective.themeId,
             )
             val composedTheme = UiThemeComposer.compose(
-                overridesHighToLow = emptyList(),
+                overridesHighToLow = patches,
                 base = UiTheme.builtIn(chosenTheme),
             )
             return composedBase.base
@@ -123,7 +150,7 @@ class AndroidVisualAssetSettings(
                 )
                 .withResourceImages(images)
                 .withResourceSounds(sounds)
-                .withUiTheme(composedTheme, UiThemeAssetResolver(emptyList()), emptyList())
+                .withUiTheme(composedTheme, UiThemeAssetResolver(users.map { it.first.manifest.parent }), patches)
                 .also { it.verifyForPublication() }
         } finally {
             preparationStatus = null
@@ -131,6 +158,16 @@ class AndroidVisualAssetSettings(
     }
 
     override fun applyPrepared(prepared: PreparedVisualAssets) {
+        val packs = prepared.selection.packs
+        Files.createDirectories(catalog.parent)
+        val temp = Files.createTempFile(catalog.parent, ".catalog-", ".tmp")
+        try {
+            Files.write(temp, listOf(ResourcePackSelectionCodec.catalog(packs), ResourcePackSelectionCodec.enabled(packs)))
+            Files.move(temp, catalog, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            saved = Result.success(packs)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
         val chosenThemeCode = prepared.selection
             .optionsFor(VisualAssetSource.PLACEHOLDER.resourcePackId)[UserSettings.BASE_THEME_OPTION_ID]
         if (!chosenThemeCode.isNullOrBlank()) {

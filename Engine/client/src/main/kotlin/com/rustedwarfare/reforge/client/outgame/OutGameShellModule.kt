@@ -315,6 +315,7 @@ internal class OutGameShellModule {
     }
 
     fun syncIfNeeded(
+        activeDisplaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
         stage: Stage,
         stageWidth: Float,
         stageHeight: Float,
@@ -425,39 +426,46 @@ internal class OutGameShellModule {
             dynamicMapBackdrop.zIndex = 0
         }
 
+        fun layout(pageActor: Actor, update: (Float, Float) -> Unit) {
+            val layer = pageActor.parent as? SafePageLayer
+            if (layer != null) {
+                layer.fit(stageWidth, stageHeight, activeDisplaySafeInsets)
+                update(layer.width, layer.height)
+                layer.toFront()
+            } else {
+                update(stageWidth, stageHeight)
+                pageActor.toFront()
+            }
+        }
+
         mainMenuScreen.isVisible = home
         if (home) {
-            mainMenuScreen.updateLayout(stageWidth, stageHeight)
-            mainMenuScreen.toFront()
+            layout(mainMenuScreen, mainMenuScreen::updateLayout)
         }
         if (!mapPicking && mapPickerScreen.isVisible) mapPickerScreen.close()
         mapPickerScreen.isVisible = mapPicking
         if (mapPicking) {
-            mapPickerScreen.updateLayout(stageWidth, stageHeight)
-            mapPickerScreen.toFront()
+            layout(mapPickerScreen, mapPickerScreen::updateLayout)
         }
         skirmishLobbyScreen.isVisible = setup
         if (setup) {
-            skirmishLobbyScreen.updateLayout(stageWidth, stageHeight)
-            skirmishLobbyScreen.toFront()
+            layout(skirmishLobbyScreen, skirmishLobbyScreen::updateLayout)
             UnifiedDropdown.bringOpenDropdownsToFront(stage)
         }
         devTestScenesRelay.isVisible = setup && development && evidenceEnabled
         if (devTestScenesRelay.isVisible) {
-            devTestScenesRelay.setBounds(stageWidth - 18f, stageHeight - 18f, 14f, 14f)
+            devTestScenesRelay.setBounds(stageWidth - activeDisplaySafeInsets.right - 18f, stageHeight - activeDisplaySafeInsets.top - 18f, 14f, 14f)
             devTestScenesRelay.toFront()
         }
         testAndSandboxScreen.isVisible = sandboxPage
         if (sandboxPage) {
             testAndSandboxScreen.editable = editable
-            testAndSandboxScreen.updateLayout(stageWidth, stageHeight)
-            testAndSandboxScreen.toFront()
+            layout(testAndSandboxScreen, testAndSandboxScreen::updateLayout)
             UnifiedDropdown.bringOpenDropdownsToFront(stage)
         }
         matchLoadingScreen.isVisible = loadingActive
         if (loadingActive) {
-            matchLoadingScreen.updateLayout(stageWidth, stageHeight)
-            matchLoadingScreen.toFront()
+            layout(matchLoadingScreen, matchLoadingScreen::updateLayout)
         }
         val showSettingsOverlay = settingsPage || (hasSession && inMatchSettingsOpen)
         settingsScreen.isVisible = showSettingsOverlay
@@ -466,9 +474,8 @@ internal class OutGameShellModule {
             settingsScreen.resourcePackManager.busy = visualState?.let { it.busy && !it.isPreviewBusy } == true
             settingsScreen.contentPackManager.busy = packState.busy
             settingsScreen.refreshPackLists()
-            settingsScreen.updateLayout(stageWidth, stageHeight)
+            layout(settingsScreen, settingsScreen::updateLayout)
             if (!hasSession) {
-                settingsScreen.toFront()
                 UnifiedDropdown.bringOpenDropdownsToFront(stage)
             }
         }

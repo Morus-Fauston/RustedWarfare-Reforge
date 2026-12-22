@@ -135,7 +135,18 @@ class PackageAndroidApkTest(unittest.TestCase):
             version_code=84900,
             version_name="0.8.49",
         )
-        self.assertIn(":android:assembleDebug", pub_cmd)
+        self.assertIn(":android:assembleRelease", pub_cmd)
+        self.assertEqual("release", pkg.parse_args([]).variant)
+        self.assertEqual("profileable", pkg.parse_args(["--profileable"]).variant)
+        self.assertEqual("debug", pkg.parse_args(["--debug"]).variant)
+        with self.assertRaises(SystemExit):
+            pkg.parse_args(["--profileable", "--debug"])
+        with self.assertRaises(SystemExit):
+            pkg.parse_args(["--abi", "other"])
+        cmd = pkg.build_gradle_command(gradlew, private_visuals_dir=None, version_code=None, version_name=None,
+                                       variant="profileable", abi="arm64-v8a")
+        self.assertIn(":android:assembleProfileable", cmd)
+        self.assertIn("-PandroidAbi=arm64-v8a", cmd)
         self.assertFalse(any(a.startswith("-PprivateOriginalVisualsDir=") for a in pub_cmd))
         self.assertIn("-PandroidVersionCode=84900", pub_cmd)
         self.assertIn("-PandroidVersionName=0.8.49", pub_cmd)
@@ -234,6 +245,13 @@ class PackageAndroidApkTest(unittest.TestCase):
         protected = verify_mod.load_protected_original_hashes(repo_root)
         self.assertGreaterEqual(len(protected), 886)
 
+        table = ""
+        for name in ("ic_launcher_background", "ic_launcher_foreground", "ic_launcher_monochrome"):
+            table += f"resource 0x100 drawable/{name}\n () (file) res/drawable/{name}.xml\n"
+        for name in ("ic_launcher", "ic_launcher_round"):
+            table += f"resource 0x101 mipmap/{name}\n (anydpi) (file) res/mipmap-anydpi-v26/{name}.xml\n"
+            for density in pkg.EXPECTED_LAUNCHER_MIPMAP_DENSITIES:
+                table += f" ({density}) (file) res/mipmap-{density}-v4/{name}.png\n"
         good_badging = (
             "package: name='com.rustedwarfare.reforge.android' versionCode='85300' versionName='0.8.53'\n"
             "launchable-activity: name='com.rustedwarfare.reforge.android.AndroidLauncher'\n"
@@ -261,10 +279,10 @@ class PackageAndroidApkTest(unittest.TestCase):
                     zf.writestr(f"lib/{abi}/libgdx.so", b"so")
                 _add_fake_launcher_icons(zf)
 
-            with mock.patch.object(
+            with mock.patch.object(verify_mod, "verify_delivery", return_value={"abis": pkg.ABIS}), mock.patch.object(
                 verify_mod.subprocess,
                 "run",
-                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging, stderr=""),
+                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging + table, stderr=""),
             ):
                 res = verify_mod.verify(apk, Path("aapt2"), repo_root=repo_root)
                 self.assertTrue(res["passed"], res)
@@ -276,10 +294,10 @@ class PackageAndroidApkTest(unittest.TestCase):
 
             # Inject a fake collision entry whose hash matches a protected original asset
             sample_hash = next(iter(protected))
-            with mock.patch.object(
+            with mock.patch.object(verify_mod, "verify_delivery", return_value={"abis": pkg.ABIS}), mock.patch.object(
                 verify_mod.subprocess,
                 "run",
-                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging, stderr=""),
+                return_value=subprocess.CompletedProcess(["aapt2"], 0, stdout=good_badging + table, stderr=""),
             ), mock.patch.object(
                 verify_mod,
                 "load_protected_original_hashes",
@@ -317,20 +335,26 @@ class PackageAndroidApkTest(unittest.TestCase):
                 recorded_cmds.append(list(cmd))
                 if ":android:assembleDebug" in cmd:
                     # Produce a broken APK (missing bundled-original-visuals.zip) to trigger validation failure
-                    with zipfile.ZipFile(built_apk, "w") as zf:
+                    target = built_apk
+                    for flag in cmd:
+                        if flag.startswith("-PprivateBuildId="):
+                            target = engine / "android/build" / flag.partition("=")[2] / "outputs/apk/debug/android-debug.apk"
+                            target.parent.mkdir(parents=True)
+                    with zipfile.ZipFile(target, "w") as zf:
                         for i in range(pkg.EXPECTED_MIN_WAV_COUNT):
                             zf.writestr(f"sounds/s{i:02d}.wav", b"RIFF")
                         _add_fake_launcher_icons(zf)
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with (
+                mock.patch.object(pkg, "verify_package"),
                 mock.patch.object(pkg, "stage_private_original_visuals", return_value={"units": 1, "visual_files": 1, "skirmish_maps": 0}),
                 mock.patch.object(pkg, "verify_apk_badging", return_value="package: name='com.rustedwarfare.reforge.android' versionCode='1' versionName='0.1.0'"),
                 mock.patch.object(pkg.subprocess, "run", side_effect=fake_run),
             ):
                 with self.assertRaises(RuntimeError):
                     pkg.main([
-                        "--repo", str(repo),
+                        "--repo", str(repo), "--debug",
                         "--original-assets", str(orig_dir),
                         "--output", str(out_dir),
                         "--android-sdk", str(sdk),
@@ -344,6 +368,90 @@ class PackageAndroidApkTest(unittest.TestCase):
             self.assertTrue(any(a.startswith("-PprivateOriginalVisualsDir=") for a in assemble_cmds[0]))
             self.assertFalse(any(a.startswith("-PprivateOriginalVisualsDir=") for a in assemble_cmds[1]))
             self.assertTrue(any("--stop" in c for c in recorded_cmds))
+
+    def test_signing_rejects_checkout_temp_and_partial_overrides(self) -> None:
+        repo = Path(__file__).resolve().parents[2]
+        for target in (repo / "test.p12", Path(tempfile.gettempdir()) / "test.p12"):
+            with self.assertRaises(ValueError):
+                pkg.check_key_location(target, repo)
+        with mock.patch.dict(os.environ, {pkg.SIGN_ALIAS: "local"}, clear=True), self.assertRaises(ValueError):
+            pkg.signing_identity(repo)
+
+    def test_art_profile_rejects_empty_corrupt_and_dex_mismatch(self) -> None:
+        import runpy
+        import struct
+        import zlib
+        verify = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/verify_release.py"))
+
+        def compressed(header, payload):
+            body = zlib.compress(payload)
+            return header + struct.pack("<II", len(payload), len(body)) + body
+
+        profile = compressed(b"pro\000010\0\1", struct.pack("<HHIII", 11, 0, 4, 42, 0) + b"classes.dex" + bytes(4))
+        meta = compressed(b"prm\000002\0\1\0", struct.pack("<HH", 0, 11) + b"classes.dex" + bytes(6))
+        for prof, metadata in ((b"", meta), (profile[:-1], meta), (profile, b""), (profile, meta)):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                archive.writestr("classes.dex", bytes(112))
+                archive.writestr("assets/dexopt/baseline.prof", prof)
+                archive.writestr("assets/dexopt/baseline.profm", metadata)
+            with zipfile.ZipFile(buf) as archive, self.assertRaises(ValueError):
+                verify["check_profiles"](archive)
+
+    def test_reflection_pool_requires_executable_direct_no_arg_constructor(self):
+        import runpy
+        import struct
+        release = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/verify_release.py"))
+        owner = "com/badlogic/gdx/graphics/g2d/GlyphLayout$GlyphRun"
+
+        def sample(*, direct=1, flags=1, code=240, instructions=1, parameters=0):
+            # One class, one method. Keep the method id even when its definition is missing.
+            data = bytearray(400)
+            data[:8] = b"dex\n035\0"
+            struct.pack_into("<I", data, 32, len(data))
+            struct.pack_into("<12I", data, 56, 3, 112, 2, 124, 1, 132, 0, 0, 1, 144, 1, 152)
+            struct.pack_into("<3I", data, 112, 280, 355, 360)
+            for pos, value in [(280, "L" + owner + ";"), (355, "V"), (360, "<init>")]:
+                data[pos:pos+1+len(value)] = bytes([len(value)]) + value.encode()
+            struct.pack_into("<5I", data, 124, 0, 1, 1, 1, parameters)
+            struct.pack_into("<HHI", data, 144, 0, 0, 2)
+            struct.pack_into("<I", data, 152+24, 200)
+            data[200:209] = bytes([0, 0, direct, 1-direct, 0, 128+flags, 128, 4, code % 128 + 128])
+            data[209] = code // 128
+            struct.pack_into("<I", data, 220, 1)
+            struct.pack_into("<HHHHIIH", data, 240, 1, 1, 0, 0, 0, instructions, 14)
+            return bytes(data)
+
+        verify = release["verify_pool_constructors"]
+        verify([sample()], {owner})
+        for invalid in ([], [sample(direct=0)], [sample(flags=8)], [sample(code=0)],
+                        [sample(instructions=0)], [sample(parameters=220)], [sample(instructions=200)]):
+            with self.assertRaisesRegex(ValueError, "GlyphRun"):
+                verify(invalid, {owner})
+
+    def test_compiled_game_category_belongs_to_application(self):
+        import runpy
+        check = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/android/tools/verify_apk.py"))
+        game = "A: android:appCategory(0x01010545)=0\nA: android:isGame(0x010103f4)=true\n"
+        def verify(xml):
+            with mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout="E: application\n" + xml)):
+                check["verify_variant"](Path("game.apk"), Path("aapt2"), "release")
+        verify(game)
+        for invalid in ("", "E: activity\n" + game, game.replace("=0", "=1"), game.replace("true", "false")):
+            with self.assertRaises(ValueError):
+                verify(invalid)
+
+    def test_signature_verification_requires_both_schemes_and_single_identity(self) -> None:
+        import runpy
+        verify = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/android/tools/verify_apk.py"))
+        v2 = "Verified using v2 scheme (APK Signature Scheme v2): true\n"
+        v3 = "Verified using v3 scheme (APK Signature Scheme v3): true\n"
+        cert = "Signer #1 certificate SHA-256 digest: " + "a" * 64 + "\n"
+        for report in (v2 + cert, v3 + cert, v2 + v3, v2 + v3 + cert + cert):
+            with mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout=report)), self.assertRaises(ValueError):
+                verify["verify_signature"](Path("x.apk"), Path("aapt2"), True)
+        with mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout=v2 + v3 + cert)):
+            self.assertEqual("a" * 64, verify["verify_signature"](Path("x.apk"), Path("aapt2"), True))
 
     def test_one_click_bat_crlf_and_safe_cmd_argument_forwarding(self) -> None:
         bat = Path(__file__).resolve().parent / "一键打包安卓版.bat"

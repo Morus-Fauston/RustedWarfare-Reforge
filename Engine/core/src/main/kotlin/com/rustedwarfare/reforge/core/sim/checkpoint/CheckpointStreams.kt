@@ -8,15 +8,19 @@ private const val MAX_ENTRIES = 1_000_000
 private const val MAX_STRING_BYTES = 1 shl 20
 
 /** Integers are big-endian. Callers supply lists and maps in deterministic order. */
-class CheckpointWriter internal constructor(private val out: DataOutputStream) {
+class CheckpointWriter internal constructor(
+    private val out: DataOutputStream,
+    private val buffer: SaveEnvelope.PayloadBuffer? = null,
+) {
     internal fun block(bytes: ByteArray, length: Int) = out.write(bytes, 0, length)
-    fun int(value: Int) = out.writeInt(value)
-    fun long(value: Long) = out.writeLong(value)
+    fun int(value: Int) = if (buffer == null) out.writeInt(value) else buffer.putInt(value)
+    fun long(value: Long) = if (buffer == null) out.writeLong(value) else buffer.putLong(value)
     fun double(value: Double) = long(value.toRawBits())
     fun float(value: Float) = int(value.toRawBits())
-    fun boolean(value: Boolean) = out.writeBoolean(value)
+    fun boolean(value: Boolean) = if (buffer == null) out.writeBoolean(value) else buffer.write(if (value) 1 else 0)
     fun string(value: String) {
         require(value.length <= MAX_STRING_BYTES)
+        if (buffer?.tryAscii(value) == true) return
         val bytes = value.encodeToByteArray(throwOnInvalidSequence = true)
         require(bytes.size <= MAX_STRING_BYTES)
         int(bytes.size)

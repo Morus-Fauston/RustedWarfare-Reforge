@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.client.session
 import com.badlogic.gdx.graphics.Color
+import com.rustedwarfare.reforge.client.render.BuildingGhostProjection
+import com.rustedwarfare.reforge.client.render.BuildingGhostProjection.GhostTint
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import kotlin.math.abs
 import kotlin.math.max
@@ -50,19 +52,54 @@ internal object MatchPlayerColors {
     /** 纯绿通道判定阈值（与原版 `pureGreenTeamColor.frag` 一致，兼容缩小时线性过滤偏差）。 */
     const val PURE_GREEN_THRESHOLD: Float = 0.04f
 
-    const val UNIFORM_PLAYER_COLOR: String = "u_playerColor"
+    // SpriteBatch packs ordinary Color values with even alpha bytes. Small odd bytes are
+    // finite ABGR floats and carry a material index. RGB retains all 24 owner bits.
+    val materials = with(BuildingGhostProjection) {
+        listOf(
+            GhostTint(1f, 1f, 1f, 1f), GhostTint(1f, 1f, 1f, 0.45f),
+            GhostTint(0.36f, 0.62f, 0.92f, 0.62f), GhostTint(0.36f, 0.62f, 0.92f, 0.45f * 0.62f),
+            BLUEPRINT_UNSELECTED_TINT, BLUEPRINT_SELECTED_TINT, QUEUED_GHOST_TINT,
+            PREVIEW_CLEAR_TINT, PREVIEW_BLOCKED_TINT, PREVIEW_UNEXPLORED_TINT, RUIN_NORMAL_TINT, RUIN_REBUILD_TINT,
+        )
+    }
+
+    fun teamVertex(rgb: Int, tint: GhostTint): Float {
+        val index = materials.indexOf(tint)
+        require(index in 0..62)
+        return Float.fromBits((Integer.reverseBytes(rgb) ushr 8) or ((index * 2 + 1) shl 24))
+    }
+
+    private val decodeTint = materials.mapIndexed { i, tint ->
+        val bits = Color.toFloatBits(tint.r, tint.g, tint.b, tint.a).toRawBits()
+        val rgba = (0..3).joinToString { ((bits ushr (it * 8)) and 255).toString() + ".0" }
+        "if (code == ${2 * i + 1}.0) v_color = vec4($rgba) / vec4(255.0, 255.0, 255.0, 254.0);"
+    }.joinToString("\n")
 
     val VERTEX_SHADER: String = """
         attribute vec4 ${ShaderProgram.POSITION_ATTRIBUTE};
         attribute vec4 ${ShaderProgram.COLOR_ATTRIBUTE};
         attribute vec2 ${ShaderProgram.TEXCOORD_ATTRIBUTE}0;
         uniform mat4 u_projTrans;
-        varying vec4 v_color;
+        #ifdef GL_ES
+        #define LOWP lowp
+        #define TEAM_PRECISION mediump
+        #else
+        #define LOWP
+        #define TEAM_PRECISION
+        #endif
+        varying LOWP vec4 v_color;
+        varying TEAM_PRECISION vec4 v_team;
         varying vec2 v_texCoords;
 
         void main() {
+            float code = floor(${ShaderProgram.COLOR_ATTRIBUTE}.a * 255.0 + 0.5);
+            float team = mod(code, 2.0);
+            v_team = vec4(${ShaderProgram.COLOR_ATTRIBUTE}.rgb, team);
             v_color = ${ShaderProgram.COLOR_ATTRIBUTE};
-            v_color.a = v_color.a * (255.0 / 254.0);
+            v_color.a = ${ShaderProgram.COLOR_ATTRIBUTE}.a * (255.0 / 254.0);
+            if (team > 0.5) {
+                $decodeTint
+            }
             v_texCoords = ${ShaderProgram.TEXCOORD_ATTRIBUTE}0;
             gl_Position = u_projTrans * ${ShaderProgram.POSITION_ATTRIBUTE};
         }
@@ -71,21 +108,23 @@ internal object MatchPlayerColors {
     val FRAGMENT_SHADER: String = """
         #ifdef GL_ES
         #define LOWP lowp
+        #define TEAM_PRECISION mediump
         precision mediump float;
         #else
         #define LOWP
+        #define TEAM_PRECISION
         #endif
         varying LOWP vec4 v_color;
         varying vec2 v_texCoords;
         uniform sampler2D u_texture;
-        uniform vec4 $UNIFORM_PLAYER_COLOR;
+        varying TEAM_PRECISION vec4 v_team;
 
         void main() {
             vec4 color = texture2D(u_texture, v_texCoords);
-            if (color.g > 0.0 && abs(color.r - color.b) <= 0.04) {
+            if (v_team.a > 0.5 && color.g > 0.0 && abs(color.r - color.b) <= 0.04) {
                 float lightness = color.r;
                 float greenness = max(0.0, color.g - lightness);
-                color.rgb = clamp(lightness + $UNIFORM_PLAYER_COLOR.rgb * greenness, 0.0, 1.0);
+                color.rgb = clamp(lightness + v_team.rgb * greenness, 0.0, 1.0);
             }
             gl_FragColor = color * v_color;
         }

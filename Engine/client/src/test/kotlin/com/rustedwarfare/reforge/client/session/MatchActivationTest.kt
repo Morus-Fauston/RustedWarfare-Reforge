@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client.session
 
+import com.rustedwarfare.reforge.client.themedActivation
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.test.*
@@ -27,7 +28,9 @@ class MatchActivationTest {
             if (fail == name) throw IOException(name)
         }
         if (fail == "identity") throw IOException("identity")
-        Activation(
+        themedActivation(
+            preloadFonts = { events += "fonts" },
+            prepareTheme = { assertEquals("new", active); events += "theme" },
             install = { active = "new" },
             retire = { assertEquals("new", active); events += "close-old" },
             announce = {
@@ -73,7 +76,7 @@ class MatchActivationTest {
         assertEquals(ActivationResult.ACTIVE, launch.activate(current.generation, ready))
         assertEquals(ActivationResult.STALE, launch.activate(current.generation, ready))
         ready.close()
-        assertEquals(listOf("close-old", "load-ready"), events)
+        assertEquals(listOf("close-old", "theme", "fonts", "load-ready"), events)
     }
 
     @Test fun postCommitFailurePropagatesWithoutRollingBackOrClosingTheNewMatch() {
@@ -85,6 +88,6 @@ class MatchActivationTest {
         assertEquals("write", failure.message)
         assertEquals(request.generation, launch.generation)
         assertEquals("new", active)
-        assertEquals(listOf("close-old"), events)
+        assertEquals(listOf("close-old", "theme", "fonts"), events)
     }
 }

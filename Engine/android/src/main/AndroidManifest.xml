@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
+        android:appCategory="game"
+        android:isGame="true"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -8,6 +10,7 @@
         android:supportsRtl="true">
         <activity
             android:name=".AndroidLauncher"
+            android:launchMode="singleTop"
             android:exported="true"
             android:theme="@style/ReforgeTheme"
             android:screenOrientation="landscape"
@@ -16,6 +19,78 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" />
+                <data android:pathPattern=".*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\.zip" />
+                <data android:pathPattern=".*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\..*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.rwrereplay" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.rwmod" />
+                <data android:pathPattern=".*\\.zip" />
+                <data android:pathPattern=".*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\..*\\.rwrereplay" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.rwrereplay" />
+            </intent-filter>
+            <!-- Document providers may expose an opaque numeric ID. Check DISPLAY_NAME before opening. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-rwmod" />
+                <data android:mimeType="application/x-tmx" />
+                <data android:mimeType="application/x-rwrereplay" />
+            </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".Benchmark"
+            android:targetActivity=".AndroidLauncher"
+            android:permission="android.permission.DUMP"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.rustedwarfare.reforge.android.BENCHMARK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <provider
+            android:name=".DiagnosticProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

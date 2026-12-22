@@ -48,20 +48,63 @@ internal object SaveEnvelope {
         data.writeInt(bytes.size)
         data.write(bytes)
         val compressed = ByteArrayOutputStream()
-        val gzip = object : GZIPOutputStream(LimitedOutput(compressed, MAX_COMPRESSED), 65536) {
-            init { def.setLevel(java.util.zip.Deflater.BEST_SPEED) }
-        }
-        LimitedOutput(gzip, MAX_RAW).use { sink ->
-            val block = PayloadBuffer(sink)
-            CheckpointWriter(DataOutputStream(block)).encode()
-            block.drain()
-        }
+        compress(compressed, ByteArray(8192), encode)
         data.writeInt(compressed.size())
         compressed.writeTo(data)
         data.writeInt(crc.value.toInt())
         digest.on(false)
         data.write(hash.digest())
         data.flush()
+    }
+
+    private fun compress(compressed: OutputStream, buffer: ByteArray, encode: CheckpointWriter.() -> Unit) {
+        val gzip = object : GZIPOutputStream(LimitedOutput(compressed, MAX_COMPRESSED), 65536) {
+            init { def.setLevel(java.util.zip.Deflater.BEST_SPEED) }
+        }
+        LimitedOutput(gzip, MAX_RAW).use { sink ->
+            val block = PayloadBuffer(sink, buffer)
+            CheckpointWriter(DataOutputStream(block), block).encode()
+            block.drain()
+        }
+    }
+
+    /** Recorder-owned scratch. Only the trimmed, sealed byte array can escape. */
+    internal class AnchorBuffer {
+        private val payload = ByteArray(8192)
+        private var stream = AnchorStream()
+
+        fun encode(header: SaveSlotHeader, write: CheckpointWriter.() -> Unit): ByteArray {
+            val bytes = header.encode()
+            require(bytes.size in 1..MAX_HEADER)
+            stream.reset()
+            val data = DataOutputStream(stream)
+            data.writeLong(MAGIC)
+            data.writeInt(FORMAT)
+            data.writeInt(bytes.size)
+            data.write(bytes)
+            data.writeInt(0)
+            val offset = stream.size()
+            try {
+                compress(stream, payload, write)
+                return stream.seal(offset)
+            } finally {
+                if (stream.size() > 2 shl 20) stream = AnchorStream()
+            }
+        }
+    }
+
+    private class AnchorStream : ByteArrayOutputStream(128 * 1024) {
+        fun seal(offset: Int): ByteArray {
+            val out = ByteBuffer.wrap(buf)
+            out.putInt(offset - 4, count - offset)
+            val crc = CRC32()
+            crc.update(buf, 0, count)
+            DataOutputStream(this).writeInt(crc.value.toInt())
+            val hash = MessageDigest.getInstance("SHA-256")
+            hash.update(buf, 0, count)
+            write(hash.digest())
+            return toByteArray()
+        }
     }
 
     private class Header(val value: SaveSlotHeader, val length: Int)
@@ -124,9 +167,33 @@ internal object SaveEnvelope {
 
     // A committed checkpoint has exactly one writer. Batch its many small scalar writes
     // without taking a BufferedOutputStream monitor per field on the simulation thread.
-    private class PayloadBuffer(private val sink: OutputStream) : OutputStream() {
-        private val bytes = ByteArray(8192)
+    internal class PayloadBuffer(private val sink: OutputStream, private val bytes: ByteArray) : OutputStream() {
         private var used = 0
+
+        init { require(bytes.size >= 8) }
+
+        fun putInt(value: Int) {
+            if (bytes.size - used < 4) drain()
+            bytes[used++] = (value ushr 24).toByte()
+            bytes[used++] = (value ushr 16).toByte()
+            bytes[used++] = (value ushr 8).toByte()
+            bytes[used++] = value.toByte()
+        }
+
+        fun putLong(value: Long) {
+            if (bytes.size - used < 8) drain()
+            putInt((value ushr 32).toInt())
+            putInt(value.toInt())
+        }
+
+        fun tryAscii(value: String): Boolean {
+            if (value.length > bytes.size) return false
+            for (i in value.indices) if (value[i].code > 127) return false
+            putInt(value.length)
+            if (bytes.size - used < value.length) drain()
+            for (i in value.indices) bytes[used++] = value[i].code.toByte()
+            return true
+        }
 
         override fun write(b: Int) {
             if (used == bytes.size) drain()

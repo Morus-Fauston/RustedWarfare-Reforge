@@ -193,7 +193,7 @@ tasks.register("printTestMemoryBudget") {
 val runtimeChecks = listOf("core", "client", "pc", "android", "research").map { module ->
     val target = project(":$module")
     val scopes = if (module == "android") {
-        listOf("debugRuntimeClasspath", "releaseRuntimeClasspath")
+        listOf("debugRuntimeClasspath", "releaseRuntimeClasspath", "profileableRuntimeClasspath")
     } else {
         listOf("runtimeClasspath")
     }

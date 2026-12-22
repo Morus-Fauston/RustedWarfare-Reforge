@@ -5,6 +5,8 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.rustedwarfare.reforge.client.BootstrapScreen.StartupPage
 import java.nio.file.Path
+import com.badlogic.gdx.Gdx
+import com.rustedwarfare.reforge.client.hud.HudActionTooltipModel
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.diagnostics.*
@@ -23,11 +25,17 @@ internal class BootstrapHostPortAdapter(
     override val touchControls: Boolean get() = screen.effectiveTouchControls
     override val deviceFormFactor: DeviceFormFactor get() = screen.effectiveDeviceFormFactor
     override val isAndroidPlatform: Boolean get() = screen.isAndroidPlatform
+    override fun shareDiagnostics(path: Path) {
+        if (screen.isAndroidPlatform) requireNotNull(screen.shareDiagnostics).invoke(path)
+        else Gdx.app.clipboard.contents = path.toAbsolutePath().toString()
+    }
+    override fun chooseExternalFile() = screen.chooseExternalFile()
     override val development: Boolean get() = screen.developmentFlag
     override val evidence: ClientEvidence get() = screen.clientEvidence
     override val soundFactory: PlaybackSoundFactory get() = screen.soundFactoryForHost
     override val uiAudio: ClientUiAudioRouter get() = screen.uiAudio
     override val hotspotProfiler: LiveHotspotProfiler get() = screen.hotspotProfiler
+    override val environment get() = screen.environment
     override val diagnosticsDirectory: Path? get() = screen.diagnosticsDirectory
     override val hotspotSummaryPath: Path? get() = screen.hotspotSummaryPathForHost
     override val isHostPaused: Boolean get() = screen.paused
@@ -39,7 +47,7 @@ internal class BootstrapHostPortAdapter(
     override fun fallbackFont(): BitmapFont = screen.themeController.fallbackFont ?: screen.skin.getFont("default")
     override fun commandIcon(name: String): TextureRegion? = screen.themeController.commandIcons?.icon(name)
     override fun effectiveAudioVolume(): Float = effectiveAudioVolumeProvider()
-    override fun currentUserSettings(): UserSettings = screen.effectiveSettingsStore.effective
+    override fun currentUserSettings(): UserSettings = screen.benchmark.userSettings()
     override fun updateUserSettings(transform: (UserSettings) -> UserSettings) {
         screen.effectiveSettingsStore.update(transform)
     }
@@ -53,7 +61,7 @@ internal class BootstrapHostPortAdapter(
             }
         )
     override fun inMatchSettingsActor(): Actor? =
-        if (screen.outGameShell.screensInitialized) screen.outGameShell.settingsScreen else null
+        if (screen.outGameShell.screensInitialized) screen.outGameShell.settingsScreen.parent else null
     override fun requestRestartMatch() = screen.launchCoordinator.requestLoad()
     override fun requestLeaveMatch() = screen.launchCoordinator.leaveMatch()
     override fun openInMatchSettings() = onOpenInMatchSettings()
@@ -145,3 +153,11 @@ internal object BootstrapStartupRouter {
         }
     }
 }
+
+internal fun BootstrapScreen.collectHudPerfCounters(): Map<String, Long> = mapOf(
+    "hudLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudOverlay.layoutRecomputeCountForTest else 0L),
+    "actionLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudActionPanel.layoutRecomputeCountForTest else 0L),
+    "tooltipConstructions" to HudActionTooltipModel.constructedCountForTest,
+    "toFrontCalls" to inGameScreen.toFrontCallCountForTest,
+    "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
+)

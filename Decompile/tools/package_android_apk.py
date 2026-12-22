@@ -9,7 +9,7 @@ Supports two clean editions from the same script:
       `-PprivateOriginalVisualsDir=...`, validates `assets/bundled-original-visuals.zip`
       (including nested `manifest.json`) and all packaged WAV sounds BEFORE copying to
       the output destination, removes the temp staging directory, and restores a clean
-      public `android-debug.apk` in the Gradle build output by default (including on error).
+      public variant in the Gradle build output (including on error).
   - Public self-owned distribution build (`--public`, or default when `--original-assets` is omitted):
       Builds a strictly self-owned Android APK without any third-party/original assets
       and runs `Engine/android/tools/verify_apk.py` to enforce `no_original_sandbox_assets`
@@ -29,6 +29,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -340,9 +341,7 @@ def stage_private_original_visuals(repo: Path, original_game_dir: Path, out_dir:
             raise RuntimeError(f"Source image dimension mismatch: {rel_path}")
         loaded_sources[sid] = img
 
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=False)
 
     all_recipes: dict[str, Any] = {}
     all_recipes.update(unit_outputs)
@@ -398,14 +397,92 @@ def stage_private_original_visuals(repo: Path, original_game_dir: Path, out_dir:
     }
 
 
+SIGN_PATH = "RWRE_ANDROID_KEYSTORE_PATH"
+SIGN_ALIAS = "RWRE_ANDROID_KEY_ALIAS"
+STORE_PASS = "RWRE_ANDROID_KEYSTORE_PASSWORD"
+KEY_PASS = "RWRE_ANDROID_KEY_PASSWORD"
+ABIS = ("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+
+
+def check_key_location(path: Path, repo: Path) -> Path:
+    target = path.expanduser().resolve()
+    if target.is_relative_to(repo.resolve()) or target.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        raise ValueError("Use a persistent signing directory outside the workspace and temporary directories")
+    if any((parent / ".git").exists() for parent in (target, *target.parents)):
+        raise ValueError("Signing credentials cannot be kept in a checkout")
+    return target
+
+
+def signing_identity(repo: Path) -> tuple[Path, str, str, str]:
+    """Read an explicit signing identity or initialize the user-local identity once.
+
+    Overrides: RWRE_ANDROID_KEYSTORE_PATH, RWRE_ANDROID_KEY_ALIAS and
+    RWRE_ANDROID_KEYSTORE_PASSWORD, optionally RWRE_ANDROID_KEY_PASSWORD.
+    """
+    supplied = os.environ
+    if any(k in supplied for k in (SIGN_PATH, SIGN_ALIAS, STORE_PASS, KEY_PASS)):
+        if not all(supplied.get(k) for k in (SIGN_PATH, SIGN_ALIAS, STORE_PASS)):
+            raise ValueError("Incomplete Android signing environment")
+        key = check_key_location(Path(supplied[SIGN_PATH]), repo)
+        if not key.is_file():
+            raise FileNotFoundError("Configured signing keystore is missing")
+        password = supplied[STORE_PASS]
+        return key, supplied[SIGN_ALIAS], password, supplied.get(KEY_PASS) or password
+
+    config = Path(supplied["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / ".config"
+    directory = check_key_location(config / "rw-reforge-signing", repo)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = directory / "android.p12"
+    secret = directory / "store.pass"
+    alias = "rw-reforge"
+    if key.is_symlink() or secret.is_symlink():
+        raise ValueError("Signing files must be regular files")
+    if key.exists() or secret.exists():
+        if not (key.is_file() and secret.is_file()):
+            raise ValueError("Incomplete signing identity. Restore it from the original backup")
+        password = secret.read_text("ascii").strip()
+        if not password:
+            raise ValueError("Empty signing secret")
+    else:
+        password = secrets.token_urlsafe(36)
+        with os.fdopen(os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="ascii") as out:
+            out.write(password)
+        subprocess.run([
+            "keytool", "-genkeypair", "-noprompt", "-keystore", str(key), "-storetype", "PKCS12",
+            "-alias", alias, "-keyalg", "RSA", "-keysize", "3072", "-validity", "10000",
+            "-dname", "CN=RW Reforge local build", "-storepass:env", STORE_PASS,
+        ], check=True, env={**os.environ, STORE_PASS: password}, stdin=subprocess.DEVNULL)
+        if os.name != "nt":
+            key.chmod(0o600)
+    return key, alias, password, password
+
+
+def sign_apk(repo: Path, aapt2: Path, source: Path, output: Path) -> None:
+    key, alias, password, key_password = signing_identity(repo)
+    subprocess.run([
+        "java", "-jar", str(aapt2.parent / "lib/apksigner.jar"), "sign", "--ks", str(key),
+        "--ks-key-alias", alias, "--ks-pass", "env:" + STORE_PASS, "--key-pass", "env:" + KEY_PASS,
+        "--v2-signing-enabled", "true", "--v3-signing-enabled", "true", "--v4-signing-enabled", "false",
+        "--out", str(output), str(source),
+    ], env={**os.environ, STORE_PASS: password, KEY_PASS: key_password}, check=True, stdin=subprocess.DEVNULL)
+
+
+
 def build_gradle_command(
     gradlew: Path,
     *,
     private_visuals_dir: Path | None,
     version_code: int | None,
     version_name: str | None,
+    variant: str = "release",
+    abi: str | None = None,
 ) -> list[str]:
-    cmd = [str(gradlew), ":android:assembleDebug"]
+    if variant not in ("debug", "release", "profileable") or abi not in (None, *ABIS):
+        raise ValueError("Invalid Android variant or ABI")
+    cmd = [str(gradlew), ":android:assemble" + variant.capitalize(), ":core:testFixturesJar",
+           ":client:testFixturesJar", "verifyRuntimePurity", "--max-workers=4"]
+    if abi:
+        cmd.append(f"-PandroidAbi={abi}")
     if private_visuals_dir is not None:
         cmd.append(f"-PprivateOriginalVisualsDir={private_visuals_dir}")
     if version_code is not None:
@@ -420,7 +497,7 @@ def _has_packaged_res(names: set[str], folder_prefix: str, filename: str) -> boo
     return any(pat.match(n) for n in names)
 
 
-def validate_apk_archive(apk_path: Path, *, expect_original: bool) -> dict[str, Any]:
+def validate_apk_archive(apk_path: Path, *, expect_original: bool, aapt2: Path | None = None) -> dict[str, Any]:
     if not apk_path.is_file():
         raise RuntimeError(f"APK file not found: {apk_path}")
     with zipfile.ZipFile(apk_path, "r") as zf:
@@ -437,7 +514,14 @@ def validate_apk_archive(apk_path: Path, *, expect_original: bool) -> dict[str, 
             for fname in EXPECTED_LAUNCHER_MIPMAP_NAMES:
                 if not _has_packaged_res(names, f"mipmap-{density}", fname):
                     missing_icons.append(f"res/mipmap-{density}/{fname}")
-        if missing_icons:
+        if missing_icons and aapt2:
+            # Physical resource paths may be shortened. Verify their logical names and densities.
+            import runpy
+            verifier = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/android/tools/verify_apk.py"))
+            badging = subprocess.run([str(aapt2), "dump", "badging", str(apk_path)], text=True,
+                                     capture_output=True, encoding="utf8", check=True).stdout
+            verifier["resource_icons"](aapt2, apk_path, badging, names)
+        elif missing_icons:
             raise RuntimeError(
                 f"APK missing official S1 launcher icon resource(s): {missing_icons[:6]} (total missing={len(missing_icons)})"
             )
@@ -495,31 +579,21 @@ def verify_apk_badging(
         raise RuntimeError(f"Expected versionName='{expected_version_name}', got: {first_line}")
     if "sym_def_app_icon" in proc.stdout:
         raise RuntimeError("APK still references legacy Android default @android:drawable/sym_def_app_icon")
-    if not any(ln.startswith("application-icon") and "ic_launcher" in ln for ln in lines):
+    if not any(ln.startswith("application-icon") and "res/" in ln for ln in lines):
         raise RuntimeError("APK badging missing official ic_launcher application-icon entries")
     return first_line
 
 
-def run_verify_public_apk(repo: Path, aapt2: Path, apk_path: Path) -> None:
+def verify_package(repo: Path, aapt2: Path, apk_path: Path, variant: str, abi: str | None, private: bool) -> None:
     verify_script = repo / "Engine" / "android" / "tools" / "verify_apk.py"
     if not verify_script.is_file():
         raise RuntimeError(f"Missing verify_apk.py: {verify_script}")
     subprocess.run(
-        [sys.executable, "-B", str(verify_script), "--aapt2", str(aapt2), str(apk_path)],
+        [sys.executable, "-B", str(verify_script), "--aapt2", str(aapt2), "--variant", variant,
+         *(["--abi", abi] if abi else []), *(["--private"] if private else []), str(apk_path)],
         cwd=str(repo),
         check=True,
     )
-
-
-def _purge_private_build_outputs(engine_dir: Path, built_debug_apk: Path) -> None:
-    private_stage_out = engine_dir / "android" / "build" / "private-original-visuals-assets"
-    if private_stage_out.exists():
-        shutil.rmtree(private_stage_out, ignore_errors=True)
-    if built_debug_apk.exists():
-        try:
-            built_debug_apk.unlink()
-        except OSError:
-            pass
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -532,6 +606,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=Path(__file__).resolve().parents[2],
         help="Repository/worktree root path (defaults to repo containing this script).",
     )
+    variant_group = parser.add_mutually_exclusive_group()
+    parser.set_defaults(variant="release")
+    variant_group.add_argument("--debug", dest="variant", action="store_const", const="debug")
+    variant_group.add_argument("--profileable", dest="variant", action="store_const", const="profileable")
+    parser.add_argument("--abi", choices=ABIS, help="Package one ABI instead of all four.")
     edition_group = parser.add_mutually_exclusive_group()
     edition_group.add_argument(
         "--public",
@@ -574,11 +653,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run `adb install -r` on the packaged APK after verification.",
     )
     parser.add_argument(
-        "--no-restore-clean-debug",
-        action="store_true",
-        help="Skip restoring clean public Engine/android/build/outputs/apk/debug/android-debug.apk after private build.",
-    )
-    parser.add_argument(
         "--keep-daemon",
         action="store_true",
         help="Keep Gradle daemon running after build completes (by default stops daemon for clean hygiene).",
@@ -607,15 +681,20 @@ def main(argv: list[str] | None = None) -> int:
     aapt2 = find_aapt2(sdk_root)
     env = dict(os.environ, ANDROID_HOME=str(sdk_root), ANDROID_SDK_ROOT=str(sdk_root))
 
+    for name in (STORE_PASS, KEY_PASS):
+        env.pop(name, None)
+    variant = args.variant
     include_original = (not args.public) and (args.original_assets is not None)
     edition = "original" if include_original else "public"
     version_name = explicit_ver_name if explicit_ver_name is not None else format_android_version_name(display_version)
     version_code = args.version_code if args.version_code is not None else derived_code
 
     out_dir = args.output.resolve() if args.output is not None else default_output_parent(repo)
-    apk_filename = f"{APP_NAME}-{display_version}-android-{edition}.apk"
-    dest_apk = out_dir / apk_filename
-    built_debug_apk = engine_dir / "android" / "build" / "outputs" / "apk" / "debug" / "android-debug.apk"
+    suffix = ("" if variant == "release" else "-" + variant) + ("-" + args.abi if args.abi else "")
+    dest_apk = out_dir / f"{APP_NAME}-{display_version}-android-{edition}{suffix}.apk"
+    public_build = engine_dir / "android/build"
+    filename = f"android-{variant}" + ("" if variant == "debug" else "-unsigned") + ".apk"
+    relative = Path("outputs/apk") / variant / filename
 
     print(f"[RustedWarfare-Reforge] Repo:        {repo}")
     print(f"[RustedWarfare-Reforge] Edition:     {edition}")
@@ -623,86 +702,54 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[RustedWarfare-Reforge] Android SDK: {sdk_root}")
     print(f"[RustedWarfare-Reforge] Output APK:  {dest_apk}")
 
-    stage_dir: Path | None = None
-    gradle_invoked = False
-    private_build_started = False
-    clean_restored = False
-    try:
-        if include_original:
-            orig_dir = args.original_assets.resolve()
-            stage_dir = Path(tempfile.mkdtemp(prefix="rwre-android-orig-"))
-            print(f"[1/4] Staging verified original visuals & skirmish maps from {orig_dir} ...")
-            staged_stats = stage_private_original_visuals(repo, orig_dir, stage_dir)
-            print(
-                f"      Staged units={staged_stats['units']}, visuals={staged_stats['visual_files']}, "
-                f"skirmish_maps={staged_stats['skirmish_maps']}"
-            )
-            gradle_cmd = build_gradle_command(
-                gradlew,
-                private_visuals_dir=stage_dir,
-                version_code=version_code,
-                version_name=version_name,
-            )
-            private_build_started = True
-        else:
-            print("[1/4] Public self-owned build (zero third-party/original assets) ...")
-            gradle_cmd = build_gradle_command(
-                gradlew,
-                private_visuals_dir=None,
-                version_code=version_code,
-                version_name=version_name,
-            )
-
-        print("[2/4] Building :android:assembleDebug ...")
-        gradle_invoked = True
-        subprocess.run(gradle_cmd, cwd=str(engine_dir), env=env, check=True)
-        if not built_debug_apk.is_file():
-            raise RuntimeError(f"Expected Gradle APK missing: {built_debug_apk}")
-
-        # Verify BEFORE copying to user destination so failed/polluted builds never touch output dir.
-        print("[3/4] Verifying built APK before publishing ...")
-        badging = verify_apk_badging(aapt2, built_debug_apk, version_code, version_name)
-        summary = validate_apk_archive(built_debug_apk, expect_original=include_original)
-        if not include_original:
-            run_verify_public_apk(repo, aapt2, built_debug_apk)
-
-        out_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(built_debug_apk, dest_apk)
-        print(f"      {badging}")
-        print(
-            f"      OK: bytes={summary['bytes']}, wavs={summary['wav_count']}, "
-            f"original_visuals={summary['has_bundled_original_visuals']}, sha256={summary['sha256']}"
+    def assemble_and_check(build: Path, stage: Path | None, scratch: Path) -> Path:
+        command = build_gradle_command(
+            gradlew, private_visuals_dir=stage, version_code=version_code,
+            version_name=version_name, variant=variant, abi=args.abi,
         )
+        if stage is not None:
+            command.extend(["-PprivateBuildId=" + build.name, "--no-build-cache"])
+        print(f"Building {variant} ({args.abi or 'universal'}) ...", flush=True)
+        subprocess.run(command, cwd=str(engine_dir), env=env, check=True)
+        source = build / relative
+        if not source.is_file():
+            raise RuntimeError(f"Expected Gradle APK missing: {source}")
+        signed = source
+        if variant != "debug":
+            signed = scratch / ("private.apk" if stage is not None else "public.apk")
+            sign_apk(repo, aapt2, source, signed)
+        print(verify_apk_badging(aapt2, signed, version_code, version_name))
+        summary = validate_apk_archive(signed, expect_original=stage is not None, aapt2=aapt2)
+        verify_package(repo, aapt2, signed, variant, args.abi, stage is not None)
+        print(json.dumps(summary))
+        return signed
 
-        if include_original and not args.no_restore_clean_debug:
-            print("[4/4] Restoring clean public android-debug.apk in workspace build output ...")
-            clean_cmd = build_gradle_command(
-                gradlew,
-                private_visuals_dir=None,
-                version_code=None,
-                version_name=None,
-            )
-            subprocess.run(clean_cmd, cwd=str(engine_dir), env=env, check=True)
-            run_verify_public_apk(repo, aapt2, built_debug_apk)
-            clean_restored = True
-        else:
-            print("[4/4] Clean workspace check complete.")
+    public_build.mkdir(parents=True, exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="rwre-android-") as temp:
+            scratch = Path(temp)
+            if include_original:
+                stage = scratch / "original"
+                print(stage_private_original_visuals(repo, args.original_assets.resolve(), stage))
+                with tempfile.TemporaryDirectory(prefix="rwre-private-", dir=public_build) as private:
+                    try:
+                        result = assemble_and_check(Path(private), stage, scratch)
+                        if variant == "debug":
+                            result = Path(shutil.copy2(result, scratch / "private.apk"))
+                    finally:
+                        # No private output is published unless the public variant is verified too.
+                        assemble_and_check(public_build, None, scratch)
+            else:
+                result = assemble_and_check(public_build, None, scratch)
+
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="rwre-output-", dir=out_dir) as folder:
+                staged = Path(shutil.copy2(result, Path(folder) / dest_apk.name))
+                if sha256_file(staged) != sha256_file(result):
+                    raise RuntimeError("APK changed during publication")
+                staged.replace(dest_apk)
     finally:
-        if stage_dir is not None and stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
-        if private_build_started and not args.no_restore_clean_debug and not clean_restored:
-            print("[CLEANUP] Private build did not finish cleanly; restoring clean workspace build output ...")
-            try:
-                clean_cmd = build_gradle_command(
-                    gradlew,
-                    private_visuals_dir=None,
-                    version_code=None,
-                    version_name=None,
-                )
-                subprocess.run(clean_cmd, cwd=str(engine_dir), env=env, check=True)
-            except Exception:
-                _purge_private_build_outputs(engine_dir, built_debug_apk)
-        if gradle_invoked and not args.keep_daemon:
+        if not args.keep_daemon:
             subprocess.run([str(gradlew), "--stop"], cwd=str(engine_dir), env=env, check=False)
 
     if args.install:

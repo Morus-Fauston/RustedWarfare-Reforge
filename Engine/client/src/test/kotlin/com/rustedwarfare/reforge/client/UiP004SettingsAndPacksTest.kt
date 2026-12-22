@@ -241,6 +241,12 @@ class UiP004SettingsAndPacksTest {
 
         // 7. About -> license & third-party modal opens and dismisses via Back key before popping route
         screen.selectCategory(SettingsCategory.ABOUT)
+        screen.updateLayout(960f, 640f)
+        assertTrue(screen.viewLicenseButton.y >= screen.viewThirdPartyButton.y + screen.viewThirdPartyButton.height)
+        assertTrue(screen.viewThirdPartyButton.y > 98f)
+        for (key in listOf("hardware.system", "hardware.device", "hardware.processor")) {
+            assertTrue(key in UiStrings.keysZh() && key in UiStrings.keysEn())
+        }
         screen.viewLicenseButton.triggerClick()
         assertEquals("settings-about-doc", appShell.activeModalId)
         assertEquals(BackKeyAction.CLOSED_MODAL, appShell.handleBackKey())

@@ -71,6 +71,7 @@
     "Engine/research/python/tests/test_trace_facts.py",
     "Decompile/tools/test_package_portable_windows.py",
     "Decompile/tools/test_package_android_apk.py",
+    "Decompile/tools/test_run_android_benchmark.py",
     "SimulationTest/ci/test_host_budget.py",
     "SimulationTest/ci/test_ledger_checks.py"
   ]

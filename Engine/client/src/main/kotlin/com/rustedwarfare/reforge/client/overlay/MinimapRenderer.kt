@@ -127,18 +127,15 @@ internal class MinimapRenderer(
         val area = minimap.area
         val well = minimapWellArea
         if (batch != null) {
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            shapes.color = Color.BLACK
-            shapes.rect(well.left.toFloat(), well.bottom.toFloat(), well.width.toFloat(), well.height.toFloat())
-            shapes.end()
             val tex = syncMinimapTexture(frame)
+            val white = atlases.white
+            batch.begin()
+            batch.color = Color.BLACK
+            batch.draw(white, well.left.toFloat(), well.bottom.toFloat(), well.width.toFloat(), well.height.toFloat())
             if (tex != null) {
-                batch.begin()
                 batch.color = Color.WHITE
                 batch.draw(tex, area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
-                batch.end()
             }
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
             val units = frame.observation.units
             var lastRgb = Int.MIN_VALUE
             for (i in 0 until units.size) {
@@ -152,7 +149,7 @@ internal class MinimapRenderer(
                     factionRgb = resources.playerColorRgb(unit.ownerPlayerId),
                 )
                 if (rgb != lastRgb) {
-                    shapes.setColor(
+                    batch.setColor(
                         ((rgb ushr 16) and 0xFF) / 255f,
                         ((rgb ushr 8) and 0xFF) / 255f,
                         (rgb and 0xFF) / 255f,
@@ -160,8 +157,10 @@ internal class MinimapRenderer(
                     )
                     lastRgb = rgb
                 }
-                shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
+                batch.draw(white, minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
             }
+            batch.color = Color.WHITE
+            batch.end()
         } else {
             val view = minimap.frame(frame)
             shapes.begin(ShapeRenderer.ShapeType.Filled)
@@ -209,8 +208,8 @@ internal class MinimapRenderer(
                 )
                 shapes.rect(minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
             }
+            shapes.end()
         }
-        shapes.end()
         shapes.begin(ShapeRenderer.ShapeType.Line)
         // Clipped strategic facility range/sight projections inside minimap viewport
         if (strategicProjections.isNotEmpty() && projection.worldWidth > 0.0 && area.width > 2.0 && area.height > 2.0) {

@@ -195,11 +195,19 @@ class OfflineStepClockTest {
             val beforeCut = session.publishedFrameCount
             val firstStep = session.nextStep
             val elapsedNs = longArrayOf(5_000_000L, 9_500_000L, 11_500_000L)
+            val listener = com.rustedwarfare.reforge.core.sim.SoundListener(
+                com.rustedwarfare.reforge.core.sim.Position(180.0, 120.0), 300f,
+            )
+            val drained = mutableListOf<Long>()
             val cut = InGameSimulationDriver.advanceFrame(stepClock, session, 1.0 / 60, { done ->
                 InGameSimulationDriver.canFitStep(done, elapsedNs[done - 1], 16_000_000L)
+            }, drainPublishedSounds = {
+                drained += session.consumeSounds(listener).stepIndex
             }) { last ->
                 session.tick(publishRenderFrame = last || session.nextStep == firstStep)
             }
+            assertEquals(listOf(firstStep, firstStep + 2), drained)
+            assertTrue(session.consumeSounds(listener).sounds.isEmpty())
             assertEquals(OfflinePacingFrame(3, 1.0), cut)
             assertEquals(firstStep + 2, session.observation.stepIndex)
             assertEquals(beforeCut + 2, session.publishedFrameCount)

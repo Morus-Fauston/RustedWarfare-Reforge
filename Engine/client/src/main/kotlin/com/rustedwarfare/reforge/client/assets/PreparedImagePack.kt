@@ -41,6 +41,11 @@ class PreparedImagePack(
     val baseUiThemeRawBytes: ByteArray? = null,
     variants: Map<PackVariantKey, PreparedPackVariantOverlay> = emptyMap(),
 ) {
+    companion object {
+        /** Read an installed pack on the preparation worker. No GL context is required. */
+        fun readManaged(manifest: Path): PreparedImagePack = readManagedResources(manifest)
+    }
+
     val images: Map<ResourceId, PreparedResourceImage> = Collections.unmodifiableMap(LinkedHashMap(images))
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(ArrayList(sources))
     val sounds: Map<ResourceId, PreparedResourceSound> = Collections.unmodifiableMap(LinkedHashMap(sounds))

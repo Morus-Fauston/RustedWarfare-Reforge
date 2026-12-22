@@ -672,7 +672,7 @@ class UiP006005GroupsMinimapScrollBackAndTokensTest {
                     stageWidth = 960f,
                     touchControls = true,
                 )
-                assertTrue(dbgSnap.leftLines[7].contains("[H] hotspots off"))
+                assertTrue(dbgSnap.leftLines[8].contains("[H] hotspots off"))
                 debugOverlay.update(960f, 640f, 596f, dbgSnap)
                 val hotspotAction = debugOverlay.drawnActions().firstOrNull { it.actionId == "debug-sublayer-hotspots" }
                 assertNotNull(hotspotAction)

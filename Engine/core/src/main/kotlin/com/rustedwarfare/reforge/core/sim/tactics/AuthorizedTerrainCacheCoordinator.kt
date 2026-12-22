@@ -131,6 +131,9 @@ internal class AuthorizedTerrainCacheCoordinator(private val context: Simulation
     internal fun plannedBuildingRevision(unit: MutableUnit): Long =
         context.buildingKnowledge[unit.ownerPlayerId]?.revision ?: -1L
 
+    private val cacheHit: () -> Unit = { planningTerrainCacheHits++ }
+    private val cacheMiss: () -> Unit = { planningTerrainCacheMisses++ }
+
     private fun resolveAuthorizedTerrain(
         ownerPlayerId: String,
         map: MapDefinition,
@@ -147,7 +150,7 @@ internal class AuthorizedTerrainCacheCoordinator(private val context: Simulation
         ownerBuildings = context.buildingKnowledge[ownerPlayerId]?.cells,
         knowledgeStores = context.knowledgeStores,
         knowledgeRules = context.knowledgeRules,
-        onCacheHit = { planningTerrainCacheHits++ },
-        onCacheMiss = { planningTerrainCacheMisses++ },
+        onCacheHit = cacheHit,
+        onCacheMiss = cacheMiss,
     )
 }

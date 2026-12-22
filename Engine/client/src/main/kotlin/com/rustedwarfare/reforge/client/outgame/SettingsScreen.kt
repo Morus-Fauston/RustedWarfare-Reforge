@@ -30,6 +30,7 @@ internal class SettingsScreen(
     private val iconsProvider: () -> OutGameControlIcons? = { null },
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
+    private val environment: BootstrapScreen.Environment = desktopEnvironment(),
     private val showExtractOriginalButton: Boolean = false,
     private val resourcePacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInResourceEntries() },
     private val contentPacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInContentEntries() },
@@ -63,6 +64,8 @@ internal class SettingsScreen(
             onThemeChanged(BuiltInUiThemeId.DARK)
         }
     },
+    private val onBenchmark: () -> Unit = {},
+    private val onImportFile: () -> Unit = {},
     private val onImportResourcePackPath: (rawPath: String) -> Unit = {},
     private val onExtractOriginalResourcePath: (rawPath: String) -> Unit = {},
     private val onMoveContentPack: (packId: String, delta: Int) -> Unit = { _, _ -> },
@@ -224,6 +227,14 @@ internal class SettingsScreen(
     )
 
     // Dual-column pack managers + top-right folder button.
+    private val benchmarkButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("bench.run") },
+        soundSink = soundSink, onClick = onBenchmark,
+    )
+    private val importFileButton = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { UiStrings.get("import.button") },
+        soundSink = soundSink, onClick = onImportFile,
+    )
     val openFolderButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
@@ -396,6 +407,7 @@ internal class SettingsScreen(
 
         override fun draw(batch: Batch, parentAlpha: Float) {
             SettingsScreenRenderer.drawPanelInterior(
+                environment = environment,
                 batch = batch,
                 skin = skin,
                 theme = themeProvider.currentTheme(),
@@ -451,6 +463,8 @@ internal class SettingsScreen(
         panelShell.addActor(panelInteriorActor)
         navActors.forEach(panelShell::addActor)
         sectionControls.attachTo(panelShell, uiScaleSegmented)
+        panelShell.addActor(benchmarkButton)
+        panelShell.addActor(importFileButton)
         panelShell.addActor(openFolderButton)
         panelShell.addActor(resourcePackManager)
         panelShell.addActor(contentPackManager)
@@ -550,6 +564,8 @@ internal class SettingsScreen(
     private fun syncCategoryVisibility() {
         sectionControls.hideAll()
         uiScaleSegmented.isVisible = false
+        benchmarkButton.isVisible = !inMatchMode && currentCategory == SettingsCategory.ABOUT
+        importFileButton.isVisible = false
         openFolderButton.isVisible = false
         resourcePackManager.isVisible = false
         contentPackManager.isVisible = false
@@ -564,11 +580,13 @@ internal class SettingsScreen(
             SettingsCategory.CONTROLS,
             -> sectionControls.activateCategoryRows(currentCategory, uiScaleSegmented, currentRowSpecs)
             SettingsCategory.RESOURCE_PACKS -> {
+                importFileButton.isVisible = !inMatchMode
                 openFolderButton.isVisible = true
                 openFolderButton.enabled = !inMatchMode
                 resourcePackManager.isVisible = true
             }
             SettingsCategory.CONTENT_PACKS -> {
+                importFileButton.isVisible = !inMatchMode
                 openFolderButton.isVisible = true
                 openFolderButton.enabled = !inMatchMode
                 contentPackManager.isVisible = true
@@ -633,6 +651,9 @@ internal class SettingsScreen(
             val folderLabel = openFolderButton.labelProvider()
             glyphLayout.setText(btnFont, folderLabel)
             val folderBtnW = max(124f, (glyphLayout.width + 26f).roundToInt().toFloat())
+            glyphLayout.setText(btnFont, importFileButton.labelProvider())
+            val importW = max(132f, glyphLayout.width + 30f)
+            importFileButton.setBounds(rightStartX + mainInnerW - folderBtnW - importW - 8f, paneHeaderBottomY + 8f, importW, 30f)
             openFolderButton.setBounds(rightStartX + mainInnerW - folderBtnW, paneHeaderBottomY + 8f, folderBtnW, 30f)
 
             val mgrBottomPad = 16f
@@ -644,11 +665,12 @@ internal class SettingsScreen(
                 contentPackManager.setBounds(rightStartX, mgrBottomPad, mainInnerW, mgrH)
             }
         } else if (currentCategory == SettingsCategory.ABOUT) {
-            val kvH = 46f
+            benchmarkButton.setBounds(rightStartX + mainInnerW - 204f, paneHeaderBottomY + 8f, 204f, 32f)
+            val kvH = SettingsScreenRenderer.aboutRowHeight(paneHeaderBottomY)
             val btnW = 72f
-            val btnH = 30f
-            val r2Bottom = paneHeaderBottomY - kvH * 2f
-            val r3Bottom = paneHeaderBottomY - kvH * 3f
+            val btnH = min(30f, kvH - 2f)
+            val r2Bottom = paneHeaderBottomY - kvH * 5f
+            val r3Bottom = paneHeaderBottomY - kvH * 6f
             viewLicenseButton.setBounds(rightStartX + mainInnerW - btnW, r2Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
             viewThirdPartyButton.setBounds(rightStartX + mainInnerW - btnW, r3Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
         }
@@ -677,14 +699,17 @@ internal class SettingsScreen(
             SettingsCategory.CONTROLS,
             -> sectionControls.appendCategoryDrawnActions(currentCategory, uiScaleSegmented, out)
             SettingsCategory.RESOURCE_PACKS -> {
+                if (importFileButton.isVisible) out += DrawnAction("settings-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-open-resource-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)
                 out += resourcePackManager.drawnActions()
             }
             SettingsCategory.CONTENT_PACKS -> {
+                if (importFileButton.isVisible) out += DrawnAction("settings-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-open-content-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)
                 out += contentPackManager.drawnActions()
             }
             SettingsCategory.ABOUT -> {
+                if (benchmarkButton.isVisible) out += DrawnAction("settings-benchmark", benchmarkButton, benchmarkButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-view-license", viewLicenseButton, UiStrings.get("common.view"), enabled = true)
                 out += DrawnAction("settings-view-third-party", viewThirdPartyButton, UiStrings.get("common.view"), enabled = true)
             }

@@ -11,6 +11,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import java.util.Collections
 import java.util.PriorityQueue
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 
 class ClearanceAStarPolicy internal constructor(
@@ -18,6 +19,28 @@ class ClearanceAStarPolicy internal constructor(
     private val exactSearchWrapper: ((ExactPathSearch, HullRoute?) -> ExactPathSearch)? = null,
 ) {
     internal val usesDefaultCenterClearance: Boolean = candidateFilter == null
+
+    // Bounded value caches. Neither array contains a map, a unit, an
+    // admission decision or any mutable search state. A racing replacement
+    // can only lead to another allocation of the exact same value.
+    private val points by lazy { AtomicReferenceArray<Position>(4096) }
+    private val keys by lazy { AtomicReferenceArray<PathGridKey>(8192) }
+
+    internal fun point(x: Double, y: Double): Position {
+        val slot = ((x.hashCode() * 31 + y.hashCode()) * -1640531527) ushr 20
+        val prior = points.get(slot)
+        if (prior != null && prior.x.toRawBits() == x.toRawBits() && prior.y.toRawBits() == y.toRawBits()) return prior
+        return Position(x, y).also { points.set(slot, it) }
+    }
+
+    internal fun neighborKey(col: Int, row: Int, heading: Double, corner: Int = 0): PathGridKey {
+        val hash = ((row * 257 + col) * 31 + heading.hashCode()) * 31 + corner
+        val slot = (hash * -1640531527) ushr 19
+        val prior = keys.get(slot)
+        if (prior != null && prior.col == col && prior.row == row && prior.cornerMode == corner &&
+            prior.heading.toRawBits() == heading.toRawBits()) return prior
+        return PathGridKey(col, row, heading, cornerMode = corner).also { keys.set(slot, it) }
+    }
 
     internal fun findPath(
         map: PlanningTerrain,
@@ -82,6 +105,7 @@ class ClearanceAStarPolicy internal constructor(
     internal data class Node(val key: PathGridKey, val g: Int, val f: Int)
     internal class FrontierEntry(var cost: Int, var parent: PathGridKey?)
     internal class Frontier(val widthTiles: Int, val heightTiles: Int) {
+        var spareUndo: PoseUndo? = null
         val open = PriorityQueue<Node>(nodeOrder)
         val states = HashMap<PathGridKey, FrontierEntry>(256)
         private val chunkCount = ((widthTiles * heightTiles * 8) + DENSE_CHUNK_SIZE - 1) ushr DENSE_CHUNK_SHIFT

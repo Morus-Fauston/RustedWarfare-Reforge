@@ -37,6 +37,7 @@ internal class BattlefieldAtlasStore(
     val beamImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
     val trailImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
 ) {
+    lateinit var white: TextureRegion
     var unitAtlas: TextureAtlas? = null
     var iconAtlas: TextureAtlas? = null
     var unitAtlasPageCount: Int = 0
@@ -480,9 +481,19 @@ internal object BattlefieldAtlasLoader {
                 specialKeys.getOrPut(np) { ensurePackedKey(np) }
             }
 
-            if (packedKeys.isNotEmpty()) {
+            // Take the center only. The surrounding texels are also white on every side.
+            val solid = Pixmap(5, 5, Pixmap.Format.RGBA8888)
+            try {
+                solid.setColor(1f, 1f, 1f, 1f)
+                solid.fill()
+                packer.pack("solid", solid)
+            } finally {
+                solid.dispose()
+            }
+            run {
                 val atlas = packer.generateTextureAtlas(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest, false)
                 store.unitAtlas = atlas
+                store.white = TextureRegion(requireNotNull(atlas.findRegion("solid")), 2, 2, 1, 1)
                 store.unitAtlasPageCount = atlas.textures.size
             }
             for (bind in pendingRegionBindings) bind()

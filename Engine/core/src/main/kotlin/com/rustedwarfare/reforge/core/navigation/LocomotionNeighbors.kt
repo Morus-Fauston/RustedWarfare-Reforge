@@ -71,17 +71,17 @@ internal fun LocomotionModule.queryVisibleNeighbors(
     val ar = floor(unit.position.y * invTh).toInt().coerceIn(0, h - 1)
     val aBlocked = terrain.isBlocked(ac, ar)
     val isSub1 = !terrain.isSubdivided
-    val cf = if (!aBlocked) terrain.clearanceField() else null
+    val cf = if (!aBlocked && isSub1) terrain.clearanceField() else null
     val aRings = if (!aBlocked && isSub1 && cf != null) cf.clearanceRingsAt(ar * w + ac) else 0
-    val aComp = if (!aBlocked && cf != null && isSub1) cf.componentId(ac, ar, 1) else 0
     val obsBuf = if (ownSlot >= 0) soa.bufferRadius[ownSlot] else unit.definition.bufferBoundingRadius
     val maxCandDist = queryRadius + obsBuf + host.spatialIndex.frozenMaxBufferRadiusFor(spatialLayer)
     val allConnectedInRadius = !aBlocked && isSub1 && cf != null && aRings > 1 &&
         aRings > kotlin.math.ceil(maxCandDist / min(tw, th)).toInt() + 1
+    var aComp = -1
     val ownOwner = unit.ownerPlayerId
     val ownTeam = if (ownSlot >= 0) soa.teamIds[ownSlot] else (unit.ownerTeamId ?: ownOwner)
     val ownPhasing = unit.factoryExitPhasing
-    val ownCenterInBuilding = ownPhasing && unit.phasingCenterInBuilding
+    if (ownPhasing && unit.phasingCenterInBuilding) return 0
     val ownProducer = unit.productionOrigin?.producerId
     val checkFog = host.hasActiveFogVision
     return host.spatialIndex.queryFrozenSlotsTopKInto(
@@ -94,7 +94,7 @@ internal fun LocomotionModule.queryVisibleNeighbors(
         outDistSq = scratch.neighborsDistSq,
         observerSlot = ownSlot,
     ) { s, slot ->
-        if (s.hardRadius[slot] <= 0.0 || ownCenterInBuilding || s.isPhasingCenterInBuilding(slot)) {
+        if (s.hardRadius[slot] <= 0.0 || s.isPhasingCenterInBuilding(slot)) {
             return@queryFrozenSlotsTopKInto false
         }
         val otherPhasing = s.isFactoryExitPhasing(slot)
@@ -148,7 +148,8 @@ internal fun LocomotionModule.queryVisibleNeighbors(
         if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenSlotsTopKInto true
         if (isSub1 && cf != null) {
             if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenSlotsTopKInto true
-            aComp != 0 && cf.componentId(bc, br, 1) == aComp
+            if (aComp < 0) aComp = cf.componentId(ac, ar)
+            aComp != 0 && cf.componentId(bc, br) == aComp
         } else {
             if (terrain.isBlocked(bc, br)) return@queryFrozenSlotsTopKInto true
             terrain.isCellConnected(ac, ar, bc, br)
@@ -184,14 +185,17 @@ internal fun LocomotionModule.queryOpposingLookahead(
     val isSub1 = !terrain.isSubdivided
     val cf = if (!aBlocked && isSub1) terrain.clearanceField() else null
     val aRings = if (cf != null) cf.clearanceRingsAt(ar * w + ac) else 0
-    val aComp = if (cf != null) cf.componentId(ac, ar, 1) else 0
     val allConnectedInRadius = !aBlocked && cf != null && aRings > 1 &&
         aRings > kotlin.math.ceil(opposingLookahead / min(tw, th)).toInt() + 1
+    var aComp = -1
     val ownOwner = unit.ownerPlayerId
     val ownTeam = if (ownSlot >= 0) soa.teamIds[ownSlot] else (unit.ownerTeamId ?: ownOwner)
     val checkFog = host.hasActiveFogVision
     val ux = unit.position.x
     val uy = unit.position.y
+    val minimumSpeed = 0.12 * maximumSpeed
+    val ownProducer = unit.productionOrigin?.producerId
+    val rearLimit = -hardRadius * 2.0
     return host.spatialIndex.queryFrozenSlotsTopKInto(
         observer = unit,
         layer = spatialLayer,
@@ -202,15 +206,14 @@ internal fun LocomotionModule.queryOpposingLookahead(
         outDistSq = scratch.opposingDistSq,
         observerSlot = ownSlot,
     ) { s, slot ->
-        if (s.hardRadius[slot] <= 0.0 || s.isPhasingCenterInBuilding(slot) || !s.isMoving(slot) || s.speed[slot] <= 0.12 * maximumSpeed) {
+        if (s.hardRadius[slot] <= 0.0 || s.isPhasingCenterInBuilding(slot) || !s.isMoving(slot) || s.speed[slot] <= minimumSpeed) {
             return@queryFrozenSlotsTopKInto false
         }
         if (s.isFactoryExitPhasing(slot)) {
             val otherFriendlyOnly = s.isPhasingFriendlyClearance(slot)
             if (!otherFriendlyOnly || s.teamIds[slot] == ownTeam) {
-                val ownProd = unit.productionOrigin?.producerId
                 val otherProd = s.producerIds[slot]
-                if (ownProd == null || otherProd == null || ownProd == otherProd) return@queryFrozenSlotsTopKInto false
+                if (ownProducer == null || otherProd == null || ownProducer == otherProd) return@queryFrozenSlotsTopKInto false
             }
         }
         val spd = s.velSpeed[slot]
@@ -220,7 +223,7 @@ internal fun LocomotionModule.queryOpposingLookahead(
         val rx = s.posX[slot] - ux
         val ry = s.posY[slot] - uy
         val fwd = rx * desiredDir.x + ry * desiredDir.y
-        if (fwd < -hardRadius * 2.0) return@queryFrozenSlotsTopKInto false
+        if (fwd < rearLimit) return@queryFrozenSlotsTopKInto false
         if (checkFog && s.ownerPlayerIds[slot] != ownOwner &&
             !host.isVisibleTo(ownOwner, s.positions[slot]!!, s.isNativeTransportPlacement(slot))
         ) return@queryFrozenSlotsTopKInto false
@@ -230,7 +233,8 @@ internal fun LocomotionModule.queryOpposingLookahead(
         if (cf != null) {
             if (aRings > 1 && max(abs(bc - ac), abs(br - ar)) < aRings) return@queryFrozenSlotsTopKInto true
             if (cf.clearanceRingsAt(br * w + bc) == 0) return@queryFrozenSlotsTopKInto true
-            aComp != 0 && cf.componentId(bc, br, 1) == aComp
+            if (aComp < 0) aComp = cf.componentId(ac, ar)
+            aComp != 0 && cf.componentId(bc, br) == aComp
         } else {
             samePassableComponent(terrain, unit.position, s.positions[slot]!!)
         }
@@ -251,6 +255,7 @@ internal fun LocomotionModule.computeOpposingRightShift(
     opposingCount: Int,
 ): Double {
     var oppAccum = 0.0
+    val corridorBand = opposingLookahead * (0.28 + 0.30 * corridorOpenness)
     val posX = soa.posX
     val posY = soa.posY
     val hardR = soa.hardRadius
@@ -263,7 +268,7 @@ internal fun LocomotionModule.computeOpposingRightShift(
         val forwardProj = rpx * desiredDir.x + rpy * desiredDir.y
         val lateralOffset = rpx * rightVec.x + rpy * rightVec.y
         val combinedHard = hardRadius + hardR[slot]
-        val laneBand = max(combinedHard * 3.5, opposingLookahead * (0.28 + 0.30 * corridorOpenness))
+        val laneBand = max(combinedHard * 3.5, corridorBand)
         if (forwardProj > -combinedHard && forwardProj < opposingLookahead &&
             lateralOffset > -laneBand * 0.55 && lateralOffset < laneBand
         ) {
@@ -372,6 +377,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
     scratch.strongSepX = 0.0
     scratch.strongSepY = 0.0
     val spinePairOut = scratch.spinePairOut
+    val slowSpeed = 0.05 * maximumSpeed
 
     for (i in 0 until neighborCount) {
         val peerSlot = neighborSlots[i]
@@ -435,7 +441,6 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
                 awayY = sin(angle)
             }
         } else {
-            dist = sqrt(distSq)
             val minCapSum = max(1.0, selfCapR + peerCapR)
             val maxBoundSum = scale.hardRadius + peerHard
             val comfortPad = max(6.0, 4.0 + 0.35 * minCapSum)
@@ -445,6 +450,10 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
             } else {
                 max(scale.perceptionRadius + peerHard, upperComfort * 2.2)
             }
+            // The next representable radius leaves the rounded sqrt boundary intact.
+            val padded = Math.nextUp(upperInteract)
+            if (distSq > padded * padded) continue
+            dist = sqrt(distSq)
             if (dist > upperInteract) continue
             // Single closed-form 100% hull surface clearance + closest spine pair normal
             surfaceClearance = UnifiedCapsuleKernel.closestSpinePairInto(
@@ -504,7 +513,7 @@ internal fun LocomotionModule.evaluateNeighborsIntoScratch(
         val ptgDx = peerX - desiredTarget.x
         val ptgDy = peerY - desiredTarget.y
         val peerToGoal = sqrt(ptgDx * ptgDx + ptgDy * ptgDy)
-        val peerVerySlow = peerAnchored || peerSpeed < 0.05 * maximumSpeed
+        val peerVerySlow = peerAnchored || peerSpeed < slowSpeed
 
         if (isAdmittedSingleLane && shouldSkipAdmittedSingleLanePeer(
                 unit = unit,

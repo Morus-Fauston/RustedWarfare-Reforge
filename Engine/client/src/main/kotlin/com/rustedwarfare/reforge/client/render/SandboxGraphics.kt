@@ -65,8 +65,6 @@ internal class SandboxGraphics private constructor(
     ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
 
     private val scratchRegion = TextureRegion()
-    private val batchByOwnerScratch = LinkedHashMap<Int, ArrayList<UnitSceneProjector.ProjectedUnit>>(8)
-    private val batchDeadScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(16)
     private val batchOverlayScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(4)
     private val fogGhostLayersScratch = ArrayList<BuildingGhostProjection.ProjectedGhostLayer>(8)
     private val fogGhostSizeScratch = IntArray(2)
@@ -94,7 +92,8 @@ internal class SandboxGraphics private constructor(
     private val nuclearPresentation = NuclearPresentation()
     private val specialVisuals = UnitSpecialVisualRenderer(projection)
     private val overlayRenderer = BattlefieldOverlayRenderer(resources, projection, specialVisuals, nuclearPresentation)
-    private var playerColorShader: ShaderProgram? = null
+    internal var playerColorShader: ShaderProgram? = null
+        private set
     private var fogGhostShader: ShaderProgram? = null
 
     internal fun frameContext(frame: SandboxFrame): BattlefieldFrameContext {
@@ -208,6 +207,7 @@ internal class SandboxGraphics private constructor(
     private fun drawFogBuildingGhosts(batch: SpriteBatch, ctx: BattlefieldFrameContext) {
         val ghosts = ctx.observation.fogBuildingGhosts
         if (ghosts.isEmpty()) return
+        val previous = batch.shader
         val shader = fogGhostShader
         if (shader != null) {
             batch.shader = shader
@@ -253,7 +253,7 @@ internal class SandboxGraphics private constructor(
             fogGhostLayersScratch.clear()
             fogGhostActiveTypeId = ""
             if (shader != null && batch.shader === shader) {
-                batch.shader = null
+                batch.shader = previous
             }
             batch.color = Color.WHITE
         }
@@ -292,37 +292,15 @@ internal class SandboxGraphics private constructor(
         }
         batch.color = Color.WHITE
         val scene = UnitSceneProjector.projectScene(ctx, resources, projection, selectedIds, cullOffscreen = true)
-        val shader = playerColorShader
-        var activePlayerRgb: Int? = null
-        fun enablePlayerColor(rgb: Int) {
-            if (shader == null) return
-            if (batch.shader !== shader) {
-                batch.shader = shader
-                activePlayerRgb = null
-            }
-            if (activePlayerRgb != rgb) {
-                batch.flush()
-                shader.setUniformf(
-                    MatchPlayerColors.UNIFORM_PLAYER_COLOR,
-                    ((rgb ushr 16) and 0xFF) / 255f,
-                    ((rgb ushr 8) and 0xFF) / 255f,
-                    (rgb and 0xFF) / 255f,
-                    1f,
-                )
-                activePlayerRgb = rgb
-            }
-        }
-        fun disablePlayerColor() {
-            if (batch.shader != null) {
-                batch.shader = null
-                activePlayerRgb = null
-            }
-        }
-
         fun drawUnitBodyParts(projected: UnitSceneProjector.ProjectedUnit) {
             val unit = projected.unit
             val definition = projected.definition
-            batch.setColor(projected.tintR, projected.tintG, projected.tintB, projected.unitAlpha)
+            if (unit.alive) {
+                val mode = (if (projected.submerged) 2 else 0) + (if (unit.constructionProgress < 1f) 1 else 0)
+                batch.packedColor = MatchPlayerColors.teamVertex(projected.ownerRgb, MatchPlayerColors.materials[mode])
+            } else {
+                batch.setColor(projected.tintR, projected.tintG, projected.tintB, projected.unitAlpha)
+            }
             val mechLegs = projected.mechLegs
             if (mechLegs.isNotEmpty()) {
                 val shaft = atlases.legs.getValue(unit.typeId)
@@ -427,35 +405,19 @@ internal class SandboxGraphics private constructor(
             }
         }
 
-        fun drawSubPassBGroup(layerUnits: List<UnitSceneProjector.ProjectedUnit>, attachmentsOnly: Boolean) {
-            batchDeadScratch.clear()
+        fun drawBodies(layerUnits: List<UnitSceneProjector.ProjectedUnit>, attachmentsOnly: Boolean) {
             batchOverlayScratch.clear()
-            for (bucket in batchByOwnerScratch.values) bucket.clear()
-            var hasAlive = false
-            for (i in 0 until layerUnits.size) {
+            for (i in layerUnits.indices) {
                 val p = layerUnits[i]
-                if (p.isAttachment != attachmentsOnly) continue
-                if (!p.unit.alive) {
-                    batchDeadScratch.add(p)
-                } else {
-                    hasAlive = true
-                    batchByOwnerScratch.getOrPut(p.ownerRgb) { ArrayList(16) }.add(p)
-                    if (!attachmentsOnly && p.slotOverlay != null) batchOverlayScratch.add(p)
-                }
+                if (p.isAttachment == attachmentsOnly && !p.unit.alive) drawUnitBodyParts(p)
             }
-            if (batchDeadScratch.isNotEmpty()) {
-                disablePlayerColor()
-                for (i in 0 until batchDeadScratch.size) drawUnitBodyParts(batchDeadScratch[i])
-            }
-            if (hasAlive) {
-                for ((ownerRgb, bucket) in batchByOwnerScratch) {
-                    if (bucket.isEmpty()) continue
-                    enablePlayerColor(ownerRgb)
-                    for (i in 0 until bucket.size) drawUnitBodyParts(bucket[i])
-                }
+            for (i in layerUnits.indices) {
+                val p = layerUnits[i]
+                if (p.isAttachment != attachmentsOnly || !p.unit.alive) continue
+                drawUnitBodyParts(p)
+                if (!attachmentsOnly && p.slotOverlay != null) batchOverlayScratch.add(p)
             }
             if (batchOverlayScratch.isNotEmpty()) {
-                disablePlayerColor()
                 batch.setColor(1f, 1f, 1f, 0.55f)
                 for (i in 0 until batchOverlayScratch.size) {
                     val p = batchOverlayScratch[i]
@@ -469,6 +431,8 @@ internal class SandboxGraphics private constructor(
             }
         }
 
+        val previous = batch.shader
+        if (previous !== playerColorShader) batch.shader = playerColorShader
         try {
             for (layer in 0 until UnitSceneProjector.LAYER_COUNT) {
                 val layerUnits = scene.unitsByLayer[layer]
@@ -479,7 +443,6 @@ internal class SandboxGraphics private constructor(
                     if (layerUnits[i].shadows.isNotEmpty()) { hasShadows = true; break }
                 }
                 if (hasShadows) {
-                    disablePlayerColor()
                     for (i in 0 until layerUnits.size) {
                         val p = layerUnits[i]
                         val shadowList = p.shadows
@@ -501,8 +464,8 @@ internal class SandboxGraphics private constructor(
                     }
                 }
 
-                drawSubPassBGroup(layerUnits, attachmentsOnly = false)
-                drawSubPassBGroup(layerUnits, attachmentsOnly = true)
+                drawBodies(layerUnits, attachmentsOnly = false)
+                drawBodies(layerUnits, attachmentsOnly = true)
 
                 var hasOverlays = false
                 for (i in 0 until layerUnits.size) {
@@ -510,7 +473,6 @@ internal class SandboxGraphics private constructor(
                     if (p.chargeEffects.isNotEmpty() || p.shield != null) { hasOverlays = true; break }
                 }
                 if (hasOverlays) {
-                    disablePlayerColor()
                     for (i in 0 until layerUnits.size) {
                         val p = layerUnits[i]
                         val charges = p.chargeEffects
@@ -524,31 +486,32 @@ internal class SandboxGraphics private constructor(
                 }
             }
         } finally {
-            batchDeadScratch.clear()
             batchOverlayScratch.clear()
-            for (bucket in batchByOwnerScratch.values) bucket.clear()
-            disablePlayerColor()
+            if (previous !== playerColorShader) batch.shader = previous
             batch.color = Color.WHITE
         }
         specialVisuals.drawProjectileSprites(batch, frame, ctx.viewportBounds)
-        for (drawing in BeamPresentation.project(frame.observation, resources)) {
-            if (!ctx.viewportBounds.intersectsSegment(drawing.start.x, drawing.start.y, drawing.end.x, drawing.end.y, 128.0)) continue
+        BeamPresentation.inPasses(BeamPresentation.project(frame.observation, resources)) { drawing, caps ->
+            if (!ctx.viewportBounds.intersectsSegment(drawing.start.x, drawing.start.y, drawing.end.x, drawing.end.y, 128.0)) return@inPasses
             val x = projection.x(drawing.start.x)
             val y = projection.y(drawing.start.y)
             val endX = projection.x(drawing.end.x)
             val endY = projection.y(drawing.end.y)
             val length = kotlin.math.hypot(endX - x, endY - y)
-            if (!x.isFinite() || !y.isFinite() || !endX.isFinite() || !endY.isFinite() || !length.isFinite() || length == 0f) continue
+            if (!x.isFinite() || !y.isFinite() || !endX.isFinite() || !endY.isFinite() || !length.isFinite() || length == 0f) return@inPasses
             val images = drawing.images
-            val body = atlases.beamImages.getValue(requireNotNull(images.beamImagePath))
-            val size = images.drawSize(UnitImageSlot.BEAM, body.regionWidth, body.regionHeight)
-            val width = (size.width * projection.scale).toFloat()
-            val tileHeight = (size.height * projection.scale).toFloat()
-            scratchRegion.setRegion(body)
-            val phase = drawing.textureOffset / size.height.toFloat()
-            scratchRegion.setRegion(body.u, body.v + phase, body.u2, body.v + phase + length / tileHeight)
-            val angle = Math.toDegrees(kotlin.math.atan2((endY - y).toDouble(), (endX - x).toDouble())).toFloat() - 90f
-            batch.draw(scratchRegion, x - width / 2, y, width / 2, 0f, width, length, 1f, 1f, angle)
+            if (!caps) {
+                val body = atlases.beamImages.getValue(requireNotNull(images.beamImagePath))
+                val size = images.drawSize(UnitImageSlot.BEAM, body.regionWidth, body.regionHeight)
+                val width = (size.width * projection.scale).toFloat()
+                val tileHeight = (size.height * projection.scale).toFloat()
+                scratchRegion.setRegion(body)
+                val phase = drawing.textureOffset / size.height.toFloat()
+                scratchRegion.setRegion(body.u, body.v + phase, body.u2, body.v + phase + length / tileHeight)
+                val angle = Math.toDegrees(kotlin.math.atan2((endY - y).toDouble(), (endX - x).toDouble())).toFloat() - 90f
+                batch.draw(scratchRegion, x - width / 2, y, width / 2, 0f, width, length, 1f, 1f, angle)
+                return@inPasses
+            }
             val startCap = atlases.beamImages.getValue(requireNotNull(images.beamStartImagePath))
             val startSize = images.drawSize(UnitImageSlot.BEAM_START, startCap.regionWidth, startCap.regionHeight)
             val scw = (startSize.width * projection.scale).toFloat()
@@ -578,27 +541,7 @@ internal class SandboxGraphics private constructor(
 
     internal fun createBuildingGhostDrawer(batch: SpriteBatch): BuildingGhostBatchDrawer =
         object : BuildingGhostBatchDrawer {
-            private var activeOwnerRgb: Int? = null
-
-            private fun bindOwnerColor(ownerPlayerId: String) {
-                val shader = playerColorShader ?: return
-                val rgb = resolveGhostOwnerRgb(ownerPlayerId)
-                if (batch.shader !== shader) {
-                    batch.shader = shader
-                    activeOwnerRgb = null
-                }
-                if (activeOwnerRgb != rgb) {
-                    batch.flush()
-                    shader.setUniformf(
-                        MatchPlayerColors.UNIFORM_PLAYER_COLOR,
-                        ((rgb ushr 16) and 0xFF) / 255f,
-                        ((rgb ushr 8) and 0xFF) / 255f,
-                        (rgb and 0xFF) / 255f,
-                        1f,
-                    )
-                    activeOwnerRgb = rgb
-                }
-            }
+            private val previous = batch.shader
 
             private fun resolveRegion(typeId: String, slot: UnitImageSlot, weaponName: String?): TextureRegion? = when (slot) {
                 UnitImageSlot.BACK -> atlases.backs[typeId]
@@ -620,8 +563,8 @@ internal class SandboxGraphics private constructor(
                     resolveRegion(typeId, slot, weaponName)?.let { it.regionWidth to it.regionHeight }
                 }
                 if (layers.isEmpty()) return false
-                bindOwnerColor(ownerPlayerId)
-                batch.setColor(tint.r, tint.g, tint.b, tint.a)
+                if (batch.shader !== playerColorShader) batch.shader = playerColorShader
+                batch.packedColor = MatchPlayerColors.teamVertex(resolveGhostOwnerRgb(ownerPlayerId), tint)
                 for (i in 0 until layers.size) {
                     val layer = layers[i]
                     val region = resolveRegion(typeId, layer.slot, layer.weaponName) ?: continue
@@ -644,10 +587,7 @@ internal class SandboxGraphics private constructor(
             }
 
             override fun end() {
-                if (batch.shader != null) {
-                    batch.shader = null
-                }
-                activeOwnerRgb = null
+                if (batch.shader !== previous) batch.shader = previous
                 batch.color = Color.WHITE
             }
         }
@@ -697,13 +637,14 @@ internal class SandboxGraphics private constructor(
     }
 
     fun drawHealthBarFills(
-        shapes: ShapeRenderer,
+        batch: SpriteBatch,
         frame: SandboxFrame,
         selectedIds: Set<String>,
         alwaysShowHealthBars: Boolean = false,
     ) {
         overlayRenderer.drawHealthBarFills(
-            shapes = shapes,
+            batch = batch,
+            white = atlases.white,
             context = frameContext(frame),
             selectedIds = selectedIds,
             alwaysShowHealthBars = alwaysShowHealthBars,

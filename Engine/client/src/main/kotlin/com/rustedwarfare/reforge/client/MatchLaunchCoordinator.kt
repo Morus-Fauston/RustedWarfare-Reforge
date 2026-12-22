@@ -19,6 +19,7 @@ import com.rustedwarfare.reforge.client.session.*
  * 属于 ENG-P024-006 对 [BootstrapScreen] 的深模块拆解产物。
  */
 internal class MatchLaunchCoordinator(
+    private val benchmarkPack: () -> ContentPackChoice,
     private val initialRoot: Path,
     private val initialContent: Boolean,
     private val development: Boolean,
@@ -194,6 +195,33 @@ internal class MatchLaunchCoordinator(
         }
     }
 
+    private var beforeBenchmark: SandboxConfiguration? = null
+    private var previousLobby: SkirmishLaunchConfig? = null
+
+    fun startBenchmark(config: SkirmishLaunchConfig) {
+        check(launch.canEdit && !loading)
+        val pack = benchmarkPack()
+        val current = launch.configuration
+        val request = SandboxConfiguration(
+            root = pack.pack.root, contentPack = pack, visuals = visualState?.selection ?: current.visuals,
+            options = config.applyToSandboxOptions(SandboxOptions()), skirmishMapPath = config.tmxPath,
+            catalogScenarioId = config.catalogSceneId, skirmishMapName = config.mapDisplayName, skirmishLaunchConfig = config,
+        )
+        previousLobby = lastSkirmishLaunchConfig
+        beforeBenchmark = current
+        requestLoad(null, replay = request)
+    }
+
+    fun endBenchmark() {
+        val prior = beforeBenchmark ?: return
+        if (loading || inGameScreen.hasSession) leaveMatch()
+        if (launch.canEdit) launch.configure(prior)
+        activeRoot = prior.root
+        lastSkirmishLaunchConfig = previousLobby
+        previousLobby = null
+        beforeBenchmark = null
+    }
+
     fun launchFromSkirmishLobby(config: SkirmishLaunchConfig) {
         nextLoadFollowScriptedCamera = true
         val delegatedToTestSeed = prepareSkirmishLobbyLaunchOptions(config)
@@ -258,7 +286,8 @@ internal class MatchLaunchCoordinator(
     fun replay(path: Path) {
         check(launch.canEdit && !loading)
         val tape = ReplayArchive.load(path)
-        val pack = packState.choice() ?: builtInSavePack()
+        val selected = if (packState.canStart) packState.choice() else null
+        val pack = selected?.takeIf { it.content.fingerprint == tape.identity.contentHash } ?: benchmarkPack()
         val maps = listOf(skirmishLobbyState.selectedMap, freeSandboxLobbyState.selectedMap) +
             OutGameMapCatalog.entries(MapPickerFilter.ALL)
         val config = launch.configuration.forReplay(tape, pack, maps, visualState?.selection ?: launch.configuration.visuals)
@@ -448,7 +477,11 @@ internal class MatchLaunchCoordinator(
             } ?: return
             try {
                 val prepared = inGameScreen.lifecycleController.prepare(
-                    loaded = loaded,
+                    loaded = if (beforeBenchmark == null || loaded.catalogEntry !== ScenarioCatalog.crossSea) loaded else {
+                        val seed = requireNotNull(request.configuration.skirmishLaunchConfig).combatSeed
+                        val contract = requireNotNull(loaded.scenario.combatContract)
+                        loaded.copy(scenario = loaded.scenario.copy(combatContract = contract.copy(worldSeed = seed)))
+                    },
                     request = request,
                     generation = request.generation,
                     activeRoot = request.configuration.root,
@@ -456,13 +489,14 @@ internal class MatchLaunchCoordinator(
                     battlefieldWidth = battlefieldWidth,
                     battlefieldHeight = battlefieldHeight,
                     viewport = viewport,
-                    activeDisplayName = request.configuration.resumedMap?.let { request.configuration.skirmishMapName }
+                    activeDisplayName = beforeBenchmark?.let { request.configuration.skirmishMapName }
+                        ?: request.configuration.resumedMap?.let { request.configuration.skirmishMapName }
                         ?: request.configuration.testScenario?.takeIf { it.isPackScene }?.name
                         ?: skirmishMapState.activeDisplayName ?: testScenes.choice?.id ?: "sandbox",
                     followScriptedCamera = nextLoadFollowScriptedCamera,
                     visualSettingsDiagnostics = visualSettings?.preparationDiagnostics.orEmpty(),
                     prepareTheme = {
-                        if (request === expectedLoad && initialUiThemePacks.isEmpty()) {
+                        if (generation == request.generation && initialUiThemePacks.isEmpty()) {
                             loaded.visuals?.let(onApplyLoadedMatchVisualTheme)
                         }
                     },
@@ -497,7 +531,7 @@ internal class MatchLaunchCoordinator(
         cancelStageFocusAndDropdowns()
         appShell.enterMatch()
         val activated = loaded.contentPack
-        if (request.configuration.replay == null) inGameScreen.saveControls?.activated(request, activated)
+        if (request.configuration.replay == null && beforeBenchmark == null) inGameScreen.saveControls?.activated(request, activated)
         if (outGameShell.screensInitialized) {
             outGameShell.settingsScreen.dismissAllModals()
             outGameShell.settingsScreen.inMatchMode = false
@@ -518,10 +552,10 @@ internal class MatchLaunchCoordinator(
     fun leaveMatch() {
         val cancelled = loading
         val released = inGameScreen.hasSession
-        if (released && !cancelled) inGameScreen.saveControls?.auto(leaving = true)
+        if (released && !cancelled && beforeBenchmark == null) inGameScreen.saveControls?.auto(leaving = true)
         val previousGeneration = generation
         closeMatchResources()
-        if (catalogSelectedByFreeSandbox) {
+        if (catalogSelectedByFreeSandbox && beforeBenchmark == null) {
             skirmishMapState.clear()
             catalogSelectedByFreeSandbox = false
         }
@@ -595,7 +629,7 @@ internal class MatchLaunchCoordinator(
         if (testScene != null) {
             return MatchLoadingSummary.fromTestScenario(testScene, request.configuration.options, tipIndex = loadingTipCounter)
         }
-        val cfg = lastSkirmishLaunchConfig
+        val cfg = request.configuration.skirmishLaunchConfig ?: lastSkirmishLaunchConfig
         if (cfg != null) {
             val mapEntry = request.configuration.resumedMap?.takeIf { it.id == cfg.mapId }
                 ?: if (cfg.isFreeSandbox) freeSandboxLobbyState.selectedMap else skirmishLobbyState.selectedMap

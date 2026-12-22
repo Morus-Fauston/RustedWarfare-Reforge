@@ -32,7 +32,7 @@ import com.rustedwarfare.reforge.client.audio.*
  * Compact unified dropdown with a **single-piece geometric downward triangle** and optional
  * semantic tinting for Team and Spawn Point columns (UI Supplement §4.1).
  *
- * Strictly zero text ellipsis (`...`) and zero two-line chevron seam cracks.
+ * Keep ordinary labels intact. Bound external pack names to the available cell.
  */
 internal class UnifiedDropdown<T>(
     private val skin: Skin,
@@ -169,6 +169,10 @@ internal class UnifiedDropdown<T>(
         overlay.addActor(backdropCatcher)
 
         localToStageCoordinates(stageCoordTmp.set(0f, 0f))
+        val layer = firstAscendant(SafePageLayer::class.java)
+        layer?.stageToLocalCoordinates(stageCoordTmp)
+        val viewWidth = layer?.width ?: currentStage.width
+        val viewHeight = layer?.height ?: currentStage.height
         val anchorX = stageCoordTmp.x
         val anchorY = stageCoordTmp.y
 
@@ -178,17 +182,17 @@ internal class UnifiedDropdown<T>(
             glyphLayout.setText(font, labelOf(opt))
             maxTextW = max(maxTextW, glyphLayout.width)
         }
-        val rowH = max(28f, height)
-        val popupW = max(width, maxTextW + 26f)
+        val rowH = min(max(28f, height), (viewHeight - 20f) / options.size.coerceAtLeast(1))
+        val popupW = popupWidth(width, maxTextW, viewWidth)
         val popupH = options.size * rowH + 4f
 
         val placeBelowY = anchorY - popupH - 2f
         val popupY = if (placeBelowY >= 8f) {
             placeBelowY
         } else {
-            min(currentStage.height - popupH - 8f, anchorY + height + 2f).coerceAtLeast(8f)
+            min(viewHeight - popupH - 8f, anchorY + height + 2f).coerceAtLeast(8f)
         }
-        val popupX = anchorX.coerceIn(8f, max(8f, currentStage.width - popupW - 8f))
+        val popupX = anchorX.coerceIn(8f, max(8f, viewWidth - popupW - 8f))
 
         val listBox = object : Group() {
             init {
@@ -252,8 +256,9 @@ internal class UnifiedDropdown<T>(
                     if (isSel) {
                         OutGameDraw.fillRect(batch, white, x, y + 3f, 2f, height - 6f, theme.colors.rust, parentAlpha)
                     }
-                    val text = labelOf(opt)
-                    val f = resolveFont(bold = isSel, sampleText = text)
+                    val raw = labelOf(opt)
+                    val f = resolveFont(bold = isSel, sampleText = raw)
+                    val text = OutGameDraw.ellipsizeMiddle(f, raw, width - 18f, glyphLayout)
                     glyphLayout.setText(f, text)
                     val fg = if (isSel || optHover) theme.outGame.textStrong else theme.colors.text
                     val prev = f.color.cpy()
@@ -266,7 +271,14 @@ internal class UnifiedDropdown<T>(
             listBox.addActor(optionActor)
         }
 
-        overlay.addActor(listBox)
+        if (layer == null) overlay.addActor(listBox) else {
+            overlay.addActor(Group().apply {
+                touchable = Touchable.childrenOnly
+                setBounds(layer.x, layer.y, viewWidth, viewHeight)
+                setScale(layer.scaleX)
+                addActor(listBox)
+            })
+        }
         currentStage.addActor(overlay)
         overlay.toFront()
         currentStage.keyboardFocus = backdropCatcher
@@ -326,8 +338,9 @@ internal class UnifiedDropdown<T>(
         OutGameDraw.fillRect(batch, white, x, y, width, height, bg, parentAlpha)
         OutGameDraw.strokeRect(batch, white, x, y, width, height, 1f, border, parentAlpha)
 
-        val text = labelOf(selected)
-        val font = resolveFont(bold = tint != null, sampleText = text)
+        val raw = labelOf(selected)
+        val font = resolveFont(bold = tint != null, sampleText = raw)
+        val text = OutGameDraw.ellipsizeMiddle(font, raw, width - 28f, glyphLayout)
         glyphLayout.setText(font, text)
         val prev = font.color.cpy()
         font.setColor(textFg.r, textFg.g, textFg.b, textFg.a * parentAlpha)
@@ -368,6 +381,9 @@ internal class UnifiedDropdown<T>(
     }
 
     companion object {
+        internal fun popupWidth(anchor: Float, text: Float, view: Float): Float =
+            min(max(anchor, text + 26f), view - 16f)
+
         const val POPUP_OVERLAY_ACTOR_NAME: String = "outgame-dropdown-popup"
 
         fun closeAllOpenDropdowns(stage: Stage?): Boolean {

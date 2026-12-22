@@ -216,12 +216,12 @@ class UiFoundationScaleTokensAndStringsTest {
 
     @Test
     fun displaySafeInsetsClearsCornersAndLeftCutoutWhileIgnoringRotatedRightCutout() {
-        // 1. Safe-area avoidance defaults to OFF (`false`) and round-trips cleanly via UserSettingsStore
-        assertFalse(UserSettings().displaySafeAreaAvoidance)
+        // 1. Safe-area avoidance defaults to ON and round-trips cleanly via UserSettingsStore
+        assertTrue(UserSettings().displaySafeAreaAvoidance)
         val roundTripped = UserSettingsStore.parseJson(
-            UserSettingsStore.serializeJson(UserSettings(displaySafeAreaAvoidance = true)).toByteArray(Charsets.UTF_8),
+            UserSettingsStore.serializeJson(UserSettings(displaySafeAreaAvoidance = false)).toByteArray(Charsets.UTF_8),
         )
-        assertTrue(roundTripped.displaySafeAreaAvoidance)
+        assertFalse(roundTripped.displaySafeAreaAvoidance)
 
         // Straight desktop / non-cutout screen produces exact zero insets
         assertEquals(DisplaySafeInsets.ZERO, DisplaySafeInsets.fromPhysicalPixels(RawDisplayInsetsPx.ZERO, scale = 1.5f))

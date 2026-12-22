@@ -50,11 +50,13 @@ internal object AndroidDefaultBasePackAssets {
                 return packDir
             }
         }
+        Files.deleteIfExists(stampPath)
         purgeStaleTempFiles(normDest)
         val manifestText = manifestBytes.toString(Charsets.UTF_8)
         val lines = manifestText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         require(lines.isNotEmpty()) { "Empty $MANIFEST_ASSET" }
         for (line in lines) {
+            checkLaunch()
             val parts = line.split('\t')
             require(parts.size == 3) { "Malformed default base pack manifest entry: $line" }
             val relPath = parts[0]
@@ -80,7 +82,7 @@ internal object AndroidDefaultBasePackAssets {
                 Files.write(target, raw)
             }
         }
-        Files.write(stampPath, (manifestSha + "\n").toByteArray(Charsets.UTF_8))
+        publishStamp(stampPath, manifestSha)
         return packDir
     }
 
@@ -137,11 +139,14 @@ internal object AndroidBundledOriginalVisualsAssets {
                 return normDest
             }
         }
-        val zipStream = openAsset(ZIP_ASSET) ?: return null
         Files.createDirectories(normDest)
+        Files.deleteIfExists(stampPath)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val zipStream = requireNotNull(openAsset(ZIP_ASSET))
         val buffer = ByteArray(65_536)
         ZipInputStream(zipStream.buffered(65_536)).use { zis ->
             while (true) {
+                checkLaunch()
                 val entry = zis.nextEntry ?: break
                 if (entry.isDirectory) {
                     zis.closeEntry()
@@ -149,13 +154,17 @@ internal object AndroidBundledOriginalVisualsAssets {
                 }
                 val relPath = entry.name.replace('\\', '/')
                 require(!relPath.contains("..") && !relPath.startsWith("/")) { "Illegal bundled original path: $relPath" }
+                digest.update(relPath.toByteArray())
+                digest.update(0)
                 val target = normDest.resolve(relPath).normalize()
                 require(target.startsWith(normDest)) { "Escaped bundled original destination path: $target" }
                 Files.createDirectories(target.parent)
                 Files.newOutputStream(target).buffered(65_536).use { out ->
                     while (true) {
+                        checkLaunch()
                         val read = zis.read(buffer)
                         if (read <= 0) break
+                        digest.update(buffer, 0, read)
                         out.write(buffer, 0, read)
                     }
                 }
@@ -165,7 +174,8 @@ internal object AndroidBundledOriginalVisualsAssets {
         require(Files.isRegularFile(normDest.resolve("manifest.json"))) {
             "Bundled original visuals archive missing manifest.json"
         }
-        Files.write(stampPath, (expectedSha + "\n").toByteArray(Charsets.UTF_8))
+        require(digest.digest().joinToString("") { "%02x".format(it) } == expectedSha)
+        publishStamp(stampPath, expectedSha)
         return normDest
     }
 }
@@ -181,7 +191,9 @@ internal object AndroidBundledOriginalVisualsAssets {
  * - `initialRoot` aligned to [DefaultBaseContentPack] (`reforge-core`, 112 standard skirmish units / 115 declarations)
  */
 internal class ResolvedAndroidLaunch(
+    private val environment: BootstrapScreen.Environment,
     val diagnosticsDirectory: Path,
+    private val benchmarkRoot: Path,
     val initialRoot: Path,
     val evidence: ClientEvidence,
     val androidEvidence: AndroidEvidence?,
@@ -198,6 +210,15 @@ internal class ResolvedAndroidLaunch(
         useImmersiveMode = this@ResolvedAndroidLaunch.useImmersiveMode
     }
 
+    // Always use the installed APK payload, even when a different menu pack is selected.
+    fun loadBenchmarkPack(): com.rustedwarfare.reforge.client.assets.ContentPackChoice {
+        val pack = when (val loaded = com.rustedwarfare.reforge.core.content.ContentLoader.loadContentPack(benchmarkRoot)) {
+            is com.rustedwarfare.reforge.core.content.ContentResult.Success -> loaded.value
+            is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> error(loaded.error.describe())
+        }
+        return com.rustedwarfare.reforge.client.assets.ContentPackChoice(pack, pack.units.keys.first())
+    }
+
     fun createBootstrapScreen(
         soundFactory: PlaybackSoundFactory = GdxPlaybackSoundFactory,
     ): BootstrapScreen = BootstrapScreen(
@@ -212,6 +233,8 @@ internal class ResolvedAndroidLaunch(
         userSettingsStore = userSettingsStore,
         isAndroidPlatform = true,
         diagnosticsDirectory = diagnosticsDirectory,
+        environment = environment,
+        benchmarkPack = ::loadBenchmarkPack,
         memoryTelemetry = ArtMemoryTelemetry(),
     )
 }
@@ -475,6 +498,7 @@ internal object AndroidLaunchPlan {
         openSetupExtra: Boolean = false,
         useLegacySandboxRootExtra: Boolean = false,
         bundledOriginalVisualsRoot: Path? = null,
+        environment: BootstrapScreen.Environment = BootstrapScreen.Environment("Android", "Android", "Unknown"),
     ): ResolvedAndroidLaunch {
         val normFiles = filesDir.toAbsolutePath().normalize()
         val normCache = cacheDir.toAbsolutePath().normalize()
@@ -509,7 +533,9 @@ internal object AndroidLaunchPlan {
             normLegacy
         }
         return ResolvedAndroidLaunch(
+            environment = environment,
             diagnosticsDirectory = normFiles.resolve("diagnostics"),
+            benchmarkRoot = normBasePack,
             initialRoot = initialRoot,
             evidence = effectiveEvidence,
             androidEvidence = androidEvidence,

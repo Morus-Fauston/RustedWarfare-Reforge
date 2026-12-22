@@ -31,6 +31,12 @@ public final class SandboxAssetFiles {
     }
 
     public static void install(Path destination, Map<String, byte[]> payload) throws IOException {
+        install(destination, payload, (name, data) -> false);
+    }
+
+    static void install(Path destination, Map<String, byte[]> payload,
+                        java.util.function.BiPredicate<String, byte[]> previous) throws IOException {
+        Set<Path> updates = new HashSet<>();
         if (!payload.keySet().equals(paths()))
             throw new IllegalArgumentException("Expected the exact owned sandbox assets");
         if (!destination.isAbsolute() || !destination.normalize().equals(destination))
@@ -57,8 +63,14 @@ public final class SandboxAssetFiles {
                 @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                     checkPath(file);
                     byte[] expected = files.get(file);
-                    if (!attributes.isRegularFile() || expected == null || !Arrays.equals(Files.readAllBytes(file), expected))
-                        throw new IOException("Unknown or changed sandbox file: " + file);
+                    if (!attributes.isRegularFile() || expected == null)
+                        throw new IOException("Unknown sandbox file: " + file);
+                    byte[] current = Files.readAllBytes(file);
+                    if (!Arrays.equals(current, expected)) {
+                        String name = destination.relativize(file).toString().replace(java.io.File.separatorChar, '/');
+                        if (!previous.test(name, current)) throw new IOException("Changed sandbox file: " + file);
+                        updates.add(file);
+                    }
                     return FileVisitResult.CONTINUE;
                 }
             });
@@ -67,12 +79,17 @@ public final class SandboxAssetFiles {
         for (Map.Entry<Path, byte[]> entry : files.entrySet()) {
             Path target = entry.getKey();
             checkPath(target);
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+            if (!updates.contains(target) && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) continue;
             Files.createDirectories(target.getParent());
             checkPath(target);
-            try (java.io.OutputStream stream = Files.newOutputStream(target,
-                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                stream.write(entry.getValue());
+            Path temp = Files.createTempFile(destination.getParent(), ".sandbox-", ".tmp");
+            try {
+                Files.write(temp, entry.getValue(), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                Files.move(temp, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temp);
             }
         }
     }

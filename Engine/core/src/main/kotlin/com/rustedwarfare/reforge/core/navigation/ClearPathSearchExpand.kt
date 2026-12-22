@@ -109,7 +109,7 @@ internal fun ClearPathSearch.expandPrimitive(cache: PathClearanceCache?) {
         return
     }
     val reached = if (nearest) nearestDistance == 0.0
-        else if (checkEverySegment) arrival(from, target, 0.0, cache) != null
+        else if (checkEverySegment) !arrival(from, target, 0.0, cache).isNaN()
         else curCol == goalCol && curRow == goalRow
     if (reached) {
         cursorState = if (nearest) nearestState else currentState
@@ -157,12 +157,11 @@ internal fun ClearPathSearch.considerPrimitiveNeighbor(
     val nextState = pf.stateIndex(col, row)
     if (nextG >= pf.costOf(nextState)) return
     if (if (useDepartureLattice) map.isBlocked(col, row) else !isCandidate(col, row)) return
-    val point = routePoint(col, row)
     if (checkEverySegment) {
         if (!(fastOrthogonalCircleStep && !isStart && !useDepartureLattice)) {
-            if (arrival(from, point, 0.0, cache) == null) return
+            if (arrival(from, routePoint(col, row), 0.0, cache).isNaN()) return
         }
-    } else if (isStart && !PlanningSegmentClearance.allows(map, from, point, radius)) {
+    } else if (isStart && !PlanningSegmentClearance.allows(map, from, routePoint(col, row), radius)) {
         return
     }
     val rem = policy.heuristic(col, row, goalCol, goalRow)
@@ -235,7 +234,7 @@ internal fun ClearPathSearch.expand(cache: PathClearanceCache?) {
         } else complete()
         return
     }
-    rollback?.record { routes.open += current }
+    rollback?.pose(routes)?.popped(current)
     if (counters != null) counters.popped++
     val key = current.key
     if (routes.costOf(key) != current.g) return
@@ -261,7 +260,7 @@ internal fun ClearPathSearch.expand(cache: PathClearanceCache?) {
                     res >= 0.0
                 }
             } else {
-                arrival(from, target, key.heading, cache) != null
+                !arrival(from, target, key.heading, cache).isNaN()
             }
         }
         else key.col == targetCell.first && key.row == targetCell.second
@@ -280,14 +279,14 @@ internal fun ClearPathSearch.expand(cache: PathClearanceCache?) {
             if (nextCost < prevCost) {
                 val prevParent = routes.denseParentOf(slot)
                 routes.setDense(slot, nextCost, key)
-                rollback?.record { routes.setDense(slot, prevCost, prevParent) }
+                rollback?.pose(routes)?.dense(slot, prevCost, prevParent)
                 enqueue(routes, next, nextCost)
             }
         } else {
             val existing = routes.states[next]
             if (existing == null) {
                 routes.states[next] = ClearanceAStarPolicy.FrontierEntry(nextCost, key)
-                rollback?.record { routes.states.remove(next) }
+                rollback?.pose(routes)?.inserted(next)
                 enqueue(routes, next, nextCost)
             } else if (nextCost < existing.cost) {
                 val prevCost = existing.cost
@@ -334,11 +333,11 @@ internal fun ClearPathSearch.expand(cache: PathClearanceCache?) {
                 if (nextCost < prevCost) {
                     val prevParent = routes.denseParentOf(slot)
                     routes.setDense(slot, nextCost, key)
-                    rollback?.record { routes.setDense(slot, prevCost, prevParent) }
-                    enqueue(routes, PathGridKey(nc, nr, nextH), nextCost)
+                    rollback?.pose(routes)?.dense(slot, prevCost, prevParent)
+                    enqueue(routes, policy.neighborKey(nc, nr, nextH), nextCost)
                 }
             } else {
-                visit(PathGridKey(nc, nr, nextH))
+                visit(policy.neighborKey(nc, nr, nextH))
             }
         }
     } else if (cache != null && hull is RectangularDeparture && occupancy == null && !useDepartureLattice &&
@@ -369,13 +368,14 @@ internal fun ClearPathSearch.considerOccupiedBoundary() {
         phase = ClearanceAStarPolicy.SearchPhase.SEARCH
         return
     }
-    val probe = obstacles.nearestBoundary(boundaryIndex++, target) ?: return
-    val shape = (hull as? HullRoute.Circle)?.let { MovementCollisionShape.Circle(it.radius) }
-        ?: if (hull == null) MovementCollisionShape.Circle(radius) else return
-    // A circle scores the same at every heading. Only a better endpoint needs a swept route check.
-    val distance = MoveArrival.distanceToHull(shape, probe, 0.0, target)
-    val center = ScreenPlane.distanceSquared(probe, target)
+    val out = boundaryPoint ?: DoubleArray(2).also { boundaryPoint = it }
+    if (!obstacles.nearestBoundary(boundaryIndex++, target, out)) return
+    val r = (hull as? HullRoute.Circle)?.radius ?: if (hull == null) radius else return
+    val distance = MoveArrival.distanceToCircle(r, out[0], out[1], target)
+    val center = centerDistance(out[0], out[1], target)
     if (!(distance < nearestDistance || distance == nearestDistance && center < nearestCenterDistance)) return
+    val shape = MovementCollisionShape.Circle(r)
+    val probe = Position(out[0], out[1])
     val from: Position
     val fromHeading: Double
     if (usesPrimitiveFrontier) {
@@ -391,7 +391,7 @@ internal fun ClearPathSearch.considerOccupiedBoundary() {
     }
     val heading = ScreenPlane.desired(from, probe)
     if (!UnitContact.poseFits(shape, probe, heading, checkNotNull(hullGrid)) ||
-        arrival(from, probe, fromHeading, null) == null) return
+        arrival(from, probe, fromHeading, null).isNaN()) return
     nearestDistance = distance
     nearestCenterDistance = center
     if (usesPrimitiveFrontier) nearestState = boundaryState else nearestKey = boundaryKey
@@ -420,10 +420,15 @@ internal fun ClearPathSearch.canLeaveStart(): Boolean {
         }
     }
     val before = hull?.heading ?: 0.0
-    val headings = listOf(before, ScreenPlane.desired(start, target)) + (0..7).map { it * 45.0 }
+    val desired = ScreenPlane.desired(start, target)
     val travel = minOf(map.tileWidth, map.tileHeight) / 4.0
     val roundoff = 128.0 * Math.ulp(maxOf(kotlin.math.abs(start.x), kotlin.math.abs(start.y)))
-    for (heading in headings) {
+    for (index in 0..9) {
+        val heading = when (index) {
+            0 -> before
+            1 -> desired
+            else -> (index - 2) * 45.0
+        }
         if (shape is MovementCollisionShape.Rectangle &&
             RectangularTurn.resolve(grid, shape, start, before, heading) != heading) continue
         val drift = ScreenPlane.displacement(heading, travel)
@@ -445,10 +450,11 @@ internal fun ClearPathSearch.canLeaveStart(): Boolean {
         var high = 1.0
         repeat(48) {
             val mid = (low + high) / 2.0
-            val point = Position(start.x + endDx * mid, start.y + endDy * mid)
-            if (MapBounds.contains(grid.width, grid.height, point, if (checkCircleBound) circleBoundR else 0.0) &&
-                UnitContact.poseFits(shape, point, heading, grid) &&
-                occupancy?.allows(start, point, before, heading) != false
+            val x = start.x + endDx * mid
+            val y = start.y + endDy * mid
+            if (MapBounds.contains(grid.width, grid.height, x, y, if (checkCircleBound) circleBoundR else 0.0) &&
+                UnitContact.poseFitsAt(shape, x, y, heading, grid) &&
+                occupancy?.allowsAt(start, x, y, before, heading) != false
             ) {
                 low = mid
                 val mx = endDx * mid
@@ -487,10 +493,11 @@ internal fun ClearPathSearch.considerNearestPrimitive(state: Int, from: Position
     val grid = checkNotNull(hullGrid)
     val direction = ScreenPlane.desired(from, target)
     val end = CircularTerrain(terrainR, circleBoundR).resolve(grid, from, target)
-    fun legal(point: Position): Boolean =
-        MapBounds.contains(grid.width, grid.height, point, circleBoundR) &&
-            UnitContact.poseFits(shape, point, direction, grid) &&
-            occupancy?.allows(from, point, 0.0, direction) != false
+    fun legalAt(x: Double, y: Double): Boolean =
+        MapBounds.contains(grid.width, grid.height, x, y, circleBoundR) &&
+            UnitContact.poseFitsAt(shape, x, y, direction, grid) &&
+            occupancy?.allowsAt(from, x, y, 0.0, direction) != false
+    fun legal(point: Position) = legalAt(point.x, point.y)
     val point = if (legal(end)) end else {
         var low = 0.0
         var high = 1.0
@@ -498,18 +505,19 @@ internal fun ClearPathSearch.considerNearestPrimitive(state: Int, from: Position
         val segDy = end.y - from.y
         repeat(48) {
             val mid = (low + high) * 0.5
-            val candidate = Position(from.x + segDx * mid, from.y + segDy * mid)
-            if (legal(candidate)) low = mid else high = mid
+            if (legalAt(from.x + segDx * mid, from.y + segDy * mid)) low = mid else high = mid
         }
         Position(from.x + segDx * low, from.y + segDy * low)
     }
     if (!legal(point)) return
-    val probes = listOf(point, Position(point.x, target.y), Position(target.x, point.y))
-    for (probe in probes) {
-        val distance = MoveArrival.distanceToHull(shape, probe, if (probe == from) 0.0 else direction, target)
-        val center = ScreenPlane.distanceSquared(probe, target)
+    for (index in 0..2) {
+        val x = if (index == 2) target.x else point.x
+        val y = if (index == 1) target.y else point.y
+        val distance = MoveArrival.distanceToCircle(shape.radius, x, y, target)
+        val center = centerDistance(x, y, target)
         if (distance < nearestDistance || distance == nearestDistance && center < nearestCenterDistance) {
-            if (probe != point && (!legal(probe) || arrival(from, probe, 0.0, null) == null)) continue
+            val probe = if (index == 0) point else Position(x, y)
+            if (probe != point && (!legal(probe) || arrival(from, probe, 0.0, null).isNaN())) continue
             nearestDistance = distance
             nearestCenterDistance = center
             nearestState = state
@@ -527,8 +535,8 @@ internal fun ClearPathSearch.considerNearest(key: PathGridKey, from: Position) {
     }
     val grid = checkNotNull(hullGrid)
     val direction = ScreenPlane.desired(from, target)
-    val headings = if (shape is MovementCollisionShape.Rectangle) listOf(direction, key.heading) else listOf(direction)
-    for (heading in headings) {
+    for (index in 0..(if (shape is MovementCollisionShape.Rectangle) 1 else 0)) {
+        val heading = if (index == 0) direction else key.heading
         if (shape is MovementCollisionShape.Rectangle &&
             (RectangularTurn.resolve(grid, shape, from, key.heading, heading) != heading ||
                 !UnitContact.poseFits(shape, from, heading, grid))) continue
@@ -541,13 +549,13 @@ internal fun ClearPathSearch.considerNearest(key: PathGridKey, from: Position) {
             is MovementCollisionShape.Circle -> CircularTerrain(shape.radius, circleBoundR).resolve(grid, from, aim)
             is MovementCollisionShape.Rectangle -> RectangularTerrain(shape, heading).resolve(grid, from, aim)
         }
-        fun legal(probe: Position): Boolean {
-            val inBounds = if (shape is MovementCollisionShape.Circle) {
-                MapBounds.contains(grid.width, grid.height, probe, circleBoundR)
-            } else true
-            return inBounds && UnitContact.poseFits(shape, probe, heading, grid) &&
-                occupancy?.allows(from, probe, key.heading, heading) != false
+        fun legalAt(x: Double, y: Double): Boolean {
+            val inBounds = shape !is MovementCollisionShape.Circle ||
+                MapBounds.contains(grid.width, grid.height, x, y, circleBoundR)
+            return inBounds && UnitContact.poseFitsAt(shape, x, y, heading, grid) &&
+                occupancy?.allowsAt(from, x, y, key.heading, heading) != false
         }
+        fun legal(probe: Position) = legalAt(probe.x, probe.y)
         if (!legal(point)) {
             var low = 0.0
             var high = 1.0
@@ -555,21 +563,22 @@ internal fun ClearPathSearch.considerNearest(key: PathGridKey, from: Position) {
             // Fixed-size continuous refinement, independent of searched map size.
             repeat(48) {
                 val mid = (low + high) / 2.0
-                val probe = Position(from.x + (end.x - from.x) * mid, from.y + (end.y - from.y) * mid)
-                if (legal(probe)) low = mid else high = mid
+                if (legalAt(from.x + (end.x - from.x) * mid, from.y + (end.y - from.y) * mid)) low = mid else high = mid
             }
             point = Position(from.x + (end.x - from.x) * low, from.y + (end.y - from.y) * low)
             if (!legal(point)) continue
         }
         // A clipped ray need not meet an axis-aligned bank at its closest
         // tangent when the click lies between lattice rows or columns.
-        val probes = if (shape is MovementCollisionShape.Circle)
-            listOf(point, Position(point.x, target.y), Position(target.x, point.y)) else listOf(point)
-        for (probe in probes) {
-            val distance = MoveArrival.distanceToHull(shape, probe, if (probe == from) key.heading else heading, target)
-            val center = ScreenPlane.distanceSquared(probe, target)
+        for (probeIndex in 0..(if (shape is MovementCollisionShape.Circle) 2 else 0)) {
+            val x = if (probeIndex == 2) target.x else point.x
+            val y = if (probeIndex == 1) target.y else point.y
+            val distance = if (shape is MovementCollisionShape.Circle) MoveArrival.distanceToCircle(shape.radius, x, y, target)
+                else MoveArrival.distanceToHull(shape, point, if (point == from) key.heading else heading, target)
+            val center = centerDistance(x, y, target)
             if (distance < nearestDistance || distance == nearestDistance && center < nearestCenterDistance) {
-                if (probe != point && (!legal(probe) || arrival(from, probe, key.heading, null) == null)) continue
+                val probe = if (probeIndex == 0) point else Position(x, y)
+                if (probe != point && (!legal(probe) || arrival(from, probe, key.heading, null).isNaN())) continue
                 nearestDistance = distance
                 nearestCenterDistance = center
                 nearestKey = key
@@ -582,7 +591,6 @@ internal fun ClearPathSearch.considerNearest(key: PathGridKey, from: Position) {
 internal inline fun ClearPathSearch.scanNeighbors(key: PathGridKey, from: Position, cache: PathClearanceCache?,
                                  accept: (PathGridKey) -> Unit) {
     val includeSelf = (key == startKey && from != routePoint(key.col, key.row)) || key.cornerMode != 0
-    val directions = if (includeSelf) listOf(0 to 0) + offsets else offsets
     val w = map.widthTiles
     val h = map.heightTiles
     val tw = map.tileWidth.toDouble()
@@ -591,7 +599,9 @@ internal inline fun ClearPathSearch.scanNeighbors(key: PathGridKey, from: Positi
         key.col <= 2 || key.col >= w - 3 || key.row <= 2 || key.row >= h - 3 ||
             map.anyBlockedPrim(key.col - 3, key.col + 3, key.row - 3, key.row + 3) { _, _ -> true }
         )
-    for ((dx, dy) in directions) {
+    for (i in (if (includeSelf) -1 else 0) until offsets.size) {
+        val dx = if (i < 0) 0 else offsets[i].first
+        val dy = if (i < 0) 0 else offsets[i].second
         val col = key.col + dx
         val row = key.row + dy
         if (col !in 0 until w || row !in 0 until h) continue
@@ -600,9 +610,9 @@ internal inline fun ClearPathSearch.scanNeighbors(key: PathGridKey, from: Positi
         val point = routePoint(col, row)
         if (point != from) {
             val heading = if (checkEverySegment) arrival(from, point, key.heading, cache) else {
-                if (key == startKey && !PlanningSegmentClearance.allows(map, from, point, radius)) null else 0.0
+                if (key == startKey && !PlanningSegmentClearance.allows(map, from, point, radius)) Double.NaN else 0.0
             }
-            if (heading != null) accept(PathGridKey(col, row, heading))
+            if (!heading.isNaN()) accept(policy.neighborKey(col, row, heading))
         }
         if (rectPivot) {
             // O(1) open-interior skip: when clearanceRings(col, row) >= 3 and 2+ tiles from border,
@@ -617,10 +627,11 @@ internal inline fun ClearPathSearch.scanNeighbors(key: PathGridKey, from: Positi
                 if (!hasOpenCornerBlock(col, row, cm)) continue
                 val sx = if (cm == 1 || cm == 3) -1.0 else 1.0
                 val sy = if (cm == 1 || cm == 2) -1.0 else 1.0
-                val pivotPoint = Position(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
+                val pivotPoint = policy.point(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
                 if (pivotPoint == from) continue
-                val heading = arrival(from, pivotPoint, key.heading, cache) ?: continue
-                accept(PathGridKey(col, row, heading, cornerMode = cm))
+                val heading = arrival(from, pivotPoint, key.heading, cache)
+                if (heading.isNaN()) continue
+                accept(policy.neighborKey(col, row, heading, cm))
             }
         }
     }
@@ -668,7 +679,7 @@ internal fun ClearPathSearch.simplifyOne(cache: PathClearanceCache?) {
     }
     if (simplifyProbe < simplifyStart) return complete()
     val next = points[simplifyProbe]
-    if (arrival(anchor, next, 0.0, cache) != null) {
+    if (!arrival(anchor, next, 0.0, cache).isNaN()) {
         anchor = next
         appendPoint(checkNotNull(simplified), next)
         simplifyStart = simplifyProbe + 1
@@ -690,6 +701,12 @@ internal fun ClearPathSearch.appendRoutePoint(points: MutableList<Position>, poi
         val replaced = points.set(last, point)
         rollback?.record { points[last] = replaced }
     } else appendPoint(points, point)
+}
+
+private fun centerDistance(x: Double, y: Double, target: Position): Double {
+    val dx = target.x - x
+    val dy = target.y - y
+    return dx * dx + dy * dy
 }
 
 /**

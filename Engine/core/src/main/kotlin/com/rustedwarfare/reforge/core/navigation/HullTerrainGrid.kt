@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.navigation
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import kotlin.math.floor
 
 /** Tile geometry shared by hull checks over authoritative or player-authorized cells. */
@@ -15,6 +16,21 @@ internal class HullTerrainGrid private constructor(
     private val clearanceRings: IntArray? = null,
     private val clearanceField: TerrainClearanceField? = null,
 ) {
+    // The turn and reach checks use the same immutable capsule at a few
+    // recurring headings. Cache geometry only, never the result of a query.
+    private class Pose(val shape: MovementCollisionShape.Rectangle, val bits: Long, val body: RectangularTerrain)
+    private val poses by lazy { java.util.concurrent.atomic.AtomicReferenceArray<Pose>(32) }
+
+    fun rectangle(shape: MovementCollisionShape.Rectangle, heading: Double): RectangularTerrain {
+        val bits = heading.toRawBits()
+        val slot = ((shape.hashCode() * 31 + heading.hashCode()) * -1640531527) ushr 27
+        val prior = poses.get(slot)
+        if (prior != null && prior.bits == bits && prior.shape == shape) return prior.body
+        val body = RectangularTerrain(shape, heading)
+        poses.set(slot, Pose(shape, bits, body))
+        return body
+    }
+
     private fun interface BlockedRangeQuery {
         fun anyBlocked(left: Int, right: Int, top: Int, bottom: Int, predicate: IntCellPredicate): Boolean
     }
@@ -122,7 +138,9 @@ internal class HullTerrainGrid private constructor(
             )
         }
 
-        fun authorized(terrain: PlanningTerrain) =
+        fun authorized(terrain: PlanningTerrain) = terrain.hullGrid()
+
+        internal fun buildAuthorized(terrain: PlanningTerrain) =
             HullTerrainGrid(
                 terrain.widthTiles, terrain.heightTiles, terrain.tileWidth, terrain.tileHeight,
                 BlockedRangeQuery { l, r, t, b, p -> terrain.anyBlockedPrim(l, r, t, b, p) },

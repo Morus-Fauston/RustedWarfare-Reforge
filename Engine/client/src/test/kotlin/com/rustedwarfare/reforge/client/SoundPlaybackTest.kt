@@ -13,6 +13,33 @@ import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
 class SoundPlaybackTest {
+    @Test fun budgetCutPublishesAndPlaysTheLastShotInTheSameFrame() {
+        SandboxSession(scene()).use { session ->
+            val clock = OfflineStepClock().apply { setRate(OfflineRate.QUADRUPLE) }
+            val sink = Sink()
+            val first = session.nextStep
+            SoundPlayback(session.consumeSounds(listener), resources(), PlaybackSoundFactory { sink }).use { player ->
+                player.beginFrame()
+                var drains = 0
+                val cut = InGameSimulationDriver.advanceFrame(clock, session, 1.0 / 60, { false }, {
+                    val authorized = session.consumeSounds(listener)
+                    assertEquals(first, authorized.stepIndex)
+                    assertTrue(authorized.sounds.any { it.eventId == event.value })
+                    player.consume(authorized)
+                    drains++
+                }) { last ->
+                    assertFalse(last)
+                    session.tick(publishRenderFrame = false)
+                    assertTrue(sink.calls.isEmpty())
+                }
+                assertEquals(1, cut.executedSteps)
+                assertEquals(1, drains)
+                assertEquals(1, sink.calls.size)
+                assertTrue(session.consumeSounds(listener).sounds.isEmpty())
+            }
+        }
+    }
+
     @Test fun actual_portrait_map_viewports_enter_tick_and_play_without_clamping_the_world_half_width() {
         val root = Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
         val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(

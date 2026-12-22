@@ -450,6 +450,10 @@ internal class LiveHotspotProfiler(
     fun absorbSimCollector(collector: SimHotspotCollector): Int =
         collector.drainTo(scratchFrameStages)
 
+    fun sampleThermal(status: Int?) { ledger.thermalStatus = status }
+
+    fun medianDrawCalls(): Int = ledger.medianDrawCalls()
+
     fun recordDraws(calls: Int, textures: Int, shaders: Int) = ledger.recordDraws(calls, textures, shaders)
     fun suspendWindow() = ledger.suspendWindow()
 

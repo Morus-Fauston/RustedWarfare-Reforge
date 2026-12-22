@@ -60,16 +60,17 @@ internal object UnitContact {
 
     fun posesOverlap(first: MovementCollisionShape, at: Position, heading: Double,
                      second: MovementCollisionShape, other: Position, otherHeading: Double): Boolean {
-        val offset = subtract(at, other)
+        val dx = at.x - other.x
+        val dy = at.y - other.y
         val reach = boundingRadius(first) + boundingRadius(second)
-        if (abs(offset.x) > reach || abs(offset.y) > reach) return false
+        if (abs(dx) > reach || abs(dy) > reach) return false
         val scale = maxOf(abs(at.x), abs(at.y), abs(other.x), abs(other.y), boundingRadius(first), boundingRadius(second))
-        return Body(first, heading).clearance(Body(second, otherHeading), offset) < -4.0 * Math.ulp(scale)
+        return Body(first, heading).clearancePrim(Body(second, otherHeading), dx, dy) < -4.0 * Math.ulp(scale)
     }
 
     fun poseClearance(first: MovementCollisionShape, at: Position, heading: Double,
                       second: MovementCollisionShape, other: Position, otherHeading: Double): Double =
-        Body(first, heading).clearance(Body(second, otherHeading), subtract(at, other))
+        Body(first, heading).clearancePrim(Body(second, otherHeading), at.x - other.x, at.y - other.y)
 
     fun separatesExistingOverlap(first: MovementCollisionShape, at: Position, heading: Double, next: Position,
                                  second: MovementCollisionShape, other: Position, otherHeading: Double): Boolean {
@@ -79,16 +80,19 @@ internal object UnitContact {
         return body.overlaps(fixed, offset) && body.entry(fixed, offset, subtract(next, at), 1.0) == 1.0
     }
 
-    fun poseFits(shape: MovementCollisionShape, at: Position, heading: Double, map: HullTerrainGrid): Boolean {
+    fun poseFits(shape: MovementCollisionShape, at: Position, heading: Double, map: HullTerrainGrid): Boolean =
+        poseFitsAt(shape, at.x, at.y, heading, map)
+
+    fun poseFitsAt(shape: MovementCollisionShape, px: Double, py: Double, heading: Double, map: HullTerrainGrid): Boolean {
         if (shape is MovementCollisionShape.Circle) {
             val r = shape.radius
-            if (!MapBounds.contains(map.width, map.height, at, r)) return false
+            if (!MapBounds.contains(map.width, map.height, px, py, r)) return false
             val tw = map.tileWidth.toDouble()
             val th = map.tileHeight.toDouble()
-            val c0 = kotlin.math.floor((at.x - r) / tw).toInt().coerceIn(0, map.columns - 1)
-            val c1 = kotlin.math.floor((at.x + r) / tw).toInt().coerceIn(0, map.columns - 1)
-            val r0 = kotlin.math.floor((at.y - r) / th).toInt().coerceIn(0, map.rows - 1)
-            val r1 = kotlin.math.floor((at.y + r) / th).toInt().coerceIn(0, map.rows - 1)
+            val c0 = kotlin.math.floor((px - r) / tw).toInt().coerceIn(0, map.columns - 1)
+            val c1 = kotlin.math.floor((px + r) / tw).toInt().coerceIn(0, map.columns - 1)
+            val r0 = kotlin.math.floor((py - r) / th).toInt().coerceIn(0, map.rows - 1)
+            val r1 = kotlin.math.floor((py + r) / th).toInt().coerceIn(0, map.rows - 1)
             val cellReach = hypot(tw * 0.5, th * 0.5)
             val tol = 4.0 * Math.ulp(maxOf(r, cellReach))
             val effR = r - tol
@@ -97,14 +101,14 @@ internal object UnitContact {
             for (row in r0..r1) {
                 val top = row * th
                 val bottom = top + th
-                val cy = at.y.coerceIn(top, bottom)
-                val dy = at.y - cy
+                val cy = py.coerceIn(top, bottom)
+                val dy = py - cy
                 val dySq = dy * dy
                 for (col in c0..c1) {
                     if (!map.isCellBlocked(col, row)) continue
                     val left = col * tw
-                    val cx = at.x.coerceIn(left, left + tw)
-                    val dx = at.x - cx
+                    val cx = px.coerceIn(left, left + tw)
+                    val dx = px - cx
                     if (dx * dx + dySq < effRSq) return false
                 }
             }
@@ -118,25 +122,32 @@ internal object UnitContact {
         val extX = hs * abs(ax) + capR
         val extY = hs * abs(ay) + capR
         val boundR = rect.boundingRadius
-        if (at.x < extX || at.x > map.width - extX ||
-            at.y < extY || at.y > map.height - extY
+        if (px < extX || px > map.width - extX ||
+            py < extY || py > map.height - extY
         ) return false
-        // Avoid allocating a capturing cell predicate when the whole search box is clear.
-        val minX = at.x - boundR
-        val maxX = at.x + boundR
-        val minY = at.y - boundR
-        val maxY = at.y + boundR
-        if (map.isBoxClearByRings(at.x, at.y, minX, maxX, minY, maxY)) return true
+        // Preserve the bit-mask range shortcut before visiting individual cells.
+        val minX = px - boundR
+        val maxX = px + boundR
+        val minY = py - boundR
+        val maxY = py + boundR
+        if (map.isBoxClearByRings(px, py, minX, maxX, minY, maxY)) return true
+        if (!map.anyBlockedPrim(minX, maxX, minY, maxY) { _, _ -> true }) return true
         val tw = map.tileWidth.toDouble()
         val th = map.tileHeight.toDouble()
         val scale = maxOf(map.width, map.height, boundR)
-        return !map.anyBlockedPrim(minX, maxX, minY, maxY) { x, y ->
-            val left = x * tw
-            val top = y * th
-            CapsuleGeometry.overlapsCapsuleAxisAlignedRectPrim(
-                ax, ay, hs, capR, boundR, at.x, at.y, left, left + tw, top, top + th, scale,
-            )
+        val c0 = kotlin.math.floor(minX / tw).toInt().coerceIn(0, map.columns - 1)
+        val c1 = kotlin.math.floor(maxX / tw).toInt().coerceIn(0, map.columns - 1)
+        val r0 = kotlin.math.floor(minY / th).toInt().coerceIn(0, map.rows - 1)
+        val r1 = kotlin.math.floor(maxY / th).toInt().coerceIn(0, map.rows - 1)
+        for (row in r0..r1) for (col in c0..c1) {
+            if (!map.isCellBlocked(col, row)) continue
+            val left = col * tw
+            val top = row * th
+            if (CapsuleGeometry.overlapsCapsuleAxisAlignedRectPrim(
+                    ax, ay, hs, capR, boundR, px, py, left, left + tw, top, top + th, scale,
+                )) return false
         }
+        return true
     }
 
     /** True while [unit] is phasing AND its center still lies inside a live building footprint. */
@@ -609,9 +620,10 @@ internal object UnitContact {
             )
         }
 
-        fun overlaps(other: Body, offset: Position): Boolean {
-            return clearancePrim(other, offset.x, offset.y) < -4.0 * Math.ulp(maxOf(reach, other.reach))
-        }
+        fun overlaps(other: Body, offset: Position): Boolean = overlapsAt(other, offset.x, offset.y)
+
+        fun overlapsAt(other: Body, x: Double, y: Double): Boolean =
+            clearancePrim(other, x, y) < -4.0 * Math.ulp(maxOf(reach, other.reach))
 
         fun clearance(other: Body, offset: Position): Double =
             clearancePrim(other, offset.x, offset.y)

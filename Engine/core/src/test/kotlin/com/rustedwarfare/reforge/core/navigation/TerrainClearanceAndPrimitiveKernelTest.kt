@@ -17,6 +17,269 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TerrainClearanceAndPrimitiveKernelTest {
+    @Test fun componentPagesShareStableValuesWithoutChangingExistingConnectivity() {
+        val n = 64 * 64
+        val original = TerrainClearanceField.build(64, 64, TopologyBitMask.fromBooleanArray(BooleanArray(n)))
+        val a = original.componentTableFor(1)
+        val wall = BooleanArray(n) { it % 64 == 20 }
+        val separated = original.withChangedCells(wall, IntArray(64) { it * 64 + 20 })
+        assertFalse(separated.isConnected(10, 32, 32, 32))
+        assertTrue(original.isConnected(10, 32, 32, 32))
+        val b = separated.componentTableFor(1)
+        assertTrue(a.chunks[0] !== b.chunks[0])
+        kotlin.test.assertSame(a.chunks.first(), a.chunks.last())
+        kotlin.test.assertSame(b.chunks.first(), b.chunks.last())
+        val single = original.withChangedCells(BooleanArray(n) { it == 80 }, intArrayOf(80))
+        assertEquals(0, single.componentId(16, 1))
+        assertEquals(1, a.get(80))
+        assertEquals(1, b.get(80))
+    }
+
+    @Test fun primitiveArrivalKeepsHeadingsAndBlockedResultsForAllDirections() {
+        val map = ScenarioCatalog.proceduralMap(24, 24, BooleanArray(576) { it % 24 == 15 })
+        val grid = HullTerrainGrid.authorized(PlanningTerrain.fromNoFog(map))
+        val start = Position(9.5 * grid.tileWidth, 9.5 * grid.tileHeight)
+        val shape = MovementCollisionShape.Capsule(12.0, 6.0)
+        val hull = RectangularDeparture(shape, 0.0, false)
+        for (i in 0..7) {
+            val heading = i * 45.0
+            val delta = com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane.displacement(heading, grid.tileWidth * 3.0)
+            val point = Position(start.x + delta.x, start.y + delta.y)
+            kotlin.test.assertSame(grid.rectangle(shape, heading), grid.rectangle(shape, heading))
+            assertEquals(hull.headingTowards(start, point, heading).toRawBits(),
+                hull.arrivalHeading(grid, start, point, heading).toRawBits())
+            assertTrue(hull.arrivalHeading(grid, start, Position(20.0 * grid.tileWidth, start.y), heading).isNaN())
+        }
+        val other = MovementCollisionShape.Capsule(6.0, 12.0)
+        assertTrue(grid.rectangle(shape, 0.0) !== grid.rectangle(other, 0.0))
+        assertTrue(grid.rectangle(shape, -0.0) !== grid.rectangle(shape, 0.0))
+    }
+
+    @Test fun cachedGeometryAndUndoBatchesPreserveRawKeysAndRollbackOrder() {
+        val policy = ClearanceAStarPolicy()
+        val point = policy.point(0.0, -0.0)
+        kotlin.test.assertSame(point, policy.point(0.0, -0.0))
+        assertEquals(0.0.toRawBits(), policy.point(0.0, 0.0).y.toRawBits())
+        val key = policy.neighborKey(3, 4, -0.0, 3)
+        kotlin.test.assertSame(key, policy.neighborKey(3, 4, -0.0, 3))
+        assertEquals(0.0.toRawBits(), policy.neighborKey(3, 4, 0.0, 3).heading.toRawBits())
+        assertEquals(4, policy.neighborKey(3, 4, -0.0, 4).cornerMode)
+        val frontier = ClearanceAStarPolicy.Frontier(64, 64)
+        val node = ClearanceAStarPolicy.Node(key, 7, 8)
+        val rollback = PathSearchRollback()
+        frontier.open += node
+        rollback.pose(frontier)?.added(node)
+        rollback.record { assertEquals(node, frontier.open.single()) }
+        rollback.pose(frontier)?.popped(frontier.open.remove())
+        frontier.states[key] = ClearanceAStarPolicy.FrontierEntry(2, null)
+        rollback.pose(frontier)?.inserted(key)
+        repeat(256) {
+            rollback.pose(frontier)?.dense(it, Int.MAX_VALUE, null)
+            frontier.setDense(it, 1, key)
+        }
+        rollback.restore()
+        assertTrue(frontier.open.isEmpty())
+        assertTrue(frontier.states.isEmpty())
+        repeat(256) { assertEquals(Int.MAX_VALUE, frontier.denseCostOf(it)) }
+        val accepted = PathSearchRollback()
+        frontier.open += node
+        accepted.pose(frontier)?.added(node)
+        accepted.commit()
+        accepted.restore()
+        assertEquals(node, frontier.open.single())
+        kotlin.test.assertNull(accepted.pose(frontier))
+    }
+
+    @Test fun nestedTurnsAndExceptionsCannotLeakThePreviousUnitOrMap() {
+        val map = ScenarioCatalog.proceduralMap(16, 16, BooleanArray(256))
+        val terrain = PlanningTerrain.fromNoFog(map)
+        lateinit var saved: TurnIntegration
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            withTurnIntegration { turn ->
+                saved = turn
+                turn.map = map
+                turn.hullTerrain = HullTerrainGrid.authorized(terrain)
+                turn.center = Position(1.0, 2.0)
+                withTurnIntegration { nested ->
+                    assertTrue(turn !== nested)
+                    kotlin.test.assertNull(nested.hullTerrain)
+                }
+                kotlin.test.assertSame(map, turn.collisionMap)
+                error("interrupted")
+            }
+        }
+        withTurnIntegration { turn ->
+            kotlin.test.assertSame(saved, turn)
+            kotlin.test.assertNull(turn.map)
+            kotlin.test.assertNull(turn.hullTerrain)
+            kotlin.test.assertNull(turn.center)
+        }
+    }
+
+    @Test fun repeatedClearanceWavesShareOnlyFinalImmutablePages() {
+        val size = 64 * 64
+        val empty = BooleanArray(size)
+        val initial = TerrainClearanceField.build(64, 64, TopologyBitMask.fromBooleanArray(empty))
+        val edits = intArrayOf(32 * 64 + 32)
+        val delta = TopologyBitMask.fromBooleanArray(BooleanArray(size) { it == edits[0] })
+        val retained = initial.withChangedCells(delta, edits)
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        repeat(48) { initial.withChangedCells(delta, edits) }
+        val before = counter.currentThreadAllocatedBytes
+        repeat(16) { initial.withChangedCells(delta, edits) }
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertTrue(bytes < 16 * 4096L, "repeated clearance wave allocated $bytes bytes")
+        val removed = retained.withChangedCells(empty, edits)
+        for (i in empty.indices) {
+            assertEquals(initial.clearanceRingsAt(i), removed.clearanceRingsAt(i))
+            assertEquals(minOf(initial.clearanceRingsAt(i), maxOf(kotlin.math.abs(i % 64 - 32),
+                kotlin.math.abs(i / 64 - 32))), retained.clearanceRingsAt(i))
+        }
+    }
+
+    @Test fun fixedKnowledgeUsesExactCellsAndReusesTheSameAuthorizedGrid() {
+        val cells = List(512) { com.rustedwarfare.reforge.core.knowledge.CellKnowledge(false, null) }
+        val snapshot = com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot("world", "player", 256, 2, 1L, cells)
+        val fixed = setOf(0 to 1, 200 to 0, 255 to 1, -1 to 2, 256 to 0)
+        val known = FogKnowledgeState(snapshot, com.rustedwarfare.reforge.core.content.MovementType.LAND, fixed)
+        for (row in -1..2) for (col in -1..256) {
+            val inMap = row in 0..1 && col in 0..255
+            assertEquals(inMap && (col to row) !in fixed, known.isUnknownBaseCell(col, row))
+        }
+        val extra = known.withFixedKnown(setOf(199 to 0))
+        assertFalse(extra.isUnknownBaseCell(199, 0))
+        assertTrue(known.isUnknownBaseCell(199, 0))
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        fun run(): Int {
+            var count = 0
+            repeat(8192) { if (known.isUnknownBaseCell(128 + (it and 127), it and 1)) count++ }
+            return count
+        }
+        repeat(4) { run() }
+        val before = counter.currentThreadAllocatedBytes
+        val count = run()
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertEquals(8064, count)
+        assertTrue(bytes < 8192, "fixed terrain probes allocated $bytes bytes")
+        val a = PlanningTerrain.fromNoFog(ScenarioCatalog.proceduralMap(16, 16, BooleanArray(256)))
+        val b = PlanningTerrain.fromNoFog(ScenarioCatalog.proceduralMap(16, 16, BooleanArray(256) { it == 0 }))
+        kotlin.test.assertSame(HullTerrainGrid.authorized(a), HullTerrainGrid.authorized(a))
+        assertFalse(HullTerrainGrid.authorized(a).isCellBlocked(0, 0))
+        assertTrue(HullTerrainGrid.authorized(b).isCellBlocked(0, 0))
+    }
+
+    @Test fun boundaryProbesReuseCoordinatesAndKeepTheUlpMargin() {
+        val circle = MovementCollisionShape.Circle(5.0)
+        val route = RouteObstacles(circle, doubleArrayOf(0.0), doubleArrayOf(0.0), doubleArrayOf(5.0),
+            arrayOf(circle), doubleArrayOf(0.0))
+        val out = DoubleArray(2)
+        val target = Position(1.0, 0.0)
+        assertFalse(route.nearestBoundary(0, Position(0.0, 0.0), out))
+        var expected = 10.0
+        repeat(8) { expected = Math.nextUp(expected) }
+        assertTrue(route.nearestBoundary(0, target, out))
+        assertEquals(expected.toRawBits(), out[0].toRawBits())
+        assertEquals(0.0, out[1])
+        assertTrue(route.nearestBoundary(0, Position(0.0, -1.0), out))
+        assertEquals(0.0, out[0])
+        assertEquals((-expected).toRawBits(), out[1].toRawBits())
+    }
+
+    @Test fun nearestSearchDiscardsLosingCircleBoundariesWithoutAllocating() {
+        val map = ScenarioCatalog.proceduralMap(16, 16, BooleanArray(256))
+        val terrain = PlanningTerrain.fromNoFog(map)
+        val circle = MovementCollisionShape.Circle(5.0)
+        val start = Position(30.0, 30.0)
+        val target = Position(110.0, 30.0)
+        val obstacles = RouteObstacles(circle, doubleArrayOf(111.0), doubleArrayOf(30.0),
+            doubleArrayOf(5.0), arrayOf(circle), doubleArrayOf(0.0))
+        val policy = ClearanceAStarPolicy.DEFAULT
+        val search = policy.beginNearest(terrain, start, target, 5.0, occupancy = obstacles) as ClearPathSearch
+        while (!search.finished) search.advance(PathWorkBudget(Int.MAX_VALUE))
+        val end = assertNotNull(search.path).last()
+        assertEquals(101.0, end.x, 1e-10)
+        assertEquals(30.0, end.y, 1e-10)
+        fun probe() {
+            repeat(8192) {
+                search.boundaryIndex = 0
+                search.considerOccupiedBoundary()
+            }
+        }
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        repeat(4) { probe() }
+        val before = counter.currentThreadAllocatedBytes
+        probe()
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertTrue(bytes < 8192, "rejected boundary probes allocated $bytes bytes")
+        assertEquals(end, search.endpoint)
+    }
+
+    @Test fun vectorScratchDoesNotAliasFrozenVelocitiesOrOtherSolvers() {
+        val a = LocomotionModule.Scratch()
+        val b = LocomotionModule.Scratch()
+        val axis = a.direction.set(0.0, 1.0)
+        val velocity = axis * 4.0
+        val other = b.direction.set(3.0, 1.0)
+        assertTrue(axis === a.direction.set(1.0, 0.0))
+        assertEquals(LocomotionModule.Vec2(0.0, 4.0), velocity)
+        assertEquals(LocomotionModule.Vec2(3.0, 1.0), other)
+        assertEquals(LocomotionModule.Vec2(0.0, 0.0), LocomotionModule.Vec2.ZERO)
+    }
+
+    @Test fun sweptRouteProbesDoNotAllocatePerObstacle() {
+        val shape = MovementCollisionShape.Circle(5.0)
+        val route = RouteObstacles(shape, doubleArrayOf(17.0), doubleArrayOf(0.0), doubleArrayOf(5.0),
+            arrayOf(shape), doubleArrayOf(0.0))
+        val start = Position(0.0, 0.0)
+        assertTrue(route.allows(start, Position(7.0, 0.0), 0.0, 0.0))
+        assertFalse(route.allows(start, Position(8.0, 0.0), 0.0, 0.0))
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        fun probes(): Int {
+            var accepted = 0
+            repeat(8192) { if (route.allowsAt(start, 7.0 + (it and 1), 0.0, 0.0, 0.0)) accepted++ }
+            return accepted
+        }
+        repeat(5) { assertEquals(4096, probes()) }
+        val before = counter.currentThreadAllocatedBytes
+        val count = probes()
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertEquals(4096, count)
+        assertTrue(bytes < 8192, "route probes allocated $bytes bytes")
+    }
+
+    @Test fun primitiveSweepMatchesOpenStripsAndCornerTangencies() {
+        val random = kotlin.random.Random(901)
+        repeat(4096) { i ->
+            val x = random.nextInt(-20, 21).toDouble()
+            val y = random.nextInt(-20, 21).toDouble()
+            val dx = random.nextInt(-30, 31).toDouble()
+            val dy = random.nextInt(-30, 31).toDouble()
+            val radius = (i % 6).toDouble()
+            val hx = if (i and 8 == 0) 0.0 else 6.0
+            val hy = if (i and 16 == 0) 0.0 else 3.0
+            val expected = roundRectangleEntry(Position(x, y), Position(dx, dy), radius, -hx, hx, -hy, hy, 1.0)
+            assertEquals(expected.toRawBits(), roundedBoxEntry(x, y, dx, dy, radius, hx, hy, 1.0).toRawBits())
+        }
+    }
+
+    @Test fun redundantDirtyCellsRetainTheImmutableField() {
+        val mask = BooleanArray(129 * 32)
+        mask[128] = true
+        val field = TerrainClearanceField.build(129, 32, mask)
+        val dirty = intArrayOf(127, 128, 129, 2048)
+        val topology = TopologyBitMask.fromBooleanArray(mask)
+        assertTrue(field === field.withChangedCells(topology, dirty))
+        mask[129] = true
+        val changed = field.withChangedCells(mask, dirty)
+        val expected = TerrainClearanceField.build(129, 32, mask)
+        for (i in mask.indices) assertEquals(expected.clearanceRingsAt(i), changed.clearanceRingsAt(i))
+        assertTrue(field.clearanceRingsAt(129) > 0)
+    }
+
     @Test
     fun onlyLongitudinalMotionCanUseTheOneStepBrakeAtATurn() {
         val drive = TestContentFactory.openScenario().unitDefinitions.getValue("tank").movement.copy(

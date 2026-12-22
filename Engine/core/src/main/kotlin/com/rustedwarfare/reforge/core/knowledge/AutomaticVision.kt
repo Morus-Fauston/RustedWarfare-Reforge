@@ -2,7 +2,6 @@ package com.rustedwarfare.reforge.core.knowledge
 
 import com.rustedwarfare.reforge.core.sim.Player
 import com.rustedwarfare.reforge.core.sim.Position
-import java.util.Arrays
 import java.util.Collections
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -70,22 +69,35 @@ internal data class VisionOwner(val coverage: VisionCoverage, val area: VisionAr
  * eliminating `O(N * R^2)` full-disk rescans on sub-pixel movement while preserving bit-exact
  * IEEE-754 circle boundary decisions (`av10`).
  */
-internal class QuantizedVisionSource(
+internal class QuantizedVisionSource private constructor(
     val owner: String,
     val topRow: Int,
-    val packedRowSpans: LongArray,
+    private val spans: LongArray?,
+    private val narrow: ByteArray?,
+    private val origin: Int = 0,
 ) {
+    constructor(owner: String, topRow: Int, packedRowSpans: LongArray) : this(owner, topRow, packedRowSpans, null)
+
+    val rowCount: Int get() = spans?.size ?: (checkNotNull(narrow).size / 2)
+    // Checkpoints keep the exact long-pair representation, including empty rows.
+    val packedRowSpans: LongArray get() = spans ?: LongArray(rowCount) { spanAt(it) }
+
+    fun spanAt(i: Int): Long {
+        spans?.let { return it[i] }
+        val bytes = checkNotNull(narrow)
+        val left = bytes[i * 2].toInt() and 255
+        return if (left == 255) EMPTY_SPAN else packSpan(origin + left, origin + (bytes[i * 2 + 1].toInt() and 255))
+    }
+
     private val cachedHash: Int = run {
-        var h = owner.hashCode()
-        h = 31 * h + topRow
-        h = 31 * h + Arrays.hashCode(packedRowSpans)
-        h
+        var spanHash = 1
+        for (i in 0 until rowCount) spanHash = 31 * spanHash + spanAt(i).hashCode()
+        31 * (31 * owner.hashCode() + topRow) + spanHash
     }
 
     inline fun forEachCell(width: Int, consume: (Int) -> Unit) {
-        val spans = packedRowSpans
-        for (i in spans.indices) {
-            val span = spans[i]
+        for (i in 0 until rowCount) {
+            val span = spanAt(i)
             if (span == EMPTY_SPAN) continue
             val colMin = (span shr 32).toInt()
             val colMax = span.toInt()
@@ -102,17 +114,15 @@ internal class QuantizedVisionSource(
      */
     fun applyDifferenceFrom(previous: QuantizedVisionSource, width: Int, weight: Int, editor: VisionCoverage.Editor) {
         if (weight == 0 || this == previous) return
-        val pSpans = previous.packedRowSpans
-        val nSpans = this.packedRowSpans
         val pTop = previous.topRow
-        val pBot = pTop + pSpans.size - 1
+        val pBot = pTop + previous.rowCount - 1
         val nTop = this.topRow
-        val nBot = nTop + nSpans.size - 1
+        val nBot = nTop + rowCount - 1
         val minRow = minOf(pTop, nTop)
         val maxRow = maxOf(pBot, nBot)
         for (row in minRow..maxRow) {
-            val pSpan = if (row in pTop..pBot) pSpans[row - pTop] else EMPTY_SPAN
-            val nSpan = if (row in nTop..nBot) nSpans[row - nTop] else EMPTY_SPAN
+            val pSpan = if (row in pTop..pBot) previous.spanAt(row - pTop) else EMPTY_SPAN
+            val nSpan = if (row in nTop..nBot) spanAt(row - nTop) else EMPTY_SPAN
             if (pSpan == nSpan) continue
             val rowBase = row * width
             if (pSpan == EMPTY_SPAN) {
@@ -155,11 +165,12 @@ internal class QuantizedVisionSource(
         return cachedHash == other.cachedHash &&
             topRow == other.topRow &&
             owner == other.owner &&
-            Arrays.equals(packedRowSpans, other.packedRowSpans)
+            rowCount == other.rowCount && (0 until rowCount).all { spanAt(it) == other.spanAt(it) }
     }
 
     companion object {
         const val EMPTY_SPAN: Long = -1L
+        private val rowBuffer = ThreadLocal.withInitial { LongArray(32) }
 
         fun packSpan(colMin: Int, colMax: Int): Long =
             (colMin.toLong() shl 32) or (colMax.toLong() and 0xffffffffL)
@@ -188,7 +199,11 @@ internal class QuantizedVisionSource(
             if (top > bottom || boundLeft > boundRight) return null
 
             val rowCount = bottom - top + 1
-            val rawSpans = LongArray(rowCount) { EMPTY_SPAN }
+            val cached = rowBuffer.get()
+            val rawSpans = if (cached.size >= rowCount) cached else LongArray(rowCount).also {
+                if (rowCount <= 2048) rowBuffer.set(it)
+            }
+            rawSpans.fill(EMPTY_SPAN, 0, rowCount)
             var firstNonEmpty = -1
             var lastNonEmpty = -1
             for (row in top..bottom) {
@@ -217,11 +232,23 @@ internal class QuantizedVisionSource(
                 }
             }
             if (firstNonEmpty < 0) return null
-            val trimmed = if (firstNonEmpty == 0 && lastNonEmpty == rowCount - 1) {
-                rawSpans
-            } else {
-                rawSpans.copyOfRange(firstNonEmpty, lastNonEmpty + 1)
+            // Row endpoints are relative to this source's left bound. 255
+            // remains reserved for empty rows, including on maps wider than 255.
+            if (boundRight - boundLeft < 255) {
+                val bytes = ByteArray((lastNonEmpty - firstNonEmpty + 1) * 2)
+                for (i in firstNonEmpty..lastNonEmpty) {
+                    val span = rawSpans[i]
+                    val j = (i - firstNonEmpty) * 2
+                    if (span == EMPTY_SPAN) {
+                        bytes[j] = -1
+                    } else {
+                        bytes[j] = ((span shr 32).toInt() - boundLeft).toByte()
+                        bytes[j + 1] = (span.toInt() - boundLeft).toByte()
+                    }
+                }
+                return QuantizedVisionSource(owner, top + firstNonEmpty, null, bytes, boundLeft)
             }
+            val trimmed = rawSpans.copyOfRange(firstNonEmpty, lastNonEmpty + 1)
             return QuantizedVisionSource(owner, top + firstNonEmpty, trimmed)
         }
     }
@@ -351,7 +378,7 @@ internal object AutomaticVision {
         ) {
             return expose(previous, epoch)
         }
-        val empty = prior?.empty ?: VisionCoverage.empty(width * height).let {
+        val empty = prior?.empty ?: VisionCoverage.empty(width * height, width).let {
             VisionOwner(it, VisionArea.empty(width, height, it))
         }
         val emptyCoverage = empty.coverage

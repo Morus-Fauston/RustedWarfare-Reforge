@@ -55,7 +55,23 @@ class BootstrapScreen(
     memoryTelemetry: RuntimeMemoryTelemetry? = null,
     internal val diagnosticsDirectory: Path? = null,
     private var initialReplay: Path? = null,
+    internal val environment: Environment = desktopEnvironment(),
+    benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
 ) : ApplicationAdapter() {
+    class Environment(os: String, device: String, chip: String) {
+        val osVersion = cleanHardwareText(os)
+        val deviceModel = cleanHardwareText(device)
+        val socModel = cleanHardwareText(chip)
+        companion object {
+            fun isBundleName(name: String): Boolean = DiagnosticNames.matches(name)
+        }
+    }
+
+    class StartupTransition(chinese: Boolean) : AutoCloseable {
+        private val renderer = StartupTransitionRenderer(chinese)
+        fun draw(failed: Boolean) = renderer.draw(failed)
+        override fun close() = renderer.close()
+    }
     internal enum class StartupPage { HOME, SETUP, CONTENT, RESOURCES, DEVELOPMENT, MAPS }
 
     internal val clientEvidence: ClientEvidence get() = evidence
@@ -71,17 +87,16 @@ class BootstrapScreen(
     internal val initialCatalogSceneIdValue: String? get() = initialCatalogSceneId
     internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
 
-    @Volatile
-    private var externalPointerOrKeyboardConnected: Boolean = false
+    @Volatile private var externalPointerOrKeyboardConnected: Boolean = false
 
-    @Volatile
-    private var platformDeviceFormFactor: DeviceFormFactor =
+    @Volatile private var platformDeviceFormFactor: DeviceFormFactor =
         if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
 
-    @Volatile
-    private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+    @Volatile private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
 
-    internal var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    internal var activeDisplaySafeInsets = DisplaySafeInsets.ZERO
+        private set
+    internal var displaySafeInsets = DisplaySafeInsets.ZERO
         private set
 
     /**
@@ -122,8 +137,9 @@ class BootstrapScreen(
         if (rawDisplayInsetsPx == raw) return
         rawDisplayInsetsPx = raw
         val nextSafe = recomputeDisplaySafeInsets()
-        if (presentationReady && nextSafe && inGameScreen.hasSession) {
-            inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+        if (presentationReady && nextSafe) {
+            cancelStageFocusAndDropdowns()
+            if (inGameScreen.hasSession) inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
             updateHud()
         }
     }
@@ -134,7 +150,12 @@ class BootstrapScreen(
         } else {
             DisplaySafeInsets.ZERO
         }
-        if (next == displaySafeInsets) return false
+        val shell = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
+            DisplaySafeInsets.fromShellPixels(rawDisplayInsetsPx, uiMetrics.scale)
+        } else DisplaySafeInsets.ZERO
+        if (next == displaySafeInsets && shell == activeDisplaySafeInsets) return false
+        activeDisplaySafeInsets = shell
+        outGameShell.invalidate()
         displaySafeInsets = next
         return true
     }
@@ -206,6 +227,14 @@ class BootstrapScreen(
     internal val visualState = visualSettings?.let {
         VisualAssetSettingsSession(it, userSettingsStore?.effective?.allEffectivePackOptions().orEmpty())
     }
+    var chooseExternalFile: () -> Unit = {}
+    internal val imports = BootstrapImports(this, visualSettings)
+    /** The import worker opens streams without exposing platform URIs or paths to pack readers. */
+    class ExternalDocument(
+        val name: String, val open: () -> java.io.InputStream, val thumbnail: (() -> java.io.InputStream?)? = null,
+    )
+    fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
+
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
@@ -307,6 +336,7 @@ class BootstrapScreen(
     )
 
     internal val launchCoordinator: MatchLaunchCoordinator = MatchLaunchCoordinator(
+        benchmarkPack = benchmarkPack,
         initialRoot = initialRoot,
         initialContent = initialContent,
         development = development,
@@ -619,38 +649,29 @@ class BootstrapScreen(
 
     internal var exportNotice: String? = null
 
-    internal fun replayAction(export: Boolean, path: Path? = null) {
-        exportNotice = null
-        launchCoordinator.loadError = null
-        try {
-            val archive = diagnosticsDirectory?.let { com.rustedwarfare.reforge.client.replay.ReplayArchive(it) }
-            if (export) {
-                val files = requireNotNull(archive)
-                val active = inGameScreen.session
-                val target = if (active == null) files.exportLatest() else {
-                    val tape = requireNotNull(active.recorder).snapshot()
-                    files.export(requireNotNull(files.store(hotspotProfiler, tape)))
-                }
-                if (!isAndroidPlatform) Gdx.app.clipboard.contents = target.toAbsolutePath().toString()
-                exportNotice = UiStrings.get(if (isAndroidPlatform) "replay.exported" else "replay.copied")
-            } else launchCoordinator.replay(path ?: requireNotNull(archive).latest())
-        } catch (failure: Exception) {
-            launchCoordinator.loadError = UiStrings.get("replay.unavailable")
-            Gdx.app?.error("replay", "Replay operation failed", failure)
-        }
-        outGameShell.invalidate()
+    var shareDiagnostics: ((Path) -> Unit)? = null
+    internal val benchmark = BenchmarkController(this)
+    fun requestBenchmark(original: Boolean, seed: Long, steps: Int, fps: Int, receipt: (Path?) -> Unit) {
+        benchmark.request(SeaBenchmark(original, seed, steps, UserSettings.FrameRateLimit.entries.single { it.fps == fps }, receipt))
     }
 
+    var thermalStatus: Int? = null
+    val frameRateLimit: UserSettings.FrameRateLimit get() = benchmark.userSettings().frameRateLimit
+    var applyDesktopLimit: ((Int) -> Unit)? = null
+    private var lastLimit: UserSettings.FrameRateLimit? = null
+    private val avoidance = AvoidancePolicy(isAndroidPlatform, Runtime.getRuntime().availableProcessors())
     private var frameGl: FrameGlCounters? = null
 
     override fun render() {
         if (!presentationReady || disposed) return
+        imports.poll()
         packSettings.pollContent(clientEvidence)
         initialReplay?.let {
             initialReplay = null
             replayAction(false, it)
         }
         launchCoordinator.refreshContentQualification()
+        benchmark.beginIfReady()
         launchCoordinator.stepLoadingAndPollActivation(
             deltaSeconds = Gdx.graphics.deltaTime,
             viewport = viewport,
@@ -658,6 +679,14 @@ class BootstrapScreen(
             battlefieldHeight = battlefieldHeight,
         )
 
+        if (frameRateLimit != lastLimit) {
+            lastLimit = frameRateLimit
+            applyDesktopLimit?.invoke(frameRateLimit.fps)
+        }
+        benchmark.beforeFrame()
+        hotspotProfiler.sampleThermal(thermalStatus)
+        inGameScreen.session?.avoidanceThreads = if (applyDesktopLimit != null) 1 else
+            avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
         val profilingMatchFrame = try {
             inGameScreen.stepSimulation(paused || saveControls.open, launchCoordinator.loading, launchCoordinator.generation)
         } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
@@ -681,6 +710,9 @@ class BootstrapScreen(
             }
         } else drawFrame(false)
         saveControls.draw()
+        imports.draw()
+        benchmark.afterFrame()
+        benchmark.overlay.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
@@ -746,6 +778,7 @@ class BootstrapScreen(
             StartupPage.MAPS -> OutGameShellModule.Page.MAPS
         }
         outGameShell.syncIfNeeded(
+            activeDisplaySafeInsets = activeDisplaySafeInsets,
             stage = stage,
             stageWidth = viewport.worldWidth,
             stageHeight = viewport.worldHeight,
@@ -790,20 +823,13 @@ class BootstrapScreen(
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
         inGameScreen.worldToScreenForAutomation(worldX, worldY)
 
-    val activeMatchSession: SandboxSession?
-        get() = inGameScreen.session
+    val activeMatchSession: SandboxSession? get() = inGameScreen.session
 
     fun resetHudPerfCounters() {
         inGameScreen.resetHudPerfCountersForTest()
     }
 
-    fun hudPerfCounters(): Map<String, Long> = mapOf(
-        "hudLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudOverlay.layoutRecomputeCountForTest else 0L),
-        "actionLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudActionPanel.layoutRecomputeCountForTest else 0L),
-        "tooltipConstructions" to HudActionTooltipModel.constructedCountForTest,
-        "toFrontCalls" to inGameScreen.toFrontCallCountForTest,
-        "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
-    )
+    fun hudPerfCounters(): Map<String, Long> = collectHudPerfCounters()
 
     internal fun pushMatchFeedEntry(
         bodyText: String,
@@ -864,6 +890,7 @@ class BootstrapScreen(
 
     override fun pause() {
         if (disposed) return
+        benchmark.cancel()
         paused = true
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
@@ -901,6 +928,7 @@ class BootstrapScreen(
         disposed = true
         Gdx.input?.inputProcessor = null
         listOf<() -> Unit>(
+            { imports.close() },
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },

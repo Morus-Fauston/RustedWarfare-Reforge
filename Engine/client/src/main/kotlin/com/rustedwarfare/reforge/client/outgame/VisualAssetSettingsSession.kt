@@ -288,6 +288,12 @@ internal class VisualAssetSettingsSession(
 
     private fun install(checks: List<Checked>) { known.clear(); checks.forEach { known[it.entry.id] = it } }
 
+    fun acceptManaged(pack: PreparedImagePack) {
+        check(!busy)
+        acceptImport(pack)
+        revision++
+    }
+
     private fun acceptImport(pack: PreparedImagePack, extracted: Boolean = false) {
         val entry = pack.catalogEntry
         val previous = selection.packs.catalog.singleOrNull {

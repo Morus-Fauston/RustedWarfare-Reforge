@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client.hud
 import com.badlogic.gdx.Input
+import com.rustedwarfare.reforge.client.outgame.OutGameDraw
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
@@ -101,6 +102,7 @@ internal object HudDebugProjection {
         metrics: HudDebugFrameMetrics,
         stageWidth: Float,
         touchControls: Boolean = false,
+        environment: BootstrapScreen.Environment = desktopEnvironment(),
     ): HudDebugOverlaySnapshot {
         val obs = session.observation
         val diag = session.diagnosticScene
@@ -121,6 +123,7 @@ internal object HudDebugProjection {
 
         val left = listOf(
             "RustedWarfare-Reforge ${metrics.versionLabel} · development",
+            "${environment.osVersion} · ${environment.deviceModel} · ${environment.socModel}",
             String.format(Locale.ROOT, "fps %d · frame %.1f ms (max %.1f)", metrics.fps, metrics.frameMs, metrics.maxFrameMs),
             "sim step ${obs.stepIndex} · rate ${metrics.rateMultiplier}× · actual ${actualStr}× · backlog ${metrics.backlogSteps}",
             "map ${metrics.mapId} · ${map.widthTiles}×${map.heightTiles} tiles · fog $fogLabel",
@@ -260,6 +263,7 @@ internal object HudDebugProjection {
 internal class HudDebugOverlay(
     private val skin: Skin,
     private val touchControlsProvider: () -> Boolean,
+    val environment: BootstrapScreen.Environment = desktopEnvironment(),
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     private val onToggleBoxes: () -> Unit,
@@ -380,10 +384,10 @@ internal class HudDebugOverlay(
         val totalLeftRows = snap.leftLines.size + snap.hotspotLines.size + if (snap.stacked) snap.rightLines.size else 0
         leftColumnBottomY = leftTopY - totalLeftRows * (ROW_H + ROW_GAP) - layersExtraH - if (snap.hotspotLines.isNotEmpty()) 4f else 0f
 
-        // Position touch sub-layer toggle hitboxes on the "layers" row (index 7)
+        // Keep the touch hitboxes on the same row as the shortcut labels.
         if (touchControls) {
             val font = monoFont()
-            val layersRowIdx = 7
+            val layersRowIdx = LAYERS_ROW
             val layersH = layersRowHeight()
             val rowY = leftTopY - layersRowIdx * (ROW_H + ROW_GAP) - layersH
             val baseX = activeSafeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN + PAD_X
@@ -441,9 +445,18 @@ internal class HudDebugOverlay(
         val combinedLeft = if (snap.stacked) snap.leftLines + snap.rightLines else snap.leftLines
         var cy = leftTopY
         combinedLeft.forEachIndexed { idx, line ->
-            val h = if (touchControls && idx == 7) layersRowHeight() else ROW_H
+            val h = if (touchControls && idx == LAYERS_ROW) layersRowHeight() else ROW_H
             val rowY = cy - h
-            if (line == "LEGEND") {
+            if (idx == 1) {
+                val right = if (snap.stacked) 0f else snap.rightLines.maxOfOrNull { textWidth(font, it) + 24f } ?: 0f
+                val room = stageW - activeSafeInsets.right - UiTokens.SIDEBAR_WIDTH - leftX - right - 28f
+                val text = if (textWidth(font, line) <= room) line else {
+                    val part = (room - textWidth(font, " ·  · ")) / 3
+                    listOf(environment.osVersion, environment.deviceModel, environment.socModel)
+                        .joinToString(" · ") { OutGameDraw.ellipsizeMiddle(font, it, part) }
+                }
+                drawMonoPillLeft(batch, white, font, text, leftX, rowY, alpha)
+            } else if (line == "LEGEND") {
                 drawLegendRow(batch, white, font, leftX, rowY, alpha)
             } else {
                 drawMonoPillLeft(batch, white, font, line, leftX, rowY, alpha, h)
@@ -454,7 +467,9 @@ internal class HudDebugOverlay(
             cy -= 4f
             for (line in snap.hotspotLines) {
                 val rowY = cy - ROW_H
-                drawMonoPillLeft(batch, white, font, line, leftX, rowY, alpha)
+                val room = stageW - activeSafeInsets.right - leftX - UiTokens.SCREEN_MARGIN - 2 * PAD_X
+                val value = if (textWidth(font, line) <= room) line else OutGameDraw.ellipsizeMiddle(font, line, room)
+                drawMonoPillLeft(batch, white, font, value, leftX, rowY, alpha)
                 cy -= (ROW_H + ROW_GAP)
             }
         }
@@ -519,6 +534,7 @@ internal class HudDebugOverlay(
         drawPrimitives.measureWidth(font, text)
 
     companion object {
+        private const val LAYERS_ROW = 8
         const val ROW_H: Float = 17f
         const val ROW_GAP: Float = 2f
         const val PAD_X: Float = 6f

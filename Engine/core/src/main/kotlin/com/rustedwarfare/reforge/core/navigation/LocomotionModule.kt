@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.sim.EnvelopeMode
 import com.rustedwarfare.reforge.core.sim.tactics.approach
 import com.rustedwarfare.reforge.core.sim.immutable
 
+import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.MovementCollisionShape
 import com.rustedwarfare.reforge.core.content.MovementProfile
@@ -46,7 +47,21 @@ internal object LocomotionModule {
     internal const val MAX_WALL_TILES_RADIUS = 2
 
     /** 2D vector in ScreenPlane coordinates (x-right, y-down). */
-    internal data class Vec2(val x: Double, val y: Double) {
+    internal data class Vec2(private var horizontal: Double, private var vertical: Double) {
+        val x get() = horizontal
+        val y get() = vertical
+
+        // Only this holder can overwrite its own vector. Values returned by
+        // operators, ZERO and published solve results never use a holder.
+        class Buffer {
+            private val vector = Vec2(0.0, 0.0)
+            fun set(x: Double, y: Double): Vec2 {
+                vector.horizontal = x
+                vector.vertical = y
+                return vector
+            }
+        }
+
         operator fun plus(o: Vec2) = Vec2(x + o.x, y + o.y)
         operator fun minus(o: Vec2) = Vec2(x - o.x, y - o.y)
         operator fun times(s: Double) = Vec2(x * s, y * s)
@@ -167,6 +182,10 @@ internal object LocomotionModule {
     }
 
     internal class Scratch {
+        val direction = Vec2.Buffer()
+        val lateral = Vec2.Buffer()
+        val preferred = Vec2.Buffer()
+        val velocity = Vec2.Buffer()
         val scale: KinematicScale = KinematicScale()
         val neighborSlots: IntArray = IntArray(TOP_K_NEIGHBORS)
         val neighborsDistSq: DoubleArray = DoubleArray(TOP_K_NEIGHBORS)
@@ -271,7 +290,8 @@ internal object LocomotionModule {
         if (distToTarget <= EPS) {
             return passthrough(unit, desiredTarget, 0.0, maximumSpeed)
         }
-        val desiredDir = Vec2(toTargetX / distToTarget, toTargetY / distToTarget)
+        val desiredX = toTargetX / distToTarget
+        val desiredY = toTargetY / distToTarget
 
         // When PassageAdmission has granted single-lane right-of-way (`admitted == true` in a lane too narrow
         // for two hulls), never disable ORCA or static wall half-planes via `passthrough`; instead, filter out
@@ -309,8 +329,8 @@ internal object LocomotionModule {
                 velY = soa.velY[ownSlot],
                 desiredTargetX = desiredTarget.x,
                 desiredTargetY = desiredTarget.y,
-                desiredVelX = desiredDir.x * desiredSpeedNow,
-                desiredVelY = desiredDir.y * desiredSpeedNow,
+                desiredVelX = desiredX * desiredSpeedNow,
+                desiredVelY = desiredY * desiredSpeedNow,
                 desiredSpeed = desiredSpeedNow,
                 maxSpeed = maximumSpeed,
                 delta = delta,
@@ -329,6 +349,7 @@ internal object LocomotionModule {
             }
         }
 
+        val desiredDir = scratch.direction.set(desiredX, desiredY)
         // Bounded closing-time opposing-flow lookahead query (fog-of-war isolated, capped to avoid map-wide scans).
         val opposingLookahead = clamp(
             max(scale.perceptionRadius * 1.65, 2.0 * maximumSpeed * scale.timeHorizon * 1.85),
@@ -417,10 +438,18 @@ internal object LocomotionModule {
             }
         }
 
-        val ownVel = frozenVelocitySoa(soa, ownSlot, unit, movement)
+        val ownVel = when {
+            ownSlot < 0 -> frozenVelocitySoa(soa, ownSlot, unit, movement)
+            soa.isSlidingMode(ownSlot) -> scratch.velocity.set(soa.flightVelX[ownSlot], soa.flightVelY[ownSlot])
+            else -> {
+                val rad = Math.toRadians(soa.heading[ownSlot])
+                val speed = soa.speed[ownSlot]
+                scratch.velocity.set(sin(rad) * speed, -cos(rad) * speed)
+            }
+        }
         val desiredSpeed = clamp(abs(baseSpeedTarget), 0.0, maximumSpeed)
-        val basePrefVel = desiredDir * desiredSpeed
-        val rightVec = Vec2(-desiredDir.y, desiredDir.x) // 90 deg CW (right-hand in ScreenPlane x-right, y-down)
+        val basePrefVel = scratch.preferred.set(desiredX * desiredSpeed, desiredY * desiredSpeed)
+        val rightVec = scratch.lateral.set(-desiredY, desiredX) // 90 deg CW (right-hand in ScreenPlane x-right, y-down)
 
         // Measure actual perpendicular passable span across our travel direction so 2-tile / 3-tile corridors
         // where hulls can pass side-by-side keep lateral Boids & 2D ORCA overtaking active even in outer lanes,
@@ -544,4 +573,49 @@ internal object LocomotionModule {
         peer: FrozenSpatialUnit,
         peerAnchored: Boolean,
     ): Double = computeResponsibilityImpl(selfMassOpt, selfRadius, selfMove, peer, peerAnchored)
+}
+
+/** Transient handoff from a unit's turn to its integration on the same worker. */
+internal class TurnIntegration {
+    var busy = false
+    var requestedHeading = 0.0
+    var boundedHeading = 0.0
+    var legalHeading = 0.0
+    var speedTarget = 0.0
+    var requestedFraction = 0.0
+    var forwardTurnEscape = false
+    var sailClearOfBank = false
+    var leverShifted = false
+    var shape: MovementCollisionShape? = null
+    val hull get() = shape as? MovementCollisionShape.Rectangle
+    var circle: CircularTerrain? = null
+    var map: MapDefinition? = null
+    var hullTerrain: HullTerrainGrid? = null
+    var center: Position? = null
+    var rotationalDisplaced: List<UnitContact.Adjustment> = emptyList()
+    val collisionMap get() = checkNotNull(map)
+    val postTurnCenter get() = checkNotNull(center)
+
+    fun release() {
+        shape = null
+        circle = null
+        map = null
+        hullTerrain = null
+        center = null
+        rotationalDisplaced = emptyList()
+        busy = false
+    }
+}
+
+private val turnPool = ThreadLocal.withInitial { TurnIntegration() }
+
+internal inline fun withTurnIntegration(integrate: (TurnIntegration) -> Unit) {
+    val pooled = turnPool.get()
+    val turn = if (pooled.busy) TurnIntegration() else pooled
+    turn.busy = true
+    try {
+        integrate(turn)
+    } finally {
+        turn.release()
+    }
 }

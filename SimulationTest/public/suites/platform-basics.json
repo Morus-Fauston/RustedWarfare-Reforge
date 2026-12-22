@@ -4,7 +4,13 @@
   "inputScope": "public",
   "fixture": "inputs/content-movement-knowledge/P001-移动沙盒输入",
   "tests": {
+    "android": [
+      "com.rustedwarfare.reforge.android.DiagnosticAccessTest"
+    ],
     "client": [
+      "com.rustedwarfare.reforge.client.FramePolicyTest",
+      "com.rustedwarfare.reforge.client.SeaBenchmarkTest",
+      "com.rustedwarfare.reforge.client.replay.ManagedFileImportTest",
       "com.rustedwarfare.reforge.client.AiSeatSelectionTest",
       "com.rustedwarfare.reforge.client.VisualAssetBindingTest",
       "com.rustedwarfare.reforge.client.VisualAssetSelectionTest",

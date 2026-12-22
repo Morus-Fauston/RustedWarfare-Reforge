@@ -23,6 +23,12 @@ plugins {
     id("jvm-toolchains")
 }
 
+// Keep every private merge, packaging intermediate and APK outside public variant outputs.
+providers.gradleProperty("privateBuildId").orNull?.let { id ->
+    require(id.matches(Regex("rwre-private-[a-z0-9_]+")))
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/$id"))
+}
+
 val gdxVersion = "1.13.1"
 val gdxAndroidNatives by configurations.creating {
     isTransitive = false
@@ -249,6 +255,20 @@ android {
     compileSdk = 34
     buildToolsVersion = "36.0.0"
 
+    buildTypes {
+        getByName("debug") { isDebuggable = true }
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        create("profileable") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -256,6 +276,10 @@ android {
 
     defaultConfig {
         applicationId = "com.rustedwarfare.reforge.android"
+        providers.gradleProperty("androidAbi").orNull?.let { abi ->
+            require(abi in nativeAbis)
+            ndk.abiFilters.add(abi)
+        }
         minSdk = 26
         targetSdk = 34
         versionCode = providers.gradleProperty("androidVersionCode").orNull?.toIntOrNull() ?: 1

@@ -221,8 +221,6 @@ fun main(args: Array<String>) {
                 }
                 setWindowSizeLimits(960, 640, -1, -1)
                 setPauseWhenLostFocus(!options.backgroundInput)
-                setForegroundFPS(60)
-                useVsync(true)
                 disableAudio(false)
             }
             evidence.record("launch") {
@@ -238,6 +236,9 @@ fun main(args: Array<String>) {
                         themeId = options.cliThemeId,
                     ),
                 )
+                val fps = userSettingsStore.effective.frameRateLimit.fps
+                config.setForegroundFPS(fps)
+                config.useVsync(fps == 0)
                 val directSetup = options.development || args.contains("--inputs") || options.skirmishMap != null || options.catalogSceneId != null
                 val screen = BootstrapScreen(inputs, evidence,
                     visualSettings = visualSettings, soundFactory = PcPlaybackSoundFactory(),
@@ -254,6 +255,22 @@ fun main(args: Array<String>) {
                     userSettingsStore = userSettingsStore,
                     diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
                     hotspotSummaryPath = options.hotspotSummary, initialReplay = options.replay)
+                screen.applyDesktopLimit = { limit ->
+                    com.badlogic.gdx.Gdx.graphics.setForegroundFPS(limit)
+                    com.badlogic.gdx.Gdx.graphics.setVSync(limit == 0)
+                }
+                screen.chooseExternalFile = {
+                    java.awt.EventQueue.invokeLater {
+                        val picker = javax.swing.JFileChooser()
+                        picker.fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                            "*.rwmod, *.zip, *.tmx, *.rwrereplay", "rwmod", "zip", "tmx", "rwrereplay",
+                        )
+                        if (picker.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                            val path = picker.selectedFile.toPath()
+                            screen.receiveExternalFile { desktopDocument(path) }
+                        }
+                    }
+                }
                 val client = if (sink == null) screen else WindowPerfSampling(screen, evidence)
                 val application = if (options.backgroundInput)
                     BackgroundClientInput(client, output, runId, evidence, { screen.inputGeneration },
@@ -280,5 +297,13 @@ fun main(args: Array<String>) {
             PcCrashLogger.emitStderrNotice(written, failure)
         }
         throw failure
+    }
+}
+
+internal fun desktopDocument(path: Path): com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument {
+    val name = path.fileName.toString()
+    return com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument(name, { Files.newInputStream(path) }) {
+        val companion = path.resolveSibling(name.substringBeforeLast('.') + "_map.png")
+        if (Files.isRegularFile(companion, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.newInputStream(companion) else null
     }
 }

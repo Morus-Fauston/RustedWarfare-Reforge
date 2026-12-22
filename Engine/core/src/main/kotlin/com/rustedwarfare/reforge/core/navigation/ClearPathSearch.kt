@@ -25,6 +25,7 @@ internal class ClearPathSearch(
     internal val nearest: Boolean = false,
     internal val preferWideCorridor: Boolean = false,
 ) : ExactPathSearch {
+    internal var boundaryPoint: DoubleArray? = null
     internal val checkEverySegment = hull != null || occupancy != null
     internal val fastOrthogonalCircleStep = hull is HullRoute.Circle &&
         hull.radius <= 0.5 * minOf(map.tileWidth, map.tileHeight).toDouble() &&
@@ -226,7 +227,7 @@ internal class ClearPathSearch(
         if (!nearest && hull !is RectangularDeparture && occupancy != null &&
             !occupancy.allows(target, target, heading, heading)) return complete()
         if (nearest && !canLeaveStart()) return complete()
-        if (arrival(start, target, heading, cache) != null) return complete(listOf(target))
+        if (!arrival(start, target, heading, cache).isNaN()) return complete(listOf(target))
         // A displaced pose and its tile center are different reachable
         // states. Merging them prevents a legal rejoin around a bank corner.
         startKey = PathGridKey(startCell.first, startCell.second, heading,
@@ -381,9 +382,9 @@ internal class ClearPathSearch(
     }
 
     internal fun routePoint(col: Int, row: Int): Position {
-        if (!useDepartureLattice) return TileCenters.point(map, col, row)
+        if (!useDepartureLattice) return policy.point((col + 0.5) * map.tileWidth, (row + 0.5) * map.tileHeight)
         val origin = checkNotNull(startKey)
-        return Position(start.x + (col - origin.col).toDouble() * map.tileWidth,
+        return policy.point(start.x + (col - origin.col).toDouble() * map.tileWidth,
             start.y + (row - origin.row).toDouble() * map.tileHeight)
     }
 
@@ -394,7 +395,7 @@ internal class ClearPathSearch(
         if (hull !is RectangularDeparture) return Position(baseX, baseY)
         val sx = if (key.cornerMode == 1 || key.cornerMode == 3) -1.0 else 1.0
         val sy = if (key.cornerMode == 1 || key.cornerMode == 2) -1.0 else 1.0
-        return Position(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
+        return policy.point(baseX + sx * rectPivotShift, baseY + sy * rectPivotShift)
     }
 
     internal fun hasOpenCornerBlock(col: Int, row: Int, cornerMode: Int): Boolean {
@@ -419,14 +420,15 @@ internal class ClearPathSearch(
         return map.anyBlockedPrim(minC - 1, maxC + 1, minR - 1, maxR + 1) { _, _ -> true }
     }
 
-    internal fun arrival(from: Position, point: Position, heading: Double, cache: PathClearanceCache?): Double? {
+    internal fun arrival(from: Position, point: Position, heading: Double, cache: PathClearanceCache?): Double {
         if (cache != null && hull is RectangularDeparture && occupancy == null)
             return cache.rectangularArrival(map, checkNotNull(hullGrid), hull, from, point, heading)
-        val nextHeading = if (hull == null) {
-            if (!PlanningSegmentClearance.allows(map, from, point, radius)) return null
-            heading
-        } else hull.arrival(checkNotNull(hullGrid), from, point, heading) ?: return null
-        return nextHeading.takeIf { occupancy?.allows(from, point, heading, nextHeading) != false }
+        val next = when (hull) {
+            null -> if (PlanningSegmentClearance.allows(map, from, point, radius)) heading else Double.NaN
+            is RectangularDeparture -> hull.arrivalHeading(checkNotNull(hullGrid), from, point, heading)
+            is HullRoute.Circle -> hull.arrival(checkNotNull(hullGrid), from, point, heading) ?: Double.NaN
+        }
+        return if (!next.isNaN() && occupancy?.allows(from, point, heading, next) == false) Double.NaN else next
     }
 
     internal fun enqueue(routes: ClearanceAStarPolicy.Frontier, key: PathGridKey, cost: Int) {
@@ -439,7 +441,7 @@ internal class ClearPathSearch(
         }
         val node = ClearanceAStarPolicy.Node(key, cost, cost + remaining)
         routes.open += node
-        rollback?.record { check(routes.open.remove(node)) }
+        rollback?.pose(routes)?.added(node)
     }
 
 }

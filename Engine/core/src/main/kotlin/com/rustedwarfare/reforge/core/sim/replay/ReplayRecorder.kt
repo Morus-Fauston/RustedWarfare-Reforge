@@ -3,7 +3,6 @@ package com.rustedwarfare.reforge.core.sim.replay
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
-import java.io.ByteArrayOutputStream
 import java.util.IdentityHashMap
 
 // A rejected action may have a blank actor. Keep its exact value in the body.
@@ -43,6 +42,7 @@ class ReplayRecorder(
     private val replayGroups = IdentityHashMap<GroupMoveRequest, Int>()
     private var groupStep = Long.MIN_VALUE
     private var anchorBytes = 0
+    private val anchorBuffer by lazy(LazyThreadSafetyMode.NONE) { SaveEnvelope.AnchorBuffer() }
     private val step get() = if (ctx.hasAdvanced) ctx.stepIndex else -1L
 
     init {
@@ -112,9 +112,7 @@ class ReplayRecorder(
         if (anchors.lastOrNull()?.step == step) return
         val header = SaveSlotHeader("slot-1", mode, identity.mapId, identity.mapId, step,
             ctx.simulationTime / 60.0, scenario.players.size.toString(), 0, identity.engineVersion, identity.contentHash, emptyList())
-        val output = ByteArrayOutputStream()
-        SaveEnvelope.write(output, header) { writeWorld(ctx, host = host.replaySnapshot()) }
-        val bytes = output.toByteArray()
+        val bytes = anchorBuffer.encode(header) { writeWorld(ctx, host = host.replaySnapshot()) }
         // Leave room for commands on long sessions. Never drop the restored opening anchor.
         if (anchorBytes + bytes.size > 48 shl 20 && anchors.isNotEmpty()) return
         anchors.add(Anchor(step, frames.size, bytes))

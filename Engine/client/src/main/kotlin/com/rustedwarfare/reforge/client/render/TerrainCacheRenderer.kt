@@ -278,6 +278,7 @@ internal class TerrainCacheRenderer(
             if (hasFog && fogMaskSync.viewportNeedsFogOverlay(cMinX, cMaxX, cMinY, cMaxY)) {
                 val mistShader = fogEffectShader.resolveDynamicMistShader(fogEffectMode)
                 if (mistShader != null) {
+                    val previous = batch.shader
                     batch.shader = mistShader
                     try {
                         mistShader.setUniformf(FogEffectShader.UNIFORM_TIME, mistTimeSec)
@@ -294,7 +295,7 @@ internal class TerrainCacheRenderer(
                             (projection.worldHeight * projection.scale).toFloat(),
                         )
                     } finally {
-                        batch.shader = null
+                        batch.shader = previous
                     }
                 } else {
                     batch.draw(
@@ -360,6 +361,22 @@ internal class TerrainCacheRenderer(
         val cxCount = (w + chunkTiles - 1) / chunkTiles
         val cyCount = (h + chunkTiles - 1) / chunkTiles
         val cache = SpriteCache(totalSprites, false)
+        // Only ordinary, disjoint cells within one layer of a single chunk commute.
+        // Transformed tiles (potential overhang), layer changes and culling boundaries are barriers.
+        val pages = linkedMapOf<Texture, com.badlogic.gdx.utils.IntArray>()
+        fun flushCells() {
+            for (cells in pages.values) {
+                var i = 0
+                while (i < cells.size) {
+                    val gid = cells[i++]
+                    val region = if (gid in 0 until tileArrSize) tileArr[gid] else atlases.tiles[gid]
+                    val x = cells[i++] * tileW
+                    val y = worldH - (cells[i++] + 1) * tileH
+                    cache.add(checkNotNull(region), x, y, tileW, tileH)
+                }
+                cells.clear()
+            }
+        }
         val ids = IntArray(cxCount * cyCount) { -1 }
         cache.setColor(1f, 1f, 1f, 1f)
         for (cy in 0 until cyCount) {
@@ -390,16 +407,18 @@ internal class TerrainCacheRenderer(
                             val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
                             if (cleanGid == 0) continue
                             val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else atlases.tiles[cleanGid]) ?: continue
-                            val x = col * tileW
                             if (flags == 0) {
-                                cache.add(region, x, y, tileW, tileH)
+                                pages.getOrPut(region.texture) { com.badlogic.gdx.utils.IntArray() }.add(cleanGid, col, row)
                             } else {
+                                flushCells()
+                                val x = col * tileW
                                 val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
                                 cache.add(region, x, y, tileW * 0.5f, tileH * 0.5f, tileW, tileH, sx, sy, rot)
                             }
                             chunkCount++
                         }
                     }
+                    flushCells()
                 }
                 val cacheId = cache.endCache()
                 if (chunkCount > 0) ids[cy * cxCount + cx] = cacheId

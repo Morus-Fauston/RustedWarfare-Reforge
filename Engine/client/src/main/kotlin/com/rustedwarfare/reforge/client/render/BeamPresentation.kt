@@ -9,6 +9,11 @@ internal data class BeamDrawing(val start: Position, val end: Position, val imag
 
 /** Geometry only from the authorized player view. */
 internal object BeamPresentation {
+    inline fun <T> inPasses(items: List<T>, draw: (T, Boolean) -> Unit) {
+        for (i in items.indices) draw(items[i], false)
+        for (i in items.indices) draw(items[i], true)
+    }
+
     fun project(view: PlayerObservation, resources: SandboxRenderResources): List<BeamDrawing> =
         Collections.unmodifiableList(view.projectiles.mapNotNull { shot ->
             if (shot.appearance != ProjectileAppearance.AA_BEAM) return@mapNotNull null

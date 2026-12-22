@@ -206,6 +206,7 @@ internal class HudZOrderSynchronizer(
             debugLayerState,
             metrics,
             stageWidth,
+            environment = hudDebugOverlay.environment,
             touchControls = touchControlsProvider(),
         )
         hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, snap, safeInsets)

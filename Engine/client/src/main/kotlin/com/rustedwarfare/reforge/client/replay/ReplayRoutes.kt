@@ -38,7 +38,14 @@ internal fun SandboxConfiguration.forReplay(
     val local = maps.firstOrNull(::candidate)
         ?: OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null).firstOrNull(::candidate)
     val embedded = if (local == null && id.mapId.startsWith("tmx:")) tape.embeddedMap() else null
-    val entry = local ?: embedded?.let {
+    // A mounted map pack may hide built-in scenarios from the current picker.
+    val builtin = if (local == null && catalog == ScenarioCatalog.crossSea.id) {
+        val scene = ScenarioCatalog.crossSea.buildScenario(pack.content.units)
+        require(tape.matches(scene.map))
+        MapPickerEntry(id.mapId, catalog, ScenarioCatalog.crossSea.displayName, false, null,
+            catalogSceneId = catalog, mapDefinition = scene.map, spawnPointsNormalized = emptyList(), explicitMaxPlayers = 6)
+    } else null
+    val entry = local ?: builtin ?: embedded?.let {
         MapPickerEntry(id.mapId, "embedded", "Replay", false, java.nio.file.Paths.get("embedded.tmx"),
             mapDefinition = it, spawnPointsNormalized = emptyList())
     }

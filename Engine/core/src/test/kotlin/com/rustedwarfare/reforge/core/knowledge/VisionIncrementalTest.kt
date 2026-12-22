@@ -4,6 +4,120 @@ import com.rustedwarfare.reforge.core.sim.*
 import kotlin.test.*
 
 class VisionIncrementalTest {
+    @Test fun narrowFootprintsOnWideMapsAndWideFootprintsKeepExactCoordinates() {
+        val geometry = VisionGeometry("world", 1024, 64, 1, 1)
+        val narrow = assertNotNull(QuantizedVisionSource.fromCoordinates("p", 755.5, 20.5, 12, geometry))
+        val wide = assertNotNull(QuantizedVisionSource.fromCoordinates("p", 755.5, 20.5, 200, geometry))
+        assertEquals(QuantizedVisionSource.packSpan(743, 767), narrow.packedRowSpans[12])
+        assertEquals(QuantizedVisionSource.packSpan(555, 955), wide.packedRowSpans[20])
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        fun probe(): Int {
+            var value = 0
+            repeat(512) { value += QuantizedVisionSource.fromCoordinates("p", 755.5, 20.5, 12, geometry).hashCode() }
+            return value
+        }
+        repeat(8) { probe() }
+        val before = counter.currentThreadAllocatedBytes
+        val value = probe()
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertEquals(narrow.hashCode() * 512, value)
+        assertTrue(bytes < 512 * 160L, "narrow footprint allocated $bytes bytes")
+    }
+
+    @Test fun tiledCountsAndNarrowScanlinesPreserveRowMajorAndWideSnapshots() {
+        for (width in listOf(1, 7, 8, 9, 33, 255, 256, 257, 1000)) {
+            val size = width * 19
+            var coverage = VisionCoverage.empty(size, width)
+            val before = coverage
+            for (count in listOf(1, 3, 15, 16, 255, 256, 0)) {
+                val prior = coverage
+                val next = prior.edit { e ->
+                    for (i in 0 until size step 3) e.add(i, count - prior[i])
+                }
+                coverage = next.coverage
+                val ids = (0 until size step 3).toList().toIntArray()
+                assertContentEquals(if (count == 0) intArrayOf() else ids, coverage.collectPositiveIndices())
+                assertContentEquals(if (count == 1 || count == 0) ids else intArrayOf(), next.visibilityChanges)
+                for (i in 0 until size) assertEquals(if (i % 3 == 0) count else 0, coverage[i])
+                assertTrue(before.isEmpty())
+            }
+            val geo = VisionGeometry("world", width, 19, 1, 1)
+            val src = assertNotNull(QuantizedVisionSource.fromCoordinates("p", width - 0.5, 10.0, 6, geo))
+            val restored = QuantizedVisionSource("p", src.topRow, src.packedRowSpans)
+            assertEquals(restored, src)
+            assertEquals(restored.hashCode(), src.hashCode())
+            val expected = mutableListOf<Int>()
+            for (row in 0..18) for (col in 0 until width) {
+                val x = col + 1.0 - width
+                val y = row - 9.5
+                if (x * x + y * y <= 36.0) expected.add(row * width + col)
+            }
+            val actual = mutableListOf<Int>()
+            src.forEachCell(width) { actual.add(it) }
+            assertEquals(expected, actual)
+        }
+    }
+
+    @Test fun repeatedCoverageAndKnowledgePagesStayImmutableAcrossEviction() {
+        val size = 64 * 32
+        val coverage = VisionCoverage.empty(size)
+        val base = KnowledgeCells.unknown(size)
+        val edits = List(32) { i ->
+            KnowledgeCellChange(i * 64, KnowledgeCells.UNKNOWN, CellKnowledge(true, false, i), 0, 1)
+        }
+        fun reveal(n: Int) = coverage.edit { editor -> repeat(32) { editor.add(it * 64, n) } }.coverage
+        val saved = reveal(77)
+        val next = base.replacing(edits)
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        repeat(300) { reveal(77); base.replacing(edits) }
+        val before = counter.currentThreadAllocatedBytes
+        repeat(128) { reveal(77); base.replacing(edits) }
+        val bytes = counter.currentThreadAllocatedBytes - before
+        assertTrue(bytes < 128 * 4096L, "repeated page publication allocated $bytes bytes")
+        repeat(4096) { reveal(1 + it % 255) }
+        for (i in 0..31) {
+            assertEquals(77, saved[i * 64])
+            assertEquals(0, coverage[i * 64])
+            assertEquals(i, next[i * 64].lastKnownGroundGid)
+            assertEquals(1.toByte(), next.layerBlockMaskAt(i * 64))
+            assertEquals(KnowledgeCells.UNKNOWN, base[i * 64])
+        }
+        val delta = KnowledgeCellChange(0, next[0], CellKnowledge(true, true, 7), 1, 3)
+        val reverse = KnowledgeCellChange(0, delta.after, delta.before, 3, 1)
+        val changed = next.replacing(listOf(delta, edits.last(), reverse))
+        assertEquals(next.view, changed.view)
+        assertEquals(1.toByte(), changed.layerBlockMaskAt(0))
+    }
+
+    @Test fun cancellingEditsReuseScratchWithoutPublishingIt() {
+        val base = VisionCoverage.empty(4096).edit { it.add(0, 300) }.coverage
+        fun cancel(): VisionCoverage = base.edit { editor ->
+            for (i in 0 until 64) {
+                editor.add(i * 64, 1)
+                editor.add(i * 64, -1)
+            }
+        }.coverage
+        repeat(100) { assertSame(base, cancel()) }
+        val counter = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        check(counter.isThreadAllocatedMemoryEnabled)
+        val start = counter.currentThreadAllocatedBytes
+        repeat(200) { assertSame(base, cancel()) }
+        val bytes = counter.currentThreadAllocatedBytes - start
+        assertTrue(bytes < 200 * 512, "cancelled edits allocated $bytes bytes")
+        assertFails { base.edit { it.add(0, -301) } }
+        val next = base.edit { outer ->
+            outer.add(0, -299)
+            assertSame(base, cancel())
+            outer.add(4095, 1)
+        }
+        assertEquals(300, base[0])
+        assertEquals(0, base[4095])
+        assertEquals(1, next.coverage[0])
+        assertContentEquals(intArrayOf(4095), next.visibilityChanges)
+    }
+
     private val players = listOf(Player("p1", PlayerControl.LOCAL, "t"), Player("p2", PlayerControl.LOCAL, "t"),
         Player("p3", PlayerControl.LOCAL))
     private val source = VisionSource("p1", Position(30.0, 30.0), 1)
