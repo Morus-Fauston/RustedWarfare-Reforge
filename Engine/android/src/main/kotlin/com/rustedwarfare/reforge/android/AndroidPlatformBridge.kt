@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.android
 
 import android.content.Context
+import android.os.Build
+import com.rustedwarfare.reforge.client.BootstrapScreen
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.view.Window
@@ -11,6 +13,13 @@ import kotlin.math.abs
 /** Keep newer platform types local to guarded instructions, including synthetic methods. */
 @Suppress("DEPRECATION")
 internal class AndroidPlatformBridge(private val sdk: Int = android.os.Build.VERSION.SDK_INT) {
+    fun socName(hardware: String?, board: String?): String {
+        if (sdk >= 31) {
+            return chipName(Build.SOC_MANUFACTURER, Build.SOC_MODEL, hardware, board)
+        }
+        return chipName(null, null, hardware, board)
+    }
+
     private var power: PowerManager? = null
     private var listener: Any? = null
     @Volatile var thermalStatus = -1
@@ -149,4 +158,37 @@ internal class AndroidPlatformBridge(private val sdk: Int = android.os.Build.VER
         target = 0L
         unavailable = false
     }
+}
+
+private fun known(text: String?) = text?.trim()?.takeUnless { it.isEmpty() || it.equals("unknown", true) }
+
+private fun prefixed(maker: String?, model: String): String =
+    if (maker == null || model.startsWith(maker, ignoreCase = true)) model else "$maker $model"
+
+internal fun deviceName(market: String?, maker: String?, model: String?): String =
+    known(market) ?: known(model)?.let { prefixed(known(maker), it) } ?: known(maker) ?: "Android"
+
+internal fun chipName(maker: String?, model: String?, hardware: String?, board: String?): String {
+    val vendor = known(maker)
+    val chip = known(model)
+    return if (vendor != null && chip != null) prefixed(vendor, chip)
+    else known(hardware) ?: known(board) ?: "Unknown"
+}
+
+// Called once on the launch worker. Only request the factory market name.
+internal fun AndroidPlatformBridge.environment(): BootstrapScreen.Environment {
+    val market = runCatching {
+        val process = ProcessBuilder("/system/bin/getprop", "ro.product.marketname").start()
+        try {
+            if (process.waitFor(250, java.util.concurrent.TimeUnit.MILLISECONDS) && process.exitValue() == 0) {
+                process.inputStream.bufferedReader().use { it.readLine() }
+            } else null
+        } finally {
+            process.destroy()
+        }
+    }.getOrNull()
+    return BootstrapScreen.Environment(
+        "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", deviceName(market, Build.MANUFACTURER, Build.MODEL),
+        socName(Build.HARDWARE, Build.BOARD),
+    )
 }

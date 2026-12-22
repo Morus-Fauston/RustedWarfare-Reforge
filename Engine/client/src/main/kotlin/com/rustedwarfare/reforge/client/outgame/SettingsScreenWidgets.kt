@@ -170,7 +170,10 @@ internal class OutGameSlider(
  * Interior pane and About-document modal renderer extracted from [SettingsScreen].
  */
 internal object SettingsScreenRenderer {
+    fun aboutRowHeight(available: Float) = ((available - 122f) / 6f).coerceIn(26f, 46f)
+
     fun drawPanelInterior(
+        environment: BootstrapScreen.Environment,
         batch: Batch,
         skin: Skin,
         theme: UiTheme,
@@ -224,6 +227,7 @@ internal object SettingsScreenRenderer {
             }
         } else if (currentCategory == SettingsCategory.ABOUT) {
             drawAboutPaneContent(
+                environment = environment,
                 batch = batch,
                 white = white,
                 theme = theme,
@@ -242,6 +246,7 @@ internal object SettingsScreenRenderer {
     }
 
     private fun drawAboutPaneContent(
+        environment: BootstrapScreen.Environment,
         batch: Batch,
         white: com.badlogic.gdx.graphics.g2d.TextureRegion,
         theme: UiTheme,
@@ -254,7 +259,7 @@ internal object SettingsScreenRenderer {
         mainInnerW: Float,
         parentAlpha: Float,
     ) {
-        val kvH = 46f
+        val kvH = aboutRowHeight(paneHeaderBottomY)
         val bodyFont = fontsProvider()?.body ?: fallbackFontProvider()
         val monoFont = fontsProvider()?.creditsMono ?: fontsProvider()?.countMono ?: bodyFont
         val prevB = bodyFont.color.cpy()
@@ -273,7 +278,16 @@ internal object SettingsScreenRenderer {
         monoFont.draw(batch, ReforgeVersion.DISPLAY_VERSION, rightStartX + mainInnerW - glyphLayout.width, r1Bottom + (kvH + glyphLayout.height) * 0.5f)
         monoFont.color = prevM
 
-        val r2Bottom = r1Bottom - kvH
+        environment.rows().forEachIndexed { index, (label, value) ->
+            val y = r1Bottom - (index + 1) * kvH
+            OutGameDraw.fillRect(batch, white, rightStartX, y, mainInnerW, 1f, theme.colors.hair, parentAlpha)
+            glyphLayout.setText(bodyFont, label)
+            bodyFont.draw(batch, label, rightStartX, y + (kvH + glyphLayout.height) * 0.5f)
+            val text = OutGameDraw.ellipsizeMiddle(bodyFont, value, mainInnerW - glyphLayout.width - 20f, glyphLayout)
+            glyphLayout.setText(bodyFont, text)
+            bodyFont.draw(batch, text, rightStartX + mainInnerW - glyphLayout.width, y + (kvH + glyphLayout.height) * 0.5f)
+        }
+        val r2Bottom = r1Bottom - kvH * 4f
         OutGameDraw.fillRect(batch, white, rightStartX, r2Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
         val licLbl = UiStrings.get("settings.about.license")
         glyphLayout.setText(bodyFont, licLbl)

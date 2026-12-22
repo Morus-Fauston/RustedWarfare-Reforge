@@ -40,6 +40,7 @@ class BenchmarkTest(unittest.TestCase):
                 z.writestr("match.rwrereplay", b"test")
                 z.writestr("environment.json", json.dumps(dict(scene="public", fps=self.fps, seed=12345,
                     target=6000, step=6003, startStep=600, elapsedNs=11341309824, steadyRate=7.94, thermalStatus=None, processors=8,
+                    deviceModel="Xiaomi Pad 8 Pro", socModel="Qualcomm SM8750-AB", osVersion="Android 16 (API 36)",
                     version=bench.version())))
                 z.writestr("hotspot-summary.json", json.dumps(dict(frameWorkMs=dict(p50=4, p95=9, p99=13),
                     pacing=dict(lastStepIndex=6003), renderCalls=dict(p50=99), resources=dict(gcCountDelta=None))))
@@ -52,7 +53,9 @@ class BenchmarkTest(unittest.TestCase):
     def test_two_runs_poll_and_collect_without_install(self):
         self.assertEqual(0, self.run_batch("--fps", "60", "120"))
         self.assertEqual(2, len(list(self.out.glob("*.zip"))))
-        self.assertIn("7.94", (self.out/"summary.md").read_text("utf8"))
+        report = (self.out/"summary.md").read_text("utf8")
+        for value in ("7.94", "Xiaomi Pad 8 Pro", "Qualcomm SM8750-AB", "Android 16 (API 36)"):
+            self.assertIn(value, report)
         self.assertFalse(any("install" in a for a in self.calls))
         self.assertEqual(3, sum("cat" in a for a in self.calls))
         self.assertEqual([60, 120], [int(a[a.index("fps")+1]) for a in self.calls if "start" in a])

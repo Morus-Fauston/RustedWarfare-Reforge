@@ -21,3 +21,16 @@
 # Preserve names and fields for declarative content and option records.
 -keepclassmembers class com.rustedwarfare.reforge.core.content.** { <fields>; }
 -keepclassmembers class com.rustedwarfare.reforge.client.assets.PackVariantKey$* { <fields>; }
+
+# Pools.get / Pools.obtain call the no-argument constructor through ReflectionPool.
+-keep class * implements com.badlogic.gdx.utils.Pool$Poolable { <init>(); }
+-keep class com.badlogic.gdx.graphics.g2d.GlyphLayout { <init>(); }
+-keep class com.badlogic.gdx.graphics.g2d.GlyphLayout$GlyphRun { <init>(); }
+-keep class com.badlogic.gdx.math.Rectangle { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.Stage$TouchFocus { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.InputEvent { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.utils.FocusListener$FocusEvent { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.utils.ChangeListener$ChangeEvent { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.ui.Table$DebugRect { <init>(); }
+-keep class com.badlogic.gdx.utils.Array { <init>(); }
+-keep class com.badlogic.gdx.scenes.scene2d.Event { <init>(); }

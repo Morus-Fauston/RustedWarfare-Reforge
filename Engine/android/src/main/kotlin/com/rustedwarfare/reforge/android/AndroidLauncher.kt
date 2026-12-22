@@ -251,6 +251,7 @@ class AndroidLauncher : AndroidApplication() {
             openSetupExtra = srcIntent?.getBooleanExtra(EXTRA_OPEN_SETUP, false) == true,
             useLegacySandboxRootExtra = srcIntent?.getBooleanExtra(EXTRA_USE_LEGACY_SANDBOX_ROOT, false) == true,
             bundledOriginalVisualsRoot = bundledOriginalRoot,
+            environment = platform.environment(),
         )
         try {
             plan.androidEvidence?.record("launch") {

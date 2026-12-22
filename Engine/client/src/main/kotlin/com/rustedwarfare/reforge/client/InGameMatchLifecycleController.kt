@@ -316,7 +316,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         screen.diagnosticsDirectory?.let { root ->
             runCatching {
                 val tape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
-                if (tape != null || owner?.recorder == null) ReplayArchive(root).store(screen.hotspotProfiler, tape)
+                if (tape != null || owner?.recorder == null) ReplayArchive(root, screen.environment).store(screen.hotspotProfiler, tape)
             }.onFailure { error ->
                 Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)
             }

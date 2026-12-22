@@ -398,6 +398,49 @@ class PackageAndroidApkTest(unittest.TestCase):
             with zipfile.ZipFile(buf) as archive, self.assertRaises(ValueError):
                 verify["check_profiles"](archive)
 
+    def test_reflection_pool_requires_executable_direct_no_arg_constructor(self):
+        import runpy
+        import struct
+        release = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/verify_release.py"))
+        owner = "com/badlogic/gdx/graphics/g2d/GlyphLayout$GlyphRun"
+
+        def sample(*, direct=1, flags=1, code=240, instructions=1, parameters=0):
+            # One class, one method. Keep the method id even when its definition is missing.
+            data = bytearray(400)
+            data[:8] = b"dex\n035\0"
+            struct.pack_into("<I", data, 32, len(data))
+            struct.pack_into("<12I", data, 56, 3, 112, 2, 124, 1, 132, 0, 0, 1, 144, 1, 152)
+            struct.pack_into("<3I", data, 112, 280, 355, 360)
+            for pos, value in [(280, "L" + owner + ";"), (355, "V"), (360, "<init>")]:
+                data[pos:pos+1+len(value)] = bytes([len(value)]) + value.encode()
+            struct.pack_into("<5I", data, 124, 0, 1, 1, 1, parameters)
+            struct.pack_into("<HHI", data, 144, 0, 0, 2)
+            struct.pack_into("<I", data, 152+24, 200)
+            data[200:209] = bytes([0, 0, direct, 1-direct, 0, 128+flags, 128, 4, code % 128 + 128])
+            data[209] = code // 128
+            struct.pack_into("<I", data, 220, 1)
+            struct.pack_into("<HHHHIIH", data, 240, 1, 1, 0, 0, 0, instructions, 14)
+            return bytes(data)
+
+        verify = release["verify_pool_constructors"]
+        verify([sample()], {owner})
+        for invalid in ([], [sample(direct=0)], [sample(flags=8)], [sample(code=0)],
+                        [sample(instructions=0)], [sample(parameters=220)], [sample(instructions=200)]):
+            with self.assertRaisesRegex(ValueError, "GlyphRun"):
+                verify(invalid, {owner})
+
+    def test_compiled_game_category_belongs_to_application(self):
+        import runpy
+        check = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/android/tools/verify_apk.py"))
+        game = "A: android:appCategory(0x01010545)=0\nA: android:isGame(0x010103f4)=true\n"
+        def verify(xml):
+            with mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout="E: application\n" + xml)):
+                check["verify_variant"](Path("game.apk"), Path("aapt2"), "release")
+        verify(game)
+        for invalid in ("", "E: activity\n" + game, game.replace("=0", "=1"), game.replace("true", "false")):
+            with self.assertRaises(ValueError):
+                verify(invalid)
+
     def test_signature_verification_requires_both_schemes_and_single_identity(self) -> None:
         import runpy
         verify = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Engine/android/tools/verify_apk.py"))

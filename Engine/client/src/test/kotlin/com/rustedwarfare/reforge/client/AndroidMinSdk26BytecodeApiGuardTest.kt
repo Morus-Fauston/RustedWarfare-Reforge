@@ -148,6 +148,8 @@ class AndroidMinSdk26BytecodeApiGuardTest {
             PLATFORM_BRIDGE_CLASS to "Class android/view/RoundedCorner",
             PLATFORM_BRIDGE_CLASS to "DescriptorType android/view/DisplayCutout",
             PLATFORM_BRIDGE_CLASS to "DescriptorType android/view/RoundedCorner",
+            PLATFORM_BRIDGE_CLASS to "Field android/os/Build.SOC_MANUFACTURER:Ljava/lang/String;",
+            PLATFORM_BRIDGE_CLASS to "Field android/os/Build.SOC_MODEL:Ljava/lang/String;",
             PLATFORM_BRIDGE_CLASS to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
             PLATFORM_BRIDGE_CLASS to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
             PLATFORM_BRIDGE_CLASS to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",
@@ -547,6 +549,11 @@ class AndroidMinSdk26BytecodeApiGuardTest {
             assertTrue(body.startsWith("if (sdk < $threshold"), "$method must start with its SDK gate")
         }
         assertTrue(bridgeSource.contains("sdk >= android.os.Build.VERSION_CODES.S"))
+        val soc = bridgeSource.substringAfter("fun socName(").substringAfter('{').trimStart()
+        assertTrue(soc.startsWith("if (sdk >= 31)"))
+        for (field in listOf("Build.SOC_MODEL", "Build.SOC_MANUFACTURER")) {
+            assertTrue(soc.substringBefore('}').contains(field))
+        }
     }
 
     @Test

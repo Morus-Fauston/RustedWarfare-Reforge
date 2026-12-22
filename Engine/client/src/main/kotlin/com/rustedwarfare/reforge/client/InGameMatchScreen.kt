@@ -92,6 +92,7 @@ internal class InGameMatchScreen(
     internal val evidence: ClientEvidence get() = host.evidence
     internal val soundFactory: PlaybackSoundFactory get() = host.soundFactory
     internal val hotspotProfiler: LiveHotspotProfiler get() = host.hotspotProfiler
+    internal val environment get() = host.environment
     internal val diagnosticsDirectory: Path? get() = host.diagnosticsDirectory
     internal val hotspotSummaryPath: Path? get() = host.hotspotSummaryPath
     internal val uiThemeProvider: UiThemeProvider = UiThemeProvider { host.currentUiTheme() }

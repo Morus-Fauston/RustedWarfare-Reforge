@@ -32,6 +32,7 @@ internal interface ClientHostPort {
     val soundFactory: PlaybackSoundFactory
     val uiAudio: ClientUiAudioRouter? get() = null
     val hotspotProfiler: LiveHotspotProfiler
+    val environment: BootstrapScreen.Environment get() = desktopEnvironment()
     val diagnosticsDirectory: Path? get() = null
     val hotspotSummaryPath: Path?
 

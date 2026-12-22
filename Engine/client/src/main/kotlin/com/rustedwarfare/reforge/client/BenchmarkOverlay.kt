@@ -10,9 +10,11 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.rustedwarfare.reforge.client.assets.UiStrings
 import java.nio.file.Path
+import com.rustedwarfare.reforge.client.outgame.OutGameDraw
 
 internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdapter() {
-    private val share = Rectangle()
+    internal val share = Rectangle()
+    internal val panel = Rectangle()
     private val dismiss = Rectangle()
     private var pressed: Rectangle? = null
     private var bundle: Path? = null
@@ -24,7 +26,7 @@ internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdap
 
     fun show(lines: List<Pair<String, String>>, file: Path?) {
         bundle = file
-        rows = lines
+        rows = if (file == null) lines else lines + screen.environment.rows()
         status = null
         pressed = null
         open = true
@@ -39,13 +41,14 @@ internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdap
     fun draw() {
         if (!open) return
         val view = screen.viewport
-        val inset = screen.displaySafeInsets
+        val inset = screen.activeDisplaySafeInsets
         val width = view.worldWidth - inset.left - inset.right
         val height = view.worldHeight - inset.top - inset.bottom
-        val w = minOf(506f, width - 24f)
-        val h = minOf(306f, height - 16f)
+        val w = minOf(590f, width - 24f)
+        val h = minOf(if (bundle == null) 220f else 376f, height - 16f)
         val x = inset.left + (width - w) / 2
         val y = inset.bottom + (height - h) / 2
+        panel.set(x, y, w, h)
         val half = (w - 52f) / 2
         dismiss.set(x + 20, y + 16, if (bundle == null) w - 40 else half, 40f)
         share.set(x + 32 + half, y + 16, half, 40f)
@@ -58,7 +61,7 @@ internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdap
             setColor(.01f, .03f, .05f, .78f)
             rect(0f, 0f, view.worldWidth, view.worldHeight)
             setColor(.065f, .11f, .14f, 1f)
-            rect(x, y, w, h)
+            rect(panel.x, panel.y, panel.width, panel.height)
             setColor(.26f, .86f, .69f, 1f)
             rect(x, y + h - 3, w, 3f)
             setColor(.18f, .26f, .3f, 1f)
@@ -81,9 +84,10 @@ internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdap
             val title = if (bundle != null) "bench.title" else "bench.failed"
             text(UiStrings.get(title), x + w / 2, y + h - 34, .5f, Color(.45f, 1f, .8f, 1f))
             rows.forEachIndexed { index, (key, value) ->
-                val baseline = y + h - 74 - index * (h - 154) / 3
+                val baseline = y + h - 74 - index * (h - 154) / (rows.size - 1).coerceAtLeast(1)
                 text(key, x + 24, baseline, color = Color(.68f, .78f, .84f, 1f))
-                text(value, x + w - 24, baseline, 1f)
+                val room = w - 68f - GlyphLayout(font, key).width
+                text(OutGameDraw.ellipsizeMiddle(font, value, room), x + w - 24, baseline, 1f)
             }
             text(UiStrings.get("common.confirm"), dismiss.x + dismiss.width / 2, dismiss.y + 20, .5f)
             if (bundle != null) {

@@ -71,6 +71,10 @@ def verify_variant(apk: Path, aapt2: Path, variant: str):
 
     if "E: application" not in xml or enabled("debuggable", xml) != (variant == "debug"):
         raise ValueError("Unexpected debuggable manifest state")
+    application = xml.split("E: application", 1)[1].split("E:", 1)[0]
+    if not enabled("isGame", application) or not re.search(
+            r":appCategory\([^)]*\)=(?:0|0x0+|game)\s*$", application, re.M):
+        raise ValueError("Expected application game category and isGame=true")
     _, tag, attrs = xml.partition("E: profileable")
     attrs = attrs.split("E:", 1)[0]
     if bool(tag) != (variant == "profileable") or (tag and not (enabled("shell", attrs) and enabled("enabled", attrs))):
@@ -107,6 +111,7 @@ def verify_delivery(apk: Path, aapt2: Path, variant: str, abi: str | None, priva
             raise ValueError("Missing packaged sound")
     classes = release.check_archive(apk, release.fixture_classes(), "apk", optimized=optimized)
     return {"certificateSha256": certificate, "variant": variant, "classes": classes,
+            "gameCategory": True, "reflectionPoolConstructors": len(release.POOL_CLASSES) if optimized else None,
             "abis": sorted(actual), "r8AndBaseline": optimized}
 
 

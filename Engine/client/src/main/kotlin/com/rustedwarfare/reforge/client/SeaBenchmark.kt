@@ -120,7 +120,7 @@ internal class BenchmarkController(private val screen: BootstrapScreen) {
                 check(!session.isMatchFinished)
                 return
             }
-            val archive = ReplayArchive(requireNotNull(screen.diagnosticsDirectory))
+            val archive = ReplayArchive(requireNotNull(screen.diagnosticsDirectory), screen.environment)
             val tape = requireNotNull(session.recorder).snapshot()
             check(tape.lastStep.toLong() == step)
             val profiler = screen.hotspotProfiler
@@ -173,7 +173,7 @@ internal fun BootstrapScreen.replayAction(export: Boolean, path: Path? = null) {
         exportNotice = null
         launchCoordinator.loadError = null
         try {
-            val archive = diagnosticsDirectory?.let { com.rustedwarfare.reforge.client.replay.ReplayArchive(it) }
+            val archive = diagnosticsDirectory?.let { ReplayArchive(it, environment) }
             if (export) {
                 val files = requireNotNull(archive)
                 val active = inGameScreen.session

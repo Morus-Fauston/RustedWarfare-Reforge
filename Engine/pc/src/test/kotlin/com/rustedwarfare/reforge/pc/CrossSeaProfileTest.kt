@@ -122,7 +122,15 @@ class CrossSeaProfileTest {
             val tape = com.rustedwarfare.reforge.client.replay.ReplayArchive.load(archive.latest())
             check(tape.lastStep >= steps)
             val zip = archive.exportLatest()
+            check(BootstrapScreen.Environment.isBundleName(zip.fileName.toString()))
+            check(zip.fileName.toString().contains(" Desktop PC "))
             java.util.zip.ZipFile(zip.toFile()).use { bundle ->
+                val env = bundle.getInputStream(bundle.getEntry("environment.json")).bufferedReader().use {
+                    com.badlogic.gdx.utils.JsonReader().parse(it.readText())
+                }
+                check(env.getString("deviceModel") == "Desktop PC")
+                check(env.getString("osVersion").contains(System.getProperty("os.arch")))
+                check(env.getString("socModel").isNotBlank())
                 val bytes = bundle.getInputStream(bundle.getEntry("match.rwrereplay")).use { it.readBytes() }
                 check(bytes.contentEquals(Files.readAllBytes(archive.latest())))
                 check(bundle.getEntry("hotspot-summary.json").size > 0L)
@@ -352,7 +360,7 @@ class CrossSeaProfileTest {
         val start = System.nanoTime()
         val cfg = Lwjgl3ApplicationConfiguration().apply {
             setTitle("Cross-sea match profile")
-            setWindowedMode(1920, 1080)
+            if (System.getenv("RWRE_COMPACT_CAPTURE") == "1") setWindowedMode(960, 640) else setWindowedMode(1920, 1080)
             setResizable(false)
             setInitialVisible(false)
             useVsync(true)

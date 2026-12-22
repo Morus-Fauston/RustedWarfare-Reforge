@@ -71,8 +71,20 @@ class SafeAreaCaptureTest {
             val options = WindowsLaunchOptions.parse(if (original == null) emptyArray() else arrayOf("--original-assets", original), repo)
             val backend = PcVisualAssetSettings(fixture.store, fixture.cache, repo, options)
             val profile = original?.let { backend.prepare(backend.initialSelection) }
+            val compact = System.getenv("RWRE_COMPACT_CAPTURE") == "1"
+            val width = if (compact) 960 else 1280
+            val height = if (compact) 640 else 720
             val settings = UserSettingsStore(fixture.root.resolve("settings.json"))
-            settings.update { it.copy(language = UiLanguage.ZH, themeId = BuiltInUiThemeId.DARK) }
+            settings.update { it.copy(
+                language = if (compact) UiLanguage.EN else UiLanguage.ZH,
+                themeId = BuiltInUiThemeId.DARK, uiScaleMultiplier = if (compact) 1.5f else 1f,
+            ) }
+            if (original != null) {
+                settings.update { it.copy(enabledResourcePacks = listOf(
+                    com.rustedwarfare.reforge.client.assets.VisualAssetSource.ORIGINAL.resourcePackId,
+                    com.rustedwarfare.reforge.client.UserSettings.BASE_RESOURCE_PACK_ID,
+                )) }
+            }
             val sounds = PlaybackSoundFactory {
                 object : PlaybackSound {
                     override fun play(volume: Float, pitch: Float): Long = 1L
@@ -83,21 +95,22 @@ class SafeAreaCaptureTest {
             val screen = BootstrapScreen(
                 repo.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}"),
                 ClientEvidence.NONE, visualSettings = backend, soundFactory = sounds, initialContent = false, isAndroidPlatform = true,
+                environment = BootstrapScreen.Environment("Android 16 (API 36)", "Xiaomi Pad 8 Pro", "Qualcomm SM8750-AB"),
                 openSetup = false, userSettingsStore = settings, diagnosticsDirectory = fixture.root.resolve("diagnostics"),
             )
             val invalid = Files.write(fixture.root.resolve("incomplete.zip"), byteArrayOf(1, 2))
             screen.chooseExternalFile = { screen.receiveExternalFile { desktopDocument(invalid) } }
             var shared: Path? = null
             screen.shareDiagnostics = { shared = it }
-            var left = 108
-            var right = 52
+            var left = if (compact) 52 else 108
+            var right = if (compact) 108 else 52
             val caps = mutableListOf<Int>()
             screen.applyDesktopLimit = { caps += it }
             fun inject() = screen.setRawDisplayInsetsPx(RawDisplayInsetsPx(
-                left, right, 18, 44, 48, 52, 46, 50,
+                left, right, 18, 44, 48, if (compact) 0 else 52, 46, if (compact) 0 else 50,
             ))
             val config = Lwjgl3ApplicationConfiguration().apply {
-                setWindowedMode(1280, 720)
+                setWindowedMode(width, height)
                 setInitialVisible(false)
                 setResizable(false)
                 disableAudio(true)
@@ -142,7 +155,7 @@ class SafeAreaCaptureTest {
                             if (actor.width > 0f && actor.height > 0f && (actor === layer || actor.listeners.size > 0)) {
                                 val a = stage.stageToScreenCoordinates(actor.localToStageCoordinates(Vector2(0f, 0f)))
                                 val b = stage.stageToScreenCoordinates(actor.localToStageCoordinates(Vector2(actor.width, actor.height)))
-                                check(a.x >= left - 1 && b.x <= 1281 - right && b.y >= 17 && a.y <= 677) {
+                                check(a.x >= left - 1 && b.x <= width + 1 - right && b.y >= 17 && a.y <= height - 43) {
                                     "$name $actor $a..$b"
                                 }
                                 controls++
@@ -186,7 +199,10 @@ class SafeAreaCaptureTest {
                                     click("settings-nav-about")
                                     screen.render()
                                     snap("about")
-                                    click("settings-nav-video")
+                                    if (compact) {
+                                        click("settings-benchmark")
+                                        step = 14
+                                    } else click("settings-nav-video")
                                 }
                                 2 -> {
                                     snap("video")
@@ -280,15 +296,33 @@ class SafeAreaCaptureTest {
                                     }
                                     snap("result")
                                     val input = Gdx.input.inputProcessor
-                                    val point = screen.viewport.project(Vector2(screen.viewport.worldWidth / 2 + 104, screen.viewport.worldHeight / 2 - 116))
-                                    input.touchDown(point.x.toInt(), 720 - point.y.toInt(), 0, 0)
-                                    input.touchUp(point.x.toInt(), 720 - point.y.toInt(), 0, 0)
+                                    val share = screen.benchmark.overlay.share
+                                    val panel = screen.benchmark.overlay.panel
+                                    val lower = screen.viewport.project(Vector2(panel.x, panel.y))
+                                    val upper = screen.viewport.project(Vector2(panel.x + panel.width, panel.y + panel.height))
+                                    check(lower.x >= left && upper.x <= width - right && lower.y >= 44 && upper.y <= height - 18)
+                                    val min = screen.viewport.project(Vector2(share.x, share.y))
+                                    val max = screen.viewport.project(Vector2(share.x + share.width, share.y + share.height))
+                                    if (compact) check(screen.currentUserScaleMultiplier == 1.5f && right > left)
+                                    check(min.x >= left && max.x <= width - right && min.y >= 44 && max.y <= height - 18) {
+                                        "Share outside safe area: $min..$max"
+                                    }
+                                    val point = screen.viewport.project(Vector2(share.x + share.width / 2, share.y + share.height / 2))
+                                    input.touchDown(point.x.toInt(), height - point.y.toInt(), 0, 0)
+                                    input.touchUp(point.x.toInt(), height - point.y.toInt(), 0, 0)
                                     val exported = checkNotNull(shared)
+                                    check(BootstrapScreen.Environment.isBundleName(exported.fileName.toString()))
+                                    check(exported.fileName.toString().contains(" Xiaomi Pad 8 Pro "))
                                     Files.copy(exported, captures.resolve("benchmark.zip"))
                                     check(Files.size(exported) > 0L)
                                     input.keyDown(com.badlogic.gdx.Input.Keys.ESCAPE)
                                     input.keyUp(com.badlogic.gdx.Input.Keys.ESCAPE)
                                     check(!screen.benchmark.overlay.open)
+                                    if (compact) {
+                                        step = 24
+                                        Gdx.app.exit()
+                                        return
+                                    }
                                 }
                                 16 -> click("replay-latest")
                                 17 -> {

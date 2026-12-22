@@ -31,6 +31,32 @@ import kotlin.test.assertTrue
  * 3. Unconditional `:Engine:android` compiled `.class` constant-pool `minSdk = 26` verification.
  */
 class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
+    @Test fun hardwareSourcesExcludePersonalIdentifiers() {
+        val types = listOf(AndroidPlatformBridge::class.java, Class.forName("com.rustedwarfare.reforge.android.AndroidPlatformBridgeKt"),
+            Class.forName("com.rustedwarfare.reforge.client.DiagnosticEnvironmentKt"))
+        for (type in types) {
+            val bytes = checkNotNull(type.getResourceAsStream(type.simpleName + ".class")).use { it.readBytes() }
+            val pool = String(bytes, Charsets.ISO_8859_1)
+            for (key in listOf("user.name", "user.home", "HOSTNAME", "COMPUTERNAME", "device_name", "DEVICE_NAME",
+                "getHostName", "getSerial", "SERIAL", "android_id", "ANDROID_ID", "BluetoothAdapter")) {
+                assertFalse(pool.contains(key), "private source $key in ${type.simpleName}")
+            }
+        }
+    }
+
+    @Test fun factoryHardwareOnlyWithLegacyFallbacks() {
+        val old = AndroidPlatformBridge(26)
+        assertEquals("board", old.socName("unknown", "board"))
+        assertEquals("hw", old.socName("hw", "board"))
+        assertEquals("Xiaomi Pad 8 Pro", deviceName("Xiaomi Pad 8 Pro", "Xiaomi", "internal"))
+        assertEquals("XIAOMI Pad", deviceName("unknown", "Xiaomi", "XIAOMI Pad"))
+        assertEquals("Xiaomi 23049RAD8C", deviceName("", "Xiaomi", "23049RAD8C"))
+        assertEquals("Qualcomm SM8750-AB", chipName("Qualcomm", "SM8750-AB", "hw", "board"))
+        assertEquals("MediaTek MT6991", chipName("Mediatek", "MediaTek MT6991", "hw", "board"))
+        assertEquals("hw", chipName("unknown", "MT6991", "hw", "board"))
+        assertEquals("board", chipName("X", "", "unknown", "board"))
+    }
+
     @Test fun bridgeDoesNotTouchNewPlatformServicesOnApi26() {
         val bridge = AndroidPlatformBridge(26)
         bridge.applyCutout(null)
@@ -348,6 +374,8 @@ class EngP029004AndroidAutoInputHotSwitchAndApi26Test {
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Class android/view/RoundedCorner",
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/view/DisplayCutout",
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "DescriptorType android/view/RoundedCorner",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Field android/os/Build.SOC_MANUFACTURER:Ljava/lang/String;",
+            "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Field android/os/Build.SOC_MODEL:Ljava/lang/String;",
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Field android/view/WindowManager\$LayoutParams.layoutInDisplayCutoutMode:I",
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/view/WindowInsets.getDisplayCutout()Landroid/view/DisplayCutout;",
             "com/rustedwarfare/reforge/android/AndroidPlatformBridge.class" to "Method android/view/WindowInsets.getRoundedCorner(I)Landroid/view/RoundedCorner;",

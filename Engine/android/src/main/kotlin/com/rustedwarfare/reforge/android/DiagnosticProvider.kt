@@ -11,32 +11,62 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.UUID
+import com.rustedwarfare.reforge.client.BootstrapScreen.Environment
 
-private val sharedName = Regex("diagnostics-[a-f0-9]{32}[.]zip")
+private val token = Regex("[a-f0-9]{32}")
+private val grantPath = Regex("/([a-f0-9]{32})/((?:[A-Za-z0-9_().-]|%20|%2B){1,100})")
 
 internal fun diagnosticFile(root: Path, encoded: String?, mode: String): Path {
-    val name = encoded?.removePrefix("/") ?: throw FileNotFoundException()
-    if (mode != "r" || encoded != "/$name" || !sharedName.matches(name)) throw FileNotFoundException()
-    val file = root.resolve(name)
-    if (!Files.isDirectory(root, NOFOLLOW_LINKS) || !Files.isRegularFile(file, NOFOLLOW_LINKS)) throw FileNotFoundException()
+    val grant = grantPath.matchEntire(encoded.orEmpty()) ?: throw FileNotFoundException()
+    val (id, segment) = grant.destructured
+    val name = segment.replace("%20", " ").replace("%2B", "+")
+    if (mode != "r" || !Environment.isBundleName(name)) throw FileNotFoundException()
+    val folder = root.resolve(id)
+    val file = folder.resolve(name)
+    if (!Files.isDirectory(root, NOFOLLOW_LINKS) || !Files.isDirectory(folder, NOFOLLOW_LINKS) ||
+        !Files.isRegularFile(file, NOFOLLOW_LINKS)) throw FileNotFoundException()
     return file
 }
 
 private fun Context.diagnosticRoot(): Path = filesDir.canonicalFile.toPath().resolve("diagnostics")
 
-internal fun AndroidLauncher.shareZip(source: Path) {
-    val root = diagnosticRoot()
-    require(source == root.resolve("recent-diagnostics.zip") && Files.isRegularFile(source, NOFOLLOW_LINKS))
-    // Never let a previous URI grant read a subsequent export.
-    val name = "diagnostics-" + UUID.randomUUID().toString().replace("-", "") + ".zip"
-    Files.copy(source, root.resolve(name))
-    Files.newDirectoryStream(root).use { items ->
-        items.filter { it.fileName.toString() != name && sharedName.matches(it.fileName.toString()) &&
-            Files.isRegularFile(it, NOFOLLOW_LINKS) }
-            .sortedByDescending { Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }
-            .drop(4).forEach { Files.deleteIfExists(it) }
+internal fun stageShare(root: Path, source: Path): Path {
+    val name = source.fileName.toString()
+    require(source.parent == root && Environment.isBundleName(name))
+    require(Files.isDirectory(root, NOFOLLOW_LINKS) && Files.isRegularFile(source, NOFOLLOW_LINKS))
+    // A past read grant must never see a newer export, even within the same second.
+    val folder = Files.createDirectory(root.resolve(UUID.randomUUID().toString().replace("-", "")))
+    val copy = folder.resolve(name)
+    try {
+        Files.copy(source, copy, NOFOLLOW_LINKS)
+    } catch (failure: Exception) {
+        try {
+            Files.deleteIfExists(copy)
+            Files.deleteIfExists(folder)
+        } catch (cleanup: Exception) {
+            failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
-    val uri = Uri.Builder().scheme("content").authority("$packageName.diagnostics").appendPath(name).build()
+    Files.newDirectoryStream(root).use { items ->
+        items.mapNotNull { old ->
+            if (old == folder || !token.matches(old.fileName.toString()) ||
+                !Files.isDirectory(old, NOFOLLOW_LINKS)) return@mapNotNull null
+            val previous = Files.newDirectoryStream(old).use { it.singleOrNull() } ?: return@mapNotNull null
+            previous.takeIf { Environment.isBundleName(it.fileName.toString()) && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+        }.sortedByDescending { Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }.drop(4).forEach { previous ->
+            Files.deleteIfExists(previous)
+            Files.deleteIfExists(previous.parent)
+        }
+    }
+    return copy
+}
+
+internal fun AndroidLauncher.shareZip(source: Path) {
+    val copy = stageShare(diagnosticRoot(), source)
+    val name = copy.fileName.toString()
+    val uri = Uri.Builder().scheme("content").authority("$packageName.diagnostics")
+        .appendPath(copy.parent.fileName.toString()).appendPath(name).build()
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "application/zip"
         clipData = ClipData.newRawUri(name, uri)

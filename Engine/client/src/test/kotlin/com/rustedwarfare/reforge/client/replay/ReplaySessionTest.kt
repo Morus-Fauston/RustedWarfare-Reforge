@@ -39,7 +39,8 @@ class ReplaySessionTest {
             economyContract = EconomyContract(base.players.associate { it.playerId to 4000L }),
         )
         val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, choice.content.fingerprint, "pack")
-        val archive = ReplayArchive(temp.resolve("diagnostics"))
+        val profile = BootstrapScreen.Environment("Android 16 (API 36)", "Xiaomi   Pad 8 Pro", "Chip \"Q\"\nX")
+        val archive = ReplayArchive(temp.resolve("diagnostics"), profile)
         val expected = mutableListOf<List<Pair<Position, Int?>>>()
         fun sample(game: SandboxSession) = game.observation.units.map { it.position to it.transport?.passengerCount }
         SandboxSession(scene, recording = RecordingPlan(id, null, interval = 64)).use { live ->
@@ -69,7 +70,24 @@ class ReplaySessionTest {
         repeat(11) { archive.store(LiveHotspotProfiler(), null) }
         assertEquals(file, archive.latest())
         assertEquals(10, Files.newDirectoryStream(file.parent, "*.rwrereplay").use { it.count() })
-        val bytes = ZipFile(archive.exportLatest().toFile()).use { zip ->
+        val folder = temp.resolve("diagnostics")
+        val foreign = Files.createFile(folder.resolve("personal.zip"))
+        repeat(12) {
+            Files.createFile(folder.resolve("0.8.0 Old Model 2025.01.01 00.00.%02d.zip".format(java.util.Locale.ROOT, it)))
+        }
+        val exported = archive.exportLatest()
+        assertTrue(Files.exists(foreign))
+        assertEquals(10, Files.newDirectoryStream(folder, "0.*.zip").use { it.count() })
+        assertTrue(exported.fileName.toString().startsWith(
+            ReforgeVersion.DISPLAY_VERSION.removePrefix("v") + " Xiaomi Pad 8 Pro "))
+        val bytes = ZipFile(exported.toFile()).use { zip ->
+            val info = zip.getInputStream(zip.getEntry("environment.json")).bufferedReader().use { it.readText() }
+            val env = com.badlogic.gdx.utils.JsonReader().parse(info)
+            assertEquals("Android 16 (API 36)", env.getString("osVersion"))
+            assertEquals("Xiaomi Pad 8 Pro", env.getString("deviceModel"))
+            assertEquals("Chip \"Q\" X", env.getString("socModel"))
+            assertTrue(env.getInt("processors") > 0)
+            assertTrue(env.getString("os").isNotEmpty())
             assertEquals(3, zip.size())
             for (name in listOf("environment.json", "hotspot-summary.json")) {
                 val text = zip.getInputStream(zip.getEntry(name)).bufferedReader().use { it.readText() }

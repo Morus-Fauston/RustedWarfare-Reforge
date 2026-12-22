@@ -112,22 +112,27 @@ class UiHudDebugLayerAndConsoleTest {
             // Wide window (1920x1080 -> stageW ~ 1138)
             val wideSnap = HudDebugProjection.project(session, proj, state, metrics, stageWidth = 1138f)
             assertFalse(wideSnap.stacked)
-            assertEquals(9, wideSnap.leftLines.size)
+            assertEquals(10, wideSnap.leftLines.size)
+            assertTrue(wideSnap.leftLines[1].contains("Desktop PC"))
+            val android = BootstrapScreen.Environment("Android 16 (API 36)", "Xiaomi Pad 8 Pro", "Qualcomm SM8750-AB")
+            val phone = HudDebugProjection.project(session, proj, state.toggleHotspots(), metrics, 960f, environment = android)
+            assertEquals("Android 16 (API 36) · Xiaomi Pad 8 Pro · Qualcomm SM8750-AB", phone.leftLines[1])
+            assertTrue(phone.showHotspots)
             assertTrue(wideSnap.leftLines[0].contains("RustedWarfare-Reforge"))
             assertTrue(wideSnap.leftLines[0].contains("development"))
-            assertTrue(wideSnap.leftLines[1].startsWith("fps 60 · frame 4.2 ms (max 9.8)"))
-            assertTrue(wideSnap.leftLines[2].startsWith("sim step "))
-            assertTrue(wideSnap.leftLines[2].contains("rate 1× · actual 1.00× · backlog 0"))
-            assertTrue(wideSnap.leftLines[3].contains("map river_crossing") && wideSnap.leftLines[3].contains("fog on"))
-            assertTrue(wideSnap.leftLines[4].startsWith("camera "))
-            assertTrue(wideSnap.leftLines[5].startsWith("cursor world 120, 140 · tile "))
-            assertTrue(wideSnap.leftLines[7].contains("[B] boxes ON · [R] routes ON · [D] details off · [G] grid off"))
-            assertEquals("LEGEND", wideSnap.leftLines[8])
+            assertTrue(wideSnap.leftLines[2].startsWith("fps 60 · frame 4.2 ms (max 9.8)"))
+            assertTrue(wideSnap.leftLines[3].startsWith("sim step "))
+            assertTrue(wideSnap.leftLines[3].contains("rate 1× · actual 1.00× · backlog 0"))
+            assertTrue(wideSnap.leftLines[4].contains("map river_crossing") && wideSnap.leftLines[4].contains("fog on"))
+            assertTrue(wideSnap.leftLines[5].startsWith("camera "))
+            assertTrue(wideSnap.leftLines[6].startsWith("cursor world 120, 140 · tile "))
+            assertTrue(wideSnap.leftLines[8].contains("[B] boxes ON · [R] routes ON · [D] details off · [G] grid off"))
+            assertEquals("LEGEND", wideSnap.leftLines[9])
 
             // Strict fog privacy: visible count equals observation count, NEVER authoritative count, and hidden enemy ID never appears
             val obsAlive = session.observation.units.count { it.alive }
             val obsTotal = session.observation.units.size
-            assertTrue(wideSnap.leftLines[6].contains("units visible $obsAlive / $obsTotal"))
+            assertTrue(wideSnap.leftLines[7].contains("units visible $obsAlive / $obsTotal"))
             assertTrue((wideSnap.leftLines + wideSnap.rightLines).none { it.contains("hidden-foe-99") })
 
             // Right column has 6 lines with normalized heading in [-180, 180]

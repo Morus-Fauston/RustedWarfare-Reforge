@@ -30,6 +30,7 @@ internal class SettingsScreen(
     private val iconsProvider: () -> OutGameControlIcons? = { null },
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
+    private val environment: BootstrapScreen.Environment = desktopEnvironment(),
     private val showExtractOriginalButton: Boolean = false,
     private val resourcePacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInResourceEntries() },
     private val contentPacksProvider: () -> List<DualColumnPackEntry> = { defaultBuiltInContentEntries() },
@@ -406,6 +407,7 @@ internal class SettingsScreen(
 
         override fun draw(batch: Batch, parentAlpha: Float) {
             SettingsScreenRenderer.drawPanelInterior(
+                environment = environment,
                 batch = batch,
                 skin = skin,
                 theme = themeProvider.currentTheme(),
@@ -664,11 +666,11 @@ internal class SettingsScreen(
             }
         } else if (currentCategory == SettingsCategory.ABOUT) {
             benchmarkButton.setBounds(rightStartX + mainInnerW - 204f, paneHeaderBottomY + 8f, 204f, 32f)
-            val kvH = 46f
+            val kvH = SettingsScreenRenderer.aboutRowHeight(paneHeaderBottomY)
             val btnW = 72f
-            val btnH = 30f
-            val r2Bottom = paneHeaderBottomY - kvH * 2f
-            val r3Bottom = paneHeaderBottomY - kvH * 3f
+            val btnH = min(30f, kvH - 2f)
+            val r2Bottom = paneHeaderBottomY - kvH * 5f
+            val r3Bottom = paneHeaderBottomY - kvH * 6f
             viewLicenseButton.setBounds(rightStartX + mainInnerW - btnW, r2Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
             viewThirdPartyButton.setBounds(rightStartX + mainInnerW - btnW, r3Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
         }

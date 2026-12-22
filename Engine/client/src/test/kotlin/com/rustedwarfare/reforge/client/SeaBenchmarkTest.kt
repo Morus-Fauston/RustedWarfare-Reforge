@@ -3,6 +3,28 @@ package com.rustedwarfare.reforge.client
 import kotlin.test.*
 
 class SeaBenchmarkTest {
+    @Test fun environmentIsBoundedAndPrivatePerHost() {
+        val phone = BootstrapScreen.Environment("Android\r15", "A..B|/?!", "/home/private/chip")
+        assertEquals("Android 15", phone.osVersion)
+        assertFalse(phone.socModel.contains("private"))
+        val name = phone.bundleName(java.time.LocalDateTime.of(2026, 12, 22, 14, 22, 28))
+        assertTrue(name.endsWith(" 2026.12.22 14.22.28.zip"))
+        assertTrue(BootstrapScreen.Environment.isBundleName(name))
+        assertFalse(".." in name)
+        assertFalse(BootstrapScreen.Environment.isBundleName("0.10.12 A..B 2026.12.22 14.22.28.zip"))
+        assertFalse(BootstrapScreen.Environment.isBundleName("0.10.12 A  B 2026.12.22 14.22.28.zip"))
+        assertFalse(BootstrapScreen.Environment.isBundleName("0.10.12 A 2026.02.30 00.00.00.zip"))
+        val desktop = desktopEnvironment()
+        assertEquals("Desktop PC", desktop.deviceModel)
+        assertTrue(desktop.osVersion.contains(System.getProperty("os.arch")))
+        assertTrue(desktop.socModel.isNotBlank())
+        assertFalse(desktop.socModel.contains(System.getProperty("user.home")))
+        val long = BootstrapScreen.Environment("x".repeat(200), "y".repeat(200), "z".repeat(200))
+        assertTrue(long.osVersion.length <= 96 && long.socModel.length <= 96 && long.deviceModel.length <= 96)
+        assertTrue(BootstrapScreen.Environment.isBundleName(long.bundleName()))
+        assertEquals("Android 15", phone.osVersion)
+    }
+
     @Test fun fixedSpectatorConfigurationAndMeasurement() {
         val spec = SeaBenchmark()
         val launch = spec.config(null)

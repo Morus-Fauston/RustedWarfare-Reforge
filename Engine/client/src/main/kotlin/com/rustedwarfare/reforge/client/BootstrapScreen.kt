@@ -55,8 +55,18 @@ class BootstrapScreen(
     memoryTelemetry: RuntimeMemoryTelemetry? = null,
     internal val diagnosticsDirectory: Path? = null,
     private var initialReplay: Path? = null,
+    internal val environment: Environment = desktopEnvironment(),
     benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
 ) : ApplicationAdapter() {
+    class Environment(os: String, device: String, chip: String) {
+        val osVersion = cleanHardwareText(os)
+        val deviceModel = cleanHardwareText(device)
+        val socModel = cleanHardwareText(chip)
+        companion object {
+            fun isBundleName(name: String): Boolean = DiagnosticNames.matches(name)
+        }
+    }
+
     class StartupTransition(chinese: Boolean) : AutoCloseable {
         private val renderer = StartupTransitionRenderer(chinese)
         fun draw(failed: Boolean) = renderer.draw(failed)
@@ -77,18 +87,16 @@ class BootstrapScreen(
     internal val initialCatalogSceneIdValue: String? get() = initialCatalogSceneId
     internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
 
-    @Volatile
-    private var externalPointerOrKeyboardConnected: Boolean = false
+    @Volatile private var externalPointerOrKeyboardConnected: Boolean = false
 
-    @Volatile
-    private var platformDeviceFormFactor: DeviceFormFactor =
+    @Volatile private var platformDeviceFormFactor: DeviceFormFactor =
         if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
 
-    @Volatile
-    private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+    @Volatile private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
 
-    private var activeDisplaySafeInsets = DisplaySafeInsets.ZERO
-    internal var displaySafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    internal var activeDisplaySafeInsets = DisplaySafeInsets.ZERO
+        private set
+    internal var displaySafeInsets = DisplaySafeInsets.ZERO
         private set
 
     /**
@@ -815,20 +823,13 @@ class BootstrapScreen(
     fun worldToScreenForAutomation(worldX: Double, worldY: Double): Pair<Int, Int>? =
         inGameScreen.worldToScreenForAutomation(worldX, worldY)
 
-    val activeMatchSession: SandboxSession?
-        get() = inGameScreen.session
+    val activeMatchSession: SandboxSession? get() = inGameScreen.session
 
     fun resetHudPerfCounters() {
         inGameScreen.resetHudPerfCountersForTest()
     }
 
-    fun hudPerfCounters(): Map<String, Long> = mapOf(
-        "hudLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudOverlay.layoutRecomputeCountForTest else 0L),
-        "actionLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudActionPanel.layoutRecomputeCountForTest else 0L),
-        "tooltipConstructions" to HudActionTooltipModel.constructedCountForTest,
-        "toFrontCalls" to inGameScreen.toFrontCallCountForTest,
-        "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
-    )
+    fun hudPerfCounters(): Map<String, Long> = collectHudPerfCounters()
 
     internal fun pushMatchFeedEntry(
         bodyText: String,

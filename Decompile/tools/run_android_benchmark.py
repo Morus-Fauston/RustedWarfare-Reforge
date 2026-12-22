@@ -91,8 +91,15 @@ def summarize(path, scene, fps, seed, steps):
     stats = [step, env["steadyRate"], frame["p50"], frame["p95"], frame["p99"],
              summary["renderCalls"]["p50"], summary["resources"]["gcCountDelta"],
              env["processors"], env["thermalStatus"]]
+    def hardware(key):
+        value = env.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return "n/a"
+        return re.sub(r"[^\w .()+,:/-]", " ", " ".join(value.split())[:96]).strip() or "n/a"
+
+    details = " | ".join(hardware(k) for k in ("osVersion", "deviceModel", "socModel"))
     return f"| {scene} | {fps or 'native'} | " + " | ".join(
-        "n/a" if v is None and i in (6, 8) else number(v) for i, v in enumerate(stats)) + " |"
+        "n/a" if v is None and i in (6, 8) else number(v) for i, v in enumerate(stats)) + f" | {details} |"
 
 
 def run(args):
@@ -116,8 +123,8 @@ def run(args):
         raise ValueError(f"Install the matching package {version()} before running")
     out = args.output
     out.mkdir(exist_ok=True, parents=True)
-    rows = ["| Scene | FPS | Step | Speed × | P50 ms | P95 ms | P99 ms | Calls P50 | GC Δ | CPUs | Thermal |",
-            "|" + "---|" * 11]
+    rows = ["| Scene | FPS | Step | Speed × | P50 ms | P95 ms | P99 ms | Calls P50 | GC Δ | CPUs | Thermal | OS | Device | SoC |",
+            "|" + "---|" * 14]
     for scene, fps, key in runs:
         response = adb("-s", serial, *command(scene, fps, seed_for(scene), args.steps, key))
         if "Error:" in response or "Exception" in response:

@@ -6,6 +6,7 @@ import com.badlogic.gdx.scenes.scene2d.Actor
 import com.rustedwarfare.reforge.client.BootstrapScreen.StartupPage
 import java.nio.file.Path
 import com.badlogic.gdx.Gdx
+import com.rustedwarfare.reforge.client.hud.HudActionTooltipModel
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.diagnostics.*
@@ -34,6 +35,7 @@ internal class BootstrapHostPortAdapter(
     override val soundFactory: PlaybackSoundFactory get() = screen.soundFactoryForHost
     override val uiAudio: ClientUiAudioRouter get() = screen.uiAudio
     override val hotspotProfiler: LiveHotspotProfiler get() = screen.hotspotProfiler
+    override val environment get() = screen.environment
     override val diagnosticsDirectory: Path? get() = screen.diagnosticsDirectory
     override val hotspotSummaryPath: Path? get() = screen.hotspotSummaryPathForHost
     override val isHostPaused: Boolean get() = screen.paused
@@ -151,3 +153,11 @@ internal object BootstrapStartupRouter {
         }
     }
 }
+
+internal fun BootstrapScreen.collectHudPerfCounters(): Map<String, Long> = mapOf(
+    "hudLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudOverlay.layoutRecomputeCountForTest else 0L),
+    "actionLayoutRecomputes" to (if (inGameScreen.hasSession) inGameScreen.hudActionPanel.layoutRecomputeCountForTest else 0L),
+    "tooltipConstructions" to HudActionTooltipModel.constructedCountForTest,
+    "toFrontCalls" to inGameScreen.toFrontCallCountForTest,
+    "outGameSyncs" to outGameShell.syncRecomputeCountForTest,
+)

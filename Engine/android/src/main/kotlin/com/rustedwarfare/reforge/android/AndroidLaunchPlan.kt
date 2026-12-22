@@ -191,6 +191,7 @@ internal object AndroidBundledOriginalVisualsAssets {
  * - `initialRoot` aligned to [DefaultBaseContentPack] (`reforge-core`, 112 standard skirmish units / 115 declarations)
  */
 internal class ResolvedAndroidLaunch(
+    private val environment: BootstrapScreen.Environment,
     val diagnosticsDirectory: Path,
     private val benchmarkRoot: Path,
     val initialRoot: Path,
@@ -232,6 +233,7 @@ internal class ResolvedAndroidLaunch(
         userSettingsStore = userSettingsStore,
         isAndroidPlatform = true,
         diagnosticsDirectory = diagnosticsDirectory,
+        environment = environment,
         benchmarkPack = ::loadBenchmarkPack,
         memoryTelemetry = ArtMemoryTelemetry(),
     )
@@ -496,6 +498,7 @@ internal object AndroidLaunchPlan {
         openSetupExtra: Boolean = false,
         useLegacySandboxRootExtra: Boolean = false,
         bundledOriginalVisualsRoot: Path? = null,
+        environment: BootstrapScreen.Environment = BootstrapScreen.Environment("Android", "Android", "Unknown"),
     ): ResolvedAndroidLaunch {
         val normFiles = filesDir.toAbsolutePath().normalize()
         val normCache = cacheDir.toAbsolutePath().normalize()
@@ -530,6 +533,7 @@ internal object AndroidLaunchPlan {
             normLegacy
         }
         return ResolvedAndroidLaunch(
+            environment = environment,
             diagnosticsDirectory = normFiles.resolve("diagnostics"),
             benchmarkRoot = normBasePack,
             initialRoot = initialRoot,

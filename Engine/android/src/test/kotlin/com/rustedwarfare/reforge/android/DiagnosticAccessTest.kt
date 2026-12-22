@@ -4,21 +4,44 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class DiagnosticAccessTest {
-    @Test fun onlyManagedRegularZipIsReadable() {
+    @Test fun onlyCanonicalReadOnlyIsolatedGrantsResolve() {
         val root = Files.createTempDirectory("diagnostics-")
-        val file = Files.createFile(root.resolve("diagnostics-0123456789abcdef0123456789abcdef.zip"))
         try {
-            assertEquals(file, diagnosticFile(root, "/diagnostics-0123456789abcdef0123456789abcdef.zip", "r"))
-            for (path in listOf("../diagnostics-0123456789abcdef0123456789abcdef.zip", "/../diagnostics-0123456789abcdef0123456789abcdef.zip", "/%2e%2e/diagnostics-0123456789abcdef0123456789abcdef.zip",
-                "//diagnostics-0123456789abcdef0123456789abcdef.zip", "/other.zip", "/environment.json", "/diagnostics-0123456789abcdef0123456789abcdef.zip/..")) {
-                assertFails { diagnosticFile(root, path, "r") }
-            }
-            for (mode in listOf("rw", "w", "rwt", "wa")) assertFails { diagnosticFile(root, "/diagnostics-0123456789abcdef0123456789abcdef.zip", mode) }
-            Files.delete(file)
-            assertFails { diagnosticFile(root, "/diagnostics-0123456789abcdef0123456789abcdef.zip", "r") }
+            val name = "0.10.12 Phone (5G)+ 2026.12.22 14.22.28.zip"
+            val source = Files.write(root.resolve(name), byteArrayOf(1))
+            val old = stageShare(root, source)
+            Files.write(source, byteArrayOf(2))
+            val next = stageShare(root, source)
+            assertNotEquals(old, next)
+            val token = old.parent.fileName.toString()
+            val encoded = "/$token/0.10.12%20Phone%20(5G)%2B%202026.12.22%2014.22.28.zip"
+            assertEquals(old, diagnosticFile(root, encoded, "r"))
+            assertEquals(name, old.fileName.toString())
+            assertContentEquals(byteArrayOf(1), Files.readAllBytes(old))
+            assertContentEquals(byteArrayOf(2), Files.readAllBytes(next))
+            for (path in listOf(
+                "/$name", "/$token/$name", "/other.zip", "/$token/environment.json",
+                "/$token/../$name", "/$token/%2e%2e%2f$name", "/$encoded", "$encoded/..",
+                encoded.replace("%20", "+"), encoded.replace("%2B", "%2b"), encoded.replace("%20", "%2520"),
+                encoded.replace("Phone", "P..h"), encoded.replace(token, "1"), encoded.replace("Phone", "%2F"),
+                encoded.replace("Phone", "%5C"), encoded.replace("Phone", "%50hone"),
+            )) assertFails { diagnosticFile(root, path, "r") }
+            for (mode in listOf("rw", "w", "rwt", "wa")) assertFails { diagnosticFile(root, encoded, mode) }
+            val malformed = old.parent.resolve("environment.json")
+            Files.write(malformed, byteArrayOf(0))
+            assertFails { diagnosticFile(root, "/$token/environment.json", "r") }
+            Files.delete(malformed)
+            Files.delete(old)
+            assertFails { diagnosticFile(root, encoded, "r") }
+            Files.delete(old.parent)
+            val empty = Files.createDirectory(root.resolve("e".repeat(32)))
+            Files.setLastModifiedTime(empty, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 60_000))
+            repeat(6) { stageShare(root, source) }
+            assertTrue(Files.isDirectory(empty))
+            assertEquals(5, Files.newDirectoryStream(root).use { entries -> entries.count { it != empty && Files.isDirectory(it) } })
+            assertFails { stageShare(root, Files.createFile(root.resolve("other.zip"))) }
         } finally {
-            Files.deleteIfExists(file)
-            Files.delete(root)
+            root.toFile().deleteRecursively()
         }
     }
 

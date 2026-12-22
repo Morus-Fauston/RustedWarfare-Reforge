@@ -153,6 +153,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
         screen.minimapColorToggleActor = createMinimapColorToggleActor(skin, stage, isHostPaused)
 
         screen.hudDebugOverlay = HudDebugOverlay(
+            environment = screen.environment,
             skin = skin,
             touchControlsProvider = { screen.touchControls },
             fontsProvider = screen.fontsProvider,

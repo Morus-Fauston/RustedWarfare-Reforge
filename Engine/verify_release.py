@@ -71,8 +71,22 @@ def read_uleb(data, offset):
     raise ValueError("Invalid DEX variable-length integer")
 
 
-def native_symbols(data):
-    """Derive the short and overload-specific JNI names of actual native declarations."""
+POOL_CLASSES = frozenset({
+    "com/badlogic/gdx/graphics/g2d/GlyphLayout",
+    "com/badlogic/gdx/graphics/g2d/GlyphLayout$GlyphRun",
+    "com/badlogic/gdx/math/Rectangle",
+    "com/badlogic/gdx/scenes/scene2d/Stage$TouchFocus",
+    "com/badlogic/gdx/scenes/scene2d/InputEvent",
+    "com/badlogic/gdx/scenes/scene2d/utils/FocusListener$FocusEvent",
+    "com/badlogic/gdx/scenes/scene2d/utils/ChangeListener$ChangeEvent",
+    "com/badlogic/gdx/scenes/scene2d/ui/Table$DebugRect",
+    "com/badlogic/gdx/utils/Array",
+    "com/badlogic/gdx/scenes/scene2d/Event",
+})
+
+
+def gdx_methods(data, constructors=False):
+    """Visit method definitions in class_data, never references in the string pool alone."""
     def u32(offset):
         return struct.unpack_from('<I', data, offset)[0]
 
@@ -82,10 +96,6 @@ def native_symbols(data):
 
     def descriptor(index):
         return string(u32(u32(68) + index * 4))
-
-    def encode(name):
-        return (name.replace("_", "_1").replace(";", "_2").replace("[", "_3")
-                .replace("$", "_00024").replace("/", "_"))
 
     for i in range(u32(96)):
         base = u32(100) + 32 * i
@@ -99,20 +109,49 @@ def native_symbols(data):
             counts.append(count)
         for _ in range((counts[0] + counts[1]) * 2):
             _, pos = read_uleb(data, pos)
-        for count in counts[2:]:
+        for kind, count in enumerate(counts[2:]):
             method = 0
             for _ in range(count):
                 delta, pos = read_uleb(data, pos)
                 flags, pos = read_uleb(data, pos)
-                _, pos = read_uleb(data, pos)
+                code, pos = read_uleb(data, pos)
                 method += delta
-                if flags & 0x100:
-                    _, proto, name = struct.unpack_from('<HHI', data, u32(92) + method * 8)
-                    short = 'Java_' + encode(owner) + '_' + encode(string(name))
-                    args = u32(u32(76) + proto * 12 + 8)
-                    params = ''.join(descriptor(n) for n in struct.unpack_from(
-                        '<' + str(u32(args)) + 'H', data, args + 4)) if args else ''
-                    yield short, short + '__' + encode(params)
+                if constructors:
+                    if kind or flags & (0x8 | 0x100 | 0x400) or not flags & 0x10000 or u32(base + 4) & 0x600:
+                        continue
+                    if not code or code % 4 or code + 16 > len(data):
+                        continue
+                    size = u32(code + 12)
+                    if not size or code + 16 + 2 * size > len(data):
+                        continue
+                elif not flags & 0x100:
+                    continue
+                class_id, proto, name = struct.unpack_from('<HHI', data, u32(92) + method * 8)
+                if class_id != u32(base):
+                    raise ValueError("DEX method owner mismatch")
+                result = descriptor(u32(u32(76) + proto * 12 + 4))
+                args = u32(u32(76) + proto * 12 + 8)
+                params = ''.join(descriptor(n) for n in struct.unpack_from(
+                    '<' + str(u32(args)) + 'H', data, args + 4)) if args else ''
+                yield owner, string(name), params, result
+
+
+def verify_pool_constructors(dex_files, required=POOL_CLASSES):
+    found = {owner for data in dex_files for owner, name, params, result in gdx_methods(data, constructors=True)
+             if name == "<init>" and not params and result == "V"}
+    missing = required - found
+    if missing:
+        raise ValueError(f"Missing executable ReflectionPool <init>()V: {sorted(missing)}")
+
+
+def native_symbols(data):
+    def encode(name):
+        return (name.replace("_", "_1").replace(";", "_2").replace("[", "_3")
+                .replace("$", "_00024").replace("/", "_"))
+
+    for owner, name, params, _ in gdx_methods(data):
+        short = 'Java_' + encode(owner) + '_' + encode(name)
+        yield short, short + '__' + encode(params)
 
 
 def check_profiles(archive):
@@ -223,6 +262,7 @@ def verify_android(archive, optimized):
         if missing or unresolved:
             raise ValueError(f'JNI mismatch {abi}: {sorted(missing)[:5]} {unresolved[:5]}')
     if optimized:
+        verify_pool_constructors(archive.read(n) for n in archive.namelist() if re.fullmatch(r'classes(?:[2-9]|[1-9]\d+)?\.dex', n))
         check_profiles(archive)
     return len(native)
 

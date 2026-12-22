@@ -280,6 +280,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         }
         screen.lastObservedTouchControls = screen.effectiveTouchControls
         screen.outGameShell.settingsScreen = SettingsScreen(
+            environment = screen.environment,
             skin = screen.skin,
             appShell = screen.appShell,
             settingsStore = screen.effectiveSettingsStore,
