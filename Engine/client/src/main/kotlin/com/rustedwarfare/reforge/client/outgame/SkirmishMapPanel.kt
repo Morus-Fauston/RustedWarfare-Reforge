@@ -102,8 +102,9 @@ internal class SkirmishMapSelectionState {
 
     fun select(tmxPath: Path, originalDirectory: Path?, displayNameOverride: String? = null): Boolean {
         val absolute = tmxPath.toAbsolutePath().normalize()
-        if (!Files.isRegularFile(absolute)) {
-            error = "TMX file not found: $absolute"
+        val isMapDir = Files.isDirectory(absolute) && Files.isRegularFile(absolute.resolve("map.json"))
+        if (!Files.isRegularFile(absolute) && !isMapDir) {
+            error = "Map file not found: $absolute"
             return false
         }
         return when (val loaded = ContentLoader.loadMap(absolute, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(originalDirectory))) {
@@ -113,8 +114,15 @@ internal class SkirmishMapSelectionState {
             }
             is ContentResult.Success -> {
                 val map = loaded.value
-                val baseName = absolute.fileName.toString().removeSuffix(".tmx")
-                val siblingThumb = absolute.resolveSibling("${baseName}_map.png").takeIf { Files.isRegularFile(it) }
+                val fileName = absolute.fileName.toString()
+                val baseName = when {
+                    fileName.endsWith(".map", ignoreCase = true) -> fileName.dropLast(4)
+                    fileName.endsWith(".tmx", ignoreCase = true) -> fileName.dropLast(4)
+                    else -> fileName
+                }
+                val siblingThumb = if (fileName.endsWith(".tmx", ignoreCase = true)) {
+                    absolute.resolveSibling("${baseName}_map.png").takeIf { Files.isRegularFile(it) }
+                } else null
                 val teams = map.startingUnits.mapNotNull { it.team?.trim()?.toIntOrNull() }.filter { it >= 0 }.distinct()
                 val players = maxOf(2, teams.size)
                 selectedCatalog = null

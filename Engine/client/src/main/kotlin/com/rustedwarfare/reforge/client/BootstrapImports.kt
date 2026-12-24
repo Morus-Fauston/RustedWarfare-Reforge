@@ -39,6 +39,7 @@ internal class BootstrapImports(
                 store.effective.knownContentPackPaths.keys + screen.packState.packages.map { it.id },
                 screen.visualState?.selection?.packs?.catalog.orEmpty().map { it.id }.toSet(),
                 inspectResource = { requireNotNull(visuals).inspectSavedImagePack(it) },
+                mapIds = screen.mapPickerScreen.knownManagedMapPackageIds(),
             )
             pending = worker.submit<Result<ManagedFile>> { runCatching { importer.receive(open()) } }
             notice = "wait"

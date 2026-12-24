@@ -78,6 +78,117 @@ class ManagedFileImportTest {
         assertClean()
     }
 
+    @Test fun importsValidMapPackagesAndRejectsCorruptOversizedAndDuplicateMapPackages() {
+        val builtIn = TilesetAtlasResolver.builtInSkirmishMaps().first()
+        val roots = listOf(TilesetAtlasResolver.placeholderTilesetDir())
+        val work = Files.createTempDirectory(temp, "src-map-")
+        val validMap = work.resolve("Frontier.map")
+        com.rustedwarfare.reforge.core.content.MapPackageTranspiler.transpile(
+            sourcePath = builtIn.path,
+            outputPath = validMap,
+            format = com.rustedwarfare.reforge.core.content.MapPackageOutputFormat.ZIP,
+            options = com.rustedwarfare.reforge.core.content.MapTranspileOptions(
+                packageId = "owned:frontier",
+                title = "Frontier",
+                tilesetFallbackRoots = roots,
+            ),
+        )
+        val validBytes = Files.readAllBytes(validMap)
+        val imported = receive("Frontier.map", validBytes)
+        assertEquals("maps", imported.kind.folder)
+        assertEquals("owned:frontier", imported.id)
+        assertNotNull(imported.map)
+        assertTrue(managedFiles(temp.resolve("maps"), ".tmx", ".map").contains(imported.file))
+
+        // Back-to-back duplicate .map import WITHOUT caller-supplied mapIds MUST still be rejected by library scan!
+        assertFailsWith<DuplicatePack> {
+            receive("FrontierCopy.map", validBytes)
+        }
+        assertEquals(1, Files.newDirectoryStream(temp.resolve("maps")).use { it.count() })
+
+        // .zip archive containing map.json is also routed as ManagedKind.MAP
+        val zipMap = work.resolve("ZipFrontier.map")
+        com.rustedwarfare.reforge.core.content.MapPackageTranspiler.transpile(
+            sourcePath = builtIn.path,
+            outputPath = zipMap,
+            format = com.rustedwarfare.reforge.core.content.MapPackageOutputFormat.ZIP,
+            options = com.rustedwarfare.reforge.core.content.MapTranspileOptions(
+                packageId = "owned:zip_frontier",
+                title = "Zip Frontier",
+                tilesetFallbackRoots = roots,
+            ),
+        )
+        val importedFromZip = receive("ZipFrontier.zip", Files.readAllBytes(zipMap))
+        assertEquals(ManagedKind.MAP, importedFromZip.kind)
+        assertEquals("owned:zip_frontier", importedFromZip.id)
+
+        // Malformed / path-traversal / corrupted tiles.bin .map archives are atomically rejected
+        val traversalMap = archive(mapOf("map.json" to "{}".toByteArray(), "../evil.txt" to "x".toByteArray()))
+        val corruptTilesMap = archive(
+            mapOf(
+                "map.json" to """{"formatVersion":1,"id":"bad:t","title":"Bad","defaultWorld":"main","worlds":[{"id":"main","width":4,"height":4,"tilesFile":"worlds/main/tiles.bin"}]}""".toByteArray(),
+                "worlds/main/tiles.bin" to byteArrayOf(0, 1, 2, 3),
+            ),
+        )
+
+        // Isolate oversized preview.png (>1024px) on top of an otherwise 100% VALID transpiled .map package!
+        val validEntries = linkedMapOf<String, ByteArray>()
+        java.util.zip.ZipInputStream(validBytes.inputStream()).use { zis ->
+            while (true) {
+                val e = zis.nextEntry ?: break
+                validEntries[e.name] = zis.readBytes()
+                zis.closeEntry()
+            }
+        }
+        val hugePreviewPng = ByteArrayOutputStream().use { baos ->
+            java.io.DataOutputStream(baos).use { out ->
+                out.writeLong(0x89504E470D0A1A0AuL.toLong())
+                out.writeInt(13)
+                out.writeInt(0x49484452)
+                out.writeInt(2048)
+                out.writeInt(2048)
+                out.writeByte(8); out.writeByte(6); out.writeByte(0); out.writeByte(0); out.writeByte(0)
+            }
+            baos.toByteArray()
+        }
+        val oversizedPreviewMap = archive(
+            validEntries + ("map.json" to String(validEntries.getValue("map.json"), Charsets.UTF_8)
+                .replace("\"owned:frontier\"", "\"owned:huge_preview\"")
+                .toByteArray(Charsets.UTF_8)) + ("preview.png" to hugePreviewPng),
+        )
+        val previewErr = assertFails { receive("OversizedPreview.map", oversizedPreviewMap) }
+        assertTrue(previewErr.message.orEmpty().contains("1024") || previewErr.message.orEmpty().contains("preview"), previewErr.message)
+
+        // Over-quota negative cases: >2048 entries (.map & .zip) and >64 MiB decompressed zip bomb (.map)
+        val tooManyEntries = LinkedHashMap<String, ByteArray>(2050).apply {
+            put("map.json", validEntries.getValue("map.json"))
+            for (i in 1..2048) put("extra/f$i.txt", byteArrayOf(1))
+        }
+        val tooManyArchive = archive(tooManyEntries)
+        assertFails { receive("TooMany.map", tooManyArchive) }
+        assertFails { receive("TooMany.zip", tooManyArchive) }
+
+        val bombBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zip ->
+                zip.putNextEntry(ZipEntry("map.json"))
+                zip.write(validEntries.getValue("map.json"))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("worlds/bomb.bin"))
+                val zeros = ByteArray(1024 * 1024)
+                repeat(65) { zip.write(zeros) } // 65 MiB uncompressed (> 64 MiB .map quota)
+                zip.closeEntry()
+            }
+            baos.toByteArray()
+        }
+        assertFails { receive("Bomb.map", bombBytes) }
+
+        for (bad in listOf(traversalMap, corruptTilesMap, byteArrayOf(1, 2, 3))) {
+            assertFails { receive("Broken.map", bad) }
+        }
+        assertEquals(2, Files.newDirectoryStream(temp.resolve("maps")).use { it.count() })
+        assertClean()
+    }
+
     @Test fun interruptedStreamAndLinkedLibraryCannotPublish() {
         val broken = object : java.io.InputStream() {
             override fun read(): Int = throw java.io.IOException("read failed")

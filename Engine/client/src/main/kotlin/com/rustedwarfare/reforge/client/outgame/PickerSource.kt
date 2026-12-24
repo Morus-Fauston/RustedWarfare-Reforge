@@ -48,7 +48,14 @@ internal class PickerSource(
         PickerIo.current.lookups++
         val map = entry.mapDefinition
         val points = entry.spawnPointsNormalized
-        val png = entry.thumbnailPath?.let { path ->
+        val embeddedPng = entry.loadEmbeddedPreviewBytes()?.let { bytes ->
+            try {
+                readCompanionBytes(bytes)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val png = embeddedPng ?: entry.thumbnailPath?.let { path ->
             try {
                 readCompanion(path)
             } catch (_: Exception) {
@@ -73,6 +80,11 @@ internal class PickerSource(
         if (length !in 33L..4_194_304L) return null
         val bytes = ByteArray(length.toInt())
         java.io.DataInputStream(Files.newInputStream(path)).use { it.readFully(bytes) }
+        return readCompanionBytes(bytes)
+    }
+
+    private fun readCompanionBytes(bytes: ByteArray): Pixmap? {
+        if (bytes.size !in 33..4_194_304) return null
         val header = ByteBuffer.wrap(bytes)
         if (header.long != -8552249625308161526L || header.int != 13 || header.int != 0x49484452) return null
         if (header.int !in 1..1024 || header.int !in 1..1024) return null
@@ -111,6 +123,11 @@ internal class PickerIo private constructor() {
         fun load(path: Path, roots: List<Path>): com.rustedwarfare.reforge.core.content.ContentResult<com.rustedwarfare.reforge.core.content.MapDefinition> {
             current.parses++
             return com.rustedwarfare.reforge.core.content.ContentLoader.loadMap(path, roots)
+        }
+
+        fun loadMapPackage(path: Path): com.rustedwarfare.reforge.core.content.ContentResult<com.rustedwarfare.reforge.core.content.LoadedMapPackage> {
+            current.parses++
+            return com.rustedwarfare.reforge.core.content.ContentLoader.loadMapPackage(path)
         }
     }
 }

@@ -111,13 +111,15 @@ class AndroidImportAndStartupTest {
             }
         }
         assertTrue(routes("content", "/document/948", "application/zip"))
+        assertTrue(routes("content", "/document/949", "application/x-rwmap"))
         assertTrue(routes("content", "/file/82", "application/octet-stream"))
         assertFalse(routes("file", "/foo.zip", "application/zip"))
+        assertFalse(routes("file", "/foo.map", "application/x-rwmap"))
         assertFalse(routes("content", "/wall.png", "image/png"))
         assertFalse(routes("content", "/wall.zip.jpg", "image/jpeg"))
         assertTrue(xml.contains("""android:scheme="content""""))
         assertTrue(xml.contains("android.intent.category.DEFAULT"))
-        for (suffix in listOf("rwmod", "zip", "tmx", "rwrereplay")) {
+        for (suffix in listOf("rwmod", "zip", "tmx", "map", "rwrereplay")) {
             assertTrue(routes("content", "/packs/test.$suffix", null))
             assertTrue(routes("content", "/packs/test.2.0.$suffix", "application/x-extra"))
             var opened = false

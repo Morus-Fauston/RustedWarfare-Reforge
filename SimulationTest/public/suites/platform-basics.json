@@ -112,7 +112,8 @@
       "com.rustedwarfare.reforge.client.save.MatchSavesTest",
       "com.rustedwarfare.reforge.client.AndroidMinSdk26BytecodeApiGuardTest",
       "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest",
-      "com.rustedwarfare.reforge.client.TilesetNoSizeLockAndPreviewTest"
+      "com.rustedwarfare.reforge.client.TilesetNoSizeLockAndPreviewTest",
+      "com.rustedwarfare.reforge.client.MapPackageCatalogAndZeroDrawIoTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

@@ -220,21 +220,27 @@ object ContentLoader {
 
     fun loadMap(mapPath: Path): ContentResult<MapDefinition> =
         load(mapPath) { absolute ->
-            if (MapPackageReader.isMapPackagePath(absolute)) {
-                // FRONTIER-STUB: replaced by ENG-P039-003
-                MapPackageReader.read(absolute).defaultSubWorld.map
-            } else {
-                TmxReader.read(absolute)
+            when {
+                MapPackageReader.isMapPackagePath(absolute) -> {
+                    // FRONTIER-STUB: replaced by ENG-P039-003
+                    MapPackageReader.read(absolute).defaultSubWorld.map
+                }
+                absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
+                    TmjReader.read(absolute)
+                else -> TmxReader.read(absolute)
             }
         }
 
     fun loadMap(mapPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
         load(mapPath) { absolute ->
-            if (MapPackageReader.isMapPackagePath(absolute)) {
-                // FRONTIER-STUB: replaced by ENG-P039-003
-                MapPackageReader.read(absolute).defaultSubWorld.map
-            } else {
-                TmxReader.read(absolute, tilesetFallbackRoots)
+            when {
+                MapPackageReader.isMapPackagePath(absolute) -> {
+                    // FRONTIER-STUB: replaced by ENG-P039-003
+                    MapPackageReader.read(absolute).defaultSubWorld.map
+                }
+                absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
+                    TmjReader.read(absolute, tilesetFallbackRoots)
+                else -> TmxReader.read(absolute, tilesetFallbackRoots)
             }
         }
 

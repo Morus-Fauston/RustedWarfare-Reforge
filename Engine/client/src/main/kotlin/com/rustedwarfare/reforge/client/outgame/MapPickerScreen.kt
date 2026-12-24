@@ -466,6 +466,9 @@ internal class MapPickerScreen(
         return start.y
     }
 
+    internal fun knownManagedMapPackageIds(): Set<String> =
+        entries.mapNotNullTo(LinkedHashSet()) { it.packageId }
+
     fun refreshManaged() {
         if (isVisible && stage != null) refreshDirectory()
     }
@@ -485,13 +488,22 @@ internal class MapPickerScreen(
         val original = originalDirectoryProvider()
         job = java.util.concurrent.FutureTask {
             val base = OutGameMapCatalog.entries(filter, cancelled = { job.isCancelled })
-            val additions = directory?.let { managedFiles(it, ".tmx") }.orEmpty().mapNotNull { file ->
+            val additions = directory?.let { managedFiles(it, ".tmx", ".map") }.orEmpty().mapNotNull { file ->
                 if (job.isCancelled) return@mapNotNull null
-                val stem = file.fileName.toString().removeSuffix(".tmx")
-                when (val loaded = PickerIo.load(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))) {
-                    is com.rustedwarfare.reforge.core.content.ContentResult.Success ->
-                        OutGameMapCatalog.entryFromCustomTmx(file, stem, loaded.value)
-                    is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> null
+                val name = file.fileName.toString()
+                if (name.endsWith(".map", ignoreCase = true)) {
+                    when (val loaded = PickerIo.loadMapPackage(file)) {
+                        is com.rustedwarfare.reforge.core.content.ContentResult.Success ->
+                            OutGameMapCatalog.entryFromMapPackage(file, loaded.value)
+                        is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> null
+                    }
+                } else {
+                    val stem = name.removeSuffix(".tmx")
+                    when (val loaded = PickerIo.load(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))) {
+                        is com.rustedwarfare.reforge.core.content.ContentResult.Success ->
+                            OutGameMapCatalog.entryFromCustomTmx(file, stem, loaded.value)
+                        is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> null
+                    }
                 }
             }
             additions + base

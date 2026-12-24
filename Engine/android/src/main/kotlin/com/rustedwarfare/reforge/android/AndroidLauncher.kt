@@ -465,6 +465,6 @@ internal fun documentStream(
 ): ExternalDocument {
     require(scheme == "content")
     val display = name()
-    require(display.substringAfterLast('.', "").lowercase() in setOf("rwmod", "zip", "tmx", "rwrereplay"))
+    require(display.substringAfterLast('.', "").lowercase() in setOf("rwmod", "zip", "tmx", "map", "rwrereplay"))
     return ExternalDocument(display, open)
 }

@@ -106,6 +106,11 @@ internal object TmxSkirmishScenarioBuilder {
         return roots
     }
 
+    private fun stripMapExt(fileName: String): String = when {
+        fileName.endsWith(".tmx", ignoreCase = true) || fileName.endsWith(".map", ignoreCase = true) -> fileName.dropLast(4)
+        else -> fileName
+    }
+
     fun build(
         mapPath: Path,
         definitions: Map<String, UnitDefinition>,
@@ -170,7 +175,7 @@ internal object TmxSkirmishScenarioBuilder {
         if (launchConfig != null) {
             return buildConfiguredSkirmishFromMap(mapPath, map, definitions, displayNameOverride, launchConfig)
         }
-        val displayName = displayNameOverride ?: mapPath.fileName.toString().removeSuffix(".tmx")
+        val displayName = displayNameOverride ?: stripMapExt(mapPath.fileName.toString())
         val skippedCounts = linkedMapOf<String, Int>()
         val spawns = mutableListOf<UnitSpawn>()
         val occupiedBuildingCells = linkedSetOf<Pair<Int, Int>>()
@@ -291,7 +296,7 @@ internal object TmxSkirmishScenarioBuilder {
         displayNameOverride: String?,
         config: SkirmishLaunchConfig,
     ): BuiltSkirmishScenario {
-        val displayName = displayNameOverride ?: config.mapDisplayName.ifBlank { mapPath.fileName.toString().removeSuffix(".tmx") }
+        val displayName = displayNameOverride ?: config.mapDisplayName.ifBlank { stripMapExt(mapPath.fileName.toString()) }
         val seats = config.immutableSeats
         val poolSize = maxOf(config.maxSpawns, seats.maxOf { it.spawnPoint }).coerceIn(seats.size, MatchSeatConfig.MAX_SEATS)
         val assignedSpawns: List<Int> = when (config.moreRules.spawnAssignment) {
