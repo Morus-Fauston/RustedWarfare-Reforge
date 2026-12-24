@@ -140,6 +140,7 @@ internal fun StateWriter.writeProjectileObservation(value: ProjectileObservation
     optional(value.lightning) { item -> writeLightningSegment(item) }
     optional(value.beam) { item -> writeBeamSegment(item) }
     stream.boolean(value.alwaysVisibleInFog)
+    stream.string(value.worldId)
 }
 
 internal fun StateReader.readProjectileObservation(): ProjectileObservation = ProjectileObservation(
@@ -164,6 +165,7 @@ internal fun StateReader.readProjectileObservation(): ProjectileObservation = Pr
     lightning = optional { readLightningSegment() },
     beam = optional { readBeamSegment() },
     alwaysVisibleInFog = stream.boolean(),
+    worldId = stream.string(),
 )
 
 internal fun StateWriter.writeEvent(value: Event) {

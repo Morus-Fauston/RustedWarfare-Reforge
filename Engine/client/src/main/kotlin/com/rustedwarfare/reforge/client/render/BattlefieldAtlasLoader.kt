@@ -130,6 +130,9 @@ internal object BattlefieldAtlasLoader {
             loadLegacyTiles(resources, root, store)
         }
         for (gid in activeGids) {
+            if (!store.tiles.containsKey(gid)) {
+                ensureFallbackTileForGid(gid, resources, store)
+            }
             require(store.tiles.containsKey(gid)) { "Missing tile image for gid=$gid" }
         }
         val maxGid = store.tiles.keys.maxOrNull() ?: 0
@@ -184,8 +187,10 @@ internal object BattlefieldAtlasLoader {
                     val embedded = definition.embeddedImageBytes
                     val pixmap = if (embedded != null) {
                         Pixmap(embedded, 0, embedded.size)
-                    } else {
+                    } else if (java.nio.file.Files.isRegularFile(normalizedPath)) {
                         Pixmap(Gdx.files.absolute(normalizedPath.toString()))
+                    } else {
+                        synthesizeBiomeFallbackPixmap(definition, resources.tileWidth, resources.tileHeight)
                     }
                     try {
                         if (normalizedTrans != null) {
@@ -239,6 +244,92 @@ internal object BattlefieldAtlasLoader {
             }
         } finally {
             uploaded.values.forEach { it.pixmap.dispose() }
+        }
+    }
+
+    private fun synthesizeBiomeFallbackPixmap(
+        definition: VisualTileAtlas,
+        tileWidth: Int,
+        tileHeight: Int,
+    ): Pixmap {
+        val tw = definition.pixelTileWidth.coerceAtLeast(tileWidth).coerceAtLeast(8)
+        val th = definition.pixelTileHeight.coerceAtLeast(tileHeight).coerceAtLeast(8)
+        val cols = definition.columns.takeIf { it > 0 } ?: 4
+        val count = definition.tileCount.coerceIn(1, 256)
+        val rows = ((count + cols - 1) / cols).coerceIn(1, 64)
+        val w = (cols * tw).coerceAtMost(2048)
+        val h = (rows * th).coerceAtMost(2048)
+        val label = "${definition.name} ${definition.imageSource}".lowercase(java.util.Locale.ROOT)
+        val (baseRgb, borderRgb) = when {
+            "deep_water" in label -> 0x1D4463 to 0x16354E
+            "water" in label || "sea" in label || "ocean" in label -> 0x2B5E82 to 0x234E6D
+            "sand" in label || "desert" in label -> 0x9C8A58 to 0x85754A
+            "snow" in label || "ice" in label -> 0xA8B5BF to 0x8D9CA8
+            "lava" in label || "volcan" in label -> 0x8C3B22 to 0x6E2C18
+            "cliff" in label || "mountain" in label || "ridge" in label || "rock" in label -> 0x5B615A to 0x434843
+            "dirt" in label || "mud" in label -> 0x6B583F to 0x584732
+            else -> 0x45633D to 0x3A5433
+        }
+        val pm = Pixmap(w, h, Pixmap.Format.RGBA8888)
+        pm.blending = Pixmap.Blending.None
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val shade = (((r * 7 + c * 13) % 5) - 2) * 4
+                val fill = adjustRgba(baseRgb, shade)
+                val edge = adjustRgba(borderRgb, shade)
+                val x0 = c * tw
+                val y0 = r * th
+                for (py in 0 until th) {
+                    val yy = y0 + py
+                    if (yy >= h) continue
+                    for (px in 0 until tw) {
+                        val xx = x0 + px
+                        if (xx >= w) continue
+                        pm.drawPixel(xx, yy, if (px == 0 || py == 0) edge else fill)
+                    }
+                }
+            }
+        }
+        return pm
+    }
+
+    private fun adjustRgba(rgb: Int, delta: Int): Int {
+        val r = (((rgb ushr 16) and 0xFF) + delta).coerceIn(0, 255)
+        val g = (((rgb ushr 8) and 0xFF) + delta).coerceIn(0, 255)
+        val b = ((rgb and 0xFF) + delta).coerceIn(0, 255)
+        return (r shl 24) or (g shl 16) or (b shl 8) or 0xFF
+    }
+
+    private fun ensureFallbackTileForGid(
+        gid: Int,
+        resources: SandboxRenderResources,
+        store: BattlefieldAtlasStore,
+    ) {
+        val tw = resources.tileWidth.coerceAtLeast(8)
+        val th = resources.tileHeight.coerceAtLeast(8)
+        val pm = Pixmap(tw, th, Pixmap.Format.RGBA8888)
+        try {
+            pm.blending = Pixmap.Blending.None
+            val baseRgb = when (gid % 4) {
+                0 -> 0x5B615A
+                2 -> 0x2B5E82
+                3 -> 0x6B583F
+                else -> 0x45633D
+            }
+            val fill = adjustRgba(baseRgb, 0)
+            val edge = adjustRgba(baseRgb, -14)
+            for (y in 0 until th) for (x in 0 until tw) {
+                pm.drawPixel(x, y, if (x == 0 || y == 0) edge else fill)
+            }
+            val tex = Texture(pm).also {
+                store.ownedTextures += it
+                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+            }
+            store.loadedTerrainTextureCount++
+            store.tiles[gid] = TextureRegion(tex, 0, 0, tw, th)
+            store.tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(pm, 0, 0, tw, th)
+        } finally {
+            pm.dispose()
         }
     }
 

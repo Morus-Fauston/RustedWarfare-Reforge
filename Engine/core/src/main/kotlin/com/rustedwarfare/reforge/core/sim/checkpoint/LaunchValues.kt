@@ -26,24 +26,57 @@ internal fun StateWriter.writeScenario(value: Scenario) {
     optional(value.maintenanceContract) { item -> writeMaintenanceContract(item) }
     stream.boolean(value.nukesEnabled)
     optional(value.matchRulesContract) { item -> writeMatchRulesContract(item) }
+    stream.string(value.defaultWorldId)
+    stream.list(value.subWorlds) { sw ->
+        string(sw.worldId)
+        boolean(sw.wakeOnEnter)
+        optional(sw.displayName) { string(it) }
+        writeMapIdentity(sw.map)
+    }
 }
 
-internal fun StateReader.readScenario(): Scenario = Scenario(
-    scenarioId = stream.string(),
-    map = readMapIdentity(),
-    unitDefinitions = stream.list { stream.string() }.associateWith(definitions::getValue),
-    players = stream.list { readPlayer() },
-    units = stream.list { readUnitSpawn() },
-    coordinateModel = readCoordinateModel(),
-    timeModel = readTimeModel(),
-    movementContract = optional { readMovementContract() },
-    automaticVision = optional { readKnowledgeRules() },
-    combatContract = optional { readCombatContract() },
-    economyContract = optional { readEconomyContract() },
-    maintenanceContract = optional { readMaintenanceContract() },
-    nukesEnabled = stream.boolean(),
-    matchRulesContract = optional { readMatchRulesContract() },
-)
+internal fun StateReader.readScenario(): Scenario {
+    val scenarioId = stream.string()
+    val map = readMapIdentity()
+    val unitDefinitions = stream.list { stream.string() }.associateWith(definitions::getValue)
+    val players = stream.list { readPlayer() }
+    val units = stream.list { readUnitSpawn() }
+    val coordinateModel = readCoordinateModel()
+    val timeModel = readTimeModel()
+    val movementContract = optional { readMovementContract() }
+    val automaticVision = optional { readKnowledgeRules() }
+    val combatContract = optional { readCombatContract() }
+    val economyContract = optional { readEconomyContract() }
+    val maintenanceContract = optional { readMaintenanceContract() }
+    val nukesEnabled = stream.boolean()
+    val matchRulesContract = optional { readMatchRulesContract() }
+    val defaultWorldId = stream.string()
+    val subWorlds = stream.list {
+        val wid = string()
+        val wake = boolean()
+        val label = optional { string() }
+        val swMap = readSubWorldMapIdentity(wid, defaultWorldId)
+        ScenarioSubWorld(wid, swMap, wake, label)
+    }
+    return Scenario(
+        scenarioId = scenarioId,
+        map = map,
+        unitDefinitions = unitDefinitions,
+        players = players,
+        units = units,
+        coordinateModel = coordinateModel,
+        timeModel = timeModel,
+        movementContract = movementContract,
+        automaticVision = automaticVision,
+        combatContract = combatContract,
+        economyContract = economyContract,
+        maintenanceContract = maintenanceContract,
+        nukesEnabled = nukesEnabled,
+        matchRulesContract = matchRulesContract,
+        defaultWorldId = defaultWorldId,
+        subWorlds = subWorlds,
+    )
+}
 
 internal fun StateWriter.writePlayer(value: Player) {
     stream.string(value.playerId)
@@ -73,6 +106,7 @@ internal fun StateWriter.writeUnitSpawn(value: UnitSpawn) {
     stream.boolean(value.pacifistShowcase)
     stream.boolean(value.exhibitionHoldPosition)
     stream.boolean(value.exhibitionKeepAlive)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readUnitSpawn(): UnitSpawn = UnitSpawn(
@@ -91,6 +125,7 @@ internal fun StateReader.readUnitSpawn(): UnitSpawn = UnitSpawn(
     pacifistShowcase = stream.boolean(),
     exhibitionHoldPosition = stream.boolean(),
     exhibitionKeepAlive = stream.boolean(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeCoordinateModel(value: CoordinateModel) {

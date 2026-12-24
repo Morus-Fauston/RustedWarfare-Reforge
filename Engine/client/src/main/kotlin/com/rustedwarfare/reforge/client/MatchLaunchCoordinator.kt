@@ -350,6 +350,7 @@ internal class MatchLaunchCoordinator(
                 skirmishLaunchConfig = config.skirmishLaunchConfig,
                 prepareVisuals = prepare,
                 embeddedTerrain = config.embeddedTerrain,
+                embeddedMapPackage = config.embeddedMapPackage,
             )
         } else if (testScenario != null) {
             loader.requestTestScenario(testScenario, prepare)
@@ -370,7 +371,7 @@ internal class MatchLaunchCoordinator(
             visuals = visualState?.selection ?: launch.configuration.visuals,
             contentPack = game.pack, testScenario = null,
             skirmishMapPath = config.tmxPath, skirmishMapName = config.mapDisplayName,
-            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config, resumedMap = game.entry, replay = null, embeddedTerrain = null,
+            catalogScenarioId = config.catalogSceneId, skirmishLaunchConfig = config, resumedMap = game.entry, replay = null, embeddedTerrain = null, embeddedMapPackage = null,
         )
     }
 
@@ -409,7 +410,7 @@ internal class MatchLaunchCoordinator(
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
                     catalogScenarioId = catalog?.entry?.id,
                     skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
-                    resumedMap = null, replay = null, embeddedTerrain = null,
+                    resumedMap = null, replay = null, embeddedTerrain = null, embeddedMapPackage = null,
                 ))
                 launch.start()
             } else {
@@ -560,7 +561,7 @@ internal class MatchLaunchCoordinator(
             catalogSelectedByFreeSandbox = false
         }
         launch.exit()
-        launch.configure(launch.configuration.copy(replay = null, embeddedTerrain = null, options = launch.configuration.options.copy(deploymentEnabled = false)))
+        launch.configure(launch.configuration.copy(replay = null, embeddedTerrain = null, embeddedMapPackage = null, options = launch.configuration.options.copy(deploymentEnabled = false)))
         if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
         if (visualState?.busy == true) visualState.cancel()
         if (cancelled && !released) appShell.cancelLoading() else appShell.returnToLobby()

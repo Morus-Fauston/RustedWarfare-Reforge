@@ -86,7 +86,17 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val playback = request.configuration.replay?.let { tape ->
             val content = requireNotNull(loaded.contentPack).content
             require(content.fingerprint == tape.identity.contentHash)
-            ReplayDriver(tape, scenario.map, scenario.unitDefinitions)
+            if (scenario.subWorlds.isNotEmpty()) {
+                ReplayDriver(
+                    tape = tape,
+                    subWorldMaps = scenario.subWorlds.associate { it.worldId to it.map },
+                    defaultWorldId = scenario.defaultWorldId,
+                    definitions = scenario.unitDefinitions,
+                    wakeOnEnterByWorld = scenario.subWorlds.associate { it.worldId to it.wakeOnEnter },
+                )
+            } else {
+                ReplayDriver(tape, scenario.map, scenario.unitDefinitions)
+            }
         }
         val pendingSession = own(SandboxSession(
             scenario, generationEvidence, effectiveOptions,
@@ -122,7 +132,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             }
         }
         if (resume != null) {
-            loadedGraphics.projection.restoreCamera(resume.view.camera)
+            pendingSession.restoreMultiWorldView(resume.view.activeWorldId, resume.view.worldCameras)
+            if (pendingSession.isMultiWorld && resume.view.activeWorldId != scenario.defaultWorldId) {
+                loadedGraphics.switchActiveWorld(resume.view.activeWorldId, resume.view.camera)
+            } else {
+                loadedGraphics.projection.restoreCamera(resume.view.camera)
+            }
             pendingSession.selectionController.restoreGroups(resume.view.groups)
         }
         val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
@@ -325,7 +340,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (screen.hotspotProfiler.totalMatchFrames <= 0L) return
         screen.diagnosticsDirectory?.let { root ->
             runCatching {
-                val tape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
+                val rawTape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
+                val tape = if (rawTape != null && rawTape.identity.mapId.startsWith("map:")) {
+                    runCatching { rawTape.withEmbeddedScenario(owner.scenario) }.getOrDefault(rawTape)
+                } else {
+                    rawTape
+                }
                 if (tape != null || owner?.recorder == null) ReplayArchive(root, screen.environment).store(screen.hotspotProfiler, tape)
             }.onFailure { error ->
                 Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)

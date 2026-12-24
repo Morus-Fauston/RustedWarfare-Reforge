@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.replay
 
+import com.rustedwarfare.reforge.core.content.LoadedMapPackage
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
@@ -7,14 +8,64 @@ import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 
 /** targetStep is inclusive. By default run a fresh opening, or resume the original save boundary. */
-class ReplayDriver(
+class ReplayDriver private constructor(
     private val tape: ReplayTape,
     private val map: MapDefinition,
+    private val subWorldMaps: Map<String, MapDefinition>,
+    private val defaultWorldId: String,
+    expectedTerrainHash: String,
     private val definitions: Map<String, UnitDefinition>,
-    targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+    targetStep: Long,
 ) : AutoCloseable {
+    constructor(
+        tape: ReplayTape,
+        map: MapDefinition,
+        definitions: Map<String, UnitDefinition>,
+        targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+    ) : this(
+        tape = tape,
+        map = map,
+        subWorldMaps = emptyMap(),
+        defaultWorldId = Scenario.DEFAULT_SUB_WORLD_ID,
+        expectedTerrainHash = replayMapHash(map),
+        definitions = definitions,
+        targetStep = targetStep,
+    )
+
+    constructor(
+        tape: ReplayTape,
+        mapPackage: LoadedMapPackage,
+        definitions: Map<String, UnitDefinition>,
+        targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+    ) : this(
+        tape = tape,
+        map = mapPackage.defaultSubWorld.map,
+        subWorldMaps = mapPackage.worlds.associate { it.id to it.map },
+        defaultWorldId = mapPackage.defaultWorldId,
+        expectedTerrainHash = replayMapPackageHash(mapPackage),
+        definitions = definitions,
+        targetStep = targetStep,
+    )
+
+    constructor(
+        tape: ReplayTape,
+        subWorldMaps: Map<String, MapDefinition>,
+        defaultWorldId: String,
+        definitions: Map<String, UnitDefinition>,
+        wakeOnEnterByWorld: Map<String, Boolean> = emptyMap(),
+        targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+    ) : this(
+        tape = tape,
+        map = subWorldMaps.getValue(defaultWorldId),
+        subWorldMaps = subWorldMaps,
+        defaultWorldId = defaultWorldId,
+        expectedTerrainHash = replaySubWorldsHash(subWorldMaps, defaultWorldId, wakeOnEnterByWorld),
+        definitions = definitions,
+        targetStep = targetStep,
+    )
+
     val host: OfflineSandboxHost
-    val scenario get() = requireNotNull(host.context.currentScenario)
+    val scenario get() = requireNotNull(host.context.rootScenario)
     val nextStep get() = if (host.context.hasAdvanced) host.context.stepIndex + 1 else 0L
     val ended get() = nextStep > tape.lastStep
     private var failed = false
@@ -23,7 +74,7 @@ class ReplayDriver(
 
     init {
         require(targetStep in -1..tape.lastStep)
-        require(tape.terrainHash == replayMapHash(map)) { "Replay terrain mismatch" }
+        require(tape.terrainHash == expectedTerrainHash) { "Replay terrain mismatch" }
         // A slowdown can be sampled between two input events without an intervening tick.
         // The group reference table is scoped to the whole step. Replay such a step intact
         // from the preceding boundary to preserve identity with the already queued orders.
@@ -47,7 +98,7 @@ class ReplayDriver(
         try {
             return tape.initial.unpack {
                 val budget = int().also { require(it > 0) }
-                with(StateReader(this, map, definitions)) {
+                with(StateReader(this, map, definitions, subWorldMaps)) {
                     val input = readScenario()
                     val ctx = SimulationContext(movePlanningBudgetPerStep = budget)
                     pending = ctx
@@ -68,7 +119,14 @@ class ReplayDriver(
             header.engineVersion == tape.identity.engineVersion && header.contentDigestSha256 == tape.identity.contentHash)
         var pending: RestoredMatch? = null
         try {
-            val restored = SaveEnvelope.decode(requireNotNull(payload)) { readWorld(map, definitions).also { pending = it } }
+            val restored = SaveEnvelope.decode(requireNotNull(payload)) {
+                val r = if (subWorldMaps.isNotEmpty()) {
+                    readWorld(subWorldMaps, defaultWorldId, definitions)
+                } else {
+                    readWorld(map, definitions)
+                }
+                r.also { pending = it }
+            }
             require(restored.nextStep == anchor.step + 1)
             cursor = anchor.offset
             return requireNotNull(restored.host).also { pending = null }
@@ -106,7 +164,7 @@ class ReplayDriver(
         ctx.feedingReplay = true
         try {
             frame.payload.unpack {
-                val reader = StateReader(this, map, definitions).also { it.world = ctx.world }
+                val reader = StateReader(this, map, definitions, subWorldMaps).also { it.world = ctx.world }
                 when (frame.kind) {
                     "sandbox" -> {
                         require(frame.seat == "host")
@@ -147,7 +205,7 @@ class ReplayDriver(
             val kind = string()
             val body = boundedBytes(4 shl 20)
             expected.add(boolean())
-            body.unpack { StateReader(this, map, definitions).apply { world = host.context.world }.readBody(kind) }
+            body.unpack { StateReader(this, map, definitions, subWorldMaps).apply { world = host.context.world }.readBody(kind) }
         }
         require(actions.isNotEmpty() && actions.first().actorPlayerId.replaySeat() == seat &&
             actions.all { it.actorPlayerId == actions.first().actorPlayerId })

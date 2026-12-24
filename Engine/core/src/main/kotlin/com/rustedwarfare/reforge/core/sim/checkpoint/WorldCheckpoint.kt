@@ -18,11 +18,11 @@ class RestoredMatch internal constructor(
     val attachment: ClientViewAttachment?,
     val host: OfflineSandboxHost?,
 ) {
-    val scenario: Scenario get() = checkNotNull(context.currentScenario)
+    val scenario: Scenario get() = checkNotNull(context.rootScenario)
     val nextStep: Long get() = context.stepIndex + 1
 }
 
-/** Capture at an idle, committed boundary on the local simulation host. */
+/** Capture at an idle, committed boundary on the local simulation host (`RWRESAVE FORMAT = 3`). */
 fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientViewAttachment? = null,
     host: OfflineSandboxHost? = null,
 ) {
@@ -30,7 +30,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
         require(context.localAvoidancePolicy == null && context.flowCostModulator == null) {
             "Custom navigation policies do not support checkpointing"
         }
-        val input = checkNotNull(context.currentScenario)
+        val input = checkNotNull(context.rootScenario)
         val state = context.currentStepState
         with(StateWriter(this, input.unitDefinitions)) {
             stream.int(context.movePlanningBudgetPerStep)
@@ -40,14 +40,9 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeOrders(context)
             writeSeats(context.aiSession)
             writeLedger(state)
-            writeEntities(state)
-            writeCohortMissionRegistry(state.cohortMissions)
-            writeSight(context)
-            writeIndex(state)
+            writeMultiWorldTransfersAndLocks(state)
+            writeAllSubWorlds(context, input)
             writeAudio(context.soundAuthority)
-            writeNavigation(state)
-            writeExclusions()
-            writeSurvey(state.driverPassages)
             writePublication(state)
             optional(host) { writeHost(it) }
             optional(attachment) { stream.values(it.bytes) }
@@ -55,13 +50,60 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
     }
 }
 
-/** Resolve immutable definitions against the verified pack, then bind all capabilities to a new world. */
+/**
+ * Resolve immutable definitions against the verified pack, then bind all capabilities to a new world.
+ * Preserves the single-[MapDefinition] signature so `:Engine:research` and `:Engine:scenario-test`
+ * compile unchanged (`ENG-P039-006`).
+ */
 fun CheckpointReader.readWorld(
     map: MapDefinition,
     definitions: Map<String, UnitDefinition>,
     kinematics: KinematicsExperimentConfig? = null,
     plugins: (String) -> CheckpointAiController? = { null },
-): RestoredMatch = with(StateReader(this, map, definitions)) {
+): RestoredMatch = readWorldInternal(
+    primaryMap = map,
+    subWorldMaps = emptyMap(),
+    definitions = definitions,
+    kinematics = kinematics,
+    plugins = plugins,
+)
+
+/** Multi-world overload restoring a `.map` [LoadedMapPackage] (`RWRESAVE FORMAT = 3`). */
+fun CheckpointReader.readWorld(
+    mapPackage: LoadedMapPackage,
+    definitions: Map<String, UnitDefinition>,
+    kinematics: KinematicsExperimentConfig? = null,
+    plugins: (String) -> CheckpointAiController? = { null },
+): RestoredMatch = readWorldInternal(
+    primaryMap = mapPackage.defaultSubWorld.map,
+    subWorldMaps = mapPackage.worlds.associate { it.id to it.map },
+    definitions = definitions,
+    kinematics = kinematics,
+    plugins = plugins,
+)
+
+/** Multi-world overload restoring explicit `worldId -> MapDefinition` bindings (`RWRESAVE FORMAT = 3`). */
+fun CheckpointReader.readWorld(
+    subWorldMaps: Map<String, MapDefinition>,
+    defaultWorldId: String,
+    definitions: Map<String, UnitDefinition>,
+    kinematics: KinematicsExperimentConfig? = null,
+    plugins: (String) -> CheckpointAiController? = { null },
+): RestoredMatch = readWorldInternal(
+    primaryMap = subWorldMaps.getValue(defaultWorldId),
+    subWorldMaps = subWorldMaps,
+    definitions = definitions,
+    kinematics = kinematics,
+    plugins = plugins,
+)
+
+private fun CheckpointReader.readWorldInternal(
+    primaryMap: MapDefinition,
+    subWorldMaps: Map<String, MapDefinition>,
+    definitions: Map<String, UnitDefinition>,
+    kinematics: KinematicsExperimentConfig?,
+    plugins: (String) -> CheckpointAiController?,
+): RestoredMatch = with(StateReader(this, primaryMap, definitions, subWorldMaps)) {
     val budget = stream.int().also { require(it > 0) }
     val saved = readKinematicsExperimentConfig()
     val physics = saved.copy(avoidanceThreads = kinematics?.avoidanceThreads ?: saved.avoidanceThreads)
@@ -79,17 +121,10 @@ fun CheckpointReader.readWorld(
         readSeats(context.aiSession, plugins)
         readLedger(state)
         require(state.hasAdvanced)
-        readEntities(state)
-        state.rebuildSlots(input.players)
-        state.cohortMissions = readCohortMissionRegistry()
-        readSight(context)
-        readIndex(state)
+        val savedActiveWorldId = readMultiWorldTransfersAndLocks(state)
+        readAllSubWorlds(context, input, savedActiveWorldId)
         readAudio(context.soundAuthority)
-        readNavigation(state)
-        readExclusions()
-        readSurvey(state.driverPassages)
         readPublication(context)
-        state.validate(input)
         val host = optional { readHost(context) }
         val view = optional { ClientViewAttachment(stream.readByteArray()) }
         RestoredMatch(context, view, host)

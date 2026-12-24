@@ -23,6 +23,7 @@ internal fun StateWriter.writeOrders(context: SimulationContext) {
         writeAction(action)
         optional(state.scheduledActionGroups[action]) { group(it) }
         optional(state.scheduledActionBatchTokens[action]) { string(it) }
+        optional(state.scheduledActionWorlds[action]) { string(it) }
     }
     stream.map(state.playerActionRevisions) { id, revision -> string(id); long(revision) }
     stream.map(state.queuedTaskGroups.toSortedMap()) { id, request -> string(id); group(request) }
@@ -38,6 +39,7 @@ internal fun StateReader.readOrders(context: SimulationContext) {
         val action = readAction()
         optional { group() }?.let { state.scheduledActionGroups[action] = it }
         optional { string() }?.let { state.scheduledActionBatchTokens[action] = it }
+        optional { string() }?.let { state.scheduledActionWorlds[action] = it }
         action
     })
     state.playerActionRevisions.putAll(stream.map { string() to long() })

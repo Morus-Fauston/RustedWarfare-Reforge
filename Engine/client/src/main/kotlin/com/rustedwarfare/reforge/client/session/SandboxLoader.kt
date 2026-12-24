@@ -211,6 +211,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
         displayName: String? = null,
         skirmishLaunchConfig: SkirmishLaunchConfig? = null,
         embeddedTerrain: com.rustedwarfare.reforge.core.content.MapDefinition? = null,
+        embeddedMapPackage: com.rustedwarfare.reforge.core.content.LoadedMapPackage? = null,
         prepareVisuals: (() -> PreparedVisualAssets)? = null,
     ) {
         cancel()
@@ -245,18 +246,34 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             } else null
             val effectivePack = checked ?: autoPack ?: if (controlledDefs == null) fallbackCatalogPack(root) else null
             val definitions = effectivePack?.content?.units ?: controlledDefs ?: ControlledScenario.prepare(root).scenario.unitDefinitions
-            val built = if (embeddedTerrain == null) {
+            val effectiveEmbeddedMap = embeddedMapPackage?.defaultSubWorld?.map ?: embeddedTerrain
+            val built = if (effectiveEmbeddedMap == null) {
                 TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName, skirmishLaunchConfig)
-            } else TmxSkirmishScenarioBuilder.buildFromMap(mapPath, embeddedTerrain, definitions, displayName, skirmishLaunchConfig)
+            } else TmxSkirmishScenarioBuilder.buildFromMap(mapPath, effectiveEmbeddedMap, definitions, displayName, skirmishLaunchConfig)
             val mapName = mapPath.fileName?.toString().orEmpty()
-            val isMapPkg = embeddedTerrain == null && (
+            val isMapPkg = effectiveEmbeddedMap == null && (
                 mapName.endsWith(".map", ignoreCase = true) ||
                     mapName.equals("map.json", ignoreCase = true) ||
                     java.nio.file.Files.isDirectory(mapPath)
                 )
-            val scene = if (isMapPkg) {
+            val needsExplicitSubWorlds = { pkg: com.rustedwarfare.reforge.core.content.LoadedMapPackage ->
+                pkg.worlds.size > 1 ||
+                    pkg.defaultWorldId != com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID ||
+                    pkg.worlds.any { it.wakeOnEnter }
+            }
+            val scene = if (embeddedMapPackage != null && needsExplicitSubWorlds(embeddedMapPackage)) {
+                val subWorlds = embeddedMapPackage.worlds.map { sw ->
+                    com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
+                        worldId = sw.id,
+                        map = if (sw.id == embeddedMapPackage.defaultWorldId) built.scenario.map else sw.map,
+                        wakeOnEnter = sw.wakeOnEnter,
+                        displayName = sw.rulesOverride["title"],
+                    )
+                }
+                built.scenario.copy(subWorlds = subWorlds, defaultWorldId = embeddedMapPackage.defaultWorldId)
+            } else if (isMapPkg) {
                 val pkgRes = com.rustedwarfare.reforge.core.content.ContentLoader.loadMapPackage(mapPath)
-                if (pkgRes is ContentResult.Success && pkgRes.value.worlds.size > 1) {
+                if (pkgRes is ContentResult.Success && needsExplicitSubWorlds(pkgRes.value)) {
                     val pkg = pkgRes.value
                     val subWorlds = pkg.worlds.map { sw ->
                         com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
@@ -289,7 +306,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 inputRoot = root.toAbsolutePath().normalize(),
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
-                inputs = if (embeddedTerrain == null) ScenarioInputs(listOf(mapPath)) else ScenarioInputs(),
+                inputs = if (effectiveEmbeddedMap == null) ScenarioInputs(listOf(mapPath)) else ScenarioInputs(),
             startupNotices = built.startupNotices,
                 resolvedLocalPlayerId = built.localPlayerId,
                 playerColorOverrides = built.playerColorOverrides,

@@ -86,7 +86,14 @@ class MatchSaveRepositoryTest {
         val bytes = Files.readAllBytes(main)
         val data = java.nio.ByteBuffer.wrap(bytes)
         assertEquals("RWRESAVE", String(bytes, 0, 8, Charsets.US_ASCII))
-        assertEquals(2, data.getInt(8))
+        assertEquals(3, data.getInt(8))
+        val legacyV2 = bytes.copyOf().also { java.nio.ByteBuffer.wrap(it).putInt(8, 2) }
+        val legacyCrc = java.util.zip.CRC32().apply { update(legacyV2, 0, legacyV2.size - 36) }.value.toInt()
+        java.nio.ByteBuffer.wrap(legacyV2).putInt(legacyV2.size - 36, legacyCrc)
+        java.security.MessageDigest.getInstance("SHA-256").digest(legacyV2.copyOf(legacyV2.size - 32)).copyInto(legacyV2, legacyV2.size - 32)
+        Files.write(main, legacyV2)
+        assertEquals(SaveCompatibilityStatus.ENGINE_VERSION_MISMATCH, saves.load(header.slotId, rules) { int() }.status)
+        Files.write(main, bytes)
         val start = 20 + data.getInt(12)
         assertEquals(0x1f8b, data.getShort(start).toInt())
         val crc = java.util.zip.CRC32().apply { update(bytes, 0, bytes.size - 36) }

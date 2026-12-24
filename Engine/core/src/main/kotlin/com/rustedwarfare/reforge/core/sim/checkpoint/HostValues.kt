@@ -18,6 +18,7 @@ internal fun StateWriter.writeSandboxCommandRequest(value: SandboxCommandRequest
     stream.string(value.text)
     optional(value.batch) { item -> writeSpawnBatch(item) }
     optional(value.projectiles) { item -> writeProjectileBatch(item) }
+    optional(value.defaultSubWorldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readSandboxCommandRequest(): SandboxCommandRequest = SandboxCommandRequest(
@@ -27,6 +28,7 @@ internal fun StateReader.readSandboxCommandRequest(): SandboxCommandRequest = Sa
     text = stream.string(),
     batch = optional { readSpawnBatch() },
     projectiles = optional { readProjectileBatch() },
+    defaultSubWorldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeSandboxCommandReceipt(value: SandboxCommandReceipt) {
@@ -173,7 +175,6 @@ internal fun StateReader.readSpawn(): SandboxCommand.Spawn = SandboxCommand.Spaw
     state = stream.ordinal(SandboxInitialState.entries),
 )
 
-// FRONTIER-STUB: replaced by ENG-P039-006 (multi-world RWRESAVE v3 & hysteresis deadzone lock persistence)
 internal fun StateWriter.writeSandboxTeleport(value: SandboxCommand.Teleport) {
     when (val src = value.source) {
         is SandboxCommand.TeleportSource.UnitId -> {

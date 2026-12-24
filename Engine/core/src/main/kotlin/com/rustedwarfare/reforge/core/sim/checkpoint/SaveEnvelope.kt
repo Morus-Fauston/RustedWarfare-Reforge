@@ -22,7 +22,7 @@ import java.util.zip.GZIPOutputStream
 
 internal object SaveEnvelope {
     private const val MAGIC = 0x5257524553415645L // RWRESAVE
-    private const val FORMAT = 2
+    private const val FORMAT = 3
     private const val MAX_HEADER = 65536
     private const val MAX_COMPRESSED = 64 shl 20
     private const val MAX_RAW = 256 shl 20

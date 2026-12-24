@@ -57,6 +57,20 @@ internal class MultiWorldSessionState(private val scenario: Scenario) {
 
     fun savedCamera(worldId: String): MapCamera? = savedCameras[worldId]
 
+    fun snapshotSavedCameras(): Map<String, MapCamera> =
+        Collections.unmodifiableMap(LinkedHashMap(savedCameras))
+
+    fun restoreSavedState(targetWorldId: String, cameras: Map<String, MapCamera>) {
+        savedCameras.clear()
+        for ((wid, cam) in cameras) {
+            if (wid in labelsById) savedCameras[wid] = cam
+        }
+        if (targetWorldId in labelsById && activeWorldId != targetWorldId) {
+            activeWorldId = targetWorldId
+            activeWorldRevision++
+        }
+    }
+
     fun switchActiveWorld(targetWorldId: String): Boolean {
         if (targetWorldId !in labelsById) return false
         if (activeWorldId == targetWorldId) return false
@@ -191,6 +205,17 @@ internal fun SandboxSession.saveCameraForActiveWorld(camera: MapCamera) =
 
 internal fun SandboxSession.savedCameraForWorld(worldId: String): MapCamera? =
     multiWorldState.savedCamera(worldId)
+
+internal fun SandboxSession.snapshotWorldCameras(): Map<String, MapCamera> =
+    multiWorldState.snapshotSavedCameras()
+
+internal fun SandboxSession.restoreMultiWorldView(
+    targetWorldId: String,
+    cameras: Map<String, MapCamera>,
+) {
+    multiWorldState.restoreSavedState(targetWorldId, cameras)
+    refreshFrameAfterWorldSwitch()
+}
 
 internal fun SandboxSession.initialFocusForActiveWorld(): Position = multiWorldState.initialFocusPosition(
     activeWorldId, observation, localPlayerId, isAllAiSpectator, spectatorViewPlayerId, ::isBuilding,

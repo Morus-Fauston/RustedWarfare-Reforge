@@ -21,7 +21,8 @@ internal data class SandboxConfiguration(val root: Path, val options: SandboxOpt
     val skirmishLaunchConfig: SkirmishLaunchConfig? = null,
     val resumedMap: MapPickerEntry? = null,
     val replay: com.rustedwarfare.reforge.core.sim.replay.ReplayTape? = null,
-    val embeddedTerrain: com.rustedwarfare.reforge.core.content.MapDefinition? = null) {
+    val embeddedTerrain: com.rustedwarfare.reforge.core.content.MapDefinition? = null,
+    val embeddedMapPackage: com.rustedwarfare.reforge.core.content.LoadedMapPackage? = null) {
     constructor(root: Path, options: SandboxOptions) : this(root, options, VisualAssetSelection(), null)
 }
 internal data class SandboxLoad(val generation: Long, val configuration: SandboxConfiguration, val resume: SavedGame? = null)

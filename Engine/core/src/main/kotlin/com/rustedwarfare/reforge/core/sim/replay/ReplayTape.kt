@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.core.sim.replay
 
+import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.core.content.LoadedMapPackage
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.io.*
 import java.security.MessageDigest
@@ -61,15 +63,41 @@ class ReplayTape internal constructor(
     internal val anchors: List<Anchor>,
     private val embedded: ByteArray = byteArrayOf(),
 ) {
-    fun matches(map: MapDefinition) = replayMapHash(map) == terrainHash
+    fun matches(map: MapDefinition): Boolean = replayMapHash(map) == terrainHash
+
+    fun matches(pkg: LoadedMapPackage): Boolean = replayMapPackageHash(pkg) == terrainHash
+
+    fun matches(scenario: Scenario): Boolean = replayScenarioMapHash(scenario) == terrainHash
 
     fun withEmbeddedMap(map: MapDefinition): ReplayTape {
         require(matches(map))
         return ReplayTape(identity, terrainHash, seed, lastStep, launch, initial, frames, anchors, EmbeddedTerrain.encode(map))
     }
 
-    fun embeddedMap(): MapDefinition? = if (embedded.isEmpty()) null else
-        EmbeddedTerrain.decode(embedded).also { require(matches(it)) { "Replay map mismatch" } }
+    fun withEmbeddedMapPackage(pkg: LoadedMapPackage): ReplayTape {
+        require(matches(pkg)) { "Replay mapContentHash mismatch for package '${pkg.id}'" }
+        return ReplayTape(identity, terrainHash, seed, lastStep, launch, initial, frames, anchors, EmbeddedTerrain.encodeMapPackage(pkg))
+    }
+
+    fun withEmbeddedScenario(scenario: Scenario): ReplayTape {
+        require(matches(scenario)) { "Replay mapContentHash mismatch for scenario '${scenario.scenarioId}'" }
+        val payload = if (scenario.isMultiWorld || scenario.defaultWorldId != Scenario.DEFAULT_SUB_WORLD_ID) {
+            EmbeddedTerrain.encodeScenarioPackage(scenario)
+        } else {
+            EmbeddedTerrain.encode(scenario.map)
+        }
+        return ReplayTape(identity, terrainHash, seed, lastStep, launch, initial, frames, anchors, payload)
+    }
+
+    fun embeddedMap(): MapDefinition? = if (embedded.isEmpty()) null
+        else if (EmbeddedTerrain.isStrippedMapPackage(embedded)) embeddedMapPackage()?.defaultSubWorld?.map
+        else EmbeddedTerrain.decode(embedded).also { require(matches(it)) { "Replay map mismatch" } }
+
+    fun embeddedMapPackage(): LoadedMapPackage? =
+        if (!EmbeddedTerrain.isStrippedMapPackage(embedded)) null
+        else EmbeddedTerrain.decodeMapPackage(embedded).also { require(matches(it)) { "Replay map package mismatch" } }
+
+    internal fun rawEmbeddedStrippedZipForTest(): ByteArray? = EmbeddedTerrain.rawStrippedZipBytes(embedded)
 
     val keySteps get() = anchors.map { it.step }
     val commandCount get() = frames.size
@@ -110,7 +138,7 @@ class ReplayTape internal constructor(
     }
 
     companion object {
-        const val FORMAT = 1
+        const val FORMAT = 2
 
         fun decode(bytes: ByteArray, expected: ReplayIdentity? = null): ReplayTape = checkedReplay {
             require(bytes.size in TRAILER..MAX_REPLAY)

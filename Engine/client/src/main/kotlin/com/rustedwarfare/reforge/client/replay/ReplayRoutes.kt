@@ -5,13 +5,23 @@ import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.outgame.*
 import com.rustedwarfare.reforge.client.save.*
 import com.rustedwarfare.reforge.client.session.*
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
 import com.rustedwarfare.reforge.core.sim.replay.*
+import java.nio.file.Files
 import java.nio.file.Path
+
+private fun isMapPackagePath(path: Path): Boolean {
+    val name = path.fileName?.toString().orEmpty()
+    return name.endsWith(".map", ignoreCase = true) ||
+        name.equals("map.json", ignoreCase = true) ||
+        Files.isDirectory(path)
+}
 
 private fun portableId(catalog: String?, path: Path?): String = when {
     catalog != null -> "scene:$catalog"
-    path != null -> "tmx:${path.fileName}"
+    path != null -> if (isMapPackagePath(path)) "map:${path.fileName}" else "tmx:${path.fileName}"
     else -> "pack"
 }
 
@@ -33,11 +43,21 @@ internal fun SandboxConfiguration.forReplay(
     require(id.contentHash == pack.content.fingerprint) { "Replay content mismatch" }
     val catalog = id.mapId.takeIf { it.startsWith("scene:") }?.removePrefix("scene:")
     if (catalog != null) requireNotNull(ScenarioCatalog.byId(catalog))
-    fun candidate(entry: MapPickerEntry) = portableId(entry.catalogSceneId, entry.tmxPath) == id.mapId &&
-        runCatching { tape.matches(entry.mapDefinition) }.getOrDefault(false)
+    fun candidate(entry: MapPickerEntry): Boolean {
+        if (portableId(entry.catalogSceneId, entry.tmxPath) != id.mapId) return false
+        val path = entry.tmxPath
+        if (path != null && isMapPackagePath(path)) {
+            val pkg = runCatching { (ContentLoader.loadMapPackage(path) as? ContentResult.Success)?.value }.getOrNull()
+            if (pkg != null && tape.matches(pkg)) return true
+        }
+        return runCatching { tape.matches(entry.mapDefinition) }.getOrDefault(false)
+    }
     val local = maps.firstOrNull(::candidate)
         ?: OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null).firstOrNull(::candidate)
-    val embedded = if (local == null && id.mapId.startsWith("tmx:")) tape.embeddedMap() else null
+    val embeddedPkg = if (local == null && id.mapId.startsWith("map:")) tape.embeddedMapPackage() else null
+    val embedded = if (local == null && embeddedPkg == null && (id.mapId.startsWith("tmx:") || id.mapId.startsWith("map:"))) {
+        tape.embeddedMap()
+    } else null
     // A mounted map pack may hide built-in scenarios from the current picker.
     val builtin = if (local == null && catalog == ScenarioCatalog.crossSea.id) {
         val scene = ScenarioCatalog.crossSea.buildScenario(pack.content.units)
@@ -45,7 +65,10 @@ internal fun SandboxConfiguration.forReplay(
         MapPickerEntry(id.mapId, catalog, ScenarioCatalog.crossSea.displayName, false, null,
             catalogSceneId = catalog, mapDefinition = scene.map, spawnPointsNormalized = emptyList(), explicitMaxPlayers = 6)
     } else null
-    val entry = local ?: builtin ?: embedded?.let {
+    val entry = local ?: builtin ?: embeddedPkg?.let {
+        MapPickerEntry(id.mapId, "embedded", it.title.ifBlank { "Replay" }, false, java.nio.file.Paths.get("embedded.map"),
+            mapDefinition = it.defaultSubWorld.map, spawnPointsNormalized = emptyList())
+    } ?: embedded?.let {
         MapPickerEntry(id.mapId, "embedded", "Replay", false, java.nio.file.Paths.get("embedded.tmx"),
             mapDefinition = it, spawnPointsNormalized = emptyList())
     }
@@ -56,5 +79,6 @@ internal fun SandboxConfiguration.forReplay(
     return copy(root = pack.pack.root, contentPack = pack, visuals = selection, testScenario = null,
         options = config?.applyToSandboxOptions(base)?.copy(deploymentEnabled = false, spectatorMode = true) ?: base,
         skirmishMapPath = entry?.tmxPath, skirmishMapName = config?.mapDisplayName ?: entry?.localizedTitle(),
-        catalogScenarioId = catalog, skirmishLaunchConfig = config, resumedMap = entry, replay = tape, embeddedTerrain = embedded)
+        catalogScenarioId = catalog, skirmishLaunchConfig = config, resumedMap = entry, replay = tape,
+        embeddedTerrain = embedded, embeddedMapPackage = embeddedPkg)
 }

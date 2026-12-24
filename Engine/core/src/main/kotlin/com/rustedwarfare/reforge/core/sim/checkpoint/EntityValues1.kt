@@ -46,6 +46,7 @@ internal fun StateWriter.writeMutableUnit(value: MutableUnit) {
     stream.boolean(value.movementRequested)
     optional(value.ownerTeamId) { item -> stream.string(item) }
     stream.boolean(value.ownerTeamResolved)
+    stream.string(value.worldId)
 }
 
 internal fun StateReader.readMutableUnit(): MutableUnit = MutableUnit(
@@ -83,6 +84,7 @@ internal fun StateReader.readMutableUnit(): MutableUnit = MutableUnit(
     _movementRequested = stream.boolean(),
     ownerTeamId = optional { stream.string() },
     ownerTeamResolved = stream.boolean(),
+    worldId = stream.string(),
 )
 
 internal fun StateWriter.writeMutableProjectile(value: MutableProjectile) {
@@ -139,6 +141,7 @@ internal fun StateWriter.writeMutableProjectile(value: MutableProjectile) {
     stream.boolean(value.instantReuseLast)
     stream.boolean(value.alive)
     stream.boolean(value.countedAsInFlightNuke)
+    stream.string(value.worldId)
 }
 
 internal fun StateReader.readMutableProjectile(): MutableProjectile = MutableProjectile(
@@ -195,6 +198,7 @@ internal fun StateReader.readMutableProjectile(): MutableProjectile = MutablePro
     instantReuseLast = stream.boolean(),
     alive = stream.boolean(),
     countedAsInFlightNuke = stream.boolean(),
+    worldId = stream.string(),
 )
 
 internal fun StateWriter.writeMutableCombat(value: MutableCombat) {

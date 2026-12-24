@@ -63,7 +63,7 @@ internal fun StateWriter.writeHost(host: OfflineSandboxHost) {
 }
 
 internal fun StateReader.readHost(context: SimulationContext): OfflineSandboxHost {
-    val host = OfflineSandboxHost(checkNotNull(context.currentScenario), stream.boolean(), stream.long(), emptyList(), null, context)
+    val host = OfflineSandboxHost(checkNotNull(context.rootScenario), stream.boolean(), stream.long(), emptyList(), null, context)
     val count = stream.int()
     require(count in 0..1024 && (count == 0 || host.deploymentEnabled))
     repeat(count) {

@@ -115,7 +115,8 @@
       "com.rustedwarfare.reforge.client.TilesetNoSizeLockAndPreviewTest",
       "com.rustedwarfare.reforge.client.MapPackageCatalogAndZeroDrawIoTest",
       "com.rustedwarfare.reforge.client.MultiWorldHudAndControlGroupChaseTest",
-      "com.rustedwarfare.reforge.client.PlayableZoneCameraMinimapAndHatchTest"
+      "com.rustedwarfare.reforge.client.PlayableZoneCameraMinimapAndHatchTest",
+      "com.rustedwarfare.reforge.client.save.EngP039006ClientMultiWorldSaveAndReplayTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",
@@ -160,6 +161,7 @@
       "com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.MatchSaveRepositoryTest",
+      "com.rustedwarfare.reforge.core.sim.checkpoint.EngP039006MultiWorldSaveAndReplayContinuityTest",
       "com.rustedwarfare.reforge.core.ai.AiCohortCommandTest",
       "com.rustedwarfare.reforge.core.ai.AiSquadMissionTest",
       "com.rustedwarfare.reforge.core.ai.AiPersonalityTest",
