@@ -91,6 +91,7 @@ internal object RealBiomeMapPreviewSynthesizer {
         val isPlaceholderFallback: Boolean,
         val fileLastModifiedMillis: Long,
         val fileSizeBytes: Long,
+        val embeddedImageSha256: String? = null,
     )
 
     /** Pure-CPU cached average color table for one tileset image (zero retained native Pixmap). */
@@ -98,6 +99,8 @@ internal object RealBiomeMapPreviewSynthesizer {
         val availCols: Int,
         val availRows: Int,
         val tileColors: Array<TileAverageColor>,
+        val textureWidth: Int = 0,
+        val textureHeight: Int = 0,
     ) {
         val capacity: Int get() = tileColors.size
     }
@@ -155,7 +158,7 @@ internal object RealBiomeMapPreviewSynthesizer {
         }
     }
 
-    /** Stable visual-context signature so GPU preview caches automatically refresh on pack/dir switches. */
+    /** Stable visual-context signature so GPU preview caches automatically refresh on pack/dir/tileset switches. */
     fun visualContextSignature(
         visuals: PreparedVisualAssets? = null,
         originalDirectory: Path? = OutGameMapCatalog.defaultOriginalDirectory,
@@ -164,7 +167,21 @@ internal object RealBiomeMapPreviewSynthesizer {
         val normOrig = originalDirectory?.toAbsolutePath()?.normalize()?.toString().orEmpty()
         val visId = visuals?.identity.orEmpty()
         val visProfile = visuals?.profileId.orEmpty()
-        return "$visProfile|$visId|$normOrig"
+        val resolved = visuals?.resolvedImages
+        val terrainSig = if (resolved == null) {
+            ""
+        } else {
+            val packSig = resolved.packOrder.joinToString(",")
+            val overrideSig = resolved.images.entries
+                .filter { (id, _) -> id.value.startsWith("reforge:tileset/") || id.value.startsWith("reforge:terrain/") }
+                .sortedBy { it.key.value }
+                .joinToString(";") { (id, img) ->
+                    val provider = resolved.providers[id].orEmpty()
+                    "${id.value}=$provider:${img.path.toAbsolutePath().normalize()}:${img.pixelWidth}x${img.pixelHeight}"
+                }
+            "$packSig#$overrideSig"
+        }
+        return "$visProfile|$visId|$normOrig|$terrainSig"
     }
 
     /** Computes aspect-preserving preview pixel dimensions fitting inside [maxEdgePx] x [maxEdgePx]. */
@@ -193,12 +210,13 @@ internal object RealBiomeMapPreviewSynthesizer {
         visuals: PreparedVisualAssets? = null,
         originalDirectory: Path? = OutGameMapCatalog.defaultOriginalDirectory,
         tilesetSampler: (TilesetPaletteKey) -> CachedTilesetColors? = ::sampleTilesetWithPixmap,
+        embeddedTilesetSampler: (TilesetPaletteKey, ByteArray) -> CachedTilesetColors? = ::sampleEmbeddedTilesetWithPixmap,
     ): SynthesizedPreviewBuffer {
         val (outW, outH) = computeOutputDimensions(map, maxEdgePx)
         val mapW = map.widthTiles.coerceAtLeast(1)
         val mapH = map.heightTiles.coerceAtLeast(1)
 
-        val tileColors = buildTileAverageColorMap(map, visuals, originalDirectory, tilesetSampler)
+        val tileColors = buildTileAverageColorMap(map, visuals, originalDirectory, tilesetSampler, embeddedTilesetSampler)
         if (tileColors.isEmpty()) {
             val fallback = OutGameMapPreviewRenderer.renderTacticalRgbaBuffer(map, outW, outH, theme)
             return SynthesizedPreviewBuffer(outW, outH, fallback, usedTilesetSampling = false)
@@ -293,6 +311,7 @@ internal object RealBiomeMapPreviewSynthesizer {
         visuals: PreparedVisualAssets?,
         originalDirectory: Path?,
         tilesetSampler: (TilesetPaletteKey) -> CachedTilesetColors?,
+        embeddedTilesetSampler: (TilesetPaletteKey, ByteArray) -> CachedTilesetColors?,
     ): Map<Int, TileAverageColor> {
         if (map.tileSets.isEmpty()) return emptyMap()
 
@@ -305,7 +324,11 @@ internal object RealBiomeMapPreviewSynthesizer {
                 transparentColor = resolved.transparentColor,
                 pixelTileWidth = resolved.pixelTileWidth,
                 pixelTileHeight = resolved.pixelTileHeight,
+                margin = if (resolved.tier == 1 || resolved.tier == 2) resolved.margin else atlas.margin,
+                spacing = if (resolved.tier == 1 || resolved.tier == 2) resolved.spacing else atlas.spacing,
                 isPlaceholderFallback = resolved.tier == 4,
+                embeddedImageBytes = resolved.embeddedImageBytes,
+                embeddedImageSha256 = resolved.embeddedImageSha256,
             )
         }
 
@@ -327,9 +350,10 @@ internal object RealBiomeMapPreviewSynthesizer {
         for (atlas in activeAtlases) {
             val uploadKey = TilesetAtlasResolver.textureUploadKey(atlas)
             val normPath = uploadKey.path
-            if (!Files.isRegularFile(normPath)) continue
-            val mtime = runCatching { Files.getLastModifiedTime(normPath).toMillis() }.getOrDefault(0L)
-            val sizeBytes = runCatching { Files.size(normPath) }.getOrDefault(0L)
+            val embeddedBytes = atlas.embeddedImageBytes
+            if (embeddedBytes == null && !Files.isRegularFile(normPath)) continue
+            val mtime = if (embeddedBytes != null) 0L else runCatching { Files.getLastModifiedTime(normPath).toMillis() }.getOrDefault(0L)
+            val sizeBytes = if (embeddedBytes != null) embeddedBytes.size.toLong() else runCatching { Files.size(normPath) }.getOrDefault(0L)
             val effectiveMargin = if (atlas.isPlaceholderFallback) 0 else atlas.margin
             val effectiveSpacing = if (atlas.isPlaceholderFallback) 0 else atlas.spacing
             val paletteKey = TilesetPaletteKey(
@@ -342,15 +366,34 @@ internal object RealBiomeMapPreviewSynthesizer {
                 isPlaceholderFallback = atlas.isPlaceholderFallback,
                 fileLastModifiedMillis = mtime,
                 fileSizeBytes = sizeBytes,
+                embeddedImageSha256 = uploadKey.embeddedImageSha256,
             )
 
-            val cached = getOrLoadTilesetColors(paletteKey, tilesetSampler) ?: continue
+            val effectiveSampler: (TilesetPaletteKey) -> CachedTilesetColors? = if (embeddedBytes != null) {
+                { key -> embeddedTilesetSampler(key, embeddedBytes) }
+            } else {
+                tilesetSampler
+            }
+            val cached = getOrLoadTilesetColors(paletteKey, effectiveSampler) ?: continue
             if (cached.capacity <= 0) continue
 
-            val cols = atlas.columns.coerceAtLeast(1)
             val availCols = cached.availCols.coerceAtLeast(1)
             val availRows = cached.availRows.coerceAtLeast(1)
-            val maxCapacity = cached.capacity
+            val texW = if (cached.textureWidth > 0) cached.textureWidth
+            else 2 * effectiveMargin + availCols * paletteKey.pixelTileWidth + (availCols - 1).coerceAtLeast(0) * effectiveSpacing
+            val texH = if (cached.textureHeight > 0) cached.textureHeight
+            else 2 * effectiveMargin + availRows * paletteKey.pixelTileHeight + (availRows - 1).coerceAtLeast(0) * effectiveSpacing
+            val layout = TilesetAtlasResolver.computeAtlasGridLayout(
+                textureWidth = texW,
+                textureHeight = texH,
+                pixelTileWidth = paletteKey.pixelTileWidth,
+                pixelTileHeight = paletteKey.pixelTileHeight,
+                margin = effectiveMargin,
+                spacing = effectiveSpacing,
+                declaredColumns = atlas.columns,
+                tileCount = atlas.tileCount,
+                isPlaceholderFallback = atlas.isPlaceholderFallback,
+            )
             val isMisc = !atlas.isPlaceholderFallback &&
                 (atlas.name.equals("misc", ignoreCase = true) ||
                     atlas.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true))
@@ -358,14 +401,14 @@ internal object RealBiomeMapPreviewSynthesizer {
             for (index in 0 until atlas.tileCount) {
                 val gid = atlas.firstGid + index
                 if (gid !in activeGids) continue
-                val fitsDirect = !atlas.isPlaceholderFallback && cols <= availCols && (index / cols) < availRows
-                val sampleIdx = if (fitsDirect) index else (index % maxCapacity)
-                val sampleCols = if (fitsDirect) cols else availCols
-                val isMiscRandomTreeMarker = isMisc && index == 9 && atlas.tileCount > 10 && (10 / sampleCols) < availRows
-                val resolvedIdx = if (isMiscRandomTreeMarker) 10 else sampleIdx
-                val colIdx = resolvedIdx % sampleCols
-                val rowIdx = resolvedIdx / sampleCols
-                val tableIdx = (rowIdx * availCols + colIdx).coerceIn(0, maxCapacity - 1)
+                val isMiscRandomTreeMarker = isMisc && index == 9 && atlas.tileCount > 10 &&
+                    (10 / layout.effectiveCols) < layout.availRows
+                val rect = TilesetAtlasResolver.sliceTileRect(
+                    layout = layout,
+                    localIndex = index,
+                    overrideIndex = if (isMiscRandomTreeMarker) 10 else null,
+                )
+                val tableIdx = (rect.row * availCols + rect.col).coerceIn(0, cached.capacity - 1)
                 gidColors[gid] = cached.tileColors[tableIdx]
             }
         }
@@ -394,6 +437,15 @@ internal object RealBiomeMapPreviewSynthesizer {
         }
     }
 
+    private fun sampleEmbeddedTilesetWithPixmap(key: TilesetPaletteKey, bytes: ByteArray): CachedTilesetColors? {
+        val pixmap = try {
+            Pixmap(bytes, 0, bytes.size)
+        } catch (_: Throwable) {
+            return null
+        }
+        return samplePixmapColors(key, pixmap)
+    }
+
     private fun sampleTilesetWithPixmap(key: TilesetPaletteKey): CachedTilesetColors? {
         val pixmap = try {
             val normalized = key.imagePath.toAbsolutePath().normalize()
@@ -403,6 +455,10 @@ internal object RealBiomeMapPreviewSynthesizer {
             // or an individual tileset image is corrupt/unreadable.
             return null
         }
+        return samplePixmapColors(key, pixmap)
+    }
+
+    private fun samplePixmapColors(key: TilesetPaletteKey, pixmap: Pixmap): CachedTilesetColors {
         try {
             val transHex = key.normalizedTransparentColor
             if (transHex != null) {
@@ -432,7 +488,7 @@ internal object RealBiomeMapPreviewSynthesizer {
                 val rh = key.pixelTileHeight.coerceAtMost(pixmap.height - ry).coerceAtLeast(1)
                 TerrainTileColorSampler.samplePixmapTile(pixmap, rx, ry, rw, rh)
             }
-            return CachedTilesetColors(availCols, availRows, colors)
+            return CachedTilesetColors(availCols, availRows, colors, pixmap.width, pixmap.height)
         } finally {
             pixmap.dispose()
         }

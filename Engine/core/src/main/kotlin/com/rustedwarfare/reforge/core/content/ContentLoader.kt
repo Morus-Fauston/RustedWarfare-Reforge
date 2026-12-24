@@ -215,11 +215,28 @@ object ContentLoader {
     fun loadUnitVariantWithSources(path: Path): ContentResult<LoadedUnitContent> =
         load(path, IniReader::readWithSources)
 
-    fun loadMap(tmxPath: Path): ContentResult<MapDefinition> =
-        load(tmxPath) { TmxReader.read(it) }
+    fun loadMapPackage(path: Path): ContentResult<LoadedMapPackage> =
+        load(path) { MapPackageReader.read(it) }
 
-    fun loadMap(tmxPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
-        load(tmxPath) { TmxReader.read(it, tilesetFallbackRoots) }
+    fun loadMap(mapPath: Path): ContentResult<MapDefinition> =
+        load(mapPath) { absolute ->
+            if (MapPackageReader.isMapPackagePath(absolute)) {
+                // FRONTIER-STUB: replaced by ENG-P039-003
+                MapPackageReader.read(absolute).defaultSubWorld.map
+            } else {
+                TmxReader.read(absolute)
+            }
+        }
+
+    fun loadMap(mapPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
+        load(mapPath) { absolute ->
+            if (MapPackageReader.isMapPackagePath(absolute)) {
+                // FRONTIER-STUB: replaced by ENG-P039-003
+                MapPackageReader.read(absolute).defaultSubWorld.map
+            } else {
+                TmxReader.read(absolute, tilesetFallbackRoots)
+            }
+        }
 
     /**
      * Unified legacy compatibility entrypoint for frozen pre-`v2` single-file test fixtures.

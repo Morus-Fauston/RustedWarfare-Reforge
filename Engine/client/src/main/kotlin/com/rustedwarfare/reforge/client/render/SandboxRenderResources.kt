@@ -236,7 +236,11 @@ class SandboxRenderResources private constructor(
             transparentColor = resolved.transparentColor,
             pixelTileWidth = resolved.pixelTileWidth,
             pixelTileHeight = resolved.pixelTileHeight,
+            margin = if (resolved.tier == 1 || resolved.tier == 2) resolved.margin else atlas.margin,
+            spacing = if (resolved.tier == 1 || resolved.tier == 2) resolved.spacing else atlas.spacing,
             isPlaceholderFallback = resolved.tier == 4,
+            embeddedImageBytes = resolved.embeddedImageBytes,
+            embeddedImageSha256 = resolved.embeddedImageSha256,
         )
     }
     /** Both endpoints come from the authorized player view and immutable appearance metadata (O(U + E) indexed). */

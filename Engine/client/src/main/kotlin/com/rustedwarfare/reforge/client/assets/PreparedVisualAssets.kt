@@ -154,7 +154,45 @@ internal data class VisualTileAtlas(
     val imageSource: String = imagePath.fileName?.toString() ?: "",
     val tsxSource: String? = null,
     val isPlaceholderFallback: Boolean = false,
+    val embeddedImageBytes: ByteArray? = null,
+    val embeddedImageSha256: String? = null,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is VisualTileAtlas &&
+                firstGid == other.firstGid &&
+                name == other.name &&
+                tileWidth == other.tileWidth &&
+                tileHeight == other.tileHeight &&
+                imagePath == other.imagePath &&
+                blockedTileIds == other.blockedTileIds &&
+                tileCount == other.tileCount &&
+                columns == other.columns &&
+                spacing == other.spacing &&
+                margin == other.margin &&
+                transparentColor == other.transparentColor &&
+                resourcePoolTileIds == other.resourcePoolTileIds &&
+                pixelTileWidth == other.pixelTileWidth &&
+                pixelTileHeight == other.pixelTileHeight &&
+                imageSource == other.imageSource &&
+                tsxSource == other.tsxSource &&
+                isPlaceholderFallback == other.isPlaceholderFallback &&
+                embeddedImageSha256 == other.embeddedImageSha256
+            )
+
+    override fun hashCode(): Int {
+        var result = firstGid
+        result = 31 * result + name.hashCode()
+        result = 31 * result + imagePath.hashCode()
+        result = 31 * result + tileCount
+        result = 31 * result + columns
+        result = 31 * result + pixelTileWidth
+        result = 31 * result + pixelTileHeight
+        result = 31 * result + imageSource.hashCode()
+        result = 31 * result + (embeddedImageSha256?.hashCode() ?: 0)
+        return result
+    }
+
     companion object {
         fun from(value: TileSetDefinition) = VisualTileAtlas(
             firstGid = value.firstGid,
@@ -171,6 +209,8 @@ internal data class VisualTileAtlas(
             resourcePoolTileIds = value.resourcePoolTileIds,
             imageSource = value.imageSource,
             tsxSource = value.tsxSource,
+            embeddedImageBytes = value.embeddedImageBytes(),
+            embeddedImageSha256 = value.embeddedImageSha256,
         )
 
         fun normalizeAtlasKey(raw: String): String {

@@ -111,7 +111,8 @@
       "com.rustedwarfare.reforge.client.save.CoastalBattleTest",
       "com.rustedwarfare.reforge.client.save.MatchSavesTest",
       "com.rustedwarfare.reforge.client.AndroidMinSdk26BytecodeApiGuardTest",
-      "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest"
+      "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest",
+      "com.rustedwarfare.reforge.client.TilesetNoSizeLockAndPreviewTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

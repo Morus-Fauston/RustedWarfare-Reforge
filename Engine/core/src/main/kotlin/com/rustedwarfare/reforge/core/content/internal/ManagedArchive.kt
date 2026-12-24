@@ -12,6 +12,14 @@ import java.util.zip.ZipInputStream
 
 /** Classic single-disk ZIP only. The caller owns a fresh, private, empty staging directory. */
 object ManagedArchive {
+    const val DEFAULT_PACK_MAX_ENTRIES: Int = 4096
+    const val DEFAULT_PACK_MAX_BYTES: Long = 128L * 1024 * 1024
+    const val MAP_PACKAGE_MAX_ENTRIES: Int = 2048
+    const val MAP_PACKAGE_MAX_BYTES: Long = 64L * 1024 * 1024
+
+    val PACK_MANIFEST_NAMES: List<String> = listOf("pack.json", "pack.hjson")
+    val MAP_MANIFEST_NAMES: List<String> = listOf("map.json")
+
     private val devices = Regex("""(?i)CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³]""")
 
     fun checkName(name: String) {
@@ -23,9 +31,11 @@ object ManagedArchive {
     fun extract(
         archive: Path,
         stage: Path,
-        maxEntries: Int = 4096,
-        maxBytes: Long = 128L * 1024 * 1024,
+        maxEntries: Int = DEFAULT_PACK_MAX_ENTRIES,
+        maxBytes: Long = DEFAULT_PACK_MAX_BYTES,
+        manifestNames: List<String> = PACK_MANIFEST_NAMES,
     ): Path {
+        require(manifestNames.isNotEmpty() && manifestNames.all { it.isNotBlank() && '/' !in it && '\\' !in it })
         require(Files.isDirectory(stage, NOFOLLOW_LINKS) && stage.toRealPath() == stage)
         require(Files.newDirectoryStream(stage).use { !it.iterator().hasNext() })
         val records = RandomAccessFile(archive.toFile(), "r").use { directory(it, maxEntries, maxBytes) }
@@ -59,7 +69,7 @@ object ManagedArchive {
             }
             require(zip.nextEntry == null)
         }
-        return listOf("pack.json", "pack.hjson").map(base::resolve).single { Files.exists(it, NOFOLLOW_LINKS) }
+        return manifestNames.map(base::resolve).single { Files.exists(it, NOFOLLOW_LINKS) }
             .also { require(Files.isRegularFile(it, NOFOLLOW_LINKS)) }
     }
 

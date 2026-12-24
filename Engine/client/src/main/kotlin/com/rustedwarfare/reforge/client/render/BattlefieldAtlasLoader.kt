@@ -101,7 +101,7 @@ internal object BattlefieldAtlasLoader {
         specialVisuals: UnitSpecialVisualRenderer,
         store: BattlefieldAtlasStore,
     ) {
-        if (resources.tileSets.all { it.columns > 0 && it.tileCount != Int.MAX_VALUE }) {
+        if (resources.tileSets.all { it.tileCount != Int.MAX_VALUE }) {
             loadParsedTiles(resources, activeGids, store)
         } else {
             loadLegacyTiles(resources, root, store)
@@ -160,7 +160,12 @@ internal object BattlefieldAtlasLoader {
                 val normalizedPath = key.path
                 val normalizedTrans = key.normalizedTransparentColor
                 val cached = uploaded.getOrPut(key) {
-                    val pixmap = Pixmap(Gdx.files.absolute(normalizedPath.toString()))
+                    val embedded = definition.embeddedImageBytes
+                    val pixmap = if (embedded != null) {
+                        Pixmap(embedded, 0, embedded.size)
+                    } else {
+                        Pixmap(Gdx.files.absolute(normalizedPath.toString()))
+                    }
                     try {
                         if (normalizedTrans != null) {
                             val rgb = normalizedTrans.toIntOrNull(16)
@@ -181,38 +186,34 @@ internal object BattlefieldAtlasLoader {
                         throw failure
                     }
                 }
-                val effectiveMargin = if (definition.isPlaceholderFallback) 0 else definition.margin
-                val effectiveSpacing = if (definition.isPlaceholderFallback) 0 else definition.spacing
-                val cols = definition.columns.coerceAtLeast(1)
-                val stepX = (definition.pixelTileWidth + effectiveSpacing).coerceAtLeast(1)
-                val stepY = (definition.pixelTileHeight + effectiveSpacing).coerceAtLeast(1)
-                val availCols = ((cached.pixmap.width - 2 * effectiveMargin + effectiveSpacing) / stepX).coerceAtLeast(1)
-                val availRows = ((cached.pixmap.height - 2 * effectiveMargin + effectiveSpacing) / stepY).coerceAtLeast(1)
-                val maxCapacity = availCols * availRows
+                val layout = TilesetAtlasResolver.computeAtlasGridLayout(
+                    textureWidth = cached.pixmap.width,
+                    textureHeight = cached.pixmap.height,
+                    pixelTileWidth = definition.pixelTileWidth,
+                    pixelTileHeight = definition.pixelTileHeight,
+                    margin = definition.margin,
+                    spacing = definition.spacing,
+                    declaredColumns = definition.columns,
+                    tileCount = definition.tileCount,
+                    isPlaceholderFallback = definition.isPlaceholderFallback,
+                )
+                val isMisc = !definition.isPlaceholderFallback &&
+                    (definition.name.equals("misc", ignoreCase = true) ||
+                        definition.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true))
                 for (index in 0 until definition.tileCount) {
                     val gid = definition.firstGid + index
                     if (activeGids.isNotEmpty() && gid !in activeGids) continue
-                    val fitsDirect = !definition.isPlaceholderFallback && cols <= availCols && (index / cols) < availRows
-                    val sampleIdx = if (fitsDirect) index else (index % maxCapacity)
-                    val sampleCols = if (fitsDirect) cols else availCols
-                    val rx = (effectiveMargin + (sampleIdx % sampleCols) * stepX).coerceIn(0, (cached.pixmap.width - 1).coerceAtLeast(0))
-                    val ry = (effectiveMargin + (sampleIdx / sampleCols) * stepY).coerceIn(0, (cached.pixmap.height - 1).coerceAtLeast(0))
-                    val isMiscRandomTreeMarker = !definition.isPlaceholderFallback &&
-                        index == 9 &&
-                        (definition.name.equals("misc", ignoreCase = true) ||
-                            definition.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true)) &&
-                        definition.tileCount > 10 &&
-                        (10 / sampleCols) < availRows
-                    val finalRx = if (isMiscRandomTreeMarker) {
-                        (effectiveMargin + (10 % sampleCols) * stepX).coerceIn(0, (cached.pixmap.width - 1).coerceAtLeast(0))
-                    } else rx
-                    val finalRy = if (isMiscRandomTreeMarker) {
-                        (effectiveMargin + (10 / sampleCols) * stepY).coerceIn(0, (cached.pixmap.height - 1).coerceAtLeast(0))
-                    } else ry
-                    val finalW = definition.pixelTileWidth.coerceAtMost(cached.pixmap.width - finalRx).coerceAtLeast(1)
-                    val finalH = definition.pixelTileHeight.coerceAtMost(cached.pixmap.height - finalRy).coerceAtLeast(1)
-                    store.tiles[gid] = TextureRegion(cached.texture, finalRx, finalRy, finalW, finalH)
-                    store.tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(cached.pixmap, finalRx, finalRy, finalW, finalH)
+                    val isMiscRandomTreeMarker = isMisc && index == 9 && definition.tileCount > 10 &&
+                        (10 / layout.effectiveCols) < layout.availRows
+                    val rect = TilesetAtlasResolver.sliceTileRect(
+                        layout = layout,
+                        localIndex = index,
+                        overrideIndex = if (isMiscRandomTreeMarker) 10 else null,
+                    )
+                    store.tiles[gid] = TextureRegion(cached.texture, rect.x, rect.y, rect.width, rect.height)
+                    store.tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(
+                        cached.pixmap, rect.x, rect.y, rect.width, rect.height,
+                    )
                 }
             }
         } finally {

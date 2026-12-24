@@ -1,5 +1,51 @@
 # Changelog
 
+## v0.11.0 (2026-12-25 03:02)
+
+### 新增
+
+- **地图工程包双模加载**：新增原生 `.map` 地图工程包加载器，支持开发态目录（`<name>.map/`）与发布态受管 ZIP 归档（`<name>.map`）加载出逐字段全等的子世界集合与地图定义；同步泛化受管归档解包清单与配额（`.map` 上限 2,048 条目、64 MiB 解压配额），沿用中央目录完整性、路径穿越、符号链接与流式 `CRC32` 防膨胀校验，且无论加载成功或拒绝均不残留临时目录。
+- **32×32 稀疏区块二进制地形（`RWTM`）**：新增 `tiles.bin` 编解码器，支持非空区块偏移索引、局部图块调色板、多层视觉图块及水平/垂直/对角翻转位与预烘焙水陆、悬崖、禁建、矿池语义；空白虚空 `32×32` 区块在磁盘上零字节落盘，同时保持既有 `.tmx` 地图与 `.rwmod/.zip` 解包加载行为不变。
+- **纯空间地图对象模型**：新增子世界 `objects.json` 解析与校验，支持 `spawn / region / waypoint / camera / text` 五类对象、子世界内大小写精确唯一名称、六种基础几何（`point / rect / circle / ellipse / polygon / polyline`）及静态 JSON 属性表，并将 `spawn` 对象对接子世界出生点/开局单位元数据；加载期硬拒绝专用 `portal` 类别、旧式耦合触发连线字段、退化或自相交多边形与非有限坐标。
+
+### 架构改进
+
+- **客户端地形图集零贴图尺寸锁**：统一客户端地形图集切片与真实地貌预览合成的动态网格推导逻辑，支持直接从包内私有 PNG 与自定义尺寸/列数的表现资源包地形覆写按实际像素宽高、边距与间距动态切分；表现资源包覆盖地形图集时同步刷新 `visualContextSignature` 使选图预览缓存失效。
+
+### 文档
+
+- **领域术语表**：在 `CONTEXT.md` 补充地图工程包、地图子世界、可拓展战区、地图对象、地图逻辑脚本、文本展示、背景配乐、赛后统计曲线与回放导播机位九项术语定义。
+
+### 技术
+
+- **验证范围与版本对齐**：新增核心容器、稀疏区块、空间对象与客户端动态图集预览单测并纳入公开测试套件，同步各模块版本号至 `v0.11.0`。已完成核心与客户端定向测试、三格式内容套件回归、Android 最低版本字节码常量池守卫及全模块静态检查；局外选图列表展示与真 OpenGL 实窗交互留待后续版本验证。
+
+### 文件变更表
+
+| 文件 | 变更 |
+|:-----|:------|
+| `CONTEXT.md` | 补充九项地图容器、脚本、回放与音频领域术语 |
+| `Engine/core/.../core/content/MapPackageModels.kt` | **新增** — `.map` 容器、子世界与纯空间地图对象不可变模型 |
+| `Engine/core/.../core/content/TilesBinCodec.kt` | **新增** — `RWTM` 32×32 稀疏区块二进制地形编解码器 |
+| `Engine/core/.../core/content/internal/MapObjectReader.kt` | **新增** — `objects.json` 纯空间对象与几何校验解析器 |
+| `Engine/core/.../core/content/internal/MapPackageReader.kt` | **新增** — 目录/ZIP 双模同构 `.map` 加载器 |
+| `Engine/core/.../core/content/internal/ManagedArchive.kt` | 泛化受管归档清单选择与 `.map` 配额常量 |
+| `Engine/core/.../core/content/MapDefinition.kt` | 扩展嵌入式图集字节、地图对象列表、初始战区元数据与语义等价比较 |
+| `Engine/core/.../core/content/ContentLoader.kt` | 新增 `loadMapPackage` 并在 `loadMap` 中支持 `.map` 返回默认子世界 |
+| `Engine/client/.../client/assets/TilesetAtlasResolver.kt` | 新增共享动态图集网格切片推导，支持自定义尺寸资源包与嵌入私有 PNG |
+| `Engine/client/.../client/assets/ResourceImageComposer.kt` | 放开地形图集资源覆写的自定义尺寸声明 |
+| `Engine/client/.../client/assets/PreparedVisualAssets.kt` | `VisualTileAtlas` 携带私有图集字节与摘要身份 |
+| `Engine/client/.../client/render/BattlefieldAtlasLoader.kt` | 切换动态图集切片与嵌入 PNG 解码 |
+| `Engine/client/.../client/render/SandboxRenderResources.kt` | 透传解析后的图集边距、间距与嵌入贴图字节 |
+| `Engine/client/.../client/outgame/RealBiomeMapPreviewSynthesizer.kt` | 复用动态网格切片并在 `visualContextSignature` 纳入地形覆写签名 |
+| `Engine/core/.../MapPackageContainerAndSparseTilesTest.kt` | **新增** — 双模加载、稀疏空块零载荷与恶意归档单测 |
+| `Engine/core/.../MapObjectSpatialContractTest.kt` | **新增** — 纯空间地图对象几何与红例拦截单测 |
+| `Engine/client/.../TilesetNoSizeLockAndPreviewTest.kt` | **新增** — 非标准尺寸图集切片、私有 PNG 与覆写预览单测 |
+| `SimulationTest/public/suites/{content-three-formats,platform-basics}.json` | 注册新增公开单测类 |
+| `ReforgeVersion.kt` / `ResearchStateHash.kt` / `README.md` / `CITATION.cff` / `EngP021006PhaseEightPt3RendezvousTest.kt` | 同步版本号至 `v0.11.0` |
+
+---
+
 ## v0.10.12 (2026-12-22 15:21)
 
 ### 修复

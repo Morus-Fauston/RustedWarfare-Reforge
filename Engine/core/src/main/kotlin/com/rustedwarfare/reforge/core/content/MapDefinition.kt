@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.content
 
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.Collections
 
 /** Normalized visual layer kind drawn in fixed bottom-to-top order on the client. */
@@ -83,6 +84,9 @@ class MapDefinition private constructor(
     val ignoredDiagnostics: List<String>,
     val mapProperties: Map<String, String>,
     val backgroundColor: String?,
+    val mapObjects: List<MapObjectDefinition>,
+    // FRONTIER-STUB: replaced by ENG-P039-005
+    val initialZoneNames: List<String>,
     val isStrategicAiDisabled: Boolean,
     @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
@@ -112,6 +116,8 @@ class MapDefinition private constructor(
         ignoredDiagnostics: List<String> = emptyList(),
         mapProperties: Map<String, String> = emptyMap(),
         backgroundColor: String? = null,
+        mapObjects: List<MapObjectDefinition> = emptyList(),
+        initialZoneNames: List<String> = emptyList(),
     ) : this(
         widthTiles = widthTiles,
         heightTiles = heightTiles,
@@ -139,6 +145,8 @@ class MapDefinition private constructor(
         ignoredDiagnostics = Collections.unmodifiableList(ArrayList(ignoredDiagnostics)),
         mapProperties = Collections.unmodifiableMap(LinkedHashMap(mapProperties)),
         backgroundColor = backgroundColor,
+        mapObjects = Collections.unmodifiableList(ArrayList(mapObjects)),
+        initialZoneNames = Collections.unmodifiableList(ArrayList(initialZoneNames)),
         isStrategicAiDisabled = parseStrategicAiDisabled(triggerInfo.properties, mapProperties),
         sharedStaticMarker = true,
     ) {
@@ -207,6 +215,8 @@ class MapDefinition private constructor(
             ignoredDiagnostics = ignoredDiagnostics,
             mapProperties = mapProperties,
             backgroundColor = backgroundColor,
+            mapObjects = mapObjects,
+            initialZoneNames = initialZoneNames,
             isStrategicAiDisabled = isStrategicAiDisabled,
             sharedStaticMarker = true,
         ).also { derived ->
@@ -382,6 +392,51 @@ class MapDefinition private constructor(
         val gid = gids[row * widthTiles + col]
         return GroundRules.resourcePool(tileSets, gid)
     }
+
+    /** Deep value comparison across terrain, visual layers, semantics, objects, and metadata. */
+    fun semanticEquals(other: MapDefinition): Boolean {
+        if (this === other) return true
+        if (widthTiles != other.widthTiles || heightTiles != other.heightTiles ||
+            tileWidth != other.tileWidth || tileHeight != other.tileHeight ||
+            backgroundColor != other.backgroundColor ||
+            isStrategicAiDisabled != other.isStrategicAiDisabled ||
+            mapProperties != other.mapProperties ||
+            startingUnits != other.startingUnits ||
+            mapObjects != other.mapObjects ||
+            initialZoneNames != other.initialZoneNames ||
+            waterObstacles != other.waterObstacles ||
+            triggerInfo.mapType != other.triggerInfo.mapType ||
+            triggerInfo.fog != other.triggerInfo.fog ||
+            triggerInfo.properties != other.triggerInfo.properties ||
+            tileSets.size != other.tileSets.size ||
+            visualLayers.size != other.visualLayers.size ||
+            !gids.contentEquals(other.gids)
+        ) {
+            return false
+        }
+        for (i in tileSets.indices) {
+            if (!tileSets[i].semanticEquals(other.tileSets[i])) return false
+        }
+        for (i in visualLayers.indices) {
+            val a = visualLayers[i]
+            val b = other.visualLayers[i]
+            if (a.name != b.name || a.kind != b.kind || !a.rawGids.contentEquals(b.rawGids)) return false
+        }
+        if (!staticLayerBlockMasks.contentEquals(other.staticLayerBlockMasks)) return false
+        for (row in 0 until heightTiles) {
+            for (col in 0 until widthTiles) {
+                if (isResourcePool(col, row) != other.isResourcePool(col, row) ||
+                    isBuildingBlocked(col, row) != other.isBuildingBlocked(col, row) ||
+                    isWater(col, row) != other.isWater(col, row) ||
+                    isLiquid(col, row) != other.isLiquid(col, row) ||
+                    isCliff(col, row) != other.isCliff(col, row)
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
 }
 
 /** GID semantics only: it cannot query a position, world or hidden current ground. */
@@ -412,7 +467,26 @@ class TileSetDefinition internal constructor(
     val tsxSource: String? = null,
     val imageWidth: Int = 0,
     val imageHeight: Int = 0,
+    embeddedImageBytes: ByteArray? = null,
 ) {
+    private val ownedEmbeddedImageBytes: ByteArray? = embeddedImageBytes?.copyOf()
+    val hasEmbeddedImage: Boolean get() = ownedEmbeddedImageBytes != null
+    val embeddedImageSha256: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ownedEmbeddedImageBytes?.let { bytes ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val hex = CharArray(digest.size * 2)
+            val alphabet = "0123456789abcdef"
+            for (i in digest.indices) {
+                val v = digest[i].toInt() and 0xFF
+                hex[i * 2] = alphabet[v ushr 4]
+                hex[i * 2 + 1] = alphabet[v and 0x0F]
+            }
+            String(hex)
+        }
+    }
+
+    fun embeddedImageBytes(): ByteArray? = ownedEmbeddedImageBytes?.copyOf()
+
     val blockedTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(blockedTileIds))
     val resourcePoolTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(resourcePoolTileIds))
     val waterTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(waterTileIds))
@@ -423,6 +497,35 @@ class TileSetDefinition internal constructor(
     val buildingBlockedTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(buildingBlockedTileIds))
     val treeTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(treeTileIds))
     val unitTiles: Map<Int, TileUnitMetadata> = Collections.unmodifiableMap(LinkedHashMap(unitTiles))
+
+    fun semanticEquals(other: TileSetDefinition): Boolean {
+        if (this === other) return true
+        return firstGid == other.firstGid &&
+            name == other.name &&
+            tileWidth == other.tileWidth &&
+            tileHeight == other.tileHeight &&
+            imagePath == other.imagePath &&
+            tileCount == other.tileCount &&
+            columns == other.columns &&
+            spacing == other.spacing &&
+            margin == other.margin &&
+            transparentColor == other.transparentColor &&
+            imageSource == other.imageSource &&
+            tsxSource == other.tsxSource &&
+            imageWidth == other.imageWidth &&
+            imageHeight == other.imageHeight &&
+            blockedTileIds == other.blockedTileIds &&
+            resourcePoolTileIds == other.resourcePoolTileIds &&
+            waterTileIds == other.waterTileIds &&
+            waterBridgeTileIds == other.waterBridgeTileIds &&
+            hoverBlockedTileIds == other.hoverBlockedTileIds &&
+            overCliffBlockedTileIds == other.overCliffBlockedTileIds &&
+            lavaTileIds == other.lavaTileIds &&
+            buildingBlockedTileIds == other.buildingBlockedTileIds &&
+            treeTileIds == other.treeTileIds &&
+            unitTiles == other.unitTiles &&
+            embeddedImageSha256 == other.embeddedImageSha256
+    }
 
     constructor(
         firstGid: Int,
