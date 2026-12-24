@@ -506,6 +506,12 @@ internal class ConstructionBlueprintPool(
             }
             val wTiles = map.widthTiles
             val hTiles = map.heightTiles
+            val pzMask = map.playableZoneMask
+            if (pzMask != null && !pzMask.isFullOpen) {
+                for ((col, row) in cells) {
+                    if (!pzMask.isPlayableCell(col, row)) return true
+                }
+            }
             val knownCells = knowledge?.cells
 
             fun cellKnown(col: Int, row: Int): Boolean {

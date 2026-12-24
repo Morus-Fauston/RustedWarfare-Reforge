@@ -314,8 +314,18 @@ internal class MovementCommandHandoff(
                 if (targetReachable) {
                     val probeDist = minOf(dist, minOf(optMap.tileWidth, optMap.tileHeight).toDouble())
                     val probe = Position(unit.position.x + dx / dist * probeDist, unit.position.y + dy / dist * probeDist)
-                    if (sharedOptTerrain == null ||
-                        PlanningSegmentClearance.allows(context.planningTerrainFor(unit, optMap), unit.position, probe, context.routeRadius(unit))
+                    val airClear = optMovement.type != MovementType.AIR ||
+                        optMap.playableZoneMask == null ||
+                        optMap.playableZoneMask.isFullOpen ||
+                        PlayableZoneAirRouter.isSegmentClear(
+                            unit.position,
+                            target,
+                            PlayableZoneRuntime.effectiveBoundaryRadius(unit),
+                            optMap,
+                            optMap.playableZoneMask,
+                        )
+                    if (airClear && (sharedOptTerrain == null ||
+                            PlanningSegmentClearance.allows(context.planningTerrainFor(unit, optMap), unit.position, probe, context.routeRadius(unit)))
                     ) {
                         unit.updateNavigation { it.withOptimisticSteerTarget(target) }
                     }

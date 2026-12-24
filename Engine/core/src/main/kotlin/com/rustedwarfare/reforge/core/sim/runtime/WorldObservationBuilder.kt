@@ -176,6 +176,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val destroyedBuildingRevision = destroyedLog.revision
         val fogBuildingGhostRevision = fogGhosts.revision
         val cohortMissionRevision = context.currentStepState.cohortMissions.revisionForPlayer(playerId)
+        val playableZoneMask = input.map.playableZoneMask
+        val playableZoneRevision = playableZoneMask?.revision ?: -1L
         val projectorKey = if (filterBySubWorld) "$subWorldId::$playerId" else playerId
         val existingProjector = playerObservationProjectors[projectorKey]
         if (existingProjector != null) {
@@ -192,6 +194,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 destroyedBuildingRevision = destroyedBuildingRevision,
                 fogBuildingGhostRevision = fogBuildingGhostRevision,
                 cohortMissionRevision = cohortMissionRevision,
+                playableZoneRevision = playableZoneRevision,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(
@@ -230,6 +233,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             cohortMissionRevision = cohortMissionRevision,
             ownCohortMissions = context.currentStepState.cohortMissions.summariesForPlayer(playerId),
             ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
+            playableZoneMask = playableZoneMask,
         )
         return projector.observe(frame)
     }
@@ -317,9 +321,11 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val input = checkNotNull(context.rootScenario)
         val incomeMult = activeIncomeMultiplier(input)
         var total = 0.0
-        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { _, unitsMap ->
+        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { wid, unitsMap ->
+            val swMap = context.subWorldCoordinator.scenarioViewFor(wid).map
             for (unit in unitsMap.values) {
                 if (!unit.alive || unit.ownerPlayerId != playerId) continue
+                if (PlayableZoneRuntime.isUnitDormant(unit, unitsMap, swMap)) continue
                 total += unitNetIncomePerSecond(unit, incomeMult)
             }
         }
@@ -425,6 +431,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val blueprintRevision = if (isNeutralSpectator) 0L else blueprintPool.revision
         val destroyedBuildingRevision = if (isNeutralSpectator) 0L else destroyedLog.revision
         val cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revisionForPlayer(viewerPlayerId)
+        val playableZoneMask = input.map.playableZoneMask
+        val playableZoneRevision = playableZoneMask?.revision ?: -1L
         val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
         if (reuseSpectatorCache) {
@@ -442,6 +450,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     blueprintRevision = blueprintRevision,
                     destroyedBuildingRevision = destroyedBuildingRevision,
                     cohortMissionRevision = cohortMissionRevision,
+                    playableZoneRevision = playableZoneRevision,
                 )?.let { return it }
             }
         }
@@ -484,6 +493,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             } else {
                 context.currentStepState.cohortMissions.unitMissionMapForPlayer(viewerPlayerId)
             },
+            playableZoneMask = playableZoneMask,
         )
         val projector = if (reuseSpectatorCache) {
             spectatorFullMapProjectors[cacheKey] ?: PlayerObservationProjector(

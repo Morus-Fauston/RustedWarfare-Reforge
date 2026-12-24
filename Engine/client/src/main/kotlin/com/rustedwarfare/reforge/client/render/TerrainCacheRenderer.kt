@@ -26,6 +26,7 @@ internal class TerrainCacheRenderer(
     private val fogEffectShader = FogEffectShaderHolder()
     private var fogMaskPixmap: Pixmap? = null
     private var fogMaskTexture: Texture? = null
+    private var lockedZoneHatchTexture: Texture? = null
     private var terrainCacheBuilt: Boolean = false
     private var terrainSpriteCache: SpriteCache? = null
     private var terrainChunkIds: IntArray = IntArray(0)
@@ -66,6 +67,7 @@ internal class TerrainCacheRenderer(
                 fogEffectMode, mistTimeSec,
             )
         ) {
+            drawPlayableZoneSteelHatchOverlay(batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow)
             return
         }
         val drawW = (resources.tileWidth * projection.scale).toFloat()
@@ -183,6 +185,124 @@ internal class TerrainCacheRenderer(
             }
         }
         batch.color = Color.WHITE
+        drawPlayableZoneSteelHatchOverlay(batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow)
+    }
+
+    /**
+     * Zero-FBO constructivist dark-steel diagonal hatch mask over non-playable / locked zone cells
+     * plus crisp hazard perimeter edges so locked territory is visually unmistakable from black fog
+     * of war (`ADR-031 §2` / `ENG-P039-005`). Short-circuits in O(1) on standard full-open maps.
+     */
+    private fun drawPlayableZoneSteelHatchOverlay(
+        batch: SpriteBatch,
+        frame: SandboxFrame,
+        minCol: Int,
+        maxCol: Int,
+        minRow: Int,
+        maxRow: Int,
+    ) {
+        val pz = frame.observation.playableZone ?: return
+        if (pz.isFullOpen || Gdx.gl == null) return
+        val hatchTex = ensureLockedZoneHatchTexture()
+        val tileW = resources.tileWidth.toDouble()
+        val tileH = resources.tileHeight.toDouble()
+        val drawW = (tileW * projection.scale).toFloat()
+        val drawH = (tileH * projection.scale).toFloat()
+        if (drawW <= 0f || drawH <= 0f) return
+
+        val previousShader = batch.shader
+        if (previousShader != null) {
+            batch.shader = null
+        }
+        try {
+            batch.color = Color.WHITE
+            val uvPerTile = 1.25f
+            // 1. Run-length batched repeating dark-steel diagonal hatch over every non-playable cell.
+            for (row in minRow..maxRow) {
+                val y = projection.y((row + 1.0) * tileH)
+                val v1 = row * uvPerTile
+                val v2 = (row + 1) * uvPerTile
+                var col = minCol
+                while (col <= maxCol) {
+                    if (pz.isPlayableCell(col, row)) {
+                        col++
+                        continue
+                    }
+                    val runStart = col
+                    while (col <= maxCol && !pz.isPlayableCell(col, row)) {
+                        col++
+                    }
+                    val runCols = col - runStart
+                    val x = projection.x(runStart.toDouble() * tileW)
+                    val u1 = runStart * uvPerTile
+                    val u2 = (runStart + runCols) * uvPerTile
+                    batch.draw(hatchTex, x, y, drawW * runCols, drawH, u1, v2, u2, v1)
+                }
+            }
+            // 2. Constructivist steel-amber hazard border along every playable / non-playable edge.
+            val white = atlases.white
+            val edgeThick = (drawW * 0.14f).coerceIn(2f, 5f)
+            batch.setColor(0.82f, 0.57f, 0.17f, 0.92f)
+            for (row in minRow..maxRow) {
+                val yBottom = projection.y((row + 1.0) * tileH)
+                val yTop = yBottom + drawH
+                for (col in minCol..maxCol) {
+                    if (pz.isPlayableCell(col, row)) continue
+                    val xLeft = projection.x(col.toDouble() * tileW)
+                    val xRight = xLeft + drawW
+                    if (pz.isPlayableCell(col, row - 1)) {
+                        batch.draw(white, xLeft, yTop - edgeThick, drawW, edgeThick)
+                    }
+                    if (pz.isPlayableCell(col, row + 1)) {
+                        batch.draw(white, xLeft, yBottom, drawW, edgeThick)
+                    }
+                    if (pz.isPlayableCell(col - 1, row)) {
+                        batch.draw(white, xLeft, yBottom, edgeThick, drawH)
+                    }
+                    if (pz.isPlayableCell(col + 1, row)) {
+                        batch.draw(white, xRight - edgeThick, yBottom, edgeThick, drawH)
+                    }
+                }
+            }
+            batch.color = Color.WHITE
+        } finally {
+            if (previousShader != null) {
+                batch.shader = previousShader
+            }
+        }
+    }
+
+    private fun ensureLockedZoneHatchTexture(): Texture {
+        lockedZoneHatchTexture?.let { return it }
+        val size = 16
+        val pm = Pixmap(size, size, Pixmap.Format.RGBA8888)
+        try {
+            pm.blending = Pixmap.Blending.None
+            val steelBase = 0x131B24F5
+            val steelDark = 0x0E151CF5
+            val hatchMid = 0x293A4CF5
+            val hatchHighlight = 0x3D546CF5
+            for (py in 0 until size) {
+                for (px in 0 until size) {
+                    val diag = (px + py) and 7
+                    val rgba = when (diag) {
+                        0 -> hatchHighlight
+                        1, 2 -> hatchMid
+                        3 -> steelDark
+                        else -> steelBase
+                    }
+                    pm.drawPixel(px, py, rgba)
+                }
+            }
+            val tex = Texture(pm)
+            tex.setWrap(Texture.TextureWrap.Repeat, Texture.TextureWrap.Repeat)
+            tex.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+            atlases.ownedTextures += tex
+            lockedZoneHatchTexture = tex
+            return tex
+        } finally {
+            pm.dispose()
+        }
     }
 
     private fun syncFogMaskTexture(frame: SandboxFrame): Texture? {
@@ -448,6 +568,7 @@ internal class TerrainCacheRenderer(
         terrainSpriteCacheBuildCount = 0
         fogMaskPixmap = null
         fogMaskTexture = null
+        lockedZoneHatchTexture = null
         return failure
     }
 

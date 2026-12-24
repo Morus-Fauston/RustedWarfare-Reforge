@@ -54,6 +54,16 @@ class MapProjection internal constructor(
         private set
     var worldHeight: Double = worldHeight
         private set
+    var activeMinX: Double = 0.0
+        private set
+    var activeMinY: Double = 0.0
+        private set
+    var activeMaxX: Double = worldWidth
+        private set
+    var activeMaxY: Double = worldHeight
+        private set
+    val activeWorldWidth: Double get() = (activeMaxX - activeMinX).coerceAtLeast(1.0)
+    val activeWorldHeight: Double get() = (activeMaxY - activeMinY).coerceAtLeast(1.0)
     constructor(worldWidth: Double, worldHeight: Double) : this(
         worldWidth = worldWidth,
         worldHeight = worldHeight,
@@ -86,8 +96,8 @@ class MapProjection internal constructor(
             if (!overscrollFenceEnabled) return 1.0
             val bfW = (mapArea.width - sidebarRightInset.coerceAtLeast(0.0)).coerceAtLeast(64.0)
             val bfH = mapArea.height.coerceAtLeast(64.0)
-            val minUiScale = min(bfW / worldWidth, bfH / worldHeight) * MIN_FIT_MARGIN_RATIO
-            return (minUiScale / fitScale).coerceIn(0.02, 1.0)
+            val minUiScale = min(bfW / activeWorldWidth, bfH / activeWorldHeight) * MIN_FIT_MARGIN_RATIO
+            return (minUiScale / fitScale).coerceIn(0.02, maxZoom)
         }
 
     val maxZoom: Double
@@ -136,10 +146,38 @@ class MapProjection internal constructor(
         cancelSmoothZoom()
         worldWidth = nextWorldWidth
         worldHeight = nextWorldHeight
+        activeMinX = 0.0
+        activeMinY = 0.0
+        activeMaxX = nextWorldWidth
+        activeMaxY = nextWorldHeight
         fitScale = baseScale()
         val target = nextCamera ?: MapCamera(Position(worldWidth * 0.5, worldHeight * 0.5), 1.0)
         val z = target.zoom.coerceIn(minZoom, maxZoom)
         camera = MapCamera(clamp(target.center, z), z)
+    }
+
+    /**
+     * Updates the camera's active playable AABB fence (`ENG-P039-005`).
+     * Expanding bounds on `/zone unlock` preserves the exact current camera world center with
+     * zero jump; shrinking bounds or initial focus gently clamps only if the camera sits outside.
+     */
+    internal fun updatePlayableBounds(
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+    ) {
+        val loX = minX.coerceIn(0.0, worldWidth)
+        val hiX = maxX.coerceIn(loX, worldWidth)
+        val loY = minY.coerceIn(0.0, worldHeight)
+        val hiY = maxY.coerceIn(loY, worldHeight)
+        if (loX == activeMinX && loY == activeMinY && hiX == activeMaxX && hiY == activeMaxY) return
+        activeMinX = loX
+        activeMinY = loY
+        activeMaxX = hiX
+        activeMaxY = hiY
+        val nextZoom = camera.zoom.coerceIn(minZoom, maxZoom)
+        camera = MapCamera(clamp(camera.center, nextZoom), nextZoom)
     }
 
     val scale: Double get() = fitScale * camera.zoom
@@ -345,8 +383,8 @@ class MapProjection internal constructor(
             centerOn(worldPos, cancelZoom = cancelZoom)
             return
         }
-        val clampedX = worldPos.x.coerceIn(0.0, worldWidth)
-        val clampedY = worldPos.y.coerceIn(0.0, worldHeight)
+        val clampedX = worldPos.x.coerceIn(activeMinX, activeMaxX)
+        val clampedY = worldPos.y.coerceIn(activeMinY, activeMaxY)
         centerOn(Position(clampedX + (sidebarRightInset * 0.5) / scale, clampedY), cancelZoom = cancelZoom)
     }
 
@@ -361,15 +399,17 @@ class MapProjection internal constructor(
             val nextScale = (fitScale * zoom).coerceAtLeast(1e-6)
             val halfInsetWorld = (sidebarRightInset.coerceAtLeast(0.0) * 0.5) / nextScale
             return Position(
-                position.x.coerceIn(halfInsetWorld, worldWidth + halfInsetWorld),
-                position.y.coerceIn(0.0, worldHeight),
+                position.x.coerceIn(activeMinX + halfInsetWorld, activeMaxX + halfInsetWorld),
+                position.y.coerceIn(activeMinY, activeMaxY),
             )
         }
-        val halfWidth = min(worldWidth / 2, mapArea.width / (fitScale * zoom) / 2)
-        val halfHeight = min(worldHeight / 2, mapArea.height / (fitScale * zoom) / 2)
+        val actW = activeWorldWidth
+        val actH = activeWorldHeight
+        val halfWidth = min(actW / 2.0, mapArea.width / (fitScale * zoom) / 2.0)
+        val halfHeight = min(actH / 2.0, mapArea.height / (fitScale * zoom) / 2.0)
         return Position(
-            position.x.coerceIn(halfWidth, worldWidth - halfWidth),
-            position.y.coerceIn(halfHeight, worldHeight - halfHeight),
+            position.x.coerceIn(activeMinX + halfWidth, activeMaxX - halfWidth),
+            position.y.coerceIn(activeMinY + halfHeight, activeMaxY - halfHeight),
         )
     }
 

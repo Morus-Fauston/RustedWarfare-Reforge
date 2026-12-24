@@ -276,13 +276,36 @@ internal class SandboxGraphics private constructor(
         drawEntities(batch, frame, construction, selectedIds)
     }
 
+    private fun syncPlayableZoneProjection(frame: SandboxFrame) {
+        val activeRes = if (activeSubWorldId == resources.defaultWorldId) {
+            resources
+        } else {
+            resources.subWorldResources[activeSubWorldId] ?: resources
+        }
+        val pz = frame.observation.playableZone?.takeIf { !it.isFullOpen }
+        if (pz != null) {
+            projection.updatePlayableBounds(
+                minX = pz.activeWorldMinX(activeRes.tileWidth),
+                minY = pz.activeWorldMinY(activeRes.tileHeight),
+                maxX = pz.activeWorldMaxX(activeRes.tileWidth),
+                maxY = pz.activeWorldMaxY(activeRes.tileHeight),
+            )
+        } else {
+            projection.updatePlayableBounds(0.0, 0.0, projection.worldWidth, projection.worldHeight)
+        }
+        minimapRenderer.syncPlayableZoneWindow(frame)
+    }
+
     fun drawTerrain(
         batch: SpriteBatch,
         frame: SandboxFrame,
         fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
         paused: Boolean = false,
         deltaSec: Float = 0f,
-    ) = terrainRenderer.drawTerrain(batch, frame, fogEffectMode, paused, deltaSec)
+    ) {
+        syncPlayableZoneProjection(frame)
+        terrainRenderer.drawTerrain(batch, frame, fogEffectMode, paused, deltaSec)
+    }
 
     private fun resolveGhostLayerRegion(typeId: String, slot: UnitImageSlot, weaponName: String?): TextureRegion? = when (slot) {
         UnitImageSlot.BACK -> atlases.backs[typeId]

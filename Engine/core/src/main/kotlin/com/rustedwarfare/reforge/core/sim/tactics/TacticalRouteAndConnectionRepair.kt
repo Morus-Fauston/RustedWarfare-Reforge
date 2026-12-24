@@ -46,6 +46,26 @@ internal class TacticalRouteAndConnectionRepair(
         val terrain = terrains.planningTerrainFor(unit, map)
         val queriedStart = Transport.queryPosition(unit, map, start)
         val radius = terrains.routeRadius(unit)
+        val mask = map.playableZoneMask
+        if (mask != null && !mask.isFullOpen && UnitLocomotion.movement(unit).type == MovementType.AIR) {
+            val airRadius = maxOf(radius, PlayableZoneRuntime.effectiveBoundaryRadius(unit))
+            val airPoints = PlayableZoneAirRouter.routeAirPath(queriedStart, target, airRadius, map)
+            return if (airPoints != null) {
+                TacticalRouteResolution.Ready(
+                    points = airPoints,
+                    preparationNanos = 0L,
+                    searchNanos = 0L,
+                    counters = null,
+                    preservedPrefixCount = 0,
+                )
+            } else {
+                TacticalRouteResolution.Unreachable(
+                    preparationNanos = 0L,
+                    searchNanos = 0L,
+                    counters = null,
+                )
+            }
+        }
         val hull = HullRoute.forUnit(unit, map)
         val prepNanos = if (collectDiagnostics) (System.nanoTime() - prepStart).coerceAtLeast(0L) else 0L
 

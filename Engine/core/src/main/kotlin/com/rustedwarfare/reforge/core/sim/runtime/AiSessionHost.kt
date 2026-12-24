@@ -187,11 +187,15 @@ internal class AiSessionHost(private val context: SimulationContext) {
                 it.ownerPlayerId == pid && (filterWorldId == null || (it.worldId ?: input.defaultWorldId) == filterWorldId)
             }
             val start = if (spawns.isNotEmpty()) {
-                spawns.firstOrNull { isHeadquarters(it.typeId) }?.position
+                spawns.firstOrNull {
+                    isHeadquarters(it.typeId) && PlayableZoneRuntime.isPositionPlayable(it.position, targetMap)
+                }?.position
             } else {
                 val tag = (pid.removePrefix("p").toIntOrNull()?.minus(1)?.takeIf { it >= 0 } ?: seatIdx).toString()
-                targetMap.startingUnits.firstOrNull { it.team == tag && isHeadquarters(it.unitType) }
-                    ?.let { Position(it.worldX, it.worldY) }
+                targetMap.startingUnits.firstOrNull {
+                    it.team == tag && isHeadquarters(it.unitType) &&
+                        PlayableZoneRuntime.isPositionPlayable(Position(it.worldX, it.worldY), targetMap)
+                }?.let { Position(it.worldX, it.worldY) }
             }
             out[pid] = listOfNotNull(start)
         }

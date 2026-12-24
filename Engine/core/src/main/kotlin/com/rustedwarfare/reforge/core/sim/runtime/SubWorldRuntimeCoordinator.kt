@@ -49,10 +49,71 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         subWorldScenarioViews.clear()
         subWorldScenarioViews[normalized.defaultWorldId] = normalized
         mountedScenarioView = normalized
+        context.currentStepState.playableZoneMask = normalized.map.playableZoneMask
     }
 
-    internal fun scenarioViewFor(worldId: String): Scenario =
-        subWorldScenarioViews[worldId] ?: throw KnowledgeException("unknown-sub-world", "Sub-world '$worldId' is not declared")
+    internal fun currentMountedScenarioView(): Scenario? {
+        val mounted = mountedScenarioView ?: return null
+        val state = context.currentStepState
+        if (mounted.map.playableZoneMask === state.playableZoneMask) return mounted
+        val wid = state.activeSubWorldId
+        return updateSubWorldPlayableZoneMask(wid, state.playableZoneMask)
+    }
+
+    internal fun syncViewsWithCurrentState() {
+        val root = rootScenarioRef ?: return
+        val state = context.currentStepState
+        val swMap = state.subWorlds
+        if (swMap == null) {
+            val wid = root.defaultWorldId
+            val current = subWorldScenarioViews[wid]
+            if (current == null || current.map.playableZoneMask !== state.playableZoneMask) {
+                updateSubWorldPlayableZoneMask(wid, state.playableZoneMask)
+            } else {
+                mountedScenarioView = current
+            }
+        } else {
+            for ((wid, slot) in swMap) {
+                val expectedMask = if (wid == state.activeSubWorldId) state.playableZoneMask else slot.state.playableZoneMask
+                val current = subWorldScenarioViews[wid]
+                if (current == null || current.map.playableZoneMask !== expectedMask) {
+                    updateSubWorldPlayableZoneMask(wid, expectedMask)
+                }
+            }
+            mountedScenarioView = subWorldScenarioViews[state.activeSubWorldId] ?: subWorldScenarioViews[root.defaultWorldId]
+        }
+    }
+
+    internal fun scenarioViewFor(worldId: String): Scenario {
+        val current = subWorldScenarioViews[worldId]
+            ?: throw KnowledgeException("unknown-sub-world", "Sub-world '$worldId' is not declared")
+        val state = context.currentStepState
+        val stateMask = if (state.subWorlds != null) {
+            if (worldId == state.activeSubWorldId) state.playableZoneMask else state.subWorlds?.get(worldId)?.state?.playableZoneMask
+        } else {
+            if (worldId == state.activeSubWorldId) state.playableZoneMask else null
+        }
+        if (stateMask !== current.map.playableZoneMask) {
+            return updateSubWorldPlayableZoneMask(worldId, stateMask)
+        }
+        return current
+    }
+
+    internal fun updateSubWorldPlayableZoneMask(
+        worldId: String,
+        nextMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask?,
+    ): Scenario {
+        val root = checkNotNull(rootScenarioRef) { "Simulation is closed" }
+        val baseMap = root.mapForWorld(worldId)
+        val derivedMap = baseMap.withPlayableZoneMask(nextMask)
+        val prevView = subWorldScenarioViews[worldId] ?: root
+        val updatedView = if (prevView.map === derivedMap) prevView else prevView.copy(map = derivedMap)
+        subWorldScenarioViews[worldId] = updatedView
+        if (context.currentStepState.activeSubWorldId == worldId) {
+            mountedScenarioView = updatedView
+        }
+        return updatedView
+    }
 
     internal fun initializeMultiWorld(
         normalized: Scenario,
@@ -82,6 +143,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
             val worldSpawns = checkNotNull(spawnsByWorld[sw.worldId])
             val swView = checkNotNull(subWorldScenarioViews[sw.worldId])
             val inner = StepState(activeSubWorldId = sw.worldId)
+            inner.playableZoneMask = sw.map.playableZoneMask
             inner.spatialIndex.forceStrictHardHull = strictHardHull
             inner.spatialIndex.teamByPlayerId = teamByPlayerId
             inner.flowFields.flowCostModulator = context.flowCostModulator

@@ -36,6 +36,12 @@ sealed interface SandboxCommand {
         val destination: TeleportDestination,
         val deadzoneTiles: Double = SandboxCommands.DEFAULT_TP_DEADZONE_TILES,
     ) : SandboxCommand
+
+    data class Zone(
+        val unlock: Boolean,
+        val worldId: String?,
+        val objectName: String,
+    ) : SandboxCommand
 }
 
 sealed interface SandboxParseResult {
@@ -50,7 +56,8 @@ object SandboxCommands {
     const val HELP = "/help\n/spawn <type> <x> <y> <owner> [heading=<angle>] [state=ready|damaged]\n" +
         "/spawn-batch <alias> <type> <x> <y> <owner> [options] | <alias> …\n" +
         "/credits <player> <+amount|-amount>\n/destroy <unit-id>\n/health <unit-id> <+amount|-amount>\n" +
-        "/tp <unit-id|@[world:]obj> <@[world:]obj|[world] x y> [deadzone=<tiles>]"
+        "/tp <unit-id|@[world:]obj> <@[world:]obj|[world] x y> [deadzone=<tiles>]\n" +
+        "/zone <unlock|lock> <@[world:]obj|[world:]obj>"
     internal const val MAX_BATCH_SIZE = 32
     private val identifier = Regex("[A-Za-z0-9._:-]+")
     private val objectNamePattern = Regex("[A-Za-z0-9._-]+")
@@ -110,6 +117,9 @@ object SandboxCommands {
         }
         if (words[0].value == "/tp") {
             return parseTeleport(text, words)
+        }
+        if (words[0].value == "/zone") {
+            return parseZone(text, words)
         }
         if (words[0].value != "/spawn") return reject("unknown-command", at(0))
         if (words.size < 5) return reject("missing-argument", text.length + 1)
@@ -205,6 +215,34 @@ object SandboxCommands {
             deadzoneTiles = value
         }
         return SandboxParseResult.Parsed(SandboxCommand.Teleport(source, destination, deadzoneTiles))
+    }
+
+    private fun parseZone(text: String, words: List<MatchResult>): SandboxParseResult {
+        fun reject(code: String, position: Int) = SandboxParseResult.Rejected(code, position)
+        fun at(index: Int) = words[index].range.first + 1
+        if (words.size < 3) return reject("missing-argument", text.length + 1)
+        if (words.size > 3) return reject("unexpected-argument", at(3))
+        val unlock = when (words[1].value.lowercase()) {
+            "unlock" -> true
+            "lock" -> false
+            else -> return reject("invalid-zone-operation", at(1))
+        }
+        val rawRef = words[2].value
+        val body = if (rawRef.startsWith('@')) rawRef.substring(1) else rawRef
+        if (body.isEmpty()) return reject("invalid-object-ref", at(2))
+        val colon = body.indexOf(':')
+        val (worldId, objectName) = if (colon < 0) {
+            if (!objectNamePattern.matches(body)) return reject("invalid-object-ref", at(2))
+            null to body
+        } else {
+            val w = body.substring(0, colon)
+            val obj = body.substring(colon + 1)
+            if (w.isEmpty() || obj.isEmpty() || !objectNamePattern.matches(w) || !objectNamePattern.matches(obj)) {
+                return reject("invalid-object-ref", at(2))
+            }
+            w to obj
+        }
+        return SandboxParseResult.Parsed(SandboxCommand.Zone(unlock = unlock, worldId = worldId, objectName = objectName))
     }
 
     internal fun validAlias(value: String): Boolean = value.length <= 64 && identifier.matches(value)

@@ -82,7 +82,11 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
     fun prepareBuildings(views: Map<String, VisionSnapshot>?): BuildingCommit? {
         val old = stepRuntime.currentStepState.buildingTerrain ?: return null
         val input = checkNotNull(stepRuntime.currentScenario)
-        val truth = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, old)
+        val activeUnitsForBuildings = PlayableZoneRuntime.activeUnitsForBuildingTerrain(
+            input.map,
+            stepRuntime.currentStepState.units,
+        )
+        val truth = BuildingTerrain.fromLive(input.map, activeUnitsForBuildings, old)
         val liveEntries = truth.liveEntries
         if (truth === old && liveEntries.isEmpty() && stepRuntime.currentStepState.buildingKnowledge.size == input.players.size) {
             var allEmpty = true
@@ -284,6 +288,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             var anyDiff = false
             for (unit in stepRuntime.currentStepState.units.values) {
                 if (!unit.alive || unit.carriedBy != null) continue
+                if (PlayableZoneRuntime.isUnitDormant(unit, stepRuntime.currentStepState.units, input.map)) continue
                 val radius = MatchRuleEngine.effectiveFogSightRange(unit)
                 if (radius <= 0) continue
                 val entry = resolveUnitQuantizedVision(unit, radius, geometry, state.activeSubWorldId)
@@ -306,6 +311,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         sourceIds.clear()
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
+            if (PlayableZoneRuntime.isUnitDormant(unit, stepRuntime.currentStepState.units, input.map)) continue
             val radius = MatchRuleEngine.effectiveFogSightRange(unit)
             if (radius <= 0) continue
             val entry = resolveUnitQuantizedVision(unit, radius, geometry, state.activeSubWorldId)
@@ -479,9 +485,10 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
     fun visionFor(playerId: String): VisionSnapshot? = stepRuntime.currentStepState.automaticVisionSnapshots?.getValue(playerId)
 
     fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean {
-        val view = visionFor(playerId) ?: return true
         val map = checkNotNull(stepRuntime.currentScenario).map
         val position = Transport.queryPosition(storedPosition, nativeTransportPlacement, map)
+        if (!PlayableZoneRuntime.isPositionPlayable(position, map)) return false
+        val view = visionFor(playerId) ?: return true
         if (!MapBounds.contains(
                 map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight,

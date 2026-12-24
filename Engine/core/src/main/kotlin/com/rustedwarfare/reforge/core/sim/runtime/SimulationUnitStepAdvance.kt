@@ -57,6 +57,10 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         buildingChangedForPhasing: Boolean,
         loopTimers: LongArray?,
     ) {
+        if (PlayableZoneRuntime.isUnitDormant(unit, context.units, currentScenario.map)) {
+            return
+        }
+        val posAtStepStart = unit.position
         val attachment = unit.attachment
         if (attachment != null) {
             advanceAttachedChildUnit(unit, attachment, currentScenario, step, hasMultipleAliveOwners)
@@ -190,18 +194,43 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             context.combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
             context.commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
         } else if (!fourLegged && !holdShowcasePose) {
-            context.movementPlanning.updateUnit(
-                unit,
-                currentScenario.map,
-                step.delta,
-                step.stepIndex,
-                candidate,
-                passageWaiting = unit.unitId in passageWaiting,
-                departureWaiting = unit.unitId in seaDepartureWaiting,
-            )
+            val airIntermediateTarget = PlayableZoneRuntime.advanceAirCorridorWaypoint(unit, currentScenario.map)
+            if (airIntermediateTarget != null) {
+                val savedNavTarget = unit.moveTarget
+                val savedTasks = unit.taskQueue
+                unit.updateNavigation { it.copy(moveTarget = airIntermediateTarget) }
+                context.movementPlanning.updateUnit(
+                    unit,
+                    currentScenario.map,
+                    step.delta,
+                    step.stepIndex,
+                    candidate,
+                    passageWaiting = unit.unitId in passageWaiting,
+                    departureWaiting = unit.unitId in seaDepartureWaiting,
+                )
+                if (savedNavTarget != null && unit.pathPoints.size > 1) {
+                    unit.updateNavigation { it.copy(moveTarget = savedNavTarget) }
+                    if (unit.taskQueue !== savedTasks && unit.taskQueue.size < savedTasks.size) {
+                        unit.taskQueue = savedTasks
+                    }
+                }
+            } else {
+                context.movementPlanning.updateUnit(
+                    unit,
+                    currentScenario.map,
+                    step.delta,
+                    step.stepIndex,
+                    candidate,
+                    passageWaiting = unit.unitId in passageWaiting,
+                    departureWaiting = unit.unitId in seaDepartureWaiting,
+                )
+            }
         }
         advanceUnitPosesAndPostWork(unit, currentScenario, step, economicBuilding, factoryWork, avoidPoseT0, loopTimers)
         FormationHoldCoordinator.stepHoldReturn(context, unit, currentScenario, step, candidate.state)
+        if (unit.alive && unit.carriedBy == null && unit.attachment == null && unit.definition.building == null) {
+            PlayableZoneRuntime.enforceHardBoundary(unit, currentScenario.map, posAtStepStart, context.spatialIndex)
+        }
     }
 
     private fun advanceAttachedChildUnit(

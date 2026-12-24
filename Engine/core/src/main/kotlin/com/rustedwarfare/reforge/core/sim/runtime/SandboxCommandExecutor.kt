@@ -53,6 +53,11 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                 command.position,
                 command.heading,
                 definition.movementCollision,
+            ) || !PlayableZoneRuntime.isHullPlayable(
+                command.position,
+                command.heading,
+                definition.movementCollision,
+                input.map,
             )
         ) return rejected("invalid-placement")
         if (definition.building?.requiresResourcePool != true && definition.movement.type != MovementType.AIR &&
@@ -98,6 +103,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                     is SandboxCommand.SpawnBatch -> results += applySandboxBatch(request, command, step.stepIndex)
                     is SandboxCommand.ProjectileBatch -> results += applySandboxProjectiles(request, command, step.stepIndex)
                     is SandboxCommand.Teleport -> results += applySandboxTeleport(request, command, step.stepIndex)
+                    is SandboxCommand.Zone -> results += applySandboxZone(request, command, step.stepIndex)
                     is SandboxCommand.Spawn -> {
                         val root = checkNotNull(context.rootScenario)
                         val targetWid = request.defaultSubWorldId ?: root.defaultWorldId
@@ -376,6 +382,41 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             stepIndex,
             unitId = queued.keys.singleOrNull(),
             generated = Collections.unmodifiableMap(queued),
+        )
+    }
+
+    private fun applySandboxZone(
+        request: SandboxCommandRequest,
+        command: SandboxCommand.Zone,
+        stepIndex: Long,
+    ): SandboxCommandReceipt {
+        fun rejected(code: String) = SandboxCommandReceipt(
+            request.sequence,
+            request.generation,
+            context.world.id,
+            SandboxCommandStatus.REJECTED,
+            command,
+            stepIndex,
+            code = code,
+        )
+        val root = checkNotNull(context.rootScenario)
+        val targetWid = command.worldId ?: request.defaultSubWorldId ?: root.defaultWorldId
+        val sw = root.subWorld(targetWid) ?: return rejected("unknown-sub-world")
+        val obj = sw.map.findMapObjectByName(command.objectName) ?: return rejected("unknown-object")
+        if (!com.rustedwarfare.reforge.core.content.PlayableZoneMask.isSupportedZoneShape(obj.shape)) {
+            return rejected("invalid-zone-shape")
+        }
+        context.currentStepState.pendingZoneMutations.add(
+            PendingZoneMutation(worldId = targetWid, objectName = command.objectName, unlock = command.unlock),
+        )
+        return SandboxCommandReceipt(
+            request.sequence,
+            request.generation,
+            context.world.id,
+            SandboxCommandStatus.APPLIED,
+            command,
+            stepIndex,
+            unitId = "$targetWid:${command.objectName}",
         )
     }
 

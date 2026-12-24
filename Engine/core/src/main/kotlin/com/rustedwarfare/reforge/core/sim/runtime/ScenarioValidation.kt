@@ -826,9 +826,14 @@ internal object ScenarioValidation {
             spawnDefinition.fixedUnderwaterTarget?.let { fixed ->
                 if (spawn.height != fixed.height) return SimulationError("invalid-spawn", "Fixed underwater target height must match its explicit profile")
             }
+            val terrainCheckMap = if (spawnMap.playableZoneMask != null && !spawnMap.playableZoneMask.isFullOpen) {
+                spawnMap.withPlayableZoneMask(null)
+            } else {
+                spawnMap
+            }
             if (!spawn.heading.isFinite() || !spawn.height.isFinite() ||
                 (!resourceBuilding && spawnDefinition.movement.type != MovementType.AIR &&
-                    CenterTerrain.intersects(spawnMap, p, spawnDefinition.foundationMovementType))) {
+                    CenterTerrain.intersects(terrainCheckMap, p, spawnDefinition.foundationMovementType))) {
                 return SimulationError("invalid-spawn", "Unit '${spawn.unitId}' heading must be finite and spawn outside blocked terrain")
             }
             if (spawnDefinition.mech != null) try {

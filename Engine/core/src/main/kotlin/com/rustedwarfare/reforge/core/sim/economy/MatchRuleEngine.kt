@@ -209,7 +209,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             ) {
                 prev
             } else {
-                BuildingTerrain.fromLive(input.map, st.units.values, prev).also {
+                BuildingTerrain.fromLive(
+                    input.map,
+                    PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, st.units),
+                    prev,
+                ).also {
                     st.buildingTerrain = it
                     buildingTerrainSyncedStep = step.stepIndex
                     buildingTerrainSyncedState = st
@@ -267,7 +271,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 for (cid in cargoIds) stepRuntime.currentStepState.units[cid]?.let(stepRuntime.currentStepState.spatialIndex::relocate)
             }
             stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.remove(id)
-            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
+            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(
+                input.map,
+                PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, stepRuntime.currentStepState.units),
+                checkNotNull(stepRuntime.currentStepState.buildingTerrain),
+            )
         }
         change.created?.let { created ->
             finalizeConstructedUnit(created, worker, buildHeadBlueprintId, input)
@@ -309,7 +317,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     ) {
         val state = stepRuntime.currentStepState
         state.buildingTerrain?.let { prev ->
-            state.buildingTerrain = BuildingTerrain.fromLive(input.map, state.units.values, prev)
+            state.buildingTerrain = BuildingTerrain.fromLive(
+                input.map,
+                PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, state.units),
+                prev,
+            )
         }
         val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
         if (state.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {

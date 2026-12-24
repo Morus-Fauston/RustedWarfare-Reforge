@@ -30,6 +30,60 @@ data class CoreConstructionPreview(
 )
 
 /**
+ * Immutable read-only projection of a sub-world's active [com.rustedwarfare.reforge.core.content.PlayableZoneMask]
+ * exposed on [PlayerObservation] (`ADR-031 §2` / `ENG-P039-005`).
+ *
+ * `null` on standard full-open rectangular maps with empty `initialZones`.
+ */
+class PlayableZoneObservation internal constructor(
+    val widthTiles: Int,
+    val heightTiles: Int,
+    private val activeMask: BooleanArray,
+    val activeMinCol: Int,
+    val activeMinRow: Int,
+    val activeMaxCol: Int,
+    val activeMaxRow: Int,
+    val revision: Long,
+    val isFullOpen: Boolean,
+) {
+    val cellCount: Int get() = activeMask.size
+
+    fun isPlayableCell(col: Int, row: Int): Boolean {
+        if (col !in 0 until widthTiles || row !in 0 until heightTiles) return false
+        return activeMask[row * widthTiles + col]
+    }
+
+    fun isPlayableIndex(index: Int): Boolean = index in activeMask.indices && activeMask[index]
+
+    fun activeWorldMinX(tileWidth: Int): Double = activeMinCol.toDouble() * tileWidth
+    fun activeWorldMinY(tileHeight: Int): Double = activeMinRow.toDouble() * tileHeight
+    fun activeWorldMaxX(tileWidth: Int): Double = (activeMaxCol + 1).toDouble() * tileWidth
+    fun activeWorldMaxY(tileHeight: Int): Double = (activeMaxRow + 1).toDouble() * tileHeight
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is PlayableZoneObservation &&
+                widthTiles == other.widthTiles &&
+                heightTiles == other.heightTiles &&
+                revision == other.revision &&
+                activeMinCol == other.activeMinCol &&
+                activeMinRow == other.activeMinRow &&
+                activeMaxCol == other.activeMaxCol &&
+                activeMaxRow == other.activeMaxRow &&
+                isFullOpen == other.isFullOpen &&
+                activeMask.contentEquals(other.activeMask)
+            )
+
+    override fun hashCode(): Int {
+        var result = widthTiles
+        result = 31 * result + heightTiles
+        result = 31 * result + revision.hashCode()
+        result = 31 * result + activeMask.contentHashCode()
+        return result
+    }
+}
+
+/**
  * Fog-filtered static & player-known terrain mask backing [PlayerObservation]'s safe resource-pool,
  * terrain, and construction-preview queries. Unexplored cells (`!known`) physically store `0` so
  * unseen `MapDefinition` truth is never retained inside a player observation object graph.
@@ -337,6 +391,7 @@ class PlayerObservation internal constructor(
     ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
     cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
     val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    val playableZone: PlayableZoneObservation? = null,
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
@@ -581,8 +636,13 @@ class PlayerObservation internal constructor(
                 blocked = true
             }
         }
+        val pz = playableZone
         for ((col, row) in candidate) {
             if (col !in 0 until wTiles || row !in 0 until hTiles) {
+                blocked = true
+                continue
+            }
+            if (pz != null && !pz.isFullOpen && !pz.isPlayableCell(col, row)) {
                 blocked = true
                 continue
             }

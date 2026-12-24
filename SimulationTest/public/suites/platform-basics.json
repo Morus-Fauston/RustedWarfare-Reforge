@@ -114,7 +114,8 @@
       "com.rustedwarfare.reforge.client.TacticalRangeAndGhostZeroAllocTest",
       "com.rustedwarfare.reforge.client.TilesetNoSizeLockAndPreviewTest",
       "com.rustedwarfare.reforge.client.MapPackageCatalogAndZeroDrawIoTest",
-      "com.rustedwarfare.reforge.client.MultiWorldHudAndControlGroupChaseTest"
+      "com.rustedwarfare.reforge.client.MultiWorldHudAndControlGroupChaseTest",
+      "com.rustedwarfare.reforge.client.PlayableZoneCameraMinimapAndHatchTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

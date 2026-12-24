@@ -341,8 +341,13 @@ internal object Transport {
         val blocking = map.blockingFor(UnitLocomotion.movement(passenger).type)
         return candidates.firstNotNullOfOrNull { (px, py) ->
             val column = (px / map.tileWidth).toInt(); val row = (py / map.tileHeight).toInt()
-            if (column in 0 until map.widthTiles && row in 0 until map.heightTiles && !blocking.isBlocked(column, row))
-                Position(px.toDouble(), py.toDouble()).takeIf(acceptsPosition) else null
+            val candidatePos = Position(px.toDouble(), py.toDouble())
+            if (column in 0 until map.widthTiles && row in 0 until map.heightTiles &&
+                !blocking.isBlocked(column, row) &&
+                PlayableZoneRuntime.isPositionPlayable(candidatePos, map)
+            ) {
+                candidatePos.takeIf(acceptsPosition)
+            } else null
         }
     }
 

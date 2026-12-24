@@ -635,6 +635,7 @@ internal object EndOfTickTransferMailbox {
             if (!pos.x.isFinite() || !pos.y.isFinite()) return false
             if (!isWithinSearchConstraint(pos)) return false
             if (!MapBounds.containsHull(dstMap, pos, unit.heading, unit.definition.movementCollision)) return false
+            if (!PlayableZoneRuntime.isHullPlayable(pos, unit.heading, unit.definition.movementCollision, dstMap)) return false
             if (unit.attachmentIds.isNotEmpty() &&
                 !UnitAttachments.containsAdjustedSlots(srcUnits, unit, dstMap, pos)
             ) return false

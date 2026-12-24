@@ -13,9 +13,24 @@ internal class Minimap(val worldWidth: Double, val worldHeight: Double,
               initialArea: MapArea = MapArea(752.0, 456.0, 176.0, 112.0)) {
     var area: MapArea = initialArea
         private set
+    var viewMinX: Double = 0.0
+        private set
+    var viewMinY: Double = 0.0
+        private set
+    var viewWidth: Double = worldWidth
+        private set
+    var viewHeight: Double = worldHeight
+        private set
 
     fun updateArea(newArea: MapArea) {
         area = newArea
+    }
+
+    fun updateActiveWorldWindow(minX: Double, minY: Double, width: Double, height: Double) {
+        viewMinX = minX.coerceIn(0.0, worldWidth)
+        viewMinY = minY.coerceIn(0.0, worldHeight)
+        viewWidth = width.coerceIn(1.0, (worldWidth - viewMinX).coerceAtLeast(1.0))
+        viewHeight = height.coerceIn(1.0, (worldHeight - viewMinY).coerceAtLeast(1.0))
     }
 
     companion object {
@@ -77,9 +92,11 @@ internal class Minimap(val worldWidth: Double, val worldHeight: Double,
         if (!x.isFinite() || !y.isFinite()) return null
         if (!dragging && (x < area.left || x >= area.left + area.width ||
                 y <= area.bottom || y > area.bottom + area.height)) return null
-        return Position(((x - area.left) / area.width * worldWidth).coerceIn(0.0, worldWidth),
-            ((area.bottom + area.height - y) / area.height * worldHeight).coerceIn(0.0, worldHeight))
+        return Position(
+            (viewMinX + (x - area.left) / area.width * viewWidth).coerceIn(viewMinX, viewMinX + viewWidth),
+            (viewMinY + (area.bottom + area.height - y) / area.height * viewHeight).coerceIn(viewMinY, viewMinY + viewHeight),
+        )
     }
-    fun x(worldX: Double): Float = (area.left + worldX / worldWidth * area.width).toFloat()
-    fun y(worldY: Double): Float = (area.bottom + area.height - worldY / worldHeight * area.height).toFloat()
+    fun x(worldX: Double): Float = (area.left + (worldX - viewMinX) / viewWidth * area.width).toFloat()
+    fun y(worldY: Double): Float = (area.bottom + area.height - (worldY - viewMinY) / viewHeight * area.height).toFloat()
 }

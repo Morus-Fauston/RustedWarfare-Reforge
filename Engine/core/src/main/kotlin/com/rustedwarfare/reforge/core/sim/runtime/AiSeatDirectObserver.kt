@@ -42,6 +42,7 @@ internal class AiSeatDirectObserver(
         if (vision == null || !vision.isEmpty()) {
             for (u in stateUnits.values) {
                 if (u.reclaimed || u.carriedBy != null) continue
+                if (PlayableZoneRuntime.isUnitDormant(u, stateUnits, map)) continue
                 val queryPos = if (u.nativeTransportPlacement) {
                     Transport.queryPosition(u.position, true, map)
                 } else {
@@ -162,6 +163,7 @@ internal class AiSeatDirectObserver(
             cohortMissions = state.cohortMissions.summariesForPlayer(playerId),
             ownUnitCohortMissionIds = state.cohortMissions.unitMissionMapForPlayer(playerId),
             cohortMissionEvents = cohortEvents,
+            playableZoneMask = map.playableZoneMask,
         )
     }
 

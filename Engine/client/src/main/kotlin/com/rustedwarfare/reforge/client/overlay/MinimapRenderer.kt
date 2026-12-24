@@ -33,6 +33,17 @@ internal class MinimapRenderer(
     private var minimapTexture: Texture? = null
     private var minimapSync: MinimapTextureSync? = null
     private val strategicCircleScratch = FloatArray(72 * 4)
+    private var lastScreenW: Int = 0
+    private var lastScreenH: Int = 0
+    private var lastStageW: Float = 0f
+    private var lastStageH: Float = 0f
+    private var lastDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP
+    private var lastSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    private var lastPlayableRevision: Long = Long.MIN_VALUE
+    private var lastActiveMinCol: Int = -1
+    private var lastActiveMinRow: Int = -1
+    private var lastActiveMaxCol: Int = -1
+    private var lastActiveMaxRow: Int = -1
 
     private val resourcePoolFlags: BooleanArray = run {
         val count = resources.widthTiles * resources.heightTiles
@@ -58,13 +69,31 @@ internal class MinimapRenderer(
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
     ) {
         if (screenWidth <= 0 || screenHeight <= 0 || stageWidth <= 0f || stageHeight <= 0f) return
-        val pxPerUnitX = screenWidth.toDouble() / stageWidth.toDouble()
-        val pxPerUnitY = screenHeight.toDouble() / stageHeight.toDouble()
+        lastScreenW = screenWidth
+        lastScreenH = screenHeight
+        lastStageW = stageWidth
+        lastStageH = stageHeight
+        lastDock = minimapDock
+        lastSafeInsets = safeInsets
+        recomputeAspectLayout()
+    }
+
+    private fun recomputeAspectLayout() {
+        val activeW = minimap.viewWidth.coerceAtLeast(1.0)
+        val activeH = minimap.viewHeight.coerceAtLeast(1.0)
+        if (lastScreenW <= 0 || lastScreenH <= 0 || lastStageW <= 0f || lastStageH <= 0f) {
+            minimap.updateArea(Minimap.fitCentered(minimapWellArea, activeW, activeH))
+            return
+        }
+        val pxPerUnitX = lastScreenW.toDouble() / lastStageW.toDouble()
+        val pxPerUnitY = lastScreenH.toDouble() / lastStageH.toDouble()
         val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(
-            (stageWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
+            (lastStageW - lastSafeInsets.left.coerceAtLeast(0f) - lastSafeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
         )
+        // Keep the minimap well height synchronized with HudSidebarProjection (full map world dims)
+        // so dynamic active AABB aspect changes never intrude into the credits bar below the well.
         val wellH = HudSidebarProjection.minimapHeightRef(projection.worldWidth, projection.worldHeight, sideW)
-        val rect = HudOverlayLayoutEngine.computeMinimapRect(stageWidth, stageHeight, sideW, wellH, minimapDock, safeInsets)
+        val rect = HudOverlayLayoutEngine.computeMinimapRect(lastStageW, lastStageH, sideW, wellH, lastDock, lastSafeInsets)
         val wellBounds = MapArea(
             left = rect.x.toDouble(),
             bottom = rect.y.toDouble(),
@@ -72,7 +101,33 @@ internal class MinimapRenderer(
             height = rect.height.toDouble(),
         )
         minimapWellArea = wellBounds
-        minimap.updateArea(Minimap.fitCentered(wellBounds, projection.worldWidth, projection.worldHeight, pxPerUnitX, pxPerUnitY))
+        minimap.updateArea(Minimap.fitCentered(wellBounds, activeW, activeH, pxPerUnitX, pxPerUnitY))
+    }
+
+    internal fun syncPlayableZoneWindow(frame: SandboxFrame) {
+        val pz = frame.observation.playableZone?.takeIf { !it.isFullOpen }
+        val rev = pz?.revision ?: -1L
+        val minC = pz?.activeMinCol ?: 0
+        val minR = pz?.activeMinRow ?: 0
+        val maxC = pz?.activeMaxCol ?: (resources.widthTiles - 1).coerceAtLeast(0)
+        val maxR = pz?.activeMaxRow ?: (resources.heightTiles - 1).coerceAtLeast(0)
+        if (rev == lastPlayableRevision &&
+            minC == lastActiveMinCol && minR == lastActiveMinRow &&
+            maxC == lastActiveMaxCol && maxR == lastActiveMaxRow
+        ) {
+            return
+        }
+        lastPlayableRevision = rev
+        lastActiveMinCol = minC
+        lastActiveMinRow = minR
+        lastActiveMaxCol = maxC
+        lastActiveMaxRow = maxR
+        val winMinX = minC.toDouble() * resources.tileWidth
+        val winMinY = minR.toDouble() * resources.tileHeight
+        val winW = ((maxC - minC + 1).coerceAtLeast(1)).toDouble() * resources.tileWidth
+        val winH = ((maxR - minR + 1).coerceAtLeast(1)).toDouble() * resources.tileHeight
+        minimap.updateActiveWorldWindow(winMinX, winMinY, winW, winH)
+        recomputeAspectLayout()
     }
 
     private fun ensureMinimapSync(): MinimapTextureSync = minimapSync ?: MinimapTextureSync(
@@ -124,8 +179,10 @@ internal class MinimapRenderer(
         isAlliedProvider: (String) -> Boolean = { false },
         strategicProjections: List<MinimapStrategicProjection> = emptyList(),
     ) {
+        syncPlayableZoneWindow(frame)
         val area = minimap.area
         val well = minimapWellArea
+        val activePz = frame.observation.playableZone?.takeIf { !it.isFullOpen }
         if (batch != null) {
             val tex = syncMinimapTexture(frame)
             val white = atlases.white
@@ -134,7 +191,27 @@ internal class MinimapRenderer(
             batch.draw(white, well.left.toFloat(), well.bottom.toFloat(), well.width.toFloat(), well.height.toFloat())
             if (tex != null) {
                 batch.color = Color.WHITE
-                batch.draw(tex, area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
+                if (activePz != null) {
+                    val srcX = activePz.activeMinCol.coerceIn(0, (resources.widthTiles - 1).coerceAtLeast(0))
+                    val srcY = activePz.activeMinRow.coerceIn(0, (resources.heightTiles - 1).coerceAtLeast(0))
+                    val srcW = (activePz.activeMaxCol - activePz.activeMinCol + 1).coerceIn(1, (resources.widthTiles - srcX).coerceAtLeast(1))
+                    val srcH = (activePz.activeMaxRow - activePz.activeMinRow + 1).coerceIn(1, (resources.heightTiles - srcY).coerceAtLeast(1))
+                    batch.draw(
+                        tex,
+                        area.left.toFloat(),
+                        area.bottom.toFloat(),
+                        area.width.toFloat(),
+                        area.height.toFloat(),
+                        srcX,
+                        srcY,
+                        srcW,
+                        srcH,
+                        false,
+                        false,
+                    )
+                } else {
+                    batch.draw(tex, area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
+                }
             }
             val units = frame.observation.units
             var lastRgb = Int.MIN_VALUE
@@ -212,8 +289,8 @@ internal class MinimapRenderer(
         }
         shapes.begin(ShapeRenderer.ShapeType.Line)
         // Clipped strategic facility range/sight projections inside minimap viewport
-        if (strategicProjections.isNotEmpty() && projection.worldWidth > 0.0 && area.width > 2.0 && area.height > 2.0) {
-            val scaleX = (area.width / projection.worldWidth).toFloat()
+        if (strategicProjections.isNotEmpty() && minimap.viewWidth > 0.0 && area.width > 2.0 && area.height > 2.0) {
+            val scaleX = (area.width / minimap.viewWidth).toFloat()
             val minX = area.left.toFloat() + 1f
             val minY = area.bottom.toFloat() + 1f
             val maxX = (area.left + area.width).toFloat() - 1f

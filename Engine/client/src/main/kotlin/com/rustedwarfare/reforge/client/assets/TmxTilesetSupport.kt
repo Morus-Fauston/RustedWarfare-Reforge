@@ -214,6 +214,12 @@ internal object TmxSkirmishScenarioBuilder {
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
         }
 
+        val pzMask = map.playableZoneMask
+        val spawnCheckMap = if (pzMask != null && !pzMask.isFullOpen) {
+            map.withPlayableZoneMask(null)
+        } else {
+            map
+        }
         var nextIndex = 1
         for (declared in orderedDeclared) {
             val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
@@ -224,7 +230,7 @@ internal object TmxSkirmishScenarioBuilder {
             val def = definitions.getValue(resolvedType)
             val ownerId = ensurePlayer(declared.team)
             val position = findValidSpawnPosition(
-                map = map,
+                map = spawnCheckMap,
                 def = def,
                 desired = Position(declared.worldX, declared.worldY),
                 occupied = occupiedBuildingCells,
@@ -372,6 +378,12 @@ internal object TmxSkirmishScenarioBuilder {
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
         }
 
+        val pzMask = map.playableZoneMask
+        val spawnCheckMap = if (pzMask != null && !pzMask.isFullOpen) {
+            map.withPlayableZoneMask(null)
+        } else {
+            map
+        }
         if (config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
             for (declared in orderedDeclared) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
@@ -383,7 +395,7 @@ internal object TmxSkirmishScenarioBuilder {
                 }
                 val def = definitions.getValue(resolvedType)
                 val position = findValidSpawnPosition(
-                    map = map,
+                    map = spawnCheckMap,
                     def = def,
                     desired = Position(declared.worldX, declared.worldY),
                     occupied = occupiedBuildingCells,

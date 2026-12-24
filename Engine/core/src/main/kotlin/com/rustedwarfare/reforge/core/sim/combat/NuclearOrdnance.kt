@@ -66,6 +66,7 @@ internal object NuclearOrdnance {
         ledger: ProductionLedger,
         target: Position?,
         nukesEnabled: Boolean = true,
+        map: MapDefinition? = null,
     ): OrdnanceChange {
         fun reject(code: String) = OrdnanceChange(ledger, SimulationError(code, "Nuclear action rejected: $code"))
         val kind = checkNotNull(unit.definition.nuclearSilo).kind
@@ -94,6 +95,8 @@ internal object NuclearOrdnance {
         if (target == null) return reject("missing-action-target")
         if (!target.x.isFinite() || !target.y.isFinite() || !target.x.toFloat().isFinite() || !target.y.toFloat().isFinite())
             return reject("invalid-action-target")
+        if (map != null && !PlayableZoneRuntime.isPositionPlayable(target, map))
+            return reject("target-outside-playable-zone")
         val distance = GroundMath.square(unit.position.x.toFloat(), unit.position.y.toFloat(), target.x.toFloat(), target.y.toFloat())
         if (!distance.isFinite() || distance < 260f * 260f || distance > 9999f * 9999f) return reject("action-target-out-of-range")
         if (state.ammo == 0) return reject("insufficient-ammo")

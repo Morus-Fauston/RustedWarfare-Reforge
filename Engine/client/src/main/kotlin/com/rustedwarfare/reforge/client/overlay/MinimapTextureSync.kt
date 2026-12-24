@@ -32,6 +32,7 @@ internal class MinimapTextureSync(
         private set
     private var lastKnowledge: KnowledgeSnapshot? = null
     private var lastNoFogGroundDone: Boolean = false
+    private var lastPlayableZoneRevision: Long = Long.MIN_VALUE
 
     var lastScanCellVisits: Int = 0
         private set
@@ -54,8 +55,11 @@ internal class MinimapTextureSync(
             return false
         }
         val knowledge = frame.knowledge
+        val pz = frame.observation.playableZone?.takeIf { !it.isFullOpen }
+        val pzRev = pz?.revision ?: -1L
+        val pzChanged = pzRev != lastPlayableZoneRevision
         if (knowledge == null) {
-            if (initialized && lastNoFogGroundDone && lastKnowledge == null && !frame.isExplicitSyntheticTerrain) {
+            if (!pzChanged && initialized && lastNoFogGroundDone && lastKnowledge == null && !frame.isExplicitSyntheticTerrain) {
                 if (frame.isCellKnownAt(0) && frame.isCellVisibleAt(0)) {
                     val sampleGid0 = frame.cellGroundGidAt(0)?.let(GroundRules::stripFlipFlags) ?: 0
                     if (gidCache[0] == sampleGid0) {
@@ -68,8 +72,10 @@ internal class MinimapTextureSync(
             var visits = 0
             for (idx in 0 until cellCount) {
                 visits++
-                val known = frame.isCellKnownAt(idx)
+                val locked = pz != null && !pz.isPlayableIndex(idx)
+                val known = !locked && frame.isCellKnownAt(idx)
                 val stateByte: Byte = when {
+                    locked -> STATE_LOCKED_ZONE
                     !known -> STATE_UNEXPLORED
                     frame.isCellVisibleAt(idx) -> STATE_VISIBLE
                     else -> STATE_EXPLORED_DIM
@@ -80,13 +86,14 @@ internal class MinimapTextureSync(
             initialized = true
             lastKnowledge = null
             lastNoFogGroundDone = true
+            lastPlayableZoneRevision = pzRev
             lastScanCellVisits = visits
             fullSyncCount++
             return dirty
         }
 
         val prev = lastKnowledge
-        if (initialized && prev != null &&
+        if (!pzChanged && initialized && prev != null &&
             prev.worldId == knowledge.worldId &&
             prev.playerId == knowledge.playerId &&
             prev.width == knowledge.width &&
@@ -103,7 +110,7 @@ internal class MinimapTextureSync(
             var visits = 0
             knowledge.forEachCellChangeFrom(prev) { idx, cell ->
                 visits++
-                if (updateFromKnowledgeCell(idx, cell, onPixelDirty)) {
+                if (updateFromKnowledgeCell(idx, cell, pz, onPixelDirty)) {
                     dirty = true
                 }
             }
@@ -118,13 +125,14 @@ internal class MinimapTextureSync(
         var visits = 0
         for (idx in 0 until cellCount) {
             visits++
-            if (updateFromKnowledgeCell(idx, knowledge.cellAt(idx), onPixelDirty)) {
+            if (updateFromKnowledgeCell(idx, knowledge.cellAt(idx), pz, onPixelDirty)) {
                 dirty = true
             }
         }
         initialized = true
         lastKnowledge = knowledge
         lastNoFogGroundDone = false
+        lastPlayableZoneRevision = pzRev
         lastScanCellVisits = visits
         fullSyncCount++
         return dirty
@@ -133,8 +141,12 @@ internal class MinimapTextureSync(
     private fun updateFromKnowledgeCell(
         index: Int,
         cell: CellKnowledge,
+        pz: com.rustedwarfare.reforge.core.sim.PlayableZoneObservation?,
         onPixelDirty: ((col: Int, row: Int, rgba: Int) -> Unit)?,
     ): Boolean {
+        if (pz != null && !pz.isPlayableIndex(index)) {
+            return updateCell(index, STATE_LOCKED_ZONE, 0, onPixelDirty)
+        }
         val rawGid = cell.lastKnownGroundGid
         val stateByte: Byte = when {
             rawGid == null -> STATE_UNEXPLORED
@@ -154,8 +166,11 @@ internal class MinimapTextureSync(
         if (stateCache[index] == stateByte && gidCache[index] == cleanGid) return false
         stateCache[index] = stateByte
         gidCache[index] = cleanGid
+        val col = index % widthTiles
+        val row = index / widthTiles
         val rgba = when (stateByte) {
             STATE_UNEXPLORED -> RGBA_UNEXPLORED
+            STATE_LOCKED_ZONE -> if (((col + row) and 1) == 0) RGBA_LOCKED_STEEL_STRIPE else RGBA_LOCKED_STEEL_DARK
             else -> {
                 val full = if (fullRgbaGidCache[index] == cleanGid) {
                     fullRgbaCache[index]
@@ -175,8 +190,6 @@ internal class MinimapTextureSync(
             }
         }
         currentRgba[index] = rgba
-        val col = index % widthTiles
-        val row = index / widthTiles
         onPixelDirty?.invoke(col, row, rgba)
         return true
     }
@@ -185,6 +198,9 @@ internal class MinimapTextureSync(
         private const val STATE_UNEXPLORED: Byte = 0
         private const val STATE_EXPLORED_DIM: Byte = 1
         private const val STATE_VISIBLE: Byte = 2
+        private const val STATE_LOCKED_ZONE: Byte = 3
         const val RGBA_UNEXPLORED: Int = 0x000000FF
+        const val RGBA_LOCKED_STEEL_DARK: Int = 0x151F2AFF
+        const val RGBA_LOCKED_STEEL_STRIPE: Int = 0x2B3D4FFF
     }
 }

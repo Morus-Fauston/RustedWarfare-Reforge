@@ -263,7 +263,7 @@ class SimulationContext internal constructor(
     val world: WorldHandle get() = checkNotNull(activeWorld) { "Simulation is closed" }
     private var scenario: Scenario? = null
     internal val rootScenario: Scenario? get() = subWorldCoordinator.rootScenario ?: scenario
-    internal val currentScenario: Scenario? get() = subWorldCoordinator.mountedScenarioView ?: scenario
+    internal val currentScenario: Scenario? get() = subWorldCoordinator.currentMountedScenarioView() ?: scenario
     private var passageAdmission: PassageAdmission? = null
     internal val passageAdmissionHandle: PassageAdmission? get() = passageAdmission
     @get:JvmName("getUnits")

@@ -116,6 +116,8 @@ internal data class StepState(
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
     var activeSubWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     var subWorlds: LinkedHashMap<String, SubWorldSlot>? = null,
+    var playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
+    var pendingZoneMutations: MutableList<PendingZoneMutation> = mutableListOf(),
     var pendingTransfers: MutableList<PendingUnitTransfer> = mutableListOf(),
     var transferHysteresisLocks: MutableMap<String, MutableMap<String, HysteresisLock>> = linkedMapOf(),
     var regionTransferLinks: MutableList<RegionTransferLink> = mutableListOf(),
@@ -225,6 +227,7 @@ internal data class StepState(
             dst.routeContinuationDiagnostics = routeContinuationDiagnostics
             dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
             dst.forkEpoch = nextEpoch
+            dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
             dst.pendingTransfers.overwriteFrom(pendingTransfers)
             SubWorldStateMount.forkHysteresisLocks(transferHysteresisLocks, dst.transferHysteresisLocks)
             SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
@@ -374,6 +377,8 @@ internal data class StepState(
         dst.lastScheduledBlueprintRevision = lastScheduledBlueprintRevision
         dst.wreckDeathSteps.syncOrdered(wreckDeathSteps)
         dst.cohortMissions = cohortMissions.fork(dst.cohortMissions)
+        dst.playableZoneMask = playableZoneMask
+        dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
         dst.pendingTransfers.overwriteFrom(pendingTransfers)
         SubWorldStateMount.forkHysteresisLocks(transferHysteresisLocks, dst.transferHysteresisLocks)
         SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
@@ -417,6 +422,7 @@ internal data class StepState(
         scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
+        pendingZoneMutations.clear()
         actionResultOwners.clear()
         attachedUnitIds.clear()
         pendingKnowledgeDiscoveries.clear()
