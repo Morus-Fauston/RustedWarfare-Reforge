@@ -23,6 +23,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
     private class CachedUnitVision(
         val sourceKey: String,
         var owner: String,
+        var subWorldId: String,
         var xBits: Long,
         var yBits: Long,
         var radius: Int,
@@ -209,11 +210,13 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         unit: MutableUnit,
         radius: Int,
         geometry: VisionGeometry,
+        subWorldId: String,
     ): CachedUnitVision {
         val xBits = unit.position.x.toRawBits()
         val yBits = unit.position.y.toRawBits()
         val cached = unitVisionCache[unit.unitId]
         if (cached != null &&
+            cached.subWorldId == subWorldId &&
             cached.geometry == geometry &&
             cached.xBits == xBits &&
             cached.yBits == yBits &&
@@ -231,6 +234,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         )
         if (cached != null) {
             cached.owner = unit.ownerPlayerId
+            cached.subWorldId = subWorldId
             cached.xBits = xBits
             cached.yBits = yBits
             cached.radius = radius
@@ -241,6 +245,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         val created = CachedUnitVision(
             sourceKey = "u:${unit.unitId}",
             owner = unit.ownerPlayerId,
+            subWorldId = subWorldId,
             xBits = xBits,
             yBits = yBits,
             radius = radius,
@@ -281,7 +286,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
                 if (!unit.alive || unit.carriedBy != null) continue
                 val radius = MatchRuleEngine.effectiveFogSightRange(unit)
                 if (radius <= 0) continue
-                val entry = resolveUnitQuantizedVision(unit, radius, geometry)
+                val entry = resolveUnitQuantizedVision(unit, radius, geometry, state.activeSubWorldId)
                 val qs = entry.quantized
                 if (qs != null) {
                     val oldQs = prevById[entry.sourceKey]
@@ -303,7 +308,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             if (!unit.alive || unit.carriedBy != null) continue
             val radius = MatchRuleEngine.effectiveFogSightRange(unit)
             if (radius <= 0) continue
-            val entry = resolveUnitQuantizedVision(unit, radius, geometry)
+            val entry = resolveUnitQuantizedVision(unit, radius, geometry, state.activeSubWorldId)
             val qs = entry.quantized
             if (qs != null) {
                 quantized.add(qs)

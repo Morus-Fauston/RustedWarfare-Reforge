@@ -101,6 +101,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     internal fun registerProjectile(projectile: MutableProjectile) {
         projectile.alive = true
         val step = runtime.currentStepState
+        projectile.worldId = step.activeSubWorldId
         step.projectiles.add(projectile)
         if (projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)) {
             if (!projectile.countedAsInFlightNuke) {

@@ -97,6 +97,37 @@ internal object ScenarioValidation {
             input.map.blocking.widthTiles != input.map.widthTiles || input.map.blocking.heightTiles != input.map.heightTiles) {
             return SimulationError("unsupported-map", "Expected matching blocking dimensions and 20-unit square tiles")
         }
+        if (input.subWorlds.isNotEmpty()) {
+            if (!ASCII_ID_REGEX.matches(input.defaultWorldId)) {
+                return SimulationError("invalid-id", "Default sub-world ID must be a nonempty ASCII ID")
+            }
+            val seenWorldIds = HashSet<String>(input.subWorlds.size * 2)
+            for (sw in input.subWorlds) {
+                if (!ASCII_ID_REGEX.matches(sw.worldId)) {
+                    return SimulationError("invalid-id", "Sub-world ID must be a nonempty ASCII ID")
+                }
+                if (!seenWorldIds.add(sw.worldId)) {
+                    return SimulationError("duplicate-id", "Duplicate sub-world id '${sw.worldId}'")
+                }
+                val m = sw.map
+                if (m.widthTiles <= 0 || m.heightTiles <= 0) {
+                    return SimulationError("invalid-map", "Sub-world '${sw.worldId}' map dimensions must be positive")
+                }
+                if (input.automaticVision != null && m.widthTiles.toLong() * m.heightTiles != m.groundGids.size.toLong()) {
+                    return SimulationError("invalid-map", "Sub-world '${sw.worldId}' automatic terrain knowledge requires matching ground dimensions")
+                }
+                if (m.tileWidth != 20 || m.tileHeight != 20 ||
+                    m.blocking.widthTiles != m.widthTiles || m.blocking.heightTiles != m.heightTiles
+                ) {
+                    return SimulationError("unsupported-map", "Sub-world '${sw.worldId}' expected matching blocking dimensions and 20-unit square tiles")
+                }
+            }
+            val defaultSw = input.subWorlds.firstOrNull { it.worldId == input.defaultWorldId }
+                ?: return SimulationError("bad-reference", "defaultWorldId '${input.defaultWorldId}' is not declared in subWorlds")
+            if (defaultSw.map !== input.map) {
+                return SimulationError("invalid-map", "Scenario.map must reference the default sub-world map")
+            }
+        }
         if (!ScreenPlane.supports(input.coordinateModel)) {
             return SimulationError("unsupported-coordinate-model", "Coordinate model is not supported by this contract")
         }
@@ -770,10 +801,14 @@ internal object ScenarioValidation {
 
     private fun validateInitialSpawns(input: Scenario): SimulationError? {
         for (spawn in input.units) {
+            val spawnWorldId = spawn.worldId ?: input.defaultWorldId
+            val spawnSubWorld = input.subWorld(spawnWorldId)
+                ?: return SimulationError("bad-reference", "Unit '${spawn.unitId}' references unknown sub-world '$spawnWorldId'")
+            val spawnMap = spawnSubWorld.map
             val p = spawn.position
             val spawnDefinition = input.unitDefinitions.getValue(spawn.typeId)
             val spawnHeading = if (spawnDefinition.attachmentLayout == null) spawn.heading else 90.0
-            if (!MapBounds.containsHull(input.map, p, spawnHeading, spawnDefinition.movementCollision)) {
+            if (!MapBounds.containsHull(spawnMap, p, spawnHeading, spawnDefinition.movementCollision)) {
                 return SimulationError("invalid-spawn", "Unit '${spawn.unitId}' movement hull must be finite and entirely within the map")
             }
             val resourceBuilding = spawnDefinition.building?.requiresResourcePool == true
@@ -793,7 +828,7 @@ internal object ScenarioValidation {
             }
             if (!spawn.heading.isFinite() || !spawn.height.isFinite() ||
                 (!resourceBuilding && spawnDefinition.movement.type != MovementType.AIR &&
-                    CenterTerrain.intersects(input.map, p, spawnDefinition.foundationMovementType))) {
+                    CenterTerrain.intersects(spawnMap, p, spawnDefinition.foundationMovementType))) {
                 return SimulationError("invalid-spawn", "Unit '${spawn.unitId}' heading must be finite and spawn outside blocked terrain")
             }
             if (spawnDefinition.mech != null) try {

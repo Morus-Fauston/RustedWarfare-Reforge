@@ -120,6 +120,8 @@ internal class SandboxCheatsBridge(
                 funding != null -> "Credits for ${funding.playerId} ${funding.before} to ${funding.after}"
                 unitChange?.destroyed == true -> "Destroyed ${unitChange.unitId}"
                 unitChange != null -> "Health for ${unitChange.unitId} ${unitChange.healthBefore} to ${unitChange.healthAfter}"
+                result.command is SandboxCommand.Teleport ->
+                    "Teleported ${result.generated.size.takeIf { it > 0 } ?: if (result.unitId != null) 1 else 0} unit(s)"
                 result.unitId != null -> "Spawned ${result.unitId}"
                 result.projectileIds.isNotEmpty() -> "Deployed ${result.projectileIds.size} projectiles"
                 else -> "Spawned ${result.generated.size} units"

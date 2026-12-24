@@ -35,6 +35,7 @@ class SimulationContext internal constructor(
         override val currentRecordingStepIndex: Long get() = this@SimulationContext.currentRecordingStepIndex
         override fun allocateObjectId(): Long = this@SimulationContext.allocateObjectId()
         override fun orderedUnits(): Collection<MutableUnit> = this@SimulationContext.orderedUnits()
+        override fun forEachSubWorld(block: () -> Unit) = this@SimulationContext.subWorldCoordinator.forEachSubWorld(block)
         override fun visionFor(playerId: String): VisionSnapshot? = this@SimulationContext.matchRules.visionFor(playerId)
         override fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean): Boolean =
             this@SimulationContext.matchRules.isVisibleTo(playerId, storedPosition, nativeTransportPlacement)
@@ -103,8 +104,13 @@ class SimulationContext internal constructor(
     internal val observations = WorldObservationBuilder(this)
     internal val movementPlanning = MovementPlanningCoordinator(this)
     internal val blueprintScheduler = BlueprintWorkScheduler(this)
+    internal val subWorldCoordinator = SubWorldRuntimeCoordinator(this)
     private val fogBridge = SimulationFogAndSandboxBridge(this)
+    internal val fogBridgeHandle: SimulationFogAndSandboxBridge get() = fogBridge
     private val stepRunner = SimulationStepRunner(this, fogBridge)
+    internal var activeCandidateRollback: PathSearchRollback? = null
+    internal val totalCompletedTransfers: Long get() = steps.current.totalCompletedTransfers
+    internal val totalHysteresisSkips: Long get() = steps.current.totalHysteresisSkips
 
     internal var trafficSeparationEnabled = true
     var kinematicsConfig: KinematicsExperimentConfig = initialKinematicsConfig
@@ -139,7 +145,7 @@ class SimulationContext internal constructor(
         val prevThreads = kinematicsConfig.avoidanceThreads
         kinematicsConfig = config
         if (!closed) {
-            spatialIndex.forceStrictHardHull = config.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+            subWorldCoordinator.updateSpatialForceStrict(config.envelopeMode)
         }
         if (prevThreads != config.avoidanceThreads) {
             shardedAvoidanceSolver?.close()
@@ -256,7 +262,8 @@ class SimulationContext internal constructor(
     internal val activeWorldOrNull: WorldHandle? get() = activeWorld
     val world: WorldHandle get() = checkNotNull(activeWorld) { "Simulation is closed" }
     private var scenario: Scenario? = null
-    internal val currentScenario: Scenario? get() = scenario
+    internal val rootScenario: Scenario? get() = subWorldCoordinator.rootScenario ?: scenario
+    internal val currentScenario: Scenario? get() = subWorldCoordinator.mountedScenarioView ?: scenario
     private var passageAdmission: PassageAdmission? = null
     internal val passageAdmissionHandle: PassageAdmission? get() = passageAdmission
     @get:JvmName("getUnits")
@@ -496,8 +503,10 @@ class SimulationContext internal constructor(
         closed = true
         shardedAvoidanceSolver?.close()
         shardedAvoidanceSolver = null
-        knowledgeStores?.values?.forEach { it.close() }
+        subWorldCoordinator.closeAllKnowledgeStores()
+        subWorldCoordinator.reset()
         knowledgeRules = null
+        activeCandidateRollback = null
         stepDiagnostics = null
         recorder = null
         isReplayWorld = false
@@ -528,7 +537,7 @@ class SimulationContext internal constructor(
         unitIds: Collection<String>,
         click: Position,
         cohortEscort: Boolean = false,
-    ): GroupMoveRequest? = commands.requestGroupMove(actor, unitIds, click, cohortEscort)
+    ): GroupMoveRequest? = subWorldCoordinator.requestGroupMove(actor, unitIds, click, cohortEscort)
 
     fun submit(action: Action): ActionResult = submitRecorded(action, null)
 
@@ -541,7 +550,7 @@ class SimulationContext internal constructor(
 
     internal fun submitRecorded(action: Action, plan: GroupMoveRequest?): ActionResult {
         if (readOnlyInput) return ActionResult.Rejected(action.actionId, SimulationError("replay-readonly", "Read-only replay"))
-        return commands.submit(action, plan).also {
+        return subWorldCoordinator.submitAction(action, plan).also {
             if (!isClosed) externalRecorder?.submitted(action, plan, it)
             stepDiagnostics?.submitted(action, plan, it)
         }
@@ -689,7 +698,7 @@ class SimulationContext internal constructor(
         if (!closed) return InitResult.Rejected(SimulationError("already-open", "Close the current world before initializing"))
         val error = ScenarioValidation.validate(nextScenario)
         if (error != null) return InitResult.Rejected(error)
-        val initialBuildings = try {
+        val initialBuildings = if (nextScenario.isMultiWorld) null else try {
             BuildingTerrain.initial(nextScenario)
         } catch (failure: BuildingInitializationException) {
             return InitResult.Rejected(failure.error)
@@ -708,8 +717,9 @@ class SimulationContext internal constructor(
         stepDiagnostics = null
         recorder = null
         isReplayWorld = false
+        activeCandidateRollback = null
         activeWorld = WorldHandle("${nextScenario.scenarioId}:$worldGeneration")
-        scenario = nextScenario.copy(
+        val normalizedScenario = nextScenario.copy(
             unitDefinitions = Collections.unmodifiableMap(LinkedHashMap(nextScenario.unitDefinitions)),
             players = immutable(nextScenario.players),
             units = immutable(nextScenario.units),
@@ -719,55 +729,89 @@ class SimulationContext internal constructor(
             economyContract = nextScenario.economyContract?.let {
                 it.copy(initialBalances = Collections.unmodifiableMap(LinkedHashMap(it.initialBalances)))
             },
+            subWorlds = if (nextScenario.subWorlds.isEmpty()) emptyList() else immutable(nextScenario.subWorlds),
         )
-        passageAdmission = PassageAdmission(nextScenario.unitDefinitions.values)
+        scenario = normalizedScenario
+        passageAdmission = PassageAdmission(normalizedScenario.unitDefinitions.values)
         steps.reset()
-        spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
-        spatialIndex.teamByPlayerId = nextScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
-        flowFields.flowCostModulator = flowCostModulator
+        val teamByPlayerId = normalizedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        val strictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         matchRules.resetCaches()
-        matchRules.initializeMatchRuntime(nextScenario)
-        aiSession.onWorldInitializing(nextScenario)
+        matchRules.initializeMatchRuntime(normalizedScenario)
+        aiSession.onWorldInitializing(normalizedScenario)
         stepRunner.clearStepBoardingIndex()
         productionLedger = initialLedger
         ordinaryUpgrades = initialUpgrades
-        buildingTerrain = initialBuildings
-        combatFrame = nextScenario.combatContract?.initialFrameCounter ?: -1
+        combatFrame = normalizedScenario.combatContract?.initialFrameCounter ?: -1
         steps.current.actionClock = 0
-        nextObjectId = nextScenario.combatContract?.nextObjectId ?: 1L
+        nextObjectId = normalizedScenario.combatContract?.nextObjectId ?: 1L
         lastBirthSerial = 0L
         buildingWork = BuildingWork.initial()
-        val spawnById = nextScenario.units.associateBy { it.unitId }
-        nextScenario.units.sortedBy { it.unitId }.forEach { spawn ->
-            UnitRegistration.initial(steps.current, nextScenario, spawn)
-        }
-        units.values.toList().forEach {
-            UnitAttachments.initialize(steps.current, nextScenario, it, spawnById[it.unitId]?.initialAttachmentOverrides.orEmpty())
-        }
-        missileTargets = if (nextScenario.unitDefinitions.values.any { it.combat?.projectile?.missile != null || it.maintenance != null })
-            MissileTargetIndex.initial(nextScenario.map, orderedUnits()) else null
-        closed = false
-        stepIndex = 0
-        simulationTime = 0.0
-        hasAdvanced = false
-        revision = 0
-        actionIds.clear()
-        nextScenario.automaticVision?.let { rules ->
+        if (normalizedScenario.isMultiWorld) {
             try {
-                enableKnowledge(world, rules)
-                matchRules.commitAutomaticKnowledge(checkNotNull(matchRules.prepareAutomaticKnowledge()))
+                subWorldCoordinator.initializeMultiWorld(
+                    normalized = normalizedScenario,
+                    world = checkNotNull(activeWorld),
+                    teamByPlayerId = teamByPlayerId,
+                    strictHardHull = strictHardHull,
+                )
+            } catch (failure: BuildingInitializationException) {
+                subWorldCoordinator.reset()
+                activeWorld = null
+                scenario = null
+                return InitResult.Rejected(failure.error)
+            }
+            closed = false
+            stepIndex = 0
+            simulationTime = 0.0
+            hasAdvanced = false
+            revision = 0
+            actionIds.clear()
+            try {
+                subWorldCoordinator.initializeMultiWorldVisionAndBuildings(world, normalizedScenario.automaticVision)
+            } catch (failure: Exception) {
+                close()
+                throw failure
+            }
+        } else {
+            subWorldCoordinator.installSingleWorld(normalizedScenario)
+            steps.current.activeSubWorldId = normalizedScenario.defaultWorldId
+            spatialIndex.forceStrictHardHull = strictHardHull
+            spatialIndex.teamByPlayerId = teamByPlayerId
+            flowFields.flowCostModulator = flowCostModulator
+            buildingTerrain = initialBuildings
+            val spawnById = normalizedScenario.units.associateBy { it.unitId }
+            normalizedScenario.units.sortedBy { it.unitId }.forEach { spawn ->
+                UnitRegistration.initial(steps.current, normalizedScenario, spawn)
+            }
+            units.values.toList().forEach {
+                UnitAttachments.initialize(steps.current, normalizedScenario, it, spawnById[it.unitId]?.initialAttachmentOverrides.orEmpty())
+            }
+            missileTargets = if (normalizedScenario.unitDefinitions.values.any { it.combat?.projectile?.missile != null || it.maintenance != null })
+                MissileTargetIndex.initial(normalizedScenario.map, orderedUnits()) else null
+            closed = false
+            stepIndex = 0
+            simulationTime = 0.0
+            hasAdvanced = false
+            revision = 0
+            actionIds.clear()
+            normalizedScenario.automaticVision?.let { rules ->
+                try {
+                    enableKnowledge(world, rules)
+                    matchRules.commitAutomaticKnowledge(checkNotNull(matchRules.prepareAutomaticKnowledge()))
+                } catch (failure: Exception) {
+                    close()
+                    throw failure
+                }
+            }
+            try {
+                matchRules.prepareBuildings(automaticVisionSnapshots)?.let { matchRules.commitBuildings(it) }
             } catch (failure: Exception) {
                 close()
                 throw failure
             }
         }
-        try {
-            matchRules.prepareBuildings(automaticVisionSnapshots)?.let { matchRules.commitBuildings(it) }
-        } catch (failure: Exception) {
-            close()
-            throw failure
-        }
-        aiSession.registerDefaultControllers(world, nextScenario)
+        aiSession.registerDefaultControllers(world, normalizedScenario)
         return InitResult.Accepted(this)
     }
 

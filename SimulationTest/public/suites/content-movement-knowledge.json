@@ -64,6 +64,8 @@
       "com.rustedwarfare.reforge.core.sim.SimulationBoundaryTest",
       "com.rustedwarfare.reforge.core.sim.SteeringRegressionTest",
       "com.rustedwarfare.reforge.core.sim.UnitTaskQueueStateTest",
+      "com.rustedwarfare.reforge.core.sim.MultiWorldIsolationAndDormancyTest",
+      "com.rustedwarfare.reforge.core.sim.EndOfTickTransferAndHysteresisTpTest",
       "com.rustedwarfare.reforge.core.sim.CapsuleKinematicsAndBerthingContractTest",
       "com.rustedwarfare.reforge.core.content.EngP019001ContentFoundationTest",
       "com.rustedwarfare.reforge.core.content.EngP021001ContentDeepeningTest",

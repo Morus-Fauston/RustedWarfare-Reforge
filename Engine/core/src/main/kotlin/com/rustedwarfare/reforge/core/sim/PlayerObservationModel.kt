@@ -336,6 +336,7 @@ class PlayerObservation internal constructor(
     cohortMissions: List<CohortMissionSummary> = emptyList(),
     ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
     cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
+    val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)

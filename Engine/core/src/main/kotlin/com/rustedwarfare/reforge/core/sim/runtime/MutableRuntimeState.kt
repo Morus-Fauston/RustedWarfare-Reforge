@@ -49,6 +49,7 @@ internal data class MutableUnit(
     private var _movementRequested: Boolean = false,
     var ownerTeamId: String? = null,
     var ownerTeamResolved: Boolean = false,
+    var worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
     /** Read-only view solely for frozen `core.navigation`; `core.sim` uses [namedWeaponSlots] directly. */
     internal val namedWeapons: NamedWeaponSlotView?
@@ -381,6 +382,7 @@ internal data class MutableUnit(
         _movementRequested = source._movementRequested
         ownerTeamId = source.ownerTeamId
         ownerTeamResolved = source.ownerTeamResolved
+        worldId = source.worldId
         slotIndex = source.slotIndex
         copyEpoch = nextEpoch
     }

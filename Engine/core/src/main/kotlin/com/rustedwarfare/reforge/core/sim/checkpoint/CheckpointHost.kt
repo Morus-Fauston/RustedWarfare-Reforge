@@ -20,6 +20,7 @@ internal fun StateWriter.writeSandboxCommand(value: SandboxCommand) {
         is SandboxCommand.Spawn -> { stream.int(4); writeSpawn(value) }
         is SandboxCommand.SpawnBatch -> { stream.int(5); writeSpawnBatch(value) }
         is SandboxCommand.ProjectileBatch -> { stream.int(6); writeProjectileBatch(value) }
+        is SandboxCommand.Teleport -> { stream.int(7); writeSandboxTeleport(value) }
     }
 }
 
@@ -31,6 +32,7 @@ internal fun StateReader.readSandboxCommand(): SandboxCommand = when (stream.int
     4 -> readSpawn()
     5 -> readSpawnBatch()
     6 -> readProjectileBatch()
+    7 -> readSandboxTeleport()
     else -> error("Unknown sandbox command")
 }
 

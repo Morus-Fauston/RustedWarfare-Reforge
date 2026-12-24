@@ -20,6 +20,22 @@ sealed interface SandboxCommand {
     data class ProjectileDeployment(val alias: String, val sourceUnitId: String, val targetUnitId: String,
         val weapon: String?)
     data class ProjectileBatch(val entries: List<ProjectileDeployment>) : SandboxCommand
+
+    sealed interface TeleportSource {
+        data class UnitId(val unitId: String) : TeleportSource
+        data class RegionObject(val worldId: String?, val objectName: String) : TeleportSource
+    }
+
+    sealed interface TeleportDestination {
+        data class Coordinates(val worldId: String?, val position: Position) : TeleportDestination
+        data class RegionObject(val worldId: String?, val objectName: String) : TeleportDestination
+    }
+
+    data class Teleport(
+        val source: TeleportSource,
+        val destination: TeleportDestination,
+        val deadzoneTiles: Double = SandboxCommands.DEFAULT_TP_DEADZONE_TILES,
+    ) : SandboxCommand
 }
 
 sealed interface SandboxParseResult {
@@ -30,11 +46,14 @@ sealed interface SandboxParseResult {
 
 /** Finite author commands shared by local UI, headless callers and command replay. */
 object SandboxCommands {
+    const val DEFAULT_TP_DEADZONE_TILES: Double = 3.0
     const val HELP = "/help\n/spawn <type> <x> <y> <owner> [heading=<angle>] [state=ready|damaged]\n" +
         "/spawn-batch <alias> <type> <x> <y> <owner> [options] | <alias> …\n" +
-        "/credits <player> <+amount|-amount>\n/destroy <unit-id>\n/health <unit-id> <+amount|-amount>"
+        "/credits <player> <+amount|-amount>\n/destroy <unit-id>\n/health <unit-id> <+amount|-amount>\n" +
+        "/tp <unit-id|@[world:]obj> <@[world:]obj|[world] x y> [deadzone=<tiles>]"
     internal const val MAX_BATCH_SIZE = 32
     private val identifier = Regex("[A-Za-z0-9._:-]+")
+    private val objectNamePattern = Regex("[A-Za-z0-9._-]+")
     private val signedInteger = Regex("[+-][0-9]+")
     private val signedDecimal = Regex("[+-](?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
     private val token = Regex("\\S+")
@@ -89,6 +108,9 @@ object SandboxCommands {
                 ?: return reject("invalid-signed-number", at(2))
             return SandboxParseResult.Parsed(SandboxCommand.Health(unitId, amount))
         }
+        if (words[0].value == "/tp") {
+            return parseTeleport(text, words)
+        }
         if (words[0].value != "/spawn") return reject("unknown-command", at(0))
         if (words.size < 5) return reject("missing-argument", text.length + 1)
         if (!identifier.matches(words[1].value)) return reject("invalid-type-id", at(1))
@@ -115,6 +137,74 @@ object SandboxCommands {
             }
         }
         return SandboxParseResult.Parsed(SandboxCommand.Spawn(words[1].value, Position(x, y), words[4].value, heading, state))
+    }
+
+    private fun parseTeleport(text: String, words: List<MatchResult>): SandboxParseResult {
+        fun reject(code: String, position: Int) = SandboxParseResult.Rejected(code, position)
+        fun at(index: Int) = words[index].range.first + 1
+        fun number(value: String) = value.toDoubleOrNull()?.takeIf { it.isFinite() }
+        fun parseObjectRef(raw: String, pos: Int): Pair<String?, String>? {
+            if (!raw.startsWith('@') || raw.length <= 1) return null
+            val body = raw.substring(1)
+            val colon = body.indexOf(':')
+            return if (colon < 0) {
+                if (!objectNamePattern.matches(body)) null else (null to body)
+            } else {
+                val w = body.substring(0, colon)
+                val obj = body.substring(colon + 1)
+                if (w.isEmpty() || obj.isEmpty() || !objectNamePattern.matches(w) || !objectNamePattern.matches(obj)) {
+                    null
+                } else {
+                    w to obj
+                }
+            }
+        }
+        if (words.size < 3) return reject("missing-argument", text.length + 1)
+        val rawSource = words[1].value
+        val source: SandboxCommand.TeleportSource = if (rawSource.startsWith('@')) {
+            val (w, obj) = parseObjectRef(rawSource, at(1)) ?: return reject("invalid-object-ref", at(1))
+            SandboxCommand.TeleportSource.RegionObject(w, obj)
+        } else {
+            if (!identifier.matches(rawSource)) return reject("invalid-unit-id", at(1))
+            SandboxCommand.TeleportSource.UnitId(rawSource)
+        }
+        var optionStart: Int
+        val destination: SandboxCommand.TeleportDestination
+        val firstDst = words[2].value
+        if (firstDst.startsWith('@')) {
+            val (w, obj) = parseObjectRef(firstDst, at(2)) ?: return reject("invalid-object-ref", at(2))
+            destination = SandboxCommand.TeleportDestination.RegionObject(w, obj)
+            optionStart = 3
+        } else {
+            val firstNum = number(firstDst)
+            if (firstNum != null) {
+                if (words.size < 4) return reject("missing-argument", text.length + 1)
+                val y = number(words[3].value) ?: return reject("invalid-number", at(3))
+                destination = SandboxCommand.TeleportDestination.Coordinates(null, Position(firstNum, y))
+                optionStart = 4
+            } else {
+                if (!objectNamePattern.matches(firstDst)) return reject("invalid-world-id", at(2))
+                if (words.size < 5) return reject("missing-argument", text.length + 1)
+                val x = number(words[3].value) ?: return reject("invalid-number", at(3))
+                val y = number(words[4].value) ?: return reject("invalid-number", at(4))
+                destination = SandboxCommand.TeleportDestination.Coordinates(firstDst, Position(x, y))
+                optionStart = 5
+            }
+        }
+        var deadzoneTiles = DEFAULT_TP_DEADZONE_TILES
+        val seen = mutableSetOf<String>()
+        for (index in optionStart until words.size) {
+            val option = words[index].value
+            val eq = option.indexOf('=')
+            if (eq <= 0) return reject("unexpected-argument", at(index))
+            val key = option.substring(0, eq)
+            if (key != "deadzone") return reject("unknown-field", at(index))
+            if (!seen.add(key)) return reject("duplicate-field", at(index))
+            val value = number(option.substring(eq + 1)) ?: return reject("invalid-number", at(index))
+            if (value < 0.0) return reject("invalid-deadzone", at(index))
+            deadzoneTiles = value
+        }
+        return SandboxParseResult.Parsed(SandboxCommand.Teleport(source, destination, deadzoneTiles))
     }
 
     internal fun validAlias(value: String): Boolean = value.length <= 64 && identifier.matches(value)

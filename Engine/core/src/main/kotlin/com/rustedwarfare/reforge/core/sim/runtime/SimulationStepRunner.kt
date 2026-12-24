@@ -50,7 +50,7 @@ internal class SimulationStepRunner(
         deploy: () -> Unit,
     ): Observation {
         check(!context.isClosed) { "Simulation is closed" }
-        val currentScenario = checkNotNull(context.currentScenario)
+        val currentScenario = checkNotNull(context.rootScenario)
         require(step.stepIndex >= 0 && (!context.hasAdvanced || step.stepIndex > context.stepIndex)) {
             "stepIndex must strictly increase from ${context.stepIndex}: ${step.stepIndex}"
         }
@@ -72,23 +72,136 @@ internal class SimulationStepRunner(
             profiler = prof,
         ) { candidate ->
             context.activeAdvancingStepIndex = step.stepIndex
+            context.activeCandidateRollback = candidate.planningRollback
             try {
-                stagedBuildingsForCache = executeCandidateStep(
-                    candidate = candidate,
-                    currentScenario = currentScenario,
-                    step = step,
-                    actions = actions,
-                    prof = prof,
-                    injectFailureAfterUpdate = injectFailureAfterUpdate,
-                    deploy = deploy,
-                )
+                stagedBuildingsForCache = if (candidate.state.subWorlds != null) {
+                    executeMultiWorldCandidateStep(
+                        candidate = candidate,
+                        rootScenario = currentScenario,
+                        step = step,
+                        actions = actions,
+                        prof = prof,
+                        injectFailureAfterUpdate = injectFailureAfterUpdate,
+                        deploy = deploy,
+                    )
+                } else {
+                    executeCandidateStep(
+                        candidate = candidate,
+                        currentScenario = currentScenario,
+                        step = step,
+                        actions = actions,
+                        prof = prof,
+                        injectFailureAfterUpdate = injectFailureAfterUpdate,
+                        deploy = deploy,
+                    )
+                }
             } finally {
                 context.activeAdvancingStepIndex = null
+                context.activeCandidateRollback = null
             }
         }
         context.stepDiagnostics?.committed()
         context.matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
         return obs
+    }
+
+    private fun executeMultiWorldCandidateStep(
+        candidate: CandidateStep,
+        rootScenario: Scenario,
+        step: Step,
+        actions: List<Action>,
+        prof: SimHotspotCollector?,
+        injectFailureAfterUpdate: Boolean,
+        deploy: () -> Unit,
+    ): BuildingCommit? {
+        context.incrementCombatFrame()
+        context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
+        deploy()
+        context.buildingWork = context.buildingWork.advanceClock(step.delta)
+        val swMap = checkNotNull(candidate.state.subWorlds)
+        val actionsByWorld = LinkedHashMap<String, MutableList<Action>>(rootScenario.subWorlds.size * 2)
+        for (act in actions) {
+            val wid = candidate.state.scheduledActionWorlds.remove(act)
+                ?: context.subWorldCoordinator.resolveActionWorldId(act)
+            actionsByWorld.getOrPut(wid) { mutableListOf() }.add(act)
+        }
+        try {
+            val strictHardHull = context.kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
+            for (sw in rootScenario.subWorlds) {
+                val wid = sw.worldId
+                val slot = checkNotNull(swMap[wid])
+                val worldActions = actionsByWorld[wid].orEmpty()
+                // Do NOT wake a dormant wake_on_enter sub-world solely on unvalidated pendingTransfers;
+                // EndOfTickTransferMailbox.settleAll() wakes dstSlot ONLY after a unit legally lands.
+                if (slot.isDormantForStep(hasPendingForWorld = worldActions.isNotEmpty())) {
+                    continue
+                }
+                slot.ensureMutable(candidate.planningRollback)
+                slot.state.spatialIndex.forceStrictHardHull = strictHardHull
+                slot.awake = true
+                slot.steppedSteps++
+                val swScenario = context.subWorldCoordinator.scenarioViewFor(wid)
+                context.subWorldCoordinator.mount(wid)
+                candidate.translations.reset(
+                    delta = step.delta,
+                    spatialIndex = candidate.state.spatialIndex,
+                    isSeparatingBirth = FactoryExit::isFactoryDeparture,
+                    containsAdjustedSlots = { moved, map, pos -> UnitAttachments.containsAdjustedSlots(candidate.state.units, moved, map, pos) },
+                    movePending = { id ->
+                        (candidate.state.movePlanning.pending(id) && !candidate.state.movePlanning.repairing(id)) ||
+                            id in candidate.state.pendingFlowStart
+                    },
+                )
+                stepSingleMountedWorld(
+                    candidate = candidate,
+                    currentScenario = swScenario,
+                    step = step,
+                    actions = worldActions,
+                    prof = prof,
+                    evaluateGlobalMatchRules = false,
+                )
+                candidate.translations.finish(candidate.state.units.values, candidate.motionSamples, candidate.state.landingOccupancy)
+                val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
+                candidate.stageSubWorldKnowledge(wid, stagedKnowledge)
+                val stagedBld = context.matchRules.prepareBuildings(candidate.stagedVisionForSubWorld(wid))
+                candidate.stageSubWorldBuildings(wid, stagedBld)
+                fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, swScenario)
+                candidate.state.cohortMissions.reconcileStep(candidate.state)
+                SubWorldStateMount.syncFrom(candidate.state, slot)
+            }
+            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
+            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, rootScenario)
+            val settlement = EndOfTickTransferMailbox.settleAll(
+                context = context,
+                state = candidate.state,
+                rootScenario = rootScenario,
+                currentStep = step.stepIndex,
+                planningRollback = candidate.planningRollback,
+            )
+            candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
+            for (affectedWid in settlement.affectedWorldIds) {
+                val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
+                context.subWorldCoordinator.mount(affectedWid)
+                val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
+                candidate.stageSubWorldKnowledge(affectedWid, stagedKnowledge)
+                val stagedBld = context.matchRules.prepareBuildings(candidate.stagedVisionForSubWorld(affectedWid))
+                candidate.stageSubWorldBuildings(affectedWid, stagedBld)
+                fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, swScenario)
+                SubWorldStateMount.syncMounted(candidate.state)
+            }
+            // Return emptied wake_on_enter sub-worlds to dormant state so future ticks incur zero overhead.
+            for (slot in swMap.values) {
+                if (slot.wakeOnEnter && slot.awake && slot.state.units.isEmpty() && slot.state.projectiles.isEmpty()) {
+                    slot.awake = false
+                }
+            }
+            context.subWorldCoordinator.mount(rootScenario.defaultWorldId)
+            context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+            if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
+            return null
+        } finally {
+            context.subWorldCoordinator.mount(rootScenario.defaultWorldId)
+        }
     }
 
     private fun executeCandidateStep(
@@ -100,11 +213,56 @@ internal class SimulationStepRunner(
         injectFailureAfterUpdate: Boolean,
         deploy: () -> Unit,
     ): BuildingCommit? {
-        var phaseMark = if (prof != null) System.nanoTime() else 0L
         context.incrementCombatFrame()
         context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
         deploy()
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
+        stepSingleMountedWorld(
+            candidate = candidate,
+            currentScenario = currentScenario,
+            step = step,
+            actions = actions,
+            prof = prof,
+            evaluateGlobalMatchRules = true,
+        )
+        if (candidate.state.transferHysteresisLocks.isNotEmpty() ||
+            candidate.state.regionTransferLinks.isNotEmpty() ||
+            candidate.state.pendingTransfers.isNotEmpty()
+        ) {
+            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
+            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, currentScenario)
+            val settlement = EndOfTickTransferMailbox.settleAll(
+                context = context,
+                state = candidate.state,
+                rootScenario = currentScenario,
+                currentStep = step.stepIndex,
+                planningRollback = candidate.planningRollback,
+            )
+            candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
+        }
+        val visionMark = if (prof != null) System.nanoTime() else 0L
+        val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
+        candidate.stageKnowledge(stagedKnowledge)
+        val stagedBld = context.matchRules.prepareBuildings(candidate.vision)
+        candidate.stageBuildings(stagedBld)
+        fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, currentScenario)
+        candidate.state.cohortMissions.reconcileStep(candidate.state)
+        if (prof != null) {
+            prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
+        }
+        if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
+        return stagedBld
+    }
+
+    private fun stepSingleMountedWorld(
+        candidate: CandidateStep,
+        currentScenario: Scenario,
+        step: Step,
+        actions: List<Action>,
+        prof: SimHotspotCollector?,
+        evaluateGlobalMatchRules: Boolean,
+    ) {
+        var phaseMark = if (prof != null) System.nanoTime() else 0L
         val executed = BooleanArray(actions.size)
         for (idx in 0 until actions.size) {
             if (executed[idx]) continue
@@ -213,19 +371,8 @@ internal class SimulationStepRunner(
                 prof = prof,
                 loopTimers = loopTimers,
                 phaseMark = phaseMark,
+                evaluateGlobalMatchRules = evaluateGlobalMatchRules,
             )
-            val visionMark = if (prof != null) System.nanoTime() else 0L
-            val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
-            candidate.stageKnowledge(stagedKnowledge)
-            val stagedBld = context.matchRules.prepareBuildings(candidate.vision)
-            candidate.stageBuildings(stagedBld)
-            fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, currentScenario)
-            candidate.state.cohortMissions.reconcileStep(candidate.state)
-            if (prof != null) {
-                prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
-            }
-            if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
-            return stagedBld
         } finally {
             clearStepBoardingIndex()
             context.combat.endStepOwnerBounds()
@@ -574,6 +721,7 @@ internal class SimulationStepRunner(
         prof: SimHotspotCollector?,
         loopTimers: LongArray?,
         phaseMark: Long,
+        evaluateGlobalMatchRules: Boolean = true,
     ) {
         val ejT0 = if (prof != null) System.nanoTime() else 0L
         FactoryExit.applyCentrifugalFactoryEjection(
@@ -641,7 +789,9 @@ internal class SimulationStepRunner(
         }
         UnitAttachments.settleLifecycle(context.currentStepState, currentScenario)
         context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
-        context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+        if (evaluateGlobalMatchRules) {
+            context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+        }
         BattlefieldWreckRules.pruneWrecks(context.currentStepState, step.stepIndex)
         if (planningSlices != null) {
             candidate.planningWorkSample = PlanningWorkSample(

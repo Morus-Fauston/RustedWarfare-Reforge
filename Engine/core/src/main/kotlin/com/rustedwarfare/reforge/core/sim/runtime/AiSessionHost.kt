@@ -111,21 +111,33 @@ internal class AiSessionHost(private val context: SimulationContext) {
         val seats = input.players
             .filter { MatchRuleEngine.isParticipantPlayer(it) }
             .map { AiSeatSummary(it.playerId, it.teamId, it.control) }
+        val homeWorldId = if (input.isMultiWorld) {
+            val seatSpawns = input.units.filter { it.ownerPlayerId == pid }
+            seatSpawns.firstOrNull()?.worldId ?: input.defaultWorldId
+        } else {
+            input.defaultWorldId
+        }
+        val homeMap = input.mapForWorld(homeWorldId)
+        val scopedSpawns = if (input.isMultiWorld) {
+            computeInitialSpawnPointsByPlayer(input, homeWorldId)
+        } else {
+            aiInitialSpawnPointsByPlayer
+        }
         val rulesSummary = AiMatchRulesSummary(
             winMode = input.matchRulesContract?.winMode ?: MatchWinMode.SANDBOX,
             noNukes = !input.nukesEnabled,
             incomeMultiplier = input.matchRulesContract?.incomeMultiplier ?: 1.0f,
             startingCredits = input.economyContract?.initialBalances?.get(pid) ?: 0L,
-            mapWidthTiles = input.map.widthTiles,
-            mapHeightTiles = input.map.heightTiles,
-            tileWidth = input.map.tileWidth,
-            tileHeight = input.map.tileHeight,
+            mapWidthTiles = homeMap.widthTiles,
+            mapHeightTiles = homeMap.heightTiles,
+            tileWidth = homeMap.tileWidth,
+            tileHeight = homeMap.tileHeight,
         )
         return AiMatchContext(
             playerId = pid,
             teamId = player.teamId,
             seats = seats,
-            initialSpawnPointsByPlayer = aiInitialSpawnPointsByPlayer,
+            initialSpawnPointsByPlayer = scopedSpawns,
             unitDefinitions = input.unitDefinitions,
             unitIntrospections = aiStaticIntrospections,
             random = createDeterministicAiRandom(input, pid).also { seatRandom[pid] = it },
@@ -155,7 +167,10 @@ internal class AiSessionHost(private val context: SimulationContext) {
         return z xor (z ushr 31)
     }
 
-    private fun computeInitialSpawnPointsByPlayer(input: Scenario): Map<String, List<Position>> {
+    private fun computeInitialSpawnPointsByPlayer(
+        input: Scenario,
+        filterWorldId: String? = null,
+    ): Map<String, List<Position>> {
         val participantPlayers = input.players.filter { MatchRuleEngine.isParticipantPlayer(it) }
         // Disclose one starting headquarters, never secondary clusters or hidden mobile units.
         // Without an unambiguous economic base this seat must be discovered by scouting.
@@ -164,15 +179,18 @@ internal class AiSessionHost(private val context: SimulationContext) {
             return def.building != null && def.income != null &&
                 def.production?.unitTypeIds?.any { input.unitDefinitions[it]?.builder != null } == true
         }
+        val targetMap = if (filterWorldId != null) input.mapForWorld(filterWorldId) else input.map
         val out = LinkedHashMap<String, List<Position>>(participantPlayers.size)
         for ((seatIdx, player) in participantPlayers.withIndex()) {
             val pid = player.playerId
-            val spawns = input.units.filter { it.ownerPlayerId == pid }
+            val spawns = input.units.filter {
+                it.ownerPlayerId == pid && (filterWorldId == null || (it.worldId ?: input.defaultWorldId) == filterWorldId)
+            }
             val start = if (spawns.isNotEmpty()) {
                 spawns.firstOrNull { isHeadquarters(it.typeId) }?.position
             } else {
                 val tag = (pid.removePrefix("p").toIntOrNull()?.minus(1)?.takeIf { it >= 0 } ?: seatIdx).toString()
-                input.map.startingUnits.firstOrNull { it.team == tag && isHeadquarters(it.unitType) }
+                targetMap.startingUnits.firstOrNull { it.team == tag && isHeadquarters(it.unitType) }
                     ?.let { Position(it.worldX, it.worldY) }
             }
             out[pid] = listOfNotNull(start)
@@ -236,16 +254,39 @@ internal class AiSessionHost(private val context: SimulationContext) {
     )
 
     internal fun runRegisteredAiControllers(upcomingStepIndex: Long) {
-        val input = context.currentScenario ?: return
-        if (input.map.isStrategicAiDisabled) return
+        val root = context.rootScenario ?: return
         if (context.matchRules.isMatchFinished) return
         val handle = context.activeWorldOrNull ?: return
+        val swMap = context.currentStepState.subWorlds
+        if (swMap == null) {
+            runRegisteredAiControllersInMountedWorld(root, handle, upcomingStepIndex, filterToPresentSeats = false)
+            return
+        }
+        for (sw in root.subWorlds) {
+            val slot = checkNotNull(swMap[sw.worldId])
+            if (slot.isDormantForStep(hasPendingForWorld = false)) continue
+            context.subWorldCoordinator.withMountedSubWorld(sw.worldId) {
+                val swScenario = context.subWorldCoordinator.scenarioViewFor(sw.worldId)
+                runRegisteredAiControllersInMountedWorld(swScenario, handle, upcomingStepIndex, filterToPresentSeats = true)
+            }
+        }
+    }
+
+    private fun runRegisteredAiControllersInMountedWorld(
+        input: Scenario,
+        handle: WorldHandle,
+        upcomingStepIndex: Long,
+        filterToPresentSeats: Boolean,
+    ) {
+        if (input.map.isStrategicAiDisabled) return
+        if (context.matchRules.isMatchFinished) return
         var activeSeats: ArrayList<ActiveAiSeatExecution>? = null
         for (i in 0 until input.players.size) {
             val player = input.players[i]
             if (player.control != PlayerControl.AI) continue
             val pid = player.playerId
             if (context.matchRules.isPlayerEliminated(pid)) continue
+            if (filterToPresentSeats && context.units.values.none { it.alive && it.ownerPlayerId == pid }) continue
             val controller = aiControllers[pid] ?: NoOpAiController
             val runController = controller !== NoOpAiController && controller.shouldRun(upcomingStepIndex)
             val playerPolicies = unitSkillPoliciesByPlayer[pid]?.takeIf { it.isNotEmpty() }

@@ -788,5 +788,6 @@ internal class CombatProjectileSettlement(
         projectile.lightningSegment,
         projectile.beamSegment?.copy(textureOffset = projectile.age * 2f),
         projectile.alwaysVisibleInFog,
+        projectile.worldId,
     )
 }

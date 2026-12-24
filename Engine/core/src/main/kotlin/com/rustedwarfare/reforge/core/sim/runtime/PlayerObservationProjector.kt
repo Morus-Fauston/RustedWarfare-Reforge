@@ -52,6 +52,8 @@ internal class PlayerObservationProjector(
      * Allows read-only inspection of any visible participant's factory and upgrade queues.
      */
     private val spectatorIncludeAllQueues: Boolean = false,
+    private val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    private val filterBySubWorld: Boolean = false,
 ) {
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
@@ -478,6 +480,7 @@ internal class PlayerObservationProjector(
             cohortMissions = cohortMissions,
             ownUnitCohortMissionIds = ownUnitCohortMissionIds,
             cohortMissionEvents = cohortMissionEvents,
+            subWorldId = subWorldId,
         )
     }
 
@@ -604,6 +607,7 @@ internal class PlayerObservationProjector(
             cohortMissions = frame.ownCohortMissions,
             ownUnitCohortMissionIds = frame.ownUnitCohortMissionIds,
             cohortMissionEvents = ownCohortMissionEvents,
+            subWorldId = subWorldId,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
@@ -623,6 +627,7 @@ internal class PlayerObservationProjector(
             for (i in 0 until allUnits.size) {
                 val u = allUnits[i]
                 if (u.carriedBy != null) continue
+                if (filterBySubWorld && u.worldId != subWorldId) continue
                 val pos = if (hasNativePlacements && u.unitId in frame.nativeTransportPlacements) {
                     Transport.queryPosition(u.position, true, map)
                 } else {
@@ -768,6 +773,7 @@ internal class PlayerObservationProjector(
         }
         return projectileProjection.project(
             observation.projectiles.filter {
+                (!filterBySubWorld || it.worldId == subWorldId) &&
                 (it.alwaysVisibleInFog || isVisible(vision, it.position)) &&
                     (it.lightning?.let { line -> isVisible(vision, line.end) } ?: true) &&
                     (it.beam?.let { line -> isVisible(vision, line.end) } ?: true)

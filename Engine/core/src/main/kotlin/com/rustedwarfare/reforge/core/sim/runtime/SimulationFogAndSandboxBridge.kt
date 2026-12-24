@@ -96,10 +96,24 @@ internal class SimulationFogAndSandboxBridge(private val context: SimulationCont
         return store.snapshot(world)
     }
 
+    internal fun knowledgeSnapshot(world: WorldHandle, playerId: String, subWorldId: String): KnowledgeSnapshot {
+        context.checkKnowledgeWorld(world)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            knowledgeSnapshot(world, playerId)
+        }
+    }
+
     internal fun visionSnapshot(world: WorldHandle, playerId: String): VisionSnapshot {
         context.checkKnowledgeWorld(world)
         val snapshots = context.automaticVisionSnapshots ?: throw KnowledgeException("not-enabled", "Automatic vision is not enabled")
         return snapshots[playerId] ?: throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
+    }
+
+    internal fun visionSnapshot(world: WorldHandle, playerId: String, subWorldId: String): VisionSnapshot {
+        context.checkKnowledgeWorld(world)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            visionSnapshot(world, playerId)
+        }
     }
 
     internal fun clearBuilderBlueprintTasks(

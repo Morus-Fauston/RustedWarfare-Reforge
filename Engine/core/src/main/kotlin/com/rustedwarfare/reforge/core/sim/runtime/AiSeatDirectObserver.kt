@@ -218,6 +218,7 @@ internal class AiSeatDirectObserver(
             flightPose = null,
             constructionTargetId = null,
             diedAtStep = if (!unit.alive) state.wreckDeathSteps[unit.unitId] else null,
+            worldId = unit.worldId,
         )
     }
 
@@ -318,6 +319,7 @@ internal class AiSeatDirectObserver(
             flightPose = null,
             constructionTargetId = if (hideConstruct) null else rawConstructTargetId,
             diedAtStep = if (!unit.alive) state.wreckDeathSteps[unit.unitId] else null,
+            worldId = unit.worldId,
         )
     }
 }

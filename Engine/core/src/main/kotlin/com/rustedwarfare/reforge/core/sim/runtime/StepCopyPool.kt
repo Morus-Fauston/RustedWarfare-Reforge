@@ -155,6 +155,7 @@ private fun MutableProjectile.copyFrom(source: MutableProjectile, slots: UnitSlo
     targetGeneration = source.targetGeneration
     expansion = source.expansion?.let { slots.copyExpansion(it) }
     countedAsInFlightNuke = inFlight
+    worldId = source.worldId
 }
 
 internal fun <T> Collection<T>.sameOrder(other: Collection<T>): Boolean {

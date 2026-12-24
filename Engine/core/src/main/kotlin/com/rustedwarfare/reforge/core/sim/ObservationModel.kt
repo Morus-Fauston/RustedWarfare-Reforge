@@ -135,6 +135,7 @@ data class UnitObservation(
     val holdPosition: Boolean = false,
     val factoryExitPhasing: Boolean = false,
     val diedAtStep: Long? = null,
+    val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 )
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean)
@@ -190,7 +191,8 @@ data class ProjectileObservation(val objectId: Long, val sourceUnitId: String, v
     val missile: MissileObservation? = null, val areaExpansion: AreaExpansionObservation? = null,
     val sourceWeaponName: String? = null, val ballistic: BallisticObservation? = null,
     val appearance: ProjectileAppearance = ProjectileAppearance.STANDARD, val lightning: LightningSegment? = null,
-    val beam: BeamSegment? = null, val alwaysVisibleInFog: Boolean = false)
+    val beam: BeamSegment? = null, val alwaysVisibleInFog: Boolean = false,
+    val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID)
 
 /** Captured endpoint of a visible instant discharge; no host object or hidden future target. */
 data class LightningSegment(val end: Position, val endHeight: Double)

@@ -92,6 +92,20 @@ class MapDefinition private constructor(
 ) {
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
 
+    private val mapObjectsByName: Map<String, MapObjectDefinition> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (mapObjects.isEmpty()) emptyMap()
+        else {
+            val map = LinkedHashMap<String, MapObjectDefinition>(mapObjects.size * 2)
+            for (obj in mapObjects) {
+                val n = obj.name
+                if (!n.isNullOrBlank()) map[n] = obj
+            }
+            Collections.unmodifiableMap(map)
+        }
+    }
+
+    fun findMapObjectByName(name: String): MapObjectDefinition? = mapObjectsByName[name]
+
     constructor(
         widthTiles: Int,
         heightTiles: Int,

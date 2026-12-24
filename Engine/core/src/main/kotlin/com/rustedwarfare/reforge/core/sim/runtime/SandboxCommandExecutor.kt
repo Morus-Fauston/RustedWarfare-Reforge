@@ -87,7 +87,9 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                     is SandboxCommand.Health -> results += applySandboxUnitChange(request, command, command.unitId, command.amount, step.stepIndex)
                     is SandboxCommand.SpawnBatch -> results += applySandboxBatch(request, command, step.stepIndex)
                     is SandboxCommand.ProjectileBatch -> results += applySandboxProjectiles(request, command, step.stepIndex)
+                    is SandboxCommand.Teleport -> results += applySandboxTeleport(request, command, step.stepIndex)
                     is SandboxCommand.Spawn -> {
+                        val targetWid = context.currentStepState.activeSubWorldId
                         val id = UnitRegistration.sandboxId(command.ownerPlayerId, request.generation, request.sequence)
                         val error = validateSandboxSpawn(command, id, context.currentStepState)
                         if (error != null) {
@@ -101,7 +103,9 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                                 code = error.code,
                             )
                         } else {
+                            context.subWorldCoordinator.ensureSlotMutableAndMounted(targetWid, wake = true)
                             val born = UnitRegistration.sandbox(context.currentStepState, checkNotNull(context.currentScenario), command, id)
+                            SubWorldStateMount.syncMounted(context.currentStepState)
                             context.pendingEvents += Event("unit-spawned", born.unitId)
                             results += SandboxCommandReceipt(
                                 request.sequence,
@@ -155,10 +159,16 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
     }
 
     private fun sandboxRefunds(player: String): Sequence<Long> = sequence {
-        for (unit in context.units.values) {
-            if (!unit.alive || unit.ownerPlayerId != player) continue
-            context.currentScenario?.let { input ->
-                val siteRefund = context.buildingWork.siteCancellationRefund(unit, input)
+        val allUnits = mutableListOf<MutableUnit>()
+        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { _, unitsMap ->
+            for (unit in unitsMap.values) {
+                if (unit.alive && unit.ownerPlayerId == player) allUnits.add(unit)
+            }
+        }
+        val input = context.rootScenario ?: context.currentScenario
+        for (unit in allUnits) {
+            input?.let { sc ->
+                val siteRefund = context.buildingWork.siteCancellationRefund(unit, sc)
                 if (siteRefund > 0L) yield(siteRefund)
             }
             for (item in unit.customActionState.queue) yield(item.cost)
@@ -192,25 +202,145 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             stepIndex,
             code = code,
         )
-        val unit = context.units[unitId] ?: return rejected("unknown-unit")
-        if (!unit.alive || unit.deathPending || unit.reclaimed) return rejected("inactive-unit")
-        if (unit.definition.attachmentModule?.empty == true) return rejected("unit-unavailable")
-        val binding = unit.attachment
-        if (binding != null) {
-            val parent = context.units[binding.parentId]
-            if (parent == null || !parent.alive || parent.deathPending || parent.reclaimed)
-                return rejected("inactive-unit")
+        val unitWorldId = SubWorldStateMount.findUnitWorldId(context.currentStepState, unitId)
+            ?: return rejected("unknown-unit")
+        return context.subWorldCoordinator.withMountedSubWorld(unitWorldId) {
+            context.subWorldCoordinator.ensureSlotMutableAndMounted(unitWorldId, wake = false)
+            val unit = context.units[unitId] ?: return@withMountedSubWorld rejected("unknown-unit")
+            if (!unit.alive || unit.deathPending || unit.reclaimed) return@withMountedSubWorld rejected("inactive-unit")
+            if (unit.definition.attachmentModule?.empty == true) return@withMountedSubWorld rejected("unit-unavailable")
+            val binding = unit.attachment
+            if (binding != null) {
+                val parent = context.units[binding.parentId]
+                if (parent == null || !parent.alive || parent.deathPending || parent.reclaimed)
+                    return@withMountedSubWorld rejected("inactive-unit")
+            }
+            val before = unit.health
+            val after = if (amount == null) before?.let { 0.0 } else {
+                if (before == null) return@withMountedSubWorld rejected("health-unavailable")
+                (before + amount).coerceIn(0.0, checkNotNull(unit.definition.maximumHealth))
+            }
+            unit.health = after
+            if (after == null) unit.destroyedWithoutHealth = true
+            val destroyed = amount == null || after == 0.0
+            unit.sandboxPreservesPositiveAttachmentHealth = binding != null && after != null && after > 0.0 && after < 1.0
+            if (binding == null && destroyed) context.combat.processDeath(unit)
+            SandboxCommandReceipt(
+                request.sequence,
+                request.generation,
+                context.world.id,
+                SandboxCommandStatus.APPLIED,
+                command,
+                stepIndex,
+                unitId,
+                unitChange = SandboxUnitChange(unitId, before, after, destroyed),
+            )
         }
-        val before = unit.health
-        val after = if (amount == null) before?.let { 0.0 } else {
-            if (before == null) return rejected("health-unavailable")
-            (before + amount).coerceIn(0.0, checkNotNull(unit.definition.maximumHealth))
+    }
+
+    private fun applySandboxTeleport(
+        request: SandboxCommandRequest,
+        command: SandboxCommand.Teleport,
+        stepIndex: Long,
+    ): SandboxCommandReceipt {
+        fun rejected(code: String) = SandboxCommandReceipt(
+            request.sequence,
+            request.generation,
+            context.world.id,
+            SandboxCommandStatus.REJECTED,
+            command,
+            stepIndex,
+            code = code,
+        )
+        if (!command.deadzoneTiles.isFinite() || command.deadzoneTiles < 0.0) {
+            return rejected("invalid-deadzone")
         }
-        unit.health = after
-        if (after == null) unit.destroyedWithoutHealth = true
-        val destroyed = amount == null || after == 0.0
-        unit.sandboxPreservesPositiveAttachmentHealth = binding != null && after != null && after > 0.0 && after < 1.0
-        if (binding == null && destroyed) context.combat.processDeath(unit)
+        val root = checkNotNull(context.rootScenario)
+        val state = context.currentStepState
+        val defaultWid = root.defaultWorldId
+
+        // Validate destination first.
+        val dstWorldId: String
+        val dstObjectName: String?
+        val dstPoint: Position?
+        when (val dst = command.destination) {
+            is SandboxCommand.TeleportDestination.Coordinates -> {
+                dstWorldId = dst.worldId ?: defaultWid
+                if (root.subWorld(dstWorldId) == null) return rejected("unknown-sub-world")
+                if (!dst.position.x.isFinite() || !dst.position.y.isFinite()) return rejected("invalid-placement")
+                dstObjectName = null
+                dstPoint = dst.position
+            }
+            is SandboxCommand.TeleportDestination.RegionObject -> {
+                dstWorldId = dst.worldId ?: defaultWid
+                val dstSw = root.subWorld(dstWorldId) ?: return rejected("unknown-sub-world")
+                if (dstSw.map.findMapObjectByName(dst.objectName) == null) return rejected("unknown-object")
+                dstObjectName = dst.objectName
+                dstPoint = null
+            }
+        }
+
+        // Resolve source unit(s) and enqueue into the authoritative End-of-Tick Transfer Mailbox.
+        val queued = linkedMapOf<String, String>()
+        var nextSeq = state.pendingTransfers.size.toLong() + 1L
+        when (val src = command.source) {
+            is SandboxCommand.TeleportSource.UnitId -> {
+                val srcWorldId = SubWorldStateMount.findUnitWorldId(state, src.unitId)
+                    ?: return rejected("unknown-unit")
+                val unit = SubWorldStateMount.findUnit(state, src.unitId) ?: return rejected("unknown-unit")
+                if (!unit.alive || unit.reclaimed || unit.deathPending) return rejected("inactive-unit")
+                if (unit.carriedBy != null || unit.attachment != null) return rejected("unit-unavailable")
+                state.pendingTransfers.add(
+                    PendingUnitTransfer(
+                        requestSequence = nextSeq++,
+                        unitId = unit.unitId,
+                        sourceWorldId = srcWorldId,
+                        sourceObjectName = null,
+                        targetWorldId = dstWorldId,
+                        targetObjectName = dstObjectName,
+                        targetPoint = dstPoint,
+                        deadzoneTiles = command.deadzoneTiles,
+                        respectSourceHysteresis = false,
+                    ),
+                )
+                queued[unit.unitId] = dstWorldId
+            }
+            is SandboxCommand.TeleportSource.RegionObject -> {
+                val srcWorldId = src.worldId ?: defaultWid
+                val srcSw = root.subWorld(srcWorldId) ?: return rejected("unknown-sub-world")
+                val srcObj = srcSw.map.findMapObjectByName(src.objectName) ?: return rejected("unknown-object")
+                val srcUnits = if (state.subWorlds == null) {
+                    state.units
+                } else {
+                    SubWorldStateMount.syncMounted(state)
+                    checkNotNull(state.subWorlds)[srcWorldId]?.state?.units ?: emptyMap()
+                }
+                for (unit in srcUnits.values) {
+                    if (!unit.alive || unit.reclaimed || unit.deathPending ||
+                        unit.carriedBy != null || unit.attachment != null
+                    ) continue
+                    if (!srcObj.shape.containsPoint(unit.position.x, unit.position.y)) continue
+                    if (EndOfTickTransferMailbox.isLockedForRegion(state, unit.unitId, srcWorldId, src.objectName)) {
+                        state.totalHysteresisSkips++
+                        continue
+                    }
+                    state.pendingTransfers.add(
+                        PendingUnitTransfer(
+                            requestSequence = nextSeq++,
+                            unitId = unit.unitId,
+                            sourceWorldId = srcWorldId,
+                            sourceObjectName = src.objectName,
+                            targetWorldId = dstWorldId,
+                            targetObjectName = dstObjectName,
+                            targetPoint = dstPoint,
+                            deadzoneTiles = command.deadzoneTiles,
+                            respectSourceHysteresis = true,
+                        ),
+                    )
+                    queued[unit.unitId] = dstWorldId
+                }
+            }
+        }
         return SandboxCommandReceipt(
             request.sequence,
             request.generation,
@@ -218,8 +348,8 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             SandboxCommandStatus.APPLIED,
             command,
             stepIndex,
-            unitId,
-            unitChange = SandboxUnitChange(unitId, before, after, destroyed),
+            unitId = queued.keys.singleOrNull(),
+            generated = Collections.unmodifiableMap(queued),
         )
     }
 
@@ -228,6 +358,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         batch: SandboxCommand.SpawnBatch,
         atStep: Long,
     ): SandboxCommandReceipt {
+        val targetWid = context.currentStepState.activeSubWorldId
         val current = context.currentStepState
         // Registration updates only the new unit and replaces the registries and terrain it touches.
         val stagedUnits = LinkedHashMap(current.units)
@@ -261,6 +392,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             UnitRegistration.sandbox(staged, input, spawn, id)
             generated[entry.alias] = id
         }
+        context.subWorldCoordinator.ensureSlotMutableAndMounted(targetWid, wake = true)
         current.slots = staged.slots
         current.units = staged.units
         current.spatialIndex = staged.spatialIndex
@@ -270,6 +402,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         current.buildingTerrain = staged.buildingTerrain
         current.nextObjectId = staged.nextObjectId
         current.lastBirthSerial = staged.lastBirthSerial
+        SubWorldStateMount.syncMounted(current)
         for (id in generated.values) context.pendingEvents += Event("unit-spawned", id)
         return SandboxCommandReceipt(
             request.sequence,
@@ -367,11 +500,14 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             staged[entry.alias] = shot
             id++
         }
+        context.subWorldCoordinator.ensureSlotMutableAndMounted(context.currentStepState.activeSubWorldId, wake = true)
         context.nextObjectId = id
         for (shot in staged.values) {
+            shot.worldId = context.currentStepState.activeSubWorldId
             context.projectiles += shot
             context.pendingProjectileEvents += ProjectileEventObservation("born", context.combat.projectileObservation(shot))
         }
+        SubWorldStateMount.syncMounted(context.currentStepState)
         return SandboxCommandReceipt(
             request.sequence,
             request.generation,
