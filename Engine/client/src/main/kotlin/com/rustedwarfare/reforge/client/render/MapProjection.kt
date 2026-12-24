@@ -44,12 +44,16 @@ internal fun battlefieldPoint(
  * Legacy callers with `fillViewport = false` preserve exact `[1.0..4.0]` zoom and inner edge clamping.
  */
 class MapProjection internal constructor(
-    val worldWidth: Double,
-    val worldHeight: Double,
+    worldWidth: Double,
+    worldHeight: Double,
     mapArea: MapArea = MapArea(24.0, 100.0, 600.0, 400.0),
     private val fillViewport: Boolean = false,
     overscrollFence: Boolean = false,
 ) {
+    var worldWidth: Double = worldWidth
+        private set
+    var worldHeight: Double = worldHeight
+        private set
     constructor(worldWidth: Double, worldHeight: Double) : this(
         worldWidth = worldWidth,
         worldHeight = worldHeight,
@@ -120,6 +124,22 @@ class MapProjection internal constructor(
 
     internal fun resizeBattlefield(width: Double, height: Double = mapArea.height) {
         updateViewportMetrics(width, height, sidebarRightInset, screenPixelsPerUiUnit)
+    }
+
+    /** Rebinds world dimensions and camera when switching `activeWorldId` across sub-worlds (`ENG-P039-004`). */
+    internal fun reconfigureWorldBounds(
+        nextWorldWidth: Double,
+        nextWorldHeight: Double,
+        nextCamera: MapCamera? = null,
+    ) {
+        require(nextWorldWidth.isFinite() && nextWorldWidth > 0.0 && nextWorldHeight.isFinite() && nextWorldHeight > 0.0)
+        cancelSmoothZoom()
+        worldWidth = nextWorldWidth
+        worldHeight = nextWorldHeight
+        fitScale = baseScale()
+        val target = nextCamera ?: MapCamera(Position(worldWidth * 0.5, worldHeight * 0.5), 1.0)
+        val z = target.zoom.coerceIn(minZoom, maxZoom)
+        camera = MapCamera(clamp(target.center, z), z)
     }
 
     val scale: Double get() = fitScale * camera.zoom

@@ -44,6 +44,7 @@ internal data class HudControlGroupSlotModel(
     val groupIndex: Int,
     val memberCount: Int,
     val empty: Boolean,
+    val offWorld: Boolean = false,
 )
 
 internal object HudControlGroupLogic {
@@ -55,17 +56,25 @@ internal object HudControlGroupLogic {
     const val APPEND_THRESHOLD_SEC: Float = 0.83f
     const val REPLACE_THRESHOLD_SEC: Float = 1.67f
 
-    fun visibleSlots(touchControls: Boolean, countOf: (Int) -> Int): List<HudControlGroupSlotModel> {
+    fun visibleSlots(touchControls: Boolean, countOf: (Int) -> Int): List<HudControlGroupSlotModel> =
+        visibleSlots(touchControls, countOf) { false }
+
+    fun visibleSlots(
+        touchControls: Boolean,
+        countOf: (Int) -> Int,
+        hasOffWorldMembers: (Int) -> Boolean,
+    ): List<HudControlGroupSlotModel> {
         val out = ArrayList<HudControlGroupSlotModel>(10)
         for (idx in GROUP_ORDER) {
             val count = countOf(idx).coerceAtLeast(0)
+            val offWorld = count > 0 && hasOffWorldMembers(idx)
             if (touchControls) {
                 if (idx in TOUCH_PINNED_GROUPS || count > 0) {
-                    out += HudControlGroupSlotModel(groupIndex = idx, memberCount = count, empty = count == 0)
+                    out += HudControlGroupSlotModel(groupIndex = idx, memberCount = count, empty = count == 0, offWorld = offWorld)
                 }
             } else {
                 if (count > 0) {
-                    out += HudControlGroupSlotModel(groupIndex = idx, memberCount = count, empty = false)
+                    out += HudControlGroupSlotModel(groupIndex = idx, memberCount = count, empty = false, offWorld = offWorld)
                 }
             }
         }
@@ -172,6 +181,7 @@ internal class HudControlGroupBar(
     private var lastAppliedMaxRightX: Float = Float.NaN
     private var lastAppliedSafeLeft: Float = 0f
     private var lastAppliedSafeBottom: Float = 0f
+    private var lastAppliedOffWorldMask: Int = 0
     private var battlefieldRightX: Float = 720f
     private val clipAreaScratch = Rectangle()
     private val clipScissorScratch = Rectangle()
@@ -321,6 +331,7 @@ internal class HudControlGroupBar(
         battlefieldRightX: Float = 0f,
         safeLeft: Float = 0f,
         safeBottom: Float = 0f,
+        hasOffWorldMembers: (Int) -> Boolean = { false },
     ) {
         if (battlefieldRightX > 0f) {
             this.battlefieldRightX = battlefieldRightX
@@ -330,6 +341,10 @@ internal class HudControlGroupBar(
         val curTouch = touchControls
         val cleanSafeLeft = safeLeft.coerceAtLeast(0f)
         val cleanSafeBottom = safeBottom.coerceAtLeast(0f)
+        var offWorldMask = 0
+        for (idx in 0 until 10) {
+            if (hasOffWorldMembers(idx)) offWorldMask = offWorldMask or (1 shl idx)
+        }
         if (groupCountsRevision >= 0L &&
             visible == lastAppliedVisible &&
             joystickVisible == lastAppliedJoystickVisible &&
@@ -338,7 +353,8 @@ internal class HudControlGroupBar(
             groupCountsRevision == lastAppliedGroupRevision &&
             maxRightX == lastAppliedMaxRightX &&
             cleanSafeLeft == lastAppliedSafeLeft &&
-            cleanSafeBottom == lastAppliedSafeBottom
+            cleanSafeBottom == lastAppliedSafeBottom &&
+            offWorldMask == lastAppliedOffWorldMask
         ) {
             return
         }
@@ -350,6 +366,7 @@ internal class HudControlGroupBar(
         lastAppliedMaxRightX = maxRightX
         lastAppliedSafeLeft = cleanSafeLeft
         lastAppliedSafeBottom = cleanSafeBottom
+        lastAppliedOffWorldMask = offWorldMask
         if (touchModeChanged && !curTouch) {
             cancelHold()
             scrollOffsetX = 0f
@@ -365,7 +382,7 @@ internal class HudControlGroupBar(
             return
         }
 
-        val nextSlots = HudControlGroupLogic.visibleSlots(touchControls, countOf)
+        val nextSlots = HudControlGroupLogic.visibleSlots(touchControls, countOf, hasOffWorldMembers)
         if (nextSlots.isEmpty()) {
             isVisible = false
             slots = emptyList()
@@ -595,6 +612,10 @@ internal class HudControlGroupBar(
         // Small unit count top-right when non-empty
         if (!m.empty) {
             drawPrimitives.drawTextRight(batch, countFont(), HudFormatters.formatGroupedInt(m.memberCount), x + w - 4f, y + h - 8f, colors.dim, alpha)
+            if (m.offWorld) {
+                // Subtle top-left amber marker indicating cross-world members in this control group (`ENG-P039-004`).
+                drawPrimitives.fillRect(batch, white, x + 4f, y + h - 9f, 5f, 5f, colors.amber, alpha)
+            }
         }
 
         batch.packedColor = orig

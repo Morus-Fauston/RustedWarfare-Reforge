@@ -521,6 +521,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
         if (!input.isActive() || input.isEditing()) return
         val current = input.currentSession() ?: return
         val previousSelection = current.selectedIds.toSet()
+        val previousWorldId = current.activeWorldId
         if (input.control()) {
             when {
                 input.alt() -> current.stealGroup(index, appendToTarget = input.shift())
@@ -532,15 +533,16 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
             current.recallGroup(index, input.shift())?.let {
                 input.currentProjection()?.let { map ->
                     input.notifyCameraTakeover("group")
-                    map.centerOn(it)
+                    map.centerBattlefieldOn(it)
                     input.recordCamera("group")
                 }
             }
             input.onAudioCue(ClientUiSoundCue.UI_CLICK)
         }
-        if (current.selectedIds != previousSelection &&
+        val worldChanged = current.activeWorldId != previousWorldId
+        if (worldChanged || (current.selectedIds != previousSelection &&
             input.reconciledState() !is TargetSelectionState.Patrol &&
-            input.reconciledState() !is TargetSelectionState.SandboxPickMode
+            input.reconciledState() !is TargetSelectionState.SandboxPickMode)
         ) {
             input.exitCurrentTargetState()
         }

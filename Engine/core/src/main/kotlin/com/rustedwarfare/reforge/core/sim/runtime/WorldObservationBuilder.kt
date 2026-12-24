@@ -18,15 +18,13 @@ import com.rustedwarfare.reforge.core.sim.units.*
  */
 internal class WorldObservationBuilder(private val context: SimulationContext) {
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
-    private var spectatorFullMapProjector: PlayerObservationProjector? = null
-    private var spectatorFullMapViewerId: String? = null
+    private val spectatorFullMapProjectors = mutableMapOf<String, PlayerObservationProjector>()
     var materializedObservationCount: Long = 0L
         private set
 
     internal fun reset() {
         playerObservationProjectors.clear()
-        spectatorFullMapProjector = null
-        spectatorFullMapViewerId = null
+        spectatorFullMapProjectors.clear()
     }
 
     internal val isPureAiSpectatorScenario: Boolean
@@ -73,7 +71,6 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
     fun observePlayer(world: WorldHandle, playerId: String): PlayerObservation {
         context.checkKnowledgeWorld(world)
         val root = checkNotNull(context.rootScenario)
-        // FRONTIER-STUB: replaced by ENG-P039-004 (client activeWorldId projection selector)
         return observePlayer(world, playerId, root.defaultWorldId)
     }
 
@@ -244,14 +241,30 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
      */
     fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String): PlayerObservation {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
-        if (input.players.none { it.playerId == viewerPlayerId }) {
+        val root = checkNotNull(context.rootScenario)
+        return observePostMatchFullMap(world, viewerPlayerId, root.defaultWorldId)
+    }
+
+    fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String, subWorldId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val root = checkNotNull(context.rootScenario)
+        if (root.players.none { it.playerId == viewerPlayerId }) {
             throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         }
         if (!context.matchRules.isMatchFinished) {
             throw IllegalStateException("POST_MATCH_REPLAY_FORBIDDEN: Match is still ongoing (ADR-015)")
         }
-        return projectFullMapObservation(world, input, viewerPlayerId, reuseSpectatorCache = false)
+        val swScenario = context.subWorldCoordinator.scenarioViewFor(subWorldId)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            projectFullMapObservation(
+                world = world,
+                input = swScenario,
+                viewerPlayerId = viewerPlayerId,
+                reuseSpectatorCache = false,
+                subWorldId = subWorldId,
+                filterBySubWorld = root.isMultiWorld,
+            )
+        }
     }
 
     /**
@@ -262,20 +275,36 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
      */
     fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null): PlayerObservation {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
-        val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
+        val root = checkNotNull(context.rootScenario)
+        return observeSpectatorFullMap(world, viewerPlayerId, root.defaultWorldId)
+    }
+
+    fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null, subWorldId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val root = checkNotNull(context.rootScenario)
+        val hasLocalHuman = root.players.any { it.control == PlayerControl.LOCAL }
         if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_FULL_MAP_FORBIDDEN: Match has active human player (ADR-015)")
         }
         val effectiveViewerId = if (viewerPlayerId != null) {
-            if (input.players.none { it.playerId == viewerPlayerId }) {
+            if (root.players.none { it.playerId == viewerPlayerId }) {
                 throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
             }
             viewerPlayerId
         } else {
             SimulationContext.SPECTATOR_VIEWER_ID
         }
-        return projectFullMapObservation(world, input, effectiveViewerId, reuseSpectatorCache = true)
+        val swScenario = context.subWorldCoordinator.scenarioViewFor(subWorldId)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            projectFullMapObservation(
+                world = world,
+                input = swScenario,
+                viewerPlayerId = effectiveViewerId,
+                reuseSpectatorCache = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = root.isMultiWorld,
+            )
+        }
     }
 
     /**
@@ -382,6 +411,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         input: Scenario,
         viewerPlayerId: String,
         reuseSpectatorCache: Boolean,
+        subWorldId: String = input.defaultWorldId,
+        filterBySubWorld: Boolean = false,
     ): PlayerObservation {
         val observation = observe()
         val committed = context.committedObservation
@@ -394,10 +425,11 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val blueprintRevision = if (isNeutralSpectator) 0L else blueprintPool.revision
         val destroyedBuildingRevision = if (isNeutralSpectator) 0L else destroyedLog.revision
         val cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revisionForPlayer(viewerPlayerId)
+        val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
         if (reuseSpectatorCache) {
-            val existing = spectatorFullMapProjector
-            if (existing != null && spectatorFullMapViewerId == viewerPlayerId) {
+            val existing = spectatorFullMapProjectors[cacheKey]
+            if (existing != null) {
                 existing.cachedIfUnchanged(
                     observation = observation,
                     committed = committed,
@@ -454,19 +486,15 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             },
         )
         val projector = if (reuseSpectatorCache) {
-            val cached = spectatorFullMapProjector
-            if (cached != null && spectatorFullMapViewerId == viewerPlayerId) {
-                cached
-            } else {
-                PlayerObservationProjector(
-                    world = world,
-                    scenario = input,
-                    playerId = viewerPlayerId,
-                    spectatorIncludeAllQueues = true,
-                ).also {
-                    spectatorFullMapProjector = it
-                    spectatorFullMapViewerId = viewerPlayerId
-                }
+            spectatorFullMapProjectors[cacheKey] ?: PlayerObservationProjector(
+                world = world,
+                scenario = input,
+                playerId = viewerPlayerId,
+                spectatorIncludeAllQueues = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = filterBySubWorld,
+            ).also {
+                spectatorFullMapProjectors[cacheKey] = it
             }
         } else {
             PlayerObservationProjector(
@@ -474,6 +502,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 scenario = input,
                 playerId = viewerPlayerId,
                 spectatorIncludeAllQueues = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = filterBySubWorld,
             )
         }
         return projector.observe(frame)

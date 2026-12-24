@@ -754,6 +754,7 @@ internal class PlayerObservationProjector(
     ): ProjectileProjectionResult {
         val projectedEvents = rawProjectileEvents.mapNotNull { event ->
             val value = event.projectile
+            if (filterBySubWorld && value.worldId != subWorldId) return@mapNotNull null
             if ((!value.alwaysVisibleInFog && !isVisible(vision, value.position)) ||
                 value.lightning?.let { !isVisible(vision, it.end) } == true ||
                 value.beam?.let { !isVisible(vision, it.end) } == true

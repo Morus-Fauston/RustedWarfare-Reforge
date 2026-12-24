@@ -6,8 +6,15 @@ import java.util.Collections
 import java.security.MessageDigest
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
-data class SandboxCommandRequest(val sequence: Long, val world: WorldHandle, val generation: Long, val text: String,
-    val batch: SandboxCommand.SpawnBatch? = null, val projectiles: SandboxCommand.ProjectileBatch? = null) {
+data class SandboxCommandRequest(
+    val sequence: Long,
+    val world: WorldHandle,
+    val generation: Long,
+    val text: String,
+    val batch: SandboxCommand.SpawnBatch? = null,
+    val projectiles: SandboxCommand.ProjectileBatch? = null,
+    val defaultSubWorldId: String? = null,
+) {
     constructor(sequence: Long, world: WorldHandle, generation: Long, batch: SandboxCommand.SpawnBatch) :
         this(sequence, world, generation, "", batch)
     constructor(sequence: Long, world: WorldHandle, generation: Long, projectiles: SandboxCommand.ProjectileBatch) :
@@ -130,7 +137,7 @@ class OfflineSandboxHost internal constructor(
         val command = (parsed as SandboxParseResult.Parsed).command.let {
             if (it is SandboxCommand.SpawnBatch) SandboxCommand.SpawnBatch(Collections.unmodifiableList(it.entries)) else it
         }
-        if (command is SandboxCommand.Spawn) context.validateSandboxSpawn(command, request.generation, request.sequence)?.let {
+        if (command is SandboxCommand.Spawn) context.validateSandboxSpawn(command, request.generation, request.sequence, request.defaultSubWorldId)?.let {
             return retain(rejected(it.code).copy(command = command))
         }
         val aliases = when (command) {

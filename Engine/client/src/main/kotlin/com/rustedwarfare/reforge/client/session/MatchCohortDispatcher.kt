@@ -89,6 +89,7 @@ internal class MatchCohortDispatcher(
                 world = host.world,
                 cohortEscort = cohortEscort,
                 cohortBatchId = batchId,
+                worldId = host.activeWorldId,
             )
         }
     }
@@ -118,6 +119,7 @@ internal class MatchCohortDispatcher(
                 cohortEscort = cohortEscort,
                 append = append,
                 cohortBatchId = batchId,
+                worldId = host.activeWorldId,
             )
         }
         if (res is ActionResult.Accepted) {
@@ -134,6 +136,7 @@ internal class MatchCohortDispatcher(
                 actorPlayerId = host.localPlayerId,
                 missionId = missionId,
                 world = host.world,
+                worldId = host.activeWorldId,
             ),
         )
     }
@@ -144,8 +147,8 @@ internal class MatchCohortDispatcher(
     ): FormationPlanResult {
         val selectedUnits = members.mapNotNull { host.frame.unitsById[it] }.filter { orders.canMove(it) }
         val inputs = FormationSlotPlanner.memberInputsFromObservations(selectedUnits, host.scenario.unitDefinitions)
-        val mapW = host.scenario.map.widthTiles.toDouble() * host.scenario.map.tileWidth
-        val mapH = host.scenario.map.heightTiles.toDouble() * host.scenario.map.tileHeight
+        val mapW = host.activeMap.widthTiles.toDouble() * host.activeMap.tileWidth
+        val mapH = host.activeMap.heightTiles.toDouble() * host.activeMap.tileHeight
         val isPassable = FormationSlotPlanner.fogSafePassable(host.observation, mapW, mapH)
         return FormationSlotPlanner.plan(inputs, spec, mapW, mapH, isPassable)
     }
@@ -192,6 +195,7 @@ internal class MatchCohortDispatcher(
                     append = append,
                     cohortBatchId = batchId,
                     formationTargetHeading = slot.facingAngle,
+                    worldId = host.activeWorldId,
                 )
                 UnitTaskKind.PATROL -> PatrolAction(
                     actionId = host.nextActionId(),
@@ -203,6 +207,7 @@ internal class MatchCohortDispatcher(
                     cohortEscort = cohortEscort,
                     cohortBatchId = batchId,
                     formationTargetHeading = slot.facingAngle,
+                    worldId = host.activeWorldId,
                 )
                 else -> MoveAction(
                     actionId = host.nextActionId(),
@@ -214,6 +219,7 @@ internal class MatchCohortDispatcher(
                     append = append,
                     cohortBatchId = batchId,
                     formationTargetHeading = slot.facingAngle,
+                    worldId = host.activeWorldId,
                 )
             }
         }

@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client.session
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.sim.Action
 import com.rustedwarfare.reforge.core.sim.ActionResult
+import com.rustedwarfare.reforge.core.sim.OwnedUnitWorldLocator
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
@@ -23,6 +24,8 @@ internal interface SelectionSessionHost {
     val isPostMatchFullMapReplay: Boolean
     val isAllAiSpectator: Boolean get() = false
     val spectatorViewPlayerId: String? get() = null
+    val activeWorldId: String get() = scenario.defaultWorldId
+    val isMultiWorld: Boolean get() = scenario.isMultiWorld
     val localPlayerId: String
     val scenario: Scenario
     val renderResources: SandboxRenderResources
@@ -30,6 +33,9 @@ internal interface SelectionSessionHost {
     val frame: SandboxFrame
     val observation: PlayerObservation
     val evidence: ClientEvidence
+    fun ownUnitsAcrossSubWorlds(): Map<String, OwnedUnitWorldLocator>? = null
+    fun resolveRemoteGroupChase(memberIds: Collection<String>): RemoteGroupChaseTarget? = null
+    fun switchActiveWorldForGroupChase(targetWorldId: String, focusPosition: Position): Boolean = false
     fun isControllable(unit: UnitObservation): Boolean
     fun isAlliedPlayer(otherPlayerId: String): Boolean
     fun isBuilding(typeId: String): Boolean
@@ -98,9 +104,13 @@ internal class SelectionController(
         selection.clear()
     }
 
-    fun reconcile(observation: PlayerObservation, unitsById: Map<String, UnitObservation>): Boolean {
+    fun reconcile(
+        observation: PlayerObservation,
+        unitsById: Map<String, UnitObservation>,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+    ): Boolean {
         val hadSelection = selectedIds.isNotEmpty()
-        selection.reconcile(observation, unitsById)
+        selection.reconcile(observation, unitsById, ownUnitsAcrossWorlds)
         val curBp = selectedBlueprint
         if (curBp != null && observation.constructionBlueprints.none { it.blueprintId == curBp && it.ownerPlayerId == host.localPlayerId }) {
             selectedBlueprint = null
@@ -117,19 +127,19 @@ internal class SelectionController(
 
     fun saveGroup(index: Int) {
         if (!host.isOpen) return
-        selection.saveGroup(index, host.frame.unitsById)
+        selection.saveGroup(index, host.frame.unitsById, host.ownUnitsAcrossSubWorlds())
         host.evidence.record("group-save") { mapOf("group" to index, "count" to groupCount(index)) }
     }
 
     fun appendGroup(index: Int) {
         if (!host.isOpen) return
-        selection.appendGroup(index, host.frame.unitsById)
+        selection.appendGroup(index, host.frame.unitsById, host.ownUnitsAcrossSubWorlds())
         host.evidence.record("group-append") { mapOf("group" to index, "count" to groupCount(index)) }
     }
 
     fun stealGroup(index: Int, appendToTarget: Boolean = false) {
         if (!host.isOpen) return
-        selection.stealGroup(index, host.frame.unitsById, appendToTarget = appendToTarget)
+        selection.stealGroup(index, host.frame.unitsById, appendToTarget = appendToTarget, host.ownUnitsAcrossSubWorlds())
         host.evidence.record("group-steal") {
             mapOf("group" to index, "append" to appendToTarget, "count" to groupCount(index))
         }
@@ -140,24 +150,50 @@ internal class SelectionController(
         return selection.liveGroupCount(index)
     }
 
+    fun groupHasOffWorldMembers(index: Int): Boolean {
+        if (!host.isOpen || !host.isMultiWorld) return false
+        return selection.hasOffWorldMembers(index, host.activeWorldId, host.ownUnitsAcrossSubWorlds())
+    }
+
     fun recallGroup(index: Int, additive: Boolean = false): Position? {
         if (!host.isOpen) return null
+        val members = selection.groupMembers(index)
         val curUnitsById = host.frame.unitsById
-        val candidates = selection.groupMembers(index).filter { id -> curUnitsById[id]?.alive == true }
-        val batchRecall = candidates.size > 1 && !host.evidence.capturesObservations
-        val eligible = if (host.isPostMatchFullMapReplay) {
-            candidates.toSet()
-        } else {
-            candidates.filter { id ->
-                host.submitAction(
-                    SelectAction(host.nextActionId(), host.localPlayerId, id, host.world),
-                    deferPublish = batchRecall,
-                ) is ActionResult.Accepted
-            }.toSet()
+        val localCandidates = members.filter { id -> curUnitsById[id]?.alive == true }
+        val ownAcross = host.ownUnitsAcrossSubWorlds()
+        if (host.isMultiWorld && ownAcross != null && members.isNotEmpty()) {
+            val remoteTarget = host.resolveRemoteGroupChase(members)
+            if (remoteTarget != null) {
+                val shouldChaseRemote = if (localCandidates.isEmpty()) {
+                    true
+                } else {
+                    !additive &&
+                        selection.isDoubleTapRecall(index, additive = false, localCandidates) &&
+                        remoteTarget.memberCount >= localCandidates.size
+                }
+                if (shouldChaseRemote && host.switchActiveWorldForGroupChase(remoteTarget.worldId, remoteTarget.focusPosition)) {
+                    val targetUnits = host.frame.unitsById
+                    val targetCandidates = members.filter { id -> targetUnits[id]?.alive == true }
+                    val targetEligible = acceptGroupSelection(targetCandidates)
+                    clearBlueprintSelection()
+                    selection.recordCrossWorldRecall(index, targetEligible, additive)
+                    val focus = remoteTarget.focusPosition
+                    host.updateFeedback("Group $index: ${selectedIds.size} selected", rejected = false)
+                    host.evidence.record("group-recall") {
+                        mapOf(
+                            "group" to index,
+                            "additive" to additive,
+                            "switchedWorldId" to remoteTarget.worldId,
+                            "selectedIds" to selectedIds.toList(),
+                            "selectionRevision" to selectionRevision,
+                            "center" to focus.fields(),
+                        )
+                    }
+                    return focus
+                }
+            }
         }
-        if (!host.isPostMatchFullMapReplay && batchRecall && candidates.isNotEmpty()) {
-            host.publishFrameNow()
-        }
+        val eligible = acceptGroupSelection(localCandidates)
         clearBlueprintSelection()
         val centerId = selection.recallGroup(index, eligible, additive)
         val center = centerId?.let { host.frame.unitsById[it]?.position }
@@ -172,6 +208,24 @@ internal class SelectionController(
             )
         }
         return center
+    }
+
+    private fun acceptGroupSelection(candidates: List<String>): Set<String> {
+        val batchRecall = candidates.size > 1 && !host.evidence.capturesObservations
+        val eligible = if (host.isPostMatchFullMapReplay) {
+            candidates.toSet()
+        } else {
+            candidates.filter { id ->
+                host.submitAction(
+                    SelectAction(host.nextActionId(), host.localPlayerId, id, host.world, worldId = host.activeWorldId),
+                    deferPublish = batchRecall,
+                ) is ActionResult.Accepted
+            }.toSet()
+        }
+        if (!host.isPostMatchFullMapReplay && batchRecall && candidates.isNotEmpty()) {
+            host.publishFrameNow()
+        }
+        return eligible
     }
 
     fun select(position: Position, mode: SelectionMode = SelectionMode.REPLACE) {

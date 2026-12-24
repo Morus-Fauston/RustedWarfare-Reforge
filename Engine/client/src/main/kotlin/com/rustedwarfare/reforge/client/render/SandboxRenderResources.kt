@@ -155,20 +155,30 @@ class SandboxRenderResources private constructor(
     val localPlayerId: String? = null,
     private val playerColorOverrides: Map<String, Int> = emptyMap(),
     val sharedEffects: Map<String, Path> = emptyMap(),
+    internal val subWorldResources: Map<String, SandboxRenderResources> = emptyMap(),
+    internal val defaultWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
     fun withVisuals(visuals: PreparedVisualAssets): SandboxRenderResources {
         visuals.verify()
         return bindVisuals(visuals)
     }
 
+    internal fun resourcesForSubWorld(worldId: String): SandboxRenderResources =
+        if (worldId == defaultWorldId) this else subWorldResources[worldId] ?: this
+
     fun withPlayerColorOverrides(overrides: Map<String, Int>, localPlayerOverride: String? = null): SandboxRenderResources {
         val nextLocal = localPlayerOverride?.takeIf { it in playerTeams } ?: localPlayerId
         if (overrides == playerColorOverrides && nextLocal == localPlayerId) return this
+        val nextSubs = if (subWorldResources.isEmpty()) emptyMap() else Collections.unmodifiableMap(
+            subWorldResources.mapValues { (_, sub) -> sub.withPlayerColorOverrides(overrides, localPlayerOverride) },
+        )
         return SandboxRenderResources(
             widthTiles, heightTiles, tileWidth, tileHeight, tileSets, units, playerTeams, visualLayers, playerOrder,
             localPlayerId = nextLocal,
             playerColorOverrides = Collections.unmodifiableMap(LinkedHashMap(overrides)),
             sharedEffects = sharedEffects,
+            subWorldResources = nextSubs,
+            defaultWorldId = defaultWorldId,
         )
     }
 
@@ -215,18 +225,35 @@ class SandboxRenderResources private constructor(
             }
         }
         val mappedTiles = if (useScenarioTerrain) tileSets else resolveTiles(visuals, originalTilesetRoot)
+        val sharedMap = Collections.unmodifiableMap(LinkedHashMap(visuals.sharedEffects))
+        val unmodUnits = Collections.unmodifiableMap(mappedUnits)
+        val mappedSubs = if (subWorldResources.isEmpty()) emptyMap() else Collections.unmodifiableMap(
+            subWorldResources.mapValues { (_, sub) ->
+                val subTiles = if (useScenarioTerrain) sub.tileSets else sub.resolveTiles(visuals, originalTilesetRoot)
+                SandboxRenderResources(
+                    sub.widthTiles, sub.heightTiles, sub.tileWidth, sub.tileHeight,
+                    Collections.unmodifiableList(subTiles), unmodUnits, playerTeams, sub.visualLayers, playerOrder,
+                    localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
+                    sharedEffects = sharedMap, defaultWorldId = sub.defaultWorldId,
+                )
+            },
+        )
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
-            Collections.unmodifiableList(mappedTiles), Collections.unmodifiableMap(mappedUnits), playerTeams, visualLayers, playerOrder,
+            Collections.unmodifiableList(mappedTiles), unmodUnits, playerTeams, visualLayers, playerOrder,
             localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
-            sharedEffects = Collections.unmodifiableMap(LinkedHashMap(visuals.sharedEffects)))
+            sharedEffects = sharedMap, subWorldResources = mappedSubs, defaultWorldId = defaultWorldId)
     }
 
     /** Resolves terrain tilesets through ADR-013 four-tier priority even when PreparedVisualAssets is absent. */
     internal fun resolveTileAtlases(visuals: PreparedVisualAssets? = null, originalTilesetRoot: Path? = null): SandboxRenderResources {
+        val mappedSubs = if (subWorldResources.isEmpty()) emptyMap() else Collections.unmodifiableMap(
+            subWorldResources.mapValues { (_, sub) -> sub.resolveTileAtlases(visuals, originalTilesetRoot) },
+        )
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
             Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), units, playerTeams, visualLayers, playerOrder,
             localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
-            sharedEffects = visuals?.sharedEffects ?: sharedEffects)
+            sharedEffects = visuals?.sharedEffects ?: sharedEffects,
+            subWorldResources = mappedSubs, defaultWorldId = defaultWorldId)
     }
 
     private fun resolveTiles(visuals: PreparedVisualAssets?, originalTilesetRoot: Path?): List<VisualTileAtlas> = tileSets.map { atlas ->
@@ -299,10 +326,8 @@ class SandboxRenderResources private constructor(
     fun selectionRingColor(viewerPlayerId: String, ownerPlayerId: String): Color =
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
-        fun from(scenario: Scenario): SandboxRenderResources = SandboxRenderResources(
-            scenario.map.widthTiles, scenario.map.heightTiles, scenario.map.tileWidth, scenario.map.tileHeight,
-            Collections.unmodifiableList(scenario.map.tileSets.map(VisualTileAtlas::from)),
-            Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (_, unit) ->
+        fun from(scenario: Scenario): SandboxRenderResources {
+            val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (_, unit) ->
                 val images = unit.imageBindings().visualImages()
                 val mounts = unit.combat?.namedWeapons?.ordered.orEmpty()
                 val drawingOrder = if (unit.attachmentModule != null) mounts.sortedBy { it.attachedTo != null } else mounts
@@ -378,9 +403,32 @@ class SandboxRenderResources private constructor(
                         val firstWeapon = unit.combat?.namedWeapons?.ordered?.firstOrNull()
                         if (firstWeapon != null) !firstWeapon.canShoot else unit.combat == null
                     })
-            }), Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId }),
-            Collections.unmodifiableList(scenario.map.visualLayers),
-            Collections.unmodifiableList(scenario.players.map { it.playerId }),
-            localPlayerId = scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId)
+            })
+            val teamsMap = Collections.unmodifiableMap(scenario.players.associate { it.playerId to it.teamId })
+            val orderList = Collections.unmodifiableList(scenario.players.map { it.playerId })
+            val localId = scenario.players.firstOrNull { it.control == PlayerControl.LOCAL }?.playerId
+            val subMap = if (!scenario.isMultiWorld) emptyMap() else Collections.unmodifiableMap(
+                LinkedHashMap<String, SandboxRenderResources>().apply {
+                    for (sw in scenario.subWorlds) {
+                        if (sw.worldId == scenario.defaultWorldId) continue
+                        put(
+                            sw.worldId,
+                            SandboxRenderResources(
+                                sw.map.widthTiles, sw.map.heightTiles, sw.map.tileWidth, sw.map.tileHeight,
+                                Collections.unmodifiableList(sw.map.tileSets.map(VisualTileAtlas::from)),
+                                unitsMap, teamsMap, Collections.unmodifiableList(sw.map.visualLayers),
+                                orderList, localPlayerId = localId, defaultWorldId = sw.worldId,
+                            ),
+                        )
+                    }
+                },
+            )
+            return SandboxRenderResources(
+                scenario.map.widthTiles, scenario.map.heightTiles, scenario.map.tileWidth, scenario.map.tileHeight,
+                Collections.unmodifiableList(scenario.map.tileSets.map(VisualTileAtlas::from)),
+                unitsMap, teamsMap, Collections.unmodifiableList(scenario.map.visualLayers),
+                orderList, localPlayerId = localId, subWorldResources = subMap, defaultWorldId = scenario.defaultWorldId,
+            )
+        }
     }
 }

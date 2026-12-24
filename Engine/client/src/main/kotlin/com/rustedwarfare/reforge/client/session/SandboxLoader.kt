@@ -248,7 +248,27 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
             val built = if (embeddedTerrain == null) {
                 TmxSkirmishScenarioBuilder.build(mapPath, definitions, originalDirectory, displayName, skirmishLaunchConfig)
             } else TmxSkirmishScenarioBuilder.buildFromMap(mapPath, embeddedTerrain, definitions, displayName, skirmishLaunchConfig)
-            val scene = built.scenario
+            val mapName = mapPath.fileName?.toString().orEmpty()
+            val isMapPkg = embeddedTerrain == null && (
+                mapName.endsWith(".map", ignoreCase = true) ||
+                    mapName.equals("map.json", ignoreCase = true) ||
+                    java.nio.file.Files.isDirectory(mapPath)
+                )
+            val scene = if (isMapPkg) {
+                val pkgRes = com.rustedwarfare.reforge.core.content.ContentLoader.loadMapPackage(mapPath)
+                if (pkgRes is ContentResult.Success && pkgRes.value.worlds.size > 1) {
+                    val pkg = pkgRes.value
+                    val subWorlds = pkg.worlds.map { sw ->
+                        com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
+                            worldId = sw.id,
+                            map = if (sw.id == pkg.defaultWorldId) built.scenario.map else sw.map,
+                            wakeOnEnter = sw.wakeOnEnter,
+                            displayName = sw.rulesOverride["title"],
+                        )
+                    }
+                    built.scenario.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                } else built.scenario
+            } else built.scenario
             val scenarioPreparedNanos = System.nanoTime()
             val visuals = prepareVisuals?.invoke()?.let { before -> effectivePack?.let { contentPackVisuals(before, it) } ?: before }
             val visualsPreparedNanos = System.nanoTime()

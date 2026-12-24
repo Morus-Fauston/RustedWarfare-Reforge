@@ -8,6 +8,7 @@ sealed interface Action {
     val unitId: String
     val world: WorldHandle
     val atStep: Long?
+    val worldId: String? get() = null
 }
 
 enum class LoadDirection { INTO, UP }
@@ -22,6 +23,7 @@ data class UnitAction(
     val cancelQueued: Boolean = false,
     override val atStep: Long? = null,
     val target: Position? = null,
+    override val worldId: String? = null,
 ) : Action
 
 data class UnloadAction(
@@ -33,6 +35,7 @@ data class UnloadAction(
     override val atStep: Long? = null,
     val target: Position? = null,
     val append: Boolean = false,
+    override val worldId: String? = null,
 ) : Action
 
 /** INTO orders the passenger; UP orders the carrier. Both use ordinary owner permissions. */
@@ -77,6 +80,7 @@ data class BuildAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     val append: Boolean = false,
+    override val worldId: String? = null,
 ) : Action
 
 data class RepairUnitAction(
@@ -177,6 +181,7 @@ data class MoveAction(
     val cohortBatchId: String? = null,
     val formationTargetHeading: Double? = null,
     val rallyApproachLinkId: String? = null,
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -195,6 +200,7 @@ data class AttackMoveAction(
     val cohortBatchId: String? = null,
     val formationTargetHeading: Double? = null,
     val rallyApproachLinkId: String? = null,
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -213,6 +219,7 @@ data class GuardAction(
     val cohortEscort: Boolean = false,
     val append: Boolean = false,
     val cohortBatchId: String? = null,
+    override val worldId: String? = null,
 ) : Action
 
 data class StopAction(
@@ -234,6 +241,7 @@ data class PatrolAction(
     val cohortEscort: Boolean = false,
     val cohortBatchId: String? = null,
     val formationTargetHeading: Double? = null,
+    override val worldId: String? = null,
 ) : Action
 
 data class SelectAction(
@@ -242,6 +250,7 @@ data class SelectAction(
     override val unitId: String,
     override val world: WorldHandle,
     override val atStep: Long? = null,
+    override val worldId: String? = null,
 ) : Action
 
 /** Match-level voluntary surrender action for Standard / Elimination skirmish modes (ENG-P018-004). */
@@ -264,6 +273,7 @@ data class PlaceBlueprintAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -279,6 +289,7 @@ data class CancelBlueprintAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -293,6 +304,7 @@ data class ExpediteBlueprintAction(
     override val atStep: Long? = null,
     val append: Boolean = false,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -309,6 +321,7 @@ data class RebuildDestroyedAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -324,6 +337,7 @@ data class EraseDestroyedRecordAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 /**
@@ -364,6 +378,7 @@ data class RallyWaitAction(
     val append: Boolean = false,
     val cohortBatchId: String? = null,
     val rallyApproachLinkId: String? = null,
+    override val worldId: String? = null,
 ) : Action
 
 data class ReleaseRallyAction(
@@ -373,6 +388,7 @@ data class ReleaseRallyAction(
     override val world: WorldHandle,
     override val atStep: Long? = null,
     override val unitId: String = "",
+    override val worldId: String? = null,
 ) : Action
 
 enum class FormationShape {
@@ -406,7 +422,7 @@ fun SimulationContext.requestFormationGroupMove(
     slotsByUnit: Map<String, Position>,
     midpoint: Position,
     cohortEscort: Boolean = false,
-): GroupMoveRequest? = commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
+): GroupMoveRequest? = subWorldCoordinator.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
 
 fun SimulationContext.submitGroupPatrol(action: PatrolAction, plan: GroupMoveRequest): ActionResult =
     submitRecorded(action, plan)

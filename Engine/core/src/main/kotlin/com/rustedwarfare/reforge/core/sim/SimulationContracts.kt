@@ -175,6 +175,7 @@ data class ScenarioSubWorld(
     val worldId: String,
     val map: MapDefinition,
     val wakeOnEnter: Boolean = false,
+    val displayName: String? = null,
 )
 
 /**
@@ -258,7 +259,7 @@ data class Scenario(
             maintenanceContract = maintenanceContract,
             nukesEnabled = nukesEnabled,
             matchRulesContract = matchRulesContract,
-            subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter) },
+            subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter, it.rulesOverride["title"]) },
             defaultWorldId = mapPackage.defaultWorldId,
         )
     }

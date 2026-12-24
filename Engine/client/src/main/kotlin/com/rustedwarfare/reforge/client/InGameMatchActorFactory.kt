@@ -167,6 +167,15 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
         ).also(stage::addActor)
 
         screen.hudGroupBar = createGroupBarActor(skin, stage, isHostPaused)
+        screen.hudSubWorldBar = HudSubWorldSwitchBar(
+            skin = skin,
+            touchControlsProvider = { screen.touchControls },
+            fontsProvider = screen.fontsProvider,
+            fallbackFontProvider = screen.fallbackFontProvider,
+            onSelectWorld = { targetWorldId -> screen.switchActiveWorld(targetWorldId) },
+            themeProvider = screen.uiThemeProvider,
+            touchOwnership = screen.touchOwnership,
+        ).also(stage::addActor)
         screen.messageFeedOverlay = createMessageFeedActor(skin, stage)
         stage.addActor(screen.settlementOverlay)
 

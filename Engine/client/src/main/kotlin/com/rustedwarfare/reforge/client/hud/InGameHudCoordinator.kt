@@ -102,6 +102,10 @@ internal class InGameHudCoordinator(
         val feedHistoryBtnVisible: Boolean = false,
         val formFactor: DeviceFormFactor = DeviceFormFactor.DESKTOP,
         val safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        val isMultiWorld: Boolean = false,
+        val activeWorldId: String = "",
+        val activeWorldRevision: Long = 0L,
+        val ownUnitsPresenceRevision: Long = 0L,
     )
 
     private val zOrderSync = HudZOrderSynchronizer(touchControlsProvider, developmentProvider, hotspotProfiler)
@@ -219,6 +223,7 @@ internal class InGameHudCoordinator(
         deviceFormFactor: DeviceFormFactor = if (touchControls) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
         minimapColorToggleActor: Actor? = null,
+        hudSubWorldBar: HudSubWorldSwitchBar? = null,
     ) {
         cameraJoystickArea.isVisible = joystickActive
         cameraJoystickArea.setPosition(
@@ -441,6 +446,10 @@ internal class InGameHudCoordinator(
             feedHistoryBtnVisible = feedHistoryBtnVisible,
             formFactor = deviceFormFactor,
             safeInsets = safeInsets,
+            isMultiWorld = current?.isMultiWorld == true,
+            activeWorldId = current?.activeWorldId.orEmpty(),
+            activeWorldRevision = current?.activeWorldRevision ?: 0L,
+            ownUnitsPresenceRevision = current?.ownUnitsPresenceRevision ?: 0L,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -460,6 +469,7 @@ internal class InGameHudCoordinator(
                 touchPlacementFormationSpacingLabel = touchFormationSpacingLabel,
                 touchPlacementSupportsRallyControls = touchRallyControls,
                 touchPlacementRallyTierLabel = touchRallyTierLabel,
+                hudSubWorldBar = hudSubWorldBar,
             )
         } else {
             zOrderSync.applyLightweightHudSync(
@@ -495,6 +505,7 @@ internal class InGameHudCoordinator(
             touchLeftControls = touchLeftControls,
             touchPlacementBar = touchPlacementBar,
             minimapColorToggleActor = minimapColorToggleActor,
+            hudSubWorldBar = hudSubWorldBar,
         )
     }
 
@@ -522,6 +533,7 @@ internal class InGameHudCoordinator(
         touchLeftControls: Actor? = null,
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
+        hudSubWorldBar: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -548,6 +560,7 @@ internal class InGameHudCoordinator(
         touchLeftControls = touchLeftControls,
         touchPlacementBar = touchPlacementBar,
         minimapColorToggleActor = minimapColorToggleActor,
+        hudSubWorldBar = hudSubWorldBar,
     )
 
     internal fun syncZOrderActors(
@@ -576,6 +589,7 @@ internal class InGameHudCoordinator(
         touchLeftControls: Actor? = null,
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
+        hudSubWorldBar: Actor? = null,
     ) = zOrderSync.syncZOrderActors(
         stage = stage,
         hasSession = hasSession,
@@ -602,6 +616,7 @@ internal class InGameHudCoordinator(
         touchLeftControls = touchLeftControls,
         touchPlacementBar = touchPlacementBar,
         minimapColorToggleActor = minimapColorToggleActor,
+        hudSubWorldBar = hudSubWorldBar,
     )
 
     private fun refreshDebugOverlay(

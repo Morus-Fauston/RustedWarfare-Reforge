@@ -39,9 +39,20 @@ internal fun unitDrawOrder(units: List<UnitObservation>): List<UnitObservation> 
  */
 internal class SandboxGraphics private constructor(
     private val resources: SandboxRenderResources,
-    fullBattlefield: Boolean,
+    private val rootPath: Path,
+    private val fullBattlefield: Boolean,
     private val uiTheme: UiTheme = UiTheme.DEFAULT,
+    private val subWorldGroundGids: Map<String, IntArray> = emptyMap(),
 ) : AutoCloseable {
+    private data class SubWorldRenderSlot(
+        val worldId: String,
+        val resources: SandboxRenderResources,
+        val tileStore: BattlefieldAtlasStore,
+        val terrainRenderer: TerrainCacheRenderer,
+        val minimapRenderer: MinimapRenderer,
+        val ownsTileStore: Boolean,
+    )
+
     val projection = MapProjection(
         resources.widthTiles.toDouble() * resources.tileWidth,
         resources.heightTiles.toDouble() * resources.tileHeight,
@@ -49,8 +60,19 @@ internal class SandboxGraphics private constructor(
         fillViewport = fullBattlefield,
     )
     private val atlases = BattlefieldAtlasStore()
-    private val terrainRenderer = TerrainCacheRenderer(resources, projection, atlases)
-    private val minimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield)
+    private val defaultTerrainRenderer = TerrainCacheRenderer(resources, projection, atlases)
+    private val defaultMinimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield)
+    private val subWorldSlots = LinkedHashMap<String, SubWorldRenderSlot>()
+    private var activeSubWorldId: String = resources.defaultWorldId
+    private var terrainRenderer: TerrainCacheRenderer = defaultTerrainRenderer
+    private var minimapRenderer: MinimapRenderer = defaultMinimapRenderer
+
+    private var lastAspectScreenW: Int = 0
+    private var lastAspectScreenH: Int = 0
+    private var lastAspectStageW: Float = 0f
+    private var lastAspectStageH: Float = 0f
+    private var lastAspectDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP
+    private var lastAspectSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     val minimapWellArea: MapArea get() = minimapRenderer.minimapWellArea
     val minimap: Minimap get() = minimapRenderer.minimap
@@ -62,7 +84,65 @@ internal class SandboxGraphics private constructor(
         stageHeight: Float,
         minimapDock: MinimapDockPosition = MinimapDockPosition.SIDEBAR_TOP,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
-    ) = minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
+    ) {
+        lastAspectScreenW = screenWidth
+        lastAspectScreenH = screenHeight
+        lastAspectStageW = stageWidth
+        lastAspectStageH = stageHeight
+        lastAspectDock = minimapDock
+        lastAspectSafeInsets = safeInsets
+        minimapRenderer.updateAspect(screenWidth, screenHeight, stageWidth, stageHeight, minimapDock, safeInsets)
+    }
+
+    /**
+     * Switches the active battlefield projection, static terrain cache, and minimap renderer to
+     * [targetWorldId] with zero offscreen FBO allocations (`ENG-P039-004`).
+     */
+    internal fun switchActiveWorld(targetWorldId: String, nextCamera: MapCamera? = null): Boolean {
+        val targetRes = if (targetWorldId == resources.defaultWorldId) {
+            resources
+        } else {
+            resources.subWorldResources[targetWorldId] ?: return false
+        }
+        val nextW = targetRes.widthTiles.toDouble() * targetRes.tileWidth
+        val nextH = targetRes.heightTiles.toDouble() * targetRes.tileHeight
+        projection.reconfigureWorldBounds(nextW, nextH, nextCamera)
+        if (targetWorldId == resources.defaultWorldId) {
+            activeSubWorldId = targetWorldId
+            terrainRenderer = defaultTerrainRenderer
+            minimapRenderer = defaultMinimapRenderer
+        } else {
+            val slot = subWorldSlots.getOrPut(targetWorldId) {
+                val tileStore = BattlefieldAtlasStore()
+                try {
+                    val gids = collectActiveGids(targetRes, subWorldGroundGids[targetWorldId] ?: intArrayOf())
+                    BattlefieldAtlasLoader.loadTilesOnly(targetRes, rootPath, gids, tileStore, atlases.white)
+                    SubWorldRenderSlot(
+                        worldId = targetWorldId,
+                        resources = targetRes,
+                        tileStore = tileStore,
+                        terrainRenderer = TerrainCacheRenderer(targetRes, projection, tileStore),
+                        minimapRenderer = MinimapRenderer(targetRes, projection, tileStore, fullBattlefield),
+                        ownsTileStore = true,
+                    )
+                } catch (failure: Exception) {
+                    tileStore.dispose()?.let { failure.addSuppressed(it) }
+                    throw failure
+                }
+            }
+            activeSubWorldId = targetWorldId
+            terrainRenderer = slot.terrainRenderer
+            minimapRenderer = slot.minimapRenderer
+        }
+        cachedFrameContext = null
+        if (lastAspectScreenW > 0 && lastAspectScreenH > 0 && lastAspectStageW > 0f && lastAspectStageH > 0f) {
+            minimapRenderer.updateAspect(
+                lastAspectScreenW, lastAspectScreenH, lastAspectStageW, lastAspectStageH,
+                lastAspectDock, lastAspectSafeInsets,
+            )
+        }
+        return true
+    }
 
     private val scratchRegion = TextureRegion()
     private val batchOverlayScratch = ArrayList<UnitSceneProjector.ProjectedUnit>(4)
@@ -119,7 +199,8 @@ internal class SandboxGraphics private constructor(
             root: Path,
             fullBattlefield: Boolean = false,
             uiTheme: UiTheme = UiTheme.DEFAULT,
-        ): SandboxGraphics = loadPrepared(resources, root, intArrayOf(), fullBattlefield, uiTheme)
+            subWorldGroundGids: Map<String, IntArray> = emptyMap(),
+        ): SandboxGraphics = loadPrepared(resources, root, intArrayOf(), fullBattlefield, uiTheme, subWorldGroundGids)
 
         fun load(
             loaded: LoadedSandbox,
@@ -132,6 +213,9 @@ internal class SandboxGraphics private constructor(
             loaded.scenario.map.groundGids,
             fullBattlefield,
             uiTheme ?: loaded.visuals?.uiTheme ?: UiTheme.DEFAULT,
+            if (loaded.scenario.isMultiWorld) {
+                loaded.scenario.subWorlds.associate { it.worldId to it.map.groundGids }
+            } else emptyMap(),
         )
 
         fun load(scenario: Scenario, root: Path, visuals: PreparedVisualAssets? = null): SandboxGraphics {
@@ -142,7 +226,22 @@ internal class SandboxGraphics private constructor(
                 scenario.map.groundGids,
                 false,
                 visuals?.uiTheme ?: UiTheme.DEFAULT,
+                if (scenario.isMultiWorld) {
+                    scenario.subWorlds.associate { it.worldId to it.map.groundGids }
+                } else emptyMap(),
             )
+        }
+
+        private fun collectActiveGids(resources: SandboxRenderResources, ground: IntArray): Set<Int> {
+            val activeGids = LinkedHashSet<Int>(256)
+            if (resources.visualLayers.isNotEmpty()) {
+                activeGids.addAll(TilesetAtlasResolver.collectActiveVisualGids(resources.visualLayers))
+            }
+            for (gid in ground) {
+                val clean = GroundRules.stripFlipFlags(gid)
+                if (clean != 0) activeGids.add(clean)
+            }
+            return activeGids
         }
 
         private fun loadPrepared(
@@ -151,17 +250,11 @@ internal class SandboxGraphics private constructor(
             ground: IntArray,
             fullBattlefield: Boolean,
             uiTheme: UiTheme = UiTheme.DEFAULT,
+            subWorldGroundGids: Map<String, IntArray> = emptyMap(),
         ): SandboxGraphics {
-            val graphics = SandboxGraphics(resources, fullBattlefield, uiTheme)
+            val graphics = SandboxGraphics(resources, root, fullBattlefield, uiTheme, subWorldGroundGids)
             try {
-                val activeGids = LinkedHashSet<Int>(256)
-                if (resources.visualLayers.isNotEmpty()) {
-                    activeGids.addAll(TilesetAtlasResolver.collectActiveVisualGids(resources.visualLayers))
-                }
-                for (gid in ground) {
-                    val clean = GroundRules.stripFlipFlags(gid)
-                    if (clean != 0) activeGids.add(clean)
-                }
+                val activeGids = collectActiveGids(resources, ground)
                 BattlefieldAtlasLoader.loadAll(resources, root, activeGids, uiTheme, graphics.specialVisuals, graphics.atlases)
                 graphics.playerColorShader = MatchPlayerColors.createPlayerColorShader()
                 graphics.fogGhostShader = FogEffectShader.compileFogGhostShader()
@@ -737,8 +830,14 @@ internal class SandboxGraphics private constructor(
             if (existing == null) failure = err else existing.addSuppressed(err)
         }
         record(atlases.dispose())
-        record(minimapRenderer.dispose())
-        record(terrainRenderer.dispose())
+        record(defaultMinimapRenderer.dispose())
+        record(defaultTerrainRenderer.dispose())
+        for (slot in subWorldSlots.values) {
+            record(slot.minimapRenderer.dispose())
+            record(slot.terrainRenderer.dispose())
+            if (slot.ownsTileStore) record(slot.tileStore.dispose())
+        }
+        subWorldSlots.clear()
         playerColorShader?.let { sp ->
             try { sp.dispose() } catch (error: Exception) { record(error) }
         }

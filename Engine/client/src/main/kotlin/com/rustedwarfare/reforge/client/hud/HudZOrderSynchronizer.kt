@@ -32,6 +32,7 @@ internal class HudZOrderSynchronizer(
         val actionScrollVisible: Boolean,
         val touchLeftVisible: Boolean = false,
         val touchPlacementVisible: Boolean = false,
+        val subWorldBarVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -74,6 +75,7 @@ internal class HudZOrderSynchronizer(
         touchLeftControls: Actor? = null,
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
+        hudSubWorldBar: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -92,6 +94,7 @@ internal class HudZOrderSynchronizer(
             actionScrollVisible = actionScrollActor.isVisible,
             touchLeftVisible = touchLeftControls?.isVisible == true,
             touchPlacementVisible = touchPlacementBar?.isVisible == true,
+            subWorldBarVisible = hudSubWorldBar?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -111,6 +114,7 @@ internal class HudZOrderSynchronizer(
             consider(minimapActor)
             minimapColorToggleActor?.let(::consider)
             consider(hudDebugOverlay)
+            hudSubWorldBar?.let(::consider)
             consider(hudGroupBar)
             consider(messageFeedOverlay)
             consider(settlementOverlay)
@@ -138,6 +142,9 @@ internal class HudZOrderSynchronizer(
             z = bringAbove(minimapActor, z)
             if (minimapColorToggleActor != null && minimapColorToggleActor.isVisible) {
                 z = bringAbove(minimapColorToggleActor, z)
+            }
+            if (hudSubWorldBar != null && hudSubWorldBar.isVisible) {
+                z = bringAbove(hudSubWorldBar, z)
             }
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
@@ -249,6 +256,7 @@ internal class HudZOrderSynchronizer(
         touchPlacementFormationSpacingLabel: String = "",
         touchPlacementSupportsRallyControls: Boolean = false,
         touchPlacementRallyTierLabel: String = "",
+        hudSubWorldBar: HudSubWorldSwitchBar? = null,
     ) {
         val touchControls = touchControlsProvider()
         val sw = stageWidth.coerceAtLeast(1f)
@@ -264,13 +272,37 @@ internal class HudZOrderSynchronizer(
             out = scratchSysBarRect, maxRightX = sysBarMaxRightX, showTouchConsoleButton = showTouchConsoleBtn, safeInsets = safeInsets,
         )
         val targetCardRightLimit = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) minOf(prelimLayout.sidebarLeft, prelimLayout.minimapRect.x) else prelimLayout.sidebarLeft
+        val subWorldVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
+            !settlementBlocks && current?.isMultiWorld == true
+        val subWorldModels = if (subWorldVisible) {
+            val activeSession = checkNotNull(current)
+            activeSession.subWorldIds.map { wid ->
+                HudSubWorldTabModel(
+                    worldId = wid,
+                    label = activeSession.subWorldLabel(wid),
+                    active = wid == activeSession.activeWorldId,
+                    hasOwnAliveUnits = activeSession.subWorldHasOwnAliveUnits(wid),
+                )
+            }
+        } else emptyList()
+        hudSubWorldBar?.update(
+            visible = subWorldVisible,
+            worlds = subWorldModels,
+            sysBarRect = sysBarRect,
+            maxRightX = targetCardRightLimit - 8f,
+            safeInsets = safeInsets,
+            isSpectatorMode = effectiveHudSnap?.isAllAiSpectator == true,
+            spectatorBarBottomY = if (effectiveHudSnap?.isAllAiSpectator == true) hudOverlay.spectatorScoreboardBottomY else null,
+        )
+        val effectiveSysBarRightX = hudSubWorldBar?.rightXIfFirstRow ?: (sysBarRect.x + sysBarRect.width)
+        val effectiveSysBarBottomY = hudSubWorldBar?.bottomYIfSecondRow ?: sysBarRect.y
         hudActionPanel.update(
             stageWidth = stageWidth, stageHeight = stageHeight, sidebarLeft = prelimLayout.sidebarLeft,
             actionsTopY = prelimLayout.actionsTopY, sidebarWidth = prelimLayout.sidebarWidth, actionsMaxHeight = prelimLayout.actionsMaxHeight,
             actionSnapshot = actionListSnap, targetModeCard = targetModeCard, primaryUnitId = current?.selectedId,
             language = lang, selectionToken = selectionToken,
-            systemBarRightX = if (hudChromeVisible) sysBarRect.x + sysBarRect.width else 0f,
-            systemBarBottomY = if (hudChromeVisible) sysBarRect.y else 0f,
+            systemBarRightX = if (hudChromeVisible) effectiveSysBarRightX else 0f,
+            systemBarBottomY = if (hudChromeVisible) effectiveSysBarBottomY else 0f,
             compactLayout = compactLayout,
             detachedMinimapBottomY = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) prelimLayout.minimapRect.y else null,
             safeInsets = safeInsets, targetCardRightLimitX = targetCardRightLimit,
@@ -281,16 +313,17 @@ internal class HudZOrderSynchronizer(
             countOf = { idx -> current?.groupCount(idx) ?: 0 }, lang = lang,
             groupCountsRevision = current?.groupCountsRevision ?: 0L, maxRightX = groupMaxRightX,
             battlefieldRightX = prelimLayout.sidebarLeft, safeLeft = safeLeft, safeBottom = safeBottom,
+            hasOffWorldMembers = { idx -> current?.groupHasOffWorldMembers(idx) == true },
         )
         settlementOverlay.updateLayout(
-            stageWidth = stageWidth, stageHeight = stageHeight, sysBarBottomY = sysBarRect.y,
+            stageWidth = stageWidth, stageHeight = stageHeight, sysBarBottomY = effectiveSysBarBottomY,
             mapName = activeMapId, session = if (hudChromeVisible) current else null, lang = lang,
         )
         refreshDebugOverlay(
             current = current, graphics = graphics, debugLayerState = debugLayerState, stepClock = stepClock,
             lastPacingFrame = lastPacingFrame, lastFrameMs = lastFrameMs, maxFrameMsWindow = maxFrameMsWindow,
             lastCursorWorld = lastCursorWorld, activeMapId = activeMapId, stageWidth = stageWidth,
-            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: sysBarRect.y, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
+            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
         )
         val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
         val bottomFeedClearance = updateMessageFeedLayout(
@@ -303,7 +336,7 @@ internal class HudZOrderSynchronizer(
         touchLeftControls?.update(
             visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true,
             touchControls = touchControls, stageWidth = stageWidth, stageHeight = stageHeight,
-            sysBarBottomY = sysBarRect.y, debugBottomY = debugBottomY, joystickActive = joystickActive,
+            sysBarBottomY = effectiveSysBarBottomY, debugBottomY = debugBottomY, joystickActive = joystickActive,
             groupBarVisible = groupBarVisible, hasControllableSelection = current?.hasControllableSelection() == true,
             hasActiveTargetState = hasActiveTargetState, settings = userSettings, language = lang,
             capsulesBottomY = capsulesBottomY, safeInsets = safeInsets,
@@ -319,7 +352,9 @@ internal class HudZOrderSynchronizer(
             supportsRallyControls = touchPlacementSupportsRallyControls,
             rallyTierLabel = touchPlacementRallyTierLabel,
         )
-        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
+        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)?.let { y ->
+            hudSubWorldBar?.bottomYIfSecondRow?.let { minOf(y, it) } ?: y
+        } ?: hudSubWorldBar?.bottomYIfSecondRow
         hudOverlay.update(
             stageWidth = stageWidth, stageHeight = stageHeight, worldWidth = worldW, worldHeight = worldH,
             hudSnapshot = effectiveHudSnap, eventStream = hudEvents, externalActionsHeight = hudActionPanel.occupiedHeight,
@@ -352,6 +387,7 @@ internal class HudZOrderSynchronizer(
             countOf = { idx -> current?.groupCount(idx) ?: 0 }, lang = lang,
             groupCountsRevision = current?.groupCountsRevision ?: 0L, maxRightX = groupMaxRightX,
             battlefieldRightX = hudOverlay.layout.sidebarLeft, safeLeft = safeLeft, safeBottom = safeBottom,
+            hasOffWorldMembers = { idx -> current?.groupHasOffWorldMembers(idx) == true },
         )
         if (settlementOverlay.phase != SettlementOverlayPhase.HIDDEN || settlementOverlay.surrenderConfirmOpen) {
             settlementOverlay.updateLayout(

@@ -101,6 +101,29 @@ internal object BattlefieldAtlasLoader {
         specialVisuals: UnitSpecialVisualRenderer,
         store: BattlefieldAtlasStore,
     ) {
+        loadTilesIntoStore(resources, root, activeGids, store)
+        loadEntityAtlas(resources, specialVisuals, store)
+        buildCompositeUnitIcons(resources, uiTheme, store)
+    }
+
+    /** Loads ONLY terrain tiles into a sub-world's isolated [BattlefieldAtlasStore] (zero duplicate entity/icon atlases). */
+    fun loadTilesOnly(
+        resources: SandboxRenderResources,
+        root: Path,
+        activeGids: Set<Int>,
+        store: BattlefieldAtlasStore,
+        sharedWhite: TextureRegion,
+    ) {
+        store.white = sharedWhite
+        loadTilesIntoStore(resources, root, activeGids, store)
+    }
+
+    private fun loadTilesIntoStore(
+        resources: SandboxRenderResources,
+        root: Path,
+        activeGids: Set<Int>,
+        store: BattlefieldAtlasStore,
+    ) {
         if (resources.tileSets.all { it.tileCount != Int.MAX_VALUE }) {
             loadParsedTiles(resources, activeGids, store)
         } else {
@@ -117,8 +140,6 @@ internal object BattlefieldAtlasLoader {
             }
             store.tileByGid = arr
         }
-        loadEntityAtlas(resources, specialVisuals, store)
-        buildCompositeUnitIcons(resources, uiTheme, store)
     }
 
     private fun loadTexture(store: BattlefieldAtlasStore, path: Path, transparency: String? = null): Texture {

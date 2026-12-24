@@ -226,6 +226,8 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
 
     internal fun resolveActionWorldId(action: Action): String {
         val root = rootScenarioRef ?: return Scenario.DEFAULT_SUB_WORLD_ID
+        val explicit = action.worldId
+        if (explicit != null) return explicit
         if (!root.isMultiWorld) return root.defaultWorldId
         val state = context.currentStepState
         state.scheduledActionWorlds[action]?.let { return it }
@@ -306,9 +308,37 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         }
     }
 
+    internal fun requestFormationGroupMove(
+        actor: String,
+        slotsByUnit: Map<String, Position>,
+        midpoint: Position,
+        cohortEscort: Boolean,
+    ): com.rustedwarfare.reforge.core.navigation.GroupMoveRequest? {
+        if (!isMultiWorld) return context.commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
+        val firstWid = slotsByUnit.keys.firstNotNullOfOrNull { SubWorldStateMount.findUnitWorldId(context.currentStepState, it) }
+            ?: return null
+        return withMountedSubWorld(firstWid) {
+            context.commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
+        }
+    }
+
     internal fun submitAction(action: Action, plan: com.rustedwarfare.reforge.core.navigation.GroupMoveRequest?): com.rustedwarfare.reforge.core.sim.ActionResult {
+        val root = rootScenarioRef
+        val explicit = action.worldId
+        if (explicit != null && root != null && root.subWorld(explicit) == null) {
+            return com.rustedwarfare.reforge.core.sim.ActionResult.Rejected(
+                action.actionId,
+                com.rustedwarfare.reforge.core.sim.SimulationError("unknown-sub-world", "Sub-world '$explicit' is not declared"),
+            )
+        }
         if (!isMultiWorld) return context.commands.submit(action, plan)
         val targetWid = resolveActionWorldId(action)
+        if (root != null && root.subWorld(targetWid) == null) {
+            return com.rustedwarfare.reforge.core.sim.ActionResult.Rejected(
+                action.actionId,
+                com.rustedwarfare.reforge.core.sim.SimulationError("unknown-sub-world", "Sub-world '$targetWid' is not declared"),
+            )
+        }
         return withMountedSubWorld(targetWid) {
             val result = context.commands.submit(action, plan)
             if (result is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted && result.queuedForStep != null) {
