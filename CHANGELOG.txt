@@ -1,3 +1,10 @@
+v0.11.6 (2026-12-25 07:31)
+  修复: 修复迷雾安全前向搜索克隆态未初始化子世界视图协调器导致的 Sub-world 'main' is not declared 异常，并在克隆态存在动态 PlayableZoneMask 时保留并同步视图。
+  - 将 MutableUnit 的 _movementRequested 与 ownerTeamResolved 压缩并入既有 stateFlags 空闲位，使实例字段数由 37 降至 35（满足 <= 36 热态精简守卫）且保持 RWRESAVE v3 线格式不变。
+  技术: 同步版本号至 v0.11.6，受影响前向搜索、热态守卫、检查点回归及全模块静态检查已通过；同头全矩阵回归与双端成包将在本版本候选上执行。
+
+====
+
 v0.11.5 (2026-12-25 07:13)
   新增: 升级权威存档协议至 RWRESAVE FORMAT = 3（清退旧 FORMAT = 2 读取分支），跨进程位级同轨恢复多子世界休眠与活跃状态、PlayableZoneMask 位图、预留稀疏 Tile Delta 补丁槽及空间迟滞死区保护锁，保留单图 readWorld 重载并加固重复子世界与畸形几何校验。
   - 客户端 SavedView 持久化并恢复 activeWorldId、分世界记忆镜头与跨图 1..0 控制编组，MatchSaves 与 SandboxLoader 兼容 .map/ 开发目录及自定义 defaultWorld 单子图包。

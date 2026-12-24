@@ -768,8 +768,9 @@ internal object UnitRegistration {
                 exhibitionKeepAlive = spawn.exhibitionKeepAlive,
             ),
             ownerTeamId = resolveTeamId(input.players, spawn.ownerPlayerId),
-            ownerTeamResolved = true,
-        )
+        ).apply {
+            ownerTeamResolved = true
+        }
     }
 
     private fun register(state: StepState, input: Scenario, spawn: UnitSpawn, objectId: Long?,

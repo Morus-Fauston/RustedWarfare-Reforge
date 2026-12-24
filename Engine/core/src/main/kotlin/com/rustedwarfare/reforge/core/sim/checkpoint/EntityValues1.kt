@@ -49,43 +49,81 @@ internal fun StateWriter.writeMutableUnit(value: MutableUnit) {
     stream.string(value.worldId)
 }
 
-internal fun StateReader.readMutableUnit(): MutableUnit = MutableUnit(
-    unitId = stream.string(),
-    ownerPlayerId = stream.string(),
-    typeId = stream.string(),
-    definition = definitions.getValue(stream.string()),
-    position = readPosition(),
-    heading = stream.double(),
-    speed = stream.double(),
-    angularVelocity = stream.double(),
-    nav = readUnitNavigationState(),
-    movementState = stream.ordinal(MovementState.entries),
-    health = optional { stream.double() },
-    height = stream.double(),
-    objectId = optional { stream.long() },
-    updateKey = stream.string(),
-    birthRemaining = stream.float(),
-    stateFlags = stream.int(),
-    terrainSpeedMultiplier = stream.double(),
-    lastAttackPathAttemptStep = optional { stream.long() },
-    taskQueue = readUnitTaskQueue(),
-    attackCommand = optional { readManualAttackCommand() },
-    combat = optional { weaponState() },
-    namedWeaponSlots = optional { stream.list { weaponState() }.toTypedArray() },
-    sharedWeaponTargetId = optional { stream.string() },
-    tacticalCombatTargetId = optional { stream.string() },
-    submersibleRuntime = optional { readSubmersibleRuntime() },
-    flightRuntime = optional { readFlightRuntime() },
-    builderRuntime = optional { readBuilderRuntime() },
-    attachmentRuntime = optional { readAttachmentRuntime() },
-    specialRuntime = optional { readSpecialSystemsRuntime() },
-    _localProgressTime = stream.double(),
-    _lastAvoidHeadingDeg = optional { stream.double() },
-    _movementRequested = stream.boolean(),
-    ownerTeamId = optional { stream.string() },
-    ownerTeamResolved = stream.boolean(),
-    worldId = stream.string(),
-)
+internal fun StateReader.readMutableUnit(): MutableUnit {
+    val unitId = stream.string()
+    val ownerPlayerId = stream.string()
+    val typeId = stream.string()
+    val definition = definitions.getValue(stream.string())
+    val position = readPosition()
+    val heading = stream.double()
+    val speed = stream.double()
+    val angularVelocity = stream.double()
+    val nav = readUnitNavigationState()
+    val movementState = stream.ordinal(MovementState.entries)
+    val health = optional { stream.double() }
+    val height = stream.double()
+    val objectId = optional { stream.long() }
+    val updateKey = stream.string()
+    val birthRemaining = stream.float()
+    val stateFlags = stream.int()
+    val terrainSpeedMultiplier = stream.double()
+    val lastAttackPathAttemptStep = optional { stream.long() }
+    val taskQueue = readUnitTaskQueue()
+    val attackCommand = optional { readManualAttackCommand() }
+    val combat = optional { weaponState() }
+    val namedWeaponSlots = optional { stream.list { weaponState() }.toTypedArray() }
+    val sharedWeaponTargetId = optional { stream.string() }
+    val tacticalCombatTargetId = optional { stream.string() }
+    val submersibleRuntime = optional { readSubmersibleRuntime() }
+    val flightRuntime = optional { readFlightRuntime() }
+    val builderRuntime = optional { readBuilderRuntime() }
+    val attachmentRuntime = optional { readAttachmentRuntime() }
+    val specialRuntime = optional { readSpecialSystemsRuntime() }
+    val localProgressTime = stream.double()
+    val lastAvoidHeadingDeg = optional { stream.double() }
+    val movementRequested = stream.boolean()
+    val ownerTeamId = optional { stream.string() }
+    val ownerTeamResolved = stream.boolean()
+    val worldId = stream.string()
+    return MutableUnit(
+        unitId = unitId,
+        ownerPlayerId = ownerPlayerId,
+        typeId = typeId,
+        definition = definition,
+        position = position,
+        heading = heading,
+        speed = speed,
+        angularVelocity = angularVelocity,
+        nav = nav,
+        movementState = movementState,
+        health = health,
+        height = height,
+        objectId = objectId,
+        updateKey = updateKey,
+        birthRemaining = birthRemaining,
+        stateFlags = stateFlags,
+        terrainSpeedMultiplier = terrainSpeedMultiplier,
+        lastAttackPathAttemptStep = lastAttackPathAttemptStep,
+        taskQueue = taskQueue,
+        attackCommand = attackCommand,
+        combat = combat,
+        namedWeaponSlots = namedWeaponSlots,
+        sharedWeaponTargetId = sharedWeaponTargetId,
+        tacticalCombatTargetId = tacticalCombatTargetId,
+        submersibleRuntime = submersibleRuntime,
+        flightRuntime = flightRuntime,
+        builderRuntime = builderRuntime,
+        attachmentRuntime = attachmentRuntime,
+        specialRuntime = specialRuntime,
+        _localProgressTime = localProgressTime,
+        _lastAvoidHeadingDeg = lastAvoidHeadingDeg,
+        ownerTeamId = ownerTeamId,
+        worldId = worldId,
+    ).apply {
+        setMovementRequestedRaw(movementRequested)
+        this.ownerTeamResolved = ownerTeamResolved
+    }
+}
 
 internal fun StateWriter.writeMutableProjectile(value: MutableProjectile) {
     stream.long(value.objectId)

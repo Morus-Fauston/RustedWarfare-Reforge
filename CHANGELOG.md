@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.6 (2026-12-25 07:31)
+
+### 修复
+
+- **迷雾安全前向搜索分支缺少子世界视图初始化**：全矩阵回归中发现 `SimulationContext.installForkedLifecycleFields` 在装配前向搜索克隆态时未初始化 `SubWorldRuntimeCoordinator`，导致搜索分支推进时抛出 `Sub-world 'main' is not declared` 异常。现于安装克隆态后显式执行 `installSingleWorld(forkedScenario)` 并在克隆态携带动态 `PlayableZoneMask` 时完整保留与同步视图，恢复前向搜索克隆推进全绿。
+- **`MutableUnit` 实例字段数精简至上限内**：因多子世界归属字段 `worldId` 令 `MutableUnit` 实例字段数升至 `37`（触发 `<= 36` 热态精简守卫），现将 `_movementRequested` 与 `ownerTeamResolved` 两个布尔位压缩并入既有 `stateFlags` 空闲位（`1 shl 22` / `1 shl 23`），在保持线格式与热路径零额外分配不变的前提下将实例字段数降至 `35`。
+
+### 技术
+
+- **验证范围与版本对齐**：同步全部版本号消费者至 `v0.11.6`，已完成受影响前向搜索克隆、热态组件槽守卫、检查点与客户端多图回归单测及全模块静态检查；同头全矩阵回归与双端成包将在本版本固定候选上执行。
+
+---
+
 ## v0.11.5 (2026-12-25 07:13)
 
 ### 新增

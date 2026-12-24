@@ -885,6 +885,12 @@ class SimulationContext internal constructor(
         forkedState.spatialIndex.teamByPlayerId =
             forkedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
         steps.installState(forkedState)
+        val preservedMask = forkedState.playableZoneMask
+        subWorldCoordinator.installSingleWorld(forkedScenario)
+        if (preservedMask != null) {
+            forkedState.playableZoneMask = preservedMask
+            subWorldCoordinator.syncViewsWithCurrentState()
+        }
         knowledgeRules = forkedKnowledgeRules
         matchRules.resetCaches()
         combat.resetCaches()
