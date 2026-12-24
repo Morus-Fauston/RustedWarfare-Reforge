@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.11.7 (2026-12-25 07:53)
+
+### 修复
+
+- **Windows 便携包真机冒烟对齐 `RWRESAVE FORMAT = 3`**：在真实 `.exe` 异地中文与空格路径冒烟中发现 `Decompile/tools/package_portable_windows.py` 仍校验快速存档头 `FORMAT = 2`。现已将该校验与配套单元测试同步升级至 `FORMAT = 3`（明确拒收旧 `FORMAT = 2`），使便携包 `F5 / F9` 存读档真机冒烟完整闭合。
+
+### 技术
+
+- **验证范围与版本对齐**：同步全部版本号消费者至 `v0.11.7`，已完成便携包单元测试、Windows 便携 `.exe` 异地真机冒烟及 Android 默认 `R8 + Baseline Profile` `release` `.apk` 打包与校验；同头全矩阵与 Python 全套件回归将在本最终候选提交上复验。
+
+---
+
 ## v0.11.6 (2026-12-25 07:31)
 
 ### 修复

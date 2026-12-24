@@ -280,10 +280,10 @@ class PackagePortableWindowsTest(unittest.TestCase):
                 data += struct.pack(">I", zlib.crc32(data))
                 return data + hashlib.sha256(data).digest()
 
-            file.write_bytes(signed_save(1))
+            file.write_bytes(signed_save(2))
             with self.assertRaisesRegex(RuntimeError, "Invalid quick save header"):
                 pkg.portable_save_step(file)
-            signed = signed_save(2)
+            signed = signed_save(3)
             file.write_bytes(signed)
             self.assertEqual(37, pkg.portable_save_step(file))
             pkg.check_save_locations(root)

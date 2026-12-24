@@ -667,7 +667,7 @@ def portable_save_step(file: Path) -> int:
             or zlib.crc32(data[:-36]) != int.from_bytes(data[-36:-32], "big")):
         raise RuntimeError(f"Invalid quick save signature: {file}")
     version, size = struct.unpack_from(">II", data, 8)
-    if version != 2 or not 1 <= size <= min(65536, len(data) - 76):
+    if version != 3 or not 1 <= size <= min(65536, len(data) - 76):
         raise RuntimeError(f"Invalid quick save header: {file}")
     header = json.loads(data[16:16 + size].decode("utf-8"))
     if header["slotId"] != "slot-1" or struct.unpack_from(">I", data, 16 + size)[0] != len(data) - 56 - size:
