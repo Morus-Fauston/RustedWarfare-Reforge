@@ -797,7 +797,6 @@ class UiP005001AudioContractAndWiringTest {
         AudioHarness(initialVolume = 1.0f).use { harness ->
             val spawns = listOf(
                 UnitSpawn("cc-1", "p1", "commandCenter", Position(120.0, 120.0), 0.0),
-                UnitSpawn("cc-2", "p2", "commandCenter", Position(420.0, 120.0), 0.0),
             )
             val players = listOf(
                 Player("p1", PlayerControl.AI, "1"),
@@ -805,7 +804,7 @@ class UiP005001AudioContractAndWiringTest {
             )
             SandboxSession(
                 buildScenario(pack.units, spawns, players, MatchWinMode.STANDARD),
-                options = SandboxOptions(mode = SandboxMode.MEMORY, deploymentEnabled = true),
+                options = SandboxOptions(mode = SandboxMode.MEMORY, deploymentEnabled = false),
             ).use { session ->
                 val overlay = MatchSettlementOverlay(
                     skin = skin,
@@ -817,7 +816,6 @@ class UiP005001AudioContractAndWiringTest {
                     onConfirmSurrender = {},
                     soundSink = harness.sink,
                 )
-                session.submitSandboxCommand("/destroy cc-2")
                 session.tick()
                 assertTrue(session.isMatchFinished)
                 overlay.stepAndObserve(session, 0.016f)

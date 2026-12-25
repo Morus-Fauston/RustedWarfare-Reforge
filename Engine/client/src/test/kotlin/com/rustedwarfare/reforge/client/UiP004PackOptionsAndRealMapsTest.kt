@@ -237,13 +237,15 @@ class UiP004PackOptionsAndRealMapsTest {
         for (y in 0 until 60) for (x in 0 until 80) bi.setRGB(x, y, 0xFF2659A6.toInt())
         javax.imageio.ImageIO.write(bi, "png", thumb2.toFile())
 
-        val entries = OutGameMapCatalog.entries(
+        val allEntries = OutGameMapCatalog.entries(
             filter = MapPickerFilter.SKIRMISH,
             originalDirectory = fakeOrig,
             userMapsDirectory = userMapsDir,
         )
+        val entries = allEntries.filter { !it.id.startsWith("official:") }
+        assertEquals(2, allEntries.count { it.id.startsWith("official:") }, "Both official sample .map levels must stay visible")
 
-        // Strictly 3 maps (`map2`, `map4User`, `map10`); `campaign` folder is 100% isolated!
+        // Strictly 3 skirmish/user maps (`map2`, `map4User`, `map10`); `campaign` folder is 100% isolated!
         assertEquals(3, entries.size)
         assertEquals(listOf(2, 4, 10), entries.map { it.maxPlayers }, "Maps must sort ascending by player count (2P -> 4P -> 10P)")
         assertEquals("Beach landing", entries[0].localizedTitle(UiLanguage.ZH))
@@ -282,9 +284,9 @@ class UiP004PackOptionsAndRealMapsTest {
         assertTrue(loadedPack is com.rustedwarfare.reforge.core.content.ContentResult.Success)
         val unitDefs = (loadedPack as com.rustedwarfare.reforge.core.content.ContentResult.Success).value.units
 
-        // 1. All 3 packaged fallback `.tmx` maps MUST initialize SimulationContext cleanly
+        // 1. All 3 packaged fallback `.tmx` maps + 2 packaged official `.map` levels MUST initialize SimulationContext cleanly
         val fallbackEntries = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null)
-        assertEquals(3, fallbackEntries.size)
+        assertEquals(5, fallbackEntries.size)
         for (entry in fallbackEntries) {
             val built = TmxSkirmishScenarioBuilder.build(requireNotNull(entry.tmxPath), unitDefs, null, entry.localizedTitle())
             when (val init = com.rustedwarfare.reforge.core.sim.SimulationContext.initialize(built.scenario)) {

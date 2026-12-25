@@ -323,7 +323,7 @@ internal object OutGameMapCatalog {
                 checkScan(cancelled)
                 val targetMap = mapsDir.resolve(fileName)
                 if (!Files.isRegularFile(targetMap)) continue
-                val pkg = when (val res = PickerIo.loadMapPackage(targetMap)) {
+                val pkg = when (val res = com.rustedwarfare.reforge.core.content.ContentLoader.loadMapPackage(targetMap)) {
                     is ContentResult.Success -> res.value
                     is ContentResult.Failure -> continue
                 }
@@ -339,7 +339,10 @@ internal object OutGameMapCatalog {
     fun defaultEntry(
         originalDirectory: Path? = defaultOriginalDirectory,
         userMapsDirectory: Path? = defaultUserMapsDirectory,
-    ): MapPickerEntry = entries(MapPickerFilter.SKIRMISH, originalDirectory, userMapsDirectory).first()
+    ): MapPickerEntry {
+        val list = entries(MapPickerFilter.SKIRMISH, originalDirectory, userMapsDirectory)
+        return list.firstOrNull { !it.id.startsWith("official:") } ?: list.first()
+    }
 
     fun findByIdOrPath(
         idOrPath: String?,
