@@ -18,6 +18,7 @@ internal fun StateWriter.writeSandboxCommandRequest(value: SandboxCommandRequest
     stream.string(value.text)
     optional(value.batch) { item -> writeSpawnBatch(item) }
     optional(value.projectiles) { item -> writeProjectileBatch(item) }
+    optional(value.defaultSubWorldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readSandboxCommandRequest(): SandboxCommandRequest = SandboxCommandRequest(
@@ -27,6 +28,7 @@ internal fun StateReader.readSandboxCommandRequest(): SandboxCommandRequest = Sa
     text = stream.string(),
     batch = optional { readSpawnBatch() },
     projectiles = optional { readProjectileBatch() },
+    defaultSubWorldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeSandboxCommandReceipt(value: SandboxCommandReceipt) {
@@ -172,3 +174,44 @@ internal fun StateReader.readSpawn(): SandboxCommand.Spawn = SandboxCommand.Spaw
     heading = stream.double(),
     state = stream.ordinal(SandboxInitialState.entries),
 )
+
+internal fun StateWriter.writeSandboxTeleport(value: SandboxCommand.Teleport) {
+    when (val src = value.source) {
+        is SandboxCommand.TeleportSource.UnitId -> {
+            stream.int(0)
+            stream.string(src.unitId)
+        }
+        is SandboxCommand.TeleportSource.RegionObject -> {
+            stream.int(1)
+            optional(src.worldId) { stream.string(it) }
+            stream.string(src.objectName)
+        }
+    }
+    when (val dst = value.destination) {
+        is SandboxCommand.TeleportDestination.Coordinates -> {
+            stream.int(0)
+            optional(dst.worldId) { stream.string(it) }
+            writePosition(dst.position)
+        }
+        is SandboxCommand.TeleportDestination.RegionObject -> {
+            stream.int(1)
+            optional(dst.worldId) { stream.string(it) }
+            stream.string(dst.objectName)
+        }
+    }
+    stream.double(value.deadzoneTiles)
+}
+
+internal fun StateReader.readSandboxTeleport(): SandboxCommand.Teleport {
+    val src = when (stream.int()) {
+        0 -> SandboxCommand.TeleportSource.UnitId(stream.string())
+        1 -> SandboxCommand.TeleportSource.RegionObject(optional { stream.string() }, stream.string())
+        else -> error("Unknown teleport source")
+    }
+    val dst = when (stream.int()) {
+        0 -> SandboxCommand.TeleportDestination.Coordinates(optional { stream.string() }, readPosition())
+        1 -> SandboxCommand.TeleportDestination.RegionObject(optional { stream.string() }, stream.string())
+        else -> error("Unknown teleport destination")
+    }
+    return SandboxCommand.Teleport(src, dst, stream.double())
+}

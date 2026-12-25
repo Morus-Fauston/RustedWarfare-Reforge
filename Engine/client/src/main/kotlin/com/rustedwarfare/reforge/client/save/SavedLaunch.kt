@@ -71,9 +71,14 @@ class SavedView internal constructor(
     internal val localPlayerId: String?,
     internal val spectatorViewPlayerId: String?,
     internal val unloads: Map<String, Position>,
+    internal val activeWorldId: String = com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID,
+    internal val worldCameras: Map<String, MapCamera> = emptyMap(),
 ) {
     internal fun validate(restored: RestoredMatch) {
         val players = restored.scenario.players
+        val validWorlds = restored.scenario.effectiveSubWorlds().mapTo(HashSet()) { it.worldId }
+        require(activeWorldId in validWorlds) { "Saved activeWorldId '$activeWorldId' not in scenario worlds" }
+        require(worldCameras.keys.all { it in validWorlds }) { "Saved worldCamera references unknown world" }
         if (restored.context.isPureAiSpectatorScenario) {
             require(localPlayerId == null && unloads.isEmpty())
             require(spectatorViewPlayerId == null || players.any {
@@ -106,6 +111,14 @@ class SavedView internal constructor(
                 out.writeInt(members.size)
                 members.forEach(out::writeUTF)
             }
+            out.writeUTF(activeWorldId)
+            out.writeInt(worldCameras.size)
+            for ((wid, cam) in worldCameras.toSortedMap()) {
+                out.writeUTF(wid)
+                out.writeDouble(cam.center.x)
+                out.writeDouble(cam.center.y)
+                out.writeDouble(cam.zoom)
+            }
         }
         return ClientViewAttachment(buffer.toByteArray())
     }
@@ -127,8 +140,17 @@ class SavedView internal constructor(
             val groups = List(10) {
                 List(input.readInt().also { require(it in 0..(input.available() / 2)) }) { input.readUTF() }
             }
+            val activeWorldId = input.readUTF().also { require(it.isNotBlank()) }
+            val worldCameras = linkedMapOf<String, MapCamera>()
+            repeat(input.readInt().also { require(it in 0..256) }) {
+                val wid = input.readUTF()
+                val wc = Position(input.readDouble(), input.readDouble())
+                val wz = input.readDouble()
+                require(wid.isNotBlank() && wc.x.isFinite() && wc.y.isFinite() && wz.isFinite() && wz > 0)
+                require(worldCameras.put(wid, MapCamera(wc, wz)) == null)
+            }
             require(input.read() == -1)
-            SavedView(MapCamera(center, zoom), groups, counter, player, seat, orders)
+            SavedView(MapCamera(center, zoom), groups, counter, player, seat, orders, activeWorldId, worldCameras)
         }
     }
 }

@@ -317,6 +317,9 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
 
         return mapOf(
             "hasSession" to (current != null),
+            "activeWorldId" to current?.activeWorldId,
+            "isMultiWorld" to (current?.isMultiWorld == true),
+            "subWorldIds" to (current?.subWorldIds ?: emptyList<String>()),
             "stepIndex" to current?.observation?.stepIndex,
             "rate" to screen.stepClock.rate.multiplier,
             "actualMultiplier" to screen.stepClock.actualMultiplier,

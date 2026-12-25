@@ -9,14 +9,68 @@ import java.util.IdentityHashMap
 internal fun String.replaySeat(): String = ifBlank { "unknown" }
 
 internal fun replayMapHash(map: com.rustedwarfare.reforge.core.content.MapDefinition): String =
-    packet { StateWriter(this).writeMapIdentity(map) }.unpack { string() }
+    map.authoritativeTerrainDigest()
+
+internal fun replaySubWorldsHash(
+    subWorlds: Map<String, com.rustedwarfare.reforge.core.content.MapDefinition>,
+    defaultWorldId: String,
+    wakeOnEnterByWorld: Map<String, Boolean> = emptyMap(),
+): String {
+    if (subWorlds.size == 1) {
+        val (wid, map) = subWorlds.entries.first()
+        if (wid == Scenario.DEFAULT_SUB_WORLD_ID && defaultWorldId == Scenario.DEFAULT_SUB_WORLD_ID &&
+            wakeOnEnterByWorld[wid] != true
+        ) {
+            return map.authoritativeTerrainDigest()
+        }
+    }
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    val payload = packet {
+        string("RWRE-MAP-CONTENT-V2")
+        string(defaultWorldId)
+        list(subWorlds.entries.toList()) { (wid, map) ->
+            string(wid)
+            boolean(wakeOnEnterByWorld[wid] == true)
+            string(map.authoritativeTerrainDigest())
+        }
+        // Reserved sorted scripts/*.rwcmd hash slot for B-wave forward alignment.
+        int(0)
+    }
+    return digest.digest(payload).joinToString("") { "%02x".format(it) }
+}
+
+internal fun replayMapPackageHash(pkg: com.rustedwarfare.reforge.core.content.LoadedMapPackage): String {
+    val maps = LinkedHashMap<String, com.rustedwarfare.reforge.core.content.MapDefinition>(pkg.worlds.size * 2)
+    val wakes = LinkedHashMap<String, Boolean>(pkg.worlds.size * 2)
+    for (w in pkg.worlds) {
+        maps[w.id] = w.map
+        wakes[w.id] = w.wakeOnEnter
+    }
+    return replaySubWorldsHash(maps, pkg.defaultWorldId, wakes)
+}
+
+internal fun replayScenarioMapHash(scenario: Scenario): String {
+    if (!scenario.isMultiWorld && scenario.defaultWorldId == Scenario.DEFAULT_SUB_WORLD_ID &&
+        scenario.subWorlds.firstOrNull()?.wakeOnEnter != true
+    ) {
+        return scenario.map.authoritativeTerrainDigest()
+    }
+    val effective = scenario.effectiveSubWorlds()
+    val maps = LinkedHashMap<String, com.rustedwarfare.reforge.core.content.MapDefinition>(effective.size * 2)
+    val wakes = LinkedHashMap<String, Boolean>(effective.size * 2)
+    for (sw in effective) {
+        maps[sw.worldId] = sw.map
+        wakes[sw.worldId] = sw.wakeOnEnter
+    }
+    return replaySubWorldsHash(maps, scenario.defaultWorldId, wakes)
+}
 
 /** The simulation owner calls committed once after the host commits, before UI follow-up orders. */
 class ReplayRecorder(
     private val host: OfflineSandboxHost,
     private val identity: ReplayIdentity,
     private val interval: Int = DEFAULT_INTERVAL,
-    private val seed: Long = requireNotNull(host.context.currentScenario).aiWorldSeed(),
+    private val seed: Long = requireNotNull(host.context.rootScenario).aiWorldSeed(),
     private val mode: SaveMatchMode = SaveMatchMode.SKIRMISH,
     launch: CheckpointWriter.() -> Unit = {},
 ) {
@@ -25,8 +79,8 @@ class ReplayRecorder(
     }
 
     private val ctx = host.context
-    private val scenario = requireNotNull(ctx.currentScenario)
-    private val terrainHash = replayMapHash(scenario.map)
+    private val scenario = requireNotNull(ctx.rootScenario)
+    private val terrainHash = replayScenarioMapHash(scenario)
     private val config = packet(launch)
     private val initial = if (ctx.hasAdvanced) byteArrayOf() else packet {
         int(ctx.movePlanningBudgetPerStep)
@@ -127,7 +181,7 @@ class ReplayRecorder(
 
 /** Replay only needs pending jobs. In particular, never persist rejected console text. */
 private fun OfflineSandboxHost.replaySnapshot(): OfflineSandboxHost {
-    val copy = OfflineSandboxHost(requireNotNull(context.currentScenario), deploymentEnabled, generation, emptyList(), null, context)
+    val copy = OfflineSandboxHost(requireNotNull(context.rootScenario), deploymentEnabled, generation, emptyList(), null, context)
     for (key in pending.keys) copy.requests[key] = requests.getValue(key)
     return copy
 }

@@ -77,8 +77,11 @@ internal object FlightMotion : VerticalPoseController {
         val away = approach.angle + 180f
         val radius = Transport.boundaryRadius(unit)
         // The route planner needs an in-bounds endpoint even if the offset is past the map edge.
-        return Position((x + GroundMath.cos(away) * 600f).toDouble().coerceIn(radius, map.widthTiles.toDouble() * map.tileWidth - radius),
-            (y + GroundMath.sin(away) * 600f).toDouble().coerceIn(radius, map.heightTiles.toDouble() * map.tileHeight - radius))
+        val rawBreakaway = Position(
+            (x + GroundMath.cos(away) * 600f).toDouble().coerceIn(radius, map.widthTiles.toDouble() * map.tileWidth - radius),
+            (y + GroundMath.sin(away) * 600f).toDouble().coerceIn(radius, map.heightTiles.toDouble() * map.tileHeight - radius),
+        )
+        return PlayableZoneAirRouter.clampBomberBreakaway(unit.position, rawBreakaway, radius, map)
     }
 
     private fun advanceIdleLanding(unit: MutableUnit, map: MapDefinition, delta: Double,

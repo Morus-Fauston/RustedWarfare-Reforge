@@ -64,7 +64,7 @@ object ResourceImageComposer {
                 image.pixelWidth % layout.totalFrames != 0 ||
                 (image.pixelWidth / layout.totalFrames).toLong() * layout.frameHeight != image.pixelHeight.toLong() * layout.frameWidth)
                 bad(layer, id, image, "Prepared image has an invalid physical/logical layout")
-            if (layer !== base && layer.metadata.id.value != originalId) contracts[id]?.declaration?.let { expected ->
+            if (layer !== base && layer.metadata.id.value != originalId && !id.value.startsWith("reforge:tileset/")) contracts[id]?.declaration?.let { expected ->
                 if (layout.frameWidth != expected.frameWidth || layout.frameHeight != expected.frameHeight || layout.totalFrames != expected.totalFrames)
                     bad(layer, id, image, "Layout differs from the current content/built-in contract; expected=${expected.frameWidth}x${expected.frameHeight}/${expected.totalFrames}, actual=${layout.frameWidth}x${layout.frameHeight}/${layout.totalFrames}")
             }

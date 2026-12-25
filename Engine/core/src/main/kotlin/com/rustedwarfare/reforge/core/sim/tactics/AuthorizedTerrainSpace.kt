@@ -128,12 +128,18 @@ internal class AuthorizedTerrainSpace(
                 return cached.terrain
             }
             onCacheMiss()
+            val mask = map.playableZoneMask?.takeIf { !it.isFullOpen }
+            val blocked = if (mask != null) {
+                BooleanArray(map.widthTiles * map.heightTiles) { idx -> !mask.isPlayableIndex(idx) }
+            } else {
+                BooleanArray(map.widthTiles * map.heightTiles)
+            }
             return PlanningTerrain(
                 map.widthTiles,
                 map.heightTiles,
                 map.tileWidth,
                 map.tileHeight,
-                BooleanArray(map.widthTiles * map.heightTiles),
+                blocked,
             ).also {
                 noFogPlanning[MovementType.AIR] = CachedPlanningTerrain(
                     world = activeWorld,

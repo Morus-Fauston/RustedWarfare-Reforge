@@ -144,15 +144,17 @@ internal class AiReachabilityAndGeometry {
         val clampedX = desiredTarget.x.coerceIn(tw * 0.5, w * tw - tw * 0.5)
         val clampedY = desiredTarget.y.coerceIn(th * 0.5, h * th - th * 0.5)
         val clamped = Position(clampedX, clampedY)
+        val pz = observation.playableZone?.takeIf { !it.isFullOpen }
+        val tCol = AiDomainProfile.worldToCol(clamped.x, tw, w)
+        val tRow = AiDomainProfile.worldToRow(clamped.y, th, h)
 
         if (moveType == MovementType.AIR || moveType == MovementType.OVER_CLIFF_WATER) {
+            if (pz != null && !pz.isPlayableCell(tCol, tRow)) return null
             return clamped
         }
 
         val compId = resolveUnitComponentId(context, observation, unit)
         if (compId <= 0) return null
-        val tCol = AiDomainProfile.worldToCol(clamped.x, tw, w)
-        val tRow = AiDomainProfile.worldToRow(clamped.y, th, h)
         val nav = stepNavCache.getOrPut(moveType) { context.navigationTerrain(moveType) }
         val unitRadius = def.radius.coerceIn(6.0, 28.0)
 
@@ -162,7 +164,9 @@ internal class AiReachabilityAndGeometry {
             !observation.isCellKnown(tCol, tRow) &&
             !nav.allowsSegment(unit.position, clamped, 0.0)
 
-        if (!fogCoastalSnapRequired && !nav.isBlocked(tCol, tRow) && nav.componentId(tCol, tRow, 1) == compId) {
+        if (!fogCoastalSnapRequired && (pz == null || pz.isPlayableCell(tCol, tRow)) &&
+            !nav.isBlocked(tCol, tRow) && nav.componentId(tCol, tRow, 1) == compId
+        ) {
             return clamped
         }
 
@@ -248,6 +252,7 @@ internal class AiReachabilityAndGeometry {
 
             for (nr in minRow..maxRow) {
                 for (nc in minCol..maxCol) {
+                    if (pz != null && !pz.isPlayableCell(nc, nr)) continue
                     val known = observation.isCellKnown(nc, nr)
                     // Pass 0 scans known cells; pass 1 scans ONLY unknown cells since known cells were already exhausted.
                     if (requireKnown) {

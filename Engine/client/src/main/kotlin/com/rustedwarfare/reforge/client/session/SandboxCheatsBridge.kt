@@ -19,6 +19,7 @@ internal class SandboxCheatsBridge(
     private val commandWorld: WorldHandle,
     private val generation: Long,
     private val evidence: ClientEvidence,
+    private val activeWorldIdProvider: () -> String? = { null },
     private val nextStepProvider: () -> Long,
 ) {
     private var commandSequence = commandHost.highestRequestSequence
@@ -36,21 +37,23 @@ internal class SandboxCheatsBridge(
         get() = deployedProjectileIds.isNotEmpty() && evidence !== ClientEvidence.NONE
 
     fun submitCommand(text: String): SandboxCommandReceipt = submitRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, text)
+        SandboxCommandRequest(sequence, commandWorld, generation, text, defaultSubWorldId = activeWorldIdProvider())
     }
 
     fun submitBatch(batch: SandboxCommand.SpawnBatch): SandboxCommandReceipt = submitRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, batch)
+        SandboxCommandRequest(sequence, commandWorld, generation, "", batch = batch, defaultSubWorldId = activeWorldIdProvider())
     }
 
     fun submitProjectiles(batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt = submitRequest { sequence ->
-        SandboxCommandRequest(sequence, commandWorld, generation, batch)
+        SandboxCommandRequest(sequence, commandWorld, generation, "", projectiles = batch, defaultSubWorldId = activeWorldIdProvider())
     }
 
     fun submitProjectiles(requestId: String, batch: SandboxCommand.ProjectileBatch): SandboxCommandReceipt {
         val sequence = bridgeSequences[requestId]
         if (sequence != null) {
-            return commandHost.submit(SandboxCommandRequest(sequence, commandWorld, generation, batch))
+            return commandHost.submit(
+                SandboxCommandRequest(sequence, commandWorld, generation, "", projectiles = batch, defaultSubWorldId = activeWorldIdProvider()),
+            )
         }
         val receipt = submitProjectiles(batch)
         if (receipt.status == SandboxCommandStatus.QUEUED || commandHost.receipt(receipt.sequence) != null) {
@@ -120,6 +123,8 @@ internal class SandboxCheatsBridge(
                 funding != null -> "Credits for ${funding.playerId} ${funding.before} to ${funding.after}"
                 unitChange?.destroyed == true -> "Destroyed ${unitChange.unitId}"
                 unitChange != null -> "Health for ${unitChange.unitId} ${unitChange.healthBefore} to ${unitChange.healthAfter}"
+                result.command is SandboxCommand.Teleport ->
+                    "Teleported ${result.generated.size.takeIf { it > 0 } ?: if (result.unitId != null) 1 else 0} unit(s)"
                 result.unitId != null -> "Spawned ${result.unitId}"
                 result.projectileIds.isNotEmpty() -> "Deployed ${result.projectileIds.size} projectiles"
                 else -> "Spawned ${result.generated.size} units"

@@ -67,7 +67,9 @@ internal fun StateWriter.writeSight(context: SimulationContext) {
 internal fun StateReader.readSight(context: SimulationContext) {
     val state = context.currentStepState
     readDiscoveries(state)
-    state.buildingTerrain = if (stream.boolean()) BuildingTerrain.fromLive(terrain, state.units.values, null) else null
+    state.buildingTerrain = if (stream.boolean()) {
+        BuildingTerrain.fromLive(terrain, PlayableZoneRuntime.activeUnitsForBuildingTerrain(terrain, state.units), null)
+    } else null
     state.fogBuildingGhosts = FogBuildingGhostMemory(stream.long(), stream.map {
         val viewer = string()
         val ordered = list { readStoredGhost() }

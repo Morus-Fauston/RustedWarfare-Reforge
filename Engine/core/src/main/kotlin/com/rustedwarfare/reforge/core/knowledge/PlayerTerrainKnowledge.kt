@@ -453,6 +453,52 @@ class PlayerTerrainKnowledge internal constructor(
         return KnowledgeProjection(next, changes)
     }
 
+    /**
+     * Resynchronizes static terrain blocking bits on ALREADY-KNOWN cells after a runtime
+     * [com.rustedwarfare.reforge.core.content.PlayableZoneMask] unlock/lock without ever
+     * revealing unexplored cells (`ENG-P039-005`).
+     */
+    internal fun resyncStaticTerrainBlocking(
+        world: WorldHandle,
+        blocking: BlockingGrid,
+        layerBlockMasks: ByteArray?,
+    ): PlayerTerrainKnowledge {
+        checkAccess(world)
+        val total = width * height
+        var changes: ArrayList<KnowledgeCellChange>? = null
+        for (idx in 0 until total) {
+            val before = cells[idx]
+            if (!before.visible && before.lastKnownBlocked == null && before.lastKnownGroundGid == null) continue
+            val col = idx % width
+            val row = idx / width
+            val nextBlocked = blocking.isBlocked(col, row)
+            val beforeMask = cells.layerBlockMaskAt(idx)
+            val nextMask: Byte = if (layerBlockMasks != null && idx < layerBlockMasks.size) layerBlockMasks[idx] else 0
+            if (before.lastKnownBlocked != nextBlocked || beforeMask != nextMask) {
+                val after = CellKnowledge(before.visible, nextBlocked, before.lastKnownGroundGid)
+                val list = changes ?: ArrayList<KnowledgeCellChange>().also { changes = it }
+                list.add(KnowledgeCellChange(idx, before, after, beforeMask, nextMask))
+            }
+        }
+        val finalChanges = changes
+        if (finalChanges == null || finalChanges.isEmpty()) {
+            return forkUnchanged(world).store
+        }
+        val updatedCells = cells.replacing(finalChanges)
+        return PlayerTerrainKnowledge(
+            world = this.world,
+            playerId = playerId,
+            width = width,
+            height = height,
+            rules = rules,
+            initialCells = updatedCells,
+            initialRevision = revision + 1L,
+            initialVisibleIndices = visibleIndices,
+            initialTerrainRevision = terrainRevision + 1L,
+            initialLastVisionArea = null,
+        )
+    }
+
     fun close() {
         if (closed) return
         closed = true

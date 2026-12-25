@@ -86,7 +86,17 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val playback = request.configuration.replay?.let { tape ->
             val content = requireNotNull(loaded.contentPack).content
             require(content.fingerprint == tape.identity.contentHash)
-            ReplayDriver(tape, scenario.map, scenario.unitDefinitions)
+            if (scenario.subWorlds.isNotEmpty()) {
+                ReplayDriver(
+                    tape = tape,
+                    subWorldMaps = scenario.subWorlds.associate { it.worldId to it.map },
+                    defaultWorldId = scenario.defaultWorldId,
+                    definitions = scenario.unitDefinitions,
+                    wakeOnEnterByWorld = scenario.subWorlds.associate { it.worldId to it.wakeOnEnter },
+                )
+            } else {
+                ReplayDriver(tape, scenario.map, scenario.unitDefinitions)
+            }
         }
         val pendingSession = own(SandboxSession(
             scenario, generationEvidence, effectiveOptions,
@@ -122,7 +132,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             }
         }
         if (resume != null) {
-            loadedGraphics.projection.restoreCamera(resume.view.camera)
+            pendingSession.restoreMultiWorldView(resume.view.activeWorldId, resume.view.worldCameras)
+            if (pendingSession.isMultiWorld && resume.view.activeWorldId != scenario.defaultWorldId) {
+                loadedGraphics.switchActiveWorld(resume.view.activeWorldId, resume.view.camera)
+            } else {
+                loadedGraphics.projection.restoreCamera(resume.view.camera)
+            }
             pendingSession.selectionController.restoreGroups(resume.view.groups)
         }
         val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
@@ -149,6 +164,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 screen.graphics = loadedGraphics
                 screen.activeVisuals = loaded.visuals
                 screen.session = pendingSession
+                pendingSession.onActiveWorldChanged = { prevWorldId, targetWorldId, focusPos ->
+                    handleSessionActiveWorldChanged(pendingSession, prevWorldId, targetWorldId, focusPos)
+                }
                 screen.scriptedCamera = camera
                 screen.sounds = pendingSounds
                 screen.suspendedCamera = null
@@ -282,9 +300,16 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             val origRoot = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(originalDirectory).firstOrNull()
             val bound = screen.activeVisuals?.let { v -> current.renderResources.bindVisuals(v, originalTilesetRoot = origRoot) }
                 ?: current.renderResources.resolveTileAtlases(null, origRoot)
-            SandboxGraphics.load(bound, activeRoot, fullBattlefield = true, uiTheme = activeUiTheme)
+            val subGrounds = if (current.scenario.isMultiWorld) {
+                current.scenario.subWorlds.associate { it.worldId to it.map.groundGids }
+            } else emptyMap()
+            SandboxGraphics.load(bound, activeRoot, fullBattlefield = true, uiTheme = activeUiTheme, subWorldGroundGids = subGrounds)
         }
         screen.graphics?.let { g ->
+            val current = screen.session
+            if (current != null && current.activeWorldId != current.scenario.defaultWorldId) {
+                g.switchActiveWorld(current.activeWorldId, screen.suspendedCamera ?: current.savedCameraForWorld(current.activeWorldId))
+            }
             screen.syncMinimapDock(g, viewport)
             val map = g.projection
             screen.applyProjectionViewportMetrics(map, viewport, battlefieldWidth, battlefieldHeight)
@@ -315,7 +340,12 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (screen.hotspotProfiler.totalMatchFrames <= 0L) return
         screen.diagnosticsDirectory?.let { root ->
             runCatching {
-                val tape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
+                val rawTape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
+                val tape = if (rawTape != null && rawTape.identity.mapId.startsWith("map:")) {
+                    runCatching { rawTape.withEmbeddedScenario(owner.scenario) }.getOrDefault(rawTape)
+                } else {
+                    rawTape
+                }
                 if (tape != null || owner?.recorder == null) ReplayArchive(root, screen.environment).store(screen.hotspotProfiler, tape)
             }.onFailure { error ->
                 Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)
@@ -374,6 +404,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (current != null) {
             entries += screen.hudActionPanel.drawnActions()
             entries += screen.hudGroupBar.drawnActions()
+            entries += screen.hudSubWorldBar.drawnActions()
             entries += screen.messageFeedOverlay.drawnActions()
             entries += screen.touchLeftControls.drawnActions()
             entries += screen.touchPlacementBar.drawnActions()
@@ -393,6 +424,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         }
         for (da in screen.hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in screen.hudSubWorldBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.messageFeedOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
@@ -528,6 +560,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             screen.hudActionPanel.isPointInTargetModeCard(point.x, point.y)
         ) return false
         if (screen.hudGroupBar.containsPoint(point.x, point.y)) return false
+        if (screen.hudSubWorldBar.containsPoint(point.x, point.y)) return false
         if (screen.touchLeftControls.containsPoint(point.x, point.y)) return false
         if (screen.touchPlacementBar.containsPoint(point.x, point.y)) return false
         if (screen.hudConsole.containsPoint(point.x, point.y)) return false
@@ -535,6 +568,59 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (screen.settlementOverlay.hit(point.x, point.y, true) != null) return false
         val hit = screen.stage.hit(point.x, point.y, true)
         return hit == null || hit === screen.stage.root || screen.hudOverlay.isPauseOnlyScrimActor(hit)
+    }
+
+    internal fun switchActiveWorld(targetWorldId: String): Boolean {
+        val current = screen.session?.takeIf { it.isOpen && it.isMultiWorld } ?: return false
+        if (current.activeWorldId == targetWorldId) return false
+        if (screen.actorsInitialized) screen.mapInput.cancel()
+        val switched = current.switchActiveWorld(targetWorldId)
+        if (switched) {
+            screen.uiAudio.play(ClientUiSoundCue.UI_TAB_SWITCH)
+        }
+        return switched
+    }
+
+    internal fun cycleActiveWorld(delta: Int): Boolean {
+        val current = screen.session?.takeIf { it.isOpen && it.isMultiWorld } ?: return false
+        val next = current.multiWorldState.nextWorldId(delta) ?: return false
+        return switchActiveWorld(next)
+    }
+
+    private fun handleSessionActiveWorldChanged(
+        current: SandboxSession,
+        previousWorldId: String,
+        targetWorldId: String,
+        focusPosition: com.rustedwarfare.reforge.core.sim.Position?,
+    ) {
+        val g = screen.graphics
+        if (g != null) {
+            current.multiWorldState.saveCamera(previousWorldId, g.projection.camera)
+            screen.takeOverCamera("sub-world-switch")
+            val saved = current.savedCameraForWorld(targetWorldId)
+            val initialCam = when {
+                focusPosition != null -> MapCamera(focusPosition, saved?.zoom ?: g.projection.camera.zoom)
+                saved != null -> saved
+                else -> MapCamera(current.initialFocusForActiveWorld(), 1.0)
+            }
+            g.switchActiveWorld(targetWorldId, initialCam)
+            if (focusPosition != null) {
+                g.projection.centerBattlefieldOn(focusPosition, cancelZoom = true)
+            } else if (saved == null) {
+                g.projection.centerBattlefieldOn(initialCam.center, cancelZoom = true)
+            }
+            screen.syncMinimapDock(g)
+        }
+        screen.evidence.record("sub-world-switch") {
+            mapOf(
+                "fromWorldId" to previousWorldId,
+                "toWorldId" to targetWorldId,
+                "focus" to focusPosition?.fields(),
+                "center" to g?.projection?.camera?.center?.fields(),
+                "zoom" to g?.projection?.camera?.zoom,
+            )
+        }
+        screen.onHudDirty()
     }
 }
 

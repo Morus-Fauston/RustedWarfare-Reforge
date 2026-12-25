@@ -20,6 +20,14 @@ internal fun StateWriter.writeSandboxCommand(value: SandboxCommand) {
         is SandboxCommand.Spawn -> { stream.int(4); writeSpawn(value) }
         is SandboxCommand.SpawnBatch -> { stream.int(5); writeSpawnBatch(value) }
         is SandboxCommand.ProjectileBatch -> { stream.int(6); writeProjectileBatch(value) }
+        is SandboxCommand.Teleport -> { stream.int(7); writeSandboxTeleport(value) }
+        is SandboxCommand.Zone -> {
+            stream.int(8)
+            stream.boolean(value.unlock)
+            stream.boolean(value.worldId != null)
+            value.worldId?.let { stream.string(it) }
+            stream.string(value.objectName)
+        }
     }
 }
 
@@ -31,6 +39,12 @@ internal fun StateReader.readSandboxCommand(): SandboxCommand = when (stream.int
     4 -> readSpawn()
     5 -> readSpawnBatch()
     6 -> readProjectileBatch()
+    7 -> readSandboxTeleport()
+    8 -> SandboxCommand.Zone(
+        unlock = stream.boolean(),
+        worldId = if (stream.boolean()) stream.string() else null,
+        objectName = stream.string(),
+    )
     else -> error("Unknown sandbox command")
 }
 
@@ -49,7 +63,7 @@ internal fun StateWriter.writeHost(host: OfflineSandboxHost) {
 }
 
 internal fun StateReader.readHost(context: SimulationContext): OfflineSandboxHost {
-    val host = OfflineSandboxHost(checkNotNull(context.currentScenario), stream.boolean(), stream.long(), emptyList(), null, context)
+    val host = OfflineSandboxHost(checkNotNull(context.rootScenario), stream.boolean(), stream.long(), emptyList(), null, context)
     val count = stream.int()
     require(count in 0..1024 && (count == 0 || host.deploymentEnabled))
     repeat(count) {

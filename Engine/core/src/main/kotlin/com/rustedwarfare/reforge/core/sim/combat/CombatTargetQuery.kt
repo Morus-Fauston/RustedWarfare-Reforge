@@ -125,6 +125,7 @@ internal object CombatTargetQuery {
         map: MapDefinition,
         vision: VisionSnapshot?,
     ): Boolean {
+        if (PlayableZoneRuntime.isUnitDormant(target, map)) return false
         if (vision == null) return true
         val pos = Transport.queryPosition(target.position, target.nativeTransportPlacement, map)
         val width = map.widthTiles.toDouble() * map.tileWidth
@@ -154,7 +155,7 @@ internal object CombatTargetQuery {
         map: MapDefinition,
     ): List<MutableUnit> {
         if (patrol && actor.primaryCombatTargetId == null) return emptyList()
-        if (vision == null) return candidates
+        if (vision == null && (map.playableZoneMask == null || map.playableZoneMask.isFullOpen)) return candidates
         return candidates.filter { candidate -> isVisibleInVision(candidate, map, vision) }
     }
 
@@ -247,7 +248,8 @@ internal object CombatTargetQuery {
         var any: MutableUnit? = null
         var armed: MutableUnit? = null
         for (candidate in candidates) {
-            if (!isEnemy(actor.ownerPlayerId, team, candidate, players) || !canAttackAirCategory(actor, candidate, map) ||
+            if (PlayableZoneRuntime.isUnitDormant(candidate, map) ||
+                !isEnemy(actor.ownerPlayerId, team, candidate, players) || !canAttackAirCategory(actor, candidate, map) ||
                 !visible(actor.ownerPlayerId, candidate.position) ||
                 !(kotlin.math.abs(actor.position.x.toFloat() - candidate.position.x.toFloat()) <= range) ||
                 !(kotlin.math.abs(actor.position.y.toFloat() - candidate.position.y.toFloat()) <= range)) continue

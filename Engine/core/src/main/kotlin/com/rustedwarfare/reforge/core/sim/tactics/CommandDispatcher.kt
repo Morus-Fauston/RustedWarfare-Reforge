@@ -201,6 +201,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
             return reject(action, "inactive-unit", "Unit is not active")
         }
+        if (PlayableZoneRuntime.isUnitDormant(unit, context.units, currentScenario.map)) {
+            return reject(action, "unit-dormant-zone", "Unit is dormant inside a locked playable zone")
+        }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
         if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
@@ -219,6 +222,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             }
             if (!MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
                 return reject(action, "invalid-target", "Target is outside the map")
+            }
+            if (!PlayableZoneRuntime.isPositionPlayable(pt, currentScenario.map)) {
+                return reject(action, "target-outside-playable-zone", "Target is outside the playable zone")
             }
             if (heading != null && !heading.isFinite()) {
                 return reject(action, "invalid-heading", "Formation target heading must be finite")
@@ -258,6 +264,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (!action.target.x.isFinite() || !action.target.y.isFinite()) {
                 return reject(action, "invalid-target", "Target coordinates must be finite")
             }
+            if (!PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map)) {
+                return reject(action, "target-outside-playable-zone", "Patrol target is outside the playable zone")
+            }
             if (action.formationTargetHeading != null && !action.formationTargetHeading.isFinite()) {
                 return reject(action, "invalid-heading", "Formation target heading must be finite")
             }
@@ -273,6 +282,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
             ) {
                 return reject(action, "invalid-target", "Rally target must be finite and within the map")
+            }
+            if (!PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map)) {
+                return reject(action, "target-outside-playable-zone", "Rally target is outside the playable zone")
             }
             if (UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                 return reject(action, "immobile-unit", "Unit cannot move")
@@ -297,6 +309,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
             ) {
                 return reject(action, "invalid-target", "Unload target must be finite and within the map")
+            }
+            if (!PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map)) {
+                return reject(action, "target-outside-playable-zone", "Unload target is outside the playable zone")
             }
             if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0) {
                 return reject(action, "immobile-unit", "Unit cannot move")
@@ -388,6 +403,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (!pt.x.isFinite() || !pt.y.isFinite() || !MapBounds.contains(mapWidth, mapHeight, pt, 0.0)) {
                 return SimulationError("invalid-target", "Guard target must be finite and within the map")
             }
+            if (!PlayableZoneRuntime.isPositionPlayable(pt, input.map)) {
+                return SimulationError("target-outside-playable-zone", "Guard target is outside the playable zone")
+            }
             return null
         }
         val wardId = checkNotNull(action.targetUnitId)
@@ -412,7 +430,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val input = checkNotNull(context.currentScenario)
         val team = CombatTargetQuery.teamId(attacker, input.players)
         val target = context.units[action.targetUnitId]?.takeIf {
-            it.alive && context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
+            it.alive &&
+                !PlayableZoneRuntime.isUnitDormant(it, context.units, input.map) &&
+                context.matchRules.isVisibleTo(action.actorPlayerId, it.position, it.nativeTransportPlacement)
         }
         val enemy = target != null && target.ownerPlayerId != attacker.ownerPlayerId &&
             (team == null || CombatTargetQuery.teamId(target, input.players) != team)
@@ -507,6 +527,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         if (!ScheduledCommandCapacityValidator.isUnitCommandActive(unit)) {
             return reject(action, "inactive-unit", "Unit is not active")
+        }
+        if (PlayableZoneRuntime.isUnitDormant(unit, context.units, currentScenario.map)) {
+            return reject(action, "unit-dormant-zone", "Unit is dormant inside a locked playable zone")
         }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         BuildingWork.validateEnvelope(action)?.let { return reject(action, it.code, it.message) }
@@ -625,58 +648,37 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             val point = action.target
             if (action.cancelQueued == (point != null)) return reject(action, "invalid-rally-target", "Supply a rally point or clear it")
             val map = currentScenario.map
-            if (point != null && !MapBounds.contains(
-                    map.widthTiles.toDouble() * map.tileWidth,
-                    map.heightTiles.toDouble() * map.tileHeight,
-                    point,
-                    0.0,
-                )
-            ) return reject(action, "invalid-rally-target", "Rally point is outside the map")
+            if (point != null && !MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth, map.heightTiles.toDouble() * map.tileHeight, point, 0.0))
+                return reject(action, "invalid-rally-target", "Rally point is outside the map")
+            if (point != null && !PlayableZoneRuntime.isPositionPlayable(point, map))
+                return reject(action, "target-outside-playable-zone", "Rally point is outside the playable zone")
             unit.factoryRally = point
             return ActionResult.Accepted(action.actionId, listOf(Event(if (point == null) "rally-cleared" else "rally-set", unit.unitId)))
         }
+        if (!action.cancelQueued && action.target != null && !PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map))
+            return reject(action, "target-outside-playable-zone", "Target is outside the playable zone")
         val error = if (unit.definition.attachmentLayout != null) {
-            UnitAttachments.request(
-                stepState,
-                unit,
-                action,
-                currentScenario.map,
-            ) { col, row ->
+            UnitAttachments.request(stepState, unit, action, currentScenario.map) { col, row ->
                 context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)
             }
         } else if (unit.definition.nuclearSilo != null) {
             val change = NuclearOrdnance.request(
-                unit,
-                action.actionName,
-                action.cancelQueued,
-                checkNotNull(context.productionLedger),
-                action.target,
-                nukesEnabled = currentScenario.nukesEnabled,
+                unit, action.actionName, action.cancelQueued, checkNotNull(context.productionLedger),
+                action.target, nukesEnabled = currentScenario.nukesEnabled, map = currentScenario.map,
             )
             context.productionLedger = change.ledger
             change.error
         } else context.matchRules.withUnitActionQueue(unit) {
             val change = CustomUnitActions.request(
-                unit,
-                action,
-                stepState.actionClock,
-                currentScenario,
-                { movementType, col, row ->
-                    context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, movementType, col, row)
-                },
-                context.productionLedger,
-                context.simulationTime,
+                unit, action, stepState.actionClock, currentScenario,
+                { movementType, col, row -> context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, movementType, col, row) },
+                context.productionLedger, context.simulationTime,
             )
             context.productionLedger = change.ledger
             change.error
         }
-        error?.let {
-            return reject(action, it.code, it.message)
-        }
-        return ActionResult.Accepted(
-            action.actionId,
-            listOf(Event(if (action.cancelQueued) "unit-action-cancelled" else "unit-action-queued", unit.unitId)),
-        )
+        error?.let { return reject(action, it.code, it.message) }
+        return ActionResult.Accepted(action.actionId, listOf(Event(if (action.cancelQueued) "unit-action-cancelled" else "unit-action-queued", unit.unitId)))
     }
 
     private fun applyUnloadAction(
@@ -717,6 +719,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (!action.target.x.isFinite() || !action.target.y.isFinite() ||
                 !MapBounds.contains(mapWidth, mapHeight, action.target, 0.0)
             ) return reject(action, "invalid-target", "Unload target must be finite and within the map")
+            if (!PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map)) {
+                return reject(action, "target-outside-playable-zone", "Unload target is outside the playable zone")
+            }
             if (unit.definition.movement.type == MovementType.NONE || UnitLocomotion.movement(unit).moveSpeed <= 0.0)
                 return reject(action, "immobile-unit", "Unit cannot move")
         }
@@ -859,7 +864,11 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 context.missileTargets = context.missileTargets?.remove(unit.unitId)
                 context.matchRules.prepareBuildings(context.automaticVisionSnapshots)?.let(context.matchRules::commitBuildings)
                     ?: context.buildingTerrain?.let { existing ->
-                        context.buildingTerrain = BuildingTerrain.fromLive(currentScenario.map, context.units.values, existing)
+                        context.buildingTerrain = BuildingTerrain.fromLive(
+                            currentScenario.map,
+                            PlayableZoneRuntime.activeUnitsForBuildingTerrain(currentScenario.map, context.units),
+                            existing,
+                        )
                     }
                 ActionResult.Accepted(action.actionId, change.events)
             }

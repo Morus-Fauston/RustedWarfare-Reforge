@@ -343,8 +343,21 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                         )
                     }
                 }
+                val curMapForAir = checkNotNull(context.currentScenario).map
+                val rawPath = if (UnitLocomotion.movement(unit).type == MovementType.AIR &&
+                    curMapForAir.playableZoneMask != null && !curMapForAir.playableZoneMask.isFullOpen
+                ) {
+                    PlayableZoneAirRouter.routeAirPath(
+                        start = unit.position,
+                        target = route.position,
+                        radius = PlayableZoneRuntime.effectiveBoundaryRadius(unit),
+                        map = curMapForAir,
+                    ) ?: route.path
+                } else {
+                    route.path
+                }
                 unit.adoptRoute(
-                    route.path,
+                    rawPath,
                     context.commands.logicalRouteTarget(unit, route.position),
                     plannedKnowledgeRevision(unit),
                     plannedBuildingRevision(unit),
@@ -415,8 +428,21 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
                 landingMember = nextLanding,
             )
         }
+        val curMapForAirInit = checkNotNull(context.currentScenario).map
+        val initialPath = if (UnitLocomotion.movement(unit).type == MovementType.AIR &&
+            curMapForAirInit.playableZoneMask != null && !curMapForAirInit.playableZoneMask.isFullOpen
+        ) {
+            PlayableZoneAirRouter.routeAirPath(
+                start = unit.position,
+                target = route.position,
+                radius = PlayableZoneRuntime.effectiveBoundaryRadius(unit),
+                map = curMapForAirInit,
+            ) ?: route.path
+        } else {
+            route.path
+        }
         unit.adoptRoute(
-            route.path,
+            initialPath,
             context.commands.logicalRouteTarget(unit, route.position),
             plannedKnowledgeRevision(unit),
             plannedBuildingRevision(unit),

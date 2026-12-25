@@ -114,6 +114,16 @@ internal data class StepState(
     var lastScheduledBlueprintRevision: Long = -1L,
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
+    var activeSubWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    var subWorlds: LinkedHashMap<String, SubWorldSlot>? = null,
+    var playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
+    var pendingZoneMutations: MutableList<PendingZoneMutation> = mutableListOf(),
+    var pendingTransfers: MutableList<PendingUnitTransfer> = mutableListOf(),
+    var transferHysteresisLocks: MutableMap<String, MutableMap<String, HysteresisLock>> = linkedMapOf(),
+    var regionTransferLinks: MutableList<RegionTransferLink> = mutableListOf(),
+    var scheduledActionWorlds: IdentityHashMap<Action, String> = IdentityHashMap(),
+    var totalCompletedTransfers: Long = 0L,
+    var totalHysteresisSkips: Long = 0L,
 ) {
     val publication = PublicationWindow(this)
 
@@ -165,6 +175,71 @@ internal data class StepState(
         val nextEpoch = forkEpoch + 1L
         val dst = recycleFrom ?: StepState()
         require(dst !== this && dst.canSafelyRecycle())
+        val mySubWorlds = subWorlds
+        if (mySubWorlds != null) {
+            SubWorldStateMount.syncMounted(this)
+            val dstSubWorlds = dst.subWorlds ?: LinkedHashMap<String, SubWorldSlot>(mySubWorlds.size * 2)
+            val oldDstSubWorlds = if (dst.subWorlds != null) LinkedHashMap(dstSubWorlds) else null
+            dstSubWorlds.clear()
+            for ((wid, slot) in mySubWorlds) {
+                dstSubWorlds[wid] = slot.fork(planningRollback, recycleFrom = oldDstSubWorlds?.get(wid))
+            }
+            dst.subWorlds = dstSubWorlds
+            dst.activeSubWorldId = activeSubWorldId
+            dst.scheduledActionGroups.syncLookup(scheduledActionGroups)
+            dst.scheduledActionBatchTokens.syncLookup(scheduledActionBatchTokens)
+            dst.scheduledActionWorlds.syncLookup(scheduledActionWorlds)
+            dst.actionResultOwners.syncLookup(actionResultOwners)
+            dst.unmaterializedObservations.clear()
+            dst.combatFrame = combatFrame
+            dst.actionClock = actionClock
+            dst.nextObjectId = nextObjectId
+            dst.lastBirthSerial = lastBirthSerial
+            dst.buildingWork = buildingWork
+            dst.productionLedger = productionLedger
+            dst.ordinaryUpgrades = ordinaryUpgrades
+            dst.stepIndex = stepIndex
+            dst.simulationTime = simulationTime
+            dst.hasAdvanced = hasAdvanced
+            dst.revision = revision
+            dst.pendingEvents.overwriteFrom(pendingEvents)
+            dst.pendingCohortMissionEvents.overwriteFrom(pendingCohortMissionEvents)
+            dst.pendingProjectileEvents.overwriteFrom(pendingProjectileEvents)
+            dst.pendingSoundTriggers.overwriteFrom(pendingSoundTriggers)
+            dst.pendingActionResults.overwriteFrom(pendingActionResults)
+            dst.deferredWindowEvents.overwriteFrom(deferredWindowEvents)
+            dst.deferredWindowCohortMissionEvents.overwriteFrom(deferredWindowCohortMissionEvents)
+            dst.deferredWindowProjectileEvents.overwriteFrom(deferredWindowProjectileEvents)
+            dst.deferredWindowActionResults.overwriteFrom(deferredWindowActionResults)
+            dst.deferredWindowSoundTriggers.overwriteFrom(deferredWindowSoundTriggers)
+            dst.latestObservation = latestObservation
+            dst.committedObservation = committedObservation
+            dst.scheduledActions.overwriteFrom(scheduledActions)
+            dst.separationInterventions = separationInterventions
+            dst.lp2dCount = lp2dCount
+            dst.lp3dFallbackCount = lp3dFallbackCount
+            dst.playerActionRevisions.syncOrdered(playerActionRevisions)
+            dst.pathDiagnostics = pathDiagnostics?.let { samples ->
+                (dst.pathDiagnostics ?: ArrayList()).also { it.overwriteFrom(samples) }
+            }
+            dst.planningWorkDiagnostics = planningWorkDiagnostics
+            dst.motionDiagnostics = motionDiagnostics
+            dst.routeContinuationDiagnostics = routeContinuationDiagnostics
+            dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+            dst.forkEpoch = nextEpoch
+            dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
+            dst.pendingTransfers.overwriteFrom(pendingTransfers)
+            SubWorldStateMount.forkHysteresisLocks(transferHysteresisLocks, dst.transferHysteresisLocks)
+            SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
+            dst.totalCompletedTransfers = totalCompletedTransfers
+            dst.totalHysteresisSkips = totalHysteresisSkips
+            dst.publication.inherit(publication)
+            val mounted = dstSubWorlds[dst.activeSubWorldId] ?: dstSubWorlds.values.first()
+            SubWorldStateMount.mountInto(dst, mounted)
+            return dst
+        }
+        dst.subWorlds = null
+        dst.activeSubWorldId = activeSubWorldId
         val forkedUnits = dst.units
         // Retain the common prefix, including its map nodes. A deletion or reorder
         // invalidates only the suffix, never the source traversal order.
@@ -302,6 +377,14 @@ internal data class StepState(
         dst.lastScheduledBlueprintRevision = lastScheduledBlueprintRevision
         dst.wreckDeathSteps.syncOrdered(wreckDeathSteps)
         dst.cohortMissions = cohortMissions.fork(dst.cohortMissions)
+        dst.playableZoneMask = playableZoneMask
+        dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
+        dst.pendingTransfers.overwriteFrom(pendingTransfers)
+        SubWorldStateMount.forkHysteresisLocks(transferHysteresisLocks, dst.transferHysteresisLocks)
+        SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
+        dst.scheduledActionWorlds.syncLookup(scheduledActionWorlds)
+        dst.totalCompletedTransfers = totalCompletedTransfers
+        dst.totalHysteresisSkips = totalHysteresisSkips
         dst.publication.inherit(publication)
         return dst
     }
@@ -339,6 +422,7 @@ internal data class StepState(
         scheduledActionBatchTokens.clear()
         queuedTaskGroups.clear()
         pendingFlowStart.clear()
+        pendingZoneMutations.clear()
         actionResultOwners.clear()
         attachedUnitIds.clear()
         pendingKnowledgeDiscoveries.clear()
@@ -357,7 +441,14 @@ internal data class StepState(
         destroyedBuildingLog = DestroyedBuildingLog.EMPTY
         fogBuildingGhosts = FogBuildingGhostMemory.EMPTY
         lastScheduledBlueprintRevision = -1L
-        spatialIndex.prepareForRecycle()
+        pendingTransfers.clear()
+        transferHysteresisLocks.clear()
+        regionTransferLinks.clear()
+        scheduledActionWorlds.clear()
+        subWorlds?.values?.forEach { it.prepareForRecycle() }
+        if (subWorlds == null) {
+            spatialIndex.prepareForRecycle()
+        }
     }
 
     fun validate(input: Scenario) = CandidateStepValidation.validate(this, input)
@@ -456,7 +547,7 @@ internal class CandidateSteps {
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val pooledTranslations = reusableTranslations
         reusableTranslations = null
-        val candidate = CandidateStep(forkedState, step, pooledTranslations)
+        val candidate = CandidateStep(forkedState, step, pooledTranslations, planningRollback)
         current = candidate.state
         try {
             update(candidate)
@@ -493,6 +584,7 @@ internal class CandidateStep(
     val state: StepState,
     private val step: Step,
     recycledTranslations: UnitContact.Translations? = null,
+    val planningRollback: PathSearchRollback = PathSearchRollback(),
 ) {
     val translations = if (recycledTranslations != null) {
         recycledTranslations.reset(
@@ -521,10 +613,27 @@ internal class CandidateStep(
     var planningWorkSample: PlanningWorkSample? = null
     private var knowledge: AutomaticKnowledgeCommit? = null
     private var buildings: BuildingCommit? = null
+    private var multiWorldKnowledge: LinkedHashMap<String, AutomaticKnowledgeCommit>? = null
+    private var multiWorldBuildings: LinkedHashMap<String, BuildingCommit>? = null
     val vision: Map<String, VisionSnapshot>? get() = knowledge?.views ?: state.automaticVisionSnapshots
 
     fun stageKnowledge(next: AutomaticKnowledgeCommit?) { knowledge = next }
     fun stageBuildings(next: BuildingCommit?) { buildings = next }
+
+    fun stageSubWorldKnowledge(worldId: String, next: AutomaticKnowledgeCommit?) {
+        if (next == null) return
+        val map = multiWorldKnowledge ?: LinkedHashMap<String, AutomaticKnowledgeCommit>(4).also { multiWorldKnowledge = it }
+        map.put(worldId, next)?.stores?.values?.forEach { it.close() }
+    }
+
+    fun stageSubWorldBuildings(worldId: String, next: BuildingCommit?) {
+        if (next == null) return
+        val map = multiWorldBuildings ?: LinkedHashMap<String, BuildingCommit>(4).also { multiWorldBuildings = it }
+        map[worldId] = next
+    }
+
+    fun stagedVisionForSubWorld(worldId: String): Map<String, VisionSnapshot>? =
+        multiWorldKnowledge?.get(worldId)?.views ?: state.subWorlds?.get(worldId)?.state?.automaticVisionSnapshots
 
     fun publish(input: Scenario, actions: List<Action>, observe: (Long, Double, Long) -> Observation,
                 materializeObservation: Boolean = true,
@@ -533,7 +642,9 @@ internal class CandidateStep(
         val nextTime = state.simulationTime + step.delta
         require(nextTime.isFinite()) { "Simulation time must remain finite" }
         val contactStart = if (profiler != null) System.nanoTime() else 0L
-        translations.finish(state.units.values, motionSamples, state.landingOccupancy)
+        if (state.subWorlds == null) {
+            translations.finish(state.units.values, motionSamples, state.landingOccupancy)
+        }
         val publishStart = if (profiler != null) {
             val now = System.nanoTime()
             profiler.addNanos(SimHotspotStage.SIM_CONTACT, now - contactStart)
@@ -545,27 +656,57 @@ internal class CandidateStep(
         val observation = state.publication.publish(
             input, worldId, step, nextTime, nextRevision, materializeObservation, observe,
         )
-        state.pendingKnowledgeDiscoveries.clear()
-        knowledge?.let {
-            state.knowledgeStores = it.stores
-            state.automaticVisionSnapshots = it.views
-            state.automaticVisionState = it.visionState
-            state.fogBuildingGhosts = it.fogBuildingGhosts
-            state.pendingKnowledgeDiscoveries.putAll(it.discoveries)
-        }
-        buildings?.let {
-            state.buildingTerrain = it.truth
-            state.buildingKnowledge = it.owners
-            state.pendingBuildingDiscoveries = it.discoveries
+        val swMap = state.subWorlds
+        if (swMap == null) {
+            state.pendingKnowledgeDiscoveries.clear()
+            knowledge?.let {
+                state.knowledgeStores = it.stores
+                state.automaticVisionSnapshots = it.views
+                state.automaticVisionState = it.visionState
+                state.fogBuildingGhosts = it.fogBuildingGhosts
+                state.pendingKnowledgeDiscoveries.putAll(it.discoveries)
+            }
+            buildings?.let {
+                state.buildingTerrain = it.truth
+                state.buildingKnowledge = it.owners
+                state.pendingBuildingDiscoveries = it.discoveries
+            }
+            state.slots.taskGroups.prune(state.queuedTaskGroups, state.slots)
+        } else {
+            SubWorldStateMount.syncMounted(state)
+            multiWorldKnowledge?.forEach { (wid, commit) ->
+                val slot = swMap[wid] ?: return@forEach
+                val inner = slot.state
+                inner.pendingKnowledgeDiscoveries.clear()
+                inner.knowledgeStores = commit.stores
+                inner.automaticVisionSnapshots = commit.views
+                inner.automaticVisionState = commit.visionState
+                inner.fogBuildingGhosts = commit.fogBuildingGhosts
+                inner.pendingKnowledgeDiscoveries.putAll(commit.discoveries)
+            }
+            multiWorldBuildings?.forEach { (wid, commit) ->
+                val slot = swMap[wid] ?: return@forEach
+                val inner = slot.state
+                inner.buildingTerrain = commit.truth
+                inner.buildingKnowledge = commit.owners
+                inner.pendingBuildingDiscoveries = commit.discoveries
+            }
+            for (slot in swMap.values) {
+                if (!slot.sharedDormant) {
+                    slot.state.slots.taskGroups.prune(slot.state.queuedTaskGroups, slot.state.slots)
+                }
+            }
+            val defaultSlot = swMap[input.defaultWorldId] ?: swMap.values.first()
+            SubWorldStateMount.mountInto(state, defaultSlot)
         }
         if (actions.isNotEmpty()) {
             state.scheduledActions.removeAll(actions.toSet())
             for (act in actions) {
                 state.scheduledActionGroups.remove(act)
                 state.scheduledActionBatchTokens.remove(act)
+                state.scheduledActionWorlds.remove(act)
             }
         }
-        state.slots.taskGroups.prune(state.queuedTaskGroups, state.slots)
         state.stepIndex = step.stepIndex
         state.hasAdvanced = true
         state.simulationTime = nextTime
@@ -579,10 +720,16 @@ internal class CandidateStep(
 
     fun releasePreviousKnowledge(previous: StepState) {
         if (knowledge != null) previous.knowledgeStores?.values?.forEach { it.close() }
+        val mw = multiWorldKnowledge ?: return
+        val prevSubs = previous.subWorlds ?: return
+        for (wid in mw.keys) {
+            prevSubs[wid]?.state?.knowledgeStores?.values?.forEach { it.close() }
+        }
     }
 
     fun abort() {
         state.restoreTemporaryVisionRollback()
         knowledge?.stores?.values?.forEach { it.close() }
+        multiWorldKnowledge?.values?.forEach { commit -> commit.stores.values.forEach { it.close() } }
     }
 }

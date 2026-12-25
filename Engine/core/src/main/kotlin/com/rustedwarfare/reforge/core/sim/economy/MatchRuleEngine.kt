@@ -209,7 +209,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             ) {
                 prev
             } else {
-                BuildingTerrain.fromLive(input.map, st.units.values, prev).also {
+                BuildingTerrain.fromLive(
+                    input.map,
+                    PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, st.units),
+                    prev,
+                ).also {
                     st.buildingTerrain = it
                     buildingTerrainSyncedStep = step.stepIndex
                     buildingTerrainSyncedState = st
@@ -267,7 +271,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 for (cid in cargoIds) stepRuntime.currentStepState.units[cid]?.let(stepRuntime.currentStepState.spatialIndex::relocate)
             }
             stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.remove(id)
-            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, checkNotNull(stepRuntime.currentStepState.buildingTerrain))
+            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(
+                input.map,
+                PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, stepRuntime.currentStepState.units),
+                checkNotNull(stepRuntime.currentStepState.buildingTerrain),
+            )
         }
         change.created?.let { created ->
             finalizeConstructedUnit(created, worker, buildHeadBlueprintId, input)
@@ -309,7 +317,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     ) {
         val state = stepRuntime.currentStepState
         state.buildingTerrain?.let { prev ->
-            state.buildingTerrain = BuildingTerrain.fromLive(input.map, state.units.values, prev)
+            state.buildingTerrain = BuildingTerrain.fromLive(
+                input.map,
+                PlayableZoneRuntime.activeUnitsForBuildingTerrain(input.map, state.units),
+                prev,
+            )
         }
         val createdCells = ConstructionBlueprintPool.footprintCells(input.map, created.position, created.definition).toSet()
         if (state.destroyedBuildingLog.hasOwner(created.ownerPlayerId)) {
@@ -679,37 +691,14 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         newlyEliminated.clear()
         try {
             if (activeParticipantCount > 0) {
-                val slots = stepRuntime.currentStepState.slots
-                for (cell in 0 until slots.limit) {
-                    val unit = slots[cell] ?: continue
-                    if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
-                    val ownerId = unit.ownerPlayerId
-                    val i = slots.playerIndex(cell)
-                    if (i < 0 || i in survivors || participants[i]?.status != MatchPlayerStatus.ACTIVE) continue
-                    val qualifies = when (runtime.winMode) {
-                        MatchWinMode.STANDARD -> {
-                            if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
-                                false
-                            } else {
-                                val carrierId = unit.carriedBy
-                                if (carrierId == null) {
-                                    true
-                                } else {
-                                    val carrier = stepRuntime.currentStepState.units[carrierId]
-                                    carrier != null && carrier.alive && !carrier.reclaimed && areAllies(input, ownerId, carrier.ownerPlayerId)
-                                }
-                            }
-                        }
-                        MatchWinMode.ELIMINATION -> {
-                            val carrierId = unit.carriedBy
-                            if (carrierId == null) true
-                            else stepRuntime.currentStepState.units[carrierId]?.let { it.alive && !it.reclaimed } == true
-                        }
-                        MatchWinMode.SANDBOX -> true
-                    }
-                    if (qualifies) {
-                        survivors.add(i)
-                        if (--remaining == 0) break
+                val swMap = stepRuntime.currentStepState.subWorlds
+                if (swMap == null) {
+                    scanSurvivorsInState(stepRuntime.currentStepState, input, runtime, remaining)
+                } else {
+                    SubWorldStateMount.syncMounted(stepRuntime.currentStepState)
+                    for (slot in swMap.values) {
+                        remaining = scanSurvivorsInState(slot.state, input, runtime, remaining)
+                        if (remaining == 0) break
                     }
                 }
             }
@@ -745,6 +734,50 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         }
     }
 
+    private fun scanSurvivorsInState(
+        scanState: StepState,
+        input: Scenario,
+        runtime: MatchRuntimeState,
+        initialRemaining: Int,
+    ): Int {
+        var remaining = initialRemaining
+        val slots = scanState.slots
+        for (cell in 0 until slots.limit) {
+            val unit = slots[cell] ?: continue
+            if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
+            val i = slots.playerIndex(cell)
+            if (i < 0 || i in survivors || participants[i]?.status != MatchPlayerStatus.ACTIVE) continue
+            if (unitQualifiesAsSurvivor(scanState, input, runtime.winMode, unit)) {
+                survivors.add(i)
+                if (--remaining == 0) return 0
+            }
+        }
+        return remaining
+    }
+
+    private fun unitQualifiesAsSurvivor(
+        scanState: StepState,
+        input: Scenario,
+        winMode: MatchWinMode,
+        unit: MutableUnit,
+    ): Boolean = when (winMode) {
+        MatchWinMode.STANDARD -> {
+            if (!BuildingWork.isReady(unit) || !isStandardSurvivalDefinition(unit.definition)) {
+                false
+            } else {
+                val carrierId = unit.carriedBy
+                carrierId == null || scanState.units[carrierId]?.let {
+                    it.alive && !it.reclaimed && areAllies(input, unit.ownerPlayerId, it.ownerPlayerId)
+                } == true
+            }
+        }
+        MatchWinMode.ELIMINATION -> {
+            val carrierId = unit.carriedBy
+            carrierId == null || scanState.units[carrierId]?.let { it.alive && !it.reclaimed } == true
+        }
+        MatchWinMode.SANDBOX -> true
+    }
+
     private fun eliminateSinglePlayer(
         @Suppress("UNUSED_PARAMETER") runtime: MatchRuntimeState,
         stats: MutablePlayerMatchStats,
@@ -763,62 +796,62 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.currentStepState.scheduledActionBatchTokens.remove(act)
         }
         stepRuntime.currentStepState.scheduledActions.removeAll { it.actorPlayerId == playerId }
-        stepRuntime.currentStepState.blueprintPool = stepRuntime.currentStepState.blueprintPool.removeOwner(playerId)
-        stepRuntime.currentStepState.destroyedBuildingLog = stepRuntime.currentStepState.destroyedBuildingLog.removeOwner(playerId)
-
-        val input = checkNotNull(stepRuntime.currentScenario)
         val prevSuppress = suppressStatsDuringEliminationSweep
         suppressStatsDuringEliminationSweep = true
         try {
-            val fieldUnits = stepRuntime.currentStepState.units.values.filter {
-                it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null && it.carriedBy == null
-            }
-            for (unit in fieldUnits) {
-                if (!unit.alive) continue
-                if (unit.transportState != null && NautilusMotion.slowDeath(unit)) {
-                    val cargoIds = unit.transportState?.passengerIds
-                    Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
-                    if (cargoIds != null) {
-                        for (cid in cargoIds) {
-                            if (stepRuntime.currentStepState.units[cid]?.nativeTransportPlacement == true) {
-                                stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
-                                break
+            stepRuntime.forEachSubWorld {
+                val input = checkNotNull(stepRuntime.currentScenario)
+                stepRuntime.currentStepState.blueprintPool = stepRuntime.currentStepState.blueprintPool.removeOwner(playerId)
+                stepRuntime.currentStepState.destroyedBuildingLog = stepRuntime.currentStepState.destroyedBuildingLog.removeOwner(playerId)
+                val fieldUnits = stepRuntime.currentStepState.units.values.filter {
+                    it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null && it.carriedBy == null
+                }
+                for (unit in fieldUnits) {
+                    if (!unit.alive) continue
+                    if (unit.transportState != null && NautilusMotion.slowDeath(unit)) {
+                        val cargoIds = unit.transportState?.passengerIds
+                        Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                        if (cargoIds != null) {
+                            for (cid in cargoIds) {
+                                if (stepRuntime.currentStepState.units[cid]?.nativeTransportPlacement == true) {
+                                    stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+                                    break
+                                }
                             }
                         }
                     }
+                    unit.deathPending = false
+                    if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
+                    stepRuntime.processDeath(unit, killerPlayerId = null)
                 }
-                unit.deathPending = false
-                if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
-                stepRuntime.processDeath(unit, killerPlayerId = null)
-            }
-            val residualCarriedOrPending = stepRuntime.currentStepState.units.values.filter {
-                it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null
-            }
-            for (unit in residualCarriedOrPending) {
-                if (unit.carriedBy != null) {
-                    Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
-                    if (unit.nativeTransportPlacement) stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+                val residualCarriedOrPending = stepRuntime.currentStepState.units.values.filter {
+                    it.ownerPlayerId == playerId && it.alive && !it.reclaimed && it.attachment == null
                 }
-                unit.deathPending = false
-                if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
-                stepRuntime.processDeath(unit, killerPlayerId = null)
+                for (unit in residualCarriedOrPending) {
+                    if (unit.carriedBy != null) {
+                        Transport.onRemoved(unit, stepRuntime.currentStepState.units, input.map)
+                        if (unit.nativeTransportPlacement) stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
+                    }
+                    unit.deathPending = false
+                    if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
+                    stepRuntime.processDeath(unit, killerPlayerId = null)
+                }
+                UnitAttachments.settleLifecycle(stepRuntime.currentStepState, input)
+                stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.refresh(stepRuntime.orderedUnits())
+                if (immediateBetweenSteps) {
+                    prepareAutomaticKnowledge()?.let(::commitAutomaticKnowledge)
+                    val bld = prepareBuildings(stepRuntime.currentStepState.automaticVisionSnapshots)
+                    if (bld != null) {
+                        commitBuildings(bld)
+                    } else {
+                        stepRuntime.currentStepState.buildingTerrain?.let { prev ->
+                            stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev)
+                        }
+                    }
+                }
             }
-            UnitAttachments.settleLifecycle(stepRuntime.currentStepState, input)
-            stepRuntime.currentStepState.missileTargets = stepRuntime.currentStepState.missileTargets?.refresh(stepRuntime.orderedUnits())
         } finally {
             suppressStatsDuringEliminationSweep = prevSuppress
-        }
-
-        if (immediateBetweenSteps) {
-            prepareAutomaticKnowledge()?.let(::commitAutomaticKnowledge)
-            val bld = prepareBuildings(stepRuntime.currentStepState.automaticVisionSnapshots)
-            if (bld != null) {
-                commitBuildings(bld)
-            } else {
-                stepRuntime.currentStepState.buildingTerrain?.let { prev ->
-                    stepRuntime.currentStepState.buildingTerrain = BuildingTerrain.fromLive(input.map, stepRuntime.currentStepState.units.values, prev)
-                }
-            }
         }
 
         if (reason == MatchEliminationReason.SURRENDERED) {

@@ -121,6 +121,7 @@ internal fun StateWriter.writeUnitAction(value: UnitAction) {
     stream.boolean(value.cancelQueued)
     optional(value.atStep) { item -> stream.long(item) }
     optional(value.target) { item -> writePosition(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readUnitAction(): UnitAction = UnitAction(
@@ -132,6 +133,7 @@ internal fun StateReader.readUnitAction(): UnitAction = UnitAction(
     cancelQueued = stream.boolean(),
     atStep = optional { stream.long() },
     target = optional { readPosition() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeUnloadAction(value: UnloadAction) {
@@ -143,6 +145,7 @@ internal fun StateWriter.writeUnloadAction(value: UnloadAction) {
     optional(value.atStep) { item -> stream.long(item) }
     optional(value.target) { item -> writePosition(item) }
     stream.boolean(value.append)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readUnloadAction(): UnloadAction = UnloadAction(
@@ -154,6 +157,7 @@ internal fun StateReader.readUnloadAction(): UnloadAction = UnloadAction(
     atStep = optional { stream.long() },
     target = optional { readPosition() },
     append = stream.boolean(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeLoadAction(value: LoadAction) {
@@ -224,6 +228,7 @@ internal fun StateWriter.writeBuildAction(value: BuildAction) {
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.boolean(value.append)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readBuildAction(): BuildAction = BuildAction(
@@ -236,6 +241,7 @@ internal fun StateReader.readBuildAction(): BuildAction = BuildAction(
     world = world,
     atStep = optional { stream.long() },
     append = stream.boolean(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeRepairUnitAction(value: RepairUnitAction) {
@@ -420,6 +426,7 @@ internal fun StateWriter.writeMoveAction(value: MoveAction) {
     optional(value.cohortBatchId) { item -> stream.string(item) }
     optional(value.formationTargetHeading) { item -> stream.double(item) }
     optional(value.rallyApproachLinkId) { item -> stream.string(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readMoveAction(): MoveAction = MoveAction(
@@ -434,6 +441,7 @@ internal fun StateReader.readMoveAction(): MoveAction = MoveAction(
     cohortBatchId = optional { stream.string() },
     formationTargetHeading = optional { stream.double() },
     rallyApproachLinkId = optional { stream.string() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeAttackMoveAction(value: AttackMoveAction) {
@@ -448,6 +456,7 @@ internal fun StateWriter.writeAttackMoveAction(value: AttackMoveAction) {
     optional(value.cohortBatchId) { item -> stream.string(item) }
     optional(value.formationTargetHeading) { item -> stream.double(item) }
     optional(value.rallyApproachLinkId) { item -> stream.string(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readAttackMoveAction(): AttackMoveAction = AttackMoveAction(
@@ -462,6 +471,7 @@ internal fun StateReader.readAttackMoveAction(): AttackMoveAction = AttackMoveAc
     cohortBatchId = optional { stream.string() },
     formationTargetHeading = optional { stream.double() },
     rallyApproachLinkId = optional { stream.string() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeGuardAction(value: GuardAction) {
@@ -475,6 +485,7 @@ internal fun StateWriter.writeGuardAction(value: GuardAction) {
     stream.boolean(value.cohortEscort)
     stream.boolean(value.append)
     optional(value.cohortBatchId) { item -> stream.string(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readGuardAction(): GuardAction = GuardAction(
@@ -488,6 +499,7 @@ internal fun StateReader.readGuardAction(): GuardAction = GuardAction(
     cohortEscort = stream.boolean(),
     append = stream.boolean(),
     cohortBatchId = optional { stream.string() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeStopAction(value: StopAction) {
@@ -517,6 +529,7 @@ internal fun StateWriter.writePatrolAction(value: PatrolAction) {
     stream.boolean(value.cohortEscort)
     optional(value.cohortBatchId) { item -> stream.string(item) }
     optional(value.formationTargetHeading) { item -> stream.double(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readPatrolAction(): PatrolAction = PatrolAction(
@@ -530,6 +543,7 @@ internal fun StateReader.readPatrolAction(): PatrolAction = PatrolAction(
     cohortEscort = stream.boolean(),
     cohortBatchId = optional { stream.string() },
     formationTargetHeading = optional { stream.double() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeSelectAction(value: SelectAction) {
@@ -538,6 +552,7 @@ internal fun StateWriter.writeSelectAction(value: SelectAction) {
     stream.string(value.unitId)
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readSelectAction(): SelectAction = SelectAction(
@@ -546,6 +561,7 @@ internal fun StateReader.readSelectAction(): SelectAction = SelectAction(
     unitId = stream.string(),
     world = world,
     atStep = optional { stream.long() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeSurrenderAction(value: SurrenderAction) {
@@ -571,6 +587,7 @@ internal fun StateWriter.writePlaceBlueprintAction(value: PlaceBlueprintAction) 
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readPlaceBlueprintAction(): PlaceBlueprintAction = PlaceBlueprintAction(
@@ -580,6 +597,7 @@ internal fun StateReader.readPlaceBlueprintAction(): PlaceBlueprintAction = Plac
     world = world,
     atStep = optional { stream.long() },
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeCancelBlueprintAction(value: CancelBlueprintAction) {
@@ -591,6 +609,7 @@ internal fun StateWriter.writeCancelBlueprintAction(value: CancelBlueprintAction
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readCancelBlueprintAction(): CancelBlueprintAction = CancelBlueprintAction(
@@ -602,6 +621,7 @@ internal fun StateReader.readCancelBlueprintAction(): CancelBlueprintAction = Ca
     world = world,
     atStep = optional { stream.long() },
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeExpediteBlueprintAction(value: ExpediteBlueprintAction) {
@@ -613,6 +633,7 @@ internal fun StateWriter.writeExpediteBlueprintAction(value: ExpediteBlueprintAc
     optional(value.atStep) { item -> stream.long(item) }
     stream.boolean(value.append)
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readExpediteBlueprintAction(): ExpediteBlueprintAction = ExpediteBlueprintAction(
@@ -624,6 +645,7 @@ internal fun StateReader.readExpediteBlueprintAction(): ExpediteBlueprintAction 
     atStep = optional { stream.long() },
     append = stream.boolean(),
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeRebuildDestroyedAction(value: RebuildDestroyedAction) {
@@ -636,6 +658,7 @@ internal fun StateWriter.writeRebuildDestroyedAction(value: RebuildDestroyedActi
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readRebuildDestroyedAction(): RebuildDestroyedAction = RebuildDestroyedAction(
@@ -648,6 +671,7 @@ internal fun StateReader.readRebuildDestroyedAction(): RebuildDestroyedAction = 
     world = world,
     atStep = optional { stream.long() },
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeEraseDestroyedRecordAction(value: EraseDestroyedRecordAction) {
@@ -659,6 +683,7 @@ internal fun StateWriter.writeEraseDestroyedRecordAction(value: EraseDestroyedRe
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readEraseDestroyedRecordAction(): EraseDestroyedRecordAction = EraseDestroyedRecordAction(
@@ -670,6 +695,7 @@ internal fun StateReader.readEraseDestroyedRecordAction(): EraseDestroyedRecordA
     world = world,
     atStep = optional { stream.long() },
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeHoldPositionAction(value: HoldPositionAction) {
@@ -701,6 +727,7 @@ internal fun StateWriter.writeRallyWaitAction(value: RallyWaitAction) {
     stream.boolean(value.append)
     optional(value.cohortBatchId) { item -> stream.string(item) }
     optional(value.rallyApproachLinkId) { item -> stream.string(item) }
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readRallyWaitAction(): RallyWaitAction = RallyWaitAction(
@@ -716,6 +743,7 @@ internal fun StateReader.readRallyWaitAction(): RallyWaitAction = RallyWaitActio
     append = stream.boolean(),
     cohortBatchId = optional { stream.string() },
     rallyApproachLinkId = optional { stream.string() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeReleaseRallyAction(value: ReleaseRallyAction) {
@@ -725,6 +753,7 @@ internal fun StateWriter.writeReleaseRallyAction(value: ReleaseRallyAction) {
     require(value.world === world)
     optional(value.atStep) { item -> stream.long(item) }
     stream.string(value.unitId)
+    optional(value.worldId) { item -> stream.string(item) }
 }
 
 internal fun StateReader.readReleaseRallyAction(): ReleaseRallyAction = ReleaseRallyAction(
@@ -734,6 +763,7 @@ internal fun StateReader.readReleaseRallyAction(): ReleaseRallyAction = ReleaseR
     world = world,
     atStep = optional { stream.long() },
     unitId = stream.string(),
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeNoParkingCorridor(value: NoParkingCorridor) {

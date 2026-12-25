@@ -36,6 +36,10 @@
                 <data android:pathPattern=".*\\..*\\.tmx" />
                 <data android:pathPattern=".*\\..*\\..*\\.tmx" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\.map" />
+                <data android:pathPattern=".*\\..*\\.map" />
+                <data android:pathPattern=".*\\..*\\..*\\.map" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.map" />
                 <data android:pathPattern=".*\\.rwrereplay" />
                 <data android:pathPattern=".*\\..*\\.rwrereplay" />
                 <data android:pathPattern=".*\\..*\\..*\\.rwrereplay" />
@@ -59,6 +63,10 @@
                 <data android:pathPattern=".*\\..*\\.tmx" />
                 <data android:pathPattern=".*\\..*\\..*\\.tmx" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.tmx" />
+                <data android:pathPattern=".*\\.map" />
+                <data android:pathPattern=".*\\..*\\.map" />
+                <data android:pathPattern=".*\\..*\\..*\\.map" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.map" />
                 <data android:pathPattern=".*\\.rwrereplay" />
                 <data android:pathPattern=".*\\..*\\.rwrereplay" />
                 <data android:pathPattern=".*\\..*\\..*\\.rwrereplay" />
@@ -74,6 +82,7 @@
                 <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/x-rwmod" />
                 <data android:mimeType="application/x-tmx" />
+                <data android:mimeType="application/x-rwmap" />
                 <data android:mimeType="application/x-rwrereplay" />
             </intent-filter>
         </activity>

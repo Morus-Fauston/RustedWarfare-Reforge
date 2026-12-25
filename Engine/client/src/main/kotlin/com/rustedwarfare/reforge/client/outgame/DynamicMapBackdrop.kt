@@ -50,6 +50,8 @@ internal class MapPickerEntry private constructor(
     private val spawnPointsLoader: ((MapDefinition) -> List<Pair<Float, Float>>)?,
     val thumbnailPath: Path?,
     val explicitMaxPlayers: Int?,
+    val packageId: String? = null,
+    private val embeddedPreviewLoader: (() -> ByteArray?)? = null,
 ) {
     constructor(
         id: String,
@@ -62,6 +64,8 @@ internal class MapPickerEntry private constructor(
         spawnPointsNormalized: List<Pair<Float, Float>>,
         thumbnailPath: Path? = null,
         explicitMaxPlayers: Int? = null,
+        packageId: String? = null,
+        embeddedPreviewLoader: (() -> ByteArray?)? = null,
     ) : this(
         id = id,
         slug = slug,
@@ -75,6 +79,8 @@ internal class MapPickerEntry private constructor(
         spawnPointsLoader = null,
         thumbnailPath = thumbnailPath,
         explicitMaxPlayers = explicitMaxPlayers,
+        packageId = packageId,
+        embeddedPreviewLoader = embeddedPreviewLoader,
     )
 
     private val lazyMap = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -95,6 +101,8 @@ internal class MapPickerEntry private constructor(
 
     val maxPlayers: Int
         get() = (explicitMaxPlayers ?: spawnPointsNormalized.size).coerceIn(2, 10)
+
+    internal fun loadEmbeddedPreviewBytes(): ByteArray? = embeddedPreviewLoader?.invoke()
 
     fun localizedTitle(language: UiLanguage = UiStrings.currentLanguage): String =
         if (isTranslationKey) UiStrings.get(titleKeyOrRaw, language) else titleKeyOrRaw
@@ -123,6 +131,8 @@ internal class MapPickerEntry private constructor(
         spawnPointsLoader = if (spawnPointsNormalized != null) null else this.spawnPointsLoader,
         thumbnailPath = thumbnailPath,
         explicitMaxPlayers = explicitMaxPlayers,
+        packageId = packageId,
+        embeddedPreviewLoader = embeddedPreviewLoader,
     )
 
     override fun equals(other: Any?): Boolean {
@@ -300,22 +310,56 @@ internal object OutGameMapCatalog {
         return null
     }
 
+    private fun stripMapExtension(fileName: String): String = when {
+        fileName.endsWith(".map", ignoreCase = true) || fileName.endsWith(".tmx", ignoreCase = true) -> fileName.dropLast(4)
+        else -> fileName
+    }
+
+    fun entryFromMapPackage(
+        path: Path,
+        pkg: com.rustedwarfare.reforge.core.content.LoadedMapPackage,
+    ): MapPickerEntry {
+        val normPath = path.toAbsolutePath().normalize()
+        val stem = stripMapExtension(normPath.fileName.toString())
+        val parsedMeta = parseMapStemMetadata(stem)
+        val map = pkg.defaultSubWorld.map
+        val derivedSpawns = extractNormalizedSpawns(map, parsedMeta.playerCountHint)
+        val previewBytes = pkg.previewImage?.bytes()
+        val title = pkg.title.ifBlank { parsedMeta.cleanTitle }
+        return MapPickerEntry(
+            id = "map:${parsedMeta.slug}:$normPath",
+            slug = parsedMeta.slug,
+            titleKeyOrRaw = title,
+            isTranslationKey = false,
+            tmxPath = normPath,
+            mapDefinition = map,
+            spawnPointsNormalized = derivedSpawns,
+            thumbnailPath = null,
+            explicitMaxPlayers = (parsedMeta.playerCountHint ?: derivedSpawns.size).coerceIn(2, 10),
+            packageId = pkg.id,
+            embeddedPreviewLoader = if (previewBytes != null) ({ previewBytes.copyOf() }) else null,
+        )
+    }
+
     fun entryFromCustomTmx(
         path: Path,
         displayName: String,
         map: MapDefinition,
         thumbnailPath: Path? = resolveSiblingMapThumbnail(path),
     ): MapPickerEntry {
-        val stem = path.fileName.toString().removeSuffix(".tmx")
+        val normPath = path.toAbsolutePath().normalize()
+        val fileName = normPath.fileName.toString()
+        val stem = if (fileName.endsWith(".map", ignoreCase = true)) fileName.dropLast(4)
+        else fileName.removeSuffix(".tmx")
         val parsedMeta = parseMapStemMetadata(stem)
         val cleanTitle = if (displayName == stem) parsedMeta.cleanTitle else displayName
         val derivedSpawns = extractNormalizedSpawns(map, parsedMeta.playerCountHint)
         return MapPickerEntry(
-            id = "custom:${parsedMeta.slug}:${path.toAbsolutePath().normalize()}",
+            id = "custom:${parsedMeta.slug}:$normPath",
             slug = parsedMeta.slug,
             titleKeyOrRaw = cleanTitle,
             isTranslationKey = false,
-            tmxPath = path.toAbsolutePath().normalize(),
+            tmxPath = normPath,
             mapDefinition = map,
             spawnPointsNormalized = derivedSpawns,
             thumbnailPath = thumbnailPath,
@@ -364,7 +408,9 @@ internal object OutGameMapCatalog {
     fun resolveSiblingMapThumbnail(tmxPath: Path): Path? {
         PickerIo.current.lookups++
         val abs = tmxPath.toAbsolutePath().normalize()
-        val stem = abs.fileName?.toString()?.removeSuffix(".tmx") ?: return null
+        val fileName = abs.fileName?.toString() ?: return null
+        if (fileName.endsWith(".map", ignoreCase = true) || Files.isDirectory(abs)) return null
+        val stem = fileName.removeSuffix(".tmx")
         val sibling = abs.resolveSibling("${stem}_map.png")
         return sibling.takeIf { Files.isRegularFile(it) }
     }
@@ -430,22 +476,37 @@ internal object OutGameMapCatalog {
     ): List<MapPickerEntry> {
         PickerIo.current.lookups++
         if (!Files.isDirectory(dir)) return emptyList()
-        val tmxFiles = Files.list(dir).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".tmx", ignoreCase = true) }
+        val mapCandidates = Files.list(dir).use { stream ->
+            stream.filter { candidate ->
+                val name = candidate.fileName.toString()
+                (Files.isRegularFile(candidate) && (name.endsWith(".tmx", ignoreCase = true) || name.endsWith(".map", ignoreCase = true))) ||
+                    (Files.isDirectory(candidate) && name.endsWith(".map", ignoreCase = true) && Files.isRegularFile(candidate.resolve("map.json")))
+            }
                 .sorted(Comparator.comparing { it.fileName.toString().lowercase(Locale.ROOT) })
                 .collect(Collectors.toList())
         }
-        val out = ArrayList<MapPickerEntry>(tmxFiles.size)
+        val out = ArrayList<MapPickerEntry>(mapCandidates.size)
         val usedIds = HashSet<String>()
-        for (tmx in tmxFiles) {
+        for (candidate in mapCandidates) {
             checkScan(cancelled)
-            val normPath = tmx.toAbsolutePath().normalize()
-            val stem = normPath.fileName.toString().removeSuffix(".tmx")
+            val normPath = candidate.toAbsolutePath().normalize()
+            val fileName = normPath.fileName.toString()
+            val isMapPkg = fileName.endsWith(".map", ignoreCase = true)
+            val stem = if (isMapPkg) fileName.dropLast(4) else fileName.removeSuffix(".tmx")
             val meta = parseMapStemMetadata(stem)
             var candidateId = "$idPrefix:${meta.slug}"
             var suffix = 2
             while (!usedIds.add(candidateId)) {
                 candidateId = "$idPrefix:${meta.slug}_${suffix++}"
+            }
+            if (isMapPkg) {
+                val pkg = when (val res = PickerIo.loadMapPackage(normPath)) {
+                    is ContentResult.Success -> res.value
+                    is ContentResult.Failure -> continue
+                }
+                val entry = entryFromMapPackage(normPath, pkg)
+                out += entry.copy(id = candidateId)
+                continue
             }
             // Fast lazy catalog path for official original skirmish maps with explicit player-count hint in stem:
             // avoids parsing 48 full TMX tilemaps synchronously on the UI thread at startup (saves ~6-10s on Android).
@@ -484,13 +545,38 @@ internal object OutGameMapCatalog {
 
     // A cached entry owns its lazy map and normalized spawn metadata. Rebind the catalog
     // on replacement, including when a sibling PNG appears between page visits.
-    private data class Fingerprint(val bytes: Long, val modified: java.nio.file.attribute.FileTime, val key: Any?)
+    private data class Fingerprint(val bytes: Long, val modified: java.nio.file.attribute.FileTime, val key: Any?, val compositeHash: String? = null)
     private var fingerprints = emptyMap<Path, Fingerprint?>()
 
     private fun stamp(path: Path): Fingerprint? = try {
         PickerIo.current.lookups++
-        val info = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
-        if (info.isRegularFile) Fingerprint(info.size(), info.lastModifiedTime(), info.fileKey()) else null
+        if (Files.isDirectory(path)) {
+            val manifest = path.resolve("map.json")
+            val info = Files.readAttributes(manifest, java.nio.file.attribute.BasicFileAttributes::class.java)
+            if (!info.isRegularFile) return null
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            fun recordFile(rel: String, f: Path) {
+                if (Files.isRegularFile(f)) {
+                    val a = Files.readAttributes(f, java.nio.file.attribute.BasicFileAttributes::class.java)
+                    md.update("$rel|${a.size()}|${a.lastModifiedTime().toMillis()}\n".toByteArray(Charsets.UTF_8))
+                }
+            }
+            recordFile("map.json", manifest)
+            recordFile("preview.png", path.resolve("preview.png"))
+            val worldsDir = path.resolve("worlds")
+            if (Files.isDirectory(worldsDir)) {
+                Files.walk(worldsDir, 3).use { s ->
+                    s.filter { Files.isRegularFile(it) }
+                        .sorted(Comparator.comparing { worldsDir.relativize(it).toString() })
+                        .forEach { f -> recordFile("worlds/${worldsDir.relativize(f)}", f) }
+                }
+            }
+            val hex = md.digest().joinToString("") { "%02x".format(it) }
+            Fingerprint(info.size(), info.lastModifiedTime(), info.fileKey(), hex)
+        } else {
+            val info = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+            if (info.isRegularFile) Fingerprint(info.size(), info.lastModifiedTime(), info.fileKey()) else null
+        }
     } catch (_: java.io.IOException) {
         null
     }

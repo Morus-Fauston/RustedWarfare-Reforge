@@ -561,8 +561,9 @@ internal object FogSafeSearchFork {
                 objectId = null,
                 updateKey = spec.unitId,
                 ownerTeamId = ownerTeam,
-                ownerTeamResolved = true,
-            )
+            ).apply {
+                ownerTeamResolved = true
+            }
             unit.copyEpoch = 1L
             applySubmersibleIntent(unit, def, spec.initialSubmarineSurfaced)
             Transport.refreshTerrain(unit, map)

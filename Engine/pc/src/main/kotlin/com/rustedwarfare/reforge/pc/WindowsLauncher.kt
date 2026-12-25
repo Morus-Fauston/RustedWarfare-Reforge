@@ -263,7 +263,7 @@ fun main(args: Array<String>) {
                     java.awt.EventQueue.invokeLater {
                         val picker = javax.swing.JFileChooser()
                         picker.fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
-                            "*.rwmod, *.zip, *.tmx, *.rwrereplay", "rwmod", "zip", "tmx", "rwrereplay",
+                            "*.rwmod, *.zip, *.tmx, *.map, *.rwrereplay", "rwmod", "zip", "tmx", "map", "rwrereplay",
                         )
                         if (picker.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
                             val path = picker.selectedFile.toPath()
@@ -303,7 +303,11 @@ fun main(args: Array<String>) {
 internal fun desktopDocument(path: Path): com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument {
     val name = path.fileName.toString()
     return com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument(name, { Files.newInputStream(path) }) {
-        val companion = path.resolveSibling(name.substringBeforeLast('.') + "_map.png")
-        if (Files.isRegularFile(companion, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.newInputStream(companion) else null
+        if (!name.endsWith(".tmx", ignoreCase = true)) {
+            null
+        } else {
+            val companion = path.resolveSibling(name.substringBeforeLast('.') + "_map.png")
+            if (Files.isRegularFile(companion, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.newInputStream(companion) else null
+        }
     }
 }

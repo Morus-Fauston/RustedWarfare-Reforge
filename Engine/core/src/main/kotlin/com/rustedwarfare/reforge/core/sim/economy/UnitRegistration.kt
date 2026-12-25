@@ -768,8 +768,9 @@ internal object UnitRegistration {
                 exhibitionKeepAlive = spawn.exhibitionKeepAlive,
             ),
             ownerTeamId = resolveTeamId(input.players, spawn.ownerPlayerId),
-            ownerTeamResolved = true,
-        )
+        ).apply {
+            ownerTeamResolved = true
+        }
     }
 
     private fun register(state: StepState, input: Scenario, spawn: UnitSpawn, objectId: Long?,
@@ -786,6 +787,7 @@ internal object UnitRegistration {
     private fun registerUnit(state: StepState, input: Scenario, unit: MutableUnit, identity: Identity?,
                              paidLedger: ProductionLedger? = state.productionLedger) {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
+        unit.worldId = state.activeSubWorldId
         val baseLedger = unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,
                 FactoryProductionSpec(unit.ownerPlayerId, producer.unitTypeIds.associateWith {

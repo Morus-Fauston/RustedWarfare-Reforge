@@ -173,8 +173,10 @@ internal class SandboxFrame private constructor(
         h: Int,
         nextKnowledge: KnowledgeSnapshot?,
         nextStaticGround: IntArray?,
+        nextSubWorldId: String = observation.subWorldId,
     ): Boolean {
         if (explicitTerrain != null || widthTiles != w || heightTiles != h) return false
+        if (observation.subWorldId != nextSubWorldId) return false
         if (nextKnowledge != null || knowledge != null) {
             return knowledge !== null && nextKnowledge !== null &&
                 (knowledge === nextKnowledge ||

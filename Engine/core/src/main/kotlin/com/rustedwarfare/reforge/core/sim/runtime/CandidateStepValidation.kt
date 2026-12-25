@@ -16,6 +16,63 @@ import com.rustedwarfare.reforge.core.sim.units.*
 internal object CandidateStepValidation {
     fun validate(state: StepState, input: Scenario) {
         val strict = StepState.strictCandidateValidation
+        val swMap = state.subWorlds
+        if (swMap != null) {
+            validateMultiWorld(state, swMap, input, strict)
+            return
+        }
+        validateSingleState(state, input, strict)
+    }
+
+    private fun validateMultiWorld(
+        outer: StepState,
+        swMap: Map<String, SubWorldSlot>,
+        input: Scenario,
+        strict: Boolean,
+    ) {
+        SubWorldStateMount.syncMounted(outer)
+        val seenUnitIds = HashSet<String>()
+        val seenObjectIds = if (input.combatContract != null) HashSet<Long>() else null
+        for ((wid, slot) in swMap) {
+            val inner = slot.state
+            if (slot.sharedDormant && inner.units.isEmpty() && inner.projectiles.isEmpty()) continue
+            val subScenario = if (slot.map === input.map) input else input.copy(map = slot.map)
+            SubWorldStateMount.copyGlobalCountersToInner(outer, inner)
+            validateTemporaryVision(inner, subScenario)
+            Transport.validate(inner.units)
+            val needsObjectIds = input.combatContract != null || inner.projectiles.isNotEmpty()
+            val localObjectIds = if (needsObjectIds) HashSet<Long>(((inner.units.size + inner.projectiles.size) * 4) / 3 + 2) else null
+            val anyVisMeta = validateUnits(inner, subScenario, strict, -1, null, 0, localObjectIds)
+            validateProjectiles(inner, -1, null, 0, localObjectIds)
+            for (u in inner.units.values) {
+                require(u.worldId == wid) { "Unit '${u.unitId}' worldId '${u.worldId}' mismatched slot '$wid'" }
+                require(seenUnitIds.add(u.unitId)) { "Duplicate unit '${u.unitId}' across sub-worlds" }
+                if (seenObjectIds != null) {
+                    val oid = checkNotNull(u.objectId)
+                    require(seenObjectIds.add(oid)) { "Duplicate unit objectId $oid across sub-worlds" }
+                }
+            }
+            if (seenObjectIds != null) {
+                for (p in inner.projectiles) {
+                    require(seenObjectIds.add(p.objectId)) { "Duplicate projectile objectId ${p.objectId} across sub-worlds" }
+                }
+            }
+            if (strict) {
+                inner.missileTargets?.validate(inner.units)
+            }
+            if (strict || StepState.strictSpatialIndexValidation) {
+                inner.spatialIndex.validate(inner.units)
+            }
+            inner.blueprintPool.validate(subScenario)
+            inner.destroyedBuildingLog.validate(subScenario)
+            inner.fogBuildingGhosts.validate(subScenario)
+            inner.hasVisibilityMetadataUnits = anyVisMeta
+        }
+        outer.productionLedger?.validateCandidate(strict = strict)
+        validatePendingEventsAndSounds(outer)
+    }
+
+    private fun validateSingleState(state: StepState, input: Scenario, strict: Boolean) {
         validateTemporaryVision(state, input)
         Transport.validate(state.units)
         val needsObjectIds = input.combatContract != null || state.projectiles.isNotEmpty()

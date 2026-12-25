@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.content
 
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.Collections
 
 /** Normalized visual layer kind drawn in fixed bottom-to-top order on the client. */
@@ -66,6 +67,7 @@ class MapDefinition private constructor(
     val tileHeight: Int,
     val tileSets: List<TileSetDefinition>,
     private val gids: IntArray,
+    private val rawStaticBlocking: BlockingGrid,
     val blocking: BlockingGrid,
     internal val waterObstacles: Set<Pair<Int, Int>>,
     val visualLayers: List<MapVisualLayer>,
@@ -83,10 +85,27 @@ class MapDefinition private constructor(
     val ignoredDiagnostics: List<String>,
     val mapProperties: Map<String, String>,
     val backgroundColor: String?,
+    val mapObjects: List<MapObjectDefinition>,
+    val initialZoneNames: List<String>,
+    val playableZoneMask: PlayableZoneMask?,
     val isStrategicAiDisabled: Boolean,
     @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
+
+    private val mapObjectsByName: Map<String, MapObjectDefinition> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (mapObjects.isEmpty()) emptyMap()
+        else {
+            val map = LinkedHashMap<String, MapObjectDefinition>(mapObjects.size * 2)
+            for (obj in mapObjects) {
+                val n = obj.name
+                if (!n.isNullOrBlank()) map[n] = obj
+            }
+            Collections.unmodifiableMap(map)
+        }
+    }
+
+    fun findMapObjectByName(name: String): MapObjectDefinition? = mapObjectsByName[name]
 
     constructor(
         widthTiles: Int,
@@ -112,6 +131,9 @@ class MapDefinition private constructor(
         ignoredDiagnostics: List<String> = emptyList(),
         mapProperties: Map<String, String> = emptyMap(),
         backgroundColor: String? = null,
+        mapObjects: List<MapObjectDefinition> = emptyList(),
+        initialZoneNames: List<String> = emptyList(),
+        playableZoneMaskOverride: PlayableZoneMask? = null,
     ) : this(
         widthTiles = widthTiles,
         heightTiles = heightTiles,
@@ -119,7 +141,10 @@ class MapDefinition private constructor(
         tileHeight = tileHeight,
         tileSets = Collections.unmodifiableList(ArrayList(tileSets)),
         gids = IntArray(groundGids.size) { GroundRules.stripFlipFlags(groundGids[it]) },
-        blocking = blocking,
+        rawStaticBlocking = blocking,
+        blocking = resolveOpeningBlocking(
+            widthTiles, heightTiles, tileWidth, tileHeight, mapObjects, initialZoneNames, blocking, playableZoneMaskOverride,
+        ),
         waterObstacles = if (waterObstacles.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(waterObstacles)),
         visualLayers = Collections.unmodifiableList(
             if (visualLayers.isNotEmpty()) ArrayList(visualLayers)
@@ -139,6 +164,10 @@ class MapDefinition private constructor(
         ignoredDiagnostics = Collections.unmodifiableList(ArrayList(ignoredDiagnostics)),
         mapProperties = Collections.unmodifiableMap(LinkedHashMap(mapProperties)),
         backgroundColor = backgroundColor,
+        mapObjects = Collections.unmodifiableList(ArrayList(mapObjects)),
+        initialZoneNames = Collections.unmodifiableList(ArrayList(initialZoneNames)),
+        playableZoneMask = playableZoneMaskOverride
+            ?: PlayableZoneMask.fromInitialZones(widthTiles, heightTiles, tileWidth, tileHeight, mapObjects, initialZoneNames),
         isStrategicAiDisabled = parseStrategicAiDisabled(triggerInfo.properties, mapProperties),
         sharedStaticMarker = true,
     ) {
@@ -190,6 +219,7 @@ class MapDefinition private constructor(
             tileHeight = tileHeight,
             tileSets = tileSets,
             gids = gids,
+            rawStaticBlocking = rawStaticBlocking,
             blocking = combinedLand,
             waterObstacles = combinedWaterObs,
             visualLayers = visualLayers,
@@ -207,6 +237,9 @@ class MapDefinition private constructor(
             ignoredDiagnostics = ignoredDiagnostics,
             mapProperties = mapProperties,
             backgroundColor = backgroundColor,
+            mapObjects = mapObjects,
+            initialZoneNames = initialZoneNames,
+            playableZoneMask = playableZoneMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
             sharedStaticMarker = true,
         ).also { derived ->
@@ -215,7 +248,75 @@ class MapDefinition private constructor(
         }
     }
 
+    /**
+     * Returns a derived [MapDefinition] applying [nextMask] on top of the original immutable
+     * terrain while sharing all tile arrays, visual layers, and metadata by reference (`ENG-P039-005`).
+     */
+    fun withPlayableZoneMask(nextMask: PlayableZoneMask?): MapDefinition {
+        if (nextMask == playableZoneMask) return this
+        val maskBlockedLand = if (nextMask != null && !nextMask.isFullOpen) {
+            rawStaticBlocking.withNonPlayableBlocked(nextMask)
+        } else {
+            rawStaticBlocking
+        }
+        val effectiveLand = if (dynamicAddedCells.isNotEmpty()) {
+            maskBlockedLand.withExtraBlocked(dynamicAddedCells)
+        } else {
+            maskBlockedLand
+        }
+        return MapDefinition(
+            widthTiles = widthTiles,
+            heightTiles = heightTiles,
+            tileWidth = tileWidth,
+            tileHeight = tileHeight,
+            tileSets = tileSets,
+            gids = gids,
+            rawStaticBlocking = rawStaticBlocking,
+            blocking = effectiveLand,
+            waterObstacles = waterObstacles,
+            visualLayers = visualLayers,
+            staticWaterOverride = staticWaterOverride,
+            staticHoverOverride = staticHoverOverride,
+            staticOverCliffOverride = staticOverCliffOverride,
+            staticOverCliffWaterOverride = staticOverCliffWaterOverride,
+            resourcePools = resourcePools,
+            buildingBlockedCells = buildingBlockedCells,
+            waterCells = waterCells,
+            nativeLiquidCells = nativeLiquidCells,
+            cliffCells = cliffCells,
+            startingUnits = startingUnits,
+            triggerInfo = triggerInfo,
+            ignoredDiagnostics = ignoredDiagnostics,
+            mapProperties = mapProperties,
+            backgroundColor = backgroundColor,
+            mapObjects = mapObjects,
+            initialZoneNames = initialZoneNames,
+            playableZoneMask = nextMask,
+            isStrategicAiDisabled = isStrategicAiDisabled,
+            sharedStaticMarker = true,
+        )
+    }
+
     companion object {
+        private fun resolveOpeningBlocking(
+            widthTiles: Int,
+            heightTiles: Int,
+            tileWidth: Int,
+            tileHeight: Int,
+            mapObjects: List<MapObjectDefinition>,
+            initialZoneNames: List<String>,
+            baseBlocking: BlockingGrid,
+            playableZoneMaskOverride: PlayableZoneMask?,
+        ): BlockingGrid {
+            val resolvedMask = playableZoneMaskOverride
+                ?: PlayableZoneMask.fromInitialZones(widthTiles, heightTiles, tileWidth, tileHeight, mapObjects, initialZoneNames)
+            return if (resolvedMask != null && !resolvedMask.isFullOpen) {
+                baseBlocking.withNonPlayableBlocked(resolvedMask)
+            } else {
+                baseBlocking
+            }
+        }
+
         private fun parseStrategicAiDisabled(triggerProps: Map<String, String>, mapProps: Map<String, String>): Boolean {
             fun findDisableAi(props: Map<String, String>): String? =
                 props.entries.firstOrNull { (k, _) ->
@@ -234,26 +335,30 @@ class MapDefinition private constructor(
     /** Separate immutable passability; ordinary land blocking remains the existing [blocking]. */
     val waterBlocking: BlockingGrid by lazy {
         val base = dynamicBaseMap
+        val mask = playableZoneMask?.takeIf { !it.isFullOpen }
         if (base != null) {
             base.waterBlocking.withExtraBlocked(dynamicAddedCells)
-        } else if (staticWaterOverride != null && this.waterObstacles.isEmpty()) staticWaterOverride
+        } else if (staticWaterOverride != null && this.waterObstacles.isEmpty() && mask == null) staticWaterOverride
         else BlockingGrid(widthTiles, heightTiles, BooleanArray(widthTiles * heightTiles) { index ->
             val col = index % widthTiles
             val row = index / widthTiles
-            (col to row) in this.waterObstacles ||
+            (mask != null && !mask.isPlayableIndex(index)) ||
+                (col to row) in this.waterObstacles ||
                 (staticWaterOverride?.isBlocked(col, row) ?: this.tileSets.waterBlocked(gids.getOrNull(index) ?: 0))
         })
     }
 
     val hoverBlocking: BlockingGrid by lazy {
         val base = dynamicBaseMap
+        val mask = playableZoneMask?.takeIf { !it.isFullOpen }
         if (base != null) {
             base.hoverBlocking.withExtraBlocked(dynamicAddedCells)
-        } else if (staticHoverOverride != null && this.waterObstacles.isEmpty()) staticHoverOverride
+        } else if (staticHoverOverride != null && this.waterObstacles.isEmpty() && mask == null) staticHoverOverride
         else BlockingGrid(widthTiles, heightTiles, BooleanArray(widthTiles * heightTiles) { index ->
             val col = index % widthTiles
             val row = index / widthTiles
-            (col to row) in this.waterObstacles ||
+            (mask != null && !mask.isPlayableIndex(index)) ||
+                (col to row) in this.waterObstacles ||
                 (staticHoverOverride?.isBlocked(col, row)
                     ?: GroundRules.blocked(this.tileSets, gids.getOrNull(index) ?: 0, MovementType.HOVER))
         })
@@ -261,13 +366,15 @@ class MapDefinition private constructor(
 
     val overCliffBlocking: BlockingGrid by lazy {
         val base = dynamicBaseMap
+        val mask = playableZoneMask?.takeIf { !it.isFullOpen }
         if (base != null) {
             base.overCliffBlocking.withExtraBlocked(dynamicAddedCells)
-        } else if (staticOverCliffOverride != null && this.waterObstacles.isEmpty()) staticOverCliffOverride
+        } else if (staticOverCliffOverride != null && this.waterObstacles.isEmpty() && mask == null) staticOverCliffOverride
         else BlockingGrid(widthTiles, heightTiles, BooleanArray(widthTiles * heightTiles) { index ->
             val col = index % widthTiles
             val row = index / widthTiles
-            (col to row) in this.waterObstacles ||
+            (mask != null && !mask.isPlayableIndex(index)) ||
+                (col to row) in this.waterObstacles ||
                 (staticOverCliffOverride?.isBlocked(col, row)
                     ?: GroundRules.blocked(this.tileSets, gids.getOrNull(index) ?: 0, MovementType.OVER_CLIFF))
         })
@@ -275,13 +382,15 @@ class MapDefinition private constructor(
 
     val overCliffWaterBlocking: BlockingGrid by lazy {
         val base = dynamicBaseMap
+        val mask = playableZoneMask?.takeIf { !it.isFullOpen }
         if (base != null) {
             base.overCliffWaterBlocking.withExtraBlocked(dynamicAddedCells)
-        } else if (staticOverCliffWaterOverride != null && this.waterObstacles.isEmpty()) staticOverCliffWaterOverride
+        } else if (staticOverCliffWaterOverride != null && this.waterObstacles.isEmpty() && mask == null) staticOverCliffWaterOverride
         else BlockingGrid(widthTiles, heightTiles, BooleanArray(widthTiles * heightTiles) { index ->
             val col = index % widthTiles
             val row = index / widthTiles
-            (col to row) in this.waterObstacles ||
+            (mask != null && !mask.isPlayableIndex(index)) ||
+                (col to row) in this.waterObstacles ||
                 (staticOverCliffWaterOverride?.isBlocked(col, row)
                     ?: GroundRules.blocked(this.tileSets, gids.getOrNull(index) ?: 0, MovementType.OVER_CLIFF_WATER))
         })
@@ -326,10 +435,12 @@ class MapDefinition private constructor(
         }
     }
 
-    /** True when cell `(col, row)` explicitly blocks building placement (`blockBuildings` tile property). */
+    /** True when cell `(col, row)` explicitly blocks building placement (`blockBuildings` tile property or outside [playableZoneMask]). */
     fun isBuildingBlocked(col: Int, row: Int): Boolean {
         if (col !in 0 until widthTiles || row !in 0 until heightTiles) return true
         val index = row * widthTiles + col
+        val mask = playableZoneMask
+        if (mask != null && !mask.isFullOpen && !mask.isPlayableIndex(index)) return true
         return buildingBlockedCells?.get(index)
             ?: GroundRules.buildingBlocked(tileSets, gids.getOrNull(index) ?: 0)
     }
@@ -382,6 +493,52 @@ class MapDefinition private constructor(
         val gid = gids[row * widthTiles + col]
         return GroundRules.resourcePool(tileSets, gid)
     }
+
+    /** Deep value comparison across terrain, visual layers, semantics, objects, and metadata. */
+    fun semanticEquals(other: MapDefinition): Boolean {
+        if (this === other) return true
+        if (widthTiles != other.widthTiles || heightTiles != other.heightTiles ||
+            tileWidth != other.tileWidth || tileHeight != other.tileHeight ||
+            backgroundColor != other.backgroundColor ||
+            isStrategicAiDisabled != other.isStrategicAiDisabled ||
+            mapProperties != other.mapProperties ||
+            startingUnits != other.startingUnits ||
+            mapObjects != other.mapObjects ||
+            initialZoneNames != other.initialZoneNames ||
+            playableZoneMask != other.playableZoneMask ||
+            waterObstacles != other.waterObstacles ||
+            triggerInfo.mapType != other.triggerInfo.mapType ||
+            triggerInfo.fog != other.triggerInfo.fog ||
+            triggerInfo.properties != other.triggerInfo.properties ||
+            tileSets.size != other.tileSets.size ||
+            visualLayers.size != other.visualLayers.size ||
+            !gids.contentEquals(other.gids)
+        ) {
+            return false
+        }
+        for (i in tileSets.indices) {
+            if (!tileSets[i].semanticEquals(other.tileSets[i])) return false
+        }
+        for (i in visualLayers.indices) {
+            val a = visualLayers[i]
+            val b = other.visualLayers[i]
+            if (a.name != b.name || a.kind != b.kind || !a.rawGids.contentEquals(b.rawGids)) return false
+        }
+        if (!staticLayerBlockMasks.contentEquals(other.staticLayerBlockMasks)) return false
+        for (row in 0 until heightTiles) {
+            for (col in 0 until widthTiles) {
+                if (isResourcePool(col, row) != other.isResourcePool(col, row) ||
+                    isBuildingBlocked(col, row) != other.isBuildingBlocked(col, row) ||
+                    isWater(col, row) != other.isWater(col, row) ||
+                    isLiquid(col, row) != other.isLiquid(col, row) ||
+                    isCliff(col, row) != other.isCliff(col, row)
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
 }
 
 /** GID semantics only: it cannot query a position, world or hidden current ground. */
@@ -412,7 +569,26 @@ class TileSetDefinition internal constructor(
     val tsxSource: String? = null,
     val imageWidth: Int = 0,
     val imageHeight: Int = 0,
+    embeddedImageBytes: ByteArray? = null,
 ) {
+    private val ownedEmbeddedImageBytes: ByteArray? = embeddedImageBytes?.copyOf()
+    val hasEmbeddedImage: Boolean get() = ownedEmbeddedImageBytes != null
+    val embeddedImageSha256: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ownedEmbeddedImageBytes?.let { bytes ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val hex = CharArray(digest.size * 2)
+            val alphabet = "0123456789abcdef"
+            for (i in digest.indices) {
+                val v = digest[i].toInt() and 0xFF
+                hex[i * 2] = alphabet[v ushr 4]
+                hex[i * 2 + 1] = alphabet[v and 0x0F]
+            }
+            String(hex)
+        }
+    }
+
+    fun embeddedImageBytes(): ByteArray? = ownedEmbeddedImageBytes?.copyOf()
+
     val blockedTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(blockedTileIds))
     val resourcePoolTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(resourcePoolTileIds))
     val waterTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(waterTileIds))
@@ -423,6 +599,35 @@ class TileSetDefinition internal constructor(
     val buildingBlockedTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(buildingBlockedTileIds))
     val treeTileIds: Set<Int> = Collections.unmodifiableSet(LinkedHashSet(treeTileIds))
     val unitTiles: Map<Int, TileUnitMetadata> = Collections.unmodifiableMap(LinkedHashMap(unitTiles))
+
+    fun semanticEquals(other: TileSetDefinition): Boolean {
+        if (this === other) return true
+        return firstGid == other.firstGid &&
+            name == other.name &&
+            tileWidth == other.tileWidth &&
+            tileHeight == other.tileHeight &&
+            imagePath == other.imagePath &&
+            tileCount == other.tileCount &&
+            columns == other.columns &&
+            spacing == other.spacing &&
+            margin == other.margin &&
+            transparentColor == other.transparentColor &&
+            imageSource == other.imageSource &&
+            tsxSource == other.tsxSource &&
+            imageWidth == other.imageWidth &&
+            imageHeight == other.imageHeight &&
+            blockedTileIds == other.blockedTileIds &&
+            resourcePoolTileIds == other.resourcePoolTileIds &&
+            waterTileIds == other.waterTileIds &&
+            waterBridgeTileIds == other.waterBridgeTileIds &&
+            hoverBlockedTileIds == other.hoverBlockedTileIds &&
+            overCliffBlockedTileIds == other.overCliffBlockedTileIds &&
+            lavaTileIds == other.lavaTileIds &&
+            buildingBlockedTileIds == other.buildingBlockedTileIds &&
+            treeTileIds == other.treeTileIds &&
+            unitTiles == other.unitTiles &&
+            embeddedImageSha256 == other.embeddedImageSha256
+    }
 
     constructor(
         firstGid: Int,
@@ -565,6 +770,20 @@ class BlockingGrid private constructor(
                 next[r * widthTiles + c] = true
             }
         }
+        return BlockingGrid(widthTiles, heightTiles, next, trustedOwned = true)
+    }
+
+    internal fun withNonPlayableBlocked(mask: PlayableZoneMask): BlockingGrid {
+        if (mask.isFullOpen) return this
+        var anyAdded = false
+        for (i in cells.indices) {
+            if (!mask.isPlayableIndex(i) && !cells[i]) {
+                anyAdded = true
+                break
+            }
+        }
+        if (!anyAdded) return this
+        val next = BooleanArray(cells.size) { i -> cells[i] || !mask.isPlayableIndex(i) }
         return BlockingGrid(widthTiles, heightTiles, next, trustedOwned = true)
     }
 

@@ -81,7 +81,9 @@ internal fun validateFreeSandbox(config: SkirmishLaunchConfig, choice: ContentPa
             catalogLaunch(entry, units, config).scenario
         }
         config.tmxPath != null -> {
-            check(java.nio.file.Files.isRegularFile(config.tmxPath)) { "TMX file not found" }
+            val isMapDir = java.nio.file.Files.isDirectory(config.tmxPath) &&
+                java.nio.file.Files.isRegularFile(config.tmxPath.resolve("map.json"))
+            check(java.nio.file.Files.isRegularFile(config.tmxPath) || isMapDir) { "Map file not found" }
             TmxSkirmishScenarioBuilder.build(config.tmxPath, units, original, config.mapDisplayName, config).scenario
         }
         else -> error("Select a sandbox map")

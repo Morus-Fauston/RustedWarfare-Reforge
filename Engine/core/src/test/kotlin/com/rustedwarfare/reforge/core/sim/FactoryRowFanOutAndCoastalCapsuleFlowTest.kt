@@ -597,8 +597,8 @@ class FactoryRowFanOutAndCoastalCapsuleFlowTest {
             val born = spawnProducedUnit(soloCtx, map, "solo-fac", "c_artillery", 1)
             assertEquals(expectedBirth.target, born.moveTarget, "Lone unit from single factory must preserve exact birth.target")
 
-            val friendlyPeer = MutableUnit("ally-peer", "p1", "c_artillery", defs.getValue("c_artillery"), Position(610.0, 380.0), 180.0, ownerTeamId = "t1", ownerTeamResolved = true)
-            val enemyPeer = MutableUnit("enemy-peer", "p2", "c_artillery", defs.getValue("c_artillery"), Position(610.0, 380.0), 180.0, ownerTeamId = "t2", ownerTeamResolved = true)
+            val friendlyPeer = MutableUnit("ally-peer", "p1", "c_artillery", defs.getValue("c_artillery"), Position(610.0, 380.0), 180.0, ownerTeamId = "t1").apply { ownerTeamResolved = true }
+            val enemyPeer = MutableUnit("enemy-peer", "p2", "c_artillery", defs.getValue("c_artillery"), Position(610.0, 380.0), 180.0, ownerTeamId = "t2").apply { ownerTeamResolved = true }
             born.position = Position(610.0, 370.0)
             born.factoryExitPhasing = true
             born.phasingCenterInBuilding = false

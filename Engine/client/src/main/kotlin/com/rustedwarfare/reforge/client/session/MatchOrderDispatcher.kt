@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.Action
@@ -42,6 +43,8 @@ internal interface OrderDispatcherHost {
     val isOpen: Boolean
     val localPlayerId: String
     val scenario: Scenario
+    val activeWorldId: String get() = scenario.defaultWorldId
+    val activeMap: MapDefinition get() = scenario.mapForWorld(activeWorldId)
     val world: WorldHandle
     val frame: SandboxFrame
     val observation: PlayerObservation
@@ -284,7 +287,7 @@ internal class MatchOrderDispatcher(
         val selection = host.selectedIds
         val group = if (selection.size > 1) host.requestGroupMove(selection, position, cohortEscort) else null
         val res = dispatch(selection, ::canMove, group) { id ->
-            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append, worldId = host.activeWorldId)
         }
         if (res is ActionResult.Accepted) {
             host.emitOrderRipple(position, OrderRippleKind.MOVE)
@@ -368,7 +371,7 @@ internal class MatchOrderDispatcher(
         if (nonBuilderMovers.isEmpty()) return
         val group = if (nonBuilderMovers.size > 1) host.requestGroupMove(nonBuilderMovers, position, cohortEscort) else null
         dispatch(nonBuilderMovers, ::canMove, group) { id ->
-            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append, worldId = host.activeWorldId)
         }
         val moveBatch = lastCommandBatch
         if (primaryBatch != null && moveBatch != null) {
@@ -463,7 +466,7 @@ internal class MatchOrderDispatcher(
                 var lastResult: ActionResult? = null
                 for (fid in rallyFactories) {
                     val res = host.submitAction(
-                        UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position),
+                        UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position, worldId = host.activeWorldId),
                         deferPublish = batchMulti,
                     )
                     lastResult = res
@@ -502,7 +505,7 @@ internal class MatchOrderDispatcher(
     ): ActionResult? {
         val group = if (members.size > 1) host.requestGroupMove(members, position, cohortEscort) else null
         val res = dispatch(members, ::canMove, group) { id ->
-            AttackMoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+            AttackMoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append, worldId = host.activeWorldId)
         }
         if (res is ActionResult.Accepted) {
             host.emitOrderRipple(position, OrderRippleKind.ATTACK_MOVE)
@@ -527,6 +530,7 @@ internal class MatchOrderDispatcher(
                 world = host.world,
                 cohortEscort = cohortEscort,
                 append = append,
+                worldId = host.activeWorldId,
             )
         }
         if (res is ActionResult.Accepted) {
@@ -562,7 +566,7 @@ internal class MatchOrderDispatcher(
                 var lastResult: ActionResult? = null
                 for (fid in rallyFactories) {
                     val res = host.submitAction(
-                        UnitAction(host.nextActionId(), host.localPlayerId, fid, name, host.world, cancelQueued, target = target),
+                        UnitAction(host.nextActionId(), host.localPlayerId, fid, name, host.world, cancelQueued, target = target, worldId = host.activeWorldId),
                         deferPublish = batchMulti,
                     )
                     lastResult = res
@@ -579,7 +583,7 @@ internal class MatchOrderDispatcher(
             val member = if (name == "launchNuke") nuclearLaunchMember(host.observation, host.selectedIds, cancelQueued)?.unitId
             else host.selectedId
             member?.let { id ->
-                val res = host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target))
+                val res = host.submitAction(UnitAction(host.nextActionId(), host.localPlayerId, id, name, host.world, cancelQueued, target = target, worldId = host.activeWorldId))
                 if (name == "setRally" && res is ActionResult.Accepted && target != null) {
                     host.emitOrderRipple(target, OrderRippleKind.RALLY)
                 }
@@ -590,7 +594,7 @@ internal class MatchOrderDispatcher(
 
     fun previewGroundAction(name: String, target: Position): GroundActionPreview? {
         val obs = host.observation
-        val map = host.scenario.map
+        val map = host.activeMap
         if (name == "transport-unload-target") {
             if (!canTargetUnload()) return null
             val selected = obs.units.singleOrNull { it.unitId == host.selectedId } ?: return null
@@ -699,7 +703,7 @@ internal class MatchOrderDispatcher(
         }
         return host.actionMenu.transportAction?.takeIf { it.available && it.unloading == unloading }?.let {
             pendingUnloadTargets.remove(unitId)
-            host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, unloading, host.world))
+            host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, unloading, host.world, worldId = host.activeWorldId))
         }
     }
 
@@ -709,15 +713,15 @@ internal class MatchOrderDispatcher(
         val unit = host.observation.units.firstOrNull { it.unitId == unitId && it.alive } ?: return null
         val tr = unit.transport ?: return null
         if (append && unit.tasks.isNotEmpty()) {
-            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world, target = position, append = true))
+            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world, target = position, append = true, worldId = host.activeWorldId))
         }
         val dist = hypot(position.x - unit.position.x, position.y - unit.position.y)
         if (dist <= 24.0 && tr.canUnload) {
             pendingUnloadTargets.remove(unitId)
-            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world))
+            return host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, unitId, true, host.world, worldId = host.activeWorldId))
         }
         pendingUnloadTargets.remove(unitId)
-        val moveRes = host.submitAction(MoveAction(host.nextActionId(), host.localPlayerId, unitId, position, host.world))
+        val moveRes = host.submitAction(MoveAction(host.nextActionId(), host.localPlayerId, unitId, position, host.world, worldId = host.activeWorldId))
         if (moveRes is ActionResult.Accepted) {
             pendingUnloadTargets[unitId] = position
         }
@@ -771,7 +775,7 @@ internal class MatchOrderDispatcher(
                     if (nonBuilderMovers.isNotEmpty()) {
                         val group = if (nonBuilderMovers.size > 1) host.requestGroupMove(nonBuilderMovers, position, cohortEscort) else null
                         dispatch(nonBuilderMovers, ::canMove, group) { id ->
-                            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append)
+                            MoveAction(host.nextActionId(), host.localPlayerId, id, position, host.world, cohortEscort = cohortEscort, append = append, worldId = host.activeWorldId)
                         }
                     }
                     return expRes
@@ -792,7 +796,7 @@ internal class MatchOrderDispatcher(
                     var lastResult: ActionResult? = null
                     for (fid in rallyFactories) {
                         val res = host.submitAction(
-                            UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position),
+                            UnitAction(host.nextActionId(), host.localPlayerId, fid, "setRally", host.world, cancelQueued = false, target = position, worldId = host.activeWorldId),
                             deferPublish = batchMulti,
                         )
                         lastResult = res
@@ -825,7 +829,7 @@ internal class MatchOrderDispatcher(
             if (dist <= 32.0) {
                 iter.remove()
                 if (tr.canUnload) {
-                    host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, uid, true, host.world))
+                    host.submitAction(UnloadAction(host.nextActionId(), host.localPlayerId, uid, true, host.world, worldId = host.activeWorldId))
                 }
             } else if (unit.moveTarget == null) {
                 iter.remove()

@@ -46,9 +46,8 @@ internal data class MutableUnit(
     // zero public navigation setters on MutableUnit (ENG-P017-005).
     private var _localProgressTime: Double = 0.0,
     private var _lastAvoidHeadingDeg: Double? = null,
-    private var _movementRequested: Boolean = false,
     var ownerTeamId: String? = null,
-    var ownerTeamResolved: Boolean = false,
+    var worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
     /** Read-only view solely for frozen `core.navigation`; `core.sim` uses [namedWeaponSlots] directly. */
     internal val namedWeapons: NamedWeaponSlotView?
@@ -171,6 +170,22 @@ internal data class MutableUnit(
         set(value) {
             stateFlags = if (value) stateFlags or FLAG_COHORT_PACING_DECOUPLED else stateFlags and FLAG_COHORT_PACING_DECOUPLED.inv()
         }
+
+    var ownerTeamResolved: Boolean
+        get() = (stateFlags and FLAG_OWNER_TEAM_RESOLVED) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_OWNER_TEAM_RESOLVED else stateFlags and FLAG_OWNER_TEAM_RESOLVED.inv()
+        }
+
+    private var _movementRequested: Boolean
+        get() = (stateFlags and FLAG_MOVEMENT_REQUESTED) != 0
+        set(value) {
+            stateFlags = if (value) stateFlags or FLAG_MOVEMENT_REQUESTED else stateFlags and FLAG_MOVEMENT_REQUESTED.inv()
+        }
+
+    internal fun setMovementRequestedRaw(value: Boolean) {
+        _movementRequested = value
+    }
 
     private fun ensureSubmersible(): SubmersibleRuntime {
         val cur = submersibleRuntime
@@ -378,9 +393,8 @@ internal data class MutableUnit(
         specialRuntime = source.specialRuntime
         _localProgressTime = source._localProgressTime
         _lastAvoidHeadingDeg = source._lastAvoidHeadingDeg
-        _movementRequested = source._movementRequested
         ownerTeamId = source.ownerTeamId
-        ownerTeamResolved = source.ownerTeamResolved
+        worldId = source.worldId
         slotIndex = source.slotIndex
         copyEpoch = nextEpoch
     }
@@ -401,6 +415,8 @@ internal data class MutableUnit(
         const val SHIFT_PHASING_CLEARANCE_TICKS: Int = 13
         const val MASK_PHASING_CLEARANCE_TICKS: Int = 0xFF
         const val FLAG_COHORT_PACING_DECOUPLED: Int = 1 shl 21
+        const val FLAG_MOVEMENT_REQUESTED: Int = 1 shl 22
+        const val FLAG_OWNER_TEAM_RESOLVED: Int = 1 shl 23
     }
 
     var submarineSurfaceIntent: Boolean

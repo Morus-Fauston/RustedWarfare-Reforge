@@ -314,6 +314,7 @@ internal data class MutableProjectile(
     var instantReuseLast: Boolean = false,
     var alive: Boolean = true,
     var countedAsInFlightNuke: Boolean = false,
+    var worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
     var targetCell = -1
     var targetGeneration = 0L

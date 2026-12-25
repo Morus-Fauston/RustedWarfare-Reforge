@@ -257,6 +257,11 @@ internal class AiIntelAndThreatTracker(
         )
     }
 
+    private fun isPlayableCell(observation: PlayerObservation, col: Int, row: Int): Boolean {
+        val pz = observation.playableZone ?: return true
+        return pz.isFullOpen || pz.isPlayableCell(col, row)
+    }
+
     fun selectNextSweepSectorPosition(
         context: AiMatchContext,
         observation: PlayerObservation,
@@ -280,7 +285,10 @@ internal class AiIntelAndThreatTracker(
             sectorSweepCursor = (i + 1) % map.size
             if ((sectorVisitedUntilStep[i] ?: 0L) > nowStep) continue
             val point = map.center(i)
-            if (observation.isCellKnown((point.x / observation.tileWidth).toInt(), (point.y / observation.tileHeight).toInt())) {
+            val col = (point.x / observation.tileWidth).toInt()
+            val row = (point.y / observation.tileHeight).toInt()
+            if (!isPlayableCell(observation, col, row)) continue
+            if (observation.isCellKnown(col, row)) {
                 known.add(i)
             } else {
                 trySector(i)?.let { return it }
@@ -316,6 +324,7 @@ internal class AiIntelAndThreatTracker(
                 val gy = secIdx / gridN
                 val col = ((gx * 2 + 1) * w) / (gridN * 2)
                 val row = ((gy * 2 + 1) * h) / (gridN * 2)
+                if (!isPlayableCell(observation, col, row)) continue
                 if (requireUnexplored && observation.isCellKnown(col, row)) continue
 
                 val rawPos = Position(col * tw + tw * 0.5, row * th + th * 0.5)
@@ -356,7 +365,7 @@ internal class AiIntelAndThreatTracker(
                 val (dx, dy) = dirs[(startDir + i) % dirs.size]
                 val tc = (homeCol + dx * ring).coerceIn(1, max(1, w - 2))
                 val tr = (homeRow + dy * ring).coerceIn(1, max(1, h - 2))
-                if (!observation.isCellKnown(tc, tr) && (!adaptive || sectors.takeQuery())) {
+                if (isPlayableCell(observation, tc, tr) && !observation.isCellKnown(tc, tr) && (!adaptive || sectors.takeQuery())) {
                     val candidatePos = Position(tc * tw + tw * 0.5, tr * th + th * 0.5)
                     val reachable = reachability.resolveReachableCombatTarget(context, observation, scout, candidatePos)
                     if (reachable != null) return reachable
@@ -389,9 +398,19 @@ internal class AiIntelAndThreatTracker(
         referencePos: Position,
     ): List<Position> {
         val out = ArrayList<Position>()
+        val pz = observation?.playableZone?.takeIf { !it.isFullOpen }
+        val tw = observation?.tileWidth ?: 0
+        val th = observation?.tileHeight ?: 0
+        val w = observation?.mapWidthTiles ?: 0
+        val h = observation?.mapHeightTiles ?: 0
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
             if (!AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)) continue
             for (sp in pts) {
+                if (pz != null && tw > 0 && th > 0 && w > 0 && h > 0) {
+                    val sc = AiDomainProfile.worldToCol(sp.x, tw, w)
+                    val sr = AiDomainProfile.worldToRow(sp.y, th, h)
+                    if (!pz.isPlayableCell(sc, sr)) continue
+                }
                 if (!clearedSpawnCooldownUntil.containsKey(reachability.contactBucketKey(sp))) {
                     out += sp
                 }
@@ -409,7 +428,7 @@ internal class AiIntelAndThreatTracker(
             val r = ((gy * 2 + 1) * h) / (gridN * 2)
             for (gx in 0 until gridN) {
                 val c = ((gx * 2 + 1) * w) / (gridN * 2)
-                if (!observation.isCellKnown(c, r)) return true
+                if (isPlayableCell(observation, c, r) && !observation.isCellKnown(c, r)) return true
             }
         }
         return false
@@ -422,7 +441,9 @@ internal class AiIntelAndThreatTracker(
             if (!map.takeCandidate()) return false
             val point = map.center(fogCursor)
             fogCursor = (fogCursor + 1) % map.size
-            if (!observation.isCellKnown((point.x / observation.tileWidth).toInt(), (point.y / observation.tileHeight).toInt())) return true
+            val col = (point.x / observation.tileWidth).toInt()
+            val row = (point.y / observation.tileHeight).toInt()
+            if (isPlayableCell(observation, col, row) && !observation.isCellKnown(col, row)) return true
         }
         return false
     }

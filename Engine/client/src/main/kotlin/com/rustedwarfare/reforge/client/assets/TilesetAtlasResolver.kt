@@ -163,12 +163,98 @@ internal object TilesetAtlasResolver {
     }
 
     /** Normalized GPU texture upload key for deduplicating shared PNGs across multiple tilesets. */
-    data class TextureUploadKey(val path: Path, val normalizedTransparentColor: String?)
+    data class TextureUploadKey(
+        val path: Path,
+        val normalizedTransparentColor: String?,
+        val embeddedImageSha256: String? = null,
+    )
 
     fun textureUploadKey(atlas: VisualTileAtlas): TextureUploadKey = TextureUploadKey(
-        path = atlas.imagePath.toAbsolutePath().normalize(),
+        path = if (atlas.embeddedImageSha256 != null) atlas.imagePath else atlas.imagePath.toAbsolutePath().normalize(),
         normalizedTransparentColor = atlas.transparentColor?.trim()?.removePrefix("#")?.lowercase()?.takeIf { it.isNotEmpty() },
+        embeddedImageSha256 = atlas.embeddedImageSha256,
     )
+
+    /** Dynamic, size-lock-free grid layout derived purely from actual texture pixels and tileset metadata. */
+    data class AtlasGridLayout(
+        val textureWidth: Int,
+        val textureHeight: Int,
+        val pixelTileWidth: Int,
+        val pixelTileHeight: Int,
+        val effectiveMargin: Int,
+        val effectiveSpacing: Int,
+        val stepX: Int,
+        val stepY: Int,
+        val availCols: Int,
+        val availRows: Int,
+        val effectiveCols: Int,
+        val maxCapacity: Int,
+        val fitsDirect: Boolean,
+    )
+
+    /** Clamped source pixel rectangle for one tile inside a loaded atlas texture. */
+    data class TileSliceRect(val x: Int, val y: Int, val width: Int, val height: Int, val col: Int, val row: Int)
+
+    fun computeAtlasGridLayout(
+        textureWidth: Int,
+        textureHeight: Int,
+        pixelTileWidth: Int,
+        pixelTileHeight: Int,
+        margin: Int,
+        spacing: Int,
+        declaredColumns: Int,
+        tileCount: Int,
+        isPlaceholderFallback: Boolean,
+    ): AtlasGridLayout {
+        val safeTexW = textureWidth.coerceAtLeast(1)
+        val safeTexH = textureHeight.coerceAtLeast(1)
+        val safeTileW = pixelTileWidth.coerceAtLeast(1)
+        val safeTileH = pixelTileHeight.coerceAtLeast(1)
+        val effectiveMargin = if (isPlaceholderFallback) 0 else margin.coerceAtLeast(0)
+        val effectiveSpacing = if (isPlaceholderFallback) 0 else spacing.coerceAtLeast(0)
+        val stepX = (safeTileW + effectiveSpacing).coerceAtLeast(1)
+        val stepY = (safeTileH + effectiveSpacing).coerceAtLeast(1)
+        val availCols = ((safeTexW - 2 * effectiveMargin + effectiveSpacing) / stepX).coerceAtLeast(1)
+        val availRows = ((safeTexH - 2 * effectiveMargin + effectiveSpacing) / stepY).coerceAtLeast(1)
+        val maxCapacity = (availCols * availRows).coerceAtLeast(1)
+        val safeTileCount = tileCount.coerceAtLeast(1)
+        val fitsDirect = !isPlaceholderFallback &&
+            declaredColumns in 1..availCols &&
+            ((safeTileCount - 1) / declaredColumns) < availRows
+        val effectiveCols = if (fitsDirect) declaredColumns else availCols
+        return AtlasGridLayout(
+            textureWidth = safeTexW,
+            textureHeight = safeTexH,
+            pixelTileWidth = safeTileW,
+            pixelTileHeight = safeTileH,
+            effectiveMargin = effectiveMargin,
+            effectiveSpacing = effectiveSpacing,
+            stepX = stepX,
+            stepY = stepY,
+            availCols = availCols,
+            availRows = availRows,
+            effectiveCols = effectiveCols,
+            maxCapacity = maxCapacity,
+            fitsDirect = fitsDirect,
+        )
+    }
+
+    fun sliceTileRect(layout: AtlasGridLayout, localIndex: Int, overrideIndex: Int? = null): TileSliceRect {
+        val rawIndex = overrideIndex ?: localIndex
+        val sampleIdx = if (layout.fitsDirect && rawIndex >= 0) {
+            val row = rawIndex / layout.effectiveCols
+            if (row < layout.availRows) rawIndex else rawIndex % layout.maxCapacity
+        } else {
+            ((rawIndex % layout.maxCapacity) + layout.maxCapacity) % layout.maxCapacity
+        }
+        val col = sampleIdx % layout.effectiveCols
+        val row = sampleIdx / layout.effectiveCols
+        val rx = (layout.effectiveMargin + col * layout.stepX).coerceIn(0, (layout.textureWidth - 1).coerceAtLeast(0))
+        val ry = (layout.effectiveMargin + row * layout.stepY).coerceIn(0, (layout.textureHeight - 1).coerceAtLeast(0))
+        val rw = layout.pixelTileWidth.coerceAtMost(layout.textureWidth - rx).coerceAtLeast(1)
+        val rh = layout.pixelTileHeight.coerceAtMost(layout.textureHeight - ry).coerceAtLeast(1)
+        return TileSliceRect(rx, ry, rw, rh, col, row)
+    }
 
     /** Deduplicates active atlases into unique (path, normalizedTransparentColor) GPU upload slots. */
     fun uniqueTextureUploadKeys(atlases: List<VisualTileAtlas>): List<TextureUploadKey> =
@@ -206,17 +292,53 @@ internal object TilesetAtlasResolver {
             if (packOverride != null && Files.isRegularFile(packOverride.path)) {
                 val declW = packOverride.declaration.frameWidth
                 val declH = packOverride.declaration.frameHeight
-                val pw = if (declW > 0 && packOverride.pixelWidth % declW == 0) {
-                    (atlas.tileWidth * (packOverride.pixelWidth / declW)).coerceAtLeast(1)
-                } else {
-                    atlas.tileWidth
+                val totalFrames = packOverride.declaration.totalFrames
+                if (totalFrames > 1 && packOverride.pixelWidth % totalFrames == 0) {
+                    val pw = (packOverride.pixelWidth / totalFrames).coerceAtLeast(1)
+                    val ph = packOverride.pixelHeight.coerceAtLeast(1)
+                    return ResolvedAtlasImage(
+                        path = packOverride.path,
+                        transparentColor = null,
+                        pixelTileWidth = pw,
+                        pixelTileHeight = ph,
+                        tier = 1,
+                        margin = 0,
+                        spacing = 0,
+                    )
                 }
-                val ph = if (declH > 0 && packOverride.pixelHeight % declH == 0) {
-                    (atlas.tileHeight * (packOverride.pixelHeight / declH)).coerceAtLeast(1)
+                val scaleX = if (declW > 0 && packOverride.pixelWidth % declW == 0) packOverride.pixelWidth / declW else 1
+                val scaleY = if (declH > 0 && packOverride.pixelHeight % declH == 0) packOverride.pixelHeight / declH else 1
+                val cols = atlas.columns.coerceAtLeast(1)
+                val rows = ((atlas.tileCount + cols - 1) / cols).coerceAtLeast(1)
+                val expectedOrigW = 2 * atlas.margin + cols * atlas.tileWidth + (cols - 1).coerceAtLeast(0) * atlas.spacing
+                val expectedOrigH = 2 * atlas.margin + rows * atlas.tileHeight + (rows - 1).coerceAtLeast(0) * atlas.spacing
+                val (pw, ph, effMargin, effSpacing) = if (scaleX > 1 || scaleY > 1) {
+                    val keepMargin = scaleX == scaleY && declW == expectedOrigW && declH == expectedOrigH
+                    listOf(
+                        (atlas.tileWidth * scaleX).coerceAtLeast(1),
+                        (atlas.tileHeight * scaleY).coerceAtLeast(1),
+                        if (keepMargin) atlas.margin * scaleX else 0,
+                        if (keepMargin) atlas.spacing * scaleX else 0,
+                    )
                 } else {
-                    atlas.tileHeight
+                    val exactOriginalWithMargin = packOverride.pixelWidth == expectedOrigW && packOverride.pixelHeight == expectedOrigH
+                    val candW = if (!exactOriginalWithMargin && packOverride.pixelWidth % cols == 0) packOverride.pixelWidth / cols else 0
+                    val candH = if (!exactOriginalWithMargin && packOverride.pixelHeight % rows == 0) packOverride.pixelHeight / rows else 0
+                    if (candW > 0 && candH > 0 && candW.toLong() * atlas.tileHeight == candH.toLong() * atlas.tileWidth) {
+                        listOf(candW, candH, 0, 0)
+                    } else {
+                        listOf(atlas.tileWidth, atlas.tileHeight, atlas.margin, atlas.spacing)
+                    }
                 }
-                return ResolvedAtlasImage(packOverride.path, transparentColor = null, pixelTileWidth = pw, pixelTileHeight = ph, tier = 1)
+                return ResolvedAtlasImage(
+                    path = packOverride.path,
+                    transparentColor = null,
+                    pixelTileWidth = pw,
+                    pixelTileHeight = ph,
+                    tier = 1,
+                    margin = effMargin,
+                    spacing = effSpacing,
+                )
             }
             if (legacyLayout != null) {
                 val resolved = visuals.resolvedImages?.images?.get(ResourceId.parse("reforge:terrain/$legacyLayout"))
@@ -242,9 +364,30 @@ internal object TilesetAtlasResolver {
             }
         }
 
-        // Tier 2: Map/TSX direct relative path
+        // Tier 2: Embedded .map private PNG asset or Map/TSX direct relative path
+        if (atlas.embeddedImageBytes != null) {
+            return ResolvedAtlasImage(
+                path = atlas.imagePath,
+                transparentColor = atlas.transparentColor,
+                pixelTileWidth = atlas.pixelTileWidth,
+                pixelTileHeight = atlas.pixelTileHeight,
+                tier = 2,
+                margin = atlas.margin,
+                spacing = atlas.spacing,
+                embeddedImageBytes = atlas.embeddedImageBytes,
+                embeddedImageSha256 = atlas.embeddedImageSha256,
+            )
+        }
         if (Files.isRegularFile(atlas.imagePath) && Files.isReadable(atlas.imagePath)) {
-            return ResolvedAtlasImage(atlas.imagePath, atlas.transparentColor, atlas.pixelTileWidth, atlas.pixelTileHeight, tier = 2)
+            return ResolvedAtlasImage(
+                path = atlas.imagePath,
+                transparentColor = atlas.transparentColor,
+                pixelTileWidth = atlas.pixelTileWidth,
+                pixelTileHeight = atlas.pixelTileHeight,
+                tier = 2,
+                margin = atlas.margin,
+                spacing = atlas.spacing,
+            )
         }
 
         // Tier 3: Configured local original assets tilesets/ fallback (safe path containment)
@@ -308,5 +451,9 @@ internal object TilesetAtlasResolver {
         val pixelTileWidth: Int,
         val pixelTileHeight: Int,
         val tier: Int,
+        val margin: Int = 0,
+        val spacing: Int = 0,
+        val embeddedImageBytes: ByteArray? = null,
+        val embeddedImageSha256: String? = null,
     )
 }

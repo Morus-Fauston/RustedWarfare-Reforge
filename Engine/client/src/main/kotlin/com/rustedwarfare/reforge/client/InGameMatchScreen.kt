@@ -196,6 +196,7 @@ internal class InGameMatchScreen(
         if (actorsInitialized) {
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
+            hudSubWorldBar.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
             messageFeedOverlay.cancelActivePresses()
@@ -245,6 +246,7 @@ internal class InGameMatchScreen(
                 this@InGameMatchScreen.cancelMinimapColorTogglePress()
                 if (this@InGameMatchScreen.actorsInitialized) {
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
+                    this@InGameMatchScreen.hudSubWorldBar.cancelActivePresses()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
                     this@InGameMatchScreen.touchLeftControls.cancelActivePresses()
                     this@InGameMatchScreen.touchPlacementBar.cancelActivePresses()
@@ -279,6 +281,7 @@ internal class InGameMatchScreen(
             override fun closeInMatchSettings() = host.closeInMatchSettings()
             override fun toggleMinimapColorMode() = this@InGameMatchScreen.toggleMinimapColorMode()
             override fun jumpToRecentAlert(): Boolean = this@InGameMatchScreen.jumpToRecentAlert()
+            override fun cycleSubWorld(delta: Int): Boolean = this@InGameMatchScreen.cycleActiveWorld(delta)
             override fun selectRate(rate: OfflineRate, generation: Long) =
                 this@InGameMatchScreen.selectRate(rate, generation)
             override fun notifyHudDirty() = host.notifyHudStateMutated()
@@ -314,6 +317,8 @@ internal class InGameMatchScreen(
     lateinit var hudActionPanel: HudActionPanel
         internal set
     lateinit var hudGroupBar: HudControlGroupBar
+        internal set
+    lateinit var hudSubWorldBar: HudSubWorldSwitchBar
         internal set
     lateinit var hudDebugOverlay: HudDebugOverlay
         internal set
@@ -388,6 +393,9 @@ internal class InGameMatchScreen(
         val canSurrender: Boolean = false,
         val isMatchFinished: Boolean = false,
         val isLocalEliminated: Boolean = false,
+        val activeWorldId: String = "",
+        val activeWorldRevision: Long = 0L,
+        val ownUnitsPresenceRevision: Long = 0L,
     )
 
     fun buildHudSyncSlice(): HudSyncSlice {
@@ -441,6 +449,9 @@ internal class InGameMatchScreen(
             canSurrender = current?.canSurrender == true,
             isMatchFinished = current?.isMatchFinished == true,
             isLocalEliminated = current?.isLocalPlayerEliminated == true,
+            activeWorldId = current?.activeWorldId.orEmpty(),
+            activeWorldRevision = current?.activeWorldRevision ?: 0L,
+            ownUnitsPresenceRevision = current?.ownUnitsPresenceRevision ?: 0L,
         )
     }
 
@@ -631,8 +642,15 @@ internal class InGameMatchScreen(
             deviceFormFactor = host.deviceFormFactor,
             safeInsets = host.currentSafeInsets(),
             minimapColorToggleActor = minimapColorToggleActor,
+            hudSubWorldBar = hudSubWorldBar,
         )
     }
+
+    internal fun switchActiveWorld(targetWorldId: String): Boolean =
+        lifecycleController.switchActiveWorld(targetWorldId)
+
+    internal fun cycleActiveWorld(delta: Int): Boolean =
+        lifecycleController.cycleActiveWorld(delta)
 
     internal fun toggleMinimapColorMode() {
         var nextMode = userSettingsProvider().minimapColorMode.toggled()
@@ -791,6 +809,7 @@ internal class InGameMatchScreen(
         shortcutRouter.resetKeyState()
         if (actorsInitialized) {
             hudGroupBar.cancelHold()
+            hudSubWorldBar.cancelActivePresses()
             hudActionPanel.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()

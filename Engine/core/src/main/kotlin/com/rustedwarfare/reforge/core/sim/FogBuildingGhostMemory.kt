@@ -280,7 +280,9 @@ internal class FogBuildingGhostMemory(
             var bldCount = 0
             try {
                 for (u in units.values) {
-                    if (u.alive && !u.reclaimed && u.carriedBy == null && u.attachment == null && u.definition.building != null) {
+                    if (u.alive && !u.reclaimed && u.carriedBy == null && u.attachment == null &&
+                        u.definition.building != null && !PlayableZoneRuntime.isUnitDormant(u, units, map)
+                    ) {
                         liveBuildings.add(u)
                     }
                 }
@@ -414,6 +416,9 @@ internal class FogBuildingGhostMemory(
             if (prevStored != null) {
                 for (si in 0 until prevStored.size) {
                     val stored = prevStored[si]
+                    if (!PlayableZoneRuntime.isCellPlayable(stored.anchorCol, stored.anchorRow, map)) {
+                        return true
+                    }
                     val liveIndex = findVisibleForeignLiveBuilding(
                         stored.ghost.buildingUnitId, viewerId, view, liveBuildings, bldCount, anchorCols, anchorRows,
                     )
@@ -482,6 +487,7 @@ internal class FogBuildingGhostMemory(
             if (prevStored != null) {
                 for (si in 0 until prevStored.size) {
                     val stored = prevStored[si]
+                    if (!PlayableZoneRuntime.isCellPlayable(stored.anchorCol, stored.anchorRow, map)) continue
                     val gid = stored.ghost.buildingUnitId
                     val liveIndex = findVisibleForeignLiveBuilding(
                         gid, viewerId, view, liveBuildings, bldCount, anchorCols, anchorRows,

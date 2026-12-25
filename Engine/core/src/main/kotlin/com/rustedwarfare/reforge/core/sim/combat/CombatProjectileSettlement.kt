@@ -401,8 +401,10 @@ internal class CombatProjectileSettlement(
         val y = shot.position.y.toFloat() + GroundMath.sin(shot.missileRawAz) * profile.retargetForward
         var nearest = profile.retargetRadius * profile.retargetRadius
         var chosen: MutableUnit? = null
+        val mapForRetarget = checkNotNull(runtime.currentScenario).map
         for (candidate in checkNotNull(runtime.currentStepState.missileTargets).candidates(x, y, profile.retargetRadius, runtime.currentStepState.units)) {
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null ||
+                PlayableZoneRuntime.isUnitDormant(candidate, runtime.currentStepState.units, mapForRetarget) ||
                 candidate.ownerPlayerId == source.ownerPlayerId ||
                 teams[source.ownerPlayerId]?.let { it == teams[candidate.ownerPlayerId] } == true
             ) continue
@@ -440,6 +442,7 @@ internal class CombatProjectileSettlement(
         try {
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(center, 121.0) { candidate ->
                 if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+                if (PlayableZoneRuntime.isUnitDormant(candidate, runtime.currentStepState.units, input.map)) return@forEachInAllLayersCenterBoxUnordered
                 if (candidate.ownerPlayerId == owner) return@forEachInAllLayersCenterBoxUnordered
                 if (source == null) {
                     if (!CombatTargetQuery.isEnemy(owner, candidate, input.players) ||
@@ -606,6 +609,8 @@ internal class CombatProjectileSettlement(
         killerPlayerId: String? = null,
     ): Double {
         if (!target.alive || target.deathPending || target.health == null || target.exhibitionPedestal) return 0.0
+        val currentMap = runtime.currentScenario?.map
+        if (currentMap != null && PlayableZoneRuntime.isUnitDormant(target, runtime.currentStepState.units, currentMap)) return 0.0
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
         val attachment = target.attachment
         val incoming = if (attachment != null) {
@@ -788,5 +793,6 @@ internal class CombatProjectileSettlement(
         projectile.lightningSegment,
         projectile.beamSegment?.copy(textureOffset = projectile.age * 2f),
         projectile.alwaysVisibleInFog,
+        projectile.worldId,
     )
 }

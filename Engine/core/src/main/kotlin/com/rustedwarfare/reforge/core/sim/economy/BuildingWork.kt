@@ -140,6 +140,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         var chosen: MutableUnit? = null
         var bestHealth = -1f
         for (target in candidates()) {
+            if (PlayableZoneRuntime.isUnitDormant(target, input.map)) continue
             if (!canContinue(worker, target, input) || !canRepairAuthored(worker, target, input) || target.health == null ||
                 isReady(target) && target.health!! >= checkNotNull(target.definition.maximumHealth) ||
                 !authoredHealthCanChange(worker, target, reclaim = false)) continue
@@ -159,7 +160,13 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     private fun recordBirth(owner: String, nonce: String) = BuildingWork(clock, Collections.unmodifiableMap(
         nonces + (owner to Collections.unmodifiableSet(LinkedHashSet(nonces[owner].orEmpty() + nonce)))))
 
-    private fun visible(target: MutableUnit, input: Scenario, view: VisionSnapshot?): Boolean {
+    private fun visible(target: MutableUnit, input: Scenario, view: VisionSnapshot?, units: Map<String, MutableUnit>? = null): Boolean {
+        val dormant = if (units != null) {
+            PlayableZoneRuntime.isUnitDormant(target, units, input.map)
+        } else {
+            PlayableZoneRuntime.isUnitDormant(target, input.map)
+        }
+        if (dormant) return false
         if (view == null) return true
         val map = input.map
         if (!MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
@@ -189,7 +196,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     }
 
     private fun validateMaintenance(worker: MutableUnit, target: MutableUnit?, input: Scenario,
-                                    view: VisionSnapshot?, reclaim: Boolean = false): SimulationError? {
+                                    view: VisionSnapshot?, reclaim: Boolean = false,
+                                    units: Map<String, MutableUnit>? = null): SimulationError? {
         val contract = input.maintenanceContract
         if (!unitMaintenance(worker) && (contract == null || worker.definition.builder == null))
             return SimulationError("cannot-maintain", "Unit cannot maintain buildings")
@@ -202,7 +210,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             !unitMaintenance(worker) && (target.definition.building == null || target.typeId !in checkNotNull(contract).basePrices) ||
             reclaim && target.definition.reclaimPrice == null && target.definition.build == null &&
                 target.definition.construction == null && contract?.basePrices?.containsKey(target.typeId) != true ||
-            !visible(target, input, view))
+            !visible(target, input, view, units))
             return SimulationError("invalid-maintenance-target", "Maintenance target is not available")
         if (!authoredHealthCanChange(worker, target, reclaim))
             return SimulationError("maintenance-rate-too-small", "The maintenance rate cannot change this target's health")
@@ -228,9 +236,9 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                     OrdinaryUpgrades.canContinueTarget(builder.buildingTypeIds, target.typeId, input.unitDefinitions)
                 )
             if (target == null || !target.alive || target.ownerPlayerId != worker.ownerPlayerId ||
-                !canAssistType || isReady(target) || !visible(target, input, view))
+                !canAssistType || isReady(target) || !visible(target, input, view, units))
                 return SimulationError("invalid-construction-target", "Construction target is not available")
-        } else validateMaintenance(worker, target, input, view, action is ReclaimUnitAction)?.let { return it }
+        } else validateMaintenance(worker, target, input, view, action is ReclaimUnitAction, units)?.let { return it }
         if (!append || worker.tasks.isEmpty()) {
             worker.attackCommand = null
             worker.cancelRoute()
@@ -392,6 +400,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             val target = frame.units[task.targetUnitId]
             val autoConstructionAssistOnly = task.actionId.startsWith(BlueprintWorkScheduler.AUTO_SITE_ASSIST_ACTION_PREFIX)
             if (target == null || !target.alive || target.carriedBy != null ||
+                PlayableZoneRuntime.isUnitDormant(target, frame.units, input.map) ||
                 !unitMaintenance(worker) && target.ownerPlayerId != worker.ownerPlayerId ||
                 !canContinue(worker, target, input) || !authoredHealthCanChange(worker, target, reclaim = false) ||
                 isReady(target) && (autoConstructionAssistOnly || checkNotNull(target.health) >= checkNotNull(target.definition.maximumHealth))) {
@@ -460,7 +469,9 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             return BuildingWorkChange(this, ledger, upgrades)
         val poolAtCenter = input.map.isResourcePool(MapBounds.cell(position.x, input.map.tileWidth, input.map.widthTiles),
             MapBounds.cell(position.y, input.map.tileHeight, input.map.heightTiles))
-        val terrainBlocked = if (building.requiresResourcePool) !poolAtCenter else
+        val outsidePlayable = !PlayableZoneRuntime.isPositionPlayable(position, input.map) ||
+            cells.any { !PlayableZoneRuntime.isCellPlayable(it.first, it.second, input.map) }
+        val terrainBlocked = outsidePlayable || if (building.requiresResourcePool) !poolAtCenter else
             cells.any { input.map.isFoundationBlocked(it.first, it.second, definition.foundationMovementType) }
         val spIdx = frame.spatialIndex
         val mobileContact = if (!mobile) false else if (spIdx != null) {
@@ -578,7 +589,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                         ledger: ProductionLedger, upgrades: OrdinaryUpgrades?): BuildingWorkChange {
         val target = frame.units[checkNotNull(worker.tasks.firstOrNull()).targetUnitId]
         if (target == null || !target.alive || target.ownerPlayerId != worker.ownerPlayerId ||
-            validateMaintenance(worker, target, frame.input, frame.view, reclaim = true) != null) {
+            validateMaintenance(worker, target, frame.input, frame.view, reclaim = true, units = frame.units) != null) {
             worker.taskQueue = worker.taskQueue.pop()
             worker.constructionElapsed = 0f
             worker.cancelRoute()
@@ -736,6 +747,16 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         if (!MapBounds.contains(input.map.widthTiles.toDouble() * input.map.tileWidth,
                 input.map.heightTiles.toDouble() * input.map.tileHeight, action.target, 0.0))
             return SimulationError("invalid-target", "Target must be within the map")
+        val building = target.building ?: BuildingProfile(com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
+        val snapped = ConstructionPlacement.snap(action.target, building.anchor)
+        val placementCells = try { BuildingTerrain.footprint(input.map, snapped, building.placementFootprint, building.anchor) }
+            catch (_: BuildingInitializationException) { emptySet() }
+        if (!PlayableZoneRuntime.isPositionPlayable(action.target, input.map) ||
+            !PlayableZoneRuntime.isPositionPlayable(snapped, input.map) ||
+            placementCells.any { !PlayableZoneRuntime.isCellPlayable(it.first, it.second, input.map) }
+        ) {
+            return SimulationError("target-outside-playable-zone", "Target is outside the playable zone")
+        }
         if (action.buildingNonce in nonces[worker.ownerPlayerId].orEmpty())
             return SimulationError("duplicate-building-nonce", "Building nonce has already been used")
         if (!action.append || worker.tasks.isEmpty()) {

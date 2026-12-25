@@ -106,6 +106,11 @@ internal object TmxSkirmishScenarioBuilder {
         return roots
     }
 
+    private fun stripMapExt(fileName: String): String = when {
+        fileName.endsWith(".tmx", ignoreCase = true) || fileName.endsWith(".map", ignoreCase = true) -> fileName.dropLast(4)
+        else -> fileName
+    }
+
     fun build(
         mapPath: Path,
         definitions: Map<String, UnitDefinition>,
@@ -170,7 +175,7 @@ internal object TmxSkirmishScenarioBuilder {
         if (launchConfig != null) {
             return buildConfiguredSkirmishFromMap(mapPath, map, definitions, displayNameOverride, launchConfig)
         }
-        val displayName = displayNameOverride ?: mapPath.fileName.toString().removeSuffix(".tmx")
+        val displayName = displayNameOverride ?: stripMapExt(mapPath.fileName.toString())
         val skippedCounts = linkedMapOf<String, Int>()
         val spawns = mutableListOf<UnitSpawn>()
         val occupiedBuildingCells = linkedSetOf<Pair<Int, Int>>()
@@ -209,6 +214,12 @@ internal object TmxSkirmishScenarioBuilder {
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
         }
 
+        val pzMask = map.playableZoneMask
+        val spawnCheckMap = if (pzMask != null && !pzMask.isFullOpen) {
+            map.withPlayableZoneMask(null)
+        } else {
+            map
+        }
         var nextIndex = 1
         for (declared in orderedDeclared) {
             val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
@@ -219,7 +230,7 @@ internal object TmxSkirmishScenarioBuilder {
             val def = definitions.getValue(resolvedType)
             val ownerId = ensurePlayer(declared.team)
             val position = findValidSpawnPosition(
-                map = map,
+                map = spawnCheckMap,
                 def = def,
                 desired = Position(declared.worldX, declared.worldY),
                 occupied = occupiedBuildingCells,
@@ -291,7 +302,7 @@ internal object TmxSkirmishScenarioBuilder {
         displayNameOverride: String?,
         config: SkirmishLaunchConfig,
     ): BuiltSkirmishScenario {
-        val displayName = displayNameOverride ?: config.mapDisplayName.ifBlank { mapPath.fileName.toString().removeSuffix(".tmx") }
+        val displayName = displayNameOverride ?: config.mapDisplayName.ifBlank { stripMapExt(mapPath.fileName.toString()) }
         val seats = config.immutableSeats
         val poolSize = maxOf(config.maxSpawns, seats.maxOf { it.spawnPoint }).coerceIn(seats.size, MatchSeatConfig.MAX_SEATS)
         val assignedSpawns: List<Int> = when (config.moreRules.spawnAssignment) {
@@ -367,6 +378,12 @@ internal object TmxSkirmishScenarioBuilder {
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
         }
 
+        val pzMask = map.playableZoneMask
+        val spawnCheckMap = if (pzMask != null && !pzMask.isFullOpen) {
+            map.withPlayableZoneMask(null)
+        } else {
+            map
+        }
         if (config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
             for (declared in orderedDeclared) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
@@ -378,7 +395,7 @@ internal object TmxSkirmishScenarioBuilder {
                 }
                 val def = definitions.getValue(resolvedType)
                 val position = findValidSpawnPosition(
-                    map = map,
+                    map = spawnCheckMap,
                     def = def,
                     desired = Position(declared.worldX, declared.worldY),
                     occupied = occupiedBuildingCells,

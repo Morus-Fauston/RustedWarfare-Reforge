@@ -25,6 +25,7 @@ internal interface StepRuntimeAccess {
 
     fun allocateObjectId(): Long
     fun orderedUnits(): Collection<MutableUnit>
+    fun forEachSubWorld(block: () -> Unit)
 
     fun visionFor(playerId: String): VisionSnapshot?
     fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean

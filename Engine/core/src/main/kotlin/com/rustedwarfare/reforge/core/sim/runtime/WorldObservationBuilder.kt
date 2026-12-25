@@ -18,15 +18,13 @@ import com.rustedwarfare.reforge.core.sim.units.*
  */
 internal class WorldObservationBuilder(private val context: SimulationContext) {
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
-    private var spectatorFullMapProjector: PlayerObservationProjector? = null
-    private var spectatorFullMapViewerId: String? = null
+    private val spectatorFullMapProjectors = mutableMapOf<String, PlayerObservationProjector>()
     var materializedObservationCount: Long = 0L
         private set
 
     internal fun reset() {
         playerObservationProjectors.clear()
-        spectatorFullMapProjector = null
-        spectatorFullMapViewerId = null
+        spectatorFullMapProjectors.clear()
     }
 
     internal val isPureAiSpectatorScenario: Boolean
@@ -37,8 +35,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         }
 
     private val aiDirectObserver = AiSeatDirectObserver(context) { world, input, playerId ->
-        playerObservationProjectors[playerId] ?: PlayerObservationProjector(world, input, playerId).also {
-            playerObservationProjectors[playerId] = it
+        val subWid = context.currentStepState.activeSubWorldId
+        val isMulti = context.rootScenario?.isMultiWorld == true
+        val cacheKey = if (isMulti) "$subWid::$playerId" else playerId
+        playerObservationProjectors[cacheKey] ?: PlayerObservationProjector(
+            world = world,
+            scenario = input,
+            playerId = playerId,
+            subWorldId = subWid,
+            filterBySubWorld = isMulti,
+        ).also {
+            playerObservationProjectors[cacheKey] = it
         }
     }
 
@@ -63,10 +70,16 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
 
     fun observePlayer(world: WorldHandle, playerId: String): PlayerObservation {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
+        val root = checkNotNull(context.rootScenario)
+        return observePlayer(world, playerId, root.defaultWorldId)
+    }
+
+    fun observePlayer(world: WorldHandle, playerId: String, subWorldId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val root = checkNotNull(context.rootScenario)
         var declared = false
-        for (i in 0 until input.players.size) {
-            if (input.players[i].playerId == playerId) {
+        for (i in 0 until root.players.size) {
+            if (root.players[i].playerId == playerId) {
                 declared = true
                 break
             }
@@ -74,17 +87,22 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         if (!declared) {
             throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         }
+        val swScenario = context.subWorldCoordinator.scenarioViewFor(subWorldId)
         val observation = observe()
-        return observePlayerWithBaseline(
-            world = world,
-            input = input,
-            playerId = playerId,
-            observation = observation,
-            committed = context.committedObservation,
-            owners = null,
-            reclaimedOwners = null,
-            nativeTransportPlacements = null,
-        )
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            observePlayerWithBaseline(
+                world = world,
+                input = swScenario,
+                playerId = playerId,
+                observation = observation,
+                committed = context.committedObservation,
+                owners = null,
+                reclaimedOwners = null,
+                nativeTransportPlacements = null,
+                subWorldId = subWorldId,
+                filterBySubWorld = root.isMultiWorld,
+            )
+        }
     }
 
     internal fun buildActionResultOwners(
@@ -143,6 +161,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         owners: IdentityHashMap<ActionResult, String>?,
         reclaimedOwners: Map<String, String>?,
         nativeTransportPlacements: Set<String>?,
+        subWorldId: String = input.defaultWorldId,
+        filterBySubWorld: Boolean = false,
     ): PlayerObservation {
         val vision = context.automaticVisionSnapshots?.getValue(playerId)
         val knowledge = context.knowledgeStores?.getValue(playerId)?.snapshot(world)
@@ -156,7 +176,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val destroyedBuildingRevision = destroyedLog.revision
         val fogBuildingGhostRevision = fogGhosts.revision
         val cohortMissionRevision = context.currentStepState.cohortMissions.revisionForPlayer(playerId)
-        val existingProjector = playerObservationProjectors[playerId]
+        val playableZoneMask = input.map.playableZoneMask
+        val playableZoneRevision = playableZoneMask?.revision ?: -1L
+        val projectorKey = if (filterBySubWorld) "$subWorldId::$playerId" else playerId
+        val existingProjector = playerObservationProjectors[projectorKey]
         if (existingProjector != null) {
             existingProjector.cachedIfUnchanged(
                 observation = observation,
@@ -171,10 +194,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 destroyedBuildingRevision = destroyedBuildingRevision,
                 fogBuildingGhostRevision = fogBuildingGhostRevision,
                 cohortMissionRevision = cohortMissionRevision,
+                playableZoneRevision = playableZoneRevision,
             )?.let { return it }
         }
-        val projector = existingProjector ?: PlayerObservationProjector(world, input, playerId).also {
-            playerObservationProjectors[playerId] = it
+        val projector = existingProjector ?: PlayerObservationProjector(
+            world = world,
+            scenario = input,
+            playerId = playerId,
+            subWorldId = subWorldId,
+            filterBySubWorld = filterBySubWorld,
+        ).also {
+            playerObservationProjectors[projectorKey] = it
         }
         val resolvedOwners = owners ?: buildActionResultOwners(observation, committed)
         val resolvedMeta = if (reclaimedOwners != null && nativeTransportPlacements != null) {
@@ -203,6 +233,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             cohortMissionRevision = cohortMissionRevision,
             ownCohortMissions = context.currentStepState.cohortMissions.summariesForPlayer(playerId),
             ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
+            playableZoneMask = playableZoneMask,
         )
         return projector.observe(frame)
     }
@@ -214,14 +245,30 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
      */
     fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String): PlayerObservation {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
-        if (input.players.none { it.playerId == viewerPlayerId }) {
+        val root = checkNotNull(context.rootScenario)
+        return observePostMatchFullMap(world, viewerPlayerId, root.defaultWorldId)
+    }
+
+    fun observePostMatchFullMap(world: WorldHandle, viewerPlayerId: String, subWorldId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val root = checkNotNull(context.rootScenario)
+        if (root.players.none { it.playerId == viewerPlayerId }) {
             throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         }
         if (!context.matchRules.isMatchFinished) {
             throw IllegalStateException("POST_MATCH_REPLAY_FORBIDDEN: Match is still ongoing (ADR-015)")
         }
-        return projectFullMapObservation(world, input, viewerPlayerId, reuseSpectatorCache = false)
+        val swScenario = context.subWorldCoordinator.scenarioViewFor(subWorldId)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            projectFullMapObservation(
+                world = world,
+                input = swScenario,
+                viewerPlayerId = viewerPlayerId,
+                reuseSpectatorCache = false,
+                subWorldId = subWorldId,
+                filterBySubWorld = root.isMultiWorld,
+            )
+        }
     }
 
     /**
@@ -232,20 +279,36 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
      */
     fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null): PlayerObservation {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
-        val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
+        val root = checkNotNull(context.rootScenario)
+        return observeSpectatorFullMap(world, viewerPlayerId, root.defaultWorldId)
+    }
+
+    fun observeSpectatorFullMap(world: WorldHandle, viewerPlayerId: String? = null, subWorldId: String): PlayerObservation {
+        context.checkKnowledgeWorld(world)
+        val root = checkNotNull(context.rootScenario)
+        val hasLocalHuman = root.players.any { it.control == PlayerControl.LOCAL }
         if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_FULL_MAP_FORBIDDEN: Match has active human player (ADR-015)")
         }
         val effectiveViewerId = if (viewerPlayerId != null) {
-            if (input.players.none { it.playerId == viewerPlayerId }) {
+            if (root.players.none { it.playerId == viewerPlayerId }) {
                 throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
             }
             viewerPlayerId
         } else {
             SimulationContext.SPECTATOR_VIEWER_ID
         }
-        return projectFullMapObservation(world, input, effectiveViewerId, reuseSpectatorCache = true)
+        val swScenario = context.subWorldCoordinator.scenarioViewFor(subWorldId)
+        return context.subWorldCoordinator.withMountedSubWorld(subWorldId) {
+            projectFullMapObservation(
+                world = world,
+                input = swScenario,
+                viewerPlayerId = effectiveViewerId,
+                reuseSpectatorCache = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = root.isMultiWorld,
+            )
+        }
     }
 
     /**
@@ -255,12 +318,16 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
      */
     fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double {
         context.checkKnowledgeWorld(world)
-        val input = checkNotNull(context.currentScenario)
+        val input = checkNotNull(context.rootScenario)
         val incomeMult = activeIncomeMultiplier(input)
         var total = 0.0
-        for (unit in context.units.values) {
-            if (!unit.alive || unit.ownerPlayerId != playerId) continue
-            total += unitNetIncomePerSecond(unit, incomeMult)
+        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { wid, unitsMap ->
+            val swMap = context.subWorldCoordinator.scenarioViewFor(wid).map
+            for (unit in unitsMap.values) {
+                if (!unit.alive || unit.ownerPlayerId != playerId) continue
+                if (PlayableZoneRuntime.isUnitDormant(unit, unitsMap, swMap)) continue
+                total += unitNetIncomePerSecond(unit, incomeMult)
+            }
         }
         return total
     }
@@ -300,18 +367,20 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             incomePerSec[p.playerId] = 0.0
         }
         val incomeMult = activeIncomeMultiplier(input)
-        for (unit in context.units.values) {
-            if (!unit.alive) continue
-            val owner = unit.ownerPlayerId
-            if (owner !in mobileCounts) continue
-            if (unit.definition.building != null) {
-                buildingCounts[owner] = (buildingCounts[owner] ?: 0) + 1
-            } else {
-                mobileCounts[owner] = (mobileCounts[owner] ?: 0) + 1
-            }
-            val unitInc = unitNetIncomePerSecond(unit, incomeMult)
-            if (unitInc != 0.0) {
-                incomePerSec[owner] = (incomePerSec[owner] ?: 0.0) + unitInc
+        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { _, unitsMap ->
+            for (unit in unitsMap.values) {
+                if (!unit.alive) continue
+                val owner = unit.ownerPlayerId
+                if (owner !in mobileCounts) continue
+                if (unit.definition.building != null) {
+                    buildingCounts[owner] = (buildingCounts[owner] ?: 0) + 1
+                } else {
+                    mobileCounts[owner] = (mobileCounts[owner] ?: 0) + 1
+                }
+                val unitInc = unitNetIncomePerSecond(unit, incomeMult)
+                if (unitInc != 0.0) {
+                    incomePerSec[owner] = (incomePerSec[owner] ?: 0.0) + unitInc
+                }
             }
         }
         val ledger = context.productionLedger
@@ -348,6 +417,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         input: Scenario,
         viewerPlayerId: String,
         reuseSpectatorCache: Boolean,
+        subWorldId: String = input.defaultWorldId,
+        filterBySubWorld: Boolean = false,
     ): PlayerObservation {
         val observation = observe()
         val committed = context.committedObservation
@@ -360,10 +431,13 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val blueprintRevision = if (isNeutralSpectator) 0L else blueprintPool.revision
         val destroyedBuildingRevision = if (isNeutralSpectator) 0L else destroyedLog.revision
         val cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revisionForPlayer(viewerPlayerId)
+        val playableZoneMask = input.map.playableZoneMask
+        val playableZoneRevision = playableZoneMask?.revision ?: -1L
+        val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
         if (reuseSpectatorCache) {
-            val existing = spectatorFullMapProjector
-            if (existing != null && spectatorFullMapViewerId == viewerPlayerId) {
+            val existing = spectatorFullMapProjectors[cacheKey]
+            if (existing != null) {
                 existing.cachedIfUnchanged(
                     observation = observation,
                     committed = committed,
@@ -376,6 +450,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     blueprintRevision = blueprintRevision,
                     destroyedBuildingRevision = destroyedBuildingRevision,
                     cohortMissionRevision = cohortMissionRevision,
+                    playableZoneRevision = playableZoneRevision,
                 )?.let { return it }
             }
         }
@@ -418,21 +493,18 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             } else {
                 context.currentStepState.cohortMissions.unitMissionMapForPlayer(viewerPlayerId)
             },
+            playableZoneMask = playableZoneMask,
         )
         val projector = if (reuseSpectatorCache) {
-            val cached = spectatorFullMapProjector
-            if (cached != null && spectatorFullMapViewerId == viewerPlayerId) {
-                cached
-            } else {
-                PlayerObservationProjector(
-                    world = world,
-                    scenario = input,
-                    playerId = viewerPlayerId,
-                    spectatorIncludeAllQueues = true,
-                ).also {
-                    spectatorFullMapProjector = it
-                    spectatorFullMapViewerId = viewerPlayerId
-                }
+            spectatorFullMapProjectors[cacheKey] ?: PlayerObservationProjector(
+                world = world,
+                scenario = input,
+                playerId = viewerPlayerId,
+                spectatorIncludeAllQueues = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = filterBySubWorld,
+            ).also {
+                spectatorFullMapProjectors[cacheKey] = it
             }
         } else {
             PlayerObservationProjector(
@@ -440,6 +512,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 scenario = input,
                 playerId = viewerPlayerId,
                 spectatorIncludeAllQueues = true,
+                subWorldId = subWorldId,
+                filterBySubWorld = filterBySubWorld,
             )
         }
         return projector.observe(frame)
@@ -467,7 +541,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         drainDeferredWindow: Boolean = true,
         registerUnmaterialized: Boolean = true,
     ): Observation {
-        val currentScenario = checkNotNull(context.currentScenario)
+        val currentScenario = checkNotNull(context.rootScenario)
         val capturedState = context.currentStepState
         val contents = capturedState.publication.contents(
             observedStep, includeDeferredWindow, includeCurrentPending, drainDeferredWindow,
@@ -532,7 +606,28 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         observedTime: Double,
     ): LazyObservationPayload {
         materializedObservationCount++
-        val stateUnits = capturedState.units
+        val swMap = capturedState.subWorlds
+        val stateUnits: Map<String, MutableUnit>
+        val allProjectiles: List<MutableProjectile>
+        val allWreckDeathSteps: Map<String, Long>
+        if (swMap == null) {
+            stateUnits = capturedState.units
+            allProjectiles = capturedState.projectiles
+            allWreckDeathSteps = capturedState.wreckDeathSteps
+        } else {
+            SubWorldStateMount.syncMounted(capturedState)
+            val combinedUnits = LinkedHashMap<String, MutableUnit>()
+            val combinedProjectiles = ArrayList<MutableProjectile>()
+            val combinedWrecks = LinkedHashMap<String, Long>()
+            for (slot in swMap.values) {
+                combinedUnits.putAll(slot.state.units)
+                combinedProjectiles.addAll(slot.state.projectiles)
+                combinedWrecks.putAll(slot.state.wreckDeathSteps)
+            }
+            stateUnits = combinedUnits
+            allProjectiles = combinedProjectiles
+            allWreckDeathSteps = combinedWrecks
+        }
         val ordered = stateUnits.values
         val ledger = capturedState.productionLedger
         fun actionQueueFor(unit: MutableUnit): List<PendingUnitAction> =
@@ -540,7 +635,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             else unit.customActionState.queue
 
         val unitObs = ordered.filter { !it.reclaimed }.sortedBy { it.unitId }.map { unit ->
-            val attachments = UnitAttachments.overview(capturedState, unit)
+            val unitState = swMap?.get(unit.worldId)?.state ?: capturedState
+            val unitMap = if (swMap != null) currentScenario.mapForWorld(unit.worldId) else currentScenario.map
+            val attachments = UnitAttachments.overview(unitState, unit)
             UnitObservation(
                 unitId = unit.unitId,
                 ownerPlayerId = unit.ownerPlayerId,
@@ -556,7 +653,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 maxHealth = unit.definition.maximumHealth,
                 shield = unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
-                unitActions = attachments?.let { UnitAttachments.observe(capturedState, unit, it, observedTime) }
+                unitActions = attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
                     ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
@@ -573,9 +670,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     UnitLocomotion.movement(unit).moveSpeed,
                     if (unit.definition.combat != null) UnitCombat.range(unit) else 0.0,
                 ) else null,
-                amphibiousJet = AmphibiousJetMotion.observation(unit, currentScenario.map),
+                amphibiousJet = AmphibiousJetMotion.observation(unit, unitMap),
                 carriedBy = unit.carriedBy,
-                transport = Transport.observe(unit, stateUnits),
+                transport = Transport.observe(unit, unitState.units),
                 transportExit = unit.transportExit,
                 alive = unit.alive,
                 attackTargetId = when (unit.tasks.firstOrNull()?.kind) {
@@ -613,9 +710,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 ) else null,
                 constructionTargetId = unit.tasks.firstOrNull()?.takeIf {
                     unit.alive && unit.constructionWorking && (it.kind == UnitTaskKind.CONSTRUCT || it.kind == UnitTaskKind.RECLAIM) &&
-                        stateUnits[it.targetUnitId]?.alive == true
+                        unitState.units[it.targetUnitId]?.alive == true
                 }?.targetUnitId,
-                diedAtStep = if (!unit.alive) capturedState.wreckDeathSteps[unit.unitId] else null,
+                diedAtStep = if (!unit.alive) allWreckDeathSteps[unit.unitId] else null,
+                worldId = unit.worldId,
             )
         }
 
@@ -623,7 +721,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             currentScenario.unitDefinitions.values.any { it.maintenance != null }
         ) ordered.filter { unit -> unit.reclaimed }.map { unit -> unit.unitId }.sorted() else null
 
-        val projectileObs = capturedState.projectiles.map(context.combat::projectileObservation)
+        val projectileObs = allProjectiles.map(context.combat::projectileObservation)
         val economyObs = ledger?.observe()
         val incomeObs = ordered.filter { it.definition.income != null }.map {
             IncomeStateObservation(it.unitId, it.incomeElapsed)

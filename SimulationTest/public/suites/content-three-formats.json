@@ -15,7 +15,10 @@
       "com.rustedwarfare.reforge.core.content.PackDiagnosticsTest",
       "com.rustedwarfare.reforge.core.sim.SoundAuthorizationTest",
       "com.rustedwarfare.reforge.core.content.NativeBaseContentPackTest",
-      "com.rustedwarfare.reforge.core.content.ShieldContentTest"
+      "com.rustedwarfare.reforge.core.content.ShieldContentTest",
+      "com.rustedwarfare.reforge.core.content.MapPackageContainerAndSparseTilesTest",
+      "com.rustedwarfare.reforge.core.content.MapObjectSpatialContractTest",
+      "com.rustedwarfare.reforge.core.content.MapPackageTranspilerTest"
     ],
     "client": [
       "com.rustedwarfare.reforge.client.ThreeFormatSandboxTest",

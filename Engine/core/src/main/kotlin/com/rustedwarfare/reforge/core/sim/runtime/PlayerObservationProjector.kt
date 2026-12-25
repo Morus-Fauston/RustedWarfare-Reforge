@@ -32,6 +32,7 @@ internal class PlayerObservationFrame(
     val cohortMissionRevision: Long = 0L,
     val ownCohortMissions: List<CohortMissionSummary> = emptyList(),
     val ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
+    val playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.
     private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
@@ -52,6 +53,8 @@ internal class PlayerObservationProjector(
      * Allows read-only inspection of any visible participant's factory and upgrade queues.
      */
     private val spectatorIncludeAllQueues: Boolean = false,
+    private val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    private val filterBySubWorld: Boolean = false,
 ) {
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
@@ -63,7 +66,13 @@ internal class PlayerObservationProjector(
     private val heightTiles = scenario.map.heightTiles
     private val tileWidth = scenario.map.tileWidth
     private val tileHeight = scenario.map.tileHeight
-    private val staticKnownOpenMask: IntArray = sharedStaticKnownOpenMask(scenario.map)
+    private val staticKnownOpenMask: IntArray = sharedStaticKnownOpenMask(
+        if (scenario.map.playableZoneMask != null && !scenario.map.playableZoneMask.isFullOpen) {
+            scenario.map.withPlayableZoneMask(null)
+        } else {
+            scenario.map
+        },
+    )
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
     private var cachedTerrainMask: CachedTerrainMask? = null
@@ -79,6 +88,7 @@ internal class PlayerObservationProjector(
         val terrainRevision: Long,
         val buildings: BuildingKnowledge?,
         val buildingRevision: Long,
+        val playableZoneRevision: Long,
         val mask: PlayerAuthorizedTerrainMask,
     )
 
@@ -93,6 +103,7 @@ internal class PlayerObservationProjector(
         val destroyedBuildingRevision: Long,
         val fogBuildingGhostRevision: Long,
         val cohortMissionRevision: Long,
+        val playableZoneRevision: Long,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -133,6 +144,7 @@ internal class PlayerObservationProjector(
         destroyedBuildingRevision: Long,
         fogBuildingGhostRevision: Long = 0L,
         cohortMissionRevision: Long = 0L,
+        playableZoneRevision: Long = -1L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
         val keyEpoch = cached.key.epoch
@@ -149,6 +161,7 @@ internal class PlayerObservationProjector(
             cached.key.destroyedBuildingRevision == destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == cohortMissionRevision &&
+            cached.key.playableZoneRevision == playableZoneRevision &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -180,24 +193,26 @@ internal class PlayerObservationProjector(
         knowledge: KnowledgeSnapshot?,
         buildingRevision: Long,
         authorizedBuildings: BuildingKnowledge?,
+        playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
     ): PlayerAuthorizedTerrainMask {
         val noFog = knowledge == null
         val kRev = knowledge?.revision ?: -1L
         val tRev = knowledge?.terrainRevision ?: -1L
+        val pzRev = playableZoneMask?.revision ?: -1L
         val prev = cachedTerrainMask
-        if (prev != null && prev.noFog == noFog && prev.buildingRevision == buildingRevision) {
+        if (prev != null && prev.noFog == noFog && prev.buildingRevision == buildingRevision && prev.playableZoneRevision == pzRev) {
             if (noFog || prev.knowledgeRevision == kRev || prev.terrainRevision == tRev) {
                 return prev.mask
             }
         }
 
-        if (prev != null && prev.noFog == noFog) {
+        if (prev != null && prev.noFog == noFog && prev.playableZoneRevision == pzRev) {
             if (noFog) {
                 // Only `authorizedBuildings` changed under no-fog: COW-patch dirty 256-cell chunks only.
                 val editor = prev.mask.cowEditor()
                 patchBuildingCellsNoFog(editor, prev.buildings, authorizedBuildings)
                 val built = editor.build()
-                cachedTerrainMask = CachedTerrainMask(true, null, -1L, -1L, authorizedBuildings, buildingRevision, built)
+                cachedTerrainMask = CachedTerrainMask(true, null, -1L, -1L, authorizedBuildings, buildingRevision, pzRev, built)
                 return built
             }
             val prevKnowledge = prev.knowledge
@@ -216,7 +231,7 @@ internal class PlayerObservationProjector(
                         } else {
                             val col = idx % widthTiles
                             val row = idx / widthTiles
-                            editor.set(idx, packKnownCell(idx, col, row, authorizedBuildings))
+                            editor.set(idx, PlayableZoneRuntime.maskTerrainCellBits(packKnownCell(idx, col, row, authorizedBuildings), idx, playableZoneMask))
                         }
                     }
                 }
@@ -224,15 +239,14 @@ internal class PlayerObservationProjector(
                     patchBuildingCellsWithFog(editor, curKnowledge, prev.buildings, authorizedBuildings)
                 }
                 val built = editor.build()
-                cachedTerrainMask = CachedTerrainMask(false, curKnowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
+                cachedTerrainMask = CachedTerrainMask(false, curKnowledge, kRev, tRev, authorizedBuildings, buildingRevision, pzRev, built)
                 return built
             }
         }
 
-        // Initial full build (once per seat at match start, zero Pair allocations via containsCell;
-        // fogged seats start from shared EMPTY_CHUNK and populate only initially known cells!).
         val built = if (noFog) {
             val base = staticKnownOpenMask.copyOf()
+            PlayableZoneRuntime.applyMaskToTerrainArray(base, playableZoneMask)
             if (authorizedBuildings != null && authorizedBuildings.cells.isNotEmpty()) {
                 for ((col, row) in authorizedBuildings.cells) {
                     if (col in 0 until widthTiles && row in 0 until heightTiles) {
@@ -251,12 +265,12 @@ internal class PlayerObservationProjector(
                 for (col in 0 until widthTiles) {
                     val idx = rowBase + col
                     if (!isKnownCell(cells[idx])) continue
-                    editor.set(idx, packKnownCell(idx, col, row, authorizedBuildings))
+                    editor.set(idx, PlayableZoneRuntime.maskTerrainCellBits(packKnownCell(idx, col, row, authorizedBuildings), idx, playableZoneMask))
                 }
             }
             editor.build()
         }
-        cachedTerrainMask = CachedTerrainMask(noFog, knowledge, kRev, tRev, authorizedBuildings, buildingRevision, built)
+        cachedTerrainMask = CachedTerrainMask(noFog, knowledge, kRev, tRev, authorizedBuildings, buildingRevision, pzRev, built)
         return built
     }
 
@@ -344,16 +358,16 @@ internal class PlayerObservationProjector(
         vision: VisionSnapshot?,
         rememberedBuildings: List<FogBuildingGhost>,
         visibleIds: Set<String>,
+        playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask?,
     ): List<FogBuildingGhost> {
-        if (vision == null || rememberedBuildings.isEmpty()) {
-            return FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
-        }
+        if (vision == null || rememberedBuildings.isEmpty()) return FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
+        val activePz = playableZoneMask?.takeIf { !it.isFullOpen }
         var hidden: ArrayList<FogBuildingGhost>? = null
         for (i in 0 until rememberedBuildings.size) {
             val ghost = rememberedBuildings[i]
+            if (activePz != null && !activePz.isPlayableWorldPoint(ghost.position.x, ghost.position.y, tileWidth, tileHeight)) continue
             if (ghost.buildingUnitId !in visibleIds && !isVisible(vision, ghost.position)) {
-                val list = hidden ?: ArrayList<FogBuildingGhost>(rememberedBuildings.size).also { hidden = it }
-                list.add(ghost)
+                (hidden ?: ArrayList<FogBuildingGhost>(rememberedBuildings.size).also { hidden = it }).add(ghost)
             }
         }
         return hidden?.let { Collections.unmodifiableList(it) } ?: FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS
@@ -385,6 +399,7 @@ internal class PlayerObservationProjector(
         cohortMissions: List<CohortMissionSummary> = emptyList(),
         ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
         cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
+        playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
     ): PlayerObservation {
         fun filterEvents(events: List<Event>): List<Event> {
             if (events.isEmpty()) return emptyList()
@@ -449,7 +464,7 @@ internal class PlayerObservationProjector(
             }
             owned ?: emptyList()
         }
-        val terrainMask = resolveAuthorizedTerrainMask(knowledge, buildingRevision, authorizedBuildings)
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, buildingRevision, authorizedBuildings, playableZoneMask)
         val aiRev = ++aiDirectRevision
         return PlayerObservation(
             sampleId = "${worldId}:$playerId:${if (hasAdvanced) "step$stepIndex" else "initial"}:${vision?.epoch ?: 0L}:ai$aiRev",
@@ -474,10 +489,12 @@ internal class PlayerObservationProjector(
             authorizedTerrain = terrainMask,
             constructionBlueprints = ownBlueprints,
             destroyedBuildings = ownDestroyed,
-            fogBuildingGhosts = filterHiddenFogGhosts(vision, rememberedBuildings, visibleIds),
+            fogBuildingGhosts = filterHiddenFogGhosts(vision, rememberedBuildings, visibleIds, playableZoneMask),
             cohortMissions = cohortMissions,
             ownUnitCohortMissionIds = ownUnitCohortMissionIds,
             cohortMissionEvents = cohortMissionEvents,
+            subWorldId = subWorldId,
+            playableZone = PlayableZoneRuntime.toObservation(playableZoneMask),
         )
     }
 
@@ -490,6 +507,7 @@ internal class PlayerObservationProjector(
         val observation = frame.current
         val vision = frame.vision
         val knowledge = frame.knowledge
+        val pzRev = frame.playableZoneMask?.revision ?: -1L
         val cached = cachedObservation
         if (cached?.source === observation &&
             cached.committed === frame.committed &&
@@ -501,6 +519,7 @@ internal class PlayerObservationProjector(
             cached.key.destroyedBuildingRevision == frame.destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == frame.cohortMissionRevision &&
+            cached.key.playableZoneRevision == pzRev &&
             cached.key.matchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -559,15 +578,15 @@ internal class PlayerObservationProjector(
         val factoryQueues = projectFactoryQueues(observation, visible, includeAllSpectatorQueues)
         val playerUpgrades = projectUpgradeQueues(observation, visible, includeAllSpectatorQueues)
         val matchOutcome = observation.matchOutcome
-        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings)
+        val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings, frame.playableZoneMask)
         val ownBlueprints = frame.ownBlueprints
         val ownDestroyed = frame.ownDestroyedBuildings
-        val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids)
+        val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids, frame.playableZoneMask)
         val cachedKey = cached?.key
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
-            frame.fogBuildingGhostRevision, frame.cohortMissionRevision,
+            frame.fogBuildingGhostRevision, frame.cohortMissionRevision, pzRev,
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
             ownBlueprints, ownDestroyed, hiddenFogGhosts,
@@ -585,6 +604,7 @@ internal class PlayerObservationProjector(
             cachedKey.destroyedBuildingRevision == key.destroyedBuildingRevision &&
             cachedKey.fogBuildingGhostRevision == key.fogBuildingGhostRevision &&
             cachedKey.cohortMissionRevision == key.cohortMissionRevision &&
+            cachedKey.playableZoneRevision == key.playableZoneRevision &&
             cachedKey.balance == key.balance &&
             cachedKey.credits == key.credits &&
             cachedKey.matchOutcome == key.matchOutcome &&
@@ -604,6 +624,8 @@ internal class PlayerObservationProjector(
             cohortMissions = frame.ownCohortMissions,
             ownUnitCohortMissionIds = frame.ownUnitCohortMissionIds,
             cohortMissionEvents = ownCohortMissionEvents,
+            subWorldId = subWorldId,
+            playableZone = PlayableZoneRuntime.toObservation(frame.playableZoneMask),
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
@@ -620,13 +642,24 @@ internal class PlayerObservationProjector(
             val allUnits = observation.units
             val out = ArrayList<UnitObservation>(allUnits.size)
             val hasNativePlacements = frame.nativeTransportPlacements.isNotEmpty()
+            val activePz = frame.playableZoneMask?.takeIf { !it.isFullOpen }
+            val allById = if (activePz != null) {
+                HashMap<String, UnitObservation>(allUnits.size * 2).also { m ->
+                    for (i in 0 until allUnits.size) m[allUnits[i].unitId] = allUnits[i]
+                }
+            } else null
             for (i in 0 until allUnits.size) {
                 val u = allUnits[i]
                 if (u.carriedBy != null) continue
+                if (filterBySubWorld && u.worldId != subWorldId) continue
                 val pos = if (hasNativePlacements && u.unitId in frame.nativeTransportPlacements) {
                     Transport.queryPosition(u.position, true, map)
                 } else {
                     u.position
+                }
+                if (activePz != null) {
+                    val parentPos = u.attachment?.parentUnitId?.let { allById?.get(it)?.position } ?: pos
+                    if (!activePz.isPlayableWorldPoint(parentPos.x, parentPos.y, tileWidth, tileHeight)) continue
                 }
                 if (isVisible(vision, pos)) out.add(u)
             }
@@ -749,6 +782,7 @@ internal class PlayerObservationProjector(
     ): ProjectileProjectionResult {
         val projectedEvents = rawProjectileEvents.mapNotNull { event ->
             val value = event.projectile
+            if (filterBySubWorld && value.worldId != subWorldId) return@mapNotNull null
             if ((!value.alwaysVisibleInFog && !isVisible(vision, value.position)) ||
                 value.lightning?.let { !isVisible(vision, it.end) } == true ||
                 value.beam?.let { !isVisible(vision, it.end) } == true
@@ -768,6 +802,7 @@ internal class PlayerObservationProjector(
         }
         return projectileProjection.project(
             observation.projectiles.filter {
+                (!filterBySubWorld || it.worldId == subWorldId) &&
                 (it.alwaysVisibleInFog || isVisible(vision, it.position)) &&
                     (it.lightning?.let { line -> isVisible(vision, line.end) } ?: true) &&
                     (it.beam?.let { line -> isVisible(vision, line.end) } ?: true)
@@ -881,42 +916,20 @@ internal class PlayerObservationProjector(
 
         private val GLOBAL_MATCH_EVENT_KINDS = setOf("player-surrendered", "player-eliminated", "match-ended")
         private val BLUEPRINT_OWNER_ONLY_EVENT_KINDS = setOf(
-            "blueprint-placed",
-            "blueprint-cancelled",
-            "blueprint-invalidated-fog",
-            "blueprint-expedited",
+            "blueprint-placed", "blueprint-cancelled", "blueprint-invalidated-fog", "blueprint-expedited",
         )
         private const val DESTROYED_RECORD_ERASED_EVENT_KIND = "destroyed-record-erased"
         private val OWNER_ONLY_EVENT_KINDS = setOf(
-            "construction-unavailable",
-            "construction-insufficient-funds",
-            "construction-queue-full",
-            "maintenance-completed",
-            "movement-nearest-reached",
-            "submarine-surface-requested",
-            "submarine-dive-requested",
-            "amphibious-fly-requested",
-            "amphibious-dive-requested",
-            "unit-loaded",
-            "unload-started",
-            "unload-cancelled",
-            "loading-cancelled",
-            "unload-blocked",
-            "hold-position-enabled",
+            "construction-unavailable", "construction-insufficient-funds", "construction-queue-full",
+            "maintenance-completed", "movement-nearest-reached", "submarine-surface-requested",
+            "submarine-dive-requested", "amphibious-fly-requested", "amphibious-dive-requested",
+            "unit-loaded", "unload-started", "unload-cancelled", "loading-cancelled",
+            "unload-blocked", "hold-position-enabled",
         )
         private val COMBAT_CANONICAL_EVENT_KINDS = setOf(
-            "projectile-fired",
-            "unit-damaged",
-            "shield-damaged",
-            "unit-died",
-            "production-queued",
-            "production-cancelled",
-            "production-refunded",
-            "unit-produced",
-            "upgrade-queued",
-            "upgrade-cancelled",
-            "upgrade-completed",
-            "upgrade-refunded",
+            "projectile-fired", "unit-damaged", "shield-damaged", "unit-died",
+            "production-queued", "production-cancelled", "production-refunded", "unit-produced",
+            "upgrade-queued", "upgrade-cancelled", "upgrade-completed", "upgrade-refunded",
         )
     }
 }

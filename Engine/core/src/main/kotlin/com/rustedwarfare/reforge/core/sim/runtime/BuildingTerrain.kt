@@ -187,17 +187,26 @@ internal class BuildingTerrain private constructor(
         fun initial(input: Scenario): BuildingTerrain? {
             val buildings = input.units.filter { input.unitDefinitions.getValue(it.typeId).building != null }
             if (buildings.isEmpty() && input.unitDefinitions.values.none { it.builder != null || it.groundHeight != null }) return null
+            val rawTerrainMap = if (input.map.playableZoneMask != null && !input.map.playableZoneMask.isFullOpen) {
+                input.map.withPlayableZoneMask(null)
+            } else {
+                input.map
+            }
+            val validationCells = linkedSetOf<Pair<Int, Int>>()
             val cells = linkedSetOf<Pair<Int, Int>>()
             val placementCells = linkedSetOf<Pair<Int, Int>>()
             for (unit in buildings) {
                 val definition = input.unitDefinitions.getValue(unit.typeId)
                 val bld = checkNotNull(definition.building)
-                val fpCells = placementCells(input.map, definition, unit.position, cells)
-                cells += fpCells
-                if (bld.placementFootprint == bld.footprint) {
-                    placementCells += fpCells
-                } else {
-                    placementCells += footprint(input.map, unit.position, bld.placementFootprint, bld.anchor, clipToMap = true)
+                val fpCells = placementCells(rawTerrainMap, definition, unit.position, validationCells)
+                validationCells += fpCells
+                if (PlayableZoneRuntime.isPositionPlayable(unit.position, input.map)) {
+                    cells += fpCells
+                    if (bld.placementFootprint == bld.footprint) {
+                        placementCells += fpCells
+                    } else {
+                        placementCells += footprint(input.map, unit.position, bld.placementFootprint, bld.anchor, clipToMap = true)
+                    }
                 }
             }
             for (unit in input.units) {
@@ -205,7 +214,7 @@ internal class BuildingTerrain private constructor(
                 if (definition.building != null || definition.movement.type == MovementType.AIR) continue
                 val cell = MapBounds.cell(unit.position.x, input.map.tileWidth, input.map.widthTiles) to
                     MapBounds.cell(unit.position.y, input.map.tileHeight, input.map.heightTiles)
-                if (cell in cells) fail("Initial mobile unit center must be outside live building cost")
+                if (cell in validationCells) fail("Initial mobile unit center must be outside live building cost")
             }
             return BuildingTerrain(input.map, cells, placementCells, computeMaxHalfExtent(input.unitDefinitions.values))
         }

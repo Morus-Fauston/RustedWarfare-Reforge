@@ -58,6 +58,7 @@ internal interface InGameShortcutHost {
     fun closeInMatchSettings()
     fun toggleMinimapColorMode() = Unit
     fun jumpToRecentAlert(): Boolean = false
+    fun cycleSubWorld(delta: Int): Boolean = false
     fun selectRate(rate: OfflineRate, generation: Long) {
         stepClock.setRate(rate)
         notifyHudDirty()
@@ -248,6 +249,12 @@ internal class InGameShortcutRouter(
                     }
                     if (keycode == Input.Keys.BACKSPACE) {
                         if (host.jumpToRecentAlert()) return true
+                    }
+                    if ((keycode == Input.Keys.PAGE_UP || keycode == Input.Keys.PAGE_DOWN) &&
+                        !host.stepClock.isPaused && !host.messageStreamState.historyOpen && !host.hasActiveShellModal()
+                    ) {
+                        val worldDelta = if (keycode == Input.Keys.PAGE_DOWN) 1 else -1
+                        if (host.cycleSubWorld(worldDelta)) return true
                     }
                     if (altPressedProvider() && keycode == Input.Keys.F) {
                         host.toggleMinimapColorMode()

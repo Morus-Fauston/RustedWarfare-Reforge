@@ -33,9 +33,18 @@ internal class LocalMatchState(private val host: OfflineSandboxHost, private var
     fun saveDue(step: Long) = periodicSave != null && shouldAutosave(step, ended = false, leaving = false)
 
     fun write(output: CheckpointWriter, camera: MapCamera, live: SandboxSession) {
-        val view = SavedView(camera, live.selectionController.snapshotGroups(), actionNumber,
-            live.localPlayerId.takeUnless { live.isAllAiSpectator }, live.spectatorViewPlayerId,
-            live.orderDispatcher.queuedUnloads())
+        val cameras = LinkedHashMap(live.snapshotWorldCameras())
+        cameras[live.activeWorldId] = camera
+        val view = SavedView(
+            camera = camera,
+            groups = live.selectionController.snapshotGroups(),
+            actionNumber = actionNumber,
+            localPlayerId = live.localPlayerId.takeUnless { live.isAllAiSpectator },
+            spectatorViewPlayerId = live.spectatorViewPlayerId,
+            unloads = live.orderDispatcher.queuedUnloads(),
+            activeWorldId = live.activeWorldId,
+            worldCameras = cameras,
+        )
         output.writeWorld(host.context, view.attachment(), host)
     }
 }
@@ -75,7 +84,7 @@ internal class MatchSaves(
     private val maps = entries.associateBy { it.id }
     private val rules = SaveRequirements(ReforgeVersion.DISPLAY_VERSION, pack.content) { id ->
         val entry = maps[id]
-        entry != null && (entry.tmxPath?.let { Files.isRegularFile(it) } ?: (entry.catalogSceneId != null))
+        entry != null && (entry.tmxPath?.let { Files.isRegularFile(it) || Files.isDirectory(it) } ?: (entry.catalogSceneId != null))
     }
 
     fun scan() = files.scan(rules)
@@ -122,10 +131,37 @@ internal class MatchSaves(
                     val entry = requireNotNull(ScenarioCatalog.byId(config.catalogSceneId))
                     catalogLaunch(entry, defs, config).scenario
                 } else {
-                    TmxSkirmishScenarioBuilder.build(requireNotNull(config.tmxPath), defs,
+                    val mapPath = requireNotNull(config.tmxPath)
+                    val built = TmxSkirmishScenarioBuilder.build(mapPath, defs,
                         originalDirectory, config.mapDisplayName, config).scenario
+                    val name = mapPath.fileName?.toString().orEmpty()
+                    if (name.endsWith(".map", ignoreCase = true) || name.equals("map.json", ignoreCase = true) || Files.isDirectory(mapPath)) {
+                        val pkgRes = ContentLoader.loadMapPackage(mapPath)
+                        if (
+                            pkgRes is ContentResult.Success && (
+                                pkgRes.value.worlds.size > 1 ||
+                                    pkgRes.value.defaultWorldId != com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID ||
+                                    pkgRes.value.worlds.any { it.wakeOnEnter }
+                                )
+                        ) {
+                            val pkg = pkgRes.value
+                            val subWorlds = pkg.worlds.map { sw ->
+                                com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
+                                    worldId = sw.id,
+                                    map = if (sw.id == pkg.defaultWorldId) built.map else sw.map,
+                                    wakeOnEnter = sw.wakeOnEnter,
+                                    displayName = sw.rulesOverride["title"],
+                                )
+                            }
+                            built.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                        } else built
+                    } else built
                 }
-                val restored = readWorld(template.map, template.unitDefinitions)
+                val restored = if (template.subWorlds.isNotEmpty()) {
+                    readWorld(template.subWorlds.associate { it.worldId to it.map }, template.defaultWorldId, template.unitDefinitions)
+                } else {
+                    readWorld(template.map, template.unitDefinitions)
+                }
                 pending = restored
                 require(restored.host != null && restored.scenario.scenarioId == template.scenarioId)
                 val view = SavedView.read(requireNotNull(restored.attachment))

@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.content.LoadedMapPackage
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.content.isDeployableBuildingForm
@@ -162,6 +163,32 @@ data class UnitSpawn(
     val pacifistShowcase: Boolean = false,
     val exhibitionHoldPosition: Boolean = false,
     val exhibitionKeepAlive: Boolean = false,
+    val worldId: String? = null,
+)
+
+/**
+ * Authoritative sub-world entry in a multi-world [Scenario] (`ADR-031` / `ENG-P039-003`).
+ * All sub-worlds share player seats, diplomacy, economy/production ledgers, and authoritative
+ * `stepIndex`, while strictly isolating terrain, buildings, spatial buckets, flow fields, and fog.
+ */
+data class ScenarioSubWorld(
+    val worldId: String,
+    val map: MapDefinition,
+    val wakeOnEnter: Boolean = false,
+    val displayName: String? = null,
+)
+
+/**
+ * Bidirectional or directional strip-region transfer binding evaluated at step end with spatial
+ * hysteresis deadzone protection (`ENG-P039-003`). Feeds into the unified B-wave centroid trigger bus.
+ */
+data class RegionTransferLink(
+    val linkId: String,
+    val sourceWorldId: String,
+    val sourceObjectName: String,
+    val targetWorldId: String,
+    val targetObjectName: String,
+    val deadzoneTiles: Double = SandboxCommands.DEFAULT_TP_DEADZONE_TILES,
 )
 
 data class Scenario(
@@ -179,7 +206,64 @@ data class Scenario(
     val maintenanceContract: MaintenanceContract? = null,
     val nukesEnabled: Boolean = true,
     val matchRulesContract: MatchRulesContract? = null,
-)
+    val subWorlds: List<ScenarioSubWorld> = emptyList(),
+    val defaultWorldId: String = DEFAULT_SUB_WORLD_ID,
+) {
+    val isMultiWorld: Boolean
+        get() = subWorlds.size > 1
+
+    fun effectiveSubWorlds(): List<ScenarioSubWorld> =
+        if (subWorlds.isNotEmpty()) subWorlds
+        else listOf(ScenarioSubWorld(defaultWorldId, map, wakeOnEnter = false))
+
+    fun subWorld(worldId: String): ScenarioSubWorld? =
+        if (subWorlds.isEmpty()) {
+            if (worldId == defaultWorldId) ScenarioSubWorld(defaultWorldId, map, wakeOnEnter = false) else null
+        } else {
+            subWorlds.firstOrNull { it.worldId == worldId }
+        }
+
+    fun mapForWorld(worldId: String): MapDefinition =
+        requireNotNull(subWorld(worldId)) { "Unknown sub-world '$worldId'" }.map
+
+    companion object {
+        const val DEFAULT_SUB_WORLD_ID: String = "main"
+
+        fun fromMapPackage(
+            scenarioId: String,
+            mapPackage: LoadedMapPackage,
+            unitDefinitions: Map<String, UnitDefinition>,
+            players: List<Player>,
+            units: List<UnitSpawn>,
+            coordinateModel: CoordinateModel,
+            timeModel: TimeModel,
+            movementContract: MovementContract?,
+            automaticVision: KnowledgeRules? = null,
+            combatContract: CombatContract? = null,
+            economyContract: EconomyContract? = null,
+            maintenanceContract: MaintenanceContract? = null,
+            nukesEnabled: Boolean = true,
+            matchRulesContract: MatchRulesContract? = null,
+        ): Scenario = Scenario(
+            scenarioId = scenarioId,
+            map = mapPackage.defaultSubWorld.map,
+            unitDefinitions = unitDefinitions,
+            players = players,
+            units = units,
+            coordinateModel = coordinateModel,
+            timeModel = timeModel,
+            movementContract = movementContract,
+            automaticVision = automaticVision,
+            combatContract = combatContract,
+            economyContract = economyContract,
+            maintenanceContract = maintenanceContract,
+            nukesEnabled = nukesEnabled,
+            matchRulesContract = matchRulesContract,
+            subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter, it.rulesOverride["title"]) },
+            defaultWorldId = mapPackage.defaultWorldId,
+        )
+    }
+}
 
 data class EconomyContract(val initialBalances: Map<String, Long>)
 

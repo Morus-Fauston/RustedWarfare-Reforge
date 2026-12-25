@@ -257,6 +257,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 UUID.randomUUID().toString().replace("-", ""),
                 host.world,
                 append = append,
+                worldId = host.activeWorldId,
             )
         }
         if (clearSelectionOnSingle && checkNotNull(owner.lastCommandBatch).accepted > 0) host.clearSelection()
@@ -331,6 +332,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 actorPlayerId = host.localPlayerId,
                 placements = placements,
                 world = host.world,
+                worldId = host.activeWorldId,
             ),
         )
     }
@@ -350,6 +352,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 areaMin = areaMin,
                 areaMax = areaMax,
                 world = host.world,
+                worldId = host.activeWorldId,
             ),
         )
         val selBp = host.selectedBlueprintId
@@ -373,6 +376,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 builderUnitIds = builderUnitIds,
                 world = host.world,
                 append = append,
+                worldId = host.activeWorldId,
             ),
         )
     }
@@ -394,6 +398,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 areaMax = areaMax,
                 forceBaseTier = forceBaseTier,
                 world = host.world,
+                worldId = host.activeWorldId,
             ),
         )
     }
@@ -413,6 +418,7 @@ internal class MatchProductionAndConstructionDispatcher(
                 areaMin = areaMin,
                 areaMax = areaMax,
                 world = host.world,
+                worldId = host.activeWorldId,
             ),
         )
     }

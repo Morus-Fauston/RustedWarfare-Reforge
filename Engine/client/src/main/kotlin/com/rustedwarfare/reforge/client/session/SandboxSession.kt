@@ -56,7 +56,21 @@ class SandboxSession(
         }
 
     private val commandWorld = context.world
-    private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence) { nextStep }
+    internal val multiWorldState: MultiWorldSessionState = MultiWorldSessionState(this.scenario)
+    private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence, activeWorldIdProvider = { multiWorldState.activeWorldId }) { nextStep }
+
+    val activeWorldId: String get() = multiWorldState.activeWorldId
+    val isMultiWorld: Boolean get() = multiWorldState.isMultiWorld
+    val subWorldIds: List<String> get() = multiWorldState.worldOrder
+    val activeWorldRevision: Long get() = multiWorldState.activeWorldRevision
+    val ownUnitsPresenceRevision: Long get() = multiWorldState.ownUnitsPresenceRevision
+    val activeMapDefinition: com.rustedwarfare.reforge.core.content.MapDefinition get() = multiWorldState.activeMap()
+    internal var onActiveWorldChanged: ((previousWorldId: String, targetWorldId: String, focusPosition: Position?) -> Unit)? = null
+    internal val refreshFrameAfterWorldSwitch: () -> Unit = {
+        orderRipples.clear()
+        menuObservation = null
+        publishFrame()
+    }
 
     val lastSandboxReceipt: SandboxCommandReceipt? get() = cheatsBridge.lastSandboxReceipt
     val sandboxCommandFeedback: String get() = cheatsBridge.sandboxCommandFeedback
@@ -178,7 +192,7 @@ class SandboxSession(
     internal val diagnosticScene: DiagnosticFrameScene
         get() = diagnosticTracker.updateAndProjectPlayer(observation)
     internal val debugMap: com.rustedwarfare.reforge.core.content.MapDefinition
-        get() = scenario.map
+        get() = activeMapDefinition
 
     private val actionCatalogue = ActionCatalogue(
         definitions = this.scenario.unitDefinitions,
@@ -263,6 +277,8 @@ class SandboxSession(
             override val isPostMatchFullMapReplay: Boolean get() = this@SandboxSession.isPostMatchFullMapReplay
             override val isAllAiSpectator: Boolean get() = this@SandboxSession.isAllAiSpectator
             override val spectatorViewPlayerId: String? get() = this@SandboxSession.spectatorViewPlayerId
+            override val activeWorldId: String get() = this@SandboxSession.activeWorldId
+            override val isMultiWorld: Boolean get() = this@SandboxSession.isMultiWorld
             override val localPlayerId: String get() = this@SandboxSession.localPlayerId
             override val scenario: Scenario get() = this@SandboxSession.scenario
             override val renderResources: SandboxRenderResources get() = this@SandboxSession.renderResources
@@ -270,6 +286,14 @@ class SandboxSession(
             override val frame: SandboxFrame get() = this@SandboxSession.frame
             override val observation: PlayerObservation get() = this@SandboxSession.observation
             override val evidence: ClientEvidence get() = this@SandboxSession.evidence
+            override fun ownUnitsAcrossSubWorlds(): Map<String, OwnedUnitWorldLocator>? =
+                if (this@SandboxSession.isMultiWorld && !this@SandboxSession.isAllAiSpectator) {
+                    multiWorldState.allOwnUnitsAcrossWorlds()
+                } else null
+            override fun resolveRemoteGroupChase(memberIds: Collection<String>): RemoteGroupChaseTarget? =
+                multiWorldState.resolveRemoteGroupChase(memberIds, this@SandboxSession.activeWorldId)
+            override fun switchActiveWorldForGroupChase(targetWorldId: String, focusPosition: Position): Boolean =
+                this@SandboxSession.switchActiveWorld(targetWorldId, focusPosition)
             override fun isControllable(unit: UnitObservation): Boolean = controllable(unit)
             override fun isAlliedPlayer(otherPlayerId: String): Boolean = this@SandboxSession.isAlliedPlayer(otherPlayerId)
             override fun isBuilding(typeId: String): Boolean = this@SandboxSession.isBuilding(typeId)
@@ -318,6 +342,8 @@ class SandboxSession(
             override val isOpen: Boolean get() = this@SandboxSession.isOpen
             override val localPlayerId: String get() = this@SandboxSession.localPlayerId
             override val scenario: Scenario get() = this@SandboxSession.scenario
+            override val activeWorldId: String get() = this@SandboxSession.activeWorldId
+            override val activeMap: com.rustedwarfare.reforge.core.content.MapDefinition get() = this@SandboxSession.activeMapDefinition
             override val world: WorldHandle get() = context.world
             override val frame: SandboxFrame get() = this@SandboxSession.frame
             override val observation: PlayerObservation get() = this@SandboxSession.observation
@@ -452,10 +478,13 @@ class SandboxSession(
                 catalogAutoDrive.issueOrders(context)
             }
             restoredView?.let { orderDispatcher.restoreUnloads(it.unloads) }
+            if (isMultiWorld && !isAllAiSpectator && isOpen) {
+                multiWorldState.refreshOwnUnitsAcrossWorlds(context.observeOwnUnitsAcrossSubWorlds(context.world, localPlayerId))
+            }
             val initial = makeFrame()
             latestFrame = initial
             diagnosticTracker.ingestPlayer(initial.observation)
-            capture("initial")
+            if (evidence.capturesObservations) evidence.recordObservation("initial", observation)
         } catch (failure: Exception) {
             // A restored host stays with its SavedGame until construction succeeds.
             if (restored == null) preserveFailure(failure) { commandHost.close() }
@@ -511,49 +540,12 @@ class SandboxSession(
     override fun canCancelConstruction(): Boolean = orderDispatcher.canCancelConstruction()
     fun cancelConstruction(): ActionResult? = orderDispatcher.cancelConstruction()
 
-    override fun stockpileCapacity(typeId: String): Int? {
-        val def = scenario.unitDefinitions[typeId] ?: return null
-        def.nuclearSilo?.kind?.let { kind ->
-            return when (kind) {
-                com.rustedwarfare.reforge.core.content.NuclearSiloKind.LAUNCHER -> 4
-                com.rustedwarfare.reforge.core.content.NuclearSiloKind.INTERCEPTOR -> 12
-            }
-        }
-        def.customActions?.actions?.firstOrNull { it.ammoProduction != null }?.ammoProduction?.let {
-            return it.queueLimit
-        }
-        if (def.attachmentModule?.interception != null) {
-            return 12
-        }
-        return null
-    }
-
-    override fun siteConstructionPrice(typeId: String): Long? {
-        val def = scenario.unitDefinitions[typeId] ?: return null
-        return def.siteConstruction?.price
-            ?: def.construction?.price
-            ?: def.build?.price
-            ?: scenario.maintenanceContract?.basePrices?.get(typeId)
-    }
-
+    override fun stockpileCapacity(typeId: String): Int? = MultiWorldSessionHelpers.stockpileCapacity(scenario, typeId)
+    override fun siteConstructionPrice(typeId: String): Long? = MultiWorldSessionHelpers.siteConstructionPrice(scenario, typeId)
     override fun isAfterburnBoosted(typeId: String): Boolean =
         scenario.unitDefinitions[typeId]?.afterburn?.boostedForm == typeId
-
-    override fun bunkerDeployedState(typeId: String): Boolean? {
-        val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
-        if (actions.any { it.name == "undeploy" && it.visible }) return true
-        if (actions.any { it.name == "deploy" && it.visible }) return false
-        return null
-    }
-
-    override fun nautilusSurfaceState(typeId: String): Boolean? {
-        val actions = scenario.unitDefinitions[typeId]?.customActions?.actions ?: return null
-        if (typeId.startsWith("nautilusSubmarine")) {
-            if (actions.any { it.name == "dive" && it.visible }) return true
-            if (actions.any { it.name == "surface" && it.visible }) return false
-        }
-        return null
-    }
+    override fun bunkerDeployedState(typeId: String): Boolean? = MultiWorldSessionHelpers.bunkerDeployedState(scenario, typeId)
+    override fun nautilusSurfaceState(typeId: String): Boolean? = MultiWorldSessionHelpers.nautilusSurfaceState(scenario, typeId)
 
     override fun isBuilding(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.building != null
     override fun hasMaintainerInSelection(): Boolean = orderDispatcher.hasSelectedMaintainer()
@@ -723,7 +715,7 @@ class SandboxSession(
                 else observation.events.lastOrNull()?.let { feedback = it.kind }
             }
         }
-        capture("step")
+        if (evidence.capturesObservations) evidence.recordObservation("step", observation)
     }
 
     fun select(position: Position) = selectionController.select(position, SelectionMode.REPLACE)
@@ -761,7 +753,7 @@ class SandboxSession(
     internal val orderDispatcherForExtensions: MatchOrderDispatcher get() = orderDispatcher
 
     internal val mapTileSizeForView: Pair<Int, Int>
-        get() = scenario.map.tileWidth to scenario.map.tileHeight
+        get() = activeMapDefinition.tileWidth to activeMapDefinition.tileHeight
 
     fun selectDeployedUnit(unitId: String): Boolean = selectionController.selectDeployedUnit(unitId)
 
@@ -825,7 +817,7 @@ class SandboxSession(
         if (isAllAiSpectator) {
             return ActionResult.Rejected(action.actionId, SimulationError("spectator-readonly", "Spectator mode is read-only"))
         }
-        if (!deferPublish) capture("before-action")
+        if (!deferPublish && evidence.capturesObservations) evidence.recordObservation("before-action", observation)
         val result = when {
             moveGroup == null -> context.submit(action)
             action is MoveAction -> context.submitGroupMove(action, moveGroup)
@@ -841,36 +833,35 @@ class SandboxSession(
         }
         rejectedFeedback = result is ActionResult.Rejected
         evidence.record("action") { SessionInspectionAndBlueprintFacade.actionEvidencePayload(action, result) }
-        if (!deferPublish) capture("after-action")
+        if (!deferPublish && evidence.capturesObservations) evidence.recordObservation("after-action", observation)
         return result
     }
 
-    private fun capture(phase: String) {
-        if (evidence.capturesObservations) evidence.recordObservation(phase, observation)
-    }
-
     private fun makeFrame(): SandboxFrame {
+        val wid = activeWorldId
         val view = when {
             isAllAiSpectator -> {
                 val targetSeat = activeSpectatorViewPlayerId
                 if (targetSeat == null) {
-                    context.observeSpectatorFullMap(context.world, null)
+                    context.observeSpectatorFullMap(context.world, null, wid)
                 } else {
-                    context.observePlayer(context.world, targetSeat)
+                    context.observePlayer(context.world, targetSeat, wid)
                 }
             }
             isPostMatchFullMapReplay && context.observe().matchOutcome?.isFinished == true -> {
-                context.observePostMatchFullMap(context.world, localPlayerId)
+                context.observePostMatchFullMap(context.world, localPlayerId, wid)
             }
             else -> {
-                context.observePlayer(context.world, localPlayerId)
+                context.observePlayer(context.world, localPlayerId, wid)
             }
         }
-        val map = scenario.map
+        val map = activeMapDefinition
         val knowledge = view.knowledge
-        val ground = if (knowledge == null) staticGroundGids else null
+        val ground = if (knowledge == null) {
+            if (wid == scenario.defaultWorldId) staticGroundGids else map.groundGids
+        } else null
         val previous = latestFrame
-        if (previous != null && previous.hasSameTerrainBacking(map.widthTiles, map.heightTiles, knowledge, ground)) {
+        if (previous != null && previous.hasSameTerrainBacking(map.widthTiles, map.heightTiles, knowledge, ground, wid)) {
             return previous.withObservation(view)
         }
         return SandboxFrame.fromAuthorized(view, map.widthTiles, map.heightTiles, knowledge, ground)
@@ -878,10 +869,14 @@ class SandboxSession(
 
     private fun publishFrame() {
         val observeStart = System.nanoTime()
+        if (isMultiWorld && !isAllAiSpectator && isOpen) {
+            multiWorldState.refreshOwnUnitsAcrossWorlds(context.observeOwnUnitsAcrossSubWorlds(context.world, localPlayerId))
+        }
         val next = makeFrame()
         latestFrame = next
         publishedFrameCount++
-        if (selectionController.reconcile(next.observation, next.unitsById)) {
+        val ownAcross = if (isMultiWorld && !isAllAiSpectator) multiWorldState.allOwnUnitsAcrossWorlds() else null
+        if (selectionController.reconcile(next.observation, next.unitsById, ownAcross)) {
             feedback = "No selection"
         }
         lastPublishFrameNanos += (System.nanoTime() - observeStart).coerceAtLeast(0L)
@@ -896,12 +891,14 @@ class SandboxSession(
     override fun close() {
         if (!isOpen) return
         try {
-            capture("before-close")
+            if (evidence.capturesObservations) evidence.recordObservation("before-close", observation)
         } finally {
             commandHost.close()
             cheatsBridge.clear()
             orderDispatcher.clear()
             isOpen = false
+            multiWorldState.clear()
+            onActiveWorldChanged = null
             selectionController.clearAll()
             latestFrame = null
             diagnosticTracker.reset()

@@ -24,12 +24,24 @@ internal data class ManagedFile(
     val map: MapDefinition? = null,
 )
 
-internal fun managedFiles(root: Path, suffix: String): List<Path> {
-    if (!Files.isDirectory(root, NOFOLLOW_LINKS) || root.toRealPath() != root) return emptyList()
+internal fun managedFiles(root: Path, vararg suffixes: String): List<Path> {
+    if (suffixes.isEmpty() || !Files.isDirectory(root, NOFOLLOW_LINKS) || root.toRealPath() != root) return emptyList()
     return Files.newDirectoryStream(root, "import-*").use { entries ->
         entries.filter { Files.isDirectory(it, NOFOLLOW_LINKS) && it.toRealPath() == it }.mapNotNull { dir ->
             Files.newDirectoryStream(dir).use { files ->
-                files.singleOrNull { it.fileName.toString().endsWith(suffix) && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                files.singleOrNull { candidate ->
+                    val name = candidate.fileName.toString()
+                    val matched = suffixes.any { s -> name.endsWith(s, ignoreCase = true) }
+                    if (!matched) {
+                        false
+                    } else if (Files.isRegularFile(candidate, NOFOLLOW_LINKS)) {
+                        true
+                    } else {
+                        name.endsWith(".map", ignoreCase = true) &&
+                            Files.isDirectory(candidate, NOFOLLOW_LINKS) &&
+                            Files.isRegularFile(candidate.resolve("map.json"), NOFOLLOW_LINKS)
+                    }
+                }
             }
         }.sortedByDescending { Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }
     }
@@ -44,6 +56,7 @@ internal class ManagedFileImport(
     private val contentIds: Set<String> = emptySet(),
     private val resourceIds: Set<String> = emptySet(),
     private val inspectResource: (Path) -> PreparedImagePack = checkResource,
+    private val mapIds: Set<String> = emptySet(),
 ) {
     fun receive(source: ExternalDocument): ManagedFile {
         ManagedArchive.checkName(source.name)
@@ -52,7 +65,8 @@ internal class ManagedFileImport(
         try {
             val payload = Files.createDirectory(work.resolve("payload"))
             val checked = when (source.name.substringAfterLast('.', "").lowercase()) {
-                "rwmod", "zip" -> pack(source, work, payload)
+                "rwmod", "zip" -> pack(source, root, work, payload)
+                "map" -> mapPackage(source, root, work, payload)
                 "tmx" -> map(source, payload)
                 "rwrereplay" -> {
                     val file = payload.resolve("match.rwrereplay")
@@ -81,10 +95,18 @@ internal class ManagedFileImport(
         }
     }
 
-    private fun pack(source: ExternalDocument, work: Path, payload: Path): ManagedFile {
+    private fun pack(source: ExternalDocument, root: Path, work: Path, payload: Path): ManagedFile {
         val archive = work.resolve("source.zip")
         copy(source.open(), archive, 128)
-        val manifest = ManagedArchive.extract(archive, payload)
+        val isZip = source.name.endsWith(".zip", ignoreCase = true)
+        val allowedManifests = if (isZip) ManagedArchive.PACK_MANIFEST_NAMES + ManagedArchive.MAP_MANIFEST_NAMES
+        else ManagedArchive.PACK_MANIFEST_NAMES
+        val manifest = ManagedArchive.extract(archive, payload, manifestNames = allowedManifests)
+        if (isZip && manifest.fileName.toString() == "map.json") {
+            removeTree(payload)
+            Files.createDirectory(payload)
+            return validateAndStageMapPackage(archive, source.name.dropLast(4), root, work, payload)
+        }
         require(Files.size(manifest) in 1..1048576)
         val loaded = ContentLoader.loadContentPack(manifest)
         if (loaded is ContentResult.Success) {
@@ -96,6 +118,70 @@ internal class ManagedFileImport(
         if (id in resourceIds) throw DuplicatePack()
         return ManagedFile(ManagedKind.RESOURCE, manifest, id)
     }
+
+    private fun mapPackage(source: ExternalDocument, root: Path, work: Path, payload: Path): ManagedFile {
+        val stem = source.name.dropLast(4)
+        ManagedArchive.checkName(stem)
+        val archive = work.resolve("source.map")
+        copy(source.open(), archive, 64)
+        return validateAndStageMapPackage(archive, stem, root, work, payload)
+    }
+
+    private fun validateAndStageMapPackage(archive: Path, rawStem: String, root: Path, work: Path, payload: Path): ManagedFile {
+        ManagedArchive.checkName(rawStem)
+        require(Files.size(archive) <= ManagedArchive.MAP_PACKAGE_MAX_BYTES)
+        val verifyStage = Files.createTempDirectory(work, "verify-map-")
+        val pkg = try {
+            val manifest = ManagedArchive.extract(
+                archive = archive,
+                stage = verifyStage,
+                maxEntries = ManagedArchive.MAP_PACKAGE_MAX_ENTRIES,
+                maxBytes = ManagedArchive.MAP_PACKAGE_MAX_BYTES,
+                manifestNames = ManagedArchive.MAP_MANIFEST_NAMES,
+            )
+            require(Files.size(manifest) in 1..1048576)
+            // Validate directly from extracted directory (single extraction, zero redundant disk unzip).
+            val loaded = ContentLoader.loadMapPackage(manifest)
+            require(loaded is ContentResult.Success) {
+                if (loaded is ContentResult.Failure) loaded.error.describe() else "Invalid .map package"
+            }
+            loaded.value
+        } finally {
+            removeTree(verifyStage)
+        }
+        val existingIds = mapIds + collectExistingManagedMapIds(root.resolve(ManagedKind.MAP.folder))
+        if (pkg.id in existingIds) throw DuplicatePack()
+        val target = payload.resolve("$rawStem.map")
+        Files.copy(archive, target)
+        return ManagedFile(ManagedKind.MAP, target, id = pkg.id, map = pkg.defaultSubWorld.map)
+    }
+
+    private fun collectExistingManagedMapIds(mapsDir: Path): Set<String> {
+        val ids = HashSet<String>()
+        for (entry in managedFiles(mapsDir, ".map")) {
+            val id = readManagedMapPackageId(entry) ?: continue
+            ids.add(id)
+        }
+        return ids
+    }
+
+    private fun readManagedMapPackageId(entry: Path): String? = runCatching {
+        val jsonText = if (Files.isDirectory(entry, NOFOLLOW_LINKS)) {
+            val manifest = entry.resolve("map.json")
+            if (!Files.isRegularFile(manifest, NOFOLLOW_LINKS) || Files.size(manifest) > 1048576L) return null
+            String(Files.readAllBytes(manifest), Charsets.UTF_8)
+        } else {
+            java.util.zip.ZipFile(entry.toFile()).use { zip ->
+                val manifestEntry = zip.entries().asSequence().firstOrNull { ze ->
+                    !ze.isDirectory && (ze.name == "map.json" || ze.name.endsWith("/map.json") && ze.name.count { it == '/' } == 1)
+                } ?: return null
+                if (manifestEntry.size > 1048576L) return null
+                zip.getInputStream(manifestEntry).use { String(it.readBytes(), Charsets.UTF_8) }
+            }
+        }
+        org.hjson.JsonValue.readJSON(jsonText).takeIf { it.isObject }
+            ?.asObject()?.get("id")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     private fun map(source: ExternalDocument, payload: Path): ManagedFile {
         val stem = source.name.dropLast(4)

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.session
+import com.rustedwarfare.reforge.core.sim.OwnedUnitWorldLocator
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.util.Collections
@@ -52,10 +53,20 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
         else Collections.unmodifiableSet(LinkedHashSet(selected))
     }
 
-    private fun updateGroupCount(index: Int, unitsById: Map<String, UnitObservation>?) {
+    private fun updateGroupCount(
+        index: Int,
+        unitsById: Map<String, UnitObservation>?,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+    ) {
         val grp = groups[index]
         val aliveCount = if (grp.isEmpty()) {
             0
+        } else if (ownUnitsAcrossWorlds != null) {
+            var count = 0
+            for (id in grp) {
+                if (id in ownUnitsAcrossWorlds) count++
+            }
+            count
         } else if (unitsById != null) {
             var count = 0
             for (id in grp) {
@@ -145,7 +156,11 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
         return true
     }
 
-    fun saveGroup(index: Int, unitsById: Map<String, UnitObservation>? = null) {
+    fun saveGroup(
+        index: Int,
+        unitsById: Map<String, UnitObservation>? = null,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+    ) {
         require(index in groups.indices)
         val grp = groups[index]
         totalGroupMembersCount -= grp.size
@@ -153,18 +168,22 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
         grp.addAll(selected)
         totalGroupMembersCount += grp.size
         lastRecalledGroup = null
-        updateGroupCount(index, unitsById)
+        updateGroupCount(index, unitsById, ownUnitsAcrossWorlds)
     }
 
     /** Appends current [selectedIds] to group [index] without clearing existing members. */
-    fun appendGroup(index: Int, unitsById: Map<String, UnitObservation>? = null) {
+    fun appendGroup(
+        index: Int,
+        unitsById: Map<String, UnitObservation>? = null,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+    ) {
         require(index in groups.indices)
         val grp = groups[index]
         val before = grp.size
         grp.addAll(selected)
         totalGroupMembersCount += (grp.size - before)
         lastRecalledGroup = null
-        updateGroupCount(index, unitsById)
+        updateGroupCount(index, unitsById, ownUnitsAcrossWorlds)
     }
 
     /**
@@ -175,6 +194,7 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
         index: Int,
         unitsById: Map<String, UnitObservation>? = null,
         appendToTarget: Boolean = false,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
     ) {
         require(index in groups.indices)
         if (selected.isNotEmpty()) {
@@ -185,15 +205,51 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
                 val before = other.size
                 if (other.removeAll(selected)) {
                     totalGroupMembersCount -= (before - other.size)
-                    updateGroupCount(g, unitsById)
+                    updateGroupCount(g, unitsById, ownUnitsAcrossWorlds)
                 }
             }
         }
         if (appendToTarget) {
-            appendGroup(index, unitsById)
+            appendGroup(index, unitsById, ownUnitsAcrossWorlds)
         } else {
-            saveGroup(index, unitsById)
+            saveGroup(index, unitsById, ownUnitsAcrossWorlds)
         }
+    }
+
+    fun hasOffWorldMembers(
+        index: Int,
+        activeWorldId: String,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>?,
+    ): Boolean {
+        if (ownUnitsAcrossWorlds == null) return false
+        require(index in groups.indices)
+        val grp = groups[index]
+        if (grp.isEmpty()) return false
+        for (id in grp) {
+            val loc = ownUnitsAcrossWorlds[id] ?: continue
+            if (loc.worldId != activeWorldId) return true
+        }
+        return false
+    }
+
+    fun isDoubleTapRecall(index: Int, additive: Boolean, currentLocalEligible: Collection<String>): Boolean {
+        require(index in groups.indices)
+        val now = clockMillis()
+        val previous = lastRecallMillis[index]
+        val withinDoubleTap = previous != null && now - previous in 0L until 700L
+        val alreadyOnSameGroup = !additive &&
+            lastRecalledGroup == index &&
+            currentLocalEligible.isNotEmpty() &&
+            selected.size == currentLocalEligible.size &&
+            currentLocalEligible.all { it in selected }
+        return withinDoubleTap || alreadyOnSameGroup
+    }
+
+    fun recordCrossWorldRecall(index: Int, selectedInTargetWorld: Collection<String>, additive: Boolean) {
+        require(index in groups.indices)
+        select(selectedInTargetWorld, if (additive) SelectionMode.ADD else SelectionMode.REPLACE)
+        lastRecallMillis[index] = clockMillis()
+        lastRecalledGroup = if (!additive && selectedInTargetWorld.isNotEmpty()) index else null
     }
 
     fun groupMembers(index: Int): Set<String> {
@@ -226,7 +282,11 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
      * Short-circuits in O(1) when neither [selected] nor any control group has members, and updates
      * cached [liveGroupCounts] in a single pass without intermediate Set/List allocations.
      */
-    fun reconcile(observation: PlayerObservation, unitsById: Map<String, UnitObservation>) {
+    fun reconcile(
+        observation: PlayerObservation,
+        unitsById: Map<String, UnitObservation>,
+        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+    ) {
         if (selected.isEmpty() && totalGroupMembersCount == 0) return
 
         if (selected.isNotEmpty()) {
@@ -271,9 +331,12 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
                     val removedByEvent = hasRemovalEvents && events.any { ev ->
                         ev.unitId == id && (ev.kind == "building-reclaimed" || ev.kind == "construction-cancelled")
                     }
-                    if ((unit != null && !unit.alive) || removedByEvent) {
+                    val deadAcrossWorlds = ownUnitsAcrossWorlds != null && id !in ownUnitsAcrossWorlds
+                    if ((unit != null && !unit.alive) || removedByEvent || deadAcrossWorlds) {
                         iter.remove()
                         totalGroupMembersCount--
+                    } else if (ownUnitsAcrossWorlds != null) {
+                        if (id in ownUnitsAcrossWorlds) aliveCount++
                     } else if (unit != null && unit.alive) {
                         aliveCount++
                     }
