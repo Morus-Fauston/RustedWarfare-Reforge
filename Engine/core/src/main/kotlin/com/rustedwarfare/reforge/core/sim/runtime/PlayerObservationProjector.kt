@@ -75,6 +75,7 @@ internal class PlayerObservationProjector(
         val cohortMissionRevision: Long,
         val playableZoneRevision: Long,
         val extras: PlayerObservationProjectorExtras.ProjectedExtras,
+        val worldTexts: List<WorldTextObservation>,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -555,11 +556,14 @@ internal class PlayerObservationProjector(
         val ownBlueprints = frame.ownBlueprints
         val ownDestroyed = frame.ownDestroyedBuildings
         val hiddenFogGhosts = filterHiddenFogGhosts(vision, frame.rememberedBuildings, ids, frame.playableZoneMask)
+        val worldTexts = PlayerObservationProjectorExtras.projectWorldTexts(
+            subWorldId, map, knowledge, frame.playableZoneMask, frame.extras,
+        )
         val cachedKey = cached?.key
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
-            frame.fogBuildingGhostRevision, frame.cohortMissionRevision, pzRev, frame.extras,
+            frame.fogBuildingGhostRevision, frame.cohortMissionRevision, pzRev, frame.extras, worldTexts,
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
             ownBlueprints, ownDestroyed, hiddenFogGhosts,
@@ -605,6 +609,8 @@ internal class PlayerObservationProjector(
             objectives = frame.extras.objectives,
             alliedPlayerIds = frame.extras.alliedPlayerIds,
             forbiddenBuildTypes = frame.extras.forbiddenBuildTypes,
+            worldTexts = worldTexts,
+            screenTexts = frame.extras.screenTexts,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result

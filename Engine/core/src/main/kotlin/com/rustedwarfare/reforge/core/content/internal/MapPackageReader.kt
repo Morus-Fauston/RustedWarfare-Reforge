@@ -142,6 +142,7 @@ internal object MapPackageReader {
         }
         val mapRulesOverride = parseRulesOverride(fields["rulesOverride"], manifestPath, "map.json")
         val previewAsset = readOptionalPreview(root, fields["preview"], manifestPath)
+        val scriptSources = MapPackageScriptScanner.collectScripts(root, manifestPath)
 
         val privateAssets = LinkedHashMap<String, MapPackageBinaryAsset>()
         val (tilesetSpecs, tilesetDefinitions) = parseTilesets(root, fields["tilesets"], manifestPath, privateAssets)
@@ -222,6 +223,7 @@ internal object MapPackageReader {
                 initialZones = initialZones,
                 mapProperties = mergedProps,
                 backgroundColor = backgroundColor,
+                scriptSources = if (worldId == defaultWorld) scriptSources else emptyMap(),
             )
 
             loadedWorlds.add(
@@ -259,6 +261,7 @@ internal object MapPackageReader {
             rulesOverride = mapRulesOverride,
             previewImage = previewAsset,
             privateAssets = privateAssets,
+            scripts = scriptSources,
         )
     }
 
@@ -272,6 +275,7 @@ internal object MapPackageReader {
         initialZones: List<String>,
         mapProperties: Map<String, String>,
         backgroundColor: String?,
+        scriptSources: Map<String, String> = emptyMap(),
     ): MapDefinition {
         val cellCount = width * height
         val groundLayer = decodedTiles.visualLayers.first { it.kind == MapVisualLayerKind.GROUND }
@@ -333,6 +337,7 @@ internal object MapPackageReader {
             backgroundColor = backgroundColor,
             mapObjects = objects,
             initialZoneNames = initialZones,
+            scriptSources = scriptSources,
         )
     }
 

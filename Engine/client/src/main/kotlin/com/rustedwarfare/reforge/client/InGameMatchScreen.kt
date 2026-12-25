@@ -184,7 +184,7 @@ internal class InGameMatchScreen(
     )
 
     private val actorFactory = InGameMatchActorFactory(this)
-    private val renderPipeline = InGameMatchRenderPipeline(this)
+    internal val renderPipeline = InGameMatchRenderPipeline(this)
     internal val lifecycleController = InGameMatchLifecycleController(this)
 
     internal fun clearTouchPreviewIfReady() {

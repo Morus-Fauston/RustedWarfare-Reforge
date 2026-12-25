@@ -428,6 +428,198 @@ internal object WorldPrimitiveParserAdvanced {
         return WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.Outcome(kind, target))
     }
 
+    fun parseText(text: String, tokens: List<WorldPrimitiveParser.Token>): WorldPrimitiveParseResult {
+        fun reject(code: String, pos: Int) = WorldPrimitiveParseResult.Rejected(code, pos)
+        fun at(index: Int) = tokens[index].startIndex + 1
+        if (tokens.size < 4) return reject("missing-argument", text.length + 1)
+        return when (tokens[1].text.lowercase()) {
+            "world" -> parseWorldText(text, tokens)
+            "screen" -> parseScreenText(text, tokens)
+            else -> reject("invalid-text-mode", at(1))
+        }
+    }
+
+    private fun parseWorldText(text: String, tokens: List<WorldPrimitiveParser.Token>): WorldPrimitiveParseResult {
+        fun reject(code: String, pos: Int) = WorldPrimitiveParseResult.Rejected(code, pos)
+        fun at(index: Int) = tokens[index].startIndex + 1
+        return when (tokens[2].text.lowercase()) {
+            "clear" -> {
+                if (tokens.size < 4) return reject("missing-argument", text.length + 1)
+                val id = tokens[3].text
+                if (id != "*" && !IDENTIFIER.matches(id)) return reject("invalid-text-id", at(3))
+                var worldId: String? = null
+                if (tokens.size == 5) {
+                    val opt = tokens[4].text
+                    if (opt.startsWith("world=", ignoreCase = true)) {
+                        val w = opt.substring(6)
+                        if (!OBJECT_NAME.matches(w)) return reject("invalid-sub-world", at(4))
+                        worldId = w
+                    } else if (OBJECT_NAME.matches(opt)) {
+                        worldId = opt
+                    } else {
+                        return reject("unexpected-argument", at(4))
+                    }
+                } else if (tokens.size > 5) {
+                    return reject("unexpected-argument", at(5))
+                }
+                WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.WorldTextClear(id, worldId))
+            }
+            "set" -> {
+                if (tokens.size < 6) return reject("missing-argument", text.length + 1)
+                val id = tokens[3].text
+                if (!IDENTIFIER.matches(id)) return reject("invalid-text-id", at(3))
+                val locTok = tokens[4].text
+                val target: WorldTextTargetSpec
+                val bodyStart: Int
+                if (locTok.startsWith('@')) {
+                    val ref = WorldPrimitiveParser.parseObjectRef(locTok, requireAtPrefix = true)
+                        ?: return reject("invalid-object-ref", at(4))
+                    target = WorldTextTargetSpec.AnchorObject(ref)
+                    bodyStart = 5
+                } else {
+                    val firstNum = parseFiniteDouble(locTok)
+                    if (firstNum != null) {
+                        if (tokens.size < 7) return reject("missing-argument", text.length + 1)
+                        val y = parseFiniteDouble(tokens[5].text) ?: return reject("invalid-number", at(5))
+                        target = WorldTextTargetSpec.Coordinates(null, Position(firstNum, y))
+                        bodyStart = 6
+                    } else if (tokens.size >= 8 && OBJECT_NAME.matches(locTok) &&
+                        parseFiniteDouble(tokens[5].text) != null && parseFiniteDouble(tokens[6].text) != null
+                    ) {
+                        val wx = checkNotNull(parseFiniteDouble(tokens[5].text))
+                        val wy = checkNotNull(parseFiniteDouble(tokens[6].text))
+                        target = WorldTextTargetSpec.Coordinates(locTok, Position(wx, wy))
+                        bodyStart = 7
+                    } else {
+                        return reject("invalid-text-target", at(4))
+                    }
+                }
+                var visibility = com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility.FOG
+                var colorSpec: String? = null
+                var scale = 1.0
+                var offsetY = 0.0
+                val bodyParts = ArrayList<String>()
+                for (i in bodyStart until tokens.size) {
+                    val tok = tokens[i]
+                    if (!tok.wasQuoted) {
+                        val eq = tok.text.indexOf('=')
+                        if (eq > 0) {
+                            val k = tok.text.substring(0, eq).lowercase()
+                            val v = tok.text.substring(eq + 1)
+                            when (k) {
+                                "visibility" -> {
+                                    visibility = com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility.fromWireName(v)
+                                        ?: return reject("invalid-text-visibility", at(i))
+                                    continue
+                                }
+                                "color" -> {
+                                    if (com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseColorSpec(v) == null) {
+                                        return reject("invalid-text-color", at(i))
+                                    }
+                                    colorSpec = v
+                                    continue
+                                }
+                                "scale" -> {
+                                    scale = parseFiniteDouble(v)?.takeIf { it > 0.0 }
+                                        ?: return reject("invalid-text-scale", at(i))
+                                    continue
+                                }
+                                "offsety", "offset_y" -> {
+                                    offsetY = parseFiniteDouble(v) ?: return reject("invalid-number", at(i))
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                    bodyParts.add(if (tok.wasQuoted) tok.text else unescapeNewlines(tok.text))
+                }
+                val body = bodyParts.joinToString(" ").trim()
+                if (body.isEmpty()) return reject("missing-argument", text.length + 1)
+                WorldPrimitiveParseResult.Parsed(
+                    WorldPrimitiveCommand.WorldTextSet(
+                        id = id,
+                        target = target,
+                        text = body,
+                        visibility = visibility,
+                        colorSpec = colorSpec,
+                        scale = scale,
+                        offsetY = offsetY,
+                    ),
+                )
+            }
+            else -> reject("invalid-text-operation", at(2))
+        }
+    }
+
+    private fun parseScreenText(text: String, tokens: List<WorldPrimitiveParser.Token>): WorldPrimitiveParseResult {
+        fun reject(code: String, pos: Int) = WorldPrimitiveParseResult.Rejected(code, pos)
+        fun at(index: Int) = tokens[index].startIndex + 1
+        return when (tokens[2].text.lowercase()) {
+            "clear" -> {
+                if (tokens.size < 4) return reject("missing-argument", text.length + 1)
+                if (tokens.size > 4) return reject("unexpected-argument", at(4))
+                val id = tokens[3].text
+                if (id != "*" && !IDENTIFIER.matches(id)) return reject("invalid-text-id", at(3))
+                WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.ScreenTextClear(id))
+            }
+            "set" -> {
+                if (tokens.size < 6) return reject("missing-argument", text.length + 1)
+                val id = tokens[3].text
+                if (!IDENTIFIER.matches(id)) return reject("invalid-text-id", at(3))
+                val anchor = com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor.fromWireName(tokens[4].text)
+                    ?: return reject("invalid-text-anchor", at(4))
+                var audience: AudienceSpec = AudienceSpec.All
+                var colorSpec: String? = null
+                var priority = 0
+                val bodyParts = ArrayList<String>()
+                for (i in 5 until tokens.size) {
+                    val tok = tokens[i]
+                    if (!tok.wasQuoted) {
+                        val eq = tok.text.indexOf('=')
+                        if (eq > 0) {
+                            val k = tok.text.substring(0, eq).lowercase()
+                            val v = tok.text.substring(eq + 1)
+                            when (k) {
+                                "audience" -> {
+                                    audience = parseAudience(v) ?: return reject("invalid-audience", at(i))
+                                    continue
+                                }
+                                "color" -> {
+                                    if (com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseColorSpec(v) == null) {
+                                        return reject("invalid-text-color", at(i))
+                                    }
+                                    colorSpec = v
+                                    continue
+                                }
+                                "priority" -> {
+                                    priority = v.toIntOrNull() ?: return reject("invalid-number", at(i))
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                    bodyParts.add(if (tok.wasQuoted) tok.text else unescapeNewlines(tok.text))
+                }
+                val body = bodyParts.joinToString(" ").trim()
+                if (body.isEmpty()) return reject("missing-argument", text.length + 1)
+                WorldPrimitiveParseResult.Parsed(
+                    WorldPrimitiveCommand.ScreenTextSet(
+                        id = id,
+                        anchor = anchor,
+                        text = body,
+                        audience = audience,
+                        colorSpec = colorSpec,
+                        priority = priority,
+                    ),
+                )
+            }
+            else -> reject("invalid-text-operation", at(2))
+        }
+    }
+
+    private fun unescapeNewlines(raw: String): String =
+        if ("\\n" in raw) raw.replace("\\n", "\n") else raw
+
     fun parseAudience(raw: String): AudienceSpec? {
         val t = raw.trim()
         if (t.equals("all", ignoreCase = true) || t == "*") return AudienceSpec.All

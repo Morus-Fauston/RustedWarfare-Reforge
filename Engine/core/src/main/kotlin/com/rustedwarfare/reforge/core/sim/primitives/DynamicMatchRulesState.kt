@@ -7,6 +7,11 @@ import com.rustedwarfare.reforge.core.sim.ObjectiveStatus
 import com.rustedwarfare.reforge.core.sim.Player
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.economy.MatchRuleEngine
+import com.rustedwarfare.reforge.core.sim.text.RichTextParser
+import com.rustedwarfare.reforge.core.sim.text.ScreenTextDisplayTable
+import com.rustedwarfare.reforge.core.sim.text.ScreenTextEntry
+import com.rustedwarfare.reforge.core.sim.text.SubWorldTextDisplayTable
+import com.rustedwarfare.reforge.core.sim.text.WorldTextEntry
 import java.util.Collections
 
 /** Audience selector for `msg` and `camera` authoritative primitives (`ENG-P040-002`). */
@@ -36,12 +41,16 @@ internal class DynamicMatchRulesState(
         private set
     var objectivesRevision: Long = 0L
         private set
+    var textDisplayRevision: Long = 0L
+        private set
     private var effectiveTeamByPlayerId: LinkedHashMap<String, String?>? = null
     private var disabledAiPlayers: LinkedHashSet<String>? = null
     private var enabledAiPlayers: LinkedHashSet<String>? = null
     private var globalDisableAiOverride: Boolean? = null
     private var forbiddenBuildByScope: LinkedHashMap<String, LinkedHashSet<String>>? = null
     private var objectivesMap: LinkedHashMap<String, ObjectiveEntry>? = null
+    private var screenTextTable: ScreenTextDisplayTable = ScreenTextDisplayTable.EMPTY
+    private var worldTextTablesByWorldId: LinkedHashMap<String, SubWorldTextDisplayTable>? = null
     var nextMessageId: Long = 1L
         private set
 
@@ -49,12 +58,15 @@ internal class DynamicMatchRulesState(
         diplomacyRevision == 0L &&
             forbidBuildRevision == 0L &&
             objectivesRevision == 0L &&
+            textDisplayRevision == 0L &&
             effectiveTeamByPlayerId == null &&
             disabledAiPlayers == null &&
             enabledAiPlayers == null &&
             globalDisableAiOverride == null &&
             forbiddenBuildByScope == null &&
             objectivesMap == null &&
+            screenTextTable === ScreenTextDisplayTable.EMPTY &&
+            worldTextTablesByWorldId == null &&
             nextMessageId == 1L
 
     fun fork(): DynamicMatchRulesState {
@@ -63,6 +75,7 @@ internal class DynamicMatchRulesState(
         copy.diplomacyRevision = diplomacyRevision
         copy.forbidBuildRevision = forbidBuildRevision
         copy.objectivesRevision = objectivesRevision
+        copy.textDisplayRevision = textDisplayRevision
         effectiveTeamByPlayerId?.let { copy.effectiveTeamByPlayerId = LinkedHashMap(it) }
         disabledAiPlayers?.let { copy.disabledAiPlayers = LinkedHashSet(it) }
         enabledAiPlayers?.let { copy.enabledAiPlayers = LinkedHashSet(it) }
@@ -75,6 +88,15 @@ internal class DynamicMatchRulesState(
             if (dst.isNotEmpty()) copy.forbiddenBuildByScope = dst
         }
         objectivesMap?.let { copy.objectivesMap = LinkedHashMap(it) }
+        copy.screenTextTable = screenTextTable.fork()
+        worldTextTablesByWorldId?.let { src ->
+            val dst = LinkedHashMap<String, SubWorldTextDisplayTable>(src.size * 2)
+            for ((wid, tbl) in src) {
+                val forked = tbl.fork()
+                if (forked !== SubWorldTextDisplayTable.EMPTY) dst[wid] = forked
+            }
+            if (dst.isNotEmpty()) copy.worldTextTablesByWorldId = dst
+        }
         copy.nextMessageId = nextMessageId
         return copy
     }
@@ -252,7 +274,7 @@ internal class DynamicMatchRulesState(
     fun setObjective(id: String, status: ObjectiveStatus, text: String) {
         check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
         val map = objectivesMap ?: LinkedHashMap<String, ObjectiveEntry>().also { objectivesMap = it }
-        map[id] = ObjectiveEntry(id = id, status = status, text = text)
+        map[id] = ObjectiveEntry(id = id, status = status, text = text, spans = RichTextParser.parseLenient(text))
         objectivesRevision++
     }
 
@@ -294,9 +316,63 @@ internal class DynamicMatchRulesState(
                 channel = channel,
                 text = text,
                 durationTicks = durationTicks.coerceAtLeast(1),
+                spans = RichTextParser.parseLenient(text),
             ),
         )
     }
+
+    fun putWorldText(worldId: String, entry: WorldTextEntry, map: com.rustedwarfare.reforge.core.content.MapDefinition?): String? {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        val tables = worldTextTablesByWorldId ?: LinkedHashMap<String, SubWorldTextDisplayTable>().also {
+            worldTextTablesByWorldId = it
+        }
+        val tbl = tables.getOrPut(worldId) { SubWorldTextDisplayTable() }
+        val err = tbl.put(entry, map)
+        if (err == null) textDisplayRevision++
+        return err
+    }
+
+    fun clearWorldText(worldId: String, idOrWildcard: String, map: com.rustedwarfare.reforge.core.content.MapDefinition?): Int {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        val tables = worldTextTablesByWorldId ?: LinkedHashMap<String, SubWorldTextDisplayTable>().also {
+            worldTextTablesByWorldId = it
+        }
+        val tbl = tables.getOrPut(worldId) { SubWorldTextDisplayTable() }
+        val removed = tbl.clear(idOrWildcard, map)
+        if (removed > 0 || idOrWildcard == "*") textDisplayRevision++
+        return removed
+    }
+
+    fun worldTextTableFor(worldId: String): SubWorldTextDisplayTable =
+        worldTextTablesByWorldId?.get(worldId) ?: SubWorldTextDisplayTable.EMPTY
+
+    fun worldTextTablesSnapshot(): Map<String, SubWorldTextDisplayTable> {
+        val src = worldTextTablesByWorldId ?: return emptyMap()
+        if (src.isEmpty()) return emptyMap()
+        val copy = LinkedHashMap<String, SubWorldTextDisplayTable>(src.size * 2)
+        for ((wid, tbl) in src) copy[wid] = tbl.fork()
+        return Collections.unmodifiableMap(copy)
+    }
+
+    fun putScreenText(entry: ScreenTextEntry): String? {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        if (screenTextTable === ScreenTextDisplayTable.EMPTY) {
+            screenTextTable = ScreenTextDisplayTable()
+        }
+        val err = screenTextTable.put(entry)
+        if (err == null) textDisplayRevision++
+        return err
+    }
+
+    fun clearScreenText(idOrWildcard: String): Int {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        if (screenTextTable === ScreenTextDisplayTable.EMPTY) return 0
+        val removed = screenTextTable.clear(idOrWildcard)
+        if (removed > 0) textDisplayRevision++
+        return removed
+    }
+
+    fun screenTextValues(): Collection<ScreenTextEntry> = screenTextTable.values()
 
     fun matchesAudience(input: Scenario, audience: AudienceSpec, viewerPlayerId: String?): Boolean {
         return when (audience) {

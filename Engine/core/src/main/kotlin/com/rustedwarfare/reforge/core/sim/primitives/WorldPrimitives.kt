@@ -78,6 +78,10 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.Message -> WorldPrimitivesAdvanced.executeMessage(context, command, stepIndex)
             is WorldPrimitiveCommand.Objective -> WorldPrimitivesAdvanced.executeObjective(context, command, stepIndex)
             is WorldPrimitiveCommand.Outcome -> WorldPrimitivesAdvanced.executeOutcome(context, command, stepIndex)
+            is WorldPrimitiveCommand.WorldTextSet -> WorldPrimitivesAdvanced.executeWorldTextSet(context, command, stepIndex, defaultSubWorldId)
+            is WorldPrimitiveCommand.WorldTextClear -> WorldPrimitivesAdvanced.executeWorldTextClear(context, command, stepIndex, defaultSubWorldId)
+            is WorldPrimitiveCommand.ScreenTextSet -> WorldPrimitivesAdvanced.executeScreenTextSet(context, command, stepIndex)
+            is WorldPrimitiveCommand.ScreenTextClear -> WorldPrimitivesAdvanced.executeScreenTextClear(context, command, stepIndex)
             is WorldPrimitiveCommand.TriggerDebug -> {
                 // FRONTIER-STUB: replaced by ENG-P040-006
                 rejected("trigger-runtime-not-installed")

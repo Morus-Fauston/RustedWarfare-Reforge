@@ -398,6 +398,8 @@ class PlayerObservation internal constructor(
     objectives: List<ObjectiveEntry> = emptyList(),
     alliedPlayerIds: Set<String> = emptySet(),
     forbiddenBuildTypes: Set<String> = emptySet(),
+    worldTexts: List<WorldTextObservation> = emptyList(),
+    screenTexts: List<ScreenTextObservation> = emptyList(),
 ) {
     val tileDeltas: List<TileCellDeltaObservation> =
         if (tileDeltas.isEmpty()) emptyList() else immutable(tileDeltas)
@@ -409,6 +411,10 @@ class PlayerObservation internal constructor(
         if (alliedPlayerIds.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(alliedPlayerIds))
     val forbiddenBuildTypes: Set<String> =
         if (forbiddenBuildTypes.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(forbiddenBuildTypes))
+    val worldTexts: List<WorldTextObservation> =
+        if (worldTexts.isEmpty()) emptyList() else immutable(worldTexts)
+    val screenTexts: List<ScreenTextObservation> =
+        if (screenTexts.isEmpty()) emptyList() else immutable(screenTexts)
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
     val factoryQueues: List<FactoryQueueObservation> = immutable(factoryQueues)

@@ -26,6 +26,7 @@ import com.rustedwarfare.reforge.client.session.movementCollisionForView
 internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) {
     private val battlefieldClipScratch = Rectangle()
     private val battlefieldAreaScratch = Rectangle()
+    internal val worldTextOverlay = WorldTextOverlayRenderer()
 
     fun renderBattlefieldAndChrome(
         batch: SpriteBatch,
@@ -185,6 +186,28 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             shapes.end()
             g.drawEngineeringFx(shapes, current.frame, deltaSec = frameDt, paused = simFrozen)
             g.drawFlameEffects(shapes, current.frame)
+            val worldTexts = current.observation.worldTexts
+            if (worldTexts.isNotEmpty() && screen.actorsInitialized) {
+                val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
+                val boldFont = screen.fontsProvider()?.keyBold
+                val white = screen.hudOverlay.skin.getRegion("white")
+                batch.begin()
+                worldTextOverlay.draw(
+                    batch = batch,
+                    white = white,
+                    bodyFont = bodyFont,
+                    boldFont = boldFont,
+                    projection = g.projection,
+                    theme = screen.uiThemeProvider.currentTheme(),
+                    worldTexts = worldTexts,
+                    battlefieldWidth = battlefieldWidth,
+                    battlefieldHeight = battlefieldHeight,
+                )
+                batch.end()
+            } else if (worldTexts.isEmpty()) {
+                worldTextOverlay.lastDrawnBoundsForTest.clear()
+                worldTextOverlay.lastDrawnScalesForTest.clear()
+            }
             if (profilingMatchFrame) screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_ENTITIES, System.nanoTime() - entStart)
         } finally {
             ScissorStack.popScissors()

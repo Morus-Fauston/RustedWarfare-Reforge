@@ -195,6 +195,35 @@ sealed interface WorldPrimitiveCommand {
         val target: String? = null,
     ) : WorldPrimitiveCommand
 
+    data class WorldTextSet(
+        val id: String,
+        val target: WorldTextTargetSpec,
+        val text: String,
+        val visibility: com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility =
+            com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility.FOG,
+        val colorSpec: String? = null,
+        val scale: Double = 1.0,
+        val offsetY: Double = 0.0,
+    ) : WorldPrimitiveCommand
+
+    data class WorldTextClear(
+        val idOrWildcard: String,
+        val worldId: String? = null,
+    ) : WorldPrimitiveCommand
+
+    data class ScreenTextSet(
+        val id: String,
+        val anchor: com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor,
+        val text: String,
+        val audience: AudienceSpec = AudienceSpec.All,
+        val colorSpec: String? = null,
+        val priority: Int = 0,
+    ) : WorldPrimitiveCommand
+
+    data class ScreenTextClear(
+        val idOrWildcard: String,
+    ) : WorldPrimitiveCommand
+
     /**
      * // FRONTIER-STUB: replaced by ENG-P040-006
      */
@@ -202,6 +231,11 @@ sealed interface WorldPrimitiveCommand {
         val operation: String,
         val triggerId: String? = null,
     ) : WorldPrimitiveCommand
+}
+
+sealed interface WorldTextTargetSpec {
+    data class Coordinates(val worldId: String?, val position: Position) : WorldTextTargetSpec
+    data class AnchorObject(val ref: MapObjectRef) : WorldTextTargetSpec
 }
 
 enum class OrderKind {

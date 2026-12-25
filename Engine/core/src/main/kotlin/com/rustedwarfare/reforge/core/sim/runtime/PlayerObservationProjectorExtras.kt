@@ -14,7 +14,9 @@ import com.rustedwarfare.reforge.core.sim.FogBuildingGhostMemory
 import com.rustedwarfare.reforge.core.sim.ObjectiveEntry
 import com.rustedwarfare.reforge.core.sim.Observation
 import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.ScreenTextObservation
 import com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation
+import com.rustedwarfare.reforge.core.sim.WorldTextObservation
 import com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState
 import com.rustedwarfare.reforge.core.sim.primitives.ScopedAuthoritativeMessage
 import com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable
@@ -60,14 +62,42 @@ internal class PlayerObservationFrame(
  * [PlayerObservationProjector] remains under the 950-line gate.
  */
 internal object PlayerObservationProjectorExtras {
-    data class ProjectedExtras(
+    class ProjectedExtras(
         val tileDeltaRevision: Long,
         val tileDeltas: List<TileCellDeltaObservation>,
         val authoritativeMessages: List<AuthoritativeMessageObservation>,
         val objectives: List<ObjectiveEntry>,
         val alliedPlayerIds: Set<String>,
         val forbiddenBuildTypes: Set<String>,
-    )
+        val screenTexts: List<ScreenTextObservation> = emptyList(),
+        val textDisplayRevision: Long = 0L,
+        val worldTextTables: Map<String, com.rustedwarfare.reforge.core.sim.text.SubWorldTextDisplayTable> = emptyMap(),
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ProjectedExtras) return false
+            return tileDeltaRevision == other.tileDeltaRevision &&
+                textDisplayRevision == other.textDisplayRevision &&
+                tileDeltas == other.tileDeltas &&
+                authoritativeMessages == other.authoritativeMessages &&
+                objectives == other.objectives &&
+                alliedPlayerIds == other.alliedPlayerIds &&
+                forbiddenBuildTypes == other.forbiddenBuildTypes &&
+                screenTexts == other.screenTexts
+        }
+
+        override fun hashCode(): Int {
+            var r = tileDeltaRevision.hashCode()
+            r = 31 * r + textDisplayRevision.hashCode()
+            r = 31 * r + tileDeltas.hashCode()
+            r = 31 * r + authoritativeMessages.hashCode()
+            r = 31 * r + objectives.hashCode()
+            r = 31 * r + alliedPlayerIds.hashCode()
+            r = 31 * r + forbiddenBuildTypes.hashCode()
+            r = 31 * r + screenTexts.hashCode()
+            return r
+        }
+    }
 
     val EMPTY: ProjectedExtras = ProjectedExtras(
         tileDeltaRevision = 0L,
@@ -76,6 +106,9 @@ internal object PlayerObservationProjectorExtras {
         objectives = emptyList(),
         alliedPlayerIds = emptySet(),
         forbiddenBuildTypes = emptySet(),
+        screenTexts = emptyList(),
+        textDisplayRevision = 0L,
+        worldTextTables = emptyMap(),
     )
 
     fun extrasSignature(
@@ -87,6 +120,7 @@ internal object PlayerObservationProjectorExtras {
         var h = tileDeltaRevision * 31L
         h = h * 31L + dynamicRules.diplomacyRevision
         h = h * 31L + dynamicRules.objectivesRevision
+        h = h * 31L + dynamicRules.textDisplayRevision
         h = h * 31L + (if (viewerPlayerId != null) dynamicRules.forbidBuildRevision else 0L)
         h = h * 31L + (pendingMessages.lastOrNull()?.observation?.messageId ?: 0L)
         return h
@@ -137,6 +171,42 @@ internal object PlayerObservationProjectorExtras {
         } else {
             emptySet()
         }
+        val rawScreenTexts = dynamicRules.screenTextValues()
+        val screenTexts = if (rawScreenTexts.isEmpty()) {
+            emptyList()
+        } else {
+            val filtered = ArrayList<ScreenTextObservation>(rawScreenTexts.size)
+            for (entry in rawScreenTexts) {
+                if (dynamicRules.matchesAudience(input, entry.audience, viewerPlayerId)) {
+                    filtered.add(
+                        ScreenTextObservation(
+                            id = entry.id,
+                            anchor = entry.anchor,
+                            text = entry.rawText,
+                            spans = entry.spans,
+                            colorRgb = entry.colorRgb,
+                            priority = entry.priority,
+                        ),
+                    )
+                }
+            }
+            if (filtered.size > 1) {
+                filtered.sortWith(
+                    compareBy<ScreenTextObservation> { it.anchor.ordinal }
+                        .thenByDescending { it.priority }
+                        .thenBy { it.id },
+                )
+            }
+            Collections.unmodifiableList(filtered)
+        }
+        val worldTextTables = dynamicRules.worldTextTablesSnapshot()
+        val textRev = dynamicRules.textDisplayRevision
+        if (rev == 0L && deltas.isEmpty() && messages.isEmpty() && objectives.isEmpty() &&
+            allied.isEmpty() && forbidden.isEmpty() && screenTexts.isEmpty() &&
+            textRev == 0L && worldTextTables.isEmpty()
+        ) {
+            return EMPTY
+        }
         return ProjectedExtras(
             tileDeltaRevision = rev,
             tileDeltas = deltas,
@@ -144,6 +214,63 @@ internal object PlayerObservationProjectorExtras {
             objectives = objectives,
             alliedPlayerIds = allied,
             forbiddenBuildTypes = forbidden,
+            screenTexts = screenTexts,
+            textDisplayRevision = textRev,
+            worldTextTables = worldTextTables,
         )
+    }
+
+    /**
+     * Projects visible world-space text entries for [subWorldId]:
+     * - Entries inside locked / unplayable zones are ALWAYS hidden (even when `visibility == ALWAYS`).
+     * - Entries with `visibility == FOG` require the anchor tile to be visible or explored in [knowledge].
+     */
+    fun projectWorldTexts(
+        subWorldId: String,
+        map: com.rustedwarfare.reforge.core.content.MapDefinition,
+        knowledge: KnowledgeSnapshot?,
+        playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask?,
+        extras: ProjectedExtras,
+    ): List<WorldTextObservation> {
+        val table = extras.worldTextTables[subWorldId]
+            ?: com.rustedwarfare.reforge.core.sim.text.SubWorldTextDisplayTable.EMPTY
+        val effective = table.effectiveEntries(map)
+        if (effective.isEmpty()) return emptyList()
+        val tw = map.tileWidth.toDouble()
+        val th = map.tileHeight.toDouble()
+        val w = map.widthTiles
+        val h = map.heightTiles
+        val out = ArrayList<WorldTextObservation>(effective.size)
+        for (entry in effective) {
+            val col = kotlin.math.floor(entry.position.x / tw).toInt()
+            val row = kotlin.math.floor(entry.position.y / th).toInt()
+            if (col !in 0 until w || row !in 0 until h) continue
+            if (playableZoneMask != null && !playableZoneMask.isFullOpen && !playableZoneMask.isPlayableCell(col, row)) {
+                continue
+            }
+            if (knowledge != null && entry.visibility == com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility.FOG) {
+                val idx = row * w + col
+                if (idx !in 0 until (knowledge.width * knowledge.height)) {
+                    continue
+                }
+                val cell = knowledge.cellAt(idx)
+                if (!cell.visible && cell.lastKnownBlocked == null && cell.lastKnownGroundGid == null) {
+                    continue
+                }
+            }
+            out.add(
+                WorldTextObservation(
+                    id = entry.id,
+                    position = entry.position,
+                    text = entry.rawText,
+                    spans = entry.spans,
+                    visibility = entry.visibility,
+                    colorRgb = entry.colorRgb,
+                    scale = entry.scale,
+                    offsetY = entry.offsetY,
+                ),
+            )
+        }
+        return if (out.isEmpty()) emptyList() else Collections.unmodifiableList(out)
     }
 }

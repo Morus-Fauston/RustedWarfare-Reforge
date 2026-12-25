@@ -279,9 +279,11 @@ internal class InGameHudCoordinator(
                 messageStreamState = messageFeedOverlay.streamState,
                 isMultiWorld = current.isMultiWorld,
                 sessionIdentity = System.identityHashCode(current),
+                screenTexts = obs.screenTexts,
             )
         } else if (current == null) {
             hudOverlay.tacticalBannerOverlay.reset()
+            hudOverlay.screenTextOverlay.reset()
         }
 
         val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId

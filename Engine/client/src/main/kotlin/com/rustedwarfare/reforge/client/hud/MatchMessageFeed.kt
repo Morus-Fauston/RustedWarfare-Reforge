@@ -16,6 +16,7 @@ import com.rustedwarfare.reforge.core.sim.MatchPlayerStatus
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.ProjectileAppearance
+import com.rustedwarfare.reforge.core.sim.text.StyledTextSpan
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import com.rustedwarfare.reforge.client.*
@@ -50,6 +51,7 @@ internal data class MatchFeedEntry(
     val source: MatchMessageSource,
     val senderLabel: String,
     val bodyText: String,
+    val bodySpans: List<StyledTextSpan>? = null,
     val worldJump: Position? = null,
     val category: MatchFeedCategory,
     val unitTypeIdForMerge: String? = null,
@@ -232,6 +234,7 @@ internal class MatchMessageStreamState(
         unitBaseTitle: String? = null,
         language: UiLanguage = UiStrings.currentLanguage,
         mergeTileWidth: Int = 20,
+        bodySpans: List<StyledTextSpan>? = null,
     ): MatchFeedEntry {
         // 6.0s same-zone (~6 tiles) under-attack alert cooldown coalescing (refreshes timestamp & count)
         val isUnderAttack = category == MatchFeedCategory.ALERT_BASE_UNDER_ATTACK ||
@@ -299,6 +302,7 @@ internal class MatchMessageStreamState(
             source = source,
             senderLabel = senderLabel,
             bodyText = bodyText,
+            bodySpans = bodySpans,
             worldJump = worldJump,
             category = category,
             unitTypeIdForMerge = unitTypeIdForMerge,

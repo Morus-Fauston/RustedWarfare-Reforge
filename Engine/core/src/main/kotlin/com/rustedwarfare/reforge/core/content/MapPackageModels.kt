@@ -336,12 +336,14 @@ class LoadedMapPackage(
     rulesOverride: Map<String, String>,
     val previewImage: MapPackageBinaryAsset?,
     privateAssets: Map<String, MapPackageBinaryAsset>,
+    scripts: Map<String, String> = emptyMap(),
 ) {
     val dependencies: List<String> = Collections.unmodifiableList(ArrayList(dependencies))
     val tilesets: List<MapPackageTilesetSpec> = Collections.unmodifiableList(ArrayList(tilesets))
     val worlds: List<LoadedMapSubWorld> = Collections.unmodifiableList(ArrayList(worlds))
     val rulesOverride: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(rulesOverride))
     val privateAssets: Map<String, MapPackageBinaryAsset> = Collections.unmodifiableMap(LinkedHashMap(privateAssets))
+    val scripts: Map<String, String> = if (scripts.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(scripts))
 
     private val worldsById: Map<String, LoadedMapSubWorld> =
         Collections.unmodifiableMap(worlds.associateByTo(LinkedHashMap()) { it.id })

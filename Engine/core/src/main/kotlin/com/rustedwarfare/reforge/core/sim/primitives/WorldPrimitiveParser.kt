@@ -24,11 +24,15 @@ object WorldPrimitiveParser {
         val wasQuoted: Boolean = false,
     )
 
+    private const val MAX_COMMAND_LINE_CHARS = 2048
+
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
         fun reject(code: String, position: Int, entry: Int? = null) =
             WorldPrimitiveParseResult.Rejected(code, position, entry)
 
-        if (text.length > 512) return reject("input-too-long", 513)
+        if (text.length > MAX_COMMAND_LINE_CHARS) {
+            return reject("input-too-long", MAX_COMMAND_LINE_CHARS + 1)
+        }
         val lineBreak = text.indexOfFirst { it == '\n' || it == '\r' }
         if (lineBreak >= 0) return reject("single-line-required", lineBreak + 1)
 
@@ -69,6 +73,7 @@ object WorldPrimitiveParser {
             "msg" -> WorldPrimitiveParserAdvanced.parseMessage(text, tokens)
             "objective" -> WorldPrimitiveParserAdvanced.parseObjective(text, tokens)
             "outcome" -> WorldPrimitiveParserAdvanced.parseOutcome(text, tokens)
+            "text" -> WorldPrimitiveParserAdvanced.parseText(text, tokens)
             "trigger" -> parseTrigger(text, tokens)
             else -> reject("unknown-command", at(0))
         }
@@ -586,7 +591,16 @@ object WorldPrimitiveParser {
                 while (i < n) {
                     val c = text[i]
                     if (c == '\\' && i + 1 < n) {
-                        sb.append(text[i + 1])
+                        val next = text[i + 1]
+                        sb.append(
+                            when (next) {
+                                'n' -> '\n'
+                                't' -> '\t'
+                                '\\' -> '\\'
+                                '"' -> '"'
+                                else -> next
+                            },
+                        )
                         i += 2
                     } else if (c == '"') {
                         i++

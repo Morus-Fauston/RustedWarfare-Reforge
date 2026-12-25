@@ -64,6 +64,7 @@
       "com.rustedwarfare.reforge.client.UiP004SandboxAndLoadingTest",
       "com.rustedwarfare.reforge.client.EngP040001ConsoleDoubleLockTest",
       "com.rustedwarfare.reforge.client.EngP040002CameraBannerAndDirtyTerrainTest",
+      "com.rustedwarfare.reforge.client.EngP040003ScreenTextLayoutAndFontPreloadTest",
       "com.rustedwarfare.reforge.client.UiP004SettingsAndPacksTest",
       "com.rustedwarfare.reforge.client.UiP004Phase6BAssetsAndSoundsTest",
       "com.rustedwarfare.reforge.client.CompositeIconAndQueueCollapseTest",

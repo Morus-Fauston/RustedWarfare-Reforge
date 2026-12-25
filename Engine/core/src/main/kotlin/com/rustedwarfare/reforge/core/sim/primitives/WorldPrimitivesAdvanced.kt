@@ -331,4 +331,121 @@ internal object WorldPrimitivesAdvanced {
             WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-outcome-target")
         }
     }
+
+    fun executeWorldTextSet(
+        context: SimulationContext,
+        command: WorldPrimitiveCommand.WorldTextSet,
+        stepIndex: Long,
+        defaultSubWorldId: String?,
+    ): WorldPrimitiveReceipt {
+        val root = context.rootScenario
+            ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "closed")
+        val fallbackWid = defaultSubWorldId ?: root.defaultWorldId
+        val (worldId, position) = when (val t = command.target) {
+            is WorldTextTargetSpec.AnchorObject -> {
+                when (val r = WorldTargetSelector.resolveMapObject(root, t.ref, fallbackWid)) {
+                    is MapObjectResolveResult.Error ->
+                        return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = r.code)
+                    is MapObjectResolveResult.Found -> {
+                        val c = r.resolved.definition.shape.center()
+                        r.resolved.worldId to Position(c.x, c.y)
+                    }
+                }
+            }
+            is WorldTextTargetSpec.Coordinates -> {
+                val wid = t.worldId ?: fallbackWid
+                val sw = root.subWorld(wid)
+                    ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "unknown-sub-world")
+                val mw = sw.map.widthTiles.toDouble() * sw.map.tileWidth
+                val mh = sw.map.heightTiles.toDouble() * sw.map.tileHeight
+                if (!MapBounds.contains(mw, mh, t.position, 0.0)) {
+                    return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "text-out-of-bounds")
+                }
+                wid to t.position
+            }
+        }
+        val colorRgb = command.colorSpec?.let { spec ->
+            com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseColorSpec(spec)
+                ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-text-color")
+        }
+        if (!command.scale.isFinite() || command.scale <= 0.0) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-text-scale")
+        }
+        if (!command.offsetY.isFinite()) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-number")
+        }
+        val clampedScale = command.scale.coerceIn(
+            com.rustedwarfare.reforge.core.sim.text.TextDisplayLimits.MIN_WORLD_SCALE,
+            com.rustedwarfare.reforge.core.sim.text.TextDisplayLimits.MAX_WORLD_SCALE,
+        )
+        val entry = com.rustedwarfare.reforge.core.sim.text.WorldTextEntry(
+            id = command.id,
+            position = position,
+            rawText = command.text,
+            spans = com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
+            visibility = command.visibility,
+            colorRgb = colorRgb,
+            scale = clampedScale,
+            offsetY = command.offsetY,
+        )
+        val map = context.subWorldCoordinator.scenarioViewFor(worldId).map
+        val err = context.currentStepState.ensureMutableDynamicRules().putWorldText(worldId, entry, map)
+        return if (err != null) {
+            WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = err)
+        } else {
+            WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
+        }
+    }
+
+    fun executeWorldTextClear(
+        context: SimulationContext,
+        command: WorldPrimitiveCommand.WorldTextClear,
+        stepIndex: Long,
+        defaultSubWorldId: String?,
+    ): WorldPrimitiveReceipt {
+        val root = context.rootScenario
+            ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "closed")
+        val wid = command.worldId ?: defaultSubWorldId ?: root.defaultWorldId
+        if (root.subWorld(wid) == null) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "unknown-sub-world")
+        }
+        val map = context.subWorldCoordinator.scenarioViewFor(wid).map
+        context.currentStepState.ensureMutableDynamicRules().clearWorldText(wid, command.idOrWildcard, map)
+        return WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
+    }
+
+    fun executeScreenTextSet(
+        context: SimulationContext,
+        command: WorldPrimitiveCommand.ScreenTextSet,
+        stepIndex: Long,
+    ): WorldPrimitiveReceipt {
+        val colorRgb = command.colorSpec?.let { spec ->
+            com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseColorSpec(spec)
+                ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-text-color")
+        }
+        val entry = com.rustedwarfare.reforge.core.sim.text.ScreenTextEntry(
+            id = command.id,
+            anchor = command.anchor,
+            rawText = command.text,
+            spans = com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
+            audience = command.audience,
+            colorRgb = colorRgb,
+            priority = command.priority,
+        )
+        val err = context.currentStepState.ensureMutableDynamicRules().putScreenText(entry)
+        return if (err != null) {
+            WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = err)
+        } else {
+            WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
+        }
+    }
+
+    fun executeScreenTextClear(
+        context: SimulationContext,
+        command: WorldPrimitiveCommand.ScreenTextClear,
+        stepIndex: Long,
+    ): WorldPrimitiveReceipt {
+        context.currentStepState.ensureMutableDynamicRules().clearScreenText(command.idOrWildcard)
+        return WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
+    }
 }

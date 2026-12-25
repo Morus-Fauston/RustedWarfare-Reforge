@@ -192,8 +192,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 screen.messageStreamState.clear()
                 if (screen.actorsInitialized) {
                     screen.settlementOverlay.reset()
+                    screen.hudOverlay.tacticalBannerOverlay.reset()
+                    screen.hudOverlay.screenTextOverlay.reset()
                     screen.settlementOverlay.exportRecording = screen.exportRecording.takeIf { pendingSession.recorder != null }
                 }
+                screen.renderPipeline.worldTextOverlay.clearCache()
                 screen.inMatchSettingsOpen = false
                 screen.hudMenuOpen = false
                 screen.hudCoordinator.resetDirtyCaches(clearSnapshot = true)
@@ -241,6 +244,27 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
 
     private fun preloadMatchFonts(loaded: LoadedSandbox, scenario: Scenario, pendingSession: SandboxSession) {
         screen.fontsProvider()?.let { fs ->
+            val extraText = collectPreloadGlyphs(loaded, scenario, pendingSession.seatDisplayNames.values)
+            if (extraText.isNotEmpty()) {
+                val layout = GlyphLayout()
+                layout.setText(fs.body, extraText)
+                layout.setText(fs.title, extraText)
+                layout.setText(fs.keyBold, extraText)
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * Collects unique non-control characters across unit definitions, UI strings, seat names,
+         * all sub-world `objects.json` text properties, and all `.map` `.rwcmd` script string
+         * literals so FreeType dynamic font pages pre-bake once during match `prepare` (`ENG-P040-003`).
+         */
+        internal fun collectPreloadGlyphs(
+            loaded: LoadedSandbox?,
+            scenario: Scenario,
+            seatDisplayNames: Collection<String> = emptyList(),
+        ): String {
             val extras = buildList<String> {
                 scenario.unitDefinitions.values.forEach { def ->
                     add(def.id)
@@ -249,15 +273,15 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                         add(action.actionId)
                     }
                 }
-                loaded.unitLocalizedTexts.values.forEach { loc ->
+                loaded?.unitLocalizedTexts?.values?.forEach { loc ->
                     loc.titleZh?.let(::add)
                     loc.titleEn?.let(::add)
                     loc.descriptionZh?.let(::add)
                     loc.descriptionEn?.let(::add)
                 }
-                loaded.contentPack?.pack?.name?.let(::add)
-                loaded.contentPack?.content?.openingPack?.name?.let(::add)
-                loaded.startupNotices.forEach(::add)
+                loaded?.contentPack?.pack?.name?.let(::add)
+                loaded?.contentPack?.content?.openingPack?.name?.let(::add)
+                loaded?.startupNotices?.forEach(::add)
                 for (k in listOf(
                     "menu.surrender", "surrender.title", "surrender.desc", "surrender.confirm", "surrender.cancel",
                     "settlement.victory", "settlement.defeat", "settlement.draw", "settlement.eliminated",
@@ -272,19 +296,42 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     add(UiStrings.get(k, UiLanguage.ZH))
                     add(UiStrings.get(k, UiLanguage.EN))
                 }
-                pendingSession.seatDisplayNames.values.forEach(::add)
+                seatDisplayNames.forEach(::add)
+
+                // Scan every sub-world's objects.json text props and .rwcmd script string literals.
+                val mapsToScan = if (scenario.subWorlds.isNotEmpty()) {
+                    scenario.subWorlds.map { it.map }
+                } else {
+                    listOf(scenario.map)
+                }
+                val seenMaps = java.util.IdentityHashMap<com.rustedwarfare.reforge.core.content.MapDefinition, Boolean>()
+                fun scanMap(m: com.rustedwarfare.reforge.core.content.MapDefinition) {
+                    if (seenMaps.put(m, true) != null) return
+                    for (obj in m.mapObjects) {
+                        obj.name?.let(::add)
+                        for (propVal in obj.props.values) {
+                            if (propVal is com.rustedwarfare.reforge.core.content.MapObjectPropValue.StringValue) {
+                                add(propVal.value)
+                            }
+                        }
+                    }
+                    for ((path, src) in m.scriptSources) {
+                        if (path.endsWith(".rwcmd", ignoreCase = true)) {
+                            addAll(com.rustedwarfare.reforge.core.sim.text.RichTextParser.extractRwcmdStringLiterals(src))
+                        }
+                    }
+                }
+                scanMap(scenario.map)
+                for (m in mapsToScan) scanMap(m)
             }
-            if (extras.isNotEmpty()) {
-                val uniqueChars = LinkedHashSet<Char>()
-                for (s in extras) for (c in s) if (!c.isISOControl()) uniqueChars.add(c)
-                if (uniqueChars.isNotEmpty()) {
-                    val extraText = String(uniqueChars.toCharArray())
-                    val layout = GlyphLayout()
-                    layout.setText(fs.body, extraText)
-                    layout.setText(fs.title, extraText)
-                    layout.setText(fs.keyBold, extraText)
+            if (extras.isEmpty()) return ""
+            val uniqueChars = LinkedHashSet<Char>()
+            for (s in extras) {
+                for (c in s) {
+                    if (!c.isISOControl()) uniqueChars.add(c)
                 }
             }
+            return if (uniqueChars.isEmpty()) "" else String(uniqueChars.toCharArray())
         }
     }
 

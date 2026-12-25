@@ -101,6 +101,7 @@ class MapDefinition private constructor(
     val playableZoneMask: PlayableZoneMask?,
     val isStrategicAiDisabled: Boolean,
     val tileDeltaRevision: Long = 0L,
+    val scriptSources: Map<String, String> = emptyMap(),
     @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
@@ -146,6 +147,7 @@ class MapDefinition private constructor(
         mapObjects: List<MapObjectDefinition> = emptyList(),
         initialZoneNames: List<String> = emptyList(),
         playableZoneMaskOverride: PlayableZoneMask? = null,
+        scriptSources: Map<String, String> = emptyMap(),
     ) : this(
         widthTiles = widthTiles,
         heightTiles = heightTiles,
@@ -181,6 +183,7 @@ class MapDefinition private constructor(
         playableZoneMask = playableZoneMaskOverride
             ?: PlayableZoneMask.fromInitialZones(widthTiles, heightTiles, tileWidth, tileHeight, mapObjects, initialZoneNames),
         isStrategicAiDisabled = parseStrategicAiDisabled(triggerInfo.properties, mapProperties),
+        scriptSources = if (scriptSources.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(scriptSources)),
         sharedStaticMarker = true,
     ) {
         // Validate only caller-supplied visualLayers here so empty visualLayers keeps delegating
@@ -254,6 +257,7 @@ class MapDefinition private constructor(
             playableZoneMask = playableZoneMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
             tileDeltaRevision = tileDeltaRevision,
+            scriptSources = scriptSources,
             sharedStaticMarker = true,
         ).also { derived ->
             derived.dynamicBaseMap = this
@@ -307,6 +311,7 @@ class MapDefinition private constructor(
             playableZoneMask = nextMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
             tileDeltaRevision = tileDeltaRevision,
+            scriptSources = scriptSources,
             sharedStaticMarker = true,
         )
     }
@@ -436,6 +441,7 @@ class MapDefinition private constructor(
             playableZoneMask = playableZoneMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
             tileDeltaRevision = revision,
+            scriptSources = scriptSources,
             sharedStaticMarker = true,
         )
     }
