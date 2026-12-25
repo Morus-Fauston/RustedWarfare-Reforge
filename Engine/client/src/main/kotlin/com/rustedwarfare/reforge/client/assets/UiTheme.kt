@@ -126,7 +126,12 @@ internal data class UiThemePalettes(
     val teams: List<Color>,
 ) {
     fun playerColor(slotZeroBased: Int): Color =
-        players[Math.floorMod(slotZeroBased, players.size)].cpy()
+        if (MatchPlayerColors.colorblindModeEnabled) {
+            val pal = MatchPlayerColors.COLORBLIND_PALETTE_RGB
+            MatchPlayerColors.rgbToColor(pal[Math.floorMod(slotZeroBased, pal.size)])
+        } else {
+            players[Math.floorMod(slotZeroBased, players.size)].cpy()
+        }
 
     fun teamColor(teamIndexZeroBased: Int): Color =
         teams[Math.floorMod(teamIndexZeroBased, teams.size)].cpy()

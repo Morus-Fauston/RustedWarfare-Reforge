@@ -124,7 +124,8 @@
       "com.rustedwarfare.reforge.client.MapPackageCatalogAndZeroDrawIoTest",
       "com.rustedwarfare.reforge.client.MultiWorldHudAndControlGroupChaseTest",
       "com.rustedwarfare.reforge.client.PlayableZoneCameraMinimapAndHatchTest",
-      "com.rustedwarfare.reforge.client.save.EngP039006ClientMultiWorldSaveAndReplayTest"
+      "com.rustedwarfare.reforge.client.save.EngP039006ClientMultiWorldSaveAndReplayTest",
+      "com.rustedwarfare.reforge.client.EngP041006PolishAccessibilityAndFinalGuardsTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

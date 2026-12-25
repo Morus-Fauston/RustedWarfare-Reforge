@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.client.overlay
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
@@ -9,16 +11,19 @@ import com.rustedwarfare.reforge.core.sim.ProjectileAppearance
 import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.core.sim.UnitTaskKind
 import com.rustedwarfare.reforge.core.sim.VisibleProjectile
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
-/** Instant 0-frame tactical order ground-ripple category. */
+/** Instant 0-frame tactical order ground-ripple category (`ENG-P041-006`: distinct sky-blue `PATROL`). */
 internal enum class OrderRippleKind {
     MOVE,
     ATTACK_MOVE,
+    PATROL,
     GUARD,
     RALLY,
 }
@@ -534,13 +539,59 @@ internal class BattlefieldEffectsOverlayRenderer(
             return sin(effectiveRad).toFloat() to cos(effectiveRad).toFloat()
         }
 
-        internal fun drawOrderRipples(
-            shapes: ShapeRenderer,
+        private val RIPPLE_COLOR_MOVE = Triple(0.31f, 0.91f, 0.59f) // Emerald green
+        private val RIPPLE_COLOR_ATTACK_MOVE = Triple(0.95f, 0.38f, 0.29f) // Crimson red
+        private val RIPPLE_COLOR_PATROL = Triple(0.30f, 0.78f, 1.00f) // Sky blue (distinct from amber RALLY)
+        private val RIPPLE_COLOR_GUARD = Triple(0.26f, 0.86f, 0.82f) // Teal cyan
+        private val RIPPLE_COLOR_RALLY = Triple(0.96f, 0.76f, 0.29f) // Amber gold
+
+        internal fun rippleColorRgb(kind: OrderRippleKind): Triple<Float, Float, Float> = when (kind) {
+            OrderRippleKind.MOVE -> RIPPLE_COLOR_MOVE
+            OrderRippleKind.ATTACK_MOVE -> RIPPLE_COLOR_ATTACK_MOVE
+            OrderRippleKind.PATROL -> RIPPLE_COLOR_PATROL
+            OrderRippleKind.GUARD -> RIPPLE_COLOR_GUARD
+            OrderRippleKind.RALLY -> RIPPLE_COLOR_RALLY
+        }
+
+        private fun rippleRed(kind: OrderRippleKind): Float = when (kind) {
+            OrderRippleKind.MOVE -> 0.31f
+            OrderRippleKind.ATTACK_MOVE -> 0.95f
+            OrderRippleKind.PATROL -> 0.30f
+            OrderRippleKind.GUARD -> 0.26f
+            OrderRippleKind.RALLY -> 0.96f
+        }
+
+        private fun rippleGreen(kind: OrderRippleKind): Float = when (kind) {
+            OrderRippleKind.MOVE -> 0.91f
+            OrderRippleKind.ATTACK_MOVE -> 0.38f
+            OrderRippleKind.PATROL -> 0.78f
+            OrderRippleKind.GUARD -> 0.86f
+            OrderRippleKind.RALLY -> 0.76f
+        }
+
+        private fun rippleBlue(kind: OrderRippleKind): Float = when (kind) {
+            OrderRippleKind.MOVE -> 0.59f
+            OrderRippleKind.ATTACK_MOVE -> 0.29f
+            OrderRippleKind.PATROL -> 1.00f
+            OrderRippleKind.GUARD -> 0.82f
+            OrderRippleKind.RALLY -> 0.29f
+        }
+
+        /**
+         * Renders 0-frame ground order ripples directly into the active [SpriteBatch] using the
+         * shared atlas white pixel + vertex colors (zero `ShapeRenderer` flush, zero offscreen FBO,
+         * zero per-frame heap allocation, `ENG-P041-006`).
+         */
+        internal fun drawOrderRipplesBatched(
+            batch: SpriteBatch,
+            white: TextureRegion,
             ripples: List<OrderRippleEffect>,
             projection: MapProjection,
             nowNanos: Long,
-        ) {
-            if (ripples.isEmpty()) return
+        ): Int {
+            if (ripples.isEmpty()) return 0
+            val savedColor = batch.packedColor
+            var drawnCount = 0
             for (i in 0 until ripples.size) {
                 val r = ripples[i]
                 val elapsedSec = ((nowNanos - r.createdAtNanos).coerceAtLeast(0L)) / 1_000_000_000f
@@ -552,20 +603,76 @@ internal class BattlefieldEffectsOverlayRenderer(
                 val fade = (1f - progress) * (1f - progress * 0.35f)
                 val outerRadius = (22f * (1f - progress * 0.72f)).coerceAtLeast(4f)
                 val innerRadius = (outerRadius * 0.56f).coerceAtLeast(2.5f)
-                val (cr, cg, cb) = when (r.kind) {
-                    OrderRippleKind.MOVE -> Triple(0.31f, 0.91f, 0.59f)
-                    OrderRippleKind.ATTACK_MOVE -> Triple(0.95f, 0.38f, 0.29f)
-                    OrderRippleKind.GUARD -> Triple(0.35f, 0.78f, 0.98f)
-                    OrderRippleKind.RALLY -> Triple(0.96f, 0.76f, 0.29f)
-                }
-                shapes.setColor(cr, cg, cb, (0.92f * fade).coerceIn(0f, 1f))
-                shapes.circle(cx, cy, outerRadius, 28)
-                shapes.setColor(cr, cg, cb, (0.62f * fade).coerceIn(0f, 1f))
-                shapes.circle(cx, cy, innerRadius, 20)
+                val cr = rippleRed(r.kind)
+                val cg = rippleGreen(r.kind)
+                val cb = rippleBlue(r.kind)
+
+                drawBatchedRing(batch, white, cx, cy, outerRadius, 24, 1.8f, cr, cg, cb, (0.92f * fade).coerceIn(0f, 1f))
+                drawBatchedRing(batch, white, cx, cy, innerRadius, 16, 1.3f, cr, cg, cb, (0.62f * fade).coerceIn(0f, 1f))
                 val cross = 4.5f * (1f - progress * 0.4f)
-                shapes.line(cx - cross, cy, cx + cross, cy)
-                shapes.line(cx, cy - cross, cx, cy + cross)
+                val crossAlpha = (0.88f * fade).coerceIn(0f, 1f)
+                drawBatchedLineSegment(batch, white, cx - cross, cy, cx + cross, cy, 1.5f, cr, cg, cb, crossAlpha)
+                drawBatchedLineSegment(batch, white, cx, cy - cross, cx, cy + cross, 1.5f, cr, cg, cb, crossAlpha)
+                drawnCount++
             }
+            batch.packedColor = savedColor
+            return drawnCount
+        }
+
+        private fun drawBatchedRing(
+            batch: SpriteBatch,
+            white: TextureRegion,
+            cx: Float,
+            cy: Float,
+            radius: Float,
+            segments: Int,
+            thickness: Float,
+            r: Float,
+            g: Float,
+            b: Float,
+            alpha: Float,
+        ) {
+            if (alpha <= 0.01f || radius <= 0.5f) return
+            val step = (Math.PI * 2.0) / segments
+            var prevX = cx + radius
+            var prevY = cy
+            batch.setColor(r, g, b, alpha)
+            for (s in 1..segments) {
+                val angle = s * step
+                val nx = cx + (cos(angle) * radius).toFloat()
+                val ny = cy + (sin(angle) * radius).toFloat()
+                val dx = nx - prevX
+                val dy = ny - prevY
+                val len = hypot(dx, dy)
+                if (len > 0.05f) {
+                    val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    batch.draw(white, prevX, prevY - thickness * 0.5f, 0f, thickness * 0.5f, len + 0.35f, thickness, 1f, 1f, deg)
+                }
+                prevX = nx
+                prevY = ny
+            }
+        }
+
+        private fun drawBatchedLineSegment(
+            batch: SpriteBatch,
+            white: TextureRegion,
+            x1: Float,
+            y1: Float,
+            x2: Float,
+            y2: Float,
+            thickness: Float,
+            r: Float,
+            g: Float,
+            b: Float,
+            alpha: Float,
+        ) {
+            val dx = x2 - x1
+            val dy = y2 - y1
+            val len = hypot(dx, dy)
+            if (len <= 0.05f || alpha <= 0.01f) return
+            batch.setColor(r, g, b, alpha)
+            val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+            batch.draw(white, x1, y1 - thickness * 0.5f, 0f, thickness * 0.5f, len, thickness, 1f, 1f, deg)
         }
     }
 }

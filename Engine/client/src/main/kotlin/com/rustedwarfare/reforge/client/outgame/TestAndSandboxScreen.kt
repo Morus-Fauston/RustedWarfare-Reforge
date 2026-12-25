@@ -198,6 +198,14 @@ internal class TestAndSandboxScreen(
         mapEntryProvider = { freeSandboxState.selectedMap },
         seatsProvider = { freeSandboxState.seats },
         maxSpawnsProvider = { freeSandboxState.availableSpawnCount },
+        onSpawnPointClicked = { spawnIdx ->
+            if (editable && freeSandboxState.clickSpawnPointOnPreview(spawnIdx)) {
+                soundSink.play(ClientUiSoundCue.UI_CLICK)
+                slotTableView.syncRows(forceRebuild = false)
+                onStateMutated()
+            }
+        },
+        selectedSeatIdProvider = { freeSandboxState.seats.getOrNull(freeSandboxState.effectiveSelectedSeatIndex())?.seatId },
         visualsProvider = visualsProvider,
         originalDirectoryProvider = originalDirectoryProvider,
     )
@@ -232,35 +240,26 @@ internal class TestAndSandboxScreen(
         },
     )
 
-    val freeTmxPathInput = OutGameTextInput(
+    private val pathImportBar = TestAndSandboxPathImportBar(
         skin = skin,
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
-        placeholderKey = "lobby.tmxPathPlaceholder",
-        onEnterPressed = { loadPathFromActiveInput() },
-    )
-
-    val sceneJsonPathInput = OutGameTextInput(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        placeholderKey = "sandbox.jsonPathPlaceholder",
-        onEnterPressed = { loadPathFromActiveInput() },
-    )
-
-    val loadPathButton = OutGameButton(
-        skin = skin,
-        themeProvider = themeProvider,
-        fontsProvider = fontsProvider,
-        fallbackFontProvider = fallbackFontProvider,
-        labelProvider = { UiStrings.get("common.load") },
-        variant = OutGameButton.Variant.SECONDARY,
         soundSink = soundSink,
-        clickSound = null,
-        onClick = { loadPathFromActiveInput() },
+        onToggleChanged = {
+            syncModeVisibility()
+            syncInteractiveState()
+            if (width > 0f && height > 0f) updateLayout(width, height)
+        },
+        onLoadPath = { loadPathFromActiveInput() },
     )
+    val advancedPathToggleButton: OutGameButton get() = pathImportBar.toggleButton
+    val freeTmxPathInput: OutGameTextInput get() = pathImportBar.freeTmxPathInput
+    val sceneJsonPathInput: OutGameTextInput get() = pathImportBar.sceneJsonPathInput
+    val loadPathButton: OutGameButton get() = pathImportBar.loadPathButton
+    var advancedPathImportExpanded: Boolean
+        get() = pathImportBar.expanded
+        set(value) { pathImportBar.setExpanded(value) }
 
     val rebuildButton = OutGameButton(
         skin, themeProvider, fontsProvider, fallbackFontProvider,
@@ -454,9 +453,7 @@ internal class TestAndSandboxScreen(
         panelShell.addActor(scenePreviewActor)
         tools.attach(panelShell)
         panelShell.addActor(selectMapButton)
-        panelShell.addActor(freeTmxPathInput)
-        panelShell.addActor(sceneJsonPathInput)
-        panelShell.addActor(loadPathButton)
+        pathImportBar.attachTo(panelShell)
         panelShell.addActor(primaryLaunchButton)
         panelShell.addActor(rebuildButton)
 
@@ -691,8 +688,7 @@ internal class TestAndSandboxScreen(
         scenePreviewActor.isVisible = !isFree && development
         selectMapButton.isVisible = isFree
         tools.visibility(isFree, isFree && hasShore())
-        freeTmxPathInput.isVisible = isFree
-        sceneJsonPathInput.isVisible = !isFree && development
+        pathImportBar.syncState(isFree = isFree, development = development, editable = editable)
     }
 
     private fun syncInteractiveState() {
@@ -704,9 +700,7 @@ internal class TestAndSandboxScreen(
         slotTableView.enabled = editable
         tools.enable(editable)
         selectMapButton.enabled = editable
-        freeTmxPathInput.enabled = editable
-        sceneJsonPathInput.enabled = editable
-        loadPathButton.enabled = editable
+        pathImportBar.syncState(isFree = currentMode == TestSandboxMode.FREE_SANDBOX, development = development, editable = editable)
         rebuildButton.isVisible = currentMode == TestSandboxMode.FREE_SANDBOX
         rebuildButton.enabled = rebuildButton.isVisible && editable && (canRebuild() || rebuilding())
         primaryLaunchButton.enabled = if (currentMode == TestSandboxMode.TEST_SCENES) {
@@ -854,22 +848,17 @@ internal class TestAndSandboxScreen(
         primaryLaunchButton.setBounds(rightPadX, startBtnY, if (currentMode == TestSandboxMode.FREE_SANDBOX) half + 12f else rightInnerW, startBtnH)
         rebuildButton.setBounds(rightPadX + half + 20f, startBtnY, half - 12f, startBtnH)
 
-        val pathRowH = 32f
-        val pathRowY = startBtnY + startBtnH + 10f
-        val loadBtnW = 64f
-        freeTmxPathInput.setBounds(rightPadX, pathRowY, rightInnerW - loadBtnW - 8f, pathRowH)
-        sceneJsonPathInput.setBounds(rightPadX, pathRowY, rightInnerW - loadBtnW - 8f, pathRowH)
-        loadPathButton.setBounds(rightPadX + rightInnerW - loadBtnW, pathRowY, loadBtnW, pathRowH)
+        val pathBarTopY = pathImportBar.layout(rightPadX, startBtnY + startBtnH + 8f, rightInnerW)
 
         val previewTopY = shellH - 42f
         if (currentMode == TestSandboxMode.FREE_SANDBOX) {
             val selectMapBtnH = 34f
-            val selectMapBtnY = pathRowY + pathRowH + 8f
+            val selectMapBtnY = pathBarTopY + 8f
             selectMapButton.setBounds(rightPadX, selectMapBtnY, half, selectMapBtnH)
             val previewBottomY = tools.layout(rightPadX, selectMapBtnY, half, selectMapBtnH)
             freePreviewActor.setBounds(rightPadX, previewBottomY, rightInnerW, max(48f, previewTopY - previewBottomY))
         } else {
-            val previewBottomY = pathRowY + pathRowH + 12f
+            val previewBottomY = pathBarTopY + 10f
             scenePreviewActor.setBounds(rightPadX, previewBottomY, rightInnerW, max(120f, previewTopY - previewBottomY))
         }
     }
@@ -894,8 +883,7 @@ internal class TestAndSandboxScreen(
             out += slotTableView.drawnActions("sandbox")
             tools.collect(out)
             out += DrawnAction("skirmish-maps", selectMapButton, UiStrings.get("lobby.selectMap"), enabled = selectMapButton.enabled)
-            out += DrawnAction("sandbox-tmx-input", freeTmxPathInput, freeTmxPathInput.text, enabled = freeTmxPathInput.enabled)
-            out += DrawnAction("sandbox-tmx-load", loadPathButton, UiStrings.get("common.load"), enabled = loadPathButton.enabled)
+            pathImportBar.collectDrawnActions(isFree = true, out = out)
             out += DrawnAction("start-match", primaryLaunchButton, UiStrings.get("sandbox.enterFree"), enabled = primaryLaunchButton.enabled)
         } else {
             out += DrawnAction("sandbox-camera-mode", cameraControlSegmented, cameraMode.localizedLabel(), enabled = cameraControlSegmented.enabled)
@@ -907,8 +895,7 @@ internal class TestAndSandboxScreen(
                     enabled = row.spec.enabledProvider(),
                 )
             }
-            out += DrawnAction("sandbox-json-input", sceneJsonPathInput, sceneJsonPathInput.text, enabled = sceneJsonPathInput.enabled)
-            out += DrawnAction("sandbox-json-load", loadPathButton, UiStrings.get("common.load"), enabled = loadPathButton.enabled)
+            pathImportBar.collectDrawnActions(isFree = false, out = out)
             out += DrawnAction("start-match", primaryLaunchButton, UiStrings.get("sandbox.loadScene"), enabled = primaryLaunchButton.enabled)
         }
         return out

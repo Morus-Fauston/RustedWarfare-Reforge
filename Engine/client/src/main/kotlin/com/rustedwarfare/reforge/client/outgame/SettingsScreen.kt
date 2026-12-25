@@ -155,6 +155,7 @@ internal class SettingsScreen(
     val healthBarModeSegmented: SegmentedControl<HealthBarDisplayMode> get() = sectionControls.healthBarModeSegmented
     val fogEffectModeSegmented: SegmentedControl<FogEffectMode> get() = sectionControls.fogEffectModeSegmented
     val showIdleBuilderBadgeSegmented: SegmentedControl<Boolean> get() = sectionControls.showIdleBuilderBadgeSegmented
+    val colorblindPaletteSegmented: SegmentedControl<Boolean> get() = sectionControls.colorblindPaletteSegmented
     val inputControlModeSegmented: SegmentedControl<InputControlMode> get() = sectionControls.inputControlModeSegmented
     val touchPresetSegmented: SegmentedControl<TouchControlPreset> get() = sectionControls.touchPresetSegmented
     val touchSingleDragModeSegmented: SegmentedControl<TouchSingleDragMode> get() = sectionControls.touchSingleDragModeSegmented

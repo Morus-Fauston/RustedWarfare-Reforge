@@ -124,7 +124,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "lobby.battlefieldMap" to "战场地图",
     "lobby.mapPlayersFormat" to "{NAME} · {N}P",
     "lobby.selectMap" to "选择地图",
-    "lobby.tmxPathPlaceholder" to "输入本地 .tmx 地图路径…",
+    "lobby.tmxPathPlaceholder" to "输入本地 .map / .tmx 地图路径…",
     "lobby.startMatch" to "开始对局",
 
     // Shared fullscreen MapPicker (UI Supplement §4.3)
@@ -708,8 +708,9 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "lobby.spectatorToggle" to "观战席 (全 AI)",
     "lobby.spectatorActiveBadge" to "观战模式 · 全 AI 对战",
     "lobby.startSpectate" to "开始观战",
-    "lobby.spawnClickHint" to "点击地图编号直接切换出生点",
-    "mapPicker.customTmxToggle" to "外部 .tmx 路径",
+    "lobby.spawnClickHint" to "选中任意席位后点击地图编号直接切换/互换出生点",
+    "mapPicker.customTmxToggle" to "高级路径导入（.map / .tmx）",
+    "advanced.pathImportToggle" to "高级路径导入",
     "spectator.badge" to "观战",
     "spectator.allMap" to "全图",
     "spectator.scoreboardTitle" to "各方经济与兵力",
@@ -780,6 +781,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "minimap.colorMode.faction" to "小地图：阵营本色",
     "minimap.colorMode.friendFoe" to "小地图：敌我三色",
     "settings.showIdleBuilderBadge" to "空闲建造者提示",
+    "settings.colorblindPalette" to "色觉无障碍高对比色板",
     "settings.hudDensity" to "局内 HUD 样式",
     "settings.hudDensity.standard" to "标准",
     "settings.hudDensity.compact" to "紧凑",

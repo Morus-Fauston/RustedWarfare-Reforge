@@ -732,7 +732,7 @@ internal class SandboxGraphics private constructor(
     private fun resolveGhostOwnerRgb(ownerPlayerId: String): Int {
         if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) return MatchPlayerColors.NEUTRAL_RGB
         if (ownerPlayerId == com.rustedwarfare.reforge.core.sim.SimulationContext.SPECTATOR_VIEWER_ID) {
-            return MatchPlayerColors.PALETTE_RGB[0]
+            return MatchPlayerColors.activePaletteRgb()[0]
         }
         return resources.playerColorRgb(ownerPlayerId)
     }
@@ -785,6 +785,20 @@ internal class SandboxGraphics private constructor(
             context = frameContext(frame),
             selectedIds = selectedIds,
             alwaysShowHealthBars = alwaysShowHealthBars,
+        )
+    }
+
+    fun drawOrderRipples(
+        batch: SpriteBatch,
+        ripples: List<OrderRippleEffect>,
+        nowNanos: Long,
+    ) {
+        BattlefieldOverlayRenderer.drawOrderRipplesBatched(
+            batch = batch,
+            white = atlases.white,
+            ripples = ripples,
+            projection = projection,
+            nowNanos = nowNanos,
         )
     }
 

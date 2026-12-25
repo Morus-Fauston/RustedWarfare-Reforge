@@ -32,6 +32,37 @@ internal object MatchPlayerColors {
         0xE2E8F0, // P10 亮银白
     )
 
+    /**
+     * 10-seat colorblind-safe high-contrast industrial palette (`ENG-P041-006` / Okabe-Ito + Paul Tol
+     * dual luminance & hue separation for Deuteranopia / Protanopia / Tritanopia clarity).
+     */
+    val COLORBLIND_PALETTE_RGB: List<Int> = listOf(
+        0x0072B2, // P1 高对比钴蓝
+        0xE69F00, // P2 高明度琥珀橙
+        0x56B4E9, // P3 亮天蓝
+        0xD55E00, // P4 朱砂红橙
+        0xF0E442, // P5 柠檬黄
+        0xCC79A7, // P6 洋红紫粉
+        0x009E73, // P7 碧青绿
+        0x882255, // P8 深酒红紫
+        0xAA4499, // P9 紫罗兰
+        0xE8EEF5, // P10 亮银白
+    )
+
+    /** Live client-side toggle synchronized with [UserSettings.colorblindPalette]. */
+    @Volatile
+    var colorblindModeEnabled: Boolean = false
+
+    fun activePaletteRgb(colorblind: Boolean = colorblindModeEnabled): List<Int> =
+        if (colorblind) COLORBLIND_PALETTE_RGB else PALETTE_RGB
+
+    /** Maps a standard-palette slot RGB to the active (standard or colorblind) palette RGB for live switching. */
+    fun resolveEffectiveRgb(rawRgb: Int, colorblind: Boolean = colorblindModeEnabled): Int {
+        if (!colorblind) return rawRgb
+        val standardIdx = PALETTE_RGB.indexOf(rawRgb)
+        return if (standardIdx >= 0) COLORBLIND_PALETTE_RGB[standardIdx] else rawRgb
+    }
+
     /** 固定 10 支队伍语义色板（Team A..J，供遭遇战大厅与沙盒队伍底色使用）。 */
     val TEAM_PALETTE_RGB: List<Int> = listOf(
         0x2ECC40, // A
@@ -152,15 +183,20 @@ internal object MatchPlayerColors {
      * 优先按显式编号 `p1..pN`（1-based -> 槽位 `N - 1`）映射，使 `p1` 恒为绿、`p2` 恒为红、`p3` 恒为蓝；
      * 若玩家 ID 非 `p<N>` 形式，则按 `orderedPlayerIds` 中的非中立顺序槽位映射；中立玩家固定返回 `#9AA3A8`。
      */
-    fun rgbForPlayer(playerId: String, orderedPlayerIds: List<String> = emptyList()): Int {
+    fun rgbForPlayer(
+        playerId: String,
+        orderedPlayerIds: List<String> = emptyList(),
+        colorblind: Boolean = colorblindModeEnabled,
+    ): Int {
         if (isNeutralPlayer(playerId)) return NEUTRAL_RGB
+        val palette = activePaletteRgb(colorblind)
         parseIndexedPlayerSlot(playerId)?.let { slot ->
-            return PALETTE_RGB[Math.floorMod(slot, PALETTE_RGB.size)]
+            return palette[Math.floorMod(slot, palette.size)]
         }
         val nonNeutral = orderedPlayerIds.filterNot(::isNeutralPlayer)
         val slot = nonNeutral.indexOf(playerId)
         if (slot >= 0) {
-            return PALETTE_RGB[Math.floorMod(slot, PALETTE_RGB.size)]
+            return palette[Math.floorMod(slot, palette.size)]
         }
         return NEUTRAL_RGB
     }

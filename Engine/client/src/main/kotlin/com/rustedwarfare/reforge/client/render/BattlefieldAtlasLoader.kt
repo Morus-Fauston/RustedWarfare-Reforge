@@ -651,7 +651,7 @@ internal object BattlefieldAtlasLoader {
                 }
             }
         }
-        val localPlayerRgb = resources.localPlayerId?.let { resources.playerColorRgb(it) } ?: MatchPlayerColors.PALETTE_RGB[0]
+        val localPlayerRgb = resources.localPlayerId?.let { resources.playerColorRgb(it) } ?: MatchPlayerColors.activePaletteRgb()[0]
         val iconPacker = PixmapPacker(ICON_ATLAS_PAGE_SIZE, ICON_ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
         val packedIconIds = ArrayList<String>(resources.units.size)
         try {

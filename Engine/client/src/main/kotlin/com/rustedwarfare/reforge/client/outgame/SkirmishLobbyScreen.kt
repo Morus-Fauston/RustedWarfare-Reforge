@@ -33,6 +33,7 @@ internal class TacticalBattlefieldPreviewActor(
     private val seatsProvider: () -> List<MatchSeatConfig>,
     private val maxSpawnsProvider: () -> Int,
     private val onSpawnPointClicked: ((Int) -> Unit)? = null,
+    private val selectedSeatIdProvider: (() -> Int?)? = null,
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Actor(), AutoCloseable {
@@ -191,11 +192,17 @@ internal class TacticalBattlefieldPreviewActor(
 
             if (holder != null) {
                 val pCol = theme.palettes.playerColor(holder.colorIndex)
+                val isSelectedHolder = onSpawnPointClicked != null && selectedSeatIdProvider?.invoke() == holder.seatId
                 val frameDark = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
                 OutGameDraw.fillRect(batch, white, px - 1f, py - 2f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, parentAlpha)
                 OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, pCol, parentAlpha)
-                val borderCol = if (isHovered) theme.colors.rust else frameDark
-                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, if (isHovered) 2.5f else 1.5f, borderCol, parentAlpha)
+                if (isSelectedHolder) {
+                    OutGameDraw.strokeRect(batch, white, px - 3f, py - 3f, pinSize + 6f, pinSize + 6f, 2f, theme.colors.rust, parentAlpha)
+                    OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 1.5f, theme.colors.boneHi, parentAlpha)
+                } else {
+                    val borderCol = if (isHovered) theme.colors.rust else frameDark
+                    OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, if (isHovered) 2.5f else 1.5f, borderCol, parentAlpha)
+                }
 
                 val numText = spawnIdx.toString()
                 glyphLayout.setText(font, numText)
@@ -452,6 +459,7 @@ internal class SkirmishLobbyScreen(
                 onConfigMutated()
             }
         },
+        selectedSeatIdProvider = { lobbyState.seats.getOrNull(lobbyState.effectiveSelectedSeatIndex())?.seatId },
         visualsProvider = visualsProvider,
         originalDirectoryProvider = originalDirectoryProvider,
     )

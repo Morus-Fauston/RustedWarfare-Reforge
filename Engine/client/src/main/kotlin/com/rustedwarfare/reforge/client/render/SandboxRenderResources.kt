@@ -297,9 +297,15 @@ class SandboxRenderResources private constructor(
         }
     }
 
-    /** 10 色对局玩家色（支持大厅选色覆写，中立灰 #9AA3A8），用于战场着色、小地图与敌方卡片色条。 */
-    fun playerColorRgb(ownerPlayerId: String): Int =
-        playerColorOverrides[ownerPlayerId] ?: MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
+    /** 10 色对局玩家色（支持大厅选色覆写与色觉无障碍色板实时映射，中立灰 #9AA3A8），用于战场着色、小地图、折线图与敌方卡片色条。 */
+    fun playerColorRgb(ownerPlayerId: String): Int {
+        val raw = playerColorOverrides[ownerPlayerId]
+        return if (raw != null) {
+            MatchPlayerColors.resolveEffectiveRgb(raw)
+        } else {
+            MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
+        }
+    }
 
     fun playerColor(ownerPlayerId: String, alpha: Float = 1f): Color =
         MatchPlayerColors.rgbToColor(playerColorRgb(ownerPlayerId), alpha)

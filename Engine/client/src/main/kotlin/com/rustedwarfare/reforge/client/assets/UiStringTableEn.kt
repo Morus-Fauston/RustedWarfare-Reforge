@@ -125,7 +125,7 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "lobby.battlefieldMap" to "Battlefield Map",
     "lobby.mapPlayersFormat" to "{NAME} · {N}P",
     "lobby.selectMap" to "Select Map",
-    "lobby.tmxPathPlaceholder" to "Enter local .tmx map path…",
+    "lobby.tmxPathPlaceholder" to "Enter local .map / .tmx map path…",
     "lobby.startMatch" to "Start Match",
 
     // Shared fullscreen MapPicker (UI Supplement §4.3)
@@ -710,8 +710,9 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "lobby.spectatorToggle" to "Spectate (All AI)",
     "lobby.spectatorActiveBadge" to "Spectator · All-AI Match",
     "lobby.startSpectate" to "Start Spectating",
-    "lobby.spawnClickHint" to "Click map pin to switch spawn",
-    "mapPicker.customTmxToggle" to "Custom .tmx Path",
+    "lobby.spawnClickHint" to "Select any seat, then click a map pin to assign or swap spawn",
+    "mapPicker.customTmxToggle" to "Advanced Path Import (.map / .tmx)",
+    "advanced.pathImportToggle" to "Advanced Path Import",
     "spectator.badge" to "SPECTATOR",
     "spectator.allMap" to "All",
     "spectator.scoreboardTitle" to "Economy & Forces",
@@ -782,6 +783,7 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "minimap.colorMode.faction" to "Minimap: Faction Colors",
     "minimap.colorMode.friendFoe" to "Minimap: Friend / Foe",
     "settings.showIdleBuilderBadge" to "Idle Builder Badge",
+    "settings.colorblindPalette" to "Colorblind High-Contrast Palette",
     "settings.hudDensity" to "In-Match HUD Style",
     "settings.hudDensity.standard" to "Standard",
     "settings.hudDensity.compact" to "Compact",

@@ -11,6 +11,7 @@ import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.hud.*
 import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Partitioned section control builders (General / Audio / Video / Controls) extracted from
@@ -223,6 +224,22 @@ internal class SettingsCategorySectionControls(
         },
     )
 
+    val colorblindPaletteSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.colorblindPalette,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
+        onSelected = { on ->
+            MatchPlayerColors.colorblindModeEnabled = on
+            val updated = settingsStore.update { it.copy(colorblindPalette = on) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     // 4. CONTROLS
     val inputControlModeSegmented = SegmentedControl(
         skin = skin,
@@ -366,6 +383,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(healthBarModeSegmented)
         parent.addActor(fogEffectModeSegmented)
         parent.addActor(showIdleBuilderBadgeSegmented)
+        parent.addActor(colorblindPaletteSegmented)
         parent.addActor(inputControlModeSegmented)
         parent.addActor(touchPresetSegmented)
         parent.addActor(touchSingleDragModeSegmented)
@@ -389,6 +407,7 @@ internal class SettingsCategorySectionControls(
         healthBarModeSegmented.isVisible = false
         fogEffectModeSegmented.isVisible = false
         showIdleBuilderBadgeSegmented.isVisible = false
+        colorblindPaletteSegmented.isVisible = false
         inputControlModeSegmented.isVisible = false
         touchPresetSegmented.isVisible = false
         touchSingleDragModeSegmented.isVisible = false
@@ -412,6 +431,7 @@ internal class SettingsCategorySectionControls(
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         fogEffectModeSegmented.setOptionsAndSelection(FogEffectMode.entries, eff.fogEffectMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
+        colorblindPaletteSegmented.setOptionsAndSelection(listOf(false, true), eff.colorblindPalette)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
         touchPresetSegmented.setOptionsAndSelection(TouchControlPreset.entries, eff.touchControlPreset)
         touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, eff.touchSingleFingerDragMode)
@@ -451,6 +471,7 @@ internal class SettingsCategorySectionControls(
                 healthBarModeSegmented.isVisible = true
                 fogEffectModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
+                colorblindPaletteSegmented.isVisible = true
                 outRows += "settings.uiScale" to uiScaleSegmented
                 outRows += "settings.hudDensity" to hudLayoutDensitySegmented
                 outRows += "settings.minimapDock" to minimapDockSegmented
@@ -459,6 +480,7 @@ internal class SettingsCategorySectionControls(
                 outRows += "settings.healthBarMode" to healthBarModeSegmented
                 outRows += "settings.fogEffect" to fogEffectModeSegmented
                 outRows += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
+                outRows += "settings.colorblindPalette" to colorblindPaletteSegmented
             }
             SettingsCategory.CONTROLS -> {
                 inputControlModeSegmented.isVisible = true
@@ -506,6 +528,7 @@ internal class SettingsCategorySectionControls(
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-fog-effect", fogEffectModeSegmented, fogEffectModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
+                out += DrawnAction("settings-colorblind-palette", colorblindPaletteSegmented, UiStrings.get(if (colorblindPaletteSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.CONTROLS -> {
                 out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)

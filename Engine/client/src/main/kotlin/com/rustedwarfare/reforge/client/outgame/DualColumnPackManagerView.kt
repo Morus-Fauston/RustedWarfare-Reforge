@@ -141,6 +141,22 @@ internal class DualColumnPackManagerView(
         previousPage.isVisible = nextPage.isVisible
     }
 
+    val advancedPathToggleButton = OutGameButton(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        labelProvider = {
+            val base = UiStrings.get("advanced.pathImportToggle")
+            if (showPathImportBar) "$base ▲" else "$base ▼"
+        },
+        variant = OutGameButton.Variant.SECONDARY,
+        soundSink = soundSink,
+        onClick = {
+            if (!inMatchMode) showPathImportBar = !showPathImportBar
+        },
+    )
+
     val pathInput = OutGameTextInput(
         skin = skin,
         themeProvider = themeProvider,
@@ -331,6 +347,7 @@ internal class DualColumnPackManagerView(
             }
         })
         addActor(chromeBackdropActor)
+        addActor(advancedPathToggleButton)
         addActor(pathInput)
         addActor(importButton)
         addActor(reloadButton)
@@ -406,6 +423,8 @@ internal class DualColumnPackManagerView(
         reloadButton.enabled = contentControls && (busy || enabledEntries.any { !it.lockedBottom })
         nextPage.isVisible = contentControls && noticePages.size > 1
         previousPage.isVisible = nextPage.isVisible
+        advancedPathToggleButton.isVisible = !inMatchMode
+        advancedPathToggleButton.enabled = allowEdit
         pathInput.isVisible = showBar
         importButton.isVisible = showBar
         extractButton?.isVisible = showBar
@@ -439,13 +458,22 @@ internal class DualColumnPackManagerView(
         val showBar = showPathImportBar && !inMatchMode
         val hasNotice = !inMatchMode && !statusNotice.isNullOrBlank()
         val pathBarH = if (showBar) 32f else 0f
-        val noticeGap = if (contentControls) 98f else if (showBar || hasNotice) 22f else 0f
-        if (contentControls) {
-            reloadButton.setBounds(width - 126f, pathBarH + 39f, 126f, 32f)
-            previousPage.setBounds(width - 244f, pathBarH + 3f, 112f, 32f)
-            nextPage.setBounds(width - 126f, pathBarH + 3f, 126f, 32f)
+        val toggleH = 26f
+        val toggleRowY = if (showBar) pathBarH + 6f else 0f
+        if (!inMatchMode) {
+            val btnFont = fontsProvider()?.command ?: fallbackFontProvider()
+            glyphLayout.setText(btnFont, advancedPathToggleButton.labelProvider())
+            val toggleW = min(width, max(136f, (glyphLayout.width + 26f).roundToInt().toFloat()))
+            advancedPathToggleButton.setBounds(0f, toggleRowY, toggleW, toggleH)
         }
-        colY = pathBarH + noticeGap
+        val footerBaseY = if (!inMatchMode) toggleRowY + toggleH + 6f else 0f
+        val noticeGap = if (contentControls) 98f else if (hasNotice) 24f else 0f
+        if (contentControls) {
+            reloadButton.setBounds(width - 126f, footerBaseY + 34f, 126f, 32f)
+            previousPage.setBounds(width - 244f, footerBaseY, 112f, 28f)
+            nextPage.setBounds(width - 126f, footerBaseY, 126f, 28f)
+        }
+        colY = footerBaseY + noticeGap
         colH = max(140f, topAvailY - colY)
 
         val colGap = 16f
@@ -513,6 +541,9 @@ internal class DualColumnPackManagerView(
             out += DrawnAction("content-reload", reloadButton, reloadButton.labelProvider(), enabled = reloadButton.enabled)
             if (previousPage.isVisible) out += DrawnAction("content-prev", previousPage, PackReloadStrings["prev"], enabled = true)
             if (nextPage.isVisible) out += DrawnAction("content-details", nextPage, PackReloadStrings["next"], enabled = true)
+        }
+        if (advancedPathToggleButton.isVisible) {
+            out += DrawnAction("$prefix-advanced-path-toggle", advancedPathToggleButton, advancedPathToggleButton.labelProvider(), enabled = advancedPathToggleButton.enabled)
         }
         if (showPathImportBar && !inMatchMode) {
             if (kind == PackManagerKind.RESOURCE_PACKS) {

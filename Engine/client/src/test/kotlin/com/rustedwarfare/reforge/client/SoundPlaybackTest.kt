@@ -238,7 +238,8 @@ class SoundPlaybackTest {
                 assertEquals(1, sink.calls.size, "A new render must not replay an old batch")
                 player.consume(nextShot(session))
                 assertEquals(2, sink.calls.size)
-                assertTrue(sink.calls.all { it.first in .05f..0.3f && it.second in .93f..1.07f })
+                // Core authorized pitch [0.93f, 1.07f] * client presentation jitter [0.95f, 1.05f] -> [0.8835f, 1.1235f]
+                assertTrue(sink.calls.all { it.first in .05f..0.3f && it.second in 0.88f..1.13f })
                 SandboxSession(scene()).use { reopened ->
                     player.beginFrame(); player.consume(nextShot(reopened))
                     assertEquals(2, sink.calls.size, "Same scenario and repeatable IDs cannot cross actual world identity")

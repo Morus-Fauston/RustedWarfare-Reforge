@@ -424,12 +424,13 @@ internal class BattlefieldOverlayRenderer internal constructor(
             shapes, session, projection, constructionPreview, theme, stampPreview, rebuildMode, blueprintDragBox, blueprintDragBoxKind, linePreviews,
         )
 
-        internal fun drawOrderRipples(
-            shapes: ShapeRenderer,
+        internal fun drawOrderRipplesBatched(
+            batch: SpriteBatch,
+            white: TextureRegion,
             ripples: List<OrderRippleEffect>,
             projection: MapProjection,
             nowNanos: Long,
-        ) = BattlefieldEffectsOverlayRenderer.drawOrderRipples(shapes, ripples, projection, nowNanos)
+        ): Int = BattlefieldEffectsOverlayRenderer.drawOrderRipplesBatched(batch, white, ripples, projection, nowNanos)
 
         internal fun drawDashedCircle(
             shapes: ShapeRenderer,

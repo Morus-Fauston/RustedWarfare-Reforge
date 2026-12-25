@@ -234,6 +234,8 @@ data class UserSettings internal constructor(
     internal val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
     internal val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
     val showIdleBuilderBadge: Boolean = false,
+    /** High-contrast 10-seat colorblind-safe faction palette (`ENG-P041-006`). */
+    val colorblindPalette: Boolean = false,
     /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
     internal val hudLayoutDensity: HudLayoutDensity? = null,
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
@@ -569,6 +571,7 @@ class UserSettingsStore(
                 .add("fogEffectMode", s.fogEffectMode.code)
                 .add("minimapColorMode", s.minimapColorMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
+                .add("colorblindPalette", s.colorblindPalette)
                 .apply {
                     s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
                     s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
@@ -712,6 +715,7 @@ class UserSettingsStore(
                     MinimapColorMode.fromCodeOrDefault(v.asString(), MinimapColorMode.FACTION)
                 } ?: MinimapColorMode.FACTION,
                 showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
+                colorblindPalette = optBoolean("colorblindPalette", false),
                 hudLayoutDensity = root.get("hudLayoutDensity")?.let { v ->
                     require(v.isString) { "Expected string for 'hudLayoutDensity'" }
                     HudLayoutDensity.fromCodeOrNull(v.asString())

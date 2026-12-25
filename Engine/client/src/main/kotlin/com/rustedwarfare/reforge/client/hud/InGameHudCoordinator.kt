@@ -117,6 +117,7 @@ internal class InGameHudCoordinator(
         val cinemaHideMapText: Boolean = false,
         val spectatorPerspectiveId: String? = null,
         val keyBindingsHash: Int = 0,
+        val colorblindPalette: Boolean = false,
     )
 
     private val zOrderSync = HudZOrderSynchronizer(touchControlsProvider, developmentProvider, hotspotProfiler)
@@ -496,6 +497,7 @@ internal class InGameHudCoordinator(
             cinemaHideMapText = directorController?.cinemaHideMapText == true,
             spectatorPerspectiveId = current?.spectatorViewPlayerId,
             keyBindingsHash = userSettings.keyBindings.hashCode(),
+            colorblindPalette = userSettings.colorblindPalette,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)

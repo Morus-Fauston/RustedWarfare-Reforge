@@ -106,6 +106,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     batch.begin()
                 }
                 g.drawHealthBarFills(batch, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
+                g.drawOrderRipples(batch, current.activeOrderRipples(), System.nanoTime())
                 batch.end()
             } finally {
                 batch.shader = null

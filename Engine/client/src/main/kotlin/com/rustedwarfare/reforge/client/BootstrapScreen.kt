@@ -345,6 +345,7 @@ class BootstrapScreen(
     private val evidenceAndAutomation = BootstrapEvidenceAndAutomation(this)
 
     init {
+        MatchPlayerColors.colorblindModeEnabled = effectiveSettingsStore.effective.colorblindPalette
         packSettings.syncOutGameMapCatalogDirectories()
     }
 
@@ -367,6 +368,7 @@ class BootstrapScreen(
 
     internal fun refreshBgmCatalog(force: Boolean = false) {
         val eff = effectiveSettingsStore.effective
+        MatchPlayerColors.colorblindModeEnabled = eff.colorblindPalette
         bgmController.applySettings(eff)
         val extraPaths = LinkedHashMap<String, Path>()
         visualState?.rows?.forEach { row ->
