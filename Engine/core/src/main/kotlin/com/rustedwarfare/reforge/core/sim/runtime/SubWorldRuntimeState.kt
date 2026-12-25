@@ -166,6 +166,7 @@ internal object SubWorldStateMount {
         outer.wreckDeathSteps = inner.wreckDeathSteps
         outer.cohortMissions = inner.cohortMissions
         outer.playableZoneMask = inner.playableZoneMask
+        outer.tileDeltaTable = inner.tileDeltaTable
     }
 
     fun syncFrom(outer: StepState, slot: SubWorldSlot) {
@@ -209,6 +210,7 @@ internal object SubWorldStateMount {
         inner.wreckDeathSteps = outer.wreckDeathSteps
         inner.cohortMissions = outer.cohortMissions
         inner.playableZoneMask = outer.playableZoneMask
+        inner.tileDeltaTable = outer.tileDeltaTable
     }
 
     fun copyGlobalCountersToInner(outer: StepState, inner: StepState) {

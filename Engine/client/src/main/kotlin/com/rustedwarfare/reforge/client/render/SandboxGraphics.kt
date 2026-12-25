@@ -60,12 +60,27 @@ internal class SandboxGraphics private constructor(
         fillViewport = fullBattlefield,
     )
     private val atlases = BattlefieldAtlasStore()
-    private val defaultTerrainRenderer = TerrainCacheRenderer(resources, projection, atlases)
-    private val defaultMinimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield)
+    private val defaultTerrainRenderer = TerrainCacheRenderer(resources, projection, atlases) { missing ->
+        ensureDynamicTileGidsLoaded(resources, atlases, missing)
+    }
+    private val defaultMinimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield) { missing ->
+        ensureDynamicTileGidsLoaded(resources, atlases, missing)
+    }
     private val subWorldSlots = LinkedHashMap<String, SubWorldRenderSlot>()
     private var activeSubWorldId: String = resources.defaultWorldId
     private var terrainRenderer: TerrainCacheRenderer = defaultTerrainRenderer
     private var minimapRenderer: MinimapRenderer = defaultMinimapRenderer
+
+    private fun ensureDynamicTileGidsLoaded(
+        targetResources: SandboxRenderResources,
+        store: BattlefieldAtlasStore,
+        missingGids: Set<Int>,
+    ) {
+        if (missingGids.isEmpty() || Gdx.gl == null) return
+        val actuallyMissing = missingGids.filterTo(LinkedHashSet()) { it != 0 && it !in store.tiles }
+        if (actuallyMissing.isEmpty()) return
+        BattlefieldAtlasLoader.loadTilesOnly(targetResources, rootPath, actuallyMissing, store, atlases.white)
+    }
 
     private var lastAspectScreenW: Int = 0
     private var lastAspectScreenH: Int = 0
@@ -121,8 +136,12 @@ internal class SandboxGraphics private constructor(
                         worldId = targetWorldId,
                         resources = targetRes,
                         tileStore = tileStore,
-                        terrainRenderer = TerrainCacheRenderer(targetRes, projection, tileStore),
-                        minimapRenderer = MinimapRenderer(targetRes, projection, tileStore, fullBattlefield),
+                        terrainRenderer = TerrainCacheRenderer(targetRes, projection, tileStore) { missing ->
+                            ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
+                        },
+                        minimapRenderer = MinimapRenderer(targetRes, projection, tileStore, fullBattlefield) { missing ->
+                            ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
+                        },
                         ownsTileStore = true,
                     )
                 } catch (failure: Exception) {
@@ -163,6 +182,8 @@ internal class SandboxGraphics private constructor(
     val entityGlTextureCount: Int get() = unitAtlasPageCount + standaloneEntityTextureCount
     internal val loadedTerrainTextureCount: Int get() = atlases.loadedTerrainTextureCount
     val terrainSpriteCacheBuildCount: Int get() = terrainRenderer.terrainSpriteCacheBuildCount
+    val dirtyTerrainChunkRebuildCount: Int get() = terrainRenderer.dirtyChunkRebuildCount
+    val lastRebuiltTerrainChunks: Set<Pair<Int, Int>> get() = terrainRenderer.lastRebuiltDirtyChunks
     val isStaticTerrainCacheActive: Boolean get() = terrainRenderer.isStaticTerrainCacheActive
     val fogMaskLastScanCellVisits: Int get() = terrainRenderer.fogMaskLastScanCellVisits
     val minimapLastScanCellVisits: Int get() = minimapRenderer.lastScanCellVisits

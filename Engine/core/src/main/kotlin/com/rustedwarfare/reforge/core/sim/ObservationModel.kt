@@ -77,6 +77,41 @@ class UpgradeObservation private constructor(
         get() = resolvedQueues ?: checkNotNull(lazyQueues).invoke().also { resolvedQueues = it }
 }
 
+enum class MatchMessageChannel {
+    FEED,
+    BANNER,
+}
+
+data class AuthoritativeMessageObservation(
+    val messageId: Long,
+    val stepIndex: Long,
+    val channel: MatchMessageChannel,
+    val text: String,
+    val durationTicks: Int,
+)
+
+enum class ObjectiveStatus {
+    ACTIVE,
+    COMPLETED,
+    FAILED,
+}
+
+data class ObjectiveEntry(
+    val id: String,
+    val status: ObjectiveStatus,
+    val text: String,
+)
+
+data class TileCellDeltaObservation(
+    val col: Int,
+    val row: Int,
+    val groundGid: Int,
+    val detailsGid: Int,
+    val details2Gid: Int,
+    val itemsGid: Int,
+    val semantics: Short,
+)
+
 class UpgradeQueueObservation(val unitId: String, items: List<UpgradeQueueItem>) {
     val items: List<UpgradeQueueItem> = immutable(items)
     override fun equals(other: Any?): Boolean = other is UpgradeQueueObservation && unitId == other.unitId && items == other.items

@@ -392,7 +392,23 @@ class PlayerObservation internal constructor(
     cohortMissionEvents: List<CohortMissionEvent> = emptyList(),
     val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     val playableZone: PlayableZoneObservation? = null,
+    val tileDeltaRevision: Long = 0L,
+    tileDeltas: List<TileCellDeltaObservation> = emptyList(),
+    authoritativeMessages: List<AuthoritativeMessageObservation> = emptyList(),
+    objectives: List<ObjectiveEntry> = emptyList(),
+    alliedPlayerIds: Set<String> = emptySet(),
+    forbiddenBuildTypes: Set<String> = emptySet(),
 ) {
+    val tileDeltas: List<TileCellDeltaObservation> =
+        if (tileDeltas.isEmpty()) emptyList() else immutable(tileDeltas)
+    val authoritativeMessages: List<AuthoritativeMessageObservation> =
+        if (authoritativeMessages.isEmpty()) emptyList() else immutable(authoritativeMessages)
+    val objectives: List<ObjectiveEntry> =
+        if (objectives.isEmpty()) emptyList() else immutable(objectives)
+    val alliedPlayerIds: Set<String> =
+        if (alliedPlayerIds.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(alliedPlayerIds))
+    val forbiddenBuildTypes: Set<String> =
+        if (forbiddenBuildTypes.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(forbiddenBuildTypes))
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
     val upgradeQueues: List<UpgradeQueueObservation> = immutable(upgradeQueues)
     val factoryQueues: List<FactoryQueueObservation> = immutable(factoryQueues)

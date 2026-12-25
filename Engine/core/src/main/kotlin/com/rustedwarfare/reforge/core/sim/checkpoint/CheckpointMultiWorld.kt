@@ -49,6 +49,7 @@ internal fun StateReader.readPlayableZoneMask(): PlayableZoneMask? = optional {
 /**
  * Reserved sparse per-sub-world tile patch slot (`Tile Delta`) for B-wave `tile set` (`ENG-P040`)
  * so `RWRESAVE FORMAT = 3` needs zero breaking wire bump when runtime terrain editing lands.
+ * // FRONTIER-STUB: replaced by ENG-P040-006 (full multi-layer Tile Delta + dynamic rules persistence).
  */
 internal fun StateWriter.writeTileDeltaSlot() {
     stream.int(0)

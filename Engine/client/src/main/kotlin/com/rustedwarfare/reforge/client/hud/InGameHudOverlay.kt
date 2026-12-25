@@ -39,6 +39,8 @@ internal class InGameHudOverlay(
     private var snapshot: HudSnapshot? = null
     private var notices: List<HudNoticeItem> = emptyList()
     private var cameraFollowing: Boolean = false
+    internal val tacticalBannerOverlay: HudTacticalBannerOverlay = HudTacticalBannerOverlay()
+    private var tacticalBannerMultiWorld: Boolean = false
     private var stageW: Float = 960f
     private var stageH: Float = 640f
     private var minimapWellH: Float = 148f
@@ -797,9 +799,25 @@ internal class InGameHudOverlay(
             if (snap.isAllAiSpectator) {
                 spectatorChrome.draw(modalRenderer, batch, white, snap, parentAlpha, stage)
             }
+            tacticalBannerOverlay.draw(
+                batch, white, bodyFont(), themeProvider.currentTheme(),
+                stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, parentAlpha,
+            )
         }
 
         batch.packedColor = origColor
+    }
+
+    internal fun syncTacticalBanner(
+        deltaSeconds: Float,
+        messages: List<com.rustedwarfare.reforge.core.sim.AuthoritativeMessageObservation>,
+        objectives: List<com.rustedwarfare.reforge.core.sim.ObjectiveEntry>,
+        messageStreamState: MatchMessageStreamState,
+        isMultiWorld: Boolean,
+        sessionIdentity: Int = 0,
+    ) {
+        tacticalBannerMultiWorld = isMultiWorld
+        tacticalBannerOverlay.sync(deltaSeconds, messages, objectives, messageStreamState, sessionIdentity)
     }
 
     fun drawModalLayer(batch: Batch, parentAlpha: Float) {

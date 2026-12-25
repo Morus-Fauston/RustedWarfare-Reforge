@@ -159,11 +159,21 @@ class SandboxSession(
         context.prewarmNavigationTerrains()
     }
 
+    internal val hasPendingRuntimeCameraMotions: Boolean
+        get() = isOpen && commandHost.hasPendingRuntimeCameraMotions(observation.playerId)
+
     internal fun updateCamera(camera: OfflineCameraController) {
         val view = observation
-        camera.advance(view.stepIndex, commandHost.takeCameraMotions(view.playerId)) { id ->
-            view.units.firstOrNull { it.unitId == id && it.alive }?.position
-        }
+        val motions = commandHost.takeCameraMotions(view.playerId)
+        camera.advance(
+            stepIndex = view.stepIndex,
+            motions = motions,
+            currentWorldId = { activeWorldId },
+            onSwitchWorld = { wid -> switchActiveWorld(wid) },
+            authorizedPosition = { id ->
+                observation.units.firstOrNull { it.unitId == id && it.alive }?.position
+            },
+        )
     }
 
     fun submitSandboxCommand(text: String): SandboxCommandReceipt = cheatsBridge.submitCommand(text)
@@ -404,7 +414,7 @@ class SandboxSession(
             localPlayerId = localPlayerId,
             definitions = scenario.unitDefinitions,
             titleProvider = { typeId -> localizedUnitTitle(typeId, UiStrings.currentLanguage, panel = true) },
-        )
+        ).filter { it.typeId !in observation.forbiddenBuildTypes }
     override fun isUpgradedBlueprintTarget(typeId: String): Boolean =
         BlueprintPlanningModel.isUpgradedTargetType(typeId, scenario.unitDefinitions)
     override fun resolveBaseTierTypeId(typeId: String): String =
@@ -431,6 +441,10 @@ class SandboxSession(
     override fun isAlliedPlayer(otherPlayerId: String): Boolean {
         if (isAllAiSpectator) return false
         if (otherPlayerId == localPlayerId) return true
+        val liveAllies = latestFrame?.observation?.alliedPlayerIds
+        if (liveAllies != null && liveAllies.isNotEmpty()) {
+            return otherPlayerId in liveAllies
+        }
         val ownTeam = scenario.players.firstOrNull { it.playerId == localPlayerId }?.teamId ?: return false
         val otherTeam = scenario.players.firstOrNull { it.playerId == otherPlayerId }?.teamId ?: return false
         return ownTeam == otherTeam

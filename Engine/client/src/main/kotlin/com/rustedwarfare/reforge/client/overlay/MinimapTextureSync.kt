@@ -27,6 +27,12 @@ internal class MinimapTextureSync(
     private val fullRgbaGidCache = IntArray(cellCount) { -1 }
     private val fullRgbaCache = IntArray(cellCount)
     private val currentRgba = IntArray(cellCount) { RGBA_UNEXPLORED }
+    private var effectiveVisualLayers: List<MapVisualLayer> = visualLayers
+    private var effectiveResourcePoolFlags: BooleanArray = resourcePoolFlags
+    private var lastTileDeltaRevision: Long = 0L
+    private var lastTileDeltaCount: Int = 0
+    private var lastTileDeltaKnowledgeRev: Long = -1L
+    private val appliedTileDeltas = HashMap<Long, com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation>()
 
     var initialized: Boolean = false
         private set
@@ -43,6 +49,77 @@ internal class MinimapTextureSync(
 
     fun rgbaAt(index: Int): Int = currentRgba[index]
 
+    private fun applyTileDeltasIfNeeded(frame: SandboxFrame): List<Int> {
+        val rev = frame.observation.tileDeltaRevision
+        if (rev == 0L && appliedTileDeltas.isEmpty()) return emptyList()
+        val deltas = frame.observation.tileDeltas
+        val knowledgeRev = frame.observation.knowledge?.revision ?: -1L
+        if (rev == lastTileDeltaRevision &&
+            knowledgeRev == lastTileDeltaKnowledgeRev &&
+            deltas.size == lastTileDeltaCount
+        ) {
+            return emptyList()
+        }
+        lastTileDeltaRevision = rev
+        lastTileDeltaKnowledgeRev = knowledgeRev
+        lastTileDeltaCount = deltas.size
+        if (deltas.isEmpty()) return emptyList()
+        val changedDeltas = ArrayList<com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation>()
+        for (d in deltas) {
+            if (d.col !in 0 until widthTiles || d.row !in 0 until heightTiles) continue
+            val key = (d.col.toLong() shl 32) or (d.row.toLong() and 0xFFFFFFFFL)
+            if (appliedTileDeltas[key] != d) {
+                appliedTileDeltas[key] = d
+                changedDeltas.add(d)
+            }
+        }
+        if (changedDeltas.isEmpty()) return emptyList()
+        val byKind = LinkedHashMap<com.rustedwarfare.reforge.core.content.MapVisualLayerKind, IntArray>(4)
+        val names = LinkedHashMap<com.rustedwarfare.reforge.core.content.MapVisualLayerKind, String>(4)
+        for (layer in effectiveVisualLayers) {
+            byKind[layer.kind] = layer.rawGids
+            names[layer.kind] = layer.name
+        }
+        val groundArr = byKind.getOrPut(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND) { IntArray(cellCount) }
+        names.putIfAbsent(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND, "Ground")
+        val nextPools = effectiveResourcePoolFlags.copyOf()
+        val changedIndices = ArrayList<Int>(changedDeltas.size)
+        for (d in changedDeltas) {
+            val idx = d.row * widthTiles + d.col
+            groundArr[idx] = d.groundGid
+            if (d.detailsGid != 0 || com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS in byKind) {
+                val arr = byKind.getOrPut(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS) { IntArray(cellCount) }
+                names.putIfAbsent(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS, "GroundDetails")
+                arr[idx] = d.detailsGid
+            }
+            if (d.details2Gid != 0 || com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS_2 in byKind) {
+                val arr = byKind.getOrPut(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS_2) { IntArray(cellCount) }
+                names.putIfAbsent(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND_DETAILS_2, "GroundDetails2")
+                arr[idx] = d.details2Gid
+            }
+            if (d.itemsGid != 0 || com.rustedwarfare.reforge.core.content.MapVisualLayerKind.ITEMS in byKind) {
+                val arr = byKind.getOrPut(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.ITEMS) { IntArray(cellCount) }
+                names.putIfAbsent(com.rustedwarfare.reforge.core.content.MapVisualLayerKind.ITEMS, "Items")
+                arr[idx] = d.itemsGid
+            }
+            if (idx < nextPools.size) {
+                nextPools[idx] = (d.semantics.toInt() and com.rustedwarfare.reforge.core.content.TilesBinCodec.SEM_RESOURCE_POOL) != 0
+            }
+            stateCache[idx] = -1
+            gidCache[idx] = -1
+            fullRgbaGidCache[idx] = -1
+            changedIndices.add(idx)
+        }
+        val ordered = ArrayList<MapVisualLayer>(byKind.size)
+        for (k in com.rustedwarfare.reforge.core.content.MapVisualLayerKind.values()) {
+            val arr = byKind[k] ?: continue
+            ordered.add(MapVisualLayer(names[k] ?: k.name, k, arr))
+        }
+        effectiveVisualLayers = ordered
+        effectiveResourcePoolFlags = nextPools
+        return changedIndices
+    }
+
     /**
      * Synchronizes minimap RGBA pixels against [frame]. Returns `true` if at least one pixel changed.
      */
@@ -54,12 +131,35 @@ internal class MinimapTextureSync(
             lastScanCellVisits = 0
             return false
         }
+        val deltaChangedIndices = applyTileDeltasIfNeeded(frame)
         val knowledge = frame.knowledge
         val pz = frame.observation.playableZone?.takeIf { !it.isFullOpen }
         val pzRev = pz?.revision ?: -1L
         val pzChanged = pzRev != lastPlayableZoneRevision
         if (knowledge == null) {
-            if (!pzChanged && initialized && lastNoFogGroundDone && lastKnowledge == null && !frame.isExplicitSyntheticTerrain) {
+            if (deltaChangedIndices.isNotEmpty() && !pzChanged && initialized && lastNoFogGroundDone && lastKnowledge == null) {
+                var dirty = false
+                val groundLayer = effectiveVisualLayers.firstOrNull {
+                    it.kind == com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND
+                }
+                for (idx in deltaChangedIndices) {
+                    val locked = pz != null && !pz.isPlayableIndex(idx)
+                    val known = !locked && frame.isCellKnownAt(idx)
+                    val stateByte: Byte = when {
+                        locked -> STATE_LOCKED_ZONE
+                        !known -> STATE_UNEXPLORED
+                        frame.isCellVisibleAt(idx) -> STATE_VISIBLE
+                        else -> STATE_EXPLORED_DIM
+                    }
+                    val rawGid = groundLayer?.rawGidAt(idx) ?: (frame.cellGroundGidAt(idx) ?: 0)
+                    val cleanGid = if (known) GroundRules.stripFlipFlags(rawGid) else 0
+                    if (updateCell(idx, stateByte, cleanGid, onPixelDirty)) dirty = true
+                }
+                lastScanCellVisits = deltaChangedIndices.size
+                incrementalSyncCount++
+                return dirty
+            }
+            if (deltaChangedIndices.isEmpty() && !pzChanged && initialized && lastNoFogGroundDone && lastKnowledge == null && !frame.isExplicitSyntheticTerrain) {
                 if (frame.isCellKnownAt(0) && frame.isCellVisibleAt(0)) {
                     val sampleGid0 = frame.cellGroundGidAt(0)?.let(GroundRules::stripFlipFlags) ?: 0
                     if (gidCache[0] == sampleGid0) {
@@ -70,6 +170,9 @@ internal class MinimapTextureSync(
             }
             var dirty = false
             var visits = 0
+            val groundLayer = effectiveVisualLayers.firstOrNull {
+                it.kind == com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND
+            }
             for (idx in 0 until cellCount) {
                 visits++
                 val locked = pz != null && !pz.isPlayableIndex(idx)
@@ -80,7 +183,12 @@ internal class MinimapTextureSync(
                     frame.isCellVisibleAt(idx) -> STATE_VISIBLE
                     else -> STATE_EXPLORED_DIM
                 }
-                val cleanGid = if (known) (frame.cellGroundGidAt(idx)?.let(GroundRules::stripFlipFlags) ?: 0) else 0
+                val rawGid = if (lastTileDeltaRevision > 0L && groundLayer != null) {
+                    groundLayer.rawGidAt(idx)
+                } else {
+                    frame.cellGroundGidAt(idx) ?: 0
+                }
+                val cleanGid = if (known) GroundRules.stripFlipFlags(rawGid) else 0
                 if (updateCell(idx, stateByte, cleanGid, onPixelDirty)) dirty = true
             }
             initialized = true
@@ -99,8 +207,8 @@ internal class MinimapTextureSync(
             prev.width == knowledge.width &&
             prev.height == knowledge.height
         ) {
-            if (prev === knowledge ||
-                (prev.revision == knowledge.revision && prev.terrainRevision == knowledge.terrainRevision)
+            if (deltaChangedIndices.isEmpty() && (prev === knowledge ||
+                    (prev.revision == knowledge.revision && prev.terrainRevision == knowledge.terrainRevision))
             ) {
                 lastKnowledge = knowledge
                 lastScanCellVisits = 0
@@ -108,9 +216,17 @@ internal class MinimapTextureSync(
             }
             var dirty = false
             var visits = 0
-            knowledge.forEachCellChangeFrom(prev) { idx, cell ->
+            if (prev !== knowledge && (prev.revision != knowledge.revision || prev.terrainRevision != knowledge.terrainRevision)) {
+                knowledge.forEachCellChangeFrom(prev) { idx, cell ->
+                    visits++
+                    if (updateFromKnowledgeCell(idx, cell, pz, onPixelDirty)) {
+                        dirty = true
+                    }
+                }
+            }
+            for (idx in deltaChangedIndices) {
                 visits++
-                if (updateFromKnowledgeCell(idx, cell, pz, onPixelDirty)) {
+                if (updateFromKnowledgeCell(idx, knowledge.cellAt(idx), pz, onPixelDirty)) {
                     dirty = true
                 }
             }
@@ -178,9 +294,9 @@ internal class MinimapTextureSync(
                     TerrainTileColorSampler.compositeCellRgb(
                         cellIndex = index,
                         groundGid = cleanGid,
-                        visualLayers = visualLayers,
+                        visualLayers = effectiveVisualLayers,
                         tileColors = tileColors,
-                        isResourcePool = index < resourcePoolFlags.size && resourcePoolFlags[index],
+                        isResourcePool = index < effectiveResourcePoolFlags.size && effectiveResourcePoolFlags[index],
                     ).also {
                         fullRgbaGidCache[index] = cleanGid
                         fullRgbaCache[index] = it

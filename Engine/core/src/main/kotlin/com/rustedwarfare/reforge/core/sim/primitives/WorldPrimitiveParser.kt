@@ -17,7 +17,12 @@ object WorldPrimitiveParser {
     private val SIGNED_INTEGER = Regex("[+-][0-9]+")
     private val SIGNED_DECIMAL = Regex("[+-](?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
-    private data class Token(val text: String, val startIndex: Int, val endExclusive: Int)
+    internal data class Token(
+        val text: String,
+        val startIndex: Int,
+        val endExclusive: Int,
+        val wasQuoted: Boolean = false,
+    )
 
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
         fun reject(code: String, position: Int, entry: Int? = null) =
@@ -57,6 +62,13 @@ object WorldPrimitiveParser {
             "tp" -> parseTeleport(text, tokens)
             "zone" -> parseZone(text, tokens)
             "rule" -> parseRule(text, tokens)
+            "order" -> WorldPrimitiveParserAdvanced.parseOrder(text, tokens)
+            "ally" -> WorldPrimitiveParserAdvanced.parseAlly(text, tokens)
+            "tile" -> WorldPrimitiveParserAdvanced.parseTile(text, tokens)
+            "camera" -> WorldPrimitiveParserAdvanced.parseCamera(text, tokens)
+            "msg" -> WorldPrimitiveParserAdvanced.parseMessage(text, tokens)
+            "objective" -> WorldPrimitiveParserAdvanced.parseObjective(text, tokens)
+            "outcome" -> WorldPrimitiveParserAdvanced.parseOutcome(text, tokens)
             "trigger" -> parseTrigger(text, tokens)
             else -> reject("unknown-command", at(0))
         }
@@ -180,6 +192,8 @@ object WorldPrimitiveParser {
             referencePosition = refPos,
         ) to null
     }
+
+    internal fun parseTargetSpecInternal(raw: String): Pair<TargetSpec?, String?> = parseTargetSpec(raw)
 
     private fun parseTargetSpec(raw: String): Pair<TargetSpec?, String?> {
         if (raw == "@e" || raw.startsWith("@e[")) {
@@ -484,8 +498,11 @@ object WorldPrimitiveParser {
 
     private fun parseRule(text: String, tokens: List<Token>): WorldPrimitiveParseResult {
         if (tokens.size < 3) return WorldPrimitiveParseResult.Rejected("missing-argument", text.length + 1)
-        if (tokens[1].text != "protect_remove") {
-            return WorldPrimitiveParseResult.Rejected("unknown-rule", tokens[1].startIndex + 1)
+        when (tokens[1].text.lowercase()) {
+            "disableai", "disable_ai" -> return WorldPrimitiveParserAdvanced.parseRuleDisableAi(text, tokens)
+            "forbid_build", "forbidbuild" -> return WorldPrimitiveParserAdvanced.parseRuleForbidBuild(text, tokens)
+            "protect_remove" -> Unit
+            else -> return WorldPrimitiveParseResult.Rejected("unknown-rule", tokens[1].startIndex + 1)
         }
         val add = when (tokens[2].text.lowercase()) {
             "add" -> true
@@ -562,6 +579,28 @@ object WorldPrimitiveParser {
             while (i < n && text[i].isWhitespace()) i++
             if (i >= n) break
             val start = i
+            if (text[i] == '"') {
+                i++
+                val sb = StringBuilder()
+                var closed = false
+                while (i < n) {
+                    val c = text[i]
+                    if (c == '\\' && i + 1 < n) {
+                        sb.append(text[i + 1])
+                        i += 2
+                    } else if (c == '"') {
+                        i++
+                        closed = true
+                        break
+                    } else {
+                        sb.append(c)
+                        i++
+                    }
+                }
+                if (!closed) return null
+                out.add(Token(sb.toString(), start, i, wasQuoted = true))
+                continue
+            }
             var bracketDepth = 0
             while (i < n) {
                 val c = text[i]
@@ -575,7 +614,7 @@ object WorldPrimitiveParser {
                 i++
             }
             if (bracketDepth != 0) return null
-            out.add(Token(text.substring(start, i), start, i))
+            out.add(Token(text.substring(start, i), start, i, wasQuoted = false))
         }
         return out
     }

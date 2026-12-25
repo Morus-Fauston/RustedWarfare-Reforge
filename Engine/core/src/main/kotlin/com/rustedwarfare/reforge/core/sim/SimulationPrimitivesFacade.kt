@@ -25,6 +25,21 @@ internal fun SimulationContext.advanceSandboxPrimitives(
 ): Pair<Observation, List<SandboxCommandReceipt>> =
     sandboxCommands.advanceSandboxPrimitives(step, commands, materializeObservation)
 
+internal fun SimulationContext.runtimeCameraCuesFor(
+    playerId: String,
+    afterSeq: Long,
+): List<Pair<Long, OfflineCameraCue>> {
+    val cues = currentStepState.pendingCameraCues
+    if (cues.isEmpty()) return emptyList()
+    val out = ArrayList<Pair<Long, OfflineCameraCue>>()
+    for (entry in cues) {
+        if (entry.first > afterSeq && entry.second.playerId == playerId) {
+            out.add(entry)
+        }
+    }
+    return out
+}
+
 fun SimulationContext.executePrimitiveFromScript(
     command: WorldPrimitiveCommand,
     defaultSubWorldId: String? = null,

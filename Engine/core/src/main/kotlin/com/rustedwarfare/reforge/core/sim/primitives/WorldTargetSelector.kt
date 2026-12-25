@@ -50,6 +50,31 @@ internal object WorldTargetSelector {
         return MapObjectResolveResult.Found(ResolvedMapObject(wid, subWorld.map, obj))
     }
 
+    fun resolveTargetSpec(
+        state: StepState,
+        rootScenario: Scenario,
+        spec: TargetSpec,
+        defaultWorldId: String,
+        randomSource: SelectorRandomSource? = null,
+    ): SelectorResolveResult = when (spec) {
+        is TargetSpec.Selector -> select(state, rootScenario, spec.selector, defaultWorldId, randomSource)
+        is TargetSpec.UnitId -> {
+            val wid = SubWorldStateMount.findUnitWorldId(state, spec.unitId)
+            val u = SubWorldStateMount.findUnit(state, spec.unitId)
+            if (wid == null || u == null) {
+                SelectorResolveResult.Matched(emptyList())
+            } else {
+                val swMap = rootScenario.mapForWorld(wid)
+                val swUnits = subWorldState(state, wid)?.units ?: state.units
+                if (isSelectable(u, swUnits, swMap)) {
+                    SelectorResolveResult.Matched(listOf(SelectedEntity(wid, u)))
+                } else {
+                    SelectorResolveResult.Matched(emptyList())
+                }
+            }
+        }
+    }
+
     fun select(
         state: StepState,
         rootScenario: Scenario,

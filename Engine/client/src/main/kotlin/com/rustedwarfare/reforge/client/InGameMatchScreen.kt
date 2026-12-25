@@ -511,8 +511,24 @@ internal class InGameMatchScreen(
         onOutGameKeyDown = onOutGameKeyDown,
     )
 
-    fun stepSimulation(paused: Boolean, loading: Boolean, generation: Long): Boolean =
-        simDriver.stepSimulation(
+    internal fun syncRuntimeScriptedCamera() {
+        val current = session?.takeIf { it.isOpen } ?: return
+        val g = graphics ?: return
+        if (scriptedCamera == null && current.hasPendingRuntimeCameraMotions) {
+            scriptedCamera = OfflineCameraController(g.projection)
+        }
+        val cam = scriptedCamera ?: return
+        if (current.hasPendingRuntimeCameraMotions || cam.isScriptedControlActive) {
+            current.updateCamera(cam)
+            hudEvents.setCameraFollowing(cam.followsUnit)
+        }
+    }
+
+    fun stepSimulation(paused: Boolean, loading: Boolean, generation: Long): Boolean {
+        if (scriptedCamera == null && session?.hasPendingRuntimeCameraMotions == true) {
+            graphics?.let { scriptedCamera = OfflineCameraController(it.projection) }
+        }
+        return simDriver.stepSimulation(
             current = session,
             graphics = graphics,
             sounds = sounds,
@@ -545,6 +561,7 @@ internal class InGameMatchScreen(
             onCameraPanned = { mapInput.refreshDragOverlayAfterCameraChange() },
             onHudDirty = onHudDirty,
         )
+    }
 
     fun renderBattlefieldAndChrome(
         batch: SpriteBatch,

@@ -10,38 +10,6 @@ import java.util.WeakHashMap
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.units.*
 
-/** Captured on the simulation owner thread; no mutable world objects or live callbacks escape. */
-internal class PlayerObservationFrame(
-    val current: Observation,
-    val committed: Observation?,
-    val vision: VisionSnapshot?,
-    val knowledge: KnowledgeSnapshot?,
-    val actionRevision: Long,
-    val hasAdvanced: Boolean,
-    resultOwners: Map<ActionResult, String>,
-    reclaimedOwners: Map<String, String>,
-    nativeTransportPlacements: Set<String> = emptySet(),
-    val buildingRevision: Long = -1L,
-    val authorizedBuildings: BuildingKnowledge? = null,
-    val blueprintRevision: Long = 0L,
-    val ownBlueprints: List<ConstructionBlueprint> = ConstructionBlueprintPool.EMPTY_UNMODIFIABLE_BLUEPRINTS,
-    val destroyedBuildingRevision: Long = 0L,
-    val ownDestroyedBuildings: List<DestroyedBuildingRecord> = DestroyedBuildingLog.EMPTY_UNMODIFIABLE_RECORDS,
-    val fogBuildingGhostRevision: Long = 0L,
-    val rememberedBuildings: List<FogBuildingGhost> = FogBuildingGhostMemory.EMPTY_UNMODIFIABLE_GHOSTS,
-    val cohortMissionRevision: Long = 0L,
-    val ownCohortMissions: List<CohortMissionSummary> = emptyList(),
-    val ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
-    val playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
-) {
-    // Copy by reference identity: equal rejected results can belong to different actors.
-    private val owners = IdentityHashMap<ActionResult, String>().also { it.putAll(resultOwners) }
-    private val reclaimed = Collections.unmodifiableMap(LinkedHashMap(reclaimedOwners))
-    val nativeTransportPlacements: Set<String> = Collections.unmodifiableSet(HashSet(nativeTransportPlacements))
-    fun resultOwner(result: ActionResult): String? = owners[result]
-    fun reclaimedOwner(unitId: String?): String? = reclaimed[unitId]
-}
-
 /** One player's authorization rules and public history, independent of authoritative state ownership. */
 internal class PlayerObservationProjector(
     world: WorldHandle,
@@ -56,6 +24,7 @@ internal class PlayerObservationProjector(
     private val subWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     private val filterBySubWorld: Boolean = false,
 ) {
+    internal val bakedTileDeltaRevision: Long = scenario.map.tileDeltaRevision
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
     private val commandControl = scenario.players.firstOrNull { it.playerId == playerId }?.control?.isCommandCapable == true
@@ -75,6 +44,7 @@ internal class PlayerObservationProjector(
     )
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
+    private var cachedExtrasSignature: Long = Long.MIN_VALUE
     private var cachedTerrainMask: CachedTerrainMask? = null
     internal var cacheHits: Long = 0L
         private set
@@ -104,6 +74,7 @@ internal class PlayerObservationProjector(
         val fogBuildingGhostRevision: Long,
         val cohortMissionRevision: Long,
         val playableZoneRevision: Long,
+        val extras: PlayerObservationProjectorExtras.ProjectedExtras,
         val units: List<UnitObservation>,
         val events: List<Event>,
         val results: List<ActionResult>,
@@ -145,8 +116,10 @@ internal class PlayerObservationProjector(
         fogBuildingGhostRevision: Long = 0L,
         cohortMissionRevision: Long = 0L,
         playableZoneRevision: Long = -1L,
+        extrasSignature: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
+        if (cachedExtrasSignature != extrasSignature) return null
         val keyEpoch = cached.key.epoch
         val keyKnowledgeRev = cached.key.knowledgeRevision
         val epochMatches = if (hasVision) (keyEpoch != null && keyEpoch == visionEpoch) else (keyEpoch == null)
@@ -586,7 +559,7 @@ internal class PlayerObservationProjector(
         val key = PlayerObservationKey(
             observation.stepIndex, observation.simulationTime, vision?.epoch, knowledge?.revision,
             frame.buildingRevision, frame.actionRevision, frame.blueprintRevision, frame.destroyedBuildingRevision,
-            frame.fogBuildingGhostRevision, frame.cohortMissionRevision, pzRev,
+            frame.fogBuildingGhostRevision, frame.cohortMissionRevision, pzRev, frame.extras,
             visible, events, results, projection.projectiles, projection.events,
             balance, factoryQueues, playerUpgrades, credits, weapons, matchOutcome,
             ownBlueprints, ownDestroyed, hiddenFogGhosts,
@@ -626,9 +599,19 @@ internal class PlayerObservationProjector(
             cohortMissionEvents = ownCohortMissionEvents,
             subWorldId = subWorldId,
             playableZone = PlayableZoneRuntime.toObservation(frame.playableZoneMask),
+            tileDeltaRevision = frame.extras.tileDeltaRevision,
+            tileDeltas = frame.extras.tileDeltas,
+            authoritativeMessages = frame.extras.authoritativeMessages,
+            objectives = frame.extras.objectives,
+            alliedPlayerIds = frame.extras.alliedPlayerIds,
+            forbiddenBuildTypes = frame.extras.forbiddenBuildTypes,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
         return result
+    }
+
+    internal fun recordExtrasSignature(sig: Long) {
+        cachedExtrasSignature = sig
     }
 
     private fun projectVisibleUnits(

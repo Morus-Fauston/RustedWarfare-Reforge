@@ -55,29 +55,45 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
     internal fun currentMountedScenarioView(): Scenario? {
         val mounted = mountedScenarioView ?: return null
         val state = context.currentStepState
-        if (mounted.map.playableZoneMask === state.playableZoneMask) return mounted
         val wid = state.activeSubWorldId
-        return updateSubWorldPlayableZoneMask(wid, state.playableZoneMask)
+        val desiredPlayers = state.dynamicRules.resolveEffectivePlayers(checkNotNull(rootScenarioRef).players)
+        if (mounted.map.playableZoneMask === state.playableZoneMask &&
+            mounted.map.tileDeltaRevision == state.tileDeltaTable.revision &&
+            mounted.players == desiredPlayers
+        ) {
+            return mounted
+        }
+        return updateSubWorldTerrain(wid, state.tileDeltaTable, state.playableZoneMask)
     }
 
     internal fun syncViewsWithCurrentState() {
         val root = rootScenarioRef ?: return
         val state = context.currentStepState
+        val desiredPlayers = state.dynamicRules.resolveEffectivePlayers(root.players)
         val swMap = state.subWorlds
         if (swMap == null) {
             val wid = root.defaultWorldId
             val current = subWorldScenarioViews[wid]
-            if (current == null || current.map.playableZoneMask !== state.playableZoneMask) {
-                updateSubWorldPlayableZoneMask(wid, state.playableZoneMask)
+            if (current == null ||
+                current.map.playableZoneMask !== state.playableZoneMask ||
+                current.map.tileDeltaRevision != state.tileDeltaTable.revision ||
+                current.players != desiredPlayers
+            ) {
+                updateSubWorldTerrain(wid, state.tileDeltaTable, state.playableZoneMask)
             } else {
                 mountedScenarioView = current
             }
         } else {
             for ((wid, slot) in swMap) {
                 val expectedMask = if (wid == state.activeSubWorldId) state.playableZoneMask else slot.state.playableZoneMask
+                val expectedDeltas = if (wid == state.activeSubWorldId) state.tileDeltaTable else slot.state.tileDeltaTable
                 val current = subWorldScenarioViews[wid]
-                if (current == null || current.map.playableZoneMask !== expectedMask) {
-                    updateSubWorldPlayableZoneMask(wid, expectedMask)
+                if (current == null ||
+                    current.map.playableZoneMask !== expectedMask ||
+                    current.map.tileDeltaRevision != expectedDeltas.revision ||
+                    current.players != desiredPlayers
+                ) {
+                    updateSubWorldTerrain(wid, expectedDeltas, expectedMask)
                 }
             }
             mountedScenarioView = subWorldScenarioViews[state.activeSubWorldId] ?: subWorldScenarioViews[root.defaultWorldId]
@@ -85,6 +101,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
     }
 
     internal fun scenarioViewFor(worldId: String): Scenario {
+        val root = checkNotNull(rootScenarioRef) { "Simulation is closed" }
         val current = subWorldScenarioViews[worldId]
             ?: throw KnowledgeException("unknown-sub-world", "Sub-world '$worldId' is not declared")
         val state = context.currentStepState
@@ -93,8 +110,17 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         } else {
             if (worldId == state.activeSubWorldId) state.playableZoneMask else null
         }
-        if (stateMask !== current.map.playableZoneMask) {
-            return updateSubWorldPlayableZoneMask(worldId, stateMask)
+        val stateDeltas = if (state.subWorlds != null) {
+            if (worldId == state.activeSubWorldId) state.tileDeltaTable else state.subWorlds?.get(worldId)?.state?.tileDeltaTable
+        } else {
+            if (worldId == state.activeSubWorldId) state.tileDeltaTable else null
+        } ?: com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable.EMPTY
+        val desiredPlayers = state.dynamicRules.resolveEffectivePlayers(root.players)
+        if (stateMask !== current.map.playableZoneMask ||
+            stateDeltas.revision != current.map.tileDeltaRevision ||
+            current.players != desiredPlayers
+        ) {
+            return updateSubWorldTerrain(worldId, stateDeltas, stateMask)
         }
         return current
     }
@@ -103,11 +129,35 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         worldId: String,
         nextMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask?,
     ): Scenario {
+        val state = context.currentStepState
+        val deltas = if (state.subWorlds != null) {
+            if (worldId == state.activeSubWorldId) state.tileDeltaTable
+            else state.subWorlds?.get(worldId)?.state?.tileDeltaTable
+                ?: com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable.EMPTY
+        } else state.tileDeltaTable
+        return updateSubWorldTerrain(worldId, deltas, nextMask)
+    }
+
+    internal fun updateSubWorldTerrain(
+        worldId: String,
+        tileDeltas: com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable,
+        nextMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask?,
+    ): Scenario {
         val root = checkNotNull(rootScenarioRef) { "Simulation is closed" }
         val baseMap = root.mapForWorld(worldId)
-        val derivedMap = baseMap.withPlayableZoneMask(nextMask)
+        val deltaMap = if (!tileDeltas.isEmpty()) {
+            baseMap.withTileDeltas(tileDeltas.deltas(), tileDeltas.revision)
+        } else {
+            baseMap
+        }
+        val derivedMap = deltaMap.withPlayableZoneMask(nextMask)
+        val desiredPlayers = context.currentStepState.dynamicRules.resolveEffectivePlayers(root.players)
         val prevView = subWorldScenarioViews[worldId] ?: root
-        val updatedView = if (prevView.map === derivedMap) prevView else prevView.copy(map = derivedMap)
+        val updatedView = if (prevView.map === derivedMap && prevView.players == desiredPlayers) {
+            prevView
+        } else {
+            prevView.copy(map = derivedMap, players = desiredPlayers)
+        }
         subWorldScenarioViews[worldId] = updatedView
         if (context.currentStepState.activeSubWorldId == worldId) {
             mountedScenarioView = updatedView

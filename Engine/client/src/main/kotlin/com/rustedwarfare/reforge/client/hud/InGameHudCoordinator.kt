@@ -270,6 +270,18 @@ internal class InGameHudCoordinator(
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
         if (current != null && !inMatchSettingsOpen) {
             forwardCohortMissionEvents(current, lang)
+            val obs = current.observation
+            val dt = if (Gdx.graphics != null) Gdx.graphics.deltaTime else (1f / 60f)
+            hudOverlay.syncTacticalBanner(
+                deltaSeconds = dt,
+                messages = obs.authoritativeMessages,
+                objectives = obs.objectives,
+                messageStreamState = messageFeedOverlay.streamState,
+                isMultiWorld = current.isMultiWorld,
+                sessionIdentity = System.identityHashCode(current),
+            )
+        } else if (current == null) {
+            hudOverlay.tacticalBannerOverlay.reset()
         }
 
         val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId

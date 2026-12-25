@@ -44,6 +44,7 @@ internal class MatchMessageFeedOverlay(
     private val outGame: UiThemeOutGameColors get() = themeProvider.currentTheme().outGame
     private val drawPrimitives = HudDrawPrimitives()
     private val touchControls: Boolean get() = touchControlsProvider()
+    internal val streamState: MatchMessageStreamState get() = state
 
     private data class RenderedLinkHit(val rect: Rectangle, val entryId: Long, val worldTarget: Position)
     private val linkHits = ArrayList<RenderedLinkHit>(12)

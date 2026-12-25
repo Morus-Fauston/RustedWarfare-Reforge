@@ -55,15 +55,19 @@ class OfflineSandboxHost internal constructor(
     init {
         require(generation > 0L)
         val localPlayers = input.players.filter { it.control == PlayerControl.LOCAL }.map { it.playerId }.toSet()
-        val width = input.map.widthTiles.toDouble() * input.map.tileWidth
-        val height = input.map.heightTiles.toDouble() * input.map.tileHeight
-        fun mapPoint(point: Position) = MapBounds.contains(width, height, point, 0.0)
+        fun mapPoint(worldId: String?, point: Position): Boolean {
+            val map = if (worldId != null) (input.subWorld(worldId)?.map ?: return false) else input.map
+            val width = map.widthTiles.toDouble() * map.tileWidth
+            val height = map.heightTiles.toDouble() * map.tileHeight
+            return MapBounds.contains(width, height, point, 0.0)
+        }
+        fun validZoom(zoom: Double?): Boolean = zoom == null || (zoom.isFinite() && zoom > 0.0)
         for (cue in cameraCues) {
             require(cue.stepIndex >= 0 && cue.playerId in localPlayers) { "Camera cue requires a step and local player" }
             val valid = when (val motion = cue.motion) {
-                is OfflineCameraMotion.Locate -> mapPoint(motion.center)
-                is OfflineCameraMotion.Pan -> mapPoint(motion.center) && motion.durationTicks > 0
-                is OfflineCameraMotion.Follow -> motion.unitId.isNotBlank()
+                is OfflineCameraMotion.Locate -> mapPoint(motion.worldId, motion.center) && validZoom(motion.zoom)
+                is OfflineCameraMotion.Pan -> mapPoint(motion.worldId, motion.center) && motion.durationTicks > 0 && validZoom(motion.zoom)
+                is OfflineCameraMotion.Follow -> motion.unitId.isNotBlank() && validZoom(motion.zoom)
                 OfflineCameraMotion.TargetUnavailable -> false
             }
             require(valid) { "Invalid camera cue at step ${cue.stepIndex}" }
@@ -87,21 +91,55 @@ class OfflineSandboxHost internal constructor(
     private val cameraSchedule = cameraCues.groupBy { it.playerId }
         .mapValues { (_, cues) -> ArrayDeque(cues.sortedBy { it.stepIndex }) }
     private var cameraStep = restored?.stepIndex ?: -1L
+    private val lastConsumedRuntimeCueSeqByPlayer = HashMap<String, Long>()
 
     val highestRequestSequence: Long get() = requests.keys.maxOrNull() ?: 0L
     val queuedRequests: List<SandboxCommandRequest>
         get() = (pending.values.map { it.first } + pendingPrimitives.values.map { it.first }).sortedBy { it.sequence }
 
+    fun hasPendingRuntimeCameraMotions(playerId: String): Boolean {
+        if (closed || !context.isCurrentSandboxWorld(world)) return false
+        val lastSeq = lastConsumedRuntimeCueSeqByPlayer[playerId] ?: 0L
+        return context.runtimeCameraCuesFor(playerId, lastSeq).isNotEmpty()
+    }
+
     fun takeCameraMotions(playerId: String): List<OfflineCameraMotion> {
         if (closed || !context.isCurrentSandboxWorld(world)) return emptyList()
-        val cues = cameraSchedule[playerId] ?: return emptyList()
-        if (cues.firstOrNull()?.stepIndex?.let { it <= cameraStep } != true) return emptyList()
-        val visible by lazy { context.observePlayer(world, playerId).units }
-        return buildList {
+        val rawMotions = ArrayList<OfflineCameraMotion>()
+        val cues = cameraSchedule[playerId]
+        if (cues != null) {
             while (cues.firstOrNull()?.stepIndex?.let { it <= cameraStep } == true) {
-                val motion = cues.removeFirst().motion
-                add(if (motion is OfflineCameraMotion.Follow && visible.none { it.unitId == motion.unitId && it.alive })
-                    OfflineCameraMotion.TargetUnavailable else motion)
+                rawMotions.add(cues.removeFirst().motion)
+            }
+        }
+        val lastSeq = lastConsumedRuntimeCueSeqByPlayer[playerId] ?: 0L
+        var maxSeq = lastSeq
+        val runtimeCues = context.runtimeCameraCuesFor(playerId, lastSeq)
+        for ((seq, cue) in runtimeCues) {
+            if (seq > maxSeq) maxSeq = seq
+            rawMotions.add(cue.motion)
+        }
+        if (maxSeq > lastSeq) {
+            lastConsumedRuntimeCueSeqByPlayer[playerId] = maxSeq
+        }
+        if (rawMotions.isEmpty()) return emptyList()
+        val visibleCache = HashMap<String, List<UnitObservation>>()
+        fun isVisibleFollowTarget(motion: OfflineCameraMotion.Follow): Boolean {
+            val targetWid = motion.worldId ?: context.rootScenario?.defaultWorldId ?: Scenario.DEFAULT_SUB_WORLD_ID
+            val units = visibleCache.getOrPut(targetWid) {
+                try {
+                    context.observePlayer(world, playerId, targetWid).units
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            return units.any { it.unitId == motion.unitId && it.alive }
+        }
+        return rawMotions.map { motion ->
+            if (motion is OfflineCameraMotion.Follow && !isVisibleFollowTarget(motion)) {
+                OfflineCameraMotion.TargetUnavailable
+            } else {
+                motion
             }
         }
     }

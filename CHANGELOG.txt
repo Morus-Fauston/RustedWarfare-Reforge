@@ -1,3 +1,11 @@
+v0.11.9 (2026-12-25 19:50)
+  新增: 实装权威集群战术委托 order（按子世界与归属分组复用共享流场并由步状态托管确定性序号）、动态外交 ally（即时失效锁定与队伍缓存并刷新共享视野及 AI 视图）与运行期规则 rule disableAi/forbid_build。
+  - 实装免裸 GID 多层动态地块替换 tile set（支持 tileset 寻址/clear/语义重烘焙与覆写）及原子三档刚核冲突策略（reject/push/destroy），步末稀疏更新并递增 terrainRevision；客户端零 FBO 仅局部重建受影响 32x32 脏块并支持迷雾延迟揭雾增量同步小地图。
+  - 升级三维跨子图平滑镜头 camera（支持激活 camera 地图对象、跨图切镜、zoom 插值、手动即时接管与迷雾安全 follow），新增 msg 双通道（消息流与顶部瞬时战术横幅，切局自动复位）、objective 有序权威表（最小纯文本预览）与 outcome 直接终局裁决。
+  技术: 同步版本号至 v0.11.9，保持寻路核心零改动与 6 模块静态检查零警告；已完成核心与客户端新增及定向回归、Android API 26 字节码守卫及桌面真 OpenGL 炸桥脏块/跨图三维运镜/战术横幅实渲染核验，动态地块与规则存读档持久化将在后续版本补齐。
+
+====
+
 v0.11.8 (2026-12-25 18:43)
   新增: 下沉 WorldPrimitives 一核双壳权威原语底座与统一解析器，控制台指令继续记入 .rwrereplay 而权威脚本直调免录外部动作帧，并支持排队新原语检查点与录像锚点恢复。
   - 实装 @[world:]对象 与 @e[...] 确定性目标选择器及步状态稀疏元数据侧车（MutableUnit 维持 35 字段零新增），扩展 spawn/destroy/remove（含 rule protect_remove 动态跳过）/damage/heal/owner/tag 与 @e[...] 批量 tp。

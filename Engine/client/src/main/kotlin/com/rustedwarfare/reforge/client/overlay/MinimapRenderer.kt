@@ -19,6 +19,7 @@ internal class MinimapRenderer(
     private val projection: MapProjection,
     private val atlases: BattlefieldAtlasStore,
     fullBattlefield: Boolean,
+    private val onEnsureDynamicTileGidsLoaded: (Set<Int>) -> Unit = {},
 ) {
     private val initialBounds = if (fullBattlefield) SandboxGraphics.DESKTOP_MINIMAP_AREA else MapArea(752.0, 456.0, 176.0, 112.0)
     var minimapWellArea: MapArea = initialBounds
@@ -142,6 +143,17 @@ internal class MinimapRenderer(
         val w = resources.widthTiles
         val h = resources.heightTiles
         if (w <= 0 || h <= 0) return null
+        val deltas = frame.observation.tileDeltas
+        if (deltas.isNotEmpty()) {
+            val missing = LinkedHashSet<Int>()
+            for (d in deltas) {
+                for (raw in intArrayOf(d.groundGid, d.detailsGid, d.details2Gid, d.itemsGid)) {
+                    val clean = com.rustedwarfare.reforge.core.content.GroundRules.stripFlipFlags(raw)
+                    if (clean != 0 && clean !in atlases.tileAverageColors) missing.add(clean)
+                }
+            }
+            if (missing.isNotEmpty()) onEnsureDynamicTileGidsLoaded(missing)
+        }
         val pixmap = minimapPixmap ?: Pixmap(w, h, Pixmap.Format.RGBA8888).also {
             it.blending = Pixmap.Blending.None
             it.setColor(0f, 0f, 0f, 1f)

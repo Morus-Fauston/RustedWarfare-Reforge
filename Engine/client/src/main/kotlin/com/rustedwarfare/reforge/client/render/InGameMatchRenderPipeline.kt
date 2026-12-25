@@ -39,6 +39,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     ) {
         val current = screen.session ?: return
         val g = screen.graphics ?: return
+        screen.syncRuntimeScriptedCamera()
         val clip = battlefieldClipScratch
         val area = g.projection.mapArea
         val stagePerWorldX = viewport.worldWidth / battlefieldWidth
@@ -53,6 +54,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
         if (g.projection.hasPendingSmoothZoom) {
+            screen.scriptedCamera?.takeOver("zoom")
             if (g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())) {
                 screen.mapInput.refreshDragOverlayAfterCameraChange()
             }
@@ -342,6 +344,13 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     "centerX" to map.camera.center.x, "centerY" to map.camera.center.y, "zoom" to map.camera.zoom,
                     "minZoom" to map.minZoom, "maxZoom" to map.maxZoom,
                     "worldWidth" to map.worldWidth, "worldHeight" to map.worldHeight,
+                )
+            },
+            "terrainCache" to g?.let { gfx ->
+                mapOf(
+                    "fullBuilds" to gfx.terrainSpriteCacheBuildCount,
+                    "dirtyChunkRebuilds" to gfx.dirtyTerrainChunkRebuildCount,
+                    "lastRebuiltChunks" to gfx.lastRebuiltTerrainChunks.map { "${it.first},${it.second}" },
                 )
             },
             "settlementPhase" to (if (screen.actorsInitialized) screen.settlementOverlay.phase.name else "HIDDEN"),

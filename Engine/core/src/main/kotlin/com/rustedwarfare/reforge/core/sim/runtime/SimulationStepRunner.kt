@@ -188,9 +188,15 @@ internal class SimulationStepRunner(
             )
             candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
             val zoneAffectedWorlds = PlayableZoneRuntime.settlePendingMutations(context, candidate.state, rootScenario)
-            val allReStageWorlds = LinkedHashSet<String>(settlement.affectedWorldIds.size + zoneAffectedWorlds.size)
+            val tileAffectedWorlds = com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
+                context, candidate.state, rootScenario,
+            )
+            val allReStageWorlds = LinkedHashSet<String>(
+                settlement.affectedWorldIds.size + zoneAffectedWorlds.size + tileAffectedWorlds.size,
+            )
             allReStageWorlds.addAll(settlement.affectedWorldIds)
             allReStageWorlds.addAll(zoneAffectedWorlds)
+            allReStageWorlds.addAll(tileAffectedWorlds)
             for (affectedWid in allReStageWorlds) {
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
@@ -255,6 +261,12 @@ internal class SimulationStepRunner(
         }
         if (candidate.state.pendingZoneMutations.isNotEmpty()) {
             PlayableZoneRuntime.settlePendingMutations(context, candidate.state, currentScenario)
+            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
+        }
+        if (candidate.state.pendingTileMutations.isNotEmpty()) {
+            com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
+                context, candidate.state, currentScenario,
+            )
             effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
         }
         val visionMark = if (prof != null) System.nanoTime() else 0L

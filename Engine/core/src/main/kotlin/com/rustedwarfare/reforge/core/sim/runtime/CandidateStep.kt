@@ -128,8 +128,45 @@ internal data class StepState(
         com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY,
     var removeProtectionRules: com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules =
         com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY,
+    var dynamicRules: com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState =
+        com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState.EMPTY,
+    var tileDeltaTable: com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable =
+        com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable.EMPTY,
+    var pendingTileMutations: MutableList<com.rustedwarfare.reforge.core.sim.primitives.PendingTileSetMutation> = mutableListOf(),
+    var recentAuthoritativeMessages: MutableList<com.rustedwarfare.reforge.core.sim.primitives.ScopedAuthoritativeMessage> = mutableListOf(),
+    var pendingCameraCues: MutableList<Pair<Long, OfflineCameraCue>> = mutableListOf(),
+    var nextCameraCueSeq: Long = 1L,
+    var nextOrderActionSeq: Long = 1L,
 ) {
     val publication = PublicationWindow(this)
+
+    fun ensureMutableDynamicRules(): com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState {
+        if (dynamicRules === com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState.EMPTY) {
+            dynamicRules = com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState()
+        }
+        return dynamicRules
+    }
+
+    fun ensureMutableTileDeltaTable(): com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable {
+        if (tileDeltaTable === com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable.EMPTY) {
+            tileDeltaTable = com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable()
+        }
+        return tileDeltaTable
+    }
+
+    fun appendAuthoritativeMessage(msg: com.rustedwarfare.reforge.core.sim.primitives.ScopedAuthoritativeMessage) {
+        if (recentAuthoritativeMessages.size >= 32) {
+            recentAuthoritativeMessages.removeAt(0)
+        }
+        recentAuthoritativeMessages.add(msg)
+    }
+
+    fun appendRuntimeCameraCue(cue: OfflineCameraCue) {
+        if (pendingCameraCues.size >= 32) {
+            pendingCameraCues.removeAt(0)
+        }
+        pendingCameraCues.add(nextCameraCueSeq++ to cue)
+    }
 
     fun ensureMutableScriptSidecar(): com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar {
         if (scriptSidecar === com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY) {
@@ -253,6 +290,12 @@ internal data class StepState(
             dst.totalHysteresisSkips = totalHysteresisSkips
             dst.scriptSidecar = scriptSidecar.fork()
             dst.removeProtectionRules = removeProtectionRules.fork()
+            dst.dynamicRules = dynamicRules.fork()
+            dst.pendingTileMutations.overwriteFrom(pendingTileMutations)
+            dst.recentAuthoritativeMessages.overwriteFrom(recentAuthoritativeMessages)
+            dst.pendingCameraCues.overwriteFrom(pendingCameraCues)
+            dst.nextCameraCueSeq = nextCameraCueSeq
+            dst.nextOrderActionSeq = nextOrderActionSeq
             dst.publication.inherit(publication)
             val mounted = dstSubWorlds[dst.activeSubWorldId] ?: dstSubWorlds.values.first()
             SubWorldStateMount.mountInto(dst, mounted)
@@ -407,6 +450,13 @@ internal data class StepState(
         dst.totalHysteresisSkips = totalHysteresisSkips
         dst.scriptSidecar = scriptSidecar.fork()
         dst.removeProtectionRules = removeProtectionRules.fork()
+        dst.dynamicRules = dynamicRules.fork()
+        dst.tileDeltaTable = tileDeltaTable.fork()
+        dst.pendingTileMutations.overwriteFrom(pendingTileMutations)
+        dst.recentAuthoritativeMessages.overwriteFrom(recentAuthoritativeMessages)
+        dst.pendingCameraCues.overwriteFrom(pendingCameraCues)
+        dst.nextCameraCueSeq = nextCameraCueSeq
+        dst.nextOrderActionSeq = nextOrderActionSeq
         dst.publication.inherit(publication)
         return dst
     }
@@ -469,6 +519,13 @@ internal data class StepState(
         scheduledActionWorlds.clear()
         scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY
         removeProtectionRules = com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY
+        dynamicRules = com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState.EMPTY
+        tileDeltaTable = com.rustedwarfare.reforge.core.sim.primitives.SubWorldTileDeltaTable.EMPTY
+        pendingTileMutations.clear()
+        recentAuthoritativeMessages.clear()
+        pendingCameraCues.clear()
+        nextCameraCueSeq = 1L
+        nextOrderActionSeq = 1L
         subWorlds?.values?.forEach { it.prepareForRecycle() }
         if (subWorlds == null) {
             spatialIndex.prepareForRecycle()

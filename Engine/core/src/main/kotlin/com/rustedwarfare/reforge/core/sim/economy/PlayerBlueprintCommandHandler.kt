@@ -159,6 +159,10 @@ internal class PlayerBlueprintCommandHandler(
                 if (firstError == null) firstError = SimulationError("nukes-disabled", "Nuclear silos are disabled in this match")
                 continue
             }
+            if (stepState.dynamicRules.isBuildForbidden(ownerPlayerId, req.desiredTypeId)) {
+                if (firstError == null) firstError = SimulationError("build-forbidden", "Construction of '${req.desiredTypeId}' is forbidden by match rules")
+                continue
+            }
             val chain = ConstructionBlueprintPool.deriveUpgradeChainFromRoot(req.desiredTypeId, defs)
             if (chain.isEmpty()) {
                 if (firstError == null) firstError = SimulationError("invalid-blueprint-type", "Building '${req.desiredTypeId}' has no buildable predecessor")
@@ -373,6 +377,7 @@ internal class PlayerBlueprintCommandHandler(
             val def = defs[targetTypeId] ?: continue
             if (def.building == null) continue
             if (def.nuclearSilo != null && !currentScenario.nukesEnabled) continue
+            if (targetChain.any { stepState.dynamicRules.isBuildForbidden(ownerPlayerId, it) }) continue
             val snapped = ConstructionPlacement.snap(rec.position, def.building.anchor)
             val rootDef = defs[targetChain.first()]
             val invalid = ConstructionBlueprintPool.isKnownPlacementInvalid(map, snapped, def, knowledge, authorizedBuildings) ||

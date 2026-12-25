@@ -132,6 +132,69 @@ sealed interface WorldPrimitiveCommand {
         val predicate: RemoveProtectionPredicate? = null,
     ) : WorldPrimitiveCommand
 
+    data class Order(
+        val target: TargetSpec,
+        val kind: OrderKind,
+        val destination: OrderTargetSpec? = null,
+        val append: Boolean = false,
+        val cohortEscort: Boolean = false,
+    ) : WorldPrimitiveCommand
+
+    data class Ally(
+        val targetA: String,
+        val targetB: String,
+        val allied: Boolean,
+    ) : WorldPrimitiveCommand
+
+    data class RuleDisableAi(
+        val playerOrAll: String,
+        val disabled: Boolean,
+    ) : WorldPrimitiveCommand
+
+    data class RuleForbidBuild(
+        val operation: ForbidBuildOperation,
+        val scopePlayerId: String? = null,
+        val typeId: String? = null,
+    ) : WorldPrimitiveCommand
+
+    data class TileSet(
+        val target: TileSetTargetSpec,
+        val ground: TileLayerValueSpec? = null,
+        val details: TileLayerValueSpec? = null,
+        val details2: TileLayerValueSpec? = null,
+        val items: TileLayerValueSpec? = null,
+        val semanticsOverride: String? = null,
+        val onConflict: TileSetConflictPolicy = TileSetConflictPolicy.REJECT,
+    ) : WorldPrimitiveCommand
+
+    data class Camera(
+        val kind: CameraCommandKind,
+        val target: CameraTargetSpec,
+        val durationTicks: Int = 60,
+        val zoom: Double? = null,
+        val audience: AudienceSpec = AudienceSpec.All,
+    ) : WorldPrimitiveCommand
+
+    data class Message(
+        val audience: AudienceSpec,
+        val text: String,
+        val channel: com.rustedwarfare.reforge.core.sim.MatchMessageChannel =
+            com.rustedwarfare.reforge.core.sim.MatchMessageChannel.FEED,
+        val durationTicks: Int = 180,
+    ) : WorldPrimitiveCommand
+
+    data class Objective(
+        val clear: Boolean,
+        val id: String,
+        val status: com.rustedwarfare.reforge.core.sim.ObjectiveStatus? = null,
+        val text: String? = null,
+    ) : WorldPrimitiveCommand
+
+    data class Outcome(
+        val kind: OutcomeDirectiveKind,
+        val target: String? = null,
+    ) : WorldPrimitiveCommand
+
     /**
      * // FRONTIER-STUB: replaced by ENG-P040-006
      */
@@ -139,6 +202,39 @@ sealed interface WorldPrimitiveCommand {
         val operation: String,
         val triggerId: String? = null,
     ) : WorldPrimitiveCommand
+}
+
+enum class OrderKind {
+    MOVE,
+    ATTACK_MOVE,
+    PATROL,
+    GUARD,
+    STOP,
+}
+
+sealed interface OrderTargetSpec {
+    data class Coordinates(val worldId: String?, val position: Position) : OrderTargetSpec
+    data class AnchorObject(val ref: MapObjectRef) : OrderTargetSpec
+    data class UnitTarget(val target: TargetSpec) : OrderTargetSpec
+}
+
+enum class CameraCommandKind {
+    LOCATE,
+    PAN,
+    FOLLOW,
+    ACTIVATE,
+}
+
+sealed interface CameraTargetSpec {
+    data class Coordinates(val worldId: String?, val position: Position) : CameraTargetSpec
+    data class AnchorObject(val ref: MapObjectRef) : CameraTargetSpec
+    data class UnitTarget(val target: TargetSpec) : CameraTargetSpec
+}
+
+enum class OutcomeDirectiveKind {
+    VICTORY,
+    DEFEAT,
+    DRAW,
 }
 
 sealed interface WorldPrimitiveParseResult {

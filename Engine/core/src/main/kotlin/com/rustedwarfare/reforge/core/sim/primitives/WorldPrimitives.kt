@@ -69,6 +69,15 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.Teleport -> applyTeleport(command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.Zone -> applyZone(command, stepIndex, defaultSubWorldId)
             is WorldPrimitiveCommand.ProtectRemove -> applyProtectRemove(command, stepIndex)
+            is WorldPrimitiveCommand.Order -> WorldPrimitivesAdvanced.executeOrder(context, command, stepIndex, defaultSubWorldId)
+            is WorldPrimitiveCommand.Ally -> WorldPrimitivesAdvanced.executeAlly(context, command, stepIndex)
+            is WorldPrimitiveCommand.RuleDisableAi -> WorldPrimitivesAdvanced.executeRuleDisableAi(context, command, stepIndex)
+            is WorldPrimitiveCommand.RuleForbidBuild -> WorldPrimitivesAdvanced.executeRuleForbidBuild(context, command, stepIndex)
+            is WorldPrimitiveCommand.TileSet -> WorldPrimitivesAdvanced.executeTileSet(context, command, stepIndex, defaultSubWorldId)
+            is WorldPrimitiveCommand.Camera -> WorldPrimitivesAdvanced.executeCamera(context, command, stepIndex, defaultSubWorldId, randomSource)
+            is WorldPrimitiveCommand.Message -> WorldPrimitivesAdvanced.executeMessage(context, command, stepIndex)
+            is WorldPrimitiveCommand.Objective -> WorldPrimitivesAdvanced.executeObjective(context, command, stepIndex)
+            is WorldPrimitiveCommand.Outcome -> WorldPrimitivesAdvanced.executeOutcome(context, command, stepIndex)
             is WorldPrimitiveCommand.TriggerDebug -> {
                 // FRONTIER-STUB: replaced by ENG-P040-006
                 rejected("trigger-runtime-not-installed")

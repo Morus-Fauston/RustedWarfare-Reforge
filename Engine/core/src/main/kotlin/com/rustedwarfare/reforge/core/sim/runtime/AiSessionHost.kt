@@ -263,7 +263,8 @@ internal class AiSessionHost(private val context: SimulationContext) {
         val handle = context.activeWorldOrNull ?: return
         val swMap = context.currentStepState.subWorlds
         if (swMap == null) {
-            runRegisteredAiControllersInMountedWorld(root, handle, upcomingStepIndex, filterToPresentSeats = false)
+            val activeScenario = context.subWorldCoordinator.scenarioViewFor(root.defaultWorldId)
+            runRegisteredAiControllersInMountedWorld(activeScenario, handle, upcomingStepIndex, filterToPresentSeats = false)
             return
         }
         for (sw in root.subWorlds) {
@@ -282,13 +283,14 @@ internal class AiSessionHost(private val context: SimulationContext) {
         upcomingStepIndex: Long,
         filterToPresentSeats: Boolean,
     ) {
-        if (input.map.isStrategicAiDisabled) return
         if (context.matchRules.isMatchFinished) return
+        val dynRules = context.currentStepState.dynamicRules
         var activeSeats: ArrayList<ActiveAiSeatExecution>? = null
         for (i in 0 until input.players.size) {
             val player = input.players[i]
             if (player.control != PlayerControl.AI) continue
             val pid = player.playerId
+            if (dynRules.isAiDisabled(pid, input.map.isStrategicAiDisabled)) continue
             if (context.matchRules.isPlayerEliminated(pid)) continue
             if (filterToPresentSeats && context.units.values.none { it.alive && it.ownerPlayerId == pid }) continue
             val controller = aiControllers[pid] ?: NoOpAiController
