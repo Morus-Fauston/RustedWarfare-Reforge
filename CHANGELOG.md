@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.11 (2026-12-25 21:55)
+
+### 新增
+
+- **纯 Kotlin `.rwcmd` 词法/递归下降编译器前端与不可变扁平字节码（`core.sim.script`）**：零第三方脚本引擎与零运行期反射，支持 `{ ... }` 花括号分块、换行/分号分句、`#` 与 `//` 注释、`use` 包内模块导入、`state <name>: <int|float|bool|string> = <literal>` 显式持久状态、`[export] proc` 无递归子过程以及 5 类全部触发器事件头（含 `after` / `every [warmup=...]`，时间字面量按 `60 ticks = 1s` 在编译期折算为精确正整数步数）。块内支持 `let`（内层同名遮蔽分配独立槽位不覆写外层）、`set =/+=/-=`、`if / else if / else`、`for u in @e[...]`、`emit`、`return`、算术逻辑表达式、内置查询/随机函数及 6 域 `WorldPrimitives` 同源动作命令（`$var`、`$(expr)` 与预分段安全富文本字符串内插），产出附带 1:1 `<file>:<line>:<col>` 行号表与全字段确定性内容哈希的不可变 `CompiledMapScript` 并挂载于 `LoadedMapPackage` 与 `Scenario`。
+- **加载编译期静态强校验与全包无递归调用图守卫**：地图包加载期若声明 `entryScript` 即自动编译校验——`@[world:]对象` 对照各子世界 `objects.json` 校验存在性、唯一性、几何类别与静态属性；命令与富文本经 `WorldPrimitiveParser` 与 `RichTextParser(strict = true)` 严格校验；构建全包 `use` 依赖图拦截路径越界与循环导入，构建全包 `proc` 调用图硬拒绝直接与间接递归环，所有诊断精确到 `<file>:<line>:<col>`。
+- **`.rwh` 三层单源接口声明导出器（含 CLI）与渐进式 `<module>.rwh` 双向契约**：新增 `WorldPrimitiveRegistry` 单源命令签名表（与解析器双向零漂移守卫）及 `RwhExporter` / `RwhExportCli`，一键确定性导出 `defs/std.rwh`、`defs/mods/<mod_id>.rwh` 与 `defs/map_objects.rwh`（采用 Android API 26 原生文件写入接口；发布态 `.map` 删除 `defs/` 零影响加载）。对用户拆分的 `scripts/<module>.rwcmd` 落地渐进契约：存在同路径 `.rwh` 时严格校验全部公开 `proc` 实现、参数签名及 `signal` 发射一致性且外部仅可见 `.rwh` 导出符号，缺失 `.rwh` 时自动轻导入 `export proc`。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.11`，保持寻路核心零改动、全仓生产文件行数合规与 6 模块静态检查零警告；已完成 `.rwcmd` 全语法编译、静态红例拦截、局部遮蔽槽位隔离、`.rwh` 三层单源导出与渐进契约单测，并同步通过双模块 Android API 26 字节码常量池守卫；字节码虚拟机运行期执行与触发器总线将在后续版本交付。
+
+---
+
 ## v0.11.10 (2026-12-25 21:24)
 
 ### 新增

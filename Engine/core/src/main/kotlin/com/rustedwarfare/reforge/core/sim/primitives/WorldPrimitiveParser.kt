@@ -26,6 +26,13 @@ object WorldPrimitiveParser {
 
     private const val MAX_COMMAND_LINE_CHARS = 2048
 
+    /** Exact set of command verbs handled by [parse] (verified in bidirectional parity guard against [WorldPrimitiveRegistry]). */
+    val PARSER_VERBS: Set<String> = setOf(
+        "help", "spawn-batch", "credits", "spawn", "destroy", "remove", "damage", "heal",
+        "health", "owner", "tag", "tp", "zone", "rule", "order", "ally", "tile",
+        "camera", "msg", "objective", "outcome", "text", "trigger",
+    )
+
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
         fun reject(code: String, position: Int, entry: Int? = null) =
             WorldPrimitiveParseResult.Rejected(code, position, entry)

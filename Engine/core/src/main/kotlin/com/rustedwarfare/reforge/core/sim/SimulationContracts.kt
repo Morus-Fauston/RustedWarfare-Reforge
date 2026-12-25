@@ -208,6 +208,7 @@ data class Scenario(
     val matchRulesContract: MatchRulesContract? = null,
     val subWorlds: List<ScenarioSubWorld> = emptyList(),
     val defaultWorldId: String = DEFAULT_SUB_WORLD_ID,
+    val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
 ) {
     val isMultiWorld: Boolean
         get() = subWorlds.size > 1
@@ -261,6 +262,7 @@ data class Scenario(
             matchRulesContract = matchRulesContract,
             subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter, it.rulesOverride["title"]) },
             defaultWorldId = mapPackage.defaultWorldId,
+            compiledScript = mapPackage.compiledScript,
         )
     }
 }

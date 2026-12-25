@@ -249,6 +249,24 @@ internal object MapPackageReader {
                 "defaultWorld does not match any declared world id")
         }
 
+        val compiledScript = if (entryScript != null) {
+            val catalog = com.rustedwarfare.reforge.core.sim.script.ScriptWorldCatalog(
+                defaultWorldId = defaultWorld,
+                objectsByWorldId = loadedWorlds.associateTo(LinkedHashMap()) { it.id to it.objects },
+            )
+            when (val res = com.rustedwarfare.reforge.core.sim.script.RwcmdCompiler.compile(entryScript, scriptSources, catalog)) {
+                is com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult.Ok -> res.program
+                is com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult.Err -> {
+                    val first = res.errors.first()
+                    val code = when (first.code) {
+                        "unknown-map-object", "unknown-sub-world", "unknown-script-module" -> ContentErrorCode.BAD_REFERENCE
+                        else -> ContentErrorCode.MALFORMED_SYNTAX
+                    }
+                    reject(code, manifestPath, first.pos.file, "${first.pos.line}:${first.pos.column}", first.code, first.message)
+                }
+            }
+        } else null
+
         return LoadedMapPackage(
             formatVersion = formatVersion,
             id = id,
@@ -262,6 +280,7 @@ internal object MapPackageReader {
             previewImage = previewAsset,
             privateAssets = privateAssets,
             scripts = scriptSources,
+            compiledScript = compiledScript,
         )
     }
 

@@ -337,6 +337,7 @@ class LoadedMapPackage(
     val previewImage: MapPackageBinaryAsset?,
     privateAssets: Map<String, MapPackageBinaryAsset>,
     scripts: Map<String, String> = emptyMap(),
+    val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
 ) {
     val dependencies: List<String> = Collections.unmodifiableList(ArrayList(dependencies))
     val tilesets: List<MapPackageTilesetSpec> = Collections.unmodifiableList(ArrayList(tilesets))
@@ -366,7 +367,9 @@ class LoadedMapPackage(
                 worlds == other.worlds &&
                 rulesOverride == other.rulesOverride &&
                 previewImage == other.previewImage &&
-                privateAssets == other.privateAssets
+                privateAssets == other.privateAssets &&
+                scripts == other.scripts &&
+                compiledScript == other.compiledScript
             )
 
     override fun hashCode(): Int {
@@ -381,6 +384,8 @@ class LoadedMapPackage(
         result = 31 * result + rulesOverride.hashCode()
         result = 31 * result + (previewImage?.hashCode() ?: 0)
         result = 31 * result + privateAssets.hashCode()
+        result = 31 * result + scripts.hashCode()
+        result = 31 * result + (compiledScript?.hashCode() ?: 0)
         return result
     }
 }
