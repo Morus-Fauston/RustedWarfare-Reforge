@@ -624,6 +624,7 @@ internal class HudZOrderSynchronizer(
             mix(keys.size)
             for (i in keys.indices) {
                 mix(keys[i].id.hashCode())
+                mix(keys[i].hotkeyLabel?.hashCode() ?: 0)
             }
             return if (h == 0L) 1L else h
         }

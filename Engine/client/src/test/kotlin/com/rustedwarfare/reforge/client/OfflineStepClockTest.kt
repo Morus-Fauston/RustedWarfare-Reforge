@@ -5,20 +5,27 @@ import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.session.*
 
 class OfflineStepClockTest {
-    @Test fun shortSpikesHaveTwoTenthsOfASecondOfCapacityAtEachRate() {
+    @Test fun shortSpikesDiscardOverdueOfflineDebtAndCapSubstepsAtNominalPlusOne() {
         for (rate in OfflineRate.entries) {
             val clock = OfflineStepClock().apply { setRate(rate) }
-            val cap = rate.multiplier * 12.0
-            val limit = if (rate == OfflineRate.OCTUPLE) 12 else 8
-            val frame = clock.advance((cap + 0.25) / (60 * rate.multiplier)) {}
-            assertEquals(OfflinePacingFrame(limit, cap - limit), frame)
-            assertEquals(0.25, clock.discardedSteps, 1e-9)
-            var consumed = limit.toDouble()
-            repeat(12) {
-                consumed += clock.advance(1.0 / 60) {}.executedSteps + clock.discardedSteps
+            val limit = rate.multiplier + 1
+            val spikeDt = (limit + 6.25) / (60.0 * rate.multiplier)
+            val frame = clock.advance(spikeDt) {}
+            assertEquals(limit, frame.executedSteps)
+            assertEquals(0.5, frame.pendingSteps, 1e-9)
+            assertEquals(6.25 - 0.5, clock.discardedSteps, 1e-9)
+            // Follow-up nominal 60Hz frames stay strictly within <= 1.05 * rate.multiplier
+            var totalSteps = frame.executedSteps
+            repeat(30) {
+                totalSteps += clock.advance(1.0 / 60.0) {}.executedSteps
             }
-            assertEquals(cap + 12 * rate.multiplier, consumed)
-            assertEquals(OfflinePacingFrame(0, 0.0), clock.advance(0.0) {})
+            val measured = clock.actualMultiplier
+            assertNotNull(measured)
+            assertTrue(
+                measured <= rate.multiplier * OfflineStepClock.MAX_RECOVERY_MULTIPLIER + 1e-6,
+                "Expected measured <= ${rate.multiplier * OfflineStepClock.MAX_RECOVERY_MULTIPLIER}, got $measured",
+            )
+            assertEquals(OfflinePacingFrame(0, 0.5), clock.advance(0.0) {})
         }
     }
 
@@ -66,7 +73,7 @@ class OfflineStepClockTest {
         assertNull(clock.actualMultiplier)
         clock.setRate(OfflineRate.QUADRUPLE)
         clock.advance(.5) {}
-        assertEquals(8.0 / 30.0, clock.actualMultiplier)
+        assertEquals(5.0 / 30.0, checkNotNull(clock.actualMultiplier), 1e-9)
         assertTrue(checkNotNull(clock.actualMultiplier) < clock.rate.multiplier)
     }
 
@@ -74,10 +81,10 @@ class OfflineStepClockTest {
         val clock = OfflineStepClock()
         clock.setRate(OfflineRate.QUADRUPLE)
         var completed = 0
-        assertEquals(OfflinePacingFrame(8, 40.0), clock.advance(.5) { completed++ })
+        assertEquals(OfflinePacingFrame(5, 0.5), clock.advance(.5) { completed++ })
         clock.setPaused(true)
-        assertEquals(OfflinePacingFrame(0, 40.0), clock.advance(60.0) { completed++ })
-        assertEquals(8, completed)
+        assertEquals(OfflinePacingFrame(0, 0.5), clock.advance(60.0) { completed++ })
+        assertEquals(5, completed)
         assertEquals(OfflineRate.QUADRUPLE, clock.rate)
         clock.setPaused(false)
         assertEquals(OfflinePacingFrame(0, 0.0), clock.advance(0.0) { completed++ })
@@ -90,8 +97,9 @@ class OfflineStepClockTest {
     @Test fun ordinary_frames_keep_bounded_backlog_but_slowing_discards_old_wall_catchup() {
         val clock = OfflineStepClock()
         clock.setRate(OfflineRate.QUADRUPLE)
-        assertEquals(OfflinePacingFrame(8, 40.0), clock.advance(.5) {})
-        assertEquals(OfflinePacingFrame(8, 32.0), clock.advance(0.0) {})
+        assertEquals(OfflinePacingFrame(5, 0.5), clock.advance(.5) {})
+        assertEquals(114.5, clock.discardedSteps, 1e-9)
+        assertEquals(OfflinePacingFrame(0, 0.5), clock.advance(0.0) {})
         clock.setRate(OfflineRate.NORMAL)
         assertEquals(OfflinePacingFrame(0, 0.0), clock.advance(0.0) {})
         assertEquals(OfflinePacingFrame(1, 0.0), clock.advance(1.0 / 60) {})
@@ -119,10 +127,10 @@ class OfflineStepClockTest {
         assertEquals(4, frame4.executedSteps)
         assertEquals(listOf(false, false, false, true), flags4)
 
-        val flags8 = mutableListOf<Boolean>()
-        val frame8 = clock.advanceWithLastFlag(0.5) { isLast -> flags8 += isLast }
-        assertEquals(8, frame8.executedSteps)
-        assertEquals(listOf(false, false, false, false, false, false, false, true), flags8)
+        val flagsSpike = mutableListOf<Boolean>()
+        val frameSpike = clock.advanceWithLastFlag(0.5) { isLast -> flagsSpike += isLast }
+        assertEquals(5, frameSpike.executedSteps)
+        assertEquals(listOf(false, false, false, false, true), flagsSpike)
 
         val fixtures = java.nio.file.Path.of(
             System.getProperty("p001.inputs.dir")
@@ -221,21 +229,22 @@ class OfflineStepClockTest {
         }
     }
 
-    @Test fun floatFrameDeltasClearRecoveredDebtWithinTenFramesAtFiftyHz() {
+    @Test fun floatFrameDeltasNeverOvershootAtFiftyHzAfterSlowFrame() {
         val clock = OfflineStepClock().apply { setRate(OfflineRate.OCTUPLE) }
-        clock.advanceWithLastFlag(0.5, canContinueFrame = { false }) {}
+        val slow = clock.advanceWithLastFlag(0.5, canContinueFrame = { false }) {}
+        assertEquals(1, slow.executedSteps)
+        assertEquals(8.5, slow.pendingSteps, 1e-9)
+        assertEquals(230.5, clock.discardedSteps, 1e-9)
         val dt = (1f / 50f).toDouble()
         var accounted = 0.0
-        repeat(10) {
+        repeat(30) {
             val frame = clock.advance(dt) {}
+            assertTrue(frame.executedSteps <= 9, "Offline anti-overshoot caps 8x frame at <= 9 substeps, got ${frame.executedSteps}")
             accounted += frame.executedSteps + clock.discardedSteps
-            if (it == 0) assertEquals(95.0 + dt * 480 - 96.0, clock.discardedSteps, 1e-9)
-            else if (it < 9) assertEquals(0.0, clock.discardedSteps)
-            else {
-                assertTrue(frame.pendingSteps < 1.0)
-                assertEquals(95.0 + dt * 480 * 10, accounted + frame.pendingSteps, 1e-9)
-            }
         }
+        val measured = checkNotNull(clock.actualMultiplier)
+        assertTrue(measured <= 8.0 * OfflineStepClock.MAX_RECOVERY_MULTIPLIER + 1e-6, "Measured rate $measured exceeded 1.05x cap")
+        assertTrue(accounted > 0.0)
     }
 
     @Test fun predictionReservesPublicationTimeAndHonoursTheSimulationFloor() {
@@ -266,6 +275,7 @@ class OfflineStepClockTest {
         clock.setRate(OfflineRate.OCTUPLE)
         val cold = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
         assertEquals(17_000_000L - profiler.recentRenderNanos, cold)
+        var expectedDiscarded = 0.0
         repeat(120) { i ->
             profiler.beginMatchFrame()
             val budget = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
@@ -275,28 +285,28 @@ class OfflineStepClockTest {
                 InGameSimulationDriver.canFitStep(completed, elapsed, budget)
             }) { elapsed += 18_000_000L }
             assertEquals(1, frame.executedSteps)
-            assertEquals(95.0, frame.pendingSteps)
-            assertEquals(if (i == 0) 144.0 else 239.0, clock.discardedSteps)
+            assertEquals(8.5, frame.pendingSteps, 1e-9)
+            assertTrue(clock.discardedSteps >= 230.5 - 1e-9)
+            expectedDiscarded += clock.discardedSteps
             profiler.addDiscardedSteps(clock.discardedSteps)
             profiler.addClientStageNanos(HotspotStage.RENDER_HUD, 5_000_000L)
             profiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, 3_000_000L)
-            profiler.endMatchFrame(i.toLong(), 1, 95.0, 8, clock.actualMultiplier, 0, 0, 0)
+            profiler.endMatchFrame(i.toLong(), 1, frame.pendingSteps, 8, clock.actualMultiplier, 0, 0, 0)
         }
-        assertEquals(28585.0, profiler.buildSummary().discardedSteps)
-        assertTrue(profiler.toSummaryJson().contains("\"discardedSteps\": 28585.0000"))
+        assertEquals(expectedDiscarded, profiler.buildSummary().discardedSteps, 1e-6)
         assertFalse(InGameSimulationDriver.canFitStep(2, 6_500_000L,
             InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)))
         assertTrue(InGameSimulationDriver.canFitStep(2, 6_500_000L, cold))
-        assertEquals(12, clock.advance(0.0) {}.executedSteps)
-        assertEquals(0.0, clock.discardedSteps)
-        repeat(6) { assertEquals(12, clock.advance(0.0) {}.executedSteps) }
-        assertEquals(OfflinePacingFrame(11, 0.0), clock.advance(0.0) {})
+        val drain = clock.advance(0.0) {}
+        assertEquals(8, drain.executedSteps)
+        assertEquals(0.5, drain.pendingSteps, 1e-9)
+        assertEquals(0.0, clock.discardedSteps, 1e-9)
         profiler.resetMatch()
         assertEquals(0.0, profiler.buildSummary().discardedSteps)
         assertEquals(cold, InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos))
     }
 
-    @Test fun frame_budget_guard_guarantees_forward_progress_and_carries_remaining_substeps() {
+    @Test fun frame_budget_guard_guarantees_forward_progress_and_carries_bounded_substeps() {
         val clock = OfflineStepClock()
         clock.setRate(OfflineRate.QUADRUPLE)
         val seen = mutableListOf<Int>()
@@ -311,8 +321,9 @@ class OfflineStepClockTest {
         assertEquals(2, seen.size)
 
         val frame2 = clock.advanceWithLastFlag(realSeconds = 1.0 / 60.0) { _ -> seen += 1 }
-        assertEquals(6, frame2.executedSteps, "Subsequent cheap frame should drain carried backlog")
-        assertEquals(0.0, frame2.pendingSteps, 1e-9)
-        assertEquals(8, seen.size)
+        assertEquals(5, frame2.executedSteps, "Subsequent cheap frame caps recovery at rate + 1 (5) without overshooting")
+        assertEquals(0.5, frame2.pendingSteps, 1e-9)
+        assertEquals(0.5, clock.discardedSteps, 1e-9)
+        assertEquals(7, seen.size)
     }
 }

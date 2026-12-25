@@ -1,10 +1,22 @@
 package com.rustedwarfare.reforge.client
 
+import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.badlogic.gdx.scenes.scene2d.ui.TextField
+import com.rustedwarfare.reforge.client.audio.ClientUiAudioRouter
+import com.rustedwarfare.reforge.client.audio.ClientUiSoundCue
+import com.rustedwarfare.reforge.client.hud.HudActionPanel
 import com.rustedwarfare.reforge.client.hud.HudCinemaRestoreCorner
+import com.rustedwarfare.reforge.client.hud.HudDebugLayerState
+import com.rustedwarfare.reforge.client.hud.MatchMessageFeedOverlay
+import com.rustedwarfare.reforge.client.hud.MatchMessageStreamState
+import com.rustedwarfare.reforge.client.hud.MatchSettlementOverlay
 import com.rustedwarfare.reforge.client.hud.MatchTimelineChartPanel
 import com.rustedwarfare.reforge.client.hud.SettlementOverlayPhase
+import com.rustedwarfare.reforge.client.input.InGameShortcutHost
+import com.rustedwarfare.reforge.client.input.KeyBindings
+import com.rustedwarfare.reforge.client.input.SandboxInput
 import com.rustedwarfare.reforge.client.render.MapCamera
 import com.rustedwarfare.reforge.client.render.SandboxGraphics
 import com.rustedwarfare.reforge.client.replay.DirectorKeyframe
@@ -12,6 +24,9 @@ import com.rustedwarfare.reforge.client.replay.DirectorTransitionMode
 import com.rustedwarfare.reforge.client.replay.HudReplayControlBar
 import com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer
 import com.rustedwarfare.reforge.client.replay.ReplayArchive
+import com.rustedwarfare.reforge.client.session.OfflineRate
+import com.rustedwarfare.reforge.client.session.OfflineStepClock
+import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.client.session.endReplayScrub
 import com.rustedwarfare.reforge.core.sim.Position
 
@@ -297,3 +312,87 @@ internal fun InGameMatchScreen.createReplayActorsInternal(
         onRestoreHud = { if (cinemaModeEnabled) toggleCinemaModeInternal() },
     ).also(stage::addActor)
 }
+
+internal fun InGameMatchScreen.createShortcutHostInternal(host: ClientHostPort): InGameShortcutHost =
+    object : InGameShortcutHost {
+        override val touchControls: Boolean get() = this@createShortcutHostInternal.touchControls
+        override val isAndroidPlatform: Boolean get() = host.isAndroidPlatform
+        override val development: Boolean get() = this@createShortcutHostInternal.effectiveDeveloperMode
+        override val actorsInitialized: Boolean get() = this@createShortcutHostInternal.actorsInitialized
+        override val stage: Stage get() = this@createShortcutHostInternal.stage
+        override val session: SandboxSession? get() = this@createShortcutHostInternal.session
+        override val graphics: SandboxGraphics? get() = this@createShortcutHostInternal.graphics
+        override val stepClock: OfflineStepClock get() = this@createShortcutHostInternal.stepClock
+        override val hudMenuOpen: Boolean get() = this@createShortcutHostInternal.hudMenuOpen
+        override val inMatchSettingsOpen: Boolean get() = this@createShortcutHostInternal.inMatchSettingsOpen
+        override val commandConsoleOpen: Boolean get() = this@createShortcutHostInternal.commandConsoleOpen
+        override val debugLayerState: HudDebugLayerState get() = this@createShortcutHostInternal.debugLayerState
+        override val messageStreamState: MatchMessageStreamState get() = this@createShortcutHostInternal.messageStreamState
+        override val uiAudio: ClientUiAudioRouter get() = this@createShortcutHostInternal.uiAudio
+        override val hudActionPanel: HudActionPanel get() = this@createShortcutHostInternal.hudActionPanel
+        override val messageFeedOverlay: MatchMessageFeedOverlay get() = this@createShortcutHostInternal.messageFeedOverlay
+        override val settlementOverlay: MatchSettlementOverlay get() = this@createShortcutHostInternal.settlementOverlay
+        override val minimapActor: Actor get() = this@createShortcutHostInternal.minimapActor
+        override val mapInput: SandboxInput get() = this@createShortcutHostInternal.mapInput
+        override val commandField: TextField get() = this@createShortcutHostInternal.commandField
+        override val keyBindings: KeyBindings get() = this@createShortcutHostInternal.userSettingsProvider().keyBindings
+        override fun handleInMatchSettingsKeyDown(keycode: Int): Boolean = host.handleInMatchSettingsKeyDown(keycode)
+        override fun cameraJoystickActive(paused: Boolean): Boolean = this@createShortcutHostInternal.cameraJoystickActive(paused)
+        override fun clearCameraJoystick(event: String, generation: Long, systemPointer: Int?) =
+            this@createShortcutHostInternal.clearCameraJoystick(event, generation, systemPointer)
+        override fun clearAllTouchOwnershipOnSystemCancel(generation: Long) {
+            this@createShortcutHostInternal.touchOwnership.clearAll()
+            this@createShortcutHostInternal.resetMinimapTouchState()
+            this@createShortcutHostInternal.cancelMinimapColorTogglePress()
+            if (this@createShortcutHostInternal.actorsInitialized) {
+                this@createShortcutHostInternal.hudGroupBar.cancelHold()
+                this@createShortcutHostInternal.hudSubWorldBar.cancelActivePresses()
+                this@createShortcutHostInternal.hudReplayBar.cancelActivePresses()
+                this@createShortcutHostInternal.hudActionPanel.cancelActivePresses(clearPreview = false)
+                this@createShortcutHostInternal.touchLeftControls.cancelActivePresses()
+                this@createShortcutHostInternal.touchPlacementBar.cancelActivePresses()
+                this@createShortcutHostInternal.messageFeedOverlay.cancelActivePresses()
+                this@createShortcutHostInternal.settlementOverlay.cancelActivePresses()
+                this@createShortcutHostInternal.mapInput.cancelTouchOwnership()
+            }
+        }
+        override fun toggleDebugLayer(generation: Long) = this@createShortcutHostInternal.toggleDebugLayer(generation)
+        override fun toggleDebugSubLayer(layer: String, generation: Long) = this@createShortcutHostInternal.toggleDebugSubLayer(layer, generation)
+        override fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean) =
+            this@createShortcutHostInternal.openCommandConsole(generation, swallowKeyTyped)
+        override fun closeCommandConsole(generation: Long) = this@createShortcutHostInternal.closeCommandConsole(generation)
+        override fun submitCommandConsoleLine() {
+            commandPickError = null
+            session?.submitSandboxCommand(commandField.text)
+            commandField.selectAll()
+            onHudDirty()
+        }
+        override fun togglePauseInternal(generation: Long) = this@createShortcutHostInternal.togglePauseInternal(generation)
+        override fun setHudMenuOpen(open: Boolean) { this@createShortcutHostInternal.hudMenuOpen = open }
+        override fun resumeFromPause(generation: Long) {
+            stepClock.setPaused(false)
+            uiAudio.play(ClientUiSoundCue.UI_CLICK)
+            simDriver.recordSimulationControl("resume", generation, session)
+            onHudDirty()
+        }
+        override fun cancelInput(generation: Long) = this@createShortcutHostInternal.cancelInput(generation)
+        override fun closeOutGameDropdowns(): Boolean = host.closeOutGameDropdowns()
+        override fun hasActiveShellModal(): Boolean = host.hasActiveShellModal()
+        override fun closeShellModal() = host.closeShellModal()
+        override fun closeInMatchSettings() = host.closeInMatchSettings()
+        override fun toggleMinimapColorMode() = this@createShortcutHostInternal.toggleMinimapColorMode()
+        override fun jumpToRecentAlert(): Boolean = this@createShortcutHostInternal.jumpToRecentAlert()
+        override fun cycleSubWorld(delta: Int): Boolean = this@createShortcutHostInternal.cycleActiveWorld(delta)
+        override val cinemaModeEnabled: Boolean get() = this@createShortcutHostInternal.cinemaModeEnabled
+        override fun toggleCinemaMode() = this@createShortcutHostInternal.toggleCinemaModeInternal()
+        override fun jumpReplayRelativeSeconds(deltaSec: Int) = this@createShortcutHostInternal.jumpReplayRelativeSeconds(deltaSec)
+        override fun cycleReplayPerspective(reverse: Boolean) = this@createShortcutHostInternal.cycleReplayPerspective(reverse)
+        override fun toggleReplayChart() = this@createShortcutHostInternal.toggleReplayChartInternal()
+        override fun toggleDirectorDrawer() = this@createShortcutHostInternal.toggleDirectorDrawerInternal()
+        override fun recordDirectorKeyframe() = this@createShortcutHostInternal.recordDirectorKeyframeInternal()
+        override fun toggleDirectorFollow() = this@createShortcutHostInternal.toggleDirectorFollowInternal()
+        override fun jumpDirectorKeyframe(next: Boolean) = this@createShortcutHostInternal.jumpDirectorRelativeInternal(next)
+        override fun selectRate(rate: OfflineRate, generation: Long) =
+            this@createShortcutHostInternal.selectRate(rate, generation)
+        override fun notifyHudDirty() = host.notifyHudStateMutated()
+    }

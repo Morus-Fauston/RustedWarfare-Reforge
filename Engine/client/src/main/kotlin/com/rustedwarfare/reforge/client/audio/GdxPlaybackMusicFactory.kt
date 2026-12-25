@@ -8,7 +8,7 @@ import com.rustedwarfare.reforge.client.assets.BgmAudioSource
  * Production LibGDX streaming [PlaybackMusicFactory] backed strictly by `Gdx.audio.newMusic`
  * (zero `SoundPool` buffering, silent `null` degradation when audio backend or file is absent).
  */
-object GdxPlaybackMusicFactory : PlaybackMusicFactory {
+internal object GdxPlaybackMusicFactory : PlaybackMusicFactory {
     override fun open(source: BgmAudioSource): PlaybackMusic? {
         val audio = Gdx.audio ?: return null
         val handle: FileHandle = when (source) {

@@ -121,6 +121,7 @@ internal class SandboxInput(
     internal fun liveScreenPointer(): Pair<Int, Int>? = liveScreenPointerProvider()
     internal fun notifyPartialShortFunds() = onPartialShortFunds()
     internal fun touchSettings(): UserSettings = touchSettingsProvider()
+    internal fun currentKeyBindings(): KeyBindings = touchSettingsProvider().keyBindings
     internal fun notifyPlacementWarning(reason: String) = onPlacementWarning(reason)
     internal fun replaceTargetState(next: TargetSelectionState) { targetState = next }
     internal fun bumpModeRevision() { modeRevision++ }

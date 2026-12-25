@@ -1,3 +1,13 @@
+v0.11.19 (2026-12-26 06:45)
+  修复: 将 InGameSimulationDriver 模拟步进切换为 System.nanoTime 单调真实帧差（首帧 1/60s、长帧上限 100ms），并将 OfflineStepClock 离线恢复收紧至单帧 <= rate+1 步与 0.5s 滑窗 <= 1.05x 硬封顶，过期欠账计入 discardedSteps 且步号连续零跳步。
+  - 收窄 BGM 与快捷键等客户端内部类型可见性以满足顶层公开声明削减守卫，并改用 StructuredNumberLexemes 校验 bgm.json 的 formatVersion 原始整数词法。
+  新增: 上线双作用域持久化快捷键模型 KeyBindings（对局操控 IN_MATCH 与回放导播 REPLAY 正交隔离，跨作用域自由复用、两阶段修饰键优先匹配不遮蔽显式 Shift/Alt 组合键，移除 ReplayDirectorHotkeys 临时桩）。
+  - 在设置页新增第 8 栏“快捷键”交互面板（KeyBindingsSettingsPanel），支持双作用域分组滚动、按键捕获（Esc 取消 / Backspace 解绑）、同作用域冲突高亮与一键互换弹窗及单行/全部恢复默认。
+  - 打通局内右侧 HUD 指令卡动态键帽角标与快存/快读改键，桌面端与 Android 外接物理键盘同源分派，回放模式自动抑制已被回放动作占用的平移键且阻断对局暂停键跨作用域泄漏。
+  技术: 同步版本号至 v0.11.19，保持模拟核心零改动与 6 模块静态检查零警告；已完成防超冲、双作用域改键与修饰键优先级、Android 外接键盘与 API 26 守卫及桌面真 OpenGL 8 栏设置/音乐滑块/冲突弹窗/改键 HUD 实渲染核验（Android 实体外接键盘手感待真机抽检）。
+
+====
+
 v0.11.18 (2026-12-26 05:59)
   新增: 上线纯客户端 sounds/bgm.json 四槽位流式背景配乐解析与分层合成（默认空槽位静默零占位 .ogg，支持高优覆盖、空槽回退与 match 多曲 append 轮播，严格防路径穿越与逃逸）。
   - 桌面端受管资源包存储 PcAcceptedResourceStore 同步校验并签名保留外部包 sounds/bgm.json 与引用 .ogg（单曲上限 64 MiB），局外资源包导入、启停与重排实时热重绑生效曲目表。

@@ -470,8 +470,8 @@ class EngP041004BgmStreamingAndLifecycleTest {
             settlementDuckFactor = 0.55f,
         ).use { ctrl ->
             ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 0.80f))
-            ctrl.applyCatalog(catA)
             ctrl.setScene(BgmScene.MATCH)
+            ctrl.applyCatalog(catA)
             val matchA = opened[0]
             assertEquals(0.80f, matchA.volume, 1e-3f)
 

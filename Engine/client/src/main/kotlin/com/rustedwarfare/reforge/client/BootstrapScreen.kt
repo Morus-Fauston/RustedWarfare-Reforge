@@ -57,7 +57,6 @@ class BootstrapScreen(
     private var initialReplay: Path? = null,
     internal val environment: Environment = desktopEnvironment(),
     benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
-    musicFactory: PlaybackMusicFactory = GdxPlaybackMusicFactory,
 ) : ApplicationAdapter() {
     class Environment(os: String, device: String, chip: String) {
         val osVersion = cleanHardwareText(os)
@@ -89,7 +88,7 @@ class BootstrapScreen(
     internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
 
     internal val displayInput = BootstrapDisplayAndInputController(this)
-    internal val bgmController = ClientBgmController(musicFactory = musicFactory)
+    internal val bgmController = ClientBgmController(musicFactory = GdxPlaybackMusicFactory)
     private var lastBgmCatalogSignature: Pair<List<String>, Map<String, String>>? = null
 
     internal val platformDeviceFormFactor: DeviceFormFactor get() = displayInput.platformDeviceFormFactor

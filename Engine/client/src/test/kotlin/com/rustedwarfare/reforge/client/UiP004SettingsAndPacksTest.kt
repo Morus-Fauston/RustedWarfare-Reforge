@@ -181,8 +181,7 @@ class UiP004SettingsAndPacksTest {
         )
     }
 
-    @Test
-    fun `7 categories switch cleanly and persist language, audio, theme, and controls immediately to settings_json`() {
+    @Test fun `8 categories switch cleanly and persist language, audio, theme, controls, and keybindings immediately to settings_json`() {
         val settingsFile = tempDir.resolve("settings.json")
         val store = UserSettingsStore(settingsFile)
         val appShell = AppShell(initialRoute = OutGameRoute.MAIN_MENU)
@@ -192,7 +191,7 @@ class UiP004SettingsAndPacksTest {
         screen.isVisible = true
         screen.updateLayout(1920f, 1080f)
 
-        assertEquals(7, SettingsCategory.entries.size)
+        assertEquals(8, SettingsCategory.entries.size)
         assertEquals(SettingsCategory.GENERAL, screen.currentCategory)
 
         // 1. General -> switch language to EN and back to ZH (instant persistence)
@@ -469,6 +468,7 @@ class UiP004SettingsAndPacksTest {
             "outgame/SettingsScreen.kt",
             "outgame/SettingsScreenWidgets.kt",
             "outgame/SettingsCategorySectionControls.kt",
+            "outgame/KeyBindingsSettingsPanel.kt",
             "outgame/DualColumnPackManagerView.kt",
             "outgame/UiScaleConfirmModal.kt",
             "outgame/ResourcePackOptionsModal.kt",

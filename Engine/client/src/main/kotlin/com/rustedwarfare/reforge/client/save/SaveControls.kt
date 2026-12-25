@@ -7,6 +7,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.recordFailure
+import com.rustedwarfare.reforge.client.input.KeyBindAction
 import com.rustedwarfare.reforge.client.outgame.*
 import com.rustedwarfare.reforge.client.session.SandboxLoad
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
@@ -211,11 +212,20 @@ internal class SaveControls(private val screen: BootstrapScreen) : InputAdapter(
             }
             return true
         }
-        if (keycode != Input.Keys.F5 && keycode != Input.Keys.F9) return false
-        if (!allowed || screen.isAndroidPlatform || screen.launchCoordinator.loading || screen.paused ||
+        val bindings = screen.effectiveSettingsStore.effective.keyBindings
+        val ctrl = com.badlogic.gdx.Gdx.input != null &&
+            (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT))
+        val shift = com.badlogic.gdx.Gdx.input != null &&
+            (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT) || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))
+        val alt = com.badlogic.gdx.Gdx.input != null &&
+            (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
+        val isQuickSave = bindings.matches(KeyBindAction.QUICK_SAVE, keycode, ctrl, shift, alt)
+        val isQuickLoad = bindings.matches(KeyBindAction.QUICK_LOAD, keycode, ctrl, shift, alt)
+        if (!isQuickSave && !isQuickLoad) return false
+        if (!allowed || screen.effectiveTouchControls || screen.launchCoordinator.loading || screen.paused ||
             game.commandConsoleOpen || game.inMatchSettingsOpen || game.messageStreamState.historyOpen ||
             game.settlementOverlay.blocksBattlefieldInput || screen.stage.keyboardFocus is TextField) return false
-        guarded { if (keycode == Input.Keys.F5) write(MatchSaveRepository.QUICK) else load(saves().latest()) }
+        guarded { if (isQuickSave) write(MatchSaveRepository.QUICK) else load(saves().latest()) }
         return true
     }
 

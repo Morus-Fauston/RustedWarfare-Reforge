@@ -12,6 +12,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.KeyBindings
 
 /**
  * Built-in UI style themes shipped in Phase VIII pt1 (UI-P004-001, ADR-014 & UI Supplement §0, §2, §7).
@@ -256,6 +257,8 @@ data class UserSettings internal constructor(
     val enabledContentPacks: List<String> = listOf(DEFAULT_BASE_CONTENT_PACK_ID),
     /** Known external content pack directory/manifest paths keyed by pack ID. */
     val knownContentPackPaths: Map<String, String> = emptyMap(),
+    /** Persisted dual-scope (`IN_MATCH` & `REPLAY`) keyboard bindings (`ENG-P041-005`). */
+    internal val keyBindings: KeyBindings = KeyBindings.DEFAULT,
 ) {
     enum class FrameRateLimit(val fps: Int) {
         FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
@@ -580,6 +583,12 @@ class UserSettingsStore(
                 .add("resourcePackOptions", packOptsObj)
                 .add("enabledContentPacks", toJsonArray(s.enabledContentPacks))
                 .add("knownContentPackPaths", toJsonObject(s.knownContentPackPaths))
+                .apply {
+                    val kbWire = s.keyBindings.toWireMap()
+                    if (kbWire.isNotEmpty()) {
+                        add("keyBindings", toJsonObject(kbWire))
+                    }
+                }
             return obj.toString(Stringify.FORMATTED) + "\n"
         }
 
@@ -723,6 +732,7 @@ class UserSettingsStore(
                 resourcePackOptions = packOptions,
                 enabledContentPacks = optStringList("enabledContentPacks", listOf(UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)),
                 knownContentPackPaths = optStringMap("knownContentPackPaths"),
+                keyBindings = KeyBindings.fromWireMap(optStringMap("keyBindings")),
             ).normalized()
         }
 

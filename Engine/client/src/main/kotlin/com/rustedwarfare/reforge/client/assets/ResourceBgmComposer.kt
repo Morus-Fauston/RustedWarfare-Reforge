@@ -8,7 +8,7 @@ import java.nio.file.Paths
 import java.util.Collections
 
 /** Streaming audio source handle for [com.rustedwarfare.reforge.client.audio.PlaybackMusicFactory]. */
-sealed interface BgmAudioSource {
+internal sealed interface BgmAudioSource {
     /** Classpath resource inside the application bundle (e.g. `sounds/bgm-shell.ogg`). */
     data class Classpath(val resourcePath: String) : BgmAudioSource
 
@@ -16,7 +16,7 @@ sealed interface BgmAudioSource {
     data class LocalFile(val path: Path) : BgmAudioSource
 }
 
-data class ResolvedBgmTrack(
+internal data class ResolvedBgmTrack(
     val id: ResourceId,
     val source: BgmAudioSource,
     val gain: Float = 1.0f,
@@ -32,7 +32,7 @@ data class ResolvedBgmTrack(
  * - Empty slots `[]` in higher packs fall through cleanly to lower packs (zero accidental silencing);
  * - `match` slots declaring `append: true` merge unique tracks into a multi-track rotation pool.
  */
-object ResourceBgmComposer {
+internal object ResourceBgmComposer {
     data class Layer(
         val packId: String,
         val manifest: ResourceBgmManifest,

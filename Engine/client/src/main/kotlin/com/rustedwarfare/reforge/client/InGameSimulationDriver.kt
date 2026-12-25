@@ -27,6 +27,7 @@ internal class InGameSimulationDriver(
     private val hudEvents: HudEventStream,
     private val messageStreamState: MatchMessageStreamState,
     private val uiAudio: ClientUiAudioRouter,
+    private val nanoTimeProvider: () -> Long = System::nanoTime,
 ) {
     internal constructor(
         touchControls: Boolean,
@@ -62,6 +63,8 @@ internal class InGameSimulationDriver(
     }
 
     internal companion object {
+        const val MAX_HOST_FRAME_DELTA_SECONDS: Double = 0.10
+
         fun advanceFrame(
             clock: OfflineStepClock,
             session: SandboxSession,
@@ -111,6 +114,7 @@ internal class InGameSimulationDriver(
         private set
     var ignoreNextHostFrame = true
     private var clampFirstRenderedFrameDelta = true
+    private var lastSimFrameNanos: Long = 0L
     private var lastPacingRecordedNanos = 0L
 
     var lastFrameMs: Float = 0f
@@ -133,6 +137,7 @@ internal class InGameSimulationDriver(
         lastPacingFrame = OfflinePacingFrame(0, 0.0)
         ignoreNextHostFrame = true
         clampFirstRenderedFrameDelta = true
+        lastSimFrameNanos = 0L
         lastPacingRecordedNanos = 0L
     }
 
@@ -140,12 +145,39 @@ internal class InGameSimulationDriver(
         stepClock.discardCatchup()
         ignoreNextHostFrame = true
         clampFirstRenderedFrameDelta = true
+        lastSimFrameNanos = 0L
     }
 
     fun onResumed() {
         stepClock.discardCatchup()
         ignoreNextHostFrame = true
         clampFirstRenderedFrameDelta = true
+        lastSimFrameNanos = 0L
+    }
+
+    /**
+     * Computes true monotonic wall-clock frame delta via [nanoTimeProvider] (default `System.nanoTime()`),
+     * avoiding LibGDX's 5-frame smoothed `Gdx.graphics.deltaTime` and clamping anomalous hangs to `100ms`
+     * (`ENG-P041-005`).
+     */
+    internal fun consumeMonotonicFrameDeltaSeconds(nowNanos: Long = nanoTimeProvider()): Double {
+        val rawDelta = if (lastSimFrameNanos == 0L) {
+            1.0 / 60.0
+        } else {
+            ((nowNanos - lastSimFrameNanos).coerceAtLeast(0L)).toDouble() / 1_000_000_000.0
+        }
+        lastSimFrameNanos = nowNanos
+        return when {
+            ignoreNextHostFrame -> {
+                ignoreNextHostFrame = false
+                0.0
+            }
+            clampFirstRenderedFrameDelta -> {
+                clampFirstRenderedFrameDelta = false
+                rawDelta.coerceAtMost(1.0 / 60.0)
+            }
+            else -> rawDelta.coerceIn(0.0, MAX_HOST_FRAME_DELTA_SECONDS)
+        }
     }
 
     fun recordSimulationControl(action: String, generation: Long, session: SandboxSession?) {
@@ -217,22 +249,10 @@ internal class InGameSimulationDriver(
             current.simHotspotCollector.reset()
             current.drainPublishFrameNanos()
         }
+        var frameMonotonicDeltaSec = 0.0
         if (current != null && !paused) {
-            val rawDelta = Gdx.graphics.deltaTime.toDouble()
-            val elapsed = when {
-                ignoreNextHostFrame -> {
-                    ignoreNextHostFrame = false
-                    0.0
-                }
-                clampFirstRenderedFrameDelta -> {
-                    // Frame #0 performs one-time GL shader/texture/HUD initialization; clamp the resulting
-                    // Frame #1 deltaTime to one nominal 60Hz frame so startup render setup never dumps a
-                    // multi-hundred-step catchup backlog into OfflineStepClock.
-                    clampFirstRenderedFrameDelta = false
-                    rawDelta.coerceAtMost(1.0 / 60.0)
-                }
-                else -> rawDelta
-            }
+            val elapsed = consumeMonotonicFrameDeltaSeconds()
+            frameMonotonicDeltaSec = elapsed
             sounds?.beginFrame()
             try {
                 val simFrameStartNanos = System.nanoTime()
@@ -289,6 +309,8 @@ internal class InGameSimulationDriver(
                             windowWidth = Gdx.graphics.width,
                             windowHeight = Gdx.graphics.height,
                             allowEdgeScroll = !messageStreamState.historyOpen,
+                            keyBindings = us.keyBindings,
+                            suppressReplayBoundKeys = current.isReplaySession,
                         )
                         if (uiDx != 0.0 || uiDy != 0.0) {
                             onTakeOverCamera("keyboard-or-edge-pan")
@@ -306,7 +328,7 @@ internal class InGameSimulationDriver(
                 throw failure
             }
             val evtStart = if (profilingMatchFrame) System.nanoTime() else 0L
-            val dt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+            val dt = frameMonotonicDeltaSec.toFloat().coerceAtLeast(0f)
             hudEvents.update(dt)
             messageStreamState.update(dt)
             if (actorsInitialized && hudActionPanel != null && settlementOverlay != null && stage != null) {
@@ -329,7 +351,7 @@ internal class InGameSimulationDriver(
                 hotspotProfiler.addClientStageNanos(HotspotStage.CLIENT_OBSERVE, System.nanoTime() - evtStart)
             }
         }
-        val frameDt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+        val frameDt = if (frameMonotonicDeltaSec > 0.0) frameMonotonicDeltaSec.toFloat() else Gdx.graphics.deltaTime.coerceAtLeast(0f)
         lastFrameMs = frameDt * 1000f
         maxFrameMsResetTimer += frameDt
         if (maxFrameMsResetTimer >= 2.0f) {

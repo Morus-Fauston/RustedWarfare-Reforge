@@ -6,7 +6,7 @@ import com.rustedwarfare.reforge.client.assets.ResolvedBgmTrack
 import com.rustedwarfare.reforge.client.assets.ResourceBgmComposer
 
 /** High-level presentation scene states driving [ClientBgmController]. */
-enum class BgmScene {
+internal enum class BgmScene {
     SHELL,
     MATCH,
     SETTLEMENT_VICTORY,
@@ -72,90 +72,104 @@ internal class ClientBgmController(
     val currentPrimaryVolume: Float get() = synchronized(lock) { primary?.music?.volume ?: 0f }
     val hasOpenStreams: Boolean get() = synchronized(lock) { primary != null || outgoing != null }
 
-    fun applySettings(settings: UserSettings) = synchronized(lock) {
-        if (disposed) return
-        val nextGain = computeEffectiveBgmGain(settings)
-        val wasSuspended = isSuspendedLocked()
-        masterGain = nextGain
-        val nowSuspended = isSuspendedLocked()
-        if (!wasSuspended && nowSuspended) {
+    fun applySettings(settings: UserSettings) {
+        synchronized(lock) {
+            if (disposed) return
+            val nextGain = computeEffectiveBgmGain(settings)
+            val wasSuspended = isSuspendedLocked()
+            masterGain = nextGain
+            val nowSuspended = isSuspendedLocked()
+            if (!wasSuspended && nowSuspended) {
+                suspendAllStreamsLocked()
+            } else if (wasSuspended && !nowSuspended) {
+                resumeOrStartAfterUnsuspendLocked()
+            } else if (!nowSuspended) {
+                refreshStreamVolumesLocked()
+            }
+        }
+    }
+
+    fun applyCatalog(nextCatalog: ResourceBgmComposer.Resolved) {
+        synchronized(lock) {
+            if (disposed) return
+            if (catalog == nextCatalog) return
+            catalog = nextCatalog
+            reconcileSceneTargetLocked(immediateIfEmpty = true)
+        }
+    }
+
+    fun setScene(nextScene: BgmScene) {
+        synchronized(lock) {
+            if (disposed) return
+            if (scene == nextScene && !pendingTrackStart) return
+            scene = nextScene
+            reconcileSceneTargetLocked(immediateIfEmpty = false)
+        }
+    }
+
+    fun onHostPause() {
+        synchronized(lock) {
+            if (disposed || hostPaused) return
+            hostPaused = true
             suspendAllStreamsLocked()
-        } else if (wasSuspended && !nowSuspended) {
-            resumeOrStartAfterUnsuspendLocked()
-        } else if (!nowSuspended) {
+        }
+    }
+
+    fun onHostResume() {
+        synchronized(lock) {
+            if (disposed || !hostPaused) return
+            hostPaused = false
+            if (!isSuspendedLocked()) {
+                resumeOrStartAfterUnsuspendLocked()
+            }
+        }
+    }
+
+    fun update(deltaSeconds: Float) {
+        synchronized(lock) {
+            if (disposed) return
+            val dt = if (deltaSeconds.isFinite() && deltaSeconds > 0f) deltaSeconds.coerceAtMost(0.25f) else 0f
+            if (isSuspendedLocked()) return
+
+            if (pendingTrackStart && primary == null) {
+                reconcileSceneTargetLocked(immediateIfEmpty = false)
+            }
+
+            if (currentDuck != targetDuck) {
+                currentDuck = stepLinear(currentDuck, targetDuck, dt, crossfadeSeconds)
+            }
+
+            primary?.let { stream ->
+                if (stream.envelope != stream.targetEnvelope) {
+                    stream.envelope = stepLinear(stream.envelope, stream.targetEnvelope, dt, crossfadeSeconds)
+                }
+                if (!stream.music.isPlaying && stream.targetEnvelope > 0f) {
+                    handleTrackFinishedLocked(stream)
+                }
+            }
+
+            outgoing?.let { out ->
+                out.envelope = stepLinear(out.envelope, 0f, dt, crossfadeSeconds)
+                if (out.envelope <= 0.0001f) {
+                    closeStream(out)
+                    outgoing = null
+                }
+            }
+
             refreshStreamVolumesLocked()
         }
     }
 
-    fun applyCatalog(nextCatalog: ResourceBgmComposer.Resolved) = synchronized(lock) {
-        if (disposed) return
-        if (catalog == nextCatalog) return
-        catalog = nextCatalog
-        reconcileSceneTargetLocked(immediateIfEmpty = true)
-    }
-
-    fun setScene(nextScene: BgmScene) = synchronized(lock) {
-        if (disposed) return
-        if (scene == nextScene && !pendingTrackStart) return
-        scene = nextScene
-        reconcileSceneTargetLocked(immediateIfEmpty = false)
-    }
-
-    fun onHostPause() = synchronized(lock) {
-        if (disposed || hostPaused) return
-        hostPaused = true
-        suspendAllStreamsLocked()
-    }
-
-    fun onHostResume() = synchronized(lock) {
-        if (disposed || !hostPaused) return
-        hostPaused = false
-        if (!isSuspendedLocked()) {
-            resumeOrStartAfterUnsuspendLocked()
+    override fun close() {
+        synchronized(lock) {
+            if (disposed) return
+            disposed = true
+            pendingTrackStart = false
+            primary?.let(::closeStream)
+            primary = null
+            outgoing?.let(::closeStream)
+            outgoing = null
         }
-    }
-
-    fun update(deltaSeconds: Float) = synchronized(lock) {
-        if (disposed) return
-        val dt = if (deltaSeconds.isFinite() && deltaSeconds > 0f) deltaSeconds.coerceAtMost(0.25f) else 0f
-        if (isSuspendedLocked()) return
-
-        if (pendingTrackStart && primary == null) {
-            reconcileSceneTargetLocked(immediateIfEmpty = false)
-        }
-
-        if (currentDuck != targetDuck) {
-            currentDuck = stepLinear(currentDuck, targetDuck, dt, crossfadeSeconds)
-        }
-
-        primary?.let { stream ->
-            if (stream.envelope != stream.targetEnvelope) {
-                stream.envelope = stepLinear(stream.envelope, stream.targetEnvelope, dt, crossfadeSeconds)
-            }
-            if (!stream.music.isPlaying && stream.targetEnvelope > 0f) {
-                handleTrackFinishedLocked(stream)
-            }
-        }
-
-        outgoing?.let { out ->
-            out.envelope = stepLinear(out.envelope, 0f, dt, crossfadeSeconds)
-            if (out.envelope <= 0.0001f) {
-                closeStream(out)
-                outgoing = null
-            }
-        }
-
-        refreshStreamVolumesLocked()
-    }
-
-    override fun close() = synchronized(lock) {
-        if (disposed) return
-        disposed = true
-        pendingTrackStart = false
-        primary?.let(::closeStream)
-        primary = null
-        outgoing?.let(::closeStream)
-        outgoing = null
     }
 
     private fun reconcileSceneTargetLocked(immediateIfEmpty: Boolean) {

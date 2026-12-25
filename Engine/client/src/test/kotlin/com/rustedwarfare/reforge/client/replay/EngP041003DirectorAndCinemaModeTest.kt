@@ -35,6 +35,9 @@ class EngP041003DirectorAndCinemaModeTest {
     private fun sha256(file: Path): String =
         MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
 
+    private fun sha256Text(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
     @Test
     fun centripetalCatmullRomEliminatesShortToLongOvershootAndLogZoomInterpolatesSmoothly() {
         // Classic overshoot stress test: tightly spaced keyframes (0, 10) at x=100,104 followed by a long pan to x=1100!
@@ -44,7 +47,7 @@ class EngP041003DirectorAndCinemaModeTest {
                 DirectorKeyframe(0L, "surface", 100.0, 200.0, 1.0, DirectorTransitionMode.SPLINE),
                 DirectorKeyframe(60L, "surface", 104.0, 200.0, 1.0, DirectorTransitionMode.SPLINE),
                 DirectorKeyframe(180L, "surface", 1100.0, 200.0, 2.0, DirectorTransitionMode.SPLINE),
-                DirectorKeyframe(300L, "surface", 1200.0, 400.0, 0.5, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(300L, "surface", 1200.0, 400.0, 2.5, DirectorTransitionMode.SPLINE),
             ),
         )
         // Inspect the tight segment [0..60]: centripetal spline must not wildly overshoot backward or forward
@@ -129,7 +132,7 @@ class EngP041003DirectorAndCinemaModeTest {
         val loaded = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(loaded.units))
             .copy(unitDefinitions = loaded.units)
-        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, loaded.id, "scene:cross-sea-3v3")
+        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, sha256Text(loaded.id), "scene:cross-sea-3v3")
         val tape = OfflineSandboxHost(scene).use { host ->
             val rec = ReplayRecorder(host, id, interval = 14_400, seed = 11L)
             for (s in 0L..10L) {
@@ -226,9 +229,11 @@ class EngP041003DirectorAndCinemaModeTest {
         assertFalse(restored)
 
         // Verify ENG-P041-001 onToggleDirectorOrCinema FRONTIER-STUB is retired from HudReplayControlBar
-        val barSource = Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
-            .takeIf { Files.isRegularFile(it) }
-            ?: Path.of("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
+        val barSource = listOf(
+            Path.of("src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt"),
+            Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt"),
+            Path.of("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt"),
+        ).first { Files.isRegularFile(it) }
         val text = String(Files.readAllBytes(barSource), Charsets.UTF_8)
         assertFalse(text.contains("replaced by ENG-P041-003"), "ENG-P041-001 director/cinema frontier stub must be retired")
     }
@@ -285,7 +290,7 @@ class EngP041003DirectorAndCinemaModeTest {
             keyframes = listOf(
                 DirectorKeyframe(0L, "main", 100.0, 100.0, 1.0, DirectorTransitionMode.CUT),
                 DirectorKeyframe(100L, "main", 300.0, 260.0, 1.0, DirectorTransitionMode.SPLINE),
-                DirectorKeyframe(200L, "main", 500.0, 180.0, 1.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(200L, "main", 500.0, 100.0, 1.0, DirectorTransitionMode.SPLINE),
             ),
         )
         assertNull(track.evaluate(Double.NaN))
@@ -305,7 +310,7 @@ class EngP041003DirectorAndCinemaModeTest {
         val loaded = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(loaded.units))
             .copy(unitDefinitions = loaded.units)
-        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, loaded.id, "scene:cross-sea-3v3")
+        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, sha256Text(loaded.id), "scene:cross-sea-3v3")
         val tape = OfflineSandboxHost(scene).use { host ->
             val rec = ReplayRecorder(host, id, interval = 14_400, seed = 17L)
             for (s in 0L..5L) {

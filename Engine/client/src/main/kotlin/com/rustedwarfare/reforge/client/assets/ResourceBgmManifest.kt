@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.client.assets
 
+import com.rustedwarfare.reforge.core.content.StructuredNumberLexemes
 import org.hjson.JsonObject
 import org.hjson.JsonValue
 import org.hjson.ParseException
@@ -11,7 +12,7 @@ import java.util.Collections
  * Pure client-presentation logical BGM slots (`ENG-P041-004` / `ADR-031` Decision 5).
  * Strictly isolated from `Engine/core` simulation and `.rwcmd` script bytecode.
  */
-enum class BgmSlot(val wireKey: String) {
+internal enum class BgmSlot(val wireKey: String) {
     SHELL("shell"),
     MATCH("match"),
     SETTLEMENT_VICTORY("settlementVictory"),
@@ -29,7 +30,7 @@ enum class BgmSlot(val wireKey: String) {
  * Declarative `sounds/bgm.json` (`formatVersion = 1`) manifest parser with strict zero-reflection
  * validation and path-traversal guards.
  */
-class ResourceBgmManifest private constructor(
+internal class ResourceBgmManifest private constructor(
     val formatVersion: Int,
     slots: Map<BgmSlot, SlotDeclaration>,
 ) {
@@ -192,8 +193,13 @@ class ResourceBgmManifest private constructor(
 
             val root = requireObject(parsed, setOf("formatVersion", "slots"), "bgm")
             val verVal = root.get("formatVersion")
-            if (!verVal.isNumber || verVal.toString().trim() != FORMAT_VERSION.toString()) {
-                bad("formatVersion", "Unsupported formatVersion: $verVal (expected integer $FORMAT_VERSION)")
+            val numLexemes = runCatching { StructuredNumberLexemes.read(text, parsed) }.getOrNull()
+            val rawVerLexeme = numLexemes?.get(verVal)
+            if (!verVal.isNumber ||
+                verVal.toString().trim() != FORMAT_VERSION.toString() ||
+                (rawVerLexeme != null && rawVerLexeme != FORMAT_VERSION.toString())
+            ) {
+                bad("formatVersion", "Unsupported formatVersion: ${rawVerLexeme ?: verVal} (expected integer $FORMAT_VERSION)")
             }
 
             val slotsVal = root.get("slots")

@@ -197,8 +197,8 @@ internal class PcAcceptedResourceStore(
             val srcBgm = sourceRoot.resolve(foundRel).normalize()
             val realBgm = runCatching { srcBgm.toRealPath() }.getOrNull() ?: return
             require(realBgm.startsWith(realRoot)) { "RESOURCE_PACK_BGM_INVALID: $foundRel: Escapes pack root" }
-            val bgmBytes = read(realBgm, ResourceBgmManifest.MAX_MANIFEST_BYTES)
-            val manifestObj = ResourceBgmManifest.read(bgmBytes, foundRel)
+            val bgmBytes = read(realBgm, ResourceSoundComposer.Bgm.MAX_MANIFEST_BYTES)
+            val referencedOggs = ResourceSoundComposer.Bgm.parseReferencedOggPaths(bgmBytes, foundRel)
 
             fun stageRelativeMember(relUnix: String, srcFile: Path, limit: Int) {
                 if (relUnix in reservedTopNames || relUnix.matches(Regex("media-[0-9]+\\.(png|wav)"))) {
@@ -215,15 +215,8 @@ internal class PcAcceptedResourceStore(
                 }
             }
 
-            stageRelativeMember(foundRel, realBgm, ResourceBgmManifest.MAX_MANIFEST_BYTES)
+            stageRelativeMember(foundRel, realBgm, ResourceSoundComposer.Bgm.MAX_MANIFEST_BYTES)
             val bgmBaseDir = realBgm.parent ?: realRoot
-            val referencedOggs = LinkedHashSet<String>()
-            for (slot in BgmSlot.entries) {
-                for (track in manifestObj.declarationFor(slot)?.tracks.orEmpty()) {
-                    referencedOggs.add(track.file)
-                    referencedOggs.addAll(track.stems.values)
-                }
-            }
             for (relOgg in referencedOggs) {
                 val resolved = listOf(
                     bgmBaseDir.resolve(relOgg).normalize(),

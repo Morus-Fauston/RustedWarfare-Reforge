@@ -294,7 +294,13 @@ internal object HudActionProjection {
         blueprintCopyMode: Boolean = false,
         blueprintRebuildMode: Boolean = false,
         blueprintCancelAreaMode: Boolean = false,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ): HudActionListSnapshot {
+        fun badgeOrNull(action: KeyBindAction): String? {
+            if (touchControls) return null
+            val chord = keyBindings.chordOf(action)
+            return if (chord.isUnbound) null else chord.shortBadgeLabel(language)
+        }
         val obs = session.observation
         val balance = session.actionMenu.balance ?: session.actionMenu.credits?.toLong() ?: obs.balance ?: obs.credits?.toLong() ?: 0L
 
@@ -340,7 +346,7 @@ internal object HudActionProjection {
                     commandIconName = "rw-repair",
                     priceText = null,
                     noteText = null,
-                    hotkeyLabel = "R",
+                    hotkeyLabel = badgeOrNull(KeyBindAction.BLUEPRINT_REBUILD_MODE),
                     queueBadgeCount = obs.destroyedBuildings.size,
                     progress = null,
                     state = if (blueprintRebuildMode) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
@@ -434,7 +440,7 @@ internal object HudActionProjection {
                 commandIconName = "rw-cancel",
                 priceText = null,
                 noteText = null,
-                hotkeyLabel = if (touchControls) null else "Del",
+                hotkeyLabel = badgeOrNull(KeyBindAction.DELETE_SELECTED),
                 queueBadgeCount = 0,
                 progress = null,
                 state = HudActionKeyState.READY,
@@ -460,7 +466,7 @@ internal object HudActionProjection {
                 commandIconName = null,
                 priceText = null,
                 noteText = null,
-                hotkeyLabel = if (touchControls) null else "Q",
+                hotkeyLabel = badgeOrNull(KeyBindAction.BLUEPRINT_PIPETTE),
                 queueBadgeCount = 0,
                 progress = null,
                 state = if (activeConstructionTypeId == selBp.desiredTypeId) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
@@ -515,6 +521,7 @@ internal object HudActionProjection {
             formationMoveMode = formationMoveMode,
             formationDeployMode = formationDeployMode,
             rallyWaitMode = rallyWaitMode,
+            keyBindings = keyBindings,
         )
         val showCommon = commonCommands.isNotEmpty()
 
@@ -551,8 +558,8 @@ internal object HudActionProjection {
             menu, slotPageActive, activeGroundActionName, reclaimMode, repairMode, language, keys,
         )
         ProductionBuildActionProjector.appendProductionKeys(session, menu, balance, language, keys)
-        ProductionBuildActionProjector.appendConstructionKeys(session, menu, balance, activeConstructionTypeId, touchControls, language, keys)
-        ProductionBuildActionProjector.appendUpgradeKeys(session, menu, balance, touchControls, language, keys)
+        ProductionBuildActionProjector.appendConstructionKeys(session, menu, balance, activeConstructionTypeId, touchControls, language, keys, keyBindings)
+        ProductionBuildActionProjector.appendUpgradeKeys(session, menu, balance, touchControls, language, keys, keyBindings)
         UnitSpecialActionProjector.appendMobilityAndTransportKeys(session, primary, menu, activeGroundActionName, language, keys)
         UnitSpecialActionProjector.appendCustomUnitActionKeys(
             session, primary, menu, unitsById, attachmentOverview, attachmentSlots, balance, activeGroundActionName, language, keys,
@@ -570,7 +577,7 @@ internal object HudActionProjection {
                 commandIconName = "rw-build",
                 priceText = null,
                 noteText = null,
-                hotkeyLabel = if (touchControls) null else "Q",
+                hotkeyLabel = badgeOrNull(KeyBindAction.BLUEPRINT_PIPETTE),
                 queueBadgeCount = 0,
                 progress = null,
                 state = if (activeConstructionTypeId == primary.typeId) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,

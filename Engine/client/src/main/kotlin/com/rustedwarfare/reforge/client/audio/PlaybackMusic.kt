@@ -9,7 +9,7 @@ import com.rustedwarfare.reforge.client.assets.BgmAudioSource
  * Production backends MUST use streaming decoding (`Gdx.audio.newMusic`) and NEVER load long
  * `.ogg` tracks into memory-resident `SoundPool` buffers.
  */
-interface PlaybackMusic : AutoCloseable {
+internal interface PlaybackMusic : AutoCloseable {
     var volume: Float
     var isLooping: Boolean
     val isPlaying: Boolean
@@ -22,7 +22,7 @@ interface PlaybackMusic : AutoCloseable {
     override fun close()
 }
 
-fun interface PlaybackMusicFactory {
+internal fun interface PlaybackMusicFactory {
     /**
      * Opens a streaming music handle for [source], or returns `null` silently when the source is
      * missing or audio output is unavailable.

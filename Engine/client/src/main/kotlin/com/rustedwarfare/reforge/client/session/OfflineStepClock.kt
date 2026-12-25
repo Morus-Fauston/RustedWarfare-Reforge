@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.client.session
 
 import com.rustedwarfare.reforge.client.*
+import kotlin.math.floor
+
 internal typealias OfflineRate = OfflineStepClock.Rate
 internal typealias OfflinePacingFrame = OfflineStepClock.PacingFrame
 
@@ -17,7 +19,6 @@ class OfflineStepClock {
     internal var discardedSteps = 0.0
         private set
     private var pending = 0.0
-    private var recoverySeconds = 0.0
     private var measuredWall = 0.0
     private var measuredSteps = 0L
     private var measuredMultiplier: Double? = null
@@ -30,15 +31,18 @@ class OfflineStepClock {
         }
         rate = value
     }
+
     fun setPaused(value: Boolean) {
         if (isPaused && !value) discardCatchup()
         isPaused = value
     }
+
     fun discardCatchup() {
         pending = 0.0
         discardedSteps = 0.0
         clearMeasurement()
     }
+
     fun reset() {
         rate = Rate.NORMAL
         isPaused = false
@@ -48,15 +52,21 @@ class OfflineStepClock {
     }
 
     private fun clearMeasurement() {
-        recoverySeconds = 0.0
         measuredWall = 0.0
-        measuredSteps = 0
+        measuredSteps = 0L
         measuredMultiplier = null
     }
 
     fun advance(realSeconds: Double, tick: () -> Unit): PacingFrame =
         advanceWithLastFlag(realSeconds) { tick() }
 
+    /**
+     * Advances simulation steps with strict offline anti-overshoot pacing (`ENG-P041-005` / `ADR-031` Decision 5):
+     * - Caps per-frame execution at `rate.multiplier + 1` substeps (never leaping to 12x after slow frames);
+     * - Enforces a hard `<= 1.05 * rate.multiplier` ceiling across every `0.5s` measurement window;
+     * - Discards expired slow-frame wall debt cleanly into [discardedSteps] while preserving sub-tick phase
+     *   and never skipping a simulation step index.
+     */
     fun advanceWithLastFlag(
         realSeconds: Double,
         canContinueFrame: (completedSteps: Int) -> Boolean = { true },
@@ -67,40 +77,61 @@ class OfflineStepClock {
             discardedSteps = 0.0
             return PacingFrame(0, pending)
         }
-        val scheduled = pending + realSeconds * 60.0 * rate.multiplier
-        require(scheduled.isFinite()) { "Host step backlog overflow" }
-        var completed = 0
         val baseSteps = rate.multiplier
-        val maxSubsteps = if (rate.multiplier >= 8) 12 else 8
-        // Bound wall-clock demand only. Never skip a simulation index or shorten a tick.
-        pending = scheduled.coerceAtMost(12.0 * baseSteps)
+        val scheduled = pending + realSeconds * 60.0 * baseSteps
+        require(scheduled.isFinite()) { "Host step backlog overflow" }
+
+        val maxSubsteps = baseSteps + 1
+        val maxPending = maxSubsteps.toDouble() + 0.5
+        // Bound offline backlog to nominal frame quota + 1 recovery step + 0.5 sub-tick phase.
+        pending = scheduled.coerceAtMost(maxPending)
         discardedSteps = scheduled - pending
-        while (pending >= 1.0 && completed < maxSubsteps) {
-            val isLastSubstep = pending < 2.0 || completed >= maxSubsteps - 1
+
+        // Enforce <= 1.05x effective multiplier across each 0.5s measurement window.
+        val windowDuration = maxOf(MEASURE_WINDOW_SEC, measuredWall + realSeconds)
+        val windowMaxSteps = floor(windowDuration * 60.0 * baseSteps * MAX_RECOVERY_MULTIPLIER + 1e-9).toLong()
+        val windowRemaining = (windowMaxSteps - measuredSteps).coerceAtLeast(0L).toInt()
+        val frameCap = if (realSeconds > 0.0) {
+            val allowedByWindow = if (measuredSteps == 0L) maxOf(1, windowRemaining) else windowRemaining
+            minOf(maxSubsteps, allowedByWindow)
+        } else {
+            maxSubsteps
+        }
+
+        var completed = 0
+        var stoppedByBudget = false
+        while (pending >= 1.0 && completed < frameCap) {
+            val isLastSubstep = pending < 2.0 || completed >= frameCap - 1
             tick(isLastSubstep)
             pending -= 1.0
             completed++
-            if (isLastSubstep || !canContinueFrame(completed)) break
+            if (isLastSubstep) break
+            if (!canContinueFrame(completed)) {
+                stoppedByBudget = true
+                break
+            }
         }
-        // At 8x, twelve steps per frame drain only four net steps at 60 Hz.
-        // Stop sustained catch-up after 200 ms of spare capacity, retaining sub-tick phase.
-        recoverySeconds = if (pending >= 1.0 && completed > realSeconds * 60.0 * baseSteps) {
-            recoverySeconds + realSeconds
-        } else 0.0
-        // Host frame deltas originate as Float seconds.
-        if (recoverySeconds >= 0.2 - Math.ulp(0.2f)) {
-            val overdue = pending.toInt()
+
+        // If we hit the anti-overshoot cap (not a per-frame render budget cut), drop remaining whole-step
+        // wall debt immediately into discardedSteps instead of speeding up future frames.
+        if (!stoppedByBudget && pending >= 1.0 && completed >= frameCap) {
+            val overdue = floor(pending).toInt()
             discardedSteps += overdue
             pending -= overdue
-            recoverySeconds = 0.0
         }
+
         measuredWall += realSeconds
         measuredSteps += completed
-        if (measuredWall >= .5) {
+        if (measuredWall >= MEASURE_WINDOW_SEC - 1e-9) {
             measuredMultiplier = measuredSteps / (60.0 * measuredWall)
             measuredWall = 0.0
-            measuredSteps = 0
+            measuredSteps = 0L
         }
         return OfflinePacingFrame(completed, pending)
+    }
+
+    companion object {
+        const val MEASURE_WINDOW_SEC: Double = 0.5
+        const val MAX_RECOVERY_MULTIPLIER: Double = 1.05
     }
 }

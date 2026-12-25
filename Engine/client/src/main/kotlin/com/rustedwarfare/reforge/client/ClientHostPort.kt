@@ -58,6 +58,7 @@ internal interface ClientHostPort {
     fun requestLeaveMatch()
     fun openInMatchSettings()
     fun closeInMatchSettings()
+    fun handleInMatchSettingsKeyDown(keycode: Int): Boolean = false
     fun closeOutGameDropdowns(): Boolean = false
     fun hasActiveShellModal(): Boolean = false
     fun closeShellModal() = Unit

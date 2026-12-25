@@ -63,4 +63,44 @@ object ResourceSoundComposer {
         }
         return ResolvedResourceSounds(stack.packOrder, sounds, events, soundProviders, eventProviders, candidateProviders)
     }
+
+    /** Narrow public BGM custody & inspection facade avoiding extra top-level client exports (`ENG-P041-004`/`005`). */
+    object Bgm {
+        const val MAX_MANIFEST_BYTES: Int = ResourceBgmManifest.MAX_MANIFEST_BYTES
+
+        data class TrackInfo(
+            val id: String,
+            val localFile: java.nio.file.Path?,
+            val classpathResource: String?,
+            val loopStartSec: Double,
+        )
+
+        fun parseReferencedOggPaths(bytes: ByteArray, source: String): List<String> {
+            val manifest = ResourceBgmManifest.read(bytes, source)
+            val out = LinkedHashSet<String>()
+            for (slot in BgmSlot.entries) {
+                for (track in manifest.declarationFor(slot)?.tracks.orEmpty()) {
+                    out.add(track.file)
+                    out.addAll(track.stems.values)
+                }
+            }
+            return ArrayList(out)
+        }
+
+        fun resolveEnabledPackTracks(
+            enabledPackIdsHighToLow: List<String>,
+            packManifestPaths: Map<String, java.nio.file.Path>,
+            slotWireKey: String,
+        ): List<TrackInfo> {
+            val slot = BgmSlot.entries.firstOrNull { it.wireKey == slotWireKey }
+                ?: throw IllegalArgumentException("Unknown BGM slot: '$slotWireKey'")
+            val catalog = ResourceBgmComposer.loadFromEnabledPacks(enabledPackIdsHighToLow, packManifestPaths)
+            return catalog.tracksFor(slot).map { track ->
+                when (val src = track.source) {
+                    is BgmAudioSource.LocalFile -> TrackInfo(track.id.value, src.path, null, track.loopStartSec)
+                    is BgmAudioSource.Classpath -> TrackInfo(track.id.value, null, src.resourcePath, track.loopStartSec)
+                }
+            }
+        }
+    }
 }

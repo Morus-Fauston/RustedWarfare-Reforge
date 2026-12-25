@@ -116,6 +116,7 @@ internal class InGameHudCoordinator(
         val cinemaModeEnabled: Boolean = false,
         val cinemaHideMapText: Boolean = false,
         val spectatorPerspectiveId: String? = null,
+        val keyBindingsHash: Int = 0,
     )
 
     private val zOrderSync = HudZOrderSynchronizer(touchControlsProvider, developmentProvider, hotspotProfiler)
@@ -323,6 +324,7 @@ internal class InGameHudCoordinator(
                 blueprintCopyMode = mapInput.blueprintCopyMode,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
+                keyBindings = userSettings.keyBindings,
             )
         } else null
 
@@ -493,6 +495,7 @@ internal class InGameHudCoordinator(
             cinemaModeEnabled = cinemaMode,
             cinemaHideMapText = directorController?.cinemaHideMapText == true,
             spectatorPerspectiveId = current?.spectatorViewPlayerId,
+            keyBindingsHash = userSettings.keyBindings.hashCode(),
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)

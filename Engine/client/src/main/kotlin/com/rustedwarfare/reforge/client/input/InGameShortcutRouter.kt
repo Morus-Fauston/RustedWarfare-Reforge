@@ -59,8 +59,14 @@ internal interface InGameShortcutHost {
     fun toggleMinimapColorMode() = Unit
     fun jumpToRecentAlert(): Boolean = false
     fun cycleSubWorld(delta: Int): Boolean = false
+    val keyBindings: KeyBindings get() = KeyBindings.DEFAULT
+    fun handleInMatchSettingsKeyDown(keycode: Int): Boolean = false
     val cinemaModeEnabled: Boolean get() = false
     fun toggleCinemaMode() {}
+    fun jumpReplayRelativeSeconds(deltaSec: Int) {}
+    fun cycleReplayPerspective(reverse: Boolean) {}
+    fun toggleReplayChart() {}
+    fun toggleDirectorDrawer() {}
     fun recordDirectorKeyframe() {}
     fun toggleDirectorFollow() {}
     fun jumpDirectorKeyframe(next: Boolean) {}
@@ -73,8 +79,8 @@ internal interface InGameShortcutHost {
 
 /**
  * Deep module owning pre-stage input routing: hover scroll-focus arbitration, cursor world tracking,
- * `F3` / `F3+B/R/D/G/H` debug combos, `/` sandbox console trigger, `Space`/`T`/`Enter` shortcuts,
- * and `ESC`/`BACK` modal & target-mode stack pop (`ENG-P024-006`).
+ * `F3` / `F3+B/R/D/G/H` debug combos, `/` sandbox console trigger, dual-scope (`IN_MATCH` & `REPLAY`)
+ * customizable keybindings, and `ESC`/`BACK` modal & target-mode stack pop (`ENG-P024-006`, `ENG-P041-005`).
  */
 internal class InGameShortcutRouter(
     internal val host: InGameShortcutHost,
@@ -82,7 +88,16 @@ internal class InGameShortcutRouter(
         Gdx.input != null &&
             (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT))
     },
+    private val ctrlPressedProvider: () -> Boolean = {
+        Gdx.input != null &&
+            (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT))
+    },
+    private val shiftPressedProvider: () -> Boolean = {
+        Gdx.input != null &&
+            (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))
+    },
 ) {
+    private var debugHoldKeycode: Int = KeyChord.UNBOUND_KEYCODE
     private var f3Held = false
     private var f3ComboUsed = false
     var swallowNextSlashTyped = false
@@ -94,6 +109,7 @@ internal class InGameShortcutRouter(
         private set
 
     fun resetKeyState() {
+        debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
         f3Held = false
         f3ComboUsed = false
     }
@@ -195,17 +211,26 @@ internal class InGameShortcutRouter(
 
         override fun keyDown(keycode: Int): Boolean {
             val gen = activeGenerationProvider()
+            if (host.inMatchSettingsOpen && host.handleInMatchSettingsKeyDown(keycode)) {
+                return true
+            }
+            val bindings = host.keyBindings
+            val ctrlPressed = ctrlPressedProvider()
+            val shiftPressed = shiftPressedProvider()
+            val altPressed = altPressedProvider()
             if (host.development && !host.touchControls && host.session?.isOpen == true &&
                 !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.stepClock.isPaused
             ) {
-                if (keycode == Input.Keys.F3) {
+                val debugChord = bindings.chordOf(KeyBindAction.TOGGLE_DEBUG)
+                if (debugChord.matches(keycode, ctrlPressed, shiftPressed, altPressed)) {
                     if (!f3Held) {
                         f3Held = true
+                        debugHoldKeycode = keycode
                         f3ComboUsed = false
                     }
                     return true
                 }
-                val f3PressedNow = f3Held || Gdx.input.isKeyPressed(Input.Keys.F3)
+                val f3PressedNow = f3Held || (!debugChord.isUnbound && Gdx.input != null && Gdx.input.isKeyPressed(debugChord.keycode))
                 if (f3PressedNow && host.debugLayerState.enabled) {
                     when (keycode) {
                         Input.Keys.B -> { f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
@@ -236,63 +261,56 @@ internal class InGameShortcutRouter(
                     !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.settlementOverlay.blocksBattlefieldInput &&
                     host.stage.keyboardFocus !is TextField
                 ) {
-                    val delta = when (keycode) {
-                        Input.Keys.EQUALS, Input.Keys.PLUS, Input.Keys.NUMPAD_ADD -> 1
-                        Input.Keys.MINUS, Input.Keys.NUMPAD_SUBTRACT -> -1
-                        else -> 0
+                    val isReplay = host.session?.isReplaySession == true
+                    if (isReplay && !host.hasActiveShellModal()) {
+                        if (dispatchReplayScopedKeyDown(keycode, bindings, ctrlPressed, shiftPressed, altPressed, gen)) {
+                            return true
+                        }
                     }
-                    if (delta != 0 && !host.stepClock.isPaused && host.session?.isMatchFinished != true &&
+                    val speedDelta = resolveSpeedDelta(keycode, bindings, ctrlPressed, shiftPressed, altPressed)
+                    if (speedDelta != 0 && !host.stepClock.isPaused && host.session?.isMatchFinished != true &&
                         !host.messageStreamState.historyOpen && !host.hasActiveShellModal()
                     ) {
                         val rates = OfflineRate.entries
-                        val i = (host.stepClock.rate.ordinal + delta).coerceIn(rates.indices)
+                        val i = (host.stepClock.rate.ordinal + speedDelta).coerceIn(rates.indices)
                         host.selectRate(rates[i], gen)
                         return true
                     }
-                    if (keycode == com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.TOGGLE_CINEMA_MODE &&
-                        !host.hasActiveShellModal()
+                    if (!isReplay && !host.hasActiveShellModal() &&
+                        bindings.matches(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE, keycode, ctrlPressed, shiftPressed, altPressed) &&
+                        !matchesAnyInMatchAction(keycode, bindings, ctrlPressed, shiftPressed, altPressed)
                     ) {
                         host.toggleCinemaMode()
                         return true
                     }
-                    if (host.session?.isReplaySession == true && !host.hasActiveShellModal()) {
-                        when (keycode) {
-                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.ADD_DIRECTOR_KEYFRAME -> {
-                                host.recordDirectorKeyframe()
-                                return true
-                            }
-                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.TOGGLE_DIRECTOR_FOLLOW -> {
-                                host.toggleDirectorFollow()
-                                return true
-                            }
-                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.PREV_DIRECTOR_KEYFRAME -> {
-                                host.jumpDirectorKeyframe(next = false)
-                                return true
-                            }
-                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.NEXT_DIRECTOR_KEYFRAME -> {
-                                host.jumpDirectorKeyframe(next = true)
-                                return true
-                            }
-                        }
-                    }
-                    if (keycode == Input.Keys.SPACE && host.session?.isMatchFinished != true) {
+                    val pauseChord = bindings.chordOf(KeyBindAction.TOGGLE_PAUSE)
+                    val exactPauseMatch = pauseChord.matches(keycode, ctrlPressed, shiftPressed, altPressed)
+                    val loosePauseMatch = !exactPauseMatch &&
+                        !bindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrlPressed, shiftPressed, altPressed) &&
+                        pauseChord.matches(keycode, ctrlPressed, shiftPressed, altPressed, ignoreOptionalShift = true)
+                    if (!isReplay && host.session?.isMatchFinished != true && (exactPauseMatch || loosePauseMatch)) {
                         host.togglePauseInternal(gen)
                         return true
                     }
-                    if (keycode == Input.Keys.BACKSPACE) {
+                    if (bindings.matches(KeyBindAction.JUMP_RECENT_ALERT, keycode, ctrlPressed, shiftPressed, altPressed)) {
                         if (host.jumpToRecentAlert()) return true
                     }
-                    if ((keycode == Input.Keys.PAGE_UP || keycode == Input.Keys.PAGE_DOWN) &&
-                        !host.stepClock.isPaused && !host.messageStreamState.historyOpen && !host.hasActiveShellModal()
-                    ) {
-                        val worldDelta = if (keycode == Input.Keys.PAGE_DOWN) 1 else -1
-                        if (host.cycleSubWorld(worldDelta)) return true
+                    if (!host.stepClock.isPaused && !host.messageStreamState.historyOpen && !host.hasActiveShellModal()) {
+                        val prevMatch = bindings.matches(KeyBindAction.PREV_SUB_WORLD, keycode, ctrlPressed, shiftPressed, altPressed)
+                        val nextMatch = bindings.matches(KeyBindAction.NEXT_SUB_WORLD, keycode, ctrlPressed, shiftPressed, altPressed)
+                        if (prevMatch || nextMatch) {
+                            val worldDelta = if (nextMatch) 1 else -1
+                            if (host.cycleSubWorld(worldDelta)) return true
+                        }
                     }
-                    if (altPressedProvider() && keycode == Input.Keys.F) {
+                    if (bindings.matches(KeyBindAction.TOGGLE_MINIMAP_COLOR, keycode, ctrlPressed, shiftPressed, altPressed)) {
                         host.toggleMinimapColorMode()
                         return true
                     }
-                    if ((keycode == Input.Keys.T || keycode == Input.Keys.ENTER) && !host.messageStreamState.historyOpen) {
+                    val openHistoryMatch = bindings.matches(KeyBindAction.OPEN_MESSAGE_HISTORY, keycode, ctrlPressed, shiftPressed, altPressed) ||
+                        (!ctrlPressed && !shiftPressed && !altPressed && keycode == Input.Keys.ENTER &&
+                            bindings.chordOf(KeyBindAction.OPEN_MESSAGE_HISTORY) == KeyBindAction.OPEN_MESSAGE_HISTORY.defaultChord)
+                    if (openHistoryMatch && !host.messageStreamState.historyOpen) {
                         host.messageStreamState.openHistory()
                         if (host.actorsInitialized) {
                             host.stage.scrollFocus = host.messageFeedOverlay.defaultScrollActor
@@ -418,9 +436,10 @@ internal class InGameShortcutRouter(
         }
 
         override fun keyUp(keycode: Int): Boolean {
-            if (keycode == Input.Keys.F3 && f3Held) {
+            if (f3Held && keycode == debugHoldKeycode) {
                 val usedCombo = f3ComboUsed
                 f3Held = false
+                debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
                 f3ComboUsed = false
                 if (!usedCombo && host.development && !host.touchControls && host.session?.isOpen == true &&
                     !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.stepClock.isPaused
@@ -454,5 +473,95 @@ internal class InGameShortcutRouter(
             }
             return host.commandConsoleOpen && (character == '\r' || character == '\n')
         }
+    }
+
+    private fun dispatchReplayScopedKeyDown(
+        keycode: Int,
+        bindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        gen: Long,
+    ): Boolean {
+        // Pass 1: exact modifier match across all REPLAY actions so explicit Shift+Key / Alt+Key
+        // bindings are never shadowed by unmodified single-key actions (e.g., Shift+Tab).
+        val exactMatch = when {
+            bindings.matches(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE, keycode, ctrl, shift, alt) -> {
+                host.toggleCinemaMode(); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_TOGGLE_PAUSE, keycode, ctrl, shift, alt) -> {
+                host.togglePauseInternal(gen); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_BACK_10S, keycode, ctrl, shift, alt) -> {
+                host.jumpReplayRelativeSeconds(-10); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_FWD_10S, keycode, ctrl, shift, alt) -> {
+                host.jumpReplayRelativeSeconds(10); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_CYCLE_PERSPECTIVE, keycode, ctrl, shift, alt) -> {
+                host.cycleReplayPerspective(reverse = false); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_TOGGLE_TIMELINE_CHART, keycode, ctrl, shift, alt) -> {
+                host.toggleReplayChart(); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_TOGGLE_DIRECTOR_DRAWER, keycode, ctrl, shift, alt) -> {
+                host.toggleDirectorDrawer(); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_DIRECTOR_ADD_KEYFRAME, keycode, ctrl, shift, alt) -> {
+                host.recordDirectorKeyframe(); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_DIRECTOR_TOGGLE_FOLLOW, keycode, ctrl, shift, alt) -> {
+                host.toggleDirectorFollow(); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_DIRECTOR_PREV_KEYFRAME, keycode, ctrl, shift, alt) -> {
+                host.jumpDirectorKeyframe(next = false); true
+            }
+            bindings.matches(KeyBindAction.REPLAY_DIRECTOR_NEXT_KEYFRAME, keycode, ctrl, shift, alt) -> {
+                host.jumpDirectorKeyframe(next = true); true
+            }
+            else -> false
+        }
+        if (exactMatch) return true
+        // Pass 2: optional Shift-reverse perspective cycle when no explicit REPLAY chord owns this key combo.
+        if (bindings.matches(KeyBindAction.REPLAY_CYCLE_PERSPECTIVE, keycode, ctrl, shift, alt, ignoreOptionalShift = true)) {
+            val chord = bindings.chordOf(KeyBindAction.REPLAY_CYCLE_PERSPECTIVE)
+            host.cycleReplayPerspective(reverse = shift && !chord.shift)
+            return true
+        }
+        return false
+    }
+
+    private fun resolveSpeedDelta(
+        keycode: Int,
+        bindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+    ): Int {
+        if (bindings.matches(KeyBindAction.SPEED_UP, keycode, ctrl, shift, alt)) return 1
+        if (bindings.matches(KeyBindAction.SPEED_DOWN, keycode, ctrl, shift, alt)) return -1
+        if (!ctrl && !shift && !alt) {
+            if (bindings.chordOf(KeyBindAction.SPEED_UP) == KeyBindAction.SPEED_UP.defaultChord &&
+                (keycode == Input.Keys.PLUS || keycode == Input.Keys.NUMPAD_ADD)
+            ) {
+                return 1
+            }
+            if (bindings.chordOf(KeyBindAction.SPEED_DOWN) == KeyBindAction.SPEED_DOWN.defaultChord &&
+                keycode == Input.Keys.NUMPAD_SUBTRACT
+            ) {
+                return -1
+            }
+        }
+        return 0
+    }
+
+    private fun matchesAnyInMatchAction(
+        keycode: Int,
+        bindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+    ): Boolean = KeyBindAction.actionsForScope(KeyBindingScope.IN_MATCH).any {
+        bindings.matches(it, keycode, ctrl, shift, alt)
     }
 }

@@ -70,6 +70,9 @@ internal class BootstrapHostPortAdapter(
     override fun requestLeaveMatch() = screen.launchCoordinator.leaveMatch()
     override fun openInMatchSettings() = onOpenInMatchSettings()
     override fun closeInMatchSettings() = screen.closeInMatchSettings()
+    override fun handleInMatchSettingsKeyDown(keycode: Int): Boolean =
+        screen.outGameShell.screensInitialized && screen.settingsScreen.isVisible &&
+            screen.settingsScreen.handleKeyDown(keycode)
     override fun closeOutGameDropdowns(): Boolean =
         screen.isStageInitialized() && UnifiedDropdown.closeAllOpenDropdowns(screen.stage)
     override fun hasActiveShellModal(): Boolean = screen.appShell.hasActiveModal

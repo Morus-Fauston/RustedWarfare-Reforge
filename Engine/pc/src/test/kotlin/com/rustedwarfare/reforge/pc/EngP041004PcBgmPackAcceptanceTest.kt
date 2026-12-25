@@ -1,9 +1,7 @@
 package com.rustedwarfare.reforge.pc
 
 import com.rustedwarfare.reforge.client.UserSettings
-import com.rustedwarfare.reforge.client.assets.BgmAudioSource
-import com.rustedwarfare.reforge.client.assets.BgmSlot
-import com.rustedwarfare.reforge.client.assets.ResourceBgmComposer
+import com.rustedwarfare.reforge.client.assets.ResourceSoundComposer
 import com.rustedwarfare.reforge.client.assets.ResourcePackSelection
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -76,17 +74,20 @@ class EngP041004PcBgmPackAcceptanceTest {
             assertTrue(Files.isRegularFile(heldShellOgg), "Accepted custody must preserve shell-theme.ogg")
             assertTrue(Files.isRegularFile(heldBattleOgg), "Accepted custody must preserve battle-theme.ogg")
 
-            val catalog = ResourceBgmComposer.loadFromEnabledPacks(
+            val shell = ResourceSoundComposer.Bgm.resolveEnabledPackTracks(
                 enabledPackIdsHighToLow = listOf(accepted.metadata.id.value, UserSettings.BASE_RESOURCE_PACK_ID),
                 packManifestPaths = mapOf(accepted.metadata.id.value to accepted.manifest),
-            )
-            val shell = catalog.tracksFor(BgmSlot.SHELL).single()
-            assertEquals("custom:bgm/shell", shell.id.value)
-            val shellSrc = assertIs<BgmAudioSource.LocalFile>(shell.source)
-            assertEquals(heldShellOgg.toRealPath(), shellSrc.path.toRealPath())
+                slotWireKey = "shell",
+            ).single()
+            assertEquals("custom:bgm/shell", shell.id)
+            assertEquals(heldShellOgg.toRealPath(), checkNotNull(shell.localFile).toRealPath())
 
-            val match = catalog.tracksFor(BgmSlot.MATCH).single()
-            assertEquals("custom:bgm/battle", match.id.value)
+            val match = ResourceSoundComposer.Bgm.resolveEnabledPackTracks(
+                enabledPackIdsHighToLow = listOf(accepted.metadata.id.value, UserSettings.BASE_RESOURCE_PACK_ID),
+                packManifestPaths = mapOf(accepted.metadata.id.value to accepted.manifest),
+                slotWireKey = "match",
+            ).single()
+            assertEquals("custom:bgm/battle", match.id)
             assertEquals(4.0, match.loopStartSec, 1e-6)
 
             // Tampering with held .ogg MUST fail HMAC/SHA-256 verification!
