@@ -468,7 +468,7 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
 
     @Test
     fun phaseThirteenFinalVersionStubAndForbiddenWordHygieneGuardsPass() {
-        assertEquals("v0.11.20", ReforgeVersion.DISPLAY_VERSION)
+        assertEquals("v0.11.21", ReforgeVersion.DISPLAY_VERSION)
         val root = repoRoot()
         val forbidden = "\u5bbe\u8bed"
         val offenders = ArrayList<String>()

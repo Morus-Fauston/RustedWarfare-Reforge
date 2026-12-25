@@ -47,8 +47,9 @@ internal class SoundChecks(private val contract: JsonObject) {
                     "volume", "pitch", "pan", "step", "serial", "frame", "voice"))
                 val sound = resources.objectAt(row.text("resourceId"))
                 check(row.text("path") == sound.text("path") && row.text("sha256") == sound.text("sha256"))
+                // Core authorized pitch [0.93f, 1.07f] * client presentation jitter [0.95f, 1.05f] -> [0.8835f, 1.1235f]
                 check(row.number("volume") > 0 && row.number("volume") <= .3f.toDouble() &&
-                    row.number("pitch") in .93f.toDouble()..1.07f.toDouble() && row.number("pan") == 0.0)
+                    row.number("pitch") in 0.88f.toDouble()..1.13f.toDouble() && row.number("pan") == 0.0)
                 check(listOf("step", "serial", "frame", "voice").all { row.integer(it) >= 0 })
                 if (row.integer("frame") > frame) { paths.clear(); frame = row.integer("frame") }
                 check(row.integer("frame") == frame && paths.add(row.text("path")))

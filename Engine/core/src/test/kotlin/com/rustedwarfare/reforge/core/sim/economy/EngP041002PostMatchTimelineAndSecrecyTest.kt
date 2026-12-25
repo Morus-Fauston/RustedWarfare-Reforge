@@ -17,8 +17,16 @@ class EngP041002PostMatchTimelineAndSecrecyTest {
     private fun builtInPack(): LoadedContentPack =
         assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value
 
-    private fun openMap(w: Int = 80, h: Int = 60): com.rustedwarfare.reforge.core.content.MapDefinition =
-        com.rustedwarfare.reforge.core.content.MapDefinition(
+    private fun openMap(
+        w: Int = 80,
+        h: Int = 60,
+        poolTiles: List<Pair<Int, Int>> = emptyList(),
+    ): com.rustedwarfare.reforge.core.content.MapDefinition {
+        val pools = BooleanArray(w * h)
+        for ((col, row) in poolTiles) {
+            if (col in 0 until w && row in 0 until h) pools[row * w + col] = true
+        }
+        return com.rustedwarfare.reforge.core.content.MapDefinition(
             widthTiles = w,
             heightTiles = h,
             tileWidth = 20,
@@ -30,7 +38,9 @@ class EngP041002PostMatchTimelineAndSecrecyTest {
             hoverBlockingOverride = com.rustedwarfare.reforge.core.content.BlockingGrid(w, h, BooleanArray(w * h) { false }),
             overCliffBlockingOverride = com.rustedwarfare.reforge.core.content.BlockingGrid(w, h, BooleanArray(w * h) { false }),
             overCliffWaterBlockingOverride = com.rustedwarfare.reforge.core.content.BlockingGrid(w, h, BooleanArray(w * h) { false }),
+            resourcePoolsOverride = pools,
         )
+    }
 
     private fun baseScenario(
         pack: LoadedContentPack,
@@ -40,13 +50,21 @@ class EngP041002PostMatchTimelineAndSecrecyTest {
         initialBalances: Map<String, Long> = players.associate { it.playerId to 4_000L },
     ): Scenario {
         val base = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))
+        val poolTiles = units
+            .filter { it.typeId.startsWith("extractor") }
+            .map { (it.position.x / 20.0).toInt() to (it.position.y / 20.0).toInt() }
         return base.copy(
             scenarioId = "p041-002-timeline-test",
-            map = openMap(),
+            map = openMap(poolTiles = poolTiles),
             players = players,
             units = units,
             unitDefinitions = pack.units,
-            combatContract = null,
+            combatContract = CombatContract(
+                worldSeed = 41002,
+                initialFrameCounter = -1,
+                unitObjectIds = units.mapIndexed { idx, u -> u.unitId to (idx + 10L) }.toMap(),
+                nextObjectId = units.size + 20L,
+            ),
             economyContract = EconomyContract(initialBalances),
             matchRulesContract = MatchRulesContract(winMode = winMode, incomeMultiplier = 1.0f),
         )
@@ -249,7 +267,7 @@ class EngP041002PostMatchTimelineAndSecrecyTest {
             val seenTrackers = java.util.IdentityHashMap<PostMatchTimelineTracker, Int>()
             val slotArrays = java.util.IdentityHashMap<PostMatchTimelineTracker, List<Any>>()
             for (s in 0L..950L) {
-                live.advance(Step(s, 1.0, "sim-tick"))
+                live.advanceInternal(Step(s, 1.0, "sim-tick"), materializeObservation = false) {}
                 val cur = assertNotNull(live.currentStepState.matchTimeline)
                 if (s >= 2L) {
                     seenTrackers[cur] = (seenTrackers[cur] ?: 0) + 1
@@ -285,7 +303,7 @@ class EngP041002PostMatchTimelineAndSecrecyTest {
         // Split run: advance 0..650, save RWRESAVE v3, restore in fresh SimulationContext, finish 651..950 + surrender
         val saves = MatchSaveRepository(tempDir)
         val header = SaveSlotHeader(
-            "slot-timeline", SaveMatchMode.SKIRMISH, scene.scenarioId, "Timeline",
+            "slot-1", SaveMatchMode.SKIRMISH, scene.scenarioId, "Timeline",
             650L, 650.0 / 60.0, "1", 1_800_000_000_000L, "v0.11.16", "e".repeat(64), listOf("base"),
         )
         val rules = SaveRequirements(header.engineVersion, header.contentDigestSha256) { it == header.mapId }

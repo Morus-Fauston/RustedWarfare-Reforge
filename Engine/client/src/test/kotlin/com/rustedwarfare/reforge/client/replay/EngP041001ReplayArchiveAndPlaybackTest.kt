@@ -37,6 +37,15 @@ class EngP041001ReplayArchiveAndPlaybackTest {
             .copy(unitDefinitions = pack.content.units)
         val id = ReplayIdentity(version, contentHash, mapId)
         val tape = OfflineSandboxHost(scene).use { host ->
+            for (player in scene.players) {
+                if (player.control == PlayerControl.AI) {
+                    host.context.registerAiController(
+                        host.context.world,
+                        player.playerId,
+                        com.rustedwarfare.reforge.core.ai.BasicSkirmishAiController(com.rustedwarfare.reforge.core.ai.BasicAiDifficulty.NORMAL),
+                    )
+                }
+            }
             val recorder = ReplayRecorder(host, id, interval = 14_400, seed = 73L)
             for (s in 0L..steps) {
                 host.advance(Step(s, 1.0, "sim-tick"), false)
@@ -295,11 +304,19 @@ class EngP041001ReplayArchiveAndPlaybackTest {
             assertEquals(0L, live.recorder!!.snapshot().lastStep)
         }
         // MainMenuScreen enum/constants check: 4 frameless entries only (start-skirmish, open-sandbox, open-settings, quit-app)
-        val mainMenuSource = Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
+        val mainMenuSource = Path.of("src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
             .takeIf { Files.isRegularFile(it) }
+            ?: Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
+                .takeIf { Files.isRegularFile(it) }
             ?: Path.of("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
         val text = String(Files.readAllBytes(mainMenuSource), Charsets.UTF_8)
+        assertEquals(4, MainMenuScreen.MenuItemKind.entries.size, "MainMenuScreen must remain strictly 4 frameless entries")
         assertFalse(text.contains("lobby-replays"), "MainMenuScreen must NOT add a 5th replay entry")
-        assertTrue(text.contains("start-skirmish") && text.contains("open-sandbox") && text.contains("open-settings") && text.contains("quit-app"))
+        assertTrue(
+            text.contains("skirmish-setup") &&
+                text.contains("main-menu-sandbox") &&
+                text.contains("main-menu-settings") &&
+                text.contains("main-menu-quit"),
+        )
     }
 }

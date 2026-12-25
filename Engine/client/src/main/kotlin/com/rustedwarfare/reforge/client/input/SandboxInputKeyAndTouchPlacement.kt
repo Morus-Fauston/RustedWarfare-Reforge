@@ -57,6 +57,12 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
 
         val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt)
         if (action == null) {
+            if ((ctrl || shift || alt) &&
+                InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl = false, shift = false, alt = false) != null
+            ) {
+                input.heldActionKeys.add(keycode)
+                return false
+            }
             InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->
                 group(groupIdx)
                 return true

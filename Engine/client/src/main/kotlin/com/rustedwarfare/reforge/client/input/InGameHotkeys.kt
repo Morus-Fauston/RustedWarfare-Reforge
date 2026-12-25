@@ -114,6 +114,14 @@ internal object InGameHotkeyRegistry {
                 return hotkeyAction
             }
         }
+        // Preserve LibGDX DEL (67 == BACKSPACE) hardware delete alias when both DELETE_SELECTED and
+        // JUMP_RECENT_ALERT remain on their defaults so selecting a building/blueprint still responds to DEL.
+        if (!ctrl && !alt && keycode == Input.Keys.DEL &&
+            keyBindings.chordOf(KeyBindAction.DELETE_SELECTED) == KeyBindAction.DELETE_SELECTED.defaultChord &&
+            keyBindings.chordOf(KeyBindAction.JUMP_RECENT_ALERT) == KeyBindAction.JUMP_RECENT_ALERT.defaultChord
+        ) {
+            return InGameHotkeyAction.DELETE_SELECTED
+        }
         // If another non-discrete IN_MATCH action (e.g., Alt+F minimap color or explicit Shift+Space)
         // owns this exact chord, never fall through to an unmodified single-key action.
         if (keyBindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrl, shift, alt)) {

@@ -687,8 +687,7 @@ class EngP032008ClientHudAndTouchRemediationTest {
         val worldH = h.toDouble() * map.tileHeight
 
         fun inspectCoreStepState(session: SandboxSession): Any {
-            val ctxField = SandboxSession::class.java.getDeclaredField("context").apply { isAccessible = true }
-            val ctx = ctxField.get(session)
+            val ctx = session.commandContextInternal
             val stateGetter = ctx.javaClass.methods.first { it.name.startsWith("getCurrentStepState") }
             return stateGetter.invoke(ctx)
         }

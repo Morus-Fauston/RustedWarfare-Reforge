@@ -301,7 +301,7 @@ class ReplayContractTest {
                 assertEquals(start + 1, driver.nextStep)
                 for (step in start + 1..54L) {
                     val actual = oracle.domains(ctx, driver.advance())
-                    assertEquals(10, actual.size)
+                    assertEquals(11, actual.size)
                     assertEquals(emptyList(), actual.keys.filter { actual[it] != truth[step.toInt()][it] }, "step $step")
                 }
                 assertIs<ActionResult.Rejected>(ctx.submit(MoveAction("deny", "p1", "coast-7", Position(860.0, 200.0), ctx.world)))

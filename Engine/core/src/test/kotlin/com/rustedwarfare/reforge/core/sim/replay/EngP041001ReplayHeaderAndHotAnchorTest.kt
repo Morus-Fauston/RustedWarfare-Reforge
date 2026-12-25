@@ -116,12 +116,14 @@ class EngP041001ReplayHeaderAndHotAnchorTest {
                 back.host.context.observe().units
                 val beforeMat = back.host.context.materializedObservationCount
                 assertEquals(1L, beforeMat)
-                back.fastForwardTo(75L)
-                assertEquals(beforeMat, back.host.context.materializedObservationCount, "Intermediate fast-forward steps must not materialize Observation")
                 back.host.context.enableStepDiagnostics(back.host.context.world)
-                assertEquals(truth.getValue(75L), oracle.domains(back.host.context, back.host.context.observe()))
-                back.fastForwardTo(80L)
-                assertEquals(truth.getValue(80L), oracle.domains(back.host.context, back.host.context.observe()))
+                back.fastForwardTo(74L)
+                assertEquals(beforeMat, back.host.context.materializedObservationCount, "Intermediate fast-forward steps must not materialize Observation")
+                val obs75 = back.advance(materializeObservation = true)
+                assertEquals(truth.getValue(75L), oracle.domains(back.host.context, obs75))
+                back.fastForwardTo(79L)
+                val obs80 = back.advance(materializeObservation = true)
+                assertEquals(truth.getValue(80L), oracle.domains(back.host.context, obs80))
             }
         }
     }
@@ -173,11 +175,12 @@ class EngP041001ReplayHeaderAndHotAnchorTest {
                 driver.advance(false)
                 if (step == 20L) anchor20 = assertNotNull(driver.captureHotAnchor())
             }
-            driver.reopenAt(35L, listOf(requireNotNull(anchor20))).use { restored ->
+            driver.reopenAt(34L, listOf(requireNotNull(anchor20))).use { restored ->
                 assertEquals(20L, restored.restoredFromHotAnchorStep)
                 assertEquals(0L, restored.host.context.materializedObservationCount)
                 restored.host.context.enableStepDiagnostics(restored.host.context.world)
-                assertEquals(truth.getValue(35L), oracle.domains(restored.host.context, restored.host.context.observe()))
+                val obs35 = restored.advance(materializeObservation = true)
+                assertEquals(truth.getValue(35L), oracle.domains(restored.host.context, obs35))
             }
         }
     }

@@ -132,8 +132,10 @@ class EngP041002TimelineChartAndReplaySeekTest {
         assertEquals("$1.5K", MatchTimelineChartPanel.formatMetricAxisValue(MatchTimelineMetric.ARMY_VALUE, 1_500L))
         assertEquals("42", MatchTimelineChartPanel.formatMetricAxisValue(MatchTimelineMetric.UNIT_COUNT, 42L))
 
-        val barSource = Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
+        val barSource = Path.of("src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
             .takeIf { Files.isRegularFile(it) }
+            ?: Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
+                .takeIf { Files.isRegularFile(it) }
             ?: Path.of("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/replay/HudReplayControlBar.kt")
         val text = String(Files.readAllBytes(barSource), Charsets.UTF_8)
         assertFalse(text.contains("replaced by ENG-P041-002"), "ENG-P041-001 timeline chart frontier stub must be retired")

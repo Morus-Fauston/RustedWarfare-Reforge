@@ -370,7 +370,7 @@ class CandidatePoolTest {
                     dirty.matchRuntime!!.participants.getValue("p1").totalIncomeCredits)
                 assertSame(previous, ctx.currentStepState)
                 assertEquals(before, snapshot(previous))
-                assertEquals(10, baseline.size)
+                assertEquals(11, baseline.size)
                 assertEquals(baseline, oracle.domains(ctx, ctx.observe()))
                 for (i in 5L..24L) {
                     assertEquals(oracle.sample(control, i), oracle.sample(ctx, i))
