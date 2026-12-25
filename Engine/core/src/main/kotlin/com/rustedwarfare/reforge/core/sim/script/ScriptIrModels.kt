@@ -264,6 +264,7 @@ sealed interface CommandArgPart {
         val exprSlotIndices: List<Int>,
         val preParsedRichSpans: List<StyledTextSpan>? = null,
         val richPlaceholderSlots: List<Int> = emptyList(),
+        val wasQuoted: Boolean = true,
     ) : CommandArgPart
 }
 

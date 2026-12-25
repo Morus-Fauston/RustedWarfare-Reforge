@@ -178,10 +178,8 @@ internal object WorldTargetSelector {
             SelectorSort.RANDOM -> {
                 candidates.sortWith(BIRTH_COMPARATOR)
                 if (candidates.size > 1) {
-                    val rng = randomSource ?: StubSelectorRandomSource(
-                        ((rootScenario.combatContract?.worldSeed ?: 0).toLong() shl 32) xor
-                            (state.stepIndex * 0x9E3779B97F4A7C15uL.toLong()),
-                    )
+                    val rng = randomSource
+                        ?: state.ensureMutableDynamicRules().ensureMapLogicRng(rootScenario.combatContract?.worldSeed ?: 0)
                     for (i in candidates.lastIndex downTo 1) {
                         val j = rng.nextInt(i + 1)
                         if (i != j) {

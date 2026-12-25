@@ -23,29 +23,11 @@ enum class SelectorSort {
 }
 
 /**
- * Controlled deterministic random stream seam for `@e[..., sort=random]`.
- * // FRONTIER-STUB: replaced by ENG-P040-005 (wired to Xoroshiro128++ `mapLogicRng`).
+ * Controlled deterministic random stream seam for `@e[..., sort=random]`, backed by
+ * the isolated `Xoroshiro128++` `MapLogicRng` (`ENG-P040-005`).
  */
 fun interface SelectorRandomSource {
     fun nextInt(bound: Int): Int
-}
-
-/**
- * Deterministic stub RNG for `sort=random` prior to `ENG-P040-005` `Xoroshiro128++` landing.
- * // FRONTIER-STUB: replaced by ENG-P040-005
- */
-internal class StubSelectorRandomSource(seed: Long) : SelectorRandomSource {
-    private var state: Long = seed xor 0x9E3779B97F4A7C15uL.toLong()
-
-    override fun nextInt(bound: Int): Int {
-        require(bound > 0) { "bound must be positive: $bound" }
-        var z = state + 0x9E3779B97F4A7C15uL.toLong()
-        state = z
-        z = (z xor (z ushr 30)) * 0xBF58476D1CE4E5B9uL.toLong()
-        z = (z xor (z ushr 27)) * 0x94D049BB133111EBuL.toLong()
-        val mixed = z xor (z ushr 31)
-        return Math.floorMod(mixed, bound.toLong()).toInt()
-    }
 }
 
 /**
@@ -181,6 +163,7 @@ sealed interface WorldPrimitiveCommand {
         val channel: com.rustedwarfare.reforge.core.sim.MatchMessageChannel =
             com.rustedwarfare.reforge.core.sim.MatchMessageChannel.FEED,
         val durationTicks: Int = 180,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
     ) : WorldPrimitiveCommand
 
     data class Objective(
@@ -188,6 +171,7 @@ sealed interface WorldPrimitiveCommand {
         val id: String,
         val status: com.rustedwarfare.reforge.core.sim.ObjectiveStatus? = null,
         val text: String? = null,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
     ) : WorldPrimitiveCommand
 
     data class Outcome(
@@ -204,6 +188,7 @@ sealed interface WorldPrimitiveCommand {
         val colorSpec: String? = null,
         val scale: Double = 1.0,
         val offsetY: Double = 0.0,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
     ) : WorldPrimitiveCommand
 
     data class WorldTextClear(
@@ -218,6 +203,7 @@ sealed interface WorldPrimitiveCommand {
         val audience: AudienceSpec = AudienceSpec.All,
         val colorSpec: String? = null,
         val priority: Int = 0,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
     ) : WorldPrimitiveCommand
 
     data class ScreenTextClear(

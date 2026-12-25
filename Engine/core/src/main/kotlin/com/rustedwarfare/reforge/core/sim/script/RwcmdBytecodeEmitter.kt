@@ -260,6 +260,7 @@ internal object RwcmdBytecodeEmitter {
                                             exprSlotIndices = slotIndices,
                                             preParsedRichSpans = preParsed,
                                             richPlaceholderSlots = if (preParsed != null) slotIndices else emptyList(),
+                                            wasQuoted = arg.rawTemplate.isNotEmpty(),
                                         ),
                                     )
                                 }

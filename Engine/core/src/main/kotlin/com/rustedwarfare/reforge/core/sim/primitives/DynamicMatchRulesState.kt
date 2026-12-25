@@ -51,6 +51,8 @@ internal class DynamicMatchRulesState(
     private var objectivesMap: LinkedHashMap<String, ObjectiveEntry>? = null
     private var screenTextTable: ScreenTextDisplayTable = ScreenTextDisplayTable.EMPTY
     private var worldTextTablesByWorldId: LinkedHashMap<String, SubWorldTextDisplayTable>? = null
+    private var mapLogicRng: com.rustedwarfare.reforge.core.sim.script.MapLogicRng? = null
+    private var scriptRuntimeState: com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState? = null
     var nextMessageId: Long = 1L
         private set
 
@@ -67,6 +69,8 @@ internal class DynamicMatchRulesState(
             objectivesMap == null &&
             screenTextTable === ScreenTextDisplayTable.EMPTY &&
             worldTextTablesByWorldId == null &&
+            mapLogicRng == null &&
+            scriptRuntimeState == null &&
             nextMessageId == 1L
 
     fun fork(): DynamicMatchRulesState {
@@ -98,6 +102,8 @@ internal class DynamicMatchRulesState(
             if (dst.isNotEmpty()) copy.worldTextTablesByWorldId = dst
         }
         copy.nextMessageId = nextMessageId
+        copy.mapLogicRng = mapLogicRng?.copy()
+        copy.scriptRuntimeState = scriptRuntimeState?.fork()
         return copy
     }
 
@@ -271,10 +277,20 @@ internal class DynamicMatchRulesState(
         return Collections.unmodifiableSet(out)
     }
 
-    fun setObjective(id: String, status: ObjectiveStatus, text: String) {
+    fun setObjective(
+        id: String,
+        status: ObjectiveStatus,
+        text: String,
+        preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
+    ) {
         check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
         val map = objectivesMap ?: LinkedHashMap<String, ObjectiveEntry>().also { objectivesMap = it }
-        map[id] = ObjectiveEntry(id = id, status = status, text = text, spans = RichTextParser.parseLenient(text))
+        map[id] = ObjectiveEntry(
+            id = id,
+            status = status,
+            text = text,
+            spans = preParsedSpans ?: RichTextParser.parseLenient(text),
+        )
         objectivesRevision++
     }
 
@@ -305,6 +321,7 @@ internal class DynamicMatchRulesState(
         text: String,
         durationTicks: Int,
         audience: AudienceSpec,
+        preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
     ): ScopedAuthoritativeMessage {
         check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
         val id = nextMessageId++
@@ -316,9 +333,40 @@ internal class DynamicMatchRulesState(
                 channel = channel,
                 text = text,
                 durationTicks = durationTicks.coerceAtLeast(1),
-                spans = RichTextParser.parseLenient(text),
+                spans = preParsedSpans ?: RichTextParser.parseLenient(text),
             ),
         )
+    }
+
+    fun currentMapLogicRngOrNull(): com.rustedwarfare.reforge.core.sim.script.MapLogicRng? = mapLogicRng
+
+    fun ensureMapLogicRng(worldSeed: Int): com.rustedwarfare.reforge.core.sim.script.MapLogicRng {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        return mapLogicRng ?: com.rustedwarfare.reforge.core.sim.script.MapLogicRng.fromMatchSeed(worldSeed).also {
+            mapLogicRng = it
+        }
+    }
+
+    fun restoreMapLogicRng(s0: Long, s1: Long) {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        mapLogicRng = com.rustedwarfare.reforge.core.sim.script.MapLogicRng.fromState(s0, s1)
+    }
+
+    fun currentScriptRuntimeStateOrNull(): com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState? =
+        scriptRuntimeState
+
+    fun ensureScriptRuntimeState(
+        program: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript,
+    ): com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        return scriptRuntimeState ?: com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState.fromProgram(program).also {
+            scriptRuntimeState = it
+        }
+    }
+
+    fun restoreScriptRuntimeState(restored: com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState) {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        scriptRuntimeState = restored
     }
 
     fun putWorldText(worldId: String, entry: WorldTextEntry, map: com.rustedwarfare.reforge.core.content.MapDefinition?): String? {

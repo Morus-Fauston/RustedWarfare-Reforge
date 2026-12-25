@@ -1,3 +1,11 @@
+v0.11.12 (2026-12-25 22:22)
+  新增: 实装纯 64-bit 位运算 Xoroshiro128++ 地图逻辑随机流 MapLogicRng（SplitMix64 派生、与 AI 随机流物理隔离、随步状态回滚拷贝），移除随机选择器临时桩并与 rand.int/float/chance/pick/point（含 PlayableZoneMask 与 BuildingTerrain 多格建筑占格校验）共用同一流。
+  - 实装预分配定长栈帧的定额字节码虚拟机 RwcmdVirtualMachine 与世代空安全实体句柄（slotGeneration + objectId 双重校验、跨子图 tp 重绑、槽位复用后 is_alive=false 且修改原语确定性安全 No-op 零误伤），支持预分段富文本正文槽位防注入透传。
+  - 实装单步 16,384 指令配额看门狗，遇配额触顶、除零、非有限算术或栈越界时在故障指令边界零世界克隆原子中止，永久切入 FAULTED_SUSPENDED 并播报精确 <scriptFile>:<line> 告警，物理模拟与客户端不受影响持续运行。
+  技术: 同步版本号至 v0.11.12，6 模块静态检查零告警；已完成随机流隔离、世代句柄槽位复用、16,384 配额与除零/非有限熔断、富文本防注入、回滚及双模块 Android API 26 守卫验证，触发器单步总线与存读档持久化待后续版本闭合。
+
+====
+
 v0.11.11 (2026-12-25 21:55)
   新增: 实装纯 Kotlin .rwcmd 词法与递归下降编译器（零第三方脚本依赖/零反射），支持 use/state/[export] proc/5 类触发器头、60 ticks=1s 时间字面量折算、控制流、独立遮蔽局部槽位与 6 域同源命令预分段内插，产出含行号表与完整确定性哈希的不可变 CompiledMapScript。
   - 加载编译期自动校验 @对象 存在性与几何类别、严格富文本标签、静态类型、use 越界/循环导入与全包 proc 直接/间接递归调用环，所有错误精确到 <file>:<line>:<col>。

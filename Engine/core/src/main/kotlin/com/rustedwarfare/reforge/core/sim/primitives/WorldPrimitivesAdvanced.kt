@@ -287,6 +287,7 @@ internal object WorldPrimitivesAdvanced {
             text = command.text,
             durationTicks = command.durationTicks,
             audience = command.audience,
+            preParsedSpans = command.preParsedSpans,
         )
         state.appendAuthoritativeMessage(msg)
         return WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
@@ -305,7 +306,7 @@ internal object WorldPrimitivesAdvanced {
                 ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "invalid-objective-status")
             val text = command.text
                 ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "missing-argument")
-            rules.setObjective(command.id, status, text)
+            rules.setObjective(command.id, status, text, command.preParsedSpans)
         }
         return WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
     }
@@ -382,7 +383,7 @@ internal object WorldPrimitivesAdvanced {
             id = command.id,
             position = position,
             rawText = command.text,
-            spans = com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
+            spans = command.preParsedSpans ?: com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
             visibility = command.visibility,
             colorRgb = colorRgb,
             scale = clampedScale,
@@ -427,7 +428,7 @@ internal object WorldPrimitivesAdvanced {
             id = command.id,
             anchor = command.anchor,
             rawText = command.text,
-            spans = com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
+            spans = command.preParsedSpans ?: com.rustedwarfare.reforge.core.sim.text.RichTextParser.parseLenient(command.text),
             audience = command.audience,
             colorRgb = colorRgb,
             priority = command.priority,
