@@ -32,6 +32,21 @@ internal fun SandboxLoad.recordingPlan(loaded: LoadedSandbox): RecordingPlan? {
     return RecordingPlan(ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, pack.content.fingerprint, id), playableConfig())
 }
 
+internal fun isReplayMapAvailableLocally(
+    header: ReplayHeader,
+    maps: List<MapPickerEntry>,
+): Boolean {
+    val mapId = header.identity.mapId
+    if (mapId == "pack") return true
+    if (mapId.startsWith("scene:")) {
+        return ScenarioCatalog.byId(mapId.removePrefix("scene:")) != null
+    }
+    fun matchesEntry(entry: MapPickerEntry): Boolean =
+        portableId(entry.catalogSceneId, entry.tmxPath) == mapId
+    return maps.any(::matchesEntry) ||
+        OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null).any(::matchesEntry)
+}
+
 internal fun SandboxConfiguration.forReplay(
     tape: ReplayTape,
     pack: ContentPackChoice,

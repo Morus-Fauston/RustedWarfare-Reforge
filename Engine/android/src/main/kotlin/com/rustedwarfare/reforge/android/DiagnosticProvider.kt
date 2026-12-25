@@ -15,12 +15,31 @@ import com.rustedwarfare.reforge.client.BootstrapScreen.Environment
 
 private val token = Regex("[a-f0-9]{32}")
 private val grantPath = Regex("/([a-f0-9]{32})/((?:[A-Za-z0-9_().-]|%20|%2B){1,100})")
+private val replaySharePattern = Regex("[A-Za-z0-9 _()+.-]{1,80}\\.rwrereplay")
+
+internal fun isReplayShareName(name: String): Boolean =
+    replaySharePattern.matches(name) && !name.contains("..") && !name.startsWith('.')
+
+internal fun sanitizeReplayShareName(rawName: String): String {
+    val withoutSuffix = if (rawName.endsWith(".rwrereplay", ignoreCase = true)) {
+        rawName.dropLast(".rwrereplay".length)
+    } else {
+        rawName
+    }
+    val stem = withoutSuffix
+        .replace(Regex("[^A-Za-z0-9 _()+.-]+"), "_")
+        .replace(Regex("[.]{2,}"), "_")
+        .trim(' ', '.')
+        .take(64)
+        .ifBlank { "replay" }
+    return "$stem.rwrereplay"
+}
 
 internal fun diagnosticFile(root: Path, encoded: String?, mode: String): Path {
     val grant = grantPath.matchEntire(encoded.orEmpty()) ?: throw FileNotFoundException()
     val (id, segment) = grant.destructured
     val name = segment.replace("%20", " ").replace("%2B", "+")
-    if (mode != "r" || !Environment.isBundleName(name)) throw FileNotFoundException()
+    if (mode != "r" || (!Environment.isBundleName(name) && !isReplayShareName(name))) throw FileNotFoundException()
     val folder = root.resolve(id)
     val file = folder.resolve(name)
     if (!Files.isDirectory(root, NOFOLLOW_LINKS) || !Files.isDirectory(folder, NOFOLLOW_LINKS) ||
@@ -29,6 +48,39 @@ internal fun diagnosticFile(root: Path, encoded: String?, mode: String): Path {
 }
 
 private fun Context.diagnosticRoot(): Path = filesDir.canonicalFile.toPath().resolve("diagnostics")
+
+internal fun stageReplayShare(root: Path, source: Path): Path {
+    require(Files.isRegularFile(source, NOFOLLOW_LINKS))
+    require(source.fileName.toString().endsWith(".rwrereplay", ignoreCase = true))
+    Files.createDirectories(root)
+    val name = sanitizeReplayShareName(source.fileName.toString())
+    require(isReplayShareName(name))
+    val folder = Files.createDirectory(root.resolve(UUID.randomUUID().toString().replace("-", "")))
+    val copy = folder.resolve(name)
+    try {
+        Files.copy(source, copy, NOFOLLOW_LINKS)
+    } catch (failure: Exception) {
+        try {
+            Files.deleteIfExists(copy)
+            Files.deleteIfExists(folder)
+        } catch (cleanup: Exception) {
+            failure.addSuppressed(cleanup)
+        }
+        throw failure
+    }
+    Files.newDirectoryStream(root).use { items ->
+        items.mapNotNull { old ->
+            if (old == folder || !token.matches(old.fileName.toString()) ||
+                !Files.isDirectory(old, NOFOLLOW_LINKS)) return@mapNotNull null
+            val previous = Files.newDirectoryStream(old).use { it.singleOrNull() } ?: return@mapNotNull null
+            previous.takeIf { isReplayShareName(it.fileName.toString()) && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+        }.sortedByDescending { Files.getLastModifiedTime(it, NOFOLLOW_LINKS) }.drop(4).forEach { previous ->
+            Files.deleteIfExists(previous)
+            Files.deleteIfExists(previous.parent)
+        }
+    }
+    return copy
+}
 
 internal fun stageShare(root: Path, source: Path): Path {
     val name = source.fileName.toString()
@@ -81,6 +133,25 @@ internal fun AndroidLauncher.shareZip(source: Path) {
     }
 }
 
+internal fun AndroidLauncher.shareReplay(source: Path) {
+    val copy = stageReplayShare(diagnosticRoot(), source)
+    val name = copy.fileName.toString()
+    val uri = Uri.Builder().scheme("content").authority("$packageName.diagnostics")
+        .appendPath(copy.parent.fileName.toString()).appendPath(name).build()
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/octet-stream"
+        clipData = ClipData.newRawUri(name, uri)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runOnUiThread {
+        if (!isFinishing && !isDestroyed) {
+            runCatching { startActivity(Intent.createChooser(send, null)) }
+                .onFailure { android.util.Log.w("replay", "Replay share unavailable") }
+        }
+    }
+}
+
 class DiagnosticProvider : ContentProvider() {
     override fun onCreate() = true
 
@@ -95,8 +166,8 @@ class DiagnosticProvider : ContentProvider() {
         ParcelFileDescriptor.open(resolve(uri, mode).toFile(), ParcelFileDescriptor.MODE_READ_ONLY)
 
     override fun getType(uri: Uri): String {
-        resolve(uri)
-        return "application/zip"
+        val file = resolve(uri)
+        return if (isReplayShareName(file.fileName.toString())) "application/octet-stream" else "application/zip"
     }
 
     override fun query(

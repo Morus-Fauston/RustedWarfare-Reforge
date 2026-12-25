@@ -197,6 +197,7 @@ internal class InGameMatchScreen(
             hudActionPanel.cancelActivePresses(clearPreview = true)
             hudGroupBar.cancelHold()
             hudSubWorldBar.cancelActivePresses()
+            hudReplayBar.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
             messageFeedOverlay.cancelActivePresses()
@@ -247,6 +248,7 @@ internal class InGameMatchScreen(
                 if (this@InGameMatchScreen.actorsInitialized) {
                     this@InGameMatchScreen.hudGroupBar.cancelHold()
                     this@InGameMatchScreen.hudSubWorldBar.cancelActivePresses()
+                    this@InGameMatchScreen.hudReplayBar.cancelActivePresses()
                     this@InGameMatchScreen.hudActionPanel.cancelActivePresses(clearPreview = false)
                     this@InGameMatchScreen.touchLeftControls.cancelActivePresses()
                     this@InGameMatchScreen.touchPlacementBar.cancelActivePresses()
@@ -291,11 +293,39 @@ internal class InGameMatchScreen(
     val stepClock: OfflineStepClock get() = simDriver.stepClock
 
     fun selectRate(rate: OfflineRate, generation: Long) {
+        session?.selectReplaySpeed(com.rustedwarfare.reforge.client.replay.ReplaySpeed.fromClockRate(rate))
         stepClock.setRate(rate)
         uiAudio.play(ClientUiSoundCue.UI_CLICK)
         simDriver.recordSimulationControl("speed", generation, session)
         onHudDirty()
     }
+
+    internal fun selectReplaySpeed(speed: com.rustedwarfare.reforge.client.replay.ReplaySpeed, generation: Long = host.activeGeneration) {
+        session?.selectReplaySpeed(speed)
+        stepClock.setRate(speed.clockRate)
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        simDriver.recordSimulationControl("replay-speed-${speed.name.lowercase()}", generation, session)
+        onHudDirty()
+    }
+
+    internal fun seekReplayTo(targetStep: Long) {
+        val current = session ?: return
+        if (!current.isReplaySession) return
+        current.seekReplayTo(targetStep)
+        stepClock.discardCatchup()
+        onHudDirty()
+    }
+
+    internal fun jumpReplayRelativeSeconds(deltaSec: Int) {
+        val current = session ?: return
+        if (!current.isReplaySession) return
+        current.jumpReplayRelativeSeconds(deltaSec)
+        stepClock.discardCatchup()
+        uiAudio.play(ClientUiSoundCue.UI_CLICK)
+        onHudDirty()
+    }
+
+    internal fun cycleReplayPerspective(reverse: Boolean) = cycleReplayPerspectiveInternal(reverse)
     val lastPacingFrame: OfflinePacingFrame get() = simDriver.lastPacingFrame
     var ignoreNextHostFrame: Boolean
         get() = simDriver.ignoreNextHostFrame
@@ -320,6 +350,8 @@ internal class InGameMatchScreen(
         internal set
     lateinit var hudSubWorldBar: HudSubWorldSwitchBar
         internal set
+    lateinit var hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar
+        internal set
     lateinit var hudDebugOverlay: HudDebugOverlay
         internal set
     lateinit var hudConsole: HudSandboxConsole
@@ -327,6 +359,7 @@ internal class InGameMatchScreen(
     lateinit var messageFeedOverlay: MatchMessageFeedOverlay
         internal set
     internal var exportRecording: (() -> Boolean)? = null
+    internal var watchCurrentMatchReplay: (() -> Unit)? = null
     lateinit var settlementOverlay: MatchSettlementOverlay
         internal set
     lateinit var minimapActor: Actor
@@ -398,68 +431,24 @@ internal class InGameMatchScreen(
         val ownUnitsPresenceRevision: Long = 0L,
     )
 
-    fun buildHudSyncSlice(): HudSyncSlice {
-        val current = session
-        val selected = current?.unitById(current.selectedId)
-        val linePreviewForSync = if (actorsInitialized) mapInput.touchLinePlacementPreview else null
-        return HudSyncSlice(
-            selectedId = current?.selectedId,
-            selectedTypeId = selected?.typeId,
-            selectedSlot = selected?.attachmentOverview?.selectedSlot,
-            selectionRevision = current?.selectionRevision ?: 0L,
-            selectedCount = current?.selectedIds?.size ?: 0,
-            groupCountsRevision = current?.groupCountsRevision ?: 0L,
-            patrolMode = if (actorsInitialized) mapInput.patrolMode else false,
-            patrolPoints = if (actorsInitialized) mapInput.patrolPointCount else 0,
-            attackMoveMode = if (actorsInitialized) mapInput.attackMoveMode else false,
-            guardMode = if (actorsInitialized) mapInput.guardMoveModeForSync else false,
-            formationMoveMode = if (actorsInitialized) mapInput.formationMoveModeForSync else false,
-            formationDeployMode = if (actorsInitialized) mapInput.formationDeployMode else false,
-            formationSpacing = if (actorsInitialized) mapInput.formationDeployState?.spacingTier else null,
-            formationFlipped = if (actorsInitialized) mapInput.formationDeployState?.flipped180 == true else false,
-            rallyWaitMode = if (actorsInitialized) mapInput.rallyWaitMode else false,
-            rallyTier = if (actorsInitialized) mapInput.rallyWaitState?.tier else null,
-            pendingFullRallyMissionId = current?.pendingFullRallyMissionId,
-            activeCohortSummary = current?.activeCohortMissionSummary,
-            reclaimMode = if (actorsInitialized) mapInput.reclaimMode else false,
-            repairMode = if (actorsInitialized) mapInput.repairMode else false,
-            hudMenuOpen = hudMenuOpen,
-            simPaused = stepClock.isPaused,
-            simRate = stepClock.rate,
-            constructionTypeId = if (actorsInitialized) mapInput.constructionTypeId else null,
-            placementState = if (actorsInitialized) mapInput.constructionPreview?.state else null,
-            touchPlacementLineActive = if (actorsInitialized) mapInput.touchPlacementLineModeActive else false,
-            touchLinePreviewCount = linePreviewForSync?.totalCount ?: 0,
-            touchLineValidCount = linePreviewForSync?.validCount ?: 0,
-            globalBuildPanelOpen = if (actorsInitialized) mapInput.globalBuildPanelOpen else false,
-            blueprintCopyMode = if (actorsInitialized) mapInput.blueprintCopyMode else false,
-            blueprintStampMode = if (actorsInitialized) mapInput.blueprintStampMode else false,
-            blueprintRebuildMode = if (actorsInitialized) mapInput.blueprintRebuildMode else false,
-            blueprintCancelAreaMode = if (actorsInitialized) mapInput.blueprintCancelAreaMode else false,
-            blueprintForceBaseTier = if (actorsInitialized) mapInput.blueprintForceBaseTier else false,
-            destroyedRuinCount = current?.observation?.destroyedBuildings?.size ?: 0,
-            constructionBlueprintCount = current?.observation?.constructionBlueprints?.size ?: 0,
-            groundActionName = if (actorsInitialized) mapInput.groundActionName else null,
-            sandboxPick = if (actorsInitialized) mapInput.sandboxPick else null,
-            debugLayerState = debugLayerState,
-            inMatchSettingsOpen = inMatchSettingsOpen,
-            settlementPhase = if (actorsInitialized) settlementOverlay.phase else SettlementOverlayPhase.HIDDEN,
-            surrenderConfirmOpen = if (actorsInitialized) settlementOverlay.surrenderConfirmOpen else false,
-            messageHistoryOpen = messageStreamState.historyOpen,
-            canSurrender = current?.canSurrender == true,
-            isMatchFinished = current?.isMatchFinished == true,
-            isLocalEliminated = current?.isLocalPlayerEliminated == true,
-            activeWorldId = current?.activeWorldId.orEmpty(),
-            activeWorldRevision = current?.activeWorldRevision ?: 0L,
-            ownUnitsPresenceRevision = current?.ownUnitsPresenceRevision ?: 0L,
-        )
-    }
+    fun buildHudSyncSlice(): HudSyncSlice = buildHudSyncSliceInternal()
 
     fun currentSelectionToken(): Any? =
         hudCoordinator.currentSelectionToken(session, if (actorsInitialized) mapInput.modeRevision else 0L)
 
     internal fun togglePauseInternal(generation: Long) {
-        if (session?.isOpen != true || session?.isMatchFinished == true) return
+        val cur = session ?: return
+        if (!cur.isOpen) return
+        val ctrl = cur.replayController
+        if (ctrl != null && ctrl.ended) {
+            cur.seekReplayTo(ctrl.minSeekStep)
+            stepClock.setPaused(false)
+            uiAudio.play(ClientUiSoundCue.UI_CLICK)
+            simDriver.recordSimulationControl("replay-restart", generation, cur)
+            onHudDirty()
+            return
+        }
+        if (cur.isMatchFinished) return
         hudMenuOpen = false
         stepClock.setPaused(!stepClock.isPaused)
         if (stepClock.isPaused) {
@@ -660,6 +649,7 @@ internal class InGameMatchScreen(
             safeInsets = host.currentSafeInsets(),
             minimapColorToggleActor = minimapColorToggleActor,
             hudSubWorldBar = hudSubWorldBar,
+            hudReplayBar = hudReplayBar,
         )
     }
 
@@ -827,6 +817,7 @@ internal class InGameMatchScreen(
         if (actorsInitialized) {
             hudGroupBar.cancelHold()
             hudSubWorldBar.cancelActivePresses()
+            hudReplayBar.cancelActivePresses()
             hudActionPanel.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
@@ -898,16 +889,7 @@ internal class InGameMatchScreen(
         syncMinimapActorBounds(g)
     }
 
-    private fun syncMinimapActorBounds(g: SandboxGraphics) {
-        if (!actorsInitialized) return
-        val area = g.minimap.area
-        minimapActor.setBounds(area.left.toFloat(), area.bottom.toFloat(), area.width.toFloat(), area.height.toFloat())
-        val btnSize = if (touchControls) 30f else 22f
-        val well = g.minimapWellArea
-        val bx = (well.left + well.width).toFloat() - btnSize - 4f
-        val by = well.bottom.toFloat() + 4f
-        minimapColorToggleActor.setBounds(bx, by, btnSize, btnSize)
-    }
+    private fun syncMinimapActorBounds(g: SandboxGraphics) = syncMinimapActorBoundsInternal(g)
 
     internal fun battlefieldAt(screenX: Int, screenY: Int): Boolean =
         lifecycleController.battlefieldAt(screenX, screenY)

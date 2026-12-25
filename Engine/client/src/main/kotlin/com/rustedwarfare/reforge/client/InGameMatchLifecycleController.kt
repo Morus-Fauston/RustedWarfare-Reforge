@@ -171,6 +171,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 pendingSession.onActiveWorldChanged = { prevWorldId, targetWorldId, focusPos ->
                     handleSessionActiveWorldChanged(pendingSession, prevWorldId, targetWorldId, focusPos)
                 }
+                pendingSession.onReplaySeeked = {
+                    screen.onHudDirty()
+                }
                 screen.scriptedCamera = camera
                 screen.sounds = pendingSounds
                 screen.suspendedCamera = null
@@ -199,6 +202,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     screen.hudOverlay.tacticalBannerOverlay.reset()
                     screen.hudOverlay.screenTextOverlay.reset()
                     screen.settlementOverlay.exportRecording = screen.exportRecording.takeIf { pendingSession.recorder != null }
+                    screen.settlementOverlay.onWatchReplay = screen.watchCurrentMatchReplay.takeIf {
+                        !pendingSession.isReplaySession && pendingSession.recorder != null
+                    }
                 }
                 screen.renderPipeline.worldTextOverlay.clearCache()
                 screen.inMatchSettingsOpen = false
@@ -392,7 +398,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         screen.diagnosticsDirectory?.let { root ->
             runCatching {
                 val rawTape = owner?.takeIf { it.nextStep > 0 }?.recorder?.snapshot()
-                val tape = if (rawTape != null && rawTape.identity.mapId.startsWith("map:")) {
+                val tape = if (rawTape != null && (rawTape.identity.mapId.startsWith("map:") || rawTape.identity.mapId.startsWith("tmx:"))) {
                     runCatching { rawTape.withEmbeddedScenario(owner.scenario) }.getOrDefault(rawTape)
                 } else {
                     rawTape
@@ -456,6 +462,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             entries += screen.hudActionPanel.drawnActions()
             entries += screen.hudGroupBar.drawnActions()
             entries += screen.hudSubWorldBar.drawnActions()
+            entries += screen.hudReplayBar.drawnActions()
             entries += screen.messageFeedOverlay.drawnActions()
             entries += screen.touchLeftControls.drawnActions()
             entries += screen.touchPlacementBar.drawnActions()
@@ -476,6 +483,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         for (da in screen.hudActionPanel.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudSubWorldBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in screen.hudReplayBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.messageFeedOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
@@ -612,6 +620,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         ) return false
         if (screen.hudGroupBar.containsPoint(point.x, point.y)) return false
         if (screen.hudSubWorldBar.containsPoint(point.x, point.y)) return false
+        if (screen.hudReplayBar.containsPoint(point.x, point.y)) return false
         if (screen.touchLeftControls.containsPoint(point.x, point.y)) return false
         if (screen.touchPlacementBar.containsPoint(point.x, point.y)) return false
         if (screen.hudConsole.containsPoint(point.x, point.y)) return false

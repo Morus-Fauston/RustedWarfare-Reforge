@@ -5,6 +5,9 @@ import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.core.content.LoadedMapPackage
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import java.io.*
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.zip.CRC32
 
@@ -12,6 +15,46 @@ data class ReplayIdentity(val engineVersion: String, val contentHash: String, va
     init {
         require(engineVersion.isNotBlank() && mapId.isNotBlank())
         require(contentHash.matches(Regex("[0-9a-f]{64}")))
+    }
+}
+
+/**
+ * Read-only lightweight replay header parsed from the leading stream prefix without decoding
+ * initial world state, embedded terrain, frame stream, or persistent keyframe anchors (`ENG-P041-001`).
+ */
+class ReplayHeader internal constructor(
+    val formatVersion: Int,
+    val identity: ReplayIdentity,
+    val terrainHash: String,
+    val seed: Long,
+    val lastStep: Long,
+    private val launch: ByteArray,
+    val hasEmbeddedMap: Boolean = false,
+) {
+    val simulationSeconds: Double get() = (lastStep + 1L).coerceAtLeast(0L) / 60.0
+    fun <T> readLaunch(read: CheckpointReader.() -> T): T? = if (launch.isEmpty()) null else launch.unpack(read)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ReplayHeader) return false
+        return formatVersion == other.formatVersion &&
+            identity == other.identity &&
+            terrainHash == other.terrainHash &&
+            seed == other.seed &&
+            lastStep == other.lastStep &&
+            hasEmbeddedMap == other.hasEmbeddedMap &&
+            launch.contentEquals(other.launch)
+    }
+
+    override fun hashCode(): Int {
+        var result = formatVersion
+        result = 31 * result + identity.hashCode()
+        result = 31 * result + terrainHash.hashCode()
+        result = 31 * result + seed.hashCode()
+        result = 31 * result + lastStep.hashCode()
+        result = 31 * result + hasEmbeddedMap.hashCode()
+        result = 31 * result + launch.contentHashCode()
+        return result
     }
 }
 
@@ -39,6 +82,7 @@ private const val MAGIC = 0x525752455245504CL // RWREREPL
 private const val MAX_FRAME = 4 shl 20
 internal const val MAX_REPLAY = 128 shl 20
 private const val TRAILER = 36
+private const val MIN_BODY_AFTER_LAUNCH = 16 // initial len + embedded len + frames count + anchors count
 
 private fun CheckpointWriter.blob(bytes: ByteArray, limit: Int = MAX_REPLAY) {
     require(bytes.size in 0..limit)
@@ -47,6 +91,23 @@ private fun CheckpointWriter.blob(bytes: ByteArray, limit: Int = MAX_REPLAY) {
 }
 
 private fun CheckpointReader.blob(limit: Int = MAX_REPLAY): ByteArray = boundedBytes(limit)
+
+private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+    var bytesRead: Long = 0L
+        private set
+
+    override fun read(): Int {
+        val v = super.read()
+        if (v >= 0) bytesRead++
+        return v
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) bytesRead += n
+        return n
+    }
+}
 
 internal class ReplayFrame(val step: Long, val seat: String, val kind: String, val payload: ByteArray)
 internal class Anchor(val step: Long, val offset: Int, val save: ByteArray)
@@ -104,6 +165,8 @@ class ReplayTape internal constructor(
 
     internal fun rawEmbeddedStrippedZipForTest(): ByteArray? = EmbeddedTerrain.rawStrippedZipBytes(embedded)
 
+    val header: ReplayHeader get() = ReplayHeader(FORMAT, identity, terrainHash, seed, lastStep, launch.copyOf(), embedded.isNotEmpty())
+    val firstSeekStep: Long get() = if (initial.isEmpty()) anchors.first().step else 0L
     val keySteps get() = anchors.map { it.step }
     val commandCount get() = frames.size
     fun commandSteps(kind: String) = frames.filter { it.kind == kind }.map { it.step }
@@ -144,6 +207,105 @@ class ReplayTape internal constructor(
 
     companion object {
         const val FORMAT = 2
+
+        /**
+         * Reads ONLY the leading metadata header (`MAGIC`, `FORMAT`, `ReplayIdentity`, `terrainHash`,
+         * `seed`, `lastStep`, `launch` summary blob, and whether an embedded map payload is present)
+         * from [input], skipping `initial`, `embedded`, frame stream, keyframe anchors, and trailer
+         * so replay lists scan in milliseconds.
+         */
+        fun scanHeader(input: InputStream, totalBytes: Long? = null): ReplayHeader = checkedReplay {
+            if (totalBytes != null) {
+                require(totalBytes in (TRAILER + MIN_BODY_AFTER_LAUNCH)..MAX_REPLAY.toLong()) {
+                    "Replay file size out of range: $totalBytes"
+                }
+            }
+            val counter = CountingInputStream(input)
+            val data = DataInputStream(counter)
+            val reader = CheckpointReader(data)
+            require(reader.long() == MAGIC) { "Unsupported replay magic" }
+            val format = reader.int()
+            require(format == FORMAT) { "Unsupported replay format: $format" }
+            val id = ReplayIdentity(reader.string(), reader.string(), reader.string())
+            val terrain = reader.string().also { require(it.matches(Regex("[0-9a-f]{64}"))) }
+            val seed = reader.long()
+            val last = reader.long().also { require(it in 0 until Long.MAX_VALUE) }
+            val launchBytes = reader.blob(MAX_FRAME)
+            val initialLen = reader.int()
+            require(initialLen in 0..MAX_REPLAY) { "Invalid initial state length: $initialLen" }
+            if (totalBytes != null) {
+                val minRemainingAfterInitial = (12 + TRAILER).toLong()
+                require(totalBytes - counter.bytesRead >= initialLen.toLong() + minRemainingAfterInitial) {
+                    "Truncated replay body after header"
+                }
+            }
+            skipExact(data, initialLen.toLong())
+            val embeddedLen = reader.int()
+            require(embeddedLen in 0..(16 shl 20)) { "Invalid embedded map length: $embeddedLen" }
+            if (totalBytes != null) {
+                require(totalBytes - counter.bytesRead >= embeddedLen.toLong() + (8 + TRAILER).toLong()) {
+                    "Truncated replay body after embedded map length"
+                }
+            }
+            ReplayHeader(format, id, terrain, seed, last, launchBytes, hasEmbeddedMap = embeddedLen > 0)
+        }
+
+        private fun skipExact(input: InputStream, count: Long) {
+            var remaining = count
+            val scratch = if (remaining > 0L) ByteArray(minOf(remaining, 4096L).toInt()) else null
+            while (remaining > 0L) {
+                val skipped = input.skip(remaining)
+                if (skipped > 0L) {
+                    remaining -= skipped
+                } else {
+                    val buf = requireNotNull(scratch)
+                    val read = input.read(buf, 0, minOf(remaining, buf.size.toLong()).toInt())
+                    require(read > 0) { "Unexpected EOF while skipping replay prefix" }
+                    remaining -= read
+                }
+            }
+        }
+
+        fun scanHeader(path: Path): ReplayHeader = checkedReplay {
+            require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Not a regular replay file" }
+            val size = Files.size(path)
+            java.nio.channels.FileChannel.open(path).use { channel ->
+                val raw = java.nio.channels.Channels.newInputStream(channel)
+                val counter = CountingInputStream(raw)
+                val data = DataInputStream(counter)
+                val reader = CheckpointReader(data)
+                require(size in (TRAILER + MIN_BODY_AFTER_LAUNCH)..MAX_REPLAY.toLong()) {
+                    "Replay file size out of range: $size"
+                }
+                require(reader.long() == MAGIC) { "Unsupported replay magic" }
+                val format = reader.int()
+                require(format == FORMAT) { "Unsupported replay format: $format" }
+                val id = ReplayIdentity(reader.string(), reader.string(), reader.string())
+                val terrain = reader.string().also { require(it.matches(Regex("[0-9a-f]{64}"))) }
+                val seed = reader.long()
+                val last = reader.long().also { require(it in 0 until Long.MAX_VALUE) }
+                val launchBytes = reader.blob(MAX_FRAME)
+                val initialLen = reader.int()
+                require(initialLen in 0..MAX_REPLAY) { "Invalid initial state length: $initialLen" }
+                val embeddedLenOffset = counter.bytesRead + initialLen.toLong()
+                require(size - embeddedLenOffset >= (12 + TRAILER).toLong()) {
+                    "Truncated replay body after header"
+                }
+                channel.position(embeddedLenOffset)
+                val embeddedLen = DataInputStream(java.nio.channels.Channels.newInputStream(channel)).readInt()
+                require(embeddedLen in 0..(16 shl 20)) { "Invalid embedded map length: $embeddedLen" }
+                require(size - (embeddedLenOffset + 4L) >= embeddedLen.toLong() + (8 + TRAILER).toLong()) {
+                    "Truncated replay body after embedded map length"
+                }
+                ReplayHeader(format, id, terrain, seed, last, launchBytes, hasEmbeddedMap = embeddedLen > 0)
+            }
+        }
+
+        fun scanHeader(bytes: ByteArray): ReplayHeader = checkedReplay {
+            ByteArrayInputStream(bytes).use { input ->
+                scanHeader(input, totalBytes = bytes.size.toLong())
+            }
+        }
 
         fun decode(bytes: ByteArray, expected: ReplayIdentity? = null): ReplayTape = checkedReplay {
             require(bytes.size in TRAILER..MAX_REPLAY)

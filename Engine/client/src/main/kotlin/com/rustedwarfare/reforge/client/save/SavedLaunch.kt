@@ -42,6 +42,68 @@ internal fun CheckpointWriter.writeLaunch(config: SkirmishLaunchConfig) = with(c
     }
 }
 
+internal data class ReplayLaunchSummary(
+    val mapId: String,
+    val mapDisplayName: String,
+    val winMode: SkirmishWinMode,
+    val isFreeSandbox: Boolean,
+    val spectatorMode: Boolean,
+    val randomSeed: Long,
+    val seatCount: Int,
+    val aiCount: Int,
+) {
+    val seatSummary: String get() = "${seatCount}P · ${aiCount}AI"
+}
+
+/**
+ * Lightweight metadata-only launch reader that does not require the local map entry to exist,
+ * allowing the replay manager to display map title, mode, and seat counts even for missing maps.
+ */
+internal fun CheckpointReader.readLaunchSummary(): ReplayLaunchSummary {
+    val mapId = string()
+    val mapDisplayName = string()
+    int() // maxSpawns
+    val winMode = SkirmishWinMode.valueOf(string())
+    string() // winConditionFallbackNoticeKey
+    SkirmishFogMode.valueOf(string())
+    SkirmishStartingCredits.valueOf(string())
+    SkirmishIncomeMultiplier.valueOf(string())
+    boolean() // sharedVision
+    SkirmishSpawnAssignment.valueOf(string())
+    SkirmishStartingUnits.valueOf(string())
+    boolean() // noNukes
+    boolean() // developerMode
+    boolean() // fastBuild
+    val isFreeSandbox = boolean()
+    val randomSeed = long()
+    val spectatorMode = boolean()
+    val seatCount = int().also { require(it in 1..MatchSeatConfig.MAX_SEATS) }
+    var aiCount = 0
+    repeat(seatCount) {
+        int() // seatId
+        val kind = MatchSeatKind.valueOf(string())
+        if (kind == MatchSeatKind.AI) aiCount++
+        int() // colorIndex
+        int() // ordinalInKind
+        if (boolean()) string() // customName
+        SkirmishAiDifficulty.valueOf(string())
+        int() // teamIndex
+        int() // spawnPoint
+        boolean() // sandboxDummyName
+        SkirmishAiPersonality.valueOf(string())
+    }
+    return ReplayLaunchSummary(
+        mapId = mapId,
+        mapDisplayName = mapDisplayName,
+        winMode = winMode,
+        isFreeSandbox = isFreeSandbox,
+        spectatorMode = spectatorMode,
+        randomSeed = randomSeed,
+        seatCount = seatCount,
+        aiCount = aiCount,
+    )
+}
+
 internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): SkirmishLaunchConfig {
     val entry = maps.getValue(string())
     return SkirmishLaunchConfig(

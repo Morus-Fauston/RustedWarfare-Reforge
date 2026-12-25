@@ -193,6 +193,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             soundSink = screen.outGameSoundSink,
         ).also {
             it.onLoadMatch = { screen.saveControls.show(false) }
+            it.onOpenReplays = { screen.replayControls.show() }
             screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }

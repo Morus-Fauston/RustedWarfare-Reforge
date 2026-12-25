@@ -1,0 +1,118 @@
+package com.rustedwarfare.reforge.client.session
+
+import com.rustedwarfare.reforge.client.replay.ReplayPlaybackController
+import com.rustedwarfare.reforge.client.replay.ReplaySpeed
+import com.rustedwarfare.reforge.core.ai.BasicSkirmishAiController
+import com.rustedwarfare.reforge.core.sim.PlayerControl
+
+/**
+ * Replay seek, speed selection, and post-seek AI/observation rebinding extracted from
+ * [SandboxSession] to keep [SandboxSession] well below the 950-line file guard (`ENG-P041-001`).
+ */
+internal fun SandboxSession.selectReplaySpeed(speed: ReplaySpeed) {
+    replayController?.selectSpeed(speed)
+}
+
+internal fun SandboxSession.seekReplayTo(targetStep: Long): ReplayPlaybackController.SeekResult? {
+    val ctrl = replayController ?: return null
+    if (!isOpen) return null
+    val result = ctrl.seekTo(targetStep)
+    rebindAfterReplaySeekInternal(result)
+    return result
+}
+
+internal fun SandboxSession.jumpReplayRelativeSeconds(deltaSec: Int): ReplayPlaybackController.SeekResult? {
+    val ctrl = replayController ?: return null
+    if (!isOpen) return null
+    val result = ctrl.jumpRelativeSeconds(deltaSec)
+    rebindAfterReplaySeekInternal(result)
+    return result
+}
+
+internal fun SandboxSession.pollReplayScrubDebounce(
+    nowMs: Long = System.nanoTime() / 1_000_000L,
+): ReplayPlaybackController.SeekResult? {
+    val ctrl = replayController ?: return null
+    if (!isOpen) return null
+    val result = ctrl.pollScrubDebounce(nowMs) ?: return null
+    rebindAfterReplaySeekInternal(result)
+    return result
+}
+
+internal fun SandboxSession.endReplayScrub(targetStep: Long): ReplayPlaybackController.SeekResult? {
+    val ctrl = replayController ?: return null
+    if (!isOpen) return null
+    val result = ctrl.endScrub(targetStep) ?: return null
+    rebindAfterReplaySeekInternal(result)
+    return result
+}
+
+internal fun SandboxSession.rebindAfterReplaySeekInternal(result: ReplayPlaybackController.SeekResult) {
+    commandContextInternal.hotspotCollector = simHotspotCollector
+    if (result.replacedDriver) rebindReplayAiControllers()
+    nextStep = replayController?.nextStep ?: nextStep
+    hasUnpublishedStep = false
+    orderRipples.clear()
+    menuObservation = null
+    recentCohortMissionEvent = null
+    cachedScoreboardSampleId = null
+    cachedLocalIncomeSampleId = null
+    refreshFrameAfterWorldSwitch()
+    onReplaySeeked?.invoke(result)
+}
+
+internal fun SandboxSession.rebindReplayAiControllers() {
+    val ctx = commandContextInternal
+    activeAiInternal.clear()
+    for (player in scenario.players) {
+        if (player.control != PlayerControl.AI) continue
+        val controller = ctx.aiControllerFor(ctx.world, player.playerId)
+        if (controller is BasicSkirmishAiController) activeAiInternal[player.playerId] = controller
+    }
+}
+
+internal fun SandboxSession.emitOrderRippleInternal(
+    position: com.rustedwarfare.reforge.core.sim.Position,
+    kind: com.rustedwarfare.reforge.client.overlay.OrderRippleKind,
+    nowNanos: Long,
+) {
+    if (!position.x.isFinite() || !position.y.isFinite()) return
+    if (orderRipples.size >= 16) orderRipples.removeAt(0)
+    orderRipples.add(com.rustedwarfare.reforge.client.overlay.OrderRippleEffect(position.x, position.y, kind, nowNanos))
+}
+
+internal fun SandboxSession.activeOrderRipplesInternal(nowNanos: Long): List<com.rustedwarfare.reforge.client.overlay.OrderRippleEffect> {
+    if (orderRipples.isEmpty()) return emptyList()
+    var idx = 0
+    while (idx < orderRipples.size) {
+        val r = orderRipples[idx]
+        val ageSec = (nowNanos - r.createdAtNanos).coerceAtLeast(0L) / 1_000_000_000f
+        if (ageSec >= r.durationSec) orderRipples.removeAt(idx) else idx++
+    }
+    return orderRipples
+}
+
+internal fun SandboxSession.resolveActiveCohortMissionSummaryInternal(): com.rustedwarfare.reforge.core.sim.CohortMissionSummary? {
+    if (!isOpen || selectedIds.isEmpty()) return null
+    val missions = observation.cohortMissionsForSelection(selectedIds)
+    if (missions.isEmpty()) return null
+    return missions.firstOrNull { it.kind == com.rustedwarfare.reforge.core.sim.CohortMissionKind.RALLY_WAIT }
+        ?: missions.firstOrNull { it.kind == com.rustedwarfare.reforge.core.sim.CohortMissionKind.PATROL }
+        ?: missions.firstOrNull { it.isFormationDeployment }
+        ?: missions.firstOrNull()
+}
+
+internal fun SandboxSession.resolvePendingFullRallyMissionIdInternal(): Long? {
+    if (!isOpen) return null
+    val missions = if (selectedIds.isNotEmpty()) {
+        observation.cohortMissionsForSelection(selectedIds)
+    } else {
+        observation.cohortMissions
+    }
+    return missions.firstOrNull {
+        it.kind == com.rustedwarfare.reforge.core.sim.CohortMissionKind.RALLY_WAIT &&
+            it.rallyTier == com.rustedwarfare.reforge.core.sim.RallyThresholdTier.FULL_100 &&
+            (it.rallyReleaseReason == null || it.rallyReleaseReason == com.rustedwarfare.reforge.core.sim.RallyReleaseReason.WAITING) &&
+            (it.missingShortfallCount > 0 || it.arrivedCount < it.activeMemberCount)
+    }?.missionId
+}

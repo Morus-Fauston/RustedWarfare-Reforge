@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.hud
+
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
@@ -11,36 +12,18 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
-import com.rustedwarfare.reforge.core.sim.MatchEliminationReason
-import com.rustedwarfare.reforge.core.sim.MatchOutcomeKind
-import com.rustedwarfare.reforge.core.sim.MatchOutcomeObservation
-import com.rustedwarfare.reforge.core.sim.MatchPlayerStatus
-import com.rustedwarfare.reforge.core.sim.PlayerMatchStats
-import kotlin.math.roundToLong
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.session.*
-
-internal enum class SettlementBannerTone {
-    VICTORY,
-    DEFEAT,
-    DRAW,
-    ELIMINATED,
-    SPECTATOR_END,
-}
-
-internal enum class SettlementOverlayPhase {
-    HIDDEN,
-    BANNER,
-    EXPANDED,
-    COLLAPSED,
-}
+import com.rustedwarfare.reforge.core.sim.MatchOutcomeObservation
+import com.rustedwarfare.reforge.core.sim.PlayerMatchStats
+import kotlin.math.roundToLong
 
 /**
- * Highest-modal-layer match end banner (~2.0s), 8-column settlement report sheet, collapsed
- * top-left spectate pill, and surrender confirmation dialog (`ENG-P018-007`, UI Supplement §9,
- * Demo §5–§6 & `ADR-015`).
+ * Highest-modal-layer match end banner (~2.0s), 8-column settlement report sheet (with optional
+ * direct "Watch Replay" button for recorded matches), collapsed top-left spectate pill, and
+ * surrender confirmation dialog (`ENG-P018-007` / `ENG-P041-001`).
  */
 internal class MatchSettlementOverlay(
     private val skin: Skin,
@@ -154,32 +137,37 @@ internal class MatchSettlementOverlay(
         }
     }
 
-    private val btnSpectate = ModalButtonActor {
+    private val btnSpectate = SettlementModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_MODAL_CLOSE)
         collapseToSpectate()
     }
+    var onWatchReplay: (() -> Unit)? = null
+    private val btnWatchReplay = SettlementModalButtonActor {
+        emitUiSound(ClientUiSoundCue.UI_CLICK)
+        onWatchReplay?.invoke()
+    }
     var exportRecording: (() -> Boolean)? = null
     private var exportKey = "replay.export"
-    private val btnExport = ModalButtonActor {
+    private val btnExport = SettlementModalButtonActor {
         exportKey = if (exportRecording?.invoke() == true) "replay.done" else "replay.failed"
     }
-    private val btnRestart = ModalButtonActor {
+    private val btnRestart = SettlementModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_CLICK)
         onRestartMatch()
     }
-    private val btnBackToLobby = ModalButtonActor {
+    private val btnBackToLobby = SettlementModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_CLICK)
         onReturnToLobby()
     }
-    private val btnReopenReport = ModalButtonActor {
+    private val btnReopenReport = SettlementModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_MODAL_OPEN)
         reopenExpanded()
     }
-    private val btnCancelSurrender = ModalButtonActor {
+    private val btnCancelSurrender = SettlementModalButtonActor {
         emitUiSound(ClientUiSoundCue.UI_MODAL_CLOSE)
         closeSurrenderConfirm()
     }
-    private val btnConfirmSurrender = ModalButtonActor {
+    private val btnConfirmSurrender = SettlementModalButtonActor {
         surrenderConfirmOpen = false
         syncHitActors()
         onConfirmSurrender()
@@ -190,6 +178,7 @@ internal class MatchSettlementOverlay(
         touchable = Touchable.childrenOnly
         addActor(modalBlocker)
         addActor(btnSpectate)
+        addActor(btnWatchReplay)
         addActor(btnExport)
         addActor(btnRestart)
         addActor(btnBackToLobby)
@@ -200,6 +189,11 @@ internal class MatchSettlementOverlay(
 
     val blocksBattlefieldInput: Boolean
         get() = surrenderConfirmOpen || phase == SettlementOverlayPhase.BANNER || phase == SettlementOverlayPhase.EXPANDED
+
+    private fun canShowWatchReplayButton(): Boolean {
+        val cur = activeSession ?: return false
+        return onWatchReplay != null && !cur.isReplaySession && cur.matchOutcome?.isFinished == true
+    }
 
     fun reset() {
         exportKey = "replay.export"
@@ -264,7 +258,7 @@ internal class MatchSettlementOverlay(
         onBannerTriggered: (SettlementBannerTone) -> Unit = {},
     ) {
         activeSession = session
-        if (session == null || !session.isOpen) {
+        if (session == null || !session.isOpen || session.isReplaySession) {
             if (phase != SettlementOverlayPhase.HIDDEN || surrenderConfirmOpen) reset()
             return
         }
@@ -317,7 +311,7 @@ internal class MatchSettlementOverlay(
         activeSession = session
         language = lang
         setBounds(0f, 0f, stageW, stageH)
-        isVisible = session != null && (surrenderConfirmOpen || phase != SettlementOverlayPhase.HIDDEN)
+        isVisible = session != null && !session.isReplaySession && (surrenderConfirmOpen || phase != SettlementOverlayPhase.HIDDEN)
         syncHitActors()
     }
 
@@ -333,12 +327,15 @@ internal class MatchSettlementOverlay(
 
     fun drawnActions(): List<DrawnAction> {
         if (!isVisible) return emptyList()
-        val list = ArrayList<DrawnAction>(6)
+        val list = ArrayList<DrawnAction>(7)
         if (surrenderConfirmOpen) {
             list += DrawnAction("cancel-surrender", btnCancelSurrender, UiStrings.get("surrender.cancel", language), enabled = true)
             list += DrawnAction("confirm-surrender", btnConfirmSurrender, UiStrings.get("surrender.confirm", language), enabled = true)
         } else if (phase == SettlementOverlayPhase.EXPANDED) {
             list += DrawnAction("settlement-spectate", btnSpectate, UiStrings.get("settlement.spectate", language), enabled = true)
+            if (canShowWatchReplayButton()) {
+                list += DrawnAction("settlement-watch-replay", btnWatchReplay, UiStrings.get("settlement.watchReplay", language), enabled = true)
+            }
             if (exportRecording != null) list += DrawnAction("settlement-export", btnExport, UiStrings.get(exportKey, language), enabled = true)
             list += DrawnAction("settlement-restart", btnRestart, UiStrings.get("settlement.restart", language), enabled = true)
             list += DrawnAction("settlement-lobby", btnBackToLobby, UiStrings.get("settlement.backToLobby", language), enabled = true)
@@ -349,8 +346,10 @@ internal class MatchSettlementOverlay(
     }
 
     private fun syncHitActors() {
-        isVisible = activeSession != null && (surrenderConfirmOpen || phase != SettlementOverlayPhase.HIDDEN)
+        isVisible = activeSession != null && activeSession?.isReplaySession != true &&
+            (surrenderConfirmOpen || phase != SettlementOverlayPhase.HIDDEN)
         btnSpectate.disable()
+        btnWatchReplay.disable()
         btnExport.disable()
         btnRestart.disable()
         btnBackToLobby.disable()
@@ -358,7 +357,7 @@ internal class MatchSettlementOverlay(
         btnCancelSurrender.disable()
         btnConfirmSurrender.disable()
 
-        if (activeSession == null) {
+        if (activeSession == null || activeSession?.isReplaySession == true) {
             modalBlocker.touchable = Touchable.disabled
             return
         }
@@ -389,14 +388,26 @@ internal class MatchSettlementOverlay(
                 modalBlocker.touchable = Touchable.enabled
                 val sheet = computeReportSheetRect()
                 val footY = sheet.y + (FOOT_H - FOOT_BTN_H) * 0.5f
-                val cell = ((sheet.width - 70f) / 4f).coerceAtMost(132f)
-                btnSpectate.setActiveBounds(sheet.x + 20f, footY, cell, FOOT_BTN_H)
-                if (exportRecording != null) btnExport.setActiveBounds(sheet.x + 30f + cell, footY, cell, FOOT_BTN_H)
-                val lobbyW = cell
-                val restartW = cell
-                val rightEdge = sheet.x + sheet.width - 20f
-                btnBackToLobby.setActiveBounds(rightEdge - lobbyW, footY, lobbyW, FOOT_BTN_H)
-                btnRestart.setActiveBounds(rightEdge - lobbyW - 10f - restartW, footY, restartW, FOOT_BTN_H)
+                val showWatch = canShowWatchReplayButton()
+                val showExport = exportRecording != null
+                val leftButtons = ArrayList<SettlementModalButtonActor>(3).apply {
+                    add(btnSpectate)
+                    if (showWatch) add(btnWatchReplay)
+                    if (showExport) add(btnExport)
+                }
+                val totalButtons = leftButtons.size + 2
+                val padX = 20f
+                val gap = 10f
+                val availW = (sheet.width - padX * 2f - gap * (totalButtons - 1) - 16f).coerceAtLeast(320f)
+                val cell = (availW / totalButtons.toFloat()).coerceIn(96f, 132f)
+                var lx = sheet.x + padX
+                for (btn in leftButtons) {
+                    btn.setActiveBounds(lx, footY, cell, FOOT_BTN_H)
+                    lx += cell + gap
+                }
+                val rightEdge = sheet.x + sheet.width - padX
+                btnBackToLobby.setActiveBounds(rightEdge - cell, footY, cell, FOOT_BTN_H)
+                btnRestart.setActiveBounds(rightEdge - cell * 2f - gap, footY, cell, FOOT_BTN_H)
             }
             SettlementOverlayPhase.COLLAPSED -> {
                 modalBlocker.touchable = Touchable.disabled
@@ -408,11 +419,6 @@ internal class MatchSettlementOverlay(
         }
     }
 
-    /**
-     * Draws collapsed pill in normal Stage order; draws full-canvas highest-layer modal scrim,
-     * 2s end banner, 8-column report sheet, or surrender confirmation when called from
-     * `InGameMatchScreen.renderModalLayerAndEndFrame` ABOVE all HUD sidebars and system bars.
-     */
     override fun draw(batch: Batch, parentAlpha: Float) {
         if (!isVisible || phase != SettlementOverlayPhase.COLLAPSED || surrenderConfirmOpen) return
         val session = activeSession ?: return
@@ -425,6 +431,7 @@ internal class MatchSettlementOverlay(
 
     fun drawHighestModalLayer(batch: Batch, parentAlpha: Float) {
         val session = activeSession ?: return
+        if (session.isReplaySession) return
         if (!surrenderConfirmOpen && phase != SettlementOverlayPhase.BANNER && phase != SettlementOverlayPhase.EXPANDED) return
         val white = skin.getRegion("white")
         val orig = batch.packedColor
@@ -476,7 +483,6 @@ internal class MatchSettlementOverlay(
         val bandH = 184f
         val bandY = (stageH - bandH) * 0.5f
 
-        // 100% opaque solid banner surface (Demo --bn-bg, UI Supplement §9.1) so underlying HUD/fence never ghosts through
         fillRect(batch, white, 0f, bandY, stageW, bandH, colors.solid, alpha)
         val topBorderColor = when (tone) {
             SettlementBannerTone.VICTORY -> colors.bone
@@ -487,7 +493,6 @@ internal class MatchSettlementOverlay(
         fillRect(batch, white, 0f, bandY + bandH - 3f, stageW, 3f, topBorderColor, alpha)
         fillRect(batch, white, 0f, bandY, stageW, 1f, colors.line, alpha)
 
-        // Constructivist top & bottom ruler ticks (Demo .bn-band .ruler)
         var rx = 16f
         var idx = 0
         while (rx < stageW - 8f) {
@@ -499,7 +504,6 @@ internal class MatchSettlementOverlay(
             idx++
         }
 
-        // Large hero title (scaled cleanly with hero/display font, clamping long spectator winner labels to stage width)
         val heroF = heroFont()
         val prevScaleX = heroF.data.scaleX
         val prevScaleY = heroF.data.scaleY
@@ -518,7 +522,6 @@ internal class MatchSettlementOverlay(
             heroF.data.setScale(prevScaleX, prevScaleY)
         }
 
-        // Bottom 3px rust progress bar
         val progress = (bannerElapsedSec / BANNER_DURATION_SEC).coerceIn(0f, 1f)
         fillRect(batch, white, 0f, bandY, stageW * progress, 3f, colors.rust, alpha)
     }
@@ -560,13 +563,12 @@ internal class MatchSettlementOverlay(
         val durStr = HudFormatters.formatClockMmSs(durationSec)
         drawTextRight(batch, creditsFont(), durStr, sheet.x + sheet.width - 22f, headCy, colors.text, alpha)
 
-        // 8-column table (Demo table.rtbl)
         val padX = 20f
         val tableLeft = sheet.x + padX
         val tableW = sheet.width - padX * 2f
         val cols = computeColumnStops(tableLeft, tableW)
 
-        var cy = headY - 6f - TH_H * 0.5f
+        val cy = headY - 6f - TH_H * 0.5f
         val sFont = smallFont()
         drawTextLeft(batch, sFont, UiStrings.get("settlement.col.player", language), cols[0].first + 6f, cy, colors.dim, alpha)
         drawTextLeft(batch, sFont, UiStrings.get("settlement.col.team", language), cols[1].first + 4f, cy, colors.dim, alpha)
@@ -596,7 +598,6 @@ internal class MatchSettlementOverlay(
             }
             fillRect(batch, white, tableLeft, rowBottom, tableW, 1f, colors.hair, alpha)
 
-            // Col 0: Swatch + Player display name in strong primary text (never tinted with player color)
             val swatchCol = session.renderResources.playerColor(st.playerId)
             val swSz = 10f
             val swX = cols[0].first + 8f
@@ -606,15 +607,10 @@ internal class MatchSettlementOverlay(
             val pName = ellipsize(bodyFont(), session.playerDisplayName(st.playerId, language), (cols[0].second - swX - swSz - 10f).coerceAtLeast(36f))
             drawTextLeft(batch, bodyFont(), pName, swX + swSz + 7f, rowCy, outGame.textStrong, alpha)
 
-            // Col 1: Team
-            val teamLabel = formatTeamLabel(st, language)
-            drawTextLeft(batch, bodyFont(), teamLabel, cols[1].first + 4f, rowCy, colors.text, alpha)
-
-            // Col 2: Status
+            drawTextLeft(batch, bodyFont(), formatTeamLabel(st, language), cols[1].first + 4f, rowCy, colors.text, alpha)
             val (statusText, statusCol) = formatPlayerStatus(session, st, language)
             drawTextLeft(batch, bodyFont(), statusText, cols[2].first + 4f, rowCy, statusCol, alpha)
 
-            // Cols 3..7: Numeric stats
             val mFont = monoFont()
             drawTextRight(batch, mFont, formatInt(st.unitsProduced), cols[3].second - 4f, rowCy, colors.text, alpha)
             drawTextRight(batch, mFont, formatInt(st.buildingsConstructed), cols[4].second - 4f, rowCy, colors.text, alpha)
@@ -626,7 +622,6 @@ internal class MatchSettlementOverlay(
             rowTop = rowBottom
         }
 
-        // Summary ("合计") row across all participating seats (sums rounded display integers so rows + total match 100%)
         val sumBottom = rowTop - SUM_ROW_H
         val sumCy = sumBottom + SUM_ROW_H * 0.5f
         drawTextLeft(batch, smallFont(), UiStrings.get("settlement.total", language), cols[0].first + 8f, sumCy, colors.dim, alpha)
@@ -637,10 +632,12 @@ internal class MatchSettlementOverlay(
         drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsLost }), cols[6].second - 4f, sumCy, colors.dim, alpha)
         drawTextRight(batch, mFont, "$${formatLong(roundedIncomeByPlayer.values.sum())}", cols[7].second - 4f, sumCy, colors.dim, alpha)
 
-        // Footer with 3 exits
         fillRect(batch, white, sheet.x + 1f, sheet.y + 1f, sheet.width - 2f, FOOT_H - 1f, outGame.railSolid, alpha)
         fillRect(batch, white, sheet.x + 1f, sheet.y + FOOT_H, sheet.width - 2f, 1f, colors.line, alpha)
         drawStandardButton(batch, white, btnSpectate, UiStrings.get("settlement.spectate", language), primary = false, danger = false, alpha = alpha)
+        if (canShowWatchReplayButton()) {
+            drawStandardButton(batch, white, btnWatchReplay, UiStrings.get("settlement.watchReplay", language), primary = false, danger = false, alpha = alpha)
+        }
         if (exportRecording != null) drawStandardButton(batch, white, btnExport, UiStrings.get(exportKey, language), false, false, alpha)
         drawStandardButton(batch, white, btnRestart, UiStrings.get("settlement.restart", language), primary = false, danger = false, alpha = alpha)
         drawStandardButton(batch, white, btnBackToLobby, UiStrings.get("settlement.backToLobby", language), primary = true, danger = false, alpha = alpha)
@@ -672,7 +669,7 @@ internal class MatchSettlementOverlay(
     private fun drawStandardButton(
         batch: Batch,
         white: TextureRegion,
-        actor: ModalButtonActor,
+        actor: SettlementModalButtonActor,
         label: String,
         primary: Boolean,
         danger: Boolean,
@@ -695,7 +692,8 @@ internal class MatchSettlementOverlay(
         }
         fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, bg, alpha)
         strokeRect(batch, white, actor.x, actor.y, actor.width, actor.height, border, alpha)
-        drawTextCenter(batch, commandFont(), label, actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f, fg, alpha)
+        val display = ellipsize(commandFont(), label, (actor.width - 10f).coerceAtLeast(24f))
+        drawTextCenter(batch, commandFont(), display, actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f, fg, alpha)
     }
 
     private fun computeReportSheetRect(): Rectangle {
@@ -725,7 +723,6 @@ internal class MatchSettlementOverlay(
         return Rectangle(UiTokens.SCREEN_MARGIN, y, w, h)
     }
 
-    /** Returns bottom Y of the collapsed bar when visible so top-left notices shift cleanly below it. */
     val collapsedBarBottomY: Float?
         get() = if (isVisible && phase == SettlementOverlayPhase.COLLAPSED && !surrenderConfirmOpen) {
             computeCollapsedBarRect().y
@@ -743,118 +740,23 @@ internal class MatchSettlementOverlay(
         return out
     }
 
-    internal fun resolveTone(session: SandboxSession, outcome: MatchOutcomeObservation): SettlementBannerTone {
-        if (session.isAllAiSpectator) {
-            return when (outcome.kind) {
-                MatchOutcomeKind.DRAW -> SettlementBannerTone.DRAW
-                MatchOutcomeKind.TEAM_VICTORY -> SettlementBannerTone.SPECTATOR_END
-                MatchOutcomeKind.ONGOING -> SettlementBannerTone.SPECTATOR_END
-            }
-        }
-        if (!outcome.isFinished) return SettlementBannerTone.ELIMINATED
-        return when (outcome.kind) {
-            MatchOutcomeKind.DRAW -> SettlementBannerTone.DRAW
-            MatchOutcomeKind.TEAM_VICTORY -> {
-                if (session.localPlayerId in outcome.winningPlayerIds) SettlementBannerTone.VICTORY
-                else SettlementBannerTone.DEFEAT
-            }
-            MatchOutcomeKind.ONGOING -> SettlementBannerTone.ELIMINATED
-        }
-    }
+    internal fun resolveTone(session: SandboxSession, outcome: MatchOutcomeObservation): SettlementBannerTone =
+        SettlementReportFormatting.resolveTone(session, outcome)
 
-    internal fun bannerTitle(
-        session: SandboxSession,
-        outcome: MatchOutcomeObservation,
-        tone: SettlementBannerTone,
-        lang: UiLanguage,
-    ): String = when (tone) {
-        SettlementBannerTone.VICTORY -> UiStrings.get("settlement.victory", lang)
-        SettlementBannerTone.DEFEAT -> UiStrings.get("settlement.defeat", lang)
-        SettlementBannerTone.DRAW -> if (session.isAllAiSpectator) {
-            UiStrings.get("settlement.spectatorDraw", lang)
-        } else {
-            UiStrings.get("settlement.draw", lang)
-        }
-        SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.eliminatedTitle", lang)
-        SettlementBannerTone.SPECTATOR_END -> formatSpectatorEndTitle(session, outcome, lang)
-    }
+    internal fun bannerTitle(session: SandboxSession, outcome: MatchOutcomeObservation, tone: SettlementBannerTone, lang: UiLanguage): String =
+        SettlementReportFormatting.bannerTitle(session, outcome, tone, lang)
 
-    /**
-     * Report sheet & collapsed pill header:
-     * - Human match: `胜利 / 失败 / 平局`, and mid-match teammate-still-fighting elimination displays `已淘汰` (never `失败`, `ENG-P025-005`).
-     * - All-AI spectator: neutral `对局结束 · 队伍 X 获胜 / 平局` (never `胜利 / 失败`).
-     */
-    internal fun reportSheetTitle(
-        session: SandboxSession,
-        outcome: MatchOutcomeObservation,
-        tone: SettlementBannerTone,
-        lang: UiLanguage,
-    ): String = when (tone) {
-        SettlementBannerTone.VICTORY -> UiStrings.get("settlement.victory", lang)
-        SettlementBannerTone.DEFEAT -> UiStrings.get("settlement.defeat", lang)
-        SettlementBannerTone.ELIMINATED -> UiStrings.get("settlement.eliminatedTitle", lang)
-        SettlementBannerTone.DRAW -> if (session.isAllAiSpectator) {
-            UiStrings.get("settlement.spectatorDraw", lang)
-        } else {
-            UiStrings.get("settlement.draw", lang)
-        }
-        SettlementBannerTone.SPECTATOR_END -> formatSpectatorEndTitle(session, outcome, lang)
-    }
+    internal fun reportSheetTitle(session: SandboxSession, outcome: MatchOutcomeObservation, tone: SettlementBannerTone, lang: UiLanguage): String =
+        SettlementReportFormatting.reportSheetTitle(session, outcome, tone, lang)
 
-    internal fun formatSpectatorEndTitle(
-        session: SandboxSession,
-        outcome: MatchOutcomeObservation,
-        lang: UiLanguage,
-    ): String {
-        if (outcome.kind == MatchOutcomeKind.DRAW) {
-            return UiStrings.get("settlement.spectatorDraw", lang)
-        }
-        val winners = outcome.playerStats.filter { it.playerId in outcome.winningPlayerIds }
-        val teamStats = winners.firstOrNull { !it.teamId.isNullOrBlank() }
-        if (outcome.winningTeamId != null && teamStats != null) {
-            val teamLabel = formatTeamLabel(teamStats, lang)
-            return UiStrings.format("settlement.spectatorWinnerTeam", "TEAM" to teamLabel, language = lang)
-        }
-        val firstWinnerId = outcome.winningPlayerIds.firstOrNull()
-        if (firstWinnerId != null) {
-            val pName = session.playerDisplayName(firstWinnerId, lang)
-            return UiStrings.format("settlement.spectatorWinnerPlayer", "PLAYER" to pName, language = lang)
-        }
-        return UiStrings.get("settlement.matchEnded", lang)
-    }
+    internal fun formatSpectatorEndTitle(session: SandboxSession, outcome: MatchOutcomeObservation, lang: UiLanguage): String =
+        SettlementReportFormatting.formatSpectatorEndTitle(session, outcome, lang)
 
-    internal fun formatTeamLabel(st: PlayerMatchStats, lang: UiLanguage): String {
-        val raw = st.teamId?.trim()?.takeIf { it.isNotEmpty() } ?: return UiStrings.get("settlement.ffa", lang)
-        val stripped = when {
-            raw.startsWith("team-", ignoreCase = true) -> raw.substring(5).trim()
-            raw.startsWith("team_", ignoreCase = true) -> raw.substring(5).trim()
-            raw.startsWith("team", ignoreCase = true) && raw.length > 4 -> raw.substring(4).trim()
-            else -> raw
-        }.ifEmpty { raw }
-        val digits = stripped.toIntOrNull() ?: raw.filter { it.isDigit() }.toIntOrNull()
-        if (digits != null) {
-            val letter = ('A'.code + ((digits - 1).coerceIn(0, 25))).toChar()
-            return letter.toString()
-        }
-        return stripped.uppercase(java.util.Locale.ROOT)
-    }
+    internal fun formatTeamLabel(st: PlayerMatchStats, lang: UiLanguage): String =
+        SettlementReportFormatting.formatTeamLabel(st, lang)
 
-    /** UI Supplement §9.3 & `ENG-P025-005`: status column strictly uses `作战中` / `已淘汰`; all-AI spectator uses neutral color. */
-    internal fun formatPlayerStatus(
-        session: SandboxSession,
-        st: PlayerMatchStats,
-        lang: UiLanguage,
-    ): Pair<String, Color> {
-        if (st.status == MatchPlayerStatus.ELIMINATED) {
-            return UiStrings.get("settlement.status.eliminated", lang) to colors.dim
-        }
-        val col = when {
-            session.isAllAiSpectator -> colors.text
-            session.isAlliedPlayer(st.playerId) -> outGame.ally
-            else -> colors.foe
-        }
-        return UiStrings.get("settlement.status.active", lang) to col
-    }
+    internal fun formatPlayerStatus(session: SandboxSession, st: PlayerMatchStats, lang: UiLanguage): Pair<String, Color> =
+        SettlementReportFormatting.formatPlayerStatus(session, st, lang, colors, outGame)
 
     private fun formatInt(v: Int): String = HudFormatters.formatGroupedInt(v)
     private fun formatLong(v: Long): String = HudFormatters.formatGroupedLong(v)
@@ -867,66 +769,17 @@ internal class MatchSettlementOverlay(
     private fun monoFont(): BitmapFont = fontsProvider()?.countMono ?: fallbackFontProvider()
     private fun creditsFont(): BitmapFont = fontsProvider()?.creditsMono ?: fallbackFontProvider()
 
-    private fun ellipsize(font: BitmapFont, text: String, maxW: Float): String =
-        drawPrimitives.ellipsize(font, text, maxW)
-
+    private fun ellipsize(font: BitmapFont, text: String, maxW: Float): String = drawPrimitives.ellipsize(font, text, maxW)
     private fun fillRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) =
         drawPrimitives.fillRect(batch, white, x, y, w, h, col, alpha)
-
     private fun strokeRect(batch: Batch, white: TextureRegion, x: Float, y: Float, w: Float, h: Float, col: Color, alpha: Float) =
         drawPrimitives.strokeRect(batch, white, x, y, w, h, col, alpha)
-
-    private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, col: Color, alpha: Float) {
+    private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, col: Color, alpha: Float) =
         drawPrimitives.drawTextLeft(batch, font, text, x, centerY, col, alpha)
-    }
-
-    private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, col: Color, alpha: Float) {
+    private fun drawTextRight(batch: Batch, font: BitmapFont, text: String, rightX: Float, centerY: Float, col: Color, alpha: Float) =
         drawPrimitives.drawTextRight(batch, font, text, rightX, centerY, col, alpha)
-    }
-
-    private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, col: Color, alpha: Float) {
+    private fun drawTextCenter(batch: Batch, font: BitmapFont, text: String, centerX: Float, centerY: Float, col: Color, alpha: Float) =
         drawPrimitives.drawTextCenter(batch, font, text, centerX, centerY, col, alpha)
-    }
-
-    private class ModalButtonActor(private val onClick: () -> Unit) : Actor() {
-        var hovered: Boolean = false
-            private set
-
-        init {
-            touchable = Touchable.disabled
-            addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    pointer == 0 && button == Input.Buttons.LEFT
-
-                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-                    if (pointer == 0 && button == Input.Buttons.LEFT && x in 0f..width && y in 0f..height && !event.isTouchFocusCancel) {
-                        onClick()
-                    }
-                }
-
-                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
-                    if (pointer == -1) hovered = true
-                }
-
-                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
-                    if (pointer == -1) hovered = false
-                }
-            })
-        }
-
-        fun setActiveBounds(x: Float, y: Float, w: Float, h: Float) {
-            isVisible = true
-            setBounds(x, y, w, h)
-            touchable = Touchable.enabled
-        }
-
-        fun disable() {
-            hovered = false
-            isVisible = false
-            touchable = Touchable.disabled
-            setBounds(0f, 0f, 0f, 0f)
-        }
-    }
 
     companion object {
         const val BANNER_DURATION_SEC: Float = 2.0f
@@ -938,11 +791,7 @@ internal class MatchSettlementOverlay(
         private const val FOOT_H: Float = 52f
         private const val FOOT_BTN_H: Float = 34f
 
-        /** Maps rising-edge settlement banner tones to `#32/#35/#36` client cues (`UI-P005-001` §3.2). */
-        fun audioCueForBannerTone(tone: SettlementBannerTone): ClientUiSoundCue = when (tone) {
-            SettlementBannerTone.VICTORY -> ClientUiSoundCue.UI_MATCH_VICTORY
-            SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> ClientUiSoundCue.UI_MATCH_DEFEAT
-            SettlementBannerTone.SPECTATOR_END, SettlementBannerTone.DRAW -> ClientUiSoundCue.UI_MODAL_OPEN
-        }
+        fun audioCueForBannerTone(tone: SettlementBannerTone): ClientUiSoundCue =
+            SettlementReportFormatting.audioCueForBannerTone(tone)
     }
 }

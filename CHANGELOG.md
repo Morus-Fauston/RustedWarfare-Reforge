@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.11.15 (2026-12-26 03:56)
+
+### 新增
+
+- **轻量录像文件头扫描与内存热锚点任意时间跳回**：
+  - 在 `ReplayTape` 新增流式前缀只读扫描 `scanHeader`（毫秒级解析版本号、内容包摘要、地图标识、对局总步数、种子与压缩开局概要，使用 `FileChannel` 定位跳过内嵌地图包而不解码整条输入帧流或关键帧），并同步补充单局最小回放起止步 `firstSeekStep`。
+  - 在 `ReplayDriver` 与 `ReplayPlaybackController` 实装内存热锚点（`ReplayHotAnchor`，默认每 `900` 模拟步捕获 `6` 槽 LRU 轻量检查点）与 `reopenAt` / `fastForwardTo` 快径；向前/向后任意跳转优先从最近热锚点恢复，中间追赶步全程以 `materializeObservation = false` 跳过冗余快照物化，并在重开驱动后同步重绑 AI 控制器。
+- **分层录像管理器、结算页直达回放与单文件分享导出**：
+  - 在遭遇战大厅“读取存档”旁新增“对局回放”入口（保持主菜单 4 行无框构成主义结构不变），并在局末结算页新增“回放本局”直达入口；录像管理器支持按时间倒序展示元数据、兼容徽章（可播放 / 版本不匹配 / 内容包不匹配 / 缺图 / 损坏）、导入、重命名、锁定/解锁、单文件 `.rwrereplay` 导出分享（桌面直写导出目录、Android 经 `DiagnosticProvider` 只读隔离 URI 调起 `ACTION_SEND` 且与诊断 `.zip` 包彻底隔离）及删除二次确认。
+  - 在 `ReplayArchive` 实装分层保留策略：自动录制滚动池上限 `20` 场，凡经重命名、手动锁定、外部导入或携带同名 `.cam.json` 伴生文件的录像 100% 豁免自动淘汰；重命名与删除大小写不敏感同步处理同名 `.cam.json` 伴生文件与配对摘要（重命名失败自动回滚、删除导入项连同清理空导入目录）。
+- **局内底中录像播放控制栏**：新增 `HudReplayControlBar`，避让刘海安全区、右侧侧栏、消息流与多子世界切换栏，提供播放/暂停、`-10s / +10s` 相对跳进、可拖动时间轴（实时悬浮步数/时间预览、松手及 `120ms` 静默防抖单次提交）、正交 `0.5× / 1× / 2× / 4× / 8×` 倍速（保留 `OfflineStepClock.Rate` 4 档整数枚举不变）以及上帝/各席位迷雾视角一键循环切换。
+
+### 架构改进
+
+- **客户端高水位文件拆分与回放桥接下沉**：从 `BootstrapScreen`、`InGameMatchScreen`、`MatchSettlementOverlay` 与 `SandboxSession` 拆分出 `BootstrapDisplayAndInputController`、`InGameMatchScreenHelpers`、`SettlementReportSupport` 与 `SandboxSessionReplayBridge`，将全部生产 Kotlin 文件维持在行数上限之内并收敛新增客户端声明可见性。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处单源版本号消费者至 `v0.11.15`，保持寻路与脚本核心零改动及 6 模块静态检查零警告；已完成轻量头扫描、多子世界与单世界热锚点位级同轨、零冗余物化、分层保留与伴生文件原子同步、拖动防抖/松手 AI 重绑、Android 单文件分享只读隔离、既有大厅/结算/回放回归、Android API 26 字节码守卫及桌面真 OpenGL 管理器与播放条实渲染核验；战局统计曲线与镜头导播入口将在后续版本接入。
+
+---
+
 ## v0.11.14 (2026-12-26 00:25)
 
 ### 新增

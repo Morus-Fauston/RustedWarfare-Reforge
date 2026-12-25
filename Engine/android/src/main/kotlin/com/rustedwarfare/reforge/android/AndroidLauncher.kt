@@ -323,6 +323,7 @@ class AndroidLauncher : AndroidApplication() {
                     val screen = plan.createBootstrapScreen()
                     try {
                         screen.shareDiagnostics = ::shareZip
+                        screen.shareReplay = ::shareReplay
                         screen.chooseExternalFile = { runOnUiThread { chooseDocument() } }
                         screen.setPlatformDeviceFormFactor(detectPlatformFormFactor())
                         screen.create()

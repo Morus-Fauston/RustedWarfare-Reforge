@@ -26,6 +26,7 @@ internal interface ClientHostPort {
     /** Static platform identity for Android system back-key, GL context rebuild, and storage rules. */
     val isAndroidPlatform: Boolean get() = false
     fun shareDiagnostics(path: Path) = Unit
+    fun shareReplay(path: Path) = Unit
     fun chooseExternalFile() = Unit
     val development: Boolean
     val evidence: ClientEvidence

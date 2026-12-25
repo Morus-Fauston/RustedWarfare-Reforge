@@ -176,6 +176,18 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
             themeProvider = screen.uiThemeProvider,
             touchOwnership = screen.touchOwnership,
         ).also(stage::addActor)
+        screen.hudReplayBar = com.rustedwarfare.reforge.client.replay.HudReplayControlBar(
+            skin = skin,
+            fontsProvider = screen.fontsProvider,
+            fallbackFontProvider = screen.fallbackFontProvider,
+            themeProvider = screen.uiThemeProvider,
+            onTogglePause = { screen.togglePauseInternal(activeGenerationProvider()) },
+            onSelectSpeed = { spd -> screen.selectReplaySpeed(spd, activeGenerationProvider()) },
+            onJumpRelativeSeconds = { sec -> screen.jumpReplayRelativeSeconds(sec) },
+            onScrubEnded = { step -> screen.endReplayScrubInternal(step) },
+            onDebouncedSeekApplied = { screen.onReplaySeekAppliedInternal() },
+            onCyclePerspective = { rev -> screen.cycleReplayPerspective(rev) },
+        ).also(stage::addActor)
         screen.messageFeedOverlay = createMessageFeedActor(skin, stage)
         stage.addActor(screen.settlementOverlay)
 

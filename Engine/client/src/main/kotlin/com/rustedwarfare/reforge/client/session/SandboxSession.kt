@@ -10,6 +10,8 @@ import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.client.save.LocalMatchState
 import com.rustedwarfare.reforge.client.replay.RecordingPlan
+import com.rustedwarfare.reforge.client.replay.ReplayPlaybackController
+import com.rustedwarfare.reforge.client.replay.ReplaySpeed
 import com.rustedwarfare.reforge.core.sim.replay.*
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
@@ -39,18 +41,24 @@ class SandboxSession(
         clockMillis: () -> Long,
     ) : this(scenario, evidence, options, clockMillis, 1L)
 
+    internal val replayController: ReplayPlaybackController? = playback?.let { ReplayPlaybackController(it) }
+    val isReplaySession: Boolean get() = replayController != null
+    internal var onReplaySeeked: ((ReplayPlaybackController.SeekResult) -> Unit)? = null
+
     internal val scenario: Scenario = playback?.scenario ?: restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
+    private val liveCommandHost: OfflineSandboxHost? = if (replayController != null) null else restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
         this.scenario,
         options.deploymentEnabled && this.scenario.players.any { it.control == PlayerControl.LOCAL },
         generation,
         cameraCues,
     )
-    private val context = commandHost.context
+    private val commandHost: OfflineSandboxHost get() = replayController?.driver?.host ?: checkNotNull(liveCommandHost)
+    private val context: SimulationContext get() = commandHost.context
+    internal val commandContextInternal: SimulationContext get() = context
     internal val parallelAvoidanceBatches: Long get() = context.shardedAvoidanceStats().parallelBatches
     internal var avoidanceThreads: Int
         get() = context.kinematicsConfig.avoidanceThreads
@@ -60,7 +68,7 @@ class SandboxSession(
             }
         }
 
-    private val commandWorld = context.world
+    private val commandWorld: WorldHandle get() = context.world
     internal val multiWorldState: MultiWorldSessionState = MultiWorldSessionState(this.scenario)
     private val cheatsBridge = SandboxCheatsBridge(commandHost, commandWorld, commandHost.generation, evidence, activeWorldIdProvider = { multiWorldState.activeWorldId }) { nextStep }
 
@@ -102,7 +110,7 @@ class SandboxSession(
     private var activeSpectatorViewPlayerId: String? = restoredView?.spectatorViewPlayerId
     override val spectatorViewPlayerId: String?
         get() = if (isAllAiSpectator) activeSpectatorViewPlayerId else null
-    private var cachedScoreboardSampleId: String? = null
+    internal var cachedScoreboardSampleId: String? = null
     private var cachedScoreboard: List<SpectatorPlayerSummary> = emptyList()
     override val spectatorScoreboard: List<SpectatorPlayerSummary>
         get() {
@@ -117,7 +125,7 @@ class SandboxSession(
             return fresh
         }
 
-    private var cachedLocalIncomeSampleId: String? = null
+    internal var cachedLocalIncomeSampleId: String? = null
     private var cachedLocalIncomePerSecond: Double? = null
     override val localIncomePerSecond: Double?
         get() {
@@ -218,13 +226,13 @@ class SandboxSession(
         incomeMultiplier = this.scenario.matchRulesContract?.incomeMultiplier ?: 1f,
         unitLocalizedTexts = options.unitLocalizedTexts,
     )
-    private var menuObservation: PlayerObservation? = null
+    internal var menuObservation: PlayerObservation? = null
     private var menuSelectionRevision = -1L
     private var menu: ActionMenuView? = null
     val matchOutcome: MatchOutcomeObservation?
         get() = if (isOpen) observation.matchOutcome else null
     val isMatchFinished: Boolean
-        get() = playback?.ended ?: (matchOutcome?.isFinished == true)
+        get() = replayController?.ended ?: (matchOutcome?.isFinished == true)
     val isLocalPlayerEliminated: Boolean
         get() = !isAllAiSpectator &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL } &&
@@ -278,7 +286,7 @@ class SandboxSession(
 
     internal val localState = LocalMatchState(commandHost, restoredView?.actionNumber ?: 0L)
     var nextStep = playback?.nextStep ?: restored?.nextStep ?: 0L
-        private set
+        internal set
     var isOpen = true
         private set
     var feedback = "Ready"
@@ -325,34 +333,13 @@ class SandboxSession(
         clockMillis = clockMillis,
     )
 
-    private val orderRipples = ArrayList<OrderRippleEffect>(16)
+    internal val orderRipples = ArrayList<OrderRippleEffect>(16)
 
-    internal fun emitOrderRipple(
-        position: Position,
-        kind: OrderRippleKind,
-        nowNanos: Long = System.nanoTime(),
-    ) {
-        if (!position.x.isFinite() || !position.y.isFinite()) return
-        if (orderRipples.size >= 16) {
-            orderRipples.removeAt(0)
-        }
-        orderRipples.add(OrderRippleEffect(position.x, position.y, kind, nowNanos))
-    }
+    internal fun emitOrderRipple(position: Position, kind: OrderRippleKind, nowNanos: Long = System.nanoTime()) =
+        emitOrderRippleInternal(position, kind, nowNanos)
 
-    internal fun activeOrderRipples(nowNanos: Long = System.nanoTime()): List<OrderRippleEffect> {
-        if (orderRipples.isEmpty()) return emptyList()
-        var idx = 0
-        while (idx < orderRipples.size) {
-            val r = orderRipples[idx]
-            val ageSec = (nowNanos - r.createdAtNanos).coerceAtLeast(0L) / 1_000_000_000f
-            if (ageSec >= r.durationSec) {
-                orderRipples.removeAt(idx)
-            } else {
-                idx++
-            }
-        }
-        return orderRipples
-    }
+    internal fun activeOrderRipples(nowNanos: Long = System.nanoTime()): List<OrderRippleEffect> =
+        activeOrderRipplesInternal(nowNanos)
 
     internal val orderDispatcher: MatchOrderDispatcher = MatchOrderDispatcher(
         host = object : OrderDispatcherHost {
@@ -463,6 +450,7 @@ class SandboxSession(
     val totalNominalIncome: Float get() = actionMenu.totalNominalIncome
 
     private val activeAi = linkedMapOf<String, BasicSkirmishAiController>()
+    internal val activeAiInternal: MutableMap<String, BasicSkirmishAiController> get() = activeAi
     internal val aiSummary = AiSummary(this, activeAi)
 
     internal var recorder: ReplayRecorder? = null
@@ -584,18 +572,10 @@ class SandboxSession(
     override val canCohortCommand: Boolean get() = orderDispatcher.canCohortCommand
     override val pendingFullRallyMissionId: Long? get() = pendingFullRallyMissionId()
     override val activeCohortMissionSummary: CohortMissionSummary?
-        get() {
-            if (!isOpen || selectedIds.isEmpty()) return null
-            val missions = observation.cohortMissionsForSelection(selectedIds)
-            if (missions.isEmpty()) return null
-            return missions.firstOrNull { it.kind == CohortMissionKind.RALLY_WAIT }
-                ?: missions.firstOrNull { it.kind == CohortMissionKind.PATROL }
-                ?: missions.firstOrNull { it.isFormationDeployment }
-                ?: missions.firstOrNull()
-        }
+        get() = resolveActiveCohortMissionSummaryInternal()
     override val latestCohortMissionEvent: CohortMissionEvent?
         get() = recentCohortMissionEvent?.takeIf { observation.stepIndex - it.stepIndex <= 180L }
-    private var recentCohortMissionEvent: CohortMissionEvent? = null
+    internal var recentCohortMissionEvent: CohortMissionEvent? = null
     fun previewFormation(
         spec: FormationSpec,
         members: Set<String> = selectedIds,
@@ -616,20 +596,7 @@ class SandboxSession(
         members: Set<String> = selectedIds,
     ): ActionResult? = orderDispatcher.cohortDispatcher.rallyWait(position, tier, append, cohortEscort, members)
     fun releaseRally(missionId: Long): ActionResult? = orderDispatcher.cohortDispatcher.releaseRally(missionId)
-    fun pendingFullRallyMissionId(): Long? {
-        if (!isOpen) return null
-        val missions = if (selectedIds.isNotEmpty()) {
-            observation.cohortMissionsForSelection(selectedIds)
-        } else {
-            observation.cohortMissions
-        }
-        return missions.firstOrNull {
-            it.kind == CohortMissionKind.RALLY_WAIT &&
-                it.rallyTier == RallyThresholdTier.FULL_100 &&
-                (it.rallyReleaseReason == null || it.rallyReleaseReason == RallyReleaseReason.WAITING) &&
-                (it.missingShortfallCount > 0 || it.arrivedCount < it.activeMemberCount)
-        }?.missionId
-    }
+    fun pendingFullRallyMissionId(): Long? = resolvePendingFullRallyMissionIdInternal()
     override val canPatrol: Boolean get() = orderDispatcher.canPatrol
     override val canHoldPosition: Boolean get() = orderDispatcher.canHoldPosition
     override val isHoldPositionActive: Boolean get() = orderDispatcher.isHoldPositionActive
@@ -692,17 +659,27 @@ class SandboxSession(
 
     fun tick() = tick(publishRenderFrame = true)
 
-    private var hasUnpublishedStep = false
+    internal var hasUnpublishedStep = false
 
     fun tick(publishRenderFrame: Boolean) {
-        if (playback?.ended == true) return
-        if (playback == null && catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
+        val ctrl = replayController
+        if (ctrl != null) {
+            if (ctrl.ended) return
+            if (!ctrl.shouldAdvanceOnClockSubstep()) return
+            val effectivePublish = publishRenderFrame || requiresPerStepObservation(false)
+            ctrl.advance(effectivePublish)
+            nextStep = ctrl.nextStep
+            hasUnpublishedStep = true
+            if (!effectivePublish) return
+            flushPendingRenderFrame()
+            return
+        }
+        if (catalogAutoDrive?.autoIssueOrdersInLiveSandbox == true) {
             catalogAutoDrive.onStep(context, nextStep)
         }
         val saveDue = localState.saveDue(nextStep)
         val effectivePublish = publishRenderFrame || saveDue || requiresPerStepObservation(false)
-        if (playback != null) playback.advance(effectivePublish)
-        else commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
+        commandHost.advance(Step(nextStep, 1.0, "sim-tick"), materializeObservation = effectivePublish)
         recorder?.committed()
         nextStep++
         cheatsBridge.onTickAdvanced(canDeploy)
@@ -914,12 +891,13 @@ class SandboxSession(
         try {
             if (evidence.capturesObservations) evidence.recordObservation("before-close", observation)
         } finally {
-            commandHost.close()
+            if (replayController != null) replayController.close() else liveCommandHost?.close()
             cheatsBridge.clear()
             orderDispatcher.clear()
             isOpen = false
             multiWorldState.clear()
             onActiveWorldChanged = null
+            onReplaySeeked = null
             selectionController.clearAll()
             latestFrame = null
             diagnosticTracker.reset()

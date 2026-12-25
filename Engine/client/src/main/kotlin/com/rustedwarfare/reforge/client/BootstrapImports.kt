@@ -56,7 +56,7 @@ internal class BootstrapImports(
                 }
                 ManagedKind.RESOURCE -> requireNotNull(screen.visualState).acceptManaged(requireNotNull(result.resource))
                 ManagedKind.MAP -> screen.mapPickerScreen.refreshManaged()
-                ManagedKind.REPLAY -> Unit
+                ManagedKind.REPLAY -> screen.replayControls.refreshIfOpen()
             }
             screen.settingsScreen.refreshPackLists()
             screen.outGameShell.invalidate()

@@ -69,7 +69,8 @@ internal class ManagedFileImport(
                 "map" -> mapPackage(source, root, work, payload)
                 "tmx" -> map(source, payload)
                 "rwrereplay" -> {
-                    val file = payload.resolve("match.rwrereplay")
+                    val stem = ReplayArchive.sanitizeReplayStem(source.name)
+                    val file = payload.resolve("$stem.rwrereplay")
                     copy(source.open(), file, 128)
                     require(ReplayArchive.load(file).identity.engineVersion == ReforgeVersion.DISPLAY_VERSION)
                     ManagedFile(ManagedKind.REPLAY, file)

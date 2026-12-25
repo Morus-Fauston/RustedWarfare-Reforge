@@ -29,6 +29,10 @@ internal class BootstrapHostPortAdapter(
         if (screen.isAndroidPlatform) requireNotNull(screen.shareDiagnostics).invoke(path)
         else Gdx.app.clipboard.contents = path.toAbsolutePath().toString()
     }
+    override fun shareReplay(path: Path) {
+        if (screen.isAndroidPlatform) requireNotNull(screen.shareReplay).invoke(path)
+        else Gdx.app?.clipboard?.contents = path.toAbsolutePath().toString()
+    }
     override fun chooseExternalFile() = screen.chooseExternalFile()
     override val development: Boolean get() = screen.developmentFlag
     override val evidence: ClientEvidence get() = screen.clientEvidence

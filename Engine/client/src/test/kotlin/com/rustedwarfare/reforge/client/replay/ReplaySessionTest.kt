@@ -60,7 +60,7 @@ class ReplaySessionTest {
             assertEquals(5, tape.commandCount)
             assertEquals(2, tape.commandSteps("select").size)
             assertTrue(tape.commandSteps("unload").single() in 41L..219L)
-            repeat(11) {
+            repeat(22) {
                 val profiler = LiveHotspotProfiler()
                 profiler.resetMatch("private", 10, 10, null, null, null)
                 archive.store(profiler, tape)
@@ -69,7 +69,7 @@ class ReplaySessionTest {
         val file = archive.latest()
         repeat(11) { archive.store(LiveHotspotProfiler(), null) }
         assertEquals(file, archive.latest())
-        assertEquals(10, Files.newDirectoryStream(file.parent, "*.rwrereplay").use { it.count() })
+        assertEquals(ReplayArchive.DEFAULT_AUTO_RETENTION, Files.newDirectoryStream(file.parent, "*.rwrereplay").use { it.count() })
         val folder = temp.resolve("diagnostics")
         val foreign = Files.createFile(folder.resolve("personal.zip"))
         repeat(12) {

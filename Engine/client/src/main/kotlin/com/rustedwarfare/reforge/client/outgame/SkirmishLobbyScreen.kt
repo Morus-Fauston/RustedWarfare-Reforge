@@ -312,6 +312,13 @@ internal class SkirmishLobbyScreen(
 ) : Group(), AutoCloseable {
 
     var onLoadMatch: () -> Unit = {}
+    var onOpenReplays: () -> Unit = {}
+    val replaysButton = OutGameButton(
+        skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider, labelProvider = { UiStrings.get("replay.lobby") },
+        variant = OutGameButton.Variant.SECONDARY, soundSink = soundSink,
+        onClick = { onOpenReplays() },
+    )
     val loadMatchButton = OutGameButton(
         skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider, labelProvider = { UiStrings.get("save.lobby") },
@@ -598,6 +605,7 @@ internal class SkirmishLobbyScreen(
 
         addActor(panelShell)
         addActor(topBar)
+        addActor(replaysButton)
         addActor(loadMatchButton)
         addActor(moreSettingsModal)
     }
@@ -622,7 +630,9 @@ internal class SkirmishLobbyScreen(
     fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
         topBar.updateBounds(stageWidth, stageHeight)
-        loadMatchButton.setBounds(topBar.x + topBar.width - 138f, topBar.y + 2f, 138f, 32f)
+        val topBtnW = 128f
+        loadMatchButton.setBounds(topBar.x + topBar.width - topBtnW, topBar.y + 2f, topBtnW, 32f)
+        replaysButton.setBounds(loadMatchButton.x - 8f - topBtnW, topBar.y + 2f, topBtnW, 32f)
         panelShell.updateShellBounds(stageWidth, stageHeight)
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
@@ -740,6 +750,7 @@ internal class SkirmishLobbyScreen(
         }
         val out = ArrayList<DrawnAction>(48)
         out += topBar.drawnBackAction()
+        out += DrawnAction("lobby-replays", replaysButton, UiStrings.get("replay.lobby"), enabled = true)
         out += DrawnAction("lobby-load", loadMatchButton, UiStrings.get("save.lobby"), enabled = true)
         out += DrawnAction("lobby-win-mode", winModeSegmented, lobbyState.winMode.localizedLabel(), enabled = winModeSegmented.enabled)
         out += DrawnAction("match-vision-mode", fogModeSegmented, lobbyState.fogMode.localizedLabel(), enabled = fogModeSegmented.enabled)

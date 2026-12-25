@@ -1,3 +1,12 @@
+v0.11.15 (2026-12-26 03:56)
+  新增: 在 ReplayTape 新增前缀只读扫描 scanHeader，并在 ReplayDriver/ReplayPlaybackController 实装每 900 步 6 槽 LRU 内存热锚点与零冗余物化任意时间跳回。
+  - 在遭遇战大厅新增“对局回放”管理器并在结算页新增“回放本局”（主菜单保持 4 项不变），支持兼容徽章、自动池 20 场与重命名/锁定/导入/伴生 .cam.json 豁免、原子伴生同步及单文件 .rwrereplay 跨端导出分享。
+  - 上线局内底中录像播放控制栏 HudReplayControlBar，支持播放/暂停、-10s/+10s、实时预览与 120ms 防抖拖动条、正交 0.5x~8x 倍速（保留 OfflineStepClock.Rate 4 档枚举）与上帝/分席位迷雾视角切换。
+  架构改进: 拆分 BootstrapDisplayAndInputController、InGameMatchScreenHelpers、SettlementReportSupport 与 SandboxSessionReplayBridge，保持客户端全仓行数与静态检查合规。
+  技术: 同步版本号至 v0.11.15，保持寻路与脚本核心零改动及 6 模块静态检查零警告；已完成热锚点位级同轨、分层归档、Android 单文件分享隔离、API 26 守卫及桌面真 OpenGL 实渲染核验，统计曲线与导播功能待后续版本接入。
+
+====
+
 v0.11.14 (2026-12-26 00:25)
   新增: 随包交付两张官方纯自有可玩样板 .map 关卡（dual_front_transfer.map 双子世界双向条状 tp/3 格迟滞/相对队形/.rwh 子模块示范；corridor_breakthrough.map N 字动态开图/被动中立成组转敌/tile set 浮桥/rand.point 援军/双模富文本）。
   - 将两张官方样板 .map 接入遭遇战与自由沙盒选图目录（锁内缓存防并发写竞态、按 packageId 去重且导入自定义图后仍可见，defaultEntry 保持预选常规遭遇战图且不虚增懒加载计数，退出清理零残留）。

@@ -63,4 +63,32 @@ class DiagnosticAccessTest {
             root.toFile().deleteRecursively()
         }
     }
+
+    @Test fun singleFileReplayShareStagesIsolatedReadOnlyGrantAndRejectsTraversal() {
+        val root = Files.createTempDirectory("replay-share-")
+        try {
+            val replays = Files.createDirectory(root.resolve("replays"))
+            val source = Files.write(replays.resolve("战局 回放+01.rwrereplay"), byteArrayOf(9, 8, 7, 6))
+            val staged = stageReplayShare(root, source)
+            val token = staged.parent.fileName.toString()
+            val stagedName = staged.fileName.toString()
+            assertTrue(isReplayShareName(stagedName))
+            assertEquals("MATCH_UPPER.rwrereplay", sanitizeReplayShareName("MATCH_UPPER.RWREREPLAY"))
+            val encoded = "/$token/" + stagedName.replace(" ", "%20").replace("+", "%2B")
+            assertEquals(staged, diagnosticFile(root, encoded, "r"))
+            assertContentEquals(byteArrayOf(9, 8, 7, 6), Files.readAllBytes(staged))
+            assertFails { diagnosticFile(root, encoded, "rw") }
+            assertFails { diagnosticFile(root, "/$token/../$stagedName", "r") }
+            assertFails { stageReplayShare(root, Files.write(replays.resolve("bad.txt"), byteArrayOf(1))) }
+            repeat(6) { stageReplayShare(root, source) }
+            assertEquals(
+                5,
+                Files.newDirectoryStream(root).use { entries ->
+                    entries.count { it != replays && Files.isDirectory(it) }
+                },
+            )
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 }

@@ -285,13 +285,29 @@ internal class MatchLaunchCoordinator(
 
     fun replay(path: Path) {
         check(launch.canEdit && !loading)
-        val tape = ReplayArchive.load(path)
+        replay(ReplayArchive.load(path))
+    }
+
+    fun replay(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape) {
+        check(launch.canEdit && !loading)
         val selected = if (packState.canStart) packState.choice() else null
         val pack = selected?.takeIf { it.content.fingerprint == tape.identity.contentHash } ?: benchmarkPack()
         val maps = listOf(skirmishLobbyState.selectedMap, freeSandboxLobbyState.selectedMap) +
             OutGameMapCatalog.entries(MapPickerFilter.ALL)
         val config = launch.configuration.forReplay(tape, pack, maps, visualState?.selection ?: launch.configuration.visuals)
         requestLoad(null, replay = config)
+    }
+
+    /**
+     * Transitions directly from a finished live/spectator match into replay playback of the exact
+     * same match (`ENG-P041-001` settlement "Watch Replay" direct path).
+     */
+    fun replayCurrentMatch(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape) {
+        if (loading) return
+        if (inGameScreen.hasSession) {
+            leaveMatch()
+        }
+        replay(tape)
     }
 
     // Keep the current world, generation and controls until the loader has rechecked
