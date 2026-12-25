@@ -21,6 +21,7 @@ internal class TerrainCacheRenderer(
     private val resources: SandboxRenderResources,
     private val projection: MapProjection,
     private val atlases: BattlefieldAtlasStore,
+    private val onEnsureDynamicTileGidsLoaded: (Set<Int>) -> Unit = {},
 ) {
     private val fogMaskSync = TerrainFogMaskSync(resources.widthTiles, resources.heightTiles, TERRAIN_CACHE_CHUNK_TILES)
     private val fogEffectShader = FogEffectShaderHolder()
@@ -30,11 +31,24 @@ internal class TerrainCacheRenderer(
     private var terrainCacheBuilt: Boolean = false
     private var terrainSpriteCache: SpriteCache? = null
     private var terrainChunkIds: IntArray = IntArray(0)
+    private var dirtyChunkCaches: Array<SpriteCache?> = emptyArray()
+    private var dirtyChunkIds: IntArray = IntArray(0)
+    private var effectiveVisualLayers: List<MapVisualLayer>? = null
+    private var lastAppliedTileDeltaRevision: Long = 0L
+    private var lastAppliedTileDeltaCount: Int = 0
+    private var lastAppliedKnowledgeRevision: Long = -1L
+    private val appliedTileDeltas = HashMap<Long, com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation>()
     private var terrainChunksX: Int = 0
     private var terrainChunksY: Int = 0
     private val terrainCacheTransform = Matrix4()
 
     var terrainSpriteCacheBuildCount: Int = 0
+        private set
+
+    var dirtyChunkRebuildCount: Int = 0
+        private set
+
+    var lastRebuiltDirtyChunks: Set<Pair<Int, Int>> = emptySet()
         private set
 
     val isStaticTerrainCacheActive: Boolean
@@ -60,11 +74,12 @@ internal class TerrainCacheRenderer(
         val bounds = TerrainTileColorSampler.visibleBounds(
             projection, resources.widthTiles, resources.heightTiles, resources.tileWidth, resources.tileHeight, padTiles = 1,
         )
-        val layers = resources.visualLayers
+        val dirtyChunksThisFrame = syncDynamicTileDeltas(frame)
+        val layers = effectiveVisualLayers ?: resources.visualLayers
         val hasVisualLayers = layers.isNotEmpty() && frame.cellCount == resources.widthTiles * resources.heightTiles
         if (hasVisualLayers && !frame.isExplicitSyntheticTerrain && Gdx.gl != null && tryDrawCachedStaticTerrain(
                 batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow, layers,
-                fogEffectMode, mistTimeSec,
+                fogEffectMode, mistTimeSec, dirtyChunksThisFrame,
             )
         ) {
             drawPlayableZoneSteelHatchOverlay(batch, frame, bounds.minCol, bounds.maxCol, bounds.minRow, bounds.maxRow)
@@ -336,6 +351,175 @@ internal class TerrainCacheRenderer(
         return existing
     }
 
+    private fun syncDynamicTileDeltas(frame: SandboxFrame): Set<Pair<Int, Int>> {
+        val rev = frame.observation.tileDeltaRevision
+        if (rev == 0L && appliedTileDeltas.isEmpty()) return emptySet()
+        val deltas = frame.observation.tileDeltas
+        val knowledgeRev = frame.observation.knowledge?.revision ?: -1L
+        if (rev == lastAppliedTileDeltaRevision &&
+            knowledgeRev == lastAppliedKnowledgeRevision &&
+            deltas.size == lastAppliedTileDeltaCount
+        ) {
+            return emptySet()
+        }
+        lastAppliedTileDeltaRevision = rev
+        lastAppliedKnowledgeRevision = knowledgeRev
+        lastAppliedTileDeltaCount = deltas.size
+        if (deltas.isEmpty()) return emptySet()
+
+        val w = resources.widthTiles
+        val h = resources.heightTiles
+        val cellCount = w * h
+        val changedDeltas = ArrayList<com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation>()
+        for (d in deltas) {
+            if (d.col !in 0 until w || d.row !in 0 until h) continue
+            val key = (d.col.toLong() shl 32) or (d.row.toLong() and 0xFFFFFFFFL)
+            if (appliedTileDeltas[key] != d) {
+                appliedTileDeltas[key] = d
+                changedDeltas.add(d)
+            }
+        }
+        if (changedDeltas.isEmpty()) return emptySet()
+
+        val missingGids = LinkedHashSet<Int>()
+        for (d in changedDeltas) {
+            for (raw in intArrayOf(d.groundGid, d.detailsGid, d.details2Gid, d.itemsGid)) {
+                val clean = GroundRules.stripFlipFlags(raw)
+                if (clean != 0 && clean !in atlases.tiles) missingGids.add(clean)
+            }
+        }
+        if (missingGids.isNotEmpty()) {
+            onEnsureDynamicTileGidsLoaded(missingGids)
+        }
+
+        val sourceLayers = effectiveVisualLayers ?: resources.visualLayers
+        val byKind = LinkedHashMap<MapVisualLayerKind, IntArray>(4)
+        val names = LinkedHashMap<MapVisualLayerKind, String>(4)
+        for (layer in sourceLayers) {
+            byKind[layer.kind] = layer.rawGids
+            names[layer.kind] = layer.name
+        }
+        val groundArr = byKind.getOrPut(MapVisualLayerKind.GROUND) { IntArray(cellCount) }
+        names.putIfAbsent(MapVisualLayerKind.GROUND, "Ground")
+        val dirtyChunks = LinkedHashSet<Pair<Int, Int>>()
+        for (d in changedDeltas) {
+            val idx = d.row * w + d.col
+            groundArr[idx] = d.groundGid
+            if (d.detailsGid != 0 || MapVisualLayerKind.GROUND_DETAILS in byKind) {
+                val arr = byKind.getOrPut(MapVisualLayerKind.GROUND_DETAILS) { IntArray(cellCount) }
+                names.putIfAbsent(MapVisualLayerKind.GROUND_DETAILS, "GroundDetails")
+                arr[idx] = d.detailsGid
+            }
+            if (d.details2Gid != 0 || MapVisualLayerKind.GROUND_DETAILS_2 in byKind) {
+                val arr = byKind.getOrPut(MapVisualLayerKind.GROUND_DETAILS_2) { IntArray(cellCount) }
+                names.putIfAbsent(MapVisualLayerKind.GROUND_DETAILS_2, "GroundDetails2")
+                arr[idx] = d.details2Gid
+            }
+            if (d.itemsGid != 0 || MapVisualLayerKind.ITEMS in byKind) {
+                val arr = byKind.getOrPut(MapVisualLayerKind.ITEMS) { IntArray(cellCount) }
+                names.putIfAbsent(MapVisualLayerKind.ITEMS, "Items")
+                arr[idx] = d.itemsGid
+            }
+            dirtyChunks.add((d.col / TERRAIN_CACHE_CHUNK_TILES) to (d.row / TERRAIN_CACHE_CHUNK_TILES))
+        }
+        val ordered = ArrayList<MapVisualLayer>(byKind.size)
+        for (kind in MapVisualLayerKind.values()) {
+            val arr = byKind[kind] ?: continue
+            ordered.add(MapVisualLayer(names[kind] ?: kind.name, kind, arr))
+        }
+        effectiveVisualLayers = ordered
+        return dirtyChunks
+    }
+
+    private fun rebuildSingleDirtyChunkCache(
+        cx: Int,
+        cy: Int,
+        frame: SandboxFrame,
+        layers: List<MapVisualLayer>,
+    ) {
+        val w = resources.widthTiles
+        val h = resources.heightTiles
+        val chunkTiles = TERRAIN_CACHE_CHUNK_TILES
+        val r0 = cy * chunkTiles
+        val r1 = minOf(h - 1, r0 + chunkTiles - 1)
+        val c0 = cx * chunkTiles
+        val c1 = minOf(w - 1, c0 + chunkTiles - 1)
+        val tileW = resources.tileWidth.toFloat()
+        val tileH = resources.tileHeight.toFloat()
+        val worldH = h * tileH
+        val tileArr = atlases.tileByGid
+        val tileArrSize = tileArr.size
+        val groundLayer = layers.firstOrNull { it.kind == MapVisualLayerKind.GROUND }
+        val maxSprites = ((r1 - r0 + 1) * (c1 - c0 + 1) * layers.size).coerceAtLeast(1)
+        val chunkIdx = cy * terrainChunksX + cx
+        if (dirtyChunkCaches.size != terrainChunksX * terrainChunksY) {
+            dirtyChunkCaches = arrayOfNulls(terrainChunksX * terrainChunksY)
+            dirtyChunkIds = IntArray(terrainChunksX * terrainChunksY) { -1 }
+        }
+        dirtyChunkCaches[chunkIdx]?.dispose()
+        dirtyChunkCaches[chunkIdx] = null
+        dirtyChunkIds[chunkIdx] = -1
+
+        val cache = SpriteCache(maxSprites, false)
+        val pages = linkedMapOf<Texture, com.badlogic.gdx.utils.IntArray>()
+        fun flushCells() {
+            for (cells in pages.values) {
+                var i = 0
+                while (i < cells.size) {
+                    val gid = cells[i++]
+                    val region = if (gid in 0 until tileArrSize) tileArr[gid] else atlases.tiles[gid]
+                    val x = cells[i++] * tileW
+                    val y = worldH - (cells[i++] + 1) * tileH
+                    if (region != null) cache.add(region, x, y, tileW, tileH)
+                }
+                cells.clear()
+            }
+        }
+        var count = 0
+        cache.setColor(1f, 1f, 1f, 1f)
+        cache.beginCache()
+        for (layerIdx in 0 until layers.size) {
+            val layer = layers[layerIdx]
+            val isGround = layer === groundLayer
+            for (row in r0..r1) {
+                val rowOffset = row * w
+                val y = worldH - (row + 1) * tileH
+                for (col in c0..c1) {
+                    val index = rowOffset + col
+                    val rawGid = if (isGround) {
+                        val layerRaw = layer.rawGidAt(index)
+                        if (layerRaw != 0) layerRaw else (frame.cellGroundGidAt(index) ?: continue)
+                    } else {
+                        val layerRaw = layer.rawGidAt(index)
+                        if (layerRaw == 0) continue
+                        layerRaw
+                    }
+                    val flags = GroundRules.flipFlags(rawGid)
+                    val cleanGid = if (flags == 0) rawGid else GroundRules.stripFlipFlags(rawGid)
+                    if (cleanGid == 0) continue
+                    val region = (if (cleanGid in 0 until tileArrSize) tileArr[cleanGid] else atlases.tiles[cleanGid]) ?: continue
+                    if (flags == 0) {
+                        pages.getOrPut(region.texture) { com.badlogic.gdx.utils.IntArray() }.add(cleanGid, col, row)
+                    } else {
+                        flushCells()
+                        val x = col * tileW
+                        val (rot, sx, sy) = TerrainTileColorSampler.decodeTiledTransform(flags)
+                        cache.add(region, x, y, tileW * 0.5f, tileH * 0.5f, tileW, tileH, sx, sy, rot)
+                    }
+                    count++
+                }
+            }
+            flushCells()
+        }
+        val id = cache.endCache()
+        if (count > 0) {
+            dirtyChunkCaches[chunkIdx] = cache
+            dirtyChunkIds[chunkIdx] = id
+        } else {
+            cache.dispose()
+        }
+    }
+
     private fun tryDrawCachedStaticTerrain(
         batch: SpriteBatch,
         frame: SandboxFrame,
@@ -346,10 +530,23 @@ internal class TerrainCacheRenderer(
         layers: List<MapVisualLayer>,
         fogEffectMode: FogEffectMode,
         mistTimeSec: Float,
+        dirtyChunksThisFrame: Set<Pair<Int, Int>>,
     ): Boolean {
         if (!terrainCacheBuilt) {
             rebuildStaticTerrainSpriteCache(frame, layers)
             terrainCacheBuilt = true
+        } else if (dirtyChunksThisFrame.isNotEmpty() && terrainChunksX > 0 && terrainChunksY > 0) {
+            val rebuilt = LinkedHashSet<Pair<Int, Int>>(dirtyChunksThisFrame.size * 2)
+            for ((cx, cy) in dirtyChunksThisFrame) {
+                if (cx in 0 until terrainChunksX && cy in 0 until terrainChunksY) {
+                    rebuildSingleDirtyChunkCache(cx, cy, frame, layers)
+                    rebuilt.add(cx to cy)
+                }
+            }
+            if (rebuilt.isNotEmpty()) {
+                dirtyChunkRebuildCount += rebuilt.size
+                lastRebuiltDirtyChunks = rebuilt
+            }
         }
         val cache = terrainSpriteCache ?: return false
         val fogTex = syncFogMaskTexture(frame)
@@ -384,15 +581,39 @@ internal class TerrainCacheRenderer(
             cache.projectionMatrix = batch.projectionMatrix
             cache.transformMatrix = terrainCacheTransform
             cache.begin()
+            var hasVisibleDirtyChunk = false
             for (cy in cMinY..cMaxY) {
                 val rowOff = cy * terrainChunksX
                 for (cx in cMinX..cMaxX) {
                     if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
-                    val id = terrainChunkIds[rowOff + cx]
+                    val idx = rowOff + cx
+                    if (idx < dirtyChunkCaches.size && dirtyChunkCaches[idx] != null) {
+                        hasVisibleDirtyChunk = true
+                        continue
+                    }
+                    val id = terrainChunkIds[idx]
                     if (id >= 0) cache.draw(id)
                 }
             }
             cache.end()
+            if (hasVisibleDirtyChunk) {
+                for (cy in cMinY..cMaxY) {
+                    val rowOff = cy * terrainChunksX
+                    for (cx in cMinX..cMaxX) {
+                        if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
+                        val idx = rowOff + cx
+                        val dirtyCache = if (idx < dirtyChunkCaches.size) dirtyChunkCaches[idx] else null
+                        val dirtyId = if (idx < dirtyChunkIds.size) dirtyChunkIds[idx] else -1
+                        if (dirtyCache != null && dirtyId >= 0) {
+                            dirtyCache.projectionMatrix = batch.projectionMatrix
+                            dirtyCache.transformMatrix = terrainCacheTransform
+                            dirtyCache.begin()
+                            dirtyCache.draw(dirtyId)
+                            dirtyCache.end()
+                        }
+                    }
+                }
+            }
             batch.begin()
             batch.color = Color.WHITE
             if (hasFog && fogMaskSync.viewportNeedsFogOverlay(cMinX, cMaxX, cMinY, cMaxY)) {
@@ -562,6 +783,20 @@ internal class TerrainCacheRenderer(
         terrainSpriteCache?.let { sc ->
             try { sc.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
+        for (dc in dirtyChunkCaches) {
+            dc?.let {
+                try { it.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+            }
+        }
+        dirtyChunkCaches = emptyArray()
+        dirtyChunkIds = IntArray(0)
+        effectiveVisualLayers = null
+        lastAppliedTileDeltaRevision = 0L
+        lastAppliedTileDeltaCount = 0
+        lastAppliedKnowledgeRevision = -1L
+        appliedTileDeltas.clear()
+        dirtyChunkRebuildCount = 0
+        lastRebuiltDirtyChunks = emptySet()
         terrainSpriteCache = null
         terrainCacheBuilt = false
         terrainChunkIds = IntArray(0)

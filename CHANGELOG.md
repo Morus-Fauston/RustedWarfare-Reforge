@@ -1,5 +1,126 @@
 # Changelog
 
+## v0.11.14 (2026-12-26 00:25)
+
+### 新增
+
+- **两张官方纯自有可玩样板 `.map` 关卡（`dual_front_transfer.map` / `corridor_breakthrough.map`）**：
+  - **双界前线（`dual_front_transfer.map`）**：包含地表主战区与 `wake_on_enter` 地下掩体双子世界、4 端口双向条状矩形地图对象与 `on enter` 驱动的源-目标矩形 `tp`（相对比例队形保持 + 默认 `3` 格迟滞死区防乒乓）、`on transfer_arrive` 跨图唤醒提示、单源导出三层 `defs/{std,mods/reforge_core,map_objects}.rwh` 以及自定义子模块 `scripts/transfer_ops.{rwh,rwcmd}` 双向契约示范。
+  - **破障长廊（`corridor_breakthrough.map`）**：包含 `N` 字形凹多边形禁空走廊与开局局部 `initialZones`、`on area_hold` 占领信标触发 `zone unlock` 唤醒东岸休眠守军与 `tile set` 动态架桥、`-3 -> -2` 被动中立哨站小队受击按 `neutral_group` 成组转敌、`Xoroshiro128++` `rand.point` 援军刷新与 `order attack-move` 进攻、`rule protect_remove` 关键单位保护，以及双模富文本 `Text Display`（顶中计分板原地刷新、左上 `objective` 任务推进、世界路牌原地替换与阶段横幅）。
+- **官方样板地图选图目录接入与随包内置**：将两张官方 `.map` 随客户端内置资源打包并统一挂载至 `OutGameMapCatalog`（遭遇战与自由沙盒均可见，按 `packageId` 去重、锁内缓存避免重复解析与无锁写竞争，玩家导入自定义地图后仍保持可见且自带构成主义预览图，`defaultEntry()` 保持优先预选常规遭遇战图且内置包加载不虚增 `.tmx` 懒加载计数），退出清理复用 `TilesetAtlasResolver.clearExtractedCache()` 保持临时目录零残留。
+
+### 修复
+
+- **非默认主子世界单位绑定与跨子世界导航读档校验**：
+  - 修复 `SandboxLoader` 与 `MatchSaves` 加载 `defaultWorld != "main"` 的 `.map` 包时未同步将 `worldId` 为空或旧默认值的初始单位显式重绑定至 `pkg.defaultWorldId` 的问题。
+  - 修复 `StateReader.readMapIdentity()` 硬编码比对主世界地形哈希导致非默认子世界在发生寻路缓存后读取 `RWRESAVE v3` 存档误报 `Map terrain changed` 的缺陷，改为优先按当前活动子世界地形哈希校验并保留防篡改拒绝守卫。
+
+### 技术
+
+- **全栈端到端脚本回归与视觉验证**：新增并向公开测试套件登记两张官方 `.map` 的核心端到端测试（实证双向条状 `tp` 相对队形、`3` 格死区防乒乓与驶离回传、中立成组激怒、动态开图与架桥、`RWRESAVE v3` 恢复及 `.rwrereplay v2` 从第 `0` 拍与锚点全链路零脚本帧膨胀位级同轨）、客户端目录与开局测试（同步更新既有目录与全 AI 观战结算音效回归适配官方样板并存与观战硬锁），以及桌面真 OpenGL 选图页与双关卡全流程实渲染抓图核验；同步 5 处单源版本号消费者至 `v0.11.14`，保持寻路核心零改动与 6 模块静态检查零警告；Android 物理真机复杂多子图脚本长局触控手感仍待人工抽检。
+
+---
+
+## v0.11.13 (2026-12-25 23:09)
+
+### 新增
+
+- **原生单位形心纯有理跨界位图差分器（`ScriptBusState` / `ScriptStepBus`）**：在 Kotlin 核心层按脚本实际监听区域预分配“监听区域 × 槽位”驻留位图（`LongArray`）与 `area_hold / area_clear` 模拟步计数器，所有区域进出判定以单位形心坐标对 `rect`、`circle`、`ellipse`、`polygon` 执行纯有理几何比较（零三角函数、零开方）。深度联动步末跨图邮箱默认 `3` 格空间迟滞死区（回传锁内落地单位不产生重入激发），并在跨子世界 `tp` 触发 `rebuildSlots` 后即时按 `objectId` 重映射旁观单位位图且挂起离境记录；百单位在监听区域内持续驻留时保持稳态 `0 B/step` 堆分配与零字节码解释开销，同拍多单位离境按 `objectId` 原地升序派发确保跨存读档完全一致。
+- **5 类 12 项触发器四段式单步权威总线与 `/trigger` 联调原语**：
+  - 将脚本总线正式接入单/多子世界 `SimulationStepRunner` 四段式单步握手：① 第 `0` 拍常规步进前执行一次 `on start`（并即时结算开局队列中的 `zone` / `tile` 变更）；② 各活跃子世界物理/战斗步进与迟滞锁刷新后、步末邮箱结算前，按确定性顺序派发时钟（`after`、`every [warmup=...]`）、空间差分（`on enter / leave / area_hold / area_clear [ticks]`）、产线战斗（`on unit_born`、`on unit_damaged [below_hp=<pct>%]` 首次边沿、`on unit_died` 精准区分真实死亡与静默 `remove`）、经济淘汰（`on credits_reach`、`on player_eliminated`）及 `emit` 入队的 `on signal`；③ 步末原子结算 `tp`（每单位单拍最多移交 `1` 次）、`zone` 与 `tile set` 后，在视野重算前共享当拍剩余配额立即派发 `on transfer_arrive`（其内二次 `tp` 自动排入下一拍，杜绝同拍跨图乒乓）；④ 终局首拍共享剩余配额触发唯一一次 `on end`。
+  - 正式实装 `/trigger <list | fire | enable | disable> [triggerId]` 开发者联调原语并移除所有遗留前沿桩；人工控制台命令正常入录回放，而脚本每拍自动触发的原语产生 `0` 条 `.rwrereplay` 外部动作帧；同时支持 `state <name>: unit = null` 持久世代实体句柄声明。
+- **`RWRESAVE FORMAT = 3` 与 `.rwrereplay FORMAT = 2` 全动态玩法状态跨进程位级同轨**：
+  - 将各子世界多层视觉 GID + 打包语义位稀疏 `Tile Delta`（原地替换旧占位槽，读档原样重建瓦片与通行补丁）、双模 `WorldText` / `ScreenText` 与 `objective` 有序表、单位脚本侧车（`tags`、`neutralGroup`、`below_hp` 已触发位）、动态规则表（`ally` 读档同步刷新各子世界空间索引与阵营缓存、`disableAi`、`forbid_build`、`protect_remove`）、回滚安全的 `StepState.scriptSpawnSequence`、`16 Bytes` `mapLogicRng`、VM 持久 `state`（`UnitVal` 按 `(unitId, objectId)` 序列化并在 `rebuildSlots` 后重绑新世代槽位）与 `FAULTED_SUSPENDED` 及事件总线计时器/驻留位图/离境队列完整纳入 `RWRESAVE FORMAT = 3`，并补齐数组界检、类型匹配、有限数与非负反恶意载荷校验。
+  - 升级 `ReplayRecorder` 与 `EmbeddedTerrain`：将规范化 `entryScript` 及按相对路径排序的全部 `scripts/**/*.rwcmd`（及校验安全路径后的模块源码）纳入 `RWRE-MAP-CONTENT-V2` 权威哈希与剥离私有 `.png` 后的轻量内联 `.map` ZIP 载荷（含脚本单子世界地图不再走纯地形单图短路），同步衔接客户端读档、选图与回放启动，确保无外部地图目录的独立跨进程回放与中间关键帧秒跳 100% 逐拍位级全等。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.13`，保持寻路核心零改动、全仓生产文件行数合规与 6 模块静态检查零警告；已完成 5 类 12 项触发器与四段式握手、百单位区域驻留稳态 `0 B/step`、跨图 `tp` `rebuildSlots` 位图重映射、`CandidateStep` 回滚、动态 `ally` 读档同轨、畸形存档拒绝、`RWRESAVE v3` 与剥离内联 `.rwrereplay v2` 全动态状态跨进程位级同轨及 5 项漏字段故障注入验证，以及既有存读档/回放与双模块 Android API 26 字节码守卫回归；面向选图游玩的官方可玩样板 `.map` 关卡、真机/桌面渲染验收与双端成包将在后续版本收口。
+
+---
+
+## v0.11.12 (2026-12-25 22:22)
+
+### 新增
+
+- **`Xoroshiro128++` 物理隔离地图逻辑随机流（`MapLogicRng`）与 `rand.*` 制图套件**：实装纯 64-bit 位运算 `Xoroshiro128++`（由对局根种子经 `SplitMix64` 派生 16 字节 `(s0, s1)` 状态，随步状态回滚安全复制，与战略 AI 及客户端视听随机流 100% 物理隔离，零 `java.util.Random` / `Math.random()` 调用）。移除旧随机选择器临时桩，使 `@e[..., sort=random]` 与 `rand.int / rand.float / rand.chance / rand.pick / rand.point(@区域, passable=land|water|hover|air)` 共用同一随机流；`rand.point` 同步多子世界挂载态，结合 `PlayableZoneMask`、地形通行阻挡与 `BuildingTerrain` 多格建筑真实占格执行有界重抽与确定性扫描回退（无合法点返回空而不死循环）。
+- **`.rwcmd` 定额字节码虚拟机（`RwcmdVirtualMachine`）与世代空安全实体句柄（`ScriptUnitHandle`）**：
+  - 预分配定长操作数栈、调用帧数组与局部槽位池（非触发拍零堆分配），托管可回滚持久 `state` 表，直接调用 6 域 `WorldPrimitives` 原语并保持脚本动作 100% 免录 `.rwrereplay` 外部动作帧；支持预分段富文本防注入透传（仅正文槽位按字面量填入动态变量，兼容无引号选项插值与单行净化）。
+  - 实装依托 `UnitSlots.slotGeneration` 与唯一出生 `objectId` 双重校验的世代空安全句柄：同子世界 $O(1)$ 快径解析、跨子图 `tp` 移交后按 `(unitId, objectId)` 自动重绑；原单位阵亡或被 `remove` 后即便其槽位已被新单位复用，旧句柄 `is_alive(u)` 亦返回 `false`，且针对该失效句柄的修改原语全部安全降级为确定性 No-op 并递增跳过计数，绝不误伤新单位。
+- **单步 `16,384` 配额看门狗零克隆原子中止（`FAULTED_SUSPENDED`）**：单模拟步内全部触发器与过程调用共享 `16,384` 条字节码指令预算；一旦配额触顶、整数/浮点除零、数学函数遇非有限值或栈帧越界，虚拟机在当前故障指令边界立即原子中止后续指令（不深拷贝整世界，保留前置合法原语生效），清空调用栈并将本局脚本引擎永久置为 `FAULTED_SUSPENDED`，向对局消息流推送一次性精确 `<scriptFile>:<line>` 告警，权威物理模拟与客户端继续正常推进。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.12`，保持寻路核心零改动、全仓生产文件行数合规与 6 模块静态检查零告警；已完成 `Xoroshiro128++` 隔离与多格建筑选点、世代句柄跨图重绑与槽位复用 No-op、单步 `16,384` 配额与除零/非有限熔断、富文本正文槽位防注入及双模块 Android API 26 字节码常量池守卫验证；5 类 12 项触发器单步总线与 `RWRESAVE v3` / `.rwrereplay v2` 全状态同轨将在后续版本接入。
+
+---
+
+## v0.11.11 (2026-12-25 21:55)
+
+### 新增
+
+- **纯 Kotlin `.rwcmd` 词法/递归下降编译器前端与不可变扁平字节码（`core.sim.script`）**：零第三方脚本引擎与零运行期反射，支持 `{ ... }` 花括号分块、换行/分号分句、`#` 与 `//` 注释、`use` 包内模块导入、`state <name>: <int|float|bool|string> = <literal>` 显式持久状态、`[export] proc` 无递归子过程以及 5 类全部触发器事件头（含 `after` / `every [warmup=...]`，时间字面量按 `60 ticks = 1s` 在编译期折算为精确正整数步数）。块内支持 `let`（内层同名遮蔽分配独立槽位不覆写外层）、`set =/+=/-=`、`if / else if / else`、`for u in @e[...]`、`emit`、`return`、算术逻辑表达式、内置查询/随机函数及 6 域 `WorldPrimitives` 同源动作命令（`$var`、`$(expr)` 与预分段安全富文本字符串内插），产出附带 1:1 `<file>:<line>:<col>` 行号表与全字段确定性内容哈希的不可变 `CompiledMapScript` 并挂载于 `LoadedMapPackage` 与 `Scenario`。
+- **加载编译期静态强校验与全包无递归调用图守卫**：地图包加载期若声明 `entryScript` 即自动编译校验——`@[world:]对象` 对照各子世界 `objects.json` 校验存在性、唯一性、几何类别与静态属性；命令与富文本经 `WorldPrimitiveParser` 与 `RichTextParser(strict = true)` 严格校验；构建全包 `use` 依赖图拦截路径越界与循环导入，构建全包 `proc` 调用图硬拒绝直接与间接递归环，所有诊断精确到 `<file>:<line>:<col>`。
+- **`.rwh` 三层单源接口声明导出器（含 CLI）与渐进式 `<module>.rwh` 双向契约**：新增 `WorldPrimitiveRegistry` 单源命令签名表（与解析器双向零漂移守卫）及 `RwhExporter` / `RwhExportCli`，一键确定性导出 `defs/std.rwh`、`defs/mods/<mod_id>.rwh` 与 `defs/map_objects.rwh`（采用 Android API 26 原生文件写入接口；发布态 `.map` 删除 `defs/` 零影响加载）。对用户拆分的 `scripts/<module>.rwcmd` 落地渐进契约：存在同路径 `.rwh` 时严格校验全部公开 `proc` 实现、参数签名及 `signal` 发射一致性且外部仅可见 `.rwh` 导出符号，缺失 `.rwh` 时自动轻导入 `export proc`。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.11`，保持寻路核心零改动、全仓生产文件行数合规与 6 模块静态检查零警告；已完成 `.rwcmd` 全语法编译、静态红例拦截、局部遮蔽槽位隔离、`.rwh` 三层单源导出与渐进契约单测，并同步通过双模块 Android API 26 字节码常量池守卫；字节码虚拟机运行期执行与触发器总线将在后续版本交付。
+
+---
+
+## v0.11.10 (2026-12-25 21:24)
+
+### 新增
+
+- **预分段防注入富文本解析与零离屏 FBO 渲染（`RichTextParser` / `RichTextRenderer`）**：在核心层实装独立预分段富文本解析器，支持 `[red|green|gold|cyan|gray|white]`、`[#RRGGBB]`、`[b]`、`[i]`、`[r]`/`[/]` 与 `[[` 字面量转义，提供严格模式精确字符偏移报错与先分段后变量替换接口（代入值绝不二次解析，彻底杜绝样式标签注入）。客户端全程保持 LibGDX `BitmapFontData.markupEnabled = false`，在零离屏 `FrameBuffer` 下通过粗体字库或轻量双绘叠加呈现 `[b]`、通过复用 `BitmapFontCache` 几何顶点斜切呈现 `[i]`（自动感知动态分页字库扩页并按块宽截断防溢出），并统一承接世界文本、屏幕文本、顶部战术横幅、任务目标与消息流富文本渲染（普通系统播报保持纯文本零二次解析）。
+- **双模文本展示原语（`text world` / `text screen`）与 `objective` 同源 HUD 排版**：
+  - **世界空间文本（`WorldText`）**：支持在 `@[world:]对象` 或指定坐标创建、就地更新与按 ID / `*` 清除世界文本（每子世界上限 `256` 条、单条上限 `512` 字符 / `8` 行），自动合并地图静态 `kind = "text"` 对象与动态覆写/墓碑；锁区（未解锁 `PlayableZoneMask`）内强制隐藏，`visibility = fog` 按仓库三元迷雾可见性裁剪而 `always` 跨迷雾可见；渲染器跟随镜头缩放并钳制可读像素下限，无文本对局保持零额外 draw call。
+  - **屏幕锚点文本（`ScreenText`）与统一任务目标区**：支持 `top_left / top_center / top_right / center / bottom_center` 五锚点就地更新（全局上限 `32` 条、单锚点上限 `8` 条、按受众隔离与优先级排序），更新不滚入左下消息流；新 `HudScreenTextOverlay` 正式接管并退场旧 `objective` 纯文本预览，将其固定于 `top_left` 顶部同源排版，自动避让非对称刘海安全区（`DisplaySafeInsets`）、顶部多子图栏、战术横幅与右侧 HUD 侧栏。
+- **地图包脚本静态扫描与开局生僻汉字预热**：扩展地图包读取器安全收集 `scripts/**/*.rwcmd` 与 `.rwh` 文本（白名单扩展名、防路径穿越/软链与文件大小上限）并挂载于默认子世界地图定义；开局 `preloadMatchFonts` 静态汇总全子图 `objects.json` 文本属性与 `.rwcmd` 字符串字面量中的非 ASCII 字符提前预热动态字库，消除局内生僻汉字缺字豆腐块。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.10`，保持寻路核心与主题定义零改动，全仓生产文件行数及 6 模块静态检查零告警；已完成核心与客户端富文本/防注入/双模文本/预热/布局单测与回归、Android API 26 字节码常量池守卫及桌面真 OpenGL 迷雾裁剪、缩放钳制、五锚点刘海避让与粗斜体/生僻字/防注入实渲染核验；文本表跨进程存读档持久化将在后续版本补齐。
+
+---
+
+## v0.11.9 (2026-12-25 19:50)
+
+### 新增
+
+- **权威集群战术委托（`order`）、动态外交（`ally`）与运行期规则开关（`rule`）**：在世界原语层实装 `order <selector> <move|attack-move|patrol|guard|stop>`，按单位驻留子世界与归属分组复用权威指令派发与共享流场（跨子世界选择器绝不向异图单位注入非法坐标，动作序号纳入步状态托管以保障跨会话逐比特确定性）；支持运行期通过 `ally` 动态切换席位或队伍同盟/敌对关系（即时失效队伍缓存与友军武器锁定，并刷新共享视野与 AI 动态视图），以及通过 `rule disableAi` 开关指定席位 AI、通过 `rule forbid_build` 在权威建造/蓝图/重建/生产/升级与客户端建造选单中同步禁用指定兵种或建筑类型。
+- **免裸 GID 多层动态地块替换（`tile set`）、三档刚核冲突策略与局部 `32×32` 脏块刷新**：支持按 `<tileset>:<localId|col,row>` 或 `clear` 修改 `ground / details / details2 / items` 图层并自动重烘焙 10-bit 通行与矿池语义（同时支持 `semantics=` 显式覆写）。内置三档刚核冲突原子策略：默认 `on_conflict=reject` 遇非空军存活单位或建筑刚核冲突即整批零跳格拒绝；`on_conflict=push` 在校核完整碰撞半径覆格合法后将受阻可移动单位推离至紧邻合法格（压住静态建筑仍原子拒绝）；`on_conflict=destroy` 完成改地块并对陷入新阻挡格的非空军单位执行标准战斗摧毁。变更写入子世界稀疏瓦片补丁表，步末原子更新地形并递增 `terrainRevision`（自动重算流场、蓝图合法性与迷雾地形知识）；客户端按已应用稀疏差量在零离屏 FBO 下仅局部重建受影响的 `32×32` `SpriteCache` 脏块并增量重绘小地图（支持迷雾下延迟探索揭雾后增量同步，常态未改地块对局保持零额外缓存开销）。
+- **三维平滑跨子图镜头（`camera`）、双通道消息（`msg`）、任务目标表（`objective`）与终局裁决（`outcome`）**：升级 `OfflineCameraMotion` 与 `OfflineCameraController` 支持 `(worldId, x, y, zoom, durationTicks)` 三维平滑插值与运行期懒激活同步，支持直接激活 `kind = "camera"` 地图对象并读取其 `zoom` / `transitionTicks` 属性，跨子世界自动切换获准观察玩家的焦点子世界，玩家手动推镜或缩放即刻平滑接管，`follow` 严格受迷雾可见性约束绝不泄露隐藏敌军坐标。新增 `msg`（`feed` 推入左下角对局消息流、`banner` 在顶部多子图栏下方渲染带淡出的零 FBO 瞬时战术横幅并随会话切换自动复位防吞消息）、`objective` 有序权威状态表（附纯文本最小左上角预览，完整双模文本展示与富文本排版将在后续版本接入）以及 `outcome <victory|defeat|draw>` 直接触发终局裁决与结算面板。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.9`，保持寻路核心零改动与全仓生产文件行数及 6 模块静态检查合规。新增并登记核心战术委托/外交/动态地块/终局裁决与客户端三维镜头/横幅/迷雾增量小地图单测，已完成核心与客户端定向回归、Android API 26 字节码常量池守卫及桌面真 OpenGL 炸桥脏块、跨子图三维运镜与顶部战术横幅实渲染核验；动态地块与规则表的跨进程存读档持久化将在后续版本闭合。
+
+---
+
+## v0.11.8 (2026-12-25 18:43)
+
+### 新增
+
+- **一核双壳权威世界原语底座（`WorldPrimitives`）与防双录边界**：在核心模拟层建立纯内核类型化世界原语引擎与统一指令解析器，供局内 `/` 开发者控制台（经本地沙盒宿主排队并记入 `.rwrereplay`）与权威脚本通道（步内直调且不写入外部录像动作帧）共享同一套执行语义；同步补齐排队新原语在检查点存读档与录像锚点快照中的往返恢复支持。
+- **`@[world:]对象`、`@e[...]` 确定性目标选择器、零膨胀稀疏侧车与 `remove` 动态保护**：支持按子世界、空间几何对象（`WorldSpatialIndex` 包围盒粗筛加纯有理精筛）、归属、兵种与运行时脚本 `tag` 过滤并按 `birth / nearest / furthest / lowest_hp / random` 确定性排序截断（跳过未解锁战区休眠、已死亡、运载舱内及附着子模块单位）。在步状态中维护稳态零分配且支持候选步原子回滚的稀疏脚本元数据侧车（`MutableUnit` 维持 `35` 实例字段零新增），扩展 `spawn`（支持 `@区域` 合法落点、`hp_ratio`、`tag`、`neutral_group`）、`destroy`、`remove`（静默抹除零残骸、清理挂载/运载/锁定引用并实时执行 `rule protect_remove` 动态保护谓词跳过计数）、`damage / heal / health`、`owner`、`tag` 与 `@e[...]` 批量 `tp`。
+- **一等无控制者被动中立（`neutral_passive` / `-3`）与敌对中立（`neutral_hostile` / `-2`）体系**：内置按需生效且不计入常规参战胜负支点的双态中立关系（战略 AI 宏观锚点扫描自动忽略 `-3`）。被动中立单位不主动索敌攻击且不可自动同化，对常规玩家可作为合法攻击目标；受到有明确攻击源的直接弹体、光束、范围溅射或带 `source=` 的伤害命中（含护盾/护甲抵消为 `0` 伤与致死命中）后，按单体或跨子世界同一 `neutral_group` 全部存活被动成员原子转为 `neutral_hostile (-2)` 并自动索敌还击，转换后不自动恢复，且已阵亡或已改归属旧成员不受后续激怒影响。
+
+### 修复
+
+- **普通遭遇战与正式包对局开发者模式 `/` 控制台双层锁权一致化**：修复进程级 `--development` 与对局级 `developerMode` 混用问题——未开启对局开发者模式且非自由沙盒的普通遭遇战、纯全 AI 观战局与只读录像回放中，无论是否携带 `--development` 均强制禁用部署能力并在客户端控制台入口与核心 `OfflineSandboxHost.submit` 双层硬拒绝；正式发布配置（`development = false`）开启对局开发者模式或进入自由沙盒时可正常打开并提交 `/` 控制台指令。
+
+### 文档
+
+- **领域术语与仓库协作边界同步**：在 `CONTEXT.md` 补充「被动中立」与「敌对中立」术语定义，并在 `AGENTS.md` 同步非私仓阶段分支提交与推送规则。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.8`，将 `MutableUnit` 实例字段门禁收紧至 `<= 35`。新增并登记核心世界原语/中立关系与客户端双层锁权单测，已完成核心/客户端定向与多子图存读档回归、Android API 26 字节码常量池守卫及 6 模块静态检查；动态地块、三维镜头与双模文本展示将在后续版本交付。
+
+---
+
 ## v0.11.7 (2026-12-25 07:53)
 
 ### 修复

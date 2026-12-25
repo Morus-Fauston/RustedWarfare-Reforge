@@ -125,6 +125,7 @@ internal class SimulationStepRunner(
         context.incrementCombatFrame()
         context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
         deploy()
+        if (step.stepIndex == 0L) context.scriptBus.onBeforeStepZero(context, rootScenario, step.stepIndex)
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
         val swMap = checkNotNull(candidate.state.subWorlds)
         val actionsByWorld = LinkedHashMap<String, MutableList<Action>>(rootScenario.subWorlds.size * 2)
@@ -178,6 +179,7 @@ internal class SimulationStepRunner(
                 SubWorldStateMount.syncFrom(candidate.state, slot)
             }
             EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
+            context.scriptBus.onPostPhysicsPreMailbox(context, rootScenario, step.stepIndex)
             candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, rootScenario)
             val settlement = EndOfTickTransferMailbox.settleAll(
                 context = context,
@@ -188,9 +190,19 @@ internal class SimulationStepRunner(
             )
             candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
             val zoneAffectedWorlds = PlayableZoneRuntime.settlePendingMutations(context, candidate.state, rootScenario)
-            val allReStageWorlds = LinkedHashSet<String>(settlement.affectedWorldIds.size + zoneAffectedWorlds.size)
+            val tileAffectedWorlds = com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
+                context, candidate.state, rootScenario,
+            )
+            context.scriptBus.onPostMailboxSettlement(context, rootScenario, settlement.arrivals, step.stepIndex)
+            val allReStageWorlds = LinkedHashSet<String>(
+                settlement.affectedWorldIds.size + zoneAffectedWorlds.size + tileAffectedWorlds.size,
+            )
             allReStageWorlds.addAll(settlement.affectedWorldIds)
             allReStageWorlds.addAll(zoneAffectedWorlds)
+            allReStageWorlds.addAll(tileAffectedWorlds)
+            if (rootScenario.compiledScript != null) {
+                for (sw in rootScenario.subWorlds) if (swMap[sw.worldId]?.awake == true) allReStageWorlds.add(sw.worldId)
+            }
             for (affectedWid in allReStageWorlds) {
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
@@ -209,6 +221,7 @@ internal class SimulationStepRunner(
             }
             context.subWorldCoordinator.mount(rootScenario.defaultWorldId)
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+            context.scriptBus.onStepEndOutcomeCheck(context, rootScenario, step.stepIndex)
             if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
             return null
         } finally {
@@ -228,6 +241,8 @@ internal class SimulationStepRunner(
         context.incrementCombatFrame()
         context.currentStepState.actionClock = (context.currentStepState.actionClock.toFloat() + step.delta.toFloat() * 16.666666f).toInt()
         deploy()
+        val hasScript = currentScenario.compiledScript != null
+        if (hasScript && step.stepIndex == 0L) context.scriptBus.onBeforeStepZero(context, currentScenario, step.stepIndex)
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
         var effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
         stepSingleMountedWorld(
@@ -236,13 +251,18 @@ internal class SimulationStepRunner(
             step = step,
             actions = actions,
             prof = prof,
-            evaluateGlobalMatchRules = true,
+            evaluateGlobalMatchRules = !hasScript,
         )
+        if (hasScript) {
+            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
+            context.scriptBus.onPostPhysicsPreMailbox(context, currentScenario, step.stepIndex)
+        }
+        var arrivals = emptyList<TransferArrivalRecord>()
         if (candidate.state.transferHysteresisLocks.isNotEmpty() ||
             candidate.state.regionTransferLinks.isNotEmpty() ||
             candidate.state.pendingTransfers.isNotEmpty()
         ) {
-            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
+            if (!hasScript) EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
             candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, effectiveScenario)
             val settlement = EndOfTickTransferMailbox.settleAll(
                 context = context,
@@ -252,10 +272,23 @@ internal class SimulationStepRunner(
                 planningRollback = candidate.planningRollback,
             )
             candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
+            arrivals = settlement.arrivals
         }
         if (candidate.state.pendingZoneMutations.isNotEmpty()) {
             PlayableZoneRuntime.settlePendingMutations(context, candidate.state, currentScenario)
             effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
+        }
+        if (candidate.state.pendingTileMutations.isNotEmpty()) {
+            com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
+                context, candidate.state, currentScenario,
+            )
+            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
+        }
+        if (hasScript) {
+            context.scriptBus.onPostMailboxSettlement(context, currentScenario, arrivals, step.stepIndex)
+            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
+            context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
+            context.scriptBus.onStepEndOutcomeCheck(context, currentScenario, step.stepIndex)
         }
         val visionMark = if (prof != null) System.nanoTime() else 0L
         val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()

@@ -23,7 +23,7 @@ import com.rustedwarfare.reforge.client.session.*
  * (`ENG-P024-006`).
  */
 internal class InGameHudOverlay(
-    private val skin: Skin,
+    internal val skin: Skin,
     private val fontsProvider: () -> UiFontSet?,
     private val fallbackFontProvider: () -> BitmapFont,
     unitIconProvider: (String) -> TextureRegion?,
@@ -39,6 +39,9 @@ internal class InGameHudOverlay(
     private var snapshot: HudSnapshot? = null
     private var notices: List<HudNoticeItem> = emptyList()
     private var cameraFollowing: Boolean = false
+    internal val tacticalBannerOverlay: HudTacticalBannerOverlay = HudTacticalBannerOverlay()
+    internal val screenTextOverlay: HudScreenTextOverlay = HudScreenTextOverlay()
+    private var tacticalBannerMultiWorld: Boolean = false
     private var stageW: Float = 960f
     private var stageH: Float = 640f
     private var minimapWellH: Float = 148f
@@ -797,9 +800,32 @@ internal class InGameHudOverlay(
             if (snap.isAllAiSpectator) {
                 spectatorChrome.draw(modalRenderer, batch, white, snap, parentAlpha, stage)
             }
+            val bold = fontsProvider()?.keyBold
+            val bannerOffset = tacticalBannerOverlay.draw(
+                batch, white, bodyFont(), bold, themeProvider.currentTheme(),
+                stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, parentAlpha,
+            )
+            screenTextOverlay.draw(
+                batch, white, bodyFont(), bold, themeProvider.currentTheme(),
+                stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, bannerOffset, parentAlpha,
+            )
         }
 
         batch.packedColor = origColor
+    }
+
+    internal fun syncTacticalBanner(
+        deltaSeconds: Float,
+        messages: List<com.rustedwarfare.reforge.core.sim.AuthoritativeMessageObservation>,
+        objectives: List<com.rustedwarfare.reforge.core.sim.ObjectiveEntry>,
+        messageStreamState: MatchMessageStreamState,
+        isMultiWorld: Boolean,
+        sessionIdentity: Int = 0,
+        screenTexts: List<com.rustedwarfare.reforge.core.sim.ScreenTextObservation> = emptyList(),
+    ) {
+        tacticalBannerMultiWorld = isMultiWorld
+        tacticalBannerOverlay.sync(deltaSeconds, messages, objectives, messageStreamState, sessionIdentity)
+        screenTextOverlay.sync(objectives, screenTexts)
     }
 
     fun drawModalLayer(batch: Batch, parentAlpha: Float) {

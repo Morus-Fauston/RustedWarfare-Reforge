@@ -100,6 +100,8 @@ class SimulationContext internal constructor(
     internal val commands = CommandDispatcher(this)
     internal val tacticalTasks = TacticalTaskDriver(this)
     internal val sandboxCommands = SandboxCommandExecutor(this)
+    internal val worldPrimitives = com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitives(this)
+    internal val scriptBus = com.rustedwarfare.reforge.core.sim.script.ScriptStepBus()
     internal val aiSession = AiSessionHost(this)
     internal val observations = WorldObservationBuilder(this)
     internal val movementPlanning = MovementPlanningCoordinator(this)
@@ -544,7 +546,7 @@ class SimulationContext internal constructor(
     internal var recorder: com.rustedwarfare.reforge.core.sim.replay.ReplayRecorder? = null
     internal var isReplayWorld = false
     internal var feedingReplay = false
-    private var advancing = false
+    internal var advancing = false
     internal val readOnlyInput get() = isReplayWorld && !advancing && !feedingReplay
     internal val externalRecorder get() = if (advancing) null else recorder
 
@@ -618,8 +620,8 @@ class SimulationContext internal constructor(
 
     internal fun isCurrentSandboxWorld(handle: WorldHandle): Boolean = !closed && activeWorld === handle
 
-    internal fun validateSandboxSpawn(command: SandboxCommand.Spawn, generation: Long, sequence: Long): SimulationError? =
-        sandboxCommands.validateSandboxSpawn(command, generation, sequence)
+    internal fun validateSandboxSpawn(command: SandboxCommand.Spawn, generation: Long, sequence: Long, targetSubWorldId: String? = null): SimulationError? =
+        sandboxCommands.validateSandboxSpawn(command, generation, sequence, targetSubWorldId)
 
     internal fun advanceSandbox(
         step: Step,
@@ -737,6 +739,7 @@ class SimulationContext internal constructor(
         val teamByPlayerId = normalizedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
         val strictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         matchRules.resetCaches()
+        worldPrimitives.resetSessionCounters()
         matchRules.initializeMatchRuntime(normalizedScenario)
         aiSession.onWorldInitializing(normalizedScenario)
         stepRunner.clearStepBoardingIndex()

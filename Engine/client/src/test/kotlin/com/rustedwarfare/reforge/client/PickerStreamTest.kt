@@ -106,7 +106,8 @@ class PickerStreamTest {
             val bytes = checkNotNull(javaClass.getResourceAsStream("/maps/skirmish/$name.tmx")).use { it.readBytes() }
             java.nio.file.Files.write(tmx, bytes)
         }
-        fun entry() = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, root, null).single()
+        fun entry() = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, root, null)
+            .single { !it.id.startsWith("official:") }
         try {
             replace("river_crossing")
             OutGameMapCatalog.invalidateCache()

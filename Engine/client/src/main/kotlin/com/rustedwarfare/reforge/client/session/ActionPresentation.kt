@@ -364,7 +364,9 @@ internal class ActionCatalogue(
         } else null
 
         val out = ArrayList<ProductionActionView>(unitTypeIds.size)
+        val forbidden = view.forbiddenBuildTypes
         for (type in unitTypeIds) {
+            if (type in forbidden) continue
             val base = checkNotNull(production[type])
             val effRate = base.rate * speedMul
             val durSec = 1.0 / effRate / 60.0
@@ -445,7 +447,7 @@ internal class ActionCatalogue(
         val slotPage = ownPrimary?.attachmentOverview?.selectedSlot != null
         val buildings = if (ownPrimary == null || slotPage) emptyList()
         else immutable(definitions.getValue(ownPrimary.typeId).builder?.buildingTypeIds.orEmpty()
-            .filter { nukesEnabled || definitions.getValue(it).nuclearSilo == null }
+            .filter { (nukesEnabled || definitions.getValue(it).nuclearSilo == null) && it !in view.forbiddenBuildTypes }
             .map { checkNotNull(construction[it]) })
         val nativeMaintenance = ownPrimary != null && ownPrimary.constructionProgress >= 1f && ownPrimary.carriedBy == null &&
             definitions.getValue(ownPrimary.typeId).let { definition ->
@@ -722,6 +724,7 @@ internal class ActionCatalogue(
             }
         }
         val profiles = if (sameTypeUpgradeable.isEmpty()) emptyList() else primaryDefForUpgrade?.upgrades?.actions.orEmpty()
+            .filter { it.targetTypeId !in view.forbiddenBuildTypes }
         val upgradeQueuesByUnitId = if (profiles.isEmpty()) emptyMap() else view.upgradeQueues.associateBy { it.unitId }
         val upgradeQueue = if (profiles.isEmpty()) null else upgradeQueuesByUnitId[primary]
         val upgrades = immutable(profiles.map { profile ->

@@ -329,7 +329,10 @@ internal class SkirmishLaunchConfig private constructor(
         }
     }
 
-    fun applyToSandboxOptions(base: SandboxOptions, allowSandboxDeployment: Boolean = false): SandboxOptions {
+    fun applyToSandboxOptions(
+        base: SandboxOptions,
+        allowSandboxDeployment: Boolean = moreRules.developerMode || isFreeSandbox,
+    ): SandboxOptions {
         val allAiSpectator = isAllAiSpectator
         val fixedLocalId = if (allAiSpectator) {
             null

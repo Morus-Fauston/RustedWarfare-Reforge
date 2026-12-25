@@ -141,7 +141,7 @@ internal class MatchLaunchCoordinator(
         if (launch.canEdit) {
             val updatedOpts = config.applyToSandboxOptions(
                 launch.configuration.options,
-                allowSandboxDeployment = config.isFreeSandbox || config.moreRules.developerMode || development,
+                allowSandboxDeployment = config.isFreeSandbox || config.moreRules.developerMode,
             )
             launch.configure(launch.configuration.copy(options = updatedOpts))
             outGameShell.syncBridgeOptions(updatedOpts)

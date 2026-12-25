@@ -81,7 +81,12 @@ class ReplayTape internal constructor(
 
     fun withEmbeddedScenario(scenario: Scenario): ReplayTape {
         require(matches(scenario)) { "Replay mapContentHash mismatch for scenario '${scenario.scenarioId}'" }
-        val payload = if (scenario.isMultiWorld || scenario.defaultWorldId != Scenario.DEFAULT_SUB_WORLD_ID) {
+        val needsStrippedPackage = scenario.isMultiWorld ||
+            scenario.defaultWorldId != Scenario.DEFAULT_SUB_WORLD_ID ||
+            scenario.scriptEntry != null ||
+            scenario.scriptSources.isNotEmpty() ||
+            scenario.compiledScript != null
+        val payload = if (needsStrippedPackage) {
             EmbeddedTerrain.encodeScenarioPackage(scenario)
         } else {
             EmbeddedTerrain.encode(scenario.map)

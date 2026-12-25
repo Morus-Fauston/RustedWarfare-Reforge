@@ -85,7 +85,7 @@ object TilesBinCodec {
         return result
     }
 
-    private fun bakeSingleCellSemantics(
+    fun bakeSingleCellSemantics(
         tileSets: List<TileSetDefinition>,
         groundRawGid: Int,
         itemRawGid: Int,
@@ -208,6 +208,36 @@ object TilesBinCodec {
         if (nativeLiquidCell) bits = bits or SEM_NATIVE_LIQUID_CELL
         if (cliffCell) bits = bits or SEM_CLIFF_CELL
         return bits.toShort()
+    }
+
+    /** Explicit 10-bit semantic override for `tile set ... semantics=<kind>` (`ENG-P040-002`). */
+    fun overrideSemanticsShort(kind: String): Short? = when (kind.trim().lowercase()) {
+        "land" -> packSemantics(
+            landBlocked = false, waterBlocked = true, hoverBlocked = false,
+            overCliffBlocked = false, overCliffWaterBlocked = false, resourcePool = false,
+            buildingBlocked = false, waterCell = false, nativeLiquidCell = false, cliffCell = false,
+        )
+        "water" -> packSemantics(
+            landBlocked = true, waterBlocked = false, hoverBlocked = false,
+            overCliffBlocked = true, overCliffWaterBlocked = false, resourcePool = false,
+            buildingBlocked = false, waterCell = true, nativeLiquidCell = true, cliffCell = false,
+        )
+        "cliff" -> packSemantics(
+            landBlocked = true, waterBlocked = true, hoverBlocked = true,
+            overCliffBlocked = false, overCliffWaterBlocked = false, resourcePool = false,
+            buildingBlocked = true, waterCell = false, nativeLiquidCell = false, cliffCell = true,
+        )
+        "blocked" -> packSemantics(
+            landBlocked = true, waterBlocked = true, hoverBlocked = true,
+            overCliffBlocked = true, overCliffWaterBlocked = true, resourcePool = false,
+            buildingBlocked = true, waterCell = false, nativeLiquidCell = false, cliffCell = false,
+        )
+        "resource_pool", "resource-pool", "pool" -> packSemantics(
+            landBlocked = false, waterBlocked = true, hoverBlocked = false,
+            overCliffBlocked = false, overCliffWaterBlocked = false, resourcePool = true,
+            buildingBlocked = false, waterCell = false, nativeLiquidCell = false, cliffCell = false,
+        )
+        else -> null
     }
 
     /** Deterministically encodes visual layers and pre-baked semantics into sparse `RWTM` `tiles.bin` bytes. */

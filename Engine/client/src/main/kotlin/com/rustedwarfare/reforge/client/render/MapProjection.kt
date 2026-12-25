@@ -207,6 +207,14 @@ class MapProjection internal constructor(
         smoothTargetZoom = camera.zoom
     }
 
+    /** Atomically sets camera center and clamped zoom for 3D scripted camera interpolation (`ENG-P040-002`). */
+    fun setCamera(center: Position, zoom: Double) {
+        if (!center.x.isFinite() || !center.y.isFinite() || !zoom.isFinite() || zoom <= 0.0) return
+        cancelSmoothZoom()
+        val clampedZoom = zoom.coerceIn(minZoom, maxZoom)
+        camera = MapCamera(clamp(center, clampedZoom), clampedZoom)
+    }
+
     /**
      * Queues a damped smooth zoom step anchored at ([uiX], [uiY]) (`ENG-P024-009`).
      * Subsequent frames converge via [stepSmoothZoom] while locking the world anchor under cursor.

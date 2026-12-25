@@ -101,6 +101,7 @@ internal class AiIntelAndThreatTracker(
 
         // Record/refresh visible hostile contacts into spatial buckets
         for (h in visibleHostiles) {
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(h.ownerPlayerId)) continue
             val hDef = defs[h.typeId] ?: continue
             val intro = context.unitIntrospections[h.typeId] ?: hDef.aiIntrospection()
             val valScore = max(100.0, intro.cost.toDouble())
@@ -199,7 +200,9 @@ internal class AiIntelAndThreatTracker(
 
         // Mark active hostile static spawn points as temporarily cleared when friendly units inspect them and find no enemies
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)) continue
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(pid) ||
+                !AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)
+            ) continue
             for (sp in pts) {
                 val spKey = reachability.contactBucketKey(sp)
                 val friendlyInspecting = ownAliveGrid.hasAnyWithinRadius(sp.x, sp.y, 170.0)
@@ -238,10 +241,15 @@ internal class AiIntelAndThreatTracker(
         }
 
         val primaryFront = visibleHostileBuildings
+            .filterNot { com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(it.ownerPlayerId) }
             .minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
-            ?: rememberedContacts.values.filter { it.isBuilding }
+            ?: rememberedContacts.values.filter {
+                it.isBuilding && it.ownerPlayerId?.let(com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats::isPassive) != true
+            }
                 .minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
-            ?: visibleHostiles.minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
+            ?: visibleHostiles
+                .filterNot { com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(it.ownerPlayerId) }
+                .minByOrNull { aiDistSq(it.position, homeAnchor) }?.position
             ?: unvisitedHostileSpawns(context, observation, homeAnchor).firstOrNull()
 
         val activeRememberedBuildings = rememberedContacts.values
@@ -404,7 +412,9 @@ internal class AiIntelAndThreatTracker(
         val w = observation?.mapWidthTiles ?: 0
         val h = observation?.mapHeightTiles ?: 0
         for ((pid, pts) in context.initialSpawnPointsByPlayer) {
-            if (!AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)) continue
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(pid) ||
+                !AiActiveHostileAnchors.isActiveHostilePlayer(context, observation, pid)
+            ) continue
             for (sp in pts) {
                 if (pz != null && tw > 0 && th > 0 && w > 0 && h > 0) {
                     val sc = AiDomainProfile.worldToCol(sp.x, tw, w)

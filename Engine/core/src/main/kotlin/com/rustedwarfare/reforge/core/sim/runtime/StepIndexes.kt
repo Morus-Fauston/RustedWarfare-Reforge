@@ -27,16 +27,37 @@ internal class OwnerBounds {
     private var players: List<Player> = emptyList()
     private var opponents = LongArray(0)
     private var present = 0L
+    private var unindexedHostileActive = false
+    private val unindexedHostileBox = DoubleArray(4)
+    private var passiveActive = false
+    private val passiveBox = DoubleArray(4)
 
     private fun indexOpponents(seats: List<Player>) {
         players = seats
         if (seats.size > Long.SIZE_BITS) return
         if (opponents.size < seats.size) opponents = LongArray(seats.size)
         for (i in seats.indices) {
+            val ownerId = seats[i].playerId
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(ownerId)) {
+                opponents[i] = 0L
+                continue
+            }
+            val isHostileNeutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(ownerId)
             val team = seats[i].teamId
             var mask = 0L
             for (j in seats.indices) {
-                if (i != j && (team == null || team != seats[j].teamId)) mask = mask or (1L shl j)
+                if (i == j) continue
+                val otherId = seats[j].playerId
+                if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(otherId)) continue
+                if (isHostileNeutral) {
+                    if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(otherId)) {
+                        mask = mask or (1L shl j)
+                    }
+                } else if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(otherId) ||
+                    team == null || team != seats[j].teamId
+                ) {
+                    mask = mask or (1L shl j)
+                }
             }
             opponents[i] = mask
         }
@@ -45,25 +66,84 @@ internal class OwnerBounds {
     fun begin(slots: UnitSlots, seats: List<Player>): Boolean {
         if (players !== seats) indexOpponents(seats)
         present = 0L
+        unindexedHostileActive = false
+        passiveActive = false
         active.begin(seats.size)
         if (boxes.size < seats.size * 4) boxes = DoubleArray(seats.size * 4)
         for (i in 0 until slots.limit) {
             val u = slots[i] ?: continue
-            if (u.alive && u.carriedBy == null && u.health != null) expand(slots.playerIndex(i), u.position)
+            if (u.alive && u.carriedBy == null && u.health != null) {
+                if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(u.ownerPlayerId)) {
+                    expandPassive(u.position)
+                }
+                val pi = slots.playerIndex(i)
+                if (pi >= 0) {
+                    expand(pi, u.position)
+                } else if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(u.ownerPlayerId)) {
+                    expandUnindexedHostile(u.position)
+                }
+            }
         }
-        var first = -1
+        var firstNonPassive = -1
         for (i in seats.indices) {
             if (i !in active) continue
-            if (first < 0) first = i
-            else if (seats[i].teamId == null || seats[i].teamId != seats[first].teamId) return true
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(seats[i].playerId)) continue
+            if (unindexedHostileActive && !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(seats[i].playerId)) {
+                return true
+            }
+            if (firstNonPassive < 0) firstNonPassive = i
+            else if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(seats[i].playerId) ||
+                com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(seats[firstNonPassive].playerId) ||
+                seats[i].teamId == null || seats[i].teamId != seats[firstNonPassive].teamId
+            ) return true
         }
         return false
     }
 
-    fun clear() { players = emptyList() }
+    fun clear() {
+        players = emptyList()
+        unindexedHostileActive = false
+        passiveActive = false
+    }
 
     fun expand(owner: String, pos: Position) {
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) {
+            expandPassive(pos)
+        }
         for (i in players.indices) if (players[i].playerId == owner) return expand(i, pos)
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
+            expandUnindexedHostile(pos)
+        }
+    }
+
+    private fun expandPassive(pos: Position) {
+        if (!passiveActive) {
+            passiveActive = true
+            passiveBox[0] = pos.x
+            passiveBox[1] = pos.x
+            passiveBox[2] = pos.y
+            passiveBox[3] = pos.y
+        } else {
+            if (pos.x < passiveBox[0]) passiveBox[0] = pos.x
+            if (pos.x > passiveBox[1]) passiveBox[1] = pos.x
+            if (pos.y < passiveBox[2]) passiveBox[2] = pos.y
+            if (pos.y > passiveBox[3]) passiveBox[3] = pos.y
+        }
+    }
+
+    private fun expandUnindexedHostile(pos: Position) {
+        if (!unindexedHostileActive) {
+            unindexedHostileActive = true
+            unindexedHostileBox[0] = pos.x
+            unindexedHostileBox[1] = pos.x
+            unindexedHostileBox[2] = pos.y
+            unindexedHostileBox[3] = pos.y
+        } else {
+            if (pos.x < unindexedHostileBox[0]) unindexedHostileBox[0] = pos.x
+            if (pos.x > unindexedHostileBox[1]) unindexedHostileBox[1] = pos.x
+            if (pos.y < unindexedHostileBox[2]) unindexedHostileBox[2] = pos.y
+            if (pos.y > unindexedHostileBox[3]) unindexedHostileBox[3] = pos.y
+        }
     }
 
     private fun expand(i: Int, pos: Position) {
@@ -86,8 +166,11 @@ internal class OwnerBounds {
     }
 
     fun hostile(actor: MutableUnit, slots: UnitSlots, radius: Double): Boolean {
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return false
         val owner = if (slots[actor.slotIndex] === actor) slots.playerIndex(actor.slotIndex) else -1
-        if (owner < 0) return true
+        if (owner < 0) {
+            return hostile(actor.ownerPlayerId, null, actor.position, radius, players)
+        }
         if (players.size > Long.SIZE_BITS) {
             return hostile(actor.ownerPlayerId, players[owner].teamId, actor.position, radius, players)
         }
@@ -95,6 +178,11 @@ internal class OwnerBounds {
         while (mask != 0L) {
             if (intersects(mask.countTrailingZeroBits(), actor.position, radius)) return true
             mask = mask and (mask - 1)
+        }
+        if (unindexedHostileActive && !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(actor.ownerPlayerId) &&
+            intersectsUnindexedHostile(actor.position, radius)
+        ) {
+            return true
         }
         return false
     }
@@ -105,12 +193,48 @@ internal class OwnerBounds {
             center.y >= boxes[k + 2] - radius && center.y <= boxes[k + 3] + radius
     }
 
-    fun hostile(owner: String, team: String?, center: Position, radius: Double, seats: List<Player>): Boolean {
+    private fun intersectsUnindexedHostile(center: Position, radius: Double): Boolean =
+        center.x >= unindexedHostileBox[0] - radius && center.x <= unindexedHostileBox[1] + radius &&
+            center.y >= unindexedHostileBox[2] - radius && center.y <= unindexedHostileBox[3] + radius
+
+    private fun intersectsPassive(center: Position, radius: Double): Boolean =
+        center.x >= passiveBox[0] - radius && center.x <= passiveBox[1] + radius &&
+            center.y >= passiveBox[2] - radius && center.y <= passiveBox[3] + radius
+
+    fun hostile(
+        owner: String,
+        team: String?,
+        center: Position,
+        radius: Double,
+        seats: List<Player>,
+        includePassive: Boolean = false,
+    ): Boolean {
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
+        val isHostileNeutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)
+        if (includePassive && !isHostileNeutral && passiveActive && intersectsPassive(center, radius)) {
+            return true
+        }
         for (i in players.indices) {
             if (i !in active) continue
             val other = players[i]
-            if (other.playerId == owner || team != null && team == seats[i].teamId) continue
+            if (other.playerId == owner) continue
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(other.playerId)) {
+                if (includePassive && !isHostileNeutral && intersects(i, center, radius)) return true
+                continue
+            }
+            if (isHostileNeutral) {
+                if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(other.playerId)) continue
+            } else if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(other.playerId) &&
+                team != null && team == seats[i].teamId
+            ) {
+                continue
+            }
             if (intersects(i, center, radius)) return true
+        }
+        if (unindexedHostileActive && !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(owner) &&
+            intersectsUnindexedHostile(center, radius)
+        ) {
+            return true
         }
         return false
     }

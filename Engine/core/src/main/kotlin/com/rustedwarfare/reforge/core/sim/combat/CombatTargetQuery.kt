@@ -87,6 +87,7 @@ internal object CombatTargetQuery {
     }
 
     fun teamId(ownerPlayerId: String, players: List<Player>): String? {
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(ownerPlayerId)) return null
         for (i in 0 until players.size) {
             val p = players[i]
             if (p.playerId == ownerPlayerId) return p.teamId
@@ -105,6 +106,11 @@ internal object CombatTargetQuery {
     fun isEnemy(actor: MutableUnit, target: MutableUnit, players: List<Player>): Boolean {
         if (!target.alive || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == actor.ownerPlayerId) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(actor.ownerPlayerId)) {
+            return !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)
+        }
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)) return true
         val actorTeam = teamId(actor, players) ?: return true
         return teamId(target, players) != actorTeam
     }
@@ -112,13 +118,24 @@ internal object CombatTargetQuery {
     fun isEnemy(owner: String, target: MutableUnit, players: List<Player>): Boolean {
         if (!target.alive || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == owner) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
+            return !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)
+        }
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)) return true
         val team = teamId(owner, players) ?: return true
         return teamId(target, players) != team
     }
 
-    private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>): Boolean =
-        target.alive && target.carriedBy == null && target.health != null && target.ownerPlayerId != owner &&
-            (team == null || teamId(target, players) != team)
+    private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>): Boolean {
+        if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
+            return !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)
+        }
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)) return true
+        return team == null || teamId(target, players) != team
+    }
 
     fun isVisibleInVision(
         target: MutableUnit,
@@ -168,6 +185,7 @@ internal object CombatTargetQuery {
         vision: VisionSnapshot? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
         val range = UnitCombat.range(actor)
         val rangeSquared = range * range
@@ -175,6 +193,7 @@ internal object CombatTargetQuery {
         var chosenDistance = 0.0
         var chosenArmed = false
         for (candidate in candidates) {
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) continue
             if (!isEnemy(actor.ownerPlayerId, team, candidate, players) ||
                 !isVisibleInVision(candidate, map, vision) ||
                 !canAttackAirCategory(actor, candidate, map)
@@ -205,6 +224,7 @@ internal object CombatTargetQuery {
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
         val range = UnitCombat.range(actor)
         val rangeSquared = range * range
@@ -213,8 +233,8 @@ internal object CombatTargetQuery {
         var chosenArmed = false
         spatialIndex.forEachInAllLayersCenterBoxUnordered(actor.position, range + 1e-6) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
-            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
-            if (actorTeam != null && teamId(candidate, players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
+            if (!isEnemy(actorOwner, actorTeam, candidate, players)) return@forEachInAllLayersCenterBoxUnordered
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) return@forEachInAllLayersCenterBoxUnordered
             if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
@@ -241,6 +261,7 @@ internal object CombatTargetQuery {
     fun patrolEnemy(actor: MutableUnit, candidates: Collection<MutableUnit>, players: List<Player>,
                     visible: (String, Position) -> Boolean, map: MapDefinition): MutableUnit? {
         val weapon = actor.definition.combat ?: return null
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         var anyDistance = range * range + 1f
@@ -248,6 +269,7 @@ internal object CombatTargetQuery {
         var any: MutableUnit? = null
         var armed: MutableUnit? = null
         for (candidate in candidates) {
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) continue
             if (PlayableZoneRuntime.isUnitDormant(candidate, map) ||
                 !isEnemy(actor.ownerPlayerId, team, candidate, players) || !canAttackAirCategory(actor, candidate, map) ||
                 !visible(actor.ownerPlayerId, candidate.position) ||
@@ -280,6 +302,7 @@ internal object CombatTargetQuery {
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         val searchRange = range.toDouble() + 1.0
@@ -293,8 +316,8 @@ internal object CombatTargetQuery {
         val mapWorldHeight = map.heightTiles.toDouble() * map.tileHeight
         spatialIndex.forEachInAllLayersCenterBoxUnordered(actor.position, searchRange) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
-            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
-            if (actorTeam != null && teamId(candidate, players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
+            if (!isEnemy(actorOwner, actorTeam, candidate, players)) return@forEachInAllLayersCenterBoxUnordered
             if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
             if (vision != null) {
                 val cPos = candidate.position

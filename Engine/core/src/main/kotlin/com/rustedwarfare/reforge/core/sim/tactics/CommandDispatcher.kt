@@ -560,6 +560,18 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         ) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
+        if (action is BuildAction && stepState.dynamicRules.isBuildForbidden(actor.playerId, action.buildingTypeId)) {
+            return reject(action, "build-forbidden", "Construction of '${action.buildingTypeId}' is forbidden by match rules")
+        }
+        if (action is ProduceAction && stepState.dynamicRules.isBuildForbidden(actor.playerId, action.productionTypeId)) {
+            return reject(action, "build-forbidden", "Production of '${action.productionTypeId}' is forbidden by match rules")
+        }
+        if (action is UpgradeAction) {
+            val targetType = unit.definition.upgrades?.actions?.firstOrNull { it.actionKey == action.upgradeId }?.targetTypeId
+            if (targetType != null && stepState.dynamicRules.isBuildForbidden(actor.playerId, targetType)) {
+                return reject(action, "build-forbidden", "Upgrade to '$targetType' is forbidden by match rules")
+            }
+        }
         val rawResult: ActionResult = when (action) {
             is SurrenderAction, is ReleaseRallyAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
                 error("Player-level action is handled before unit resolution")

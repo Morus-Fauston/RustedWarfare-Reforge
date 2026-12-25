@@ -33,6 +33,9 @@ internal fun StateWriter.writeScenario(value: Scenario) {
         optional(sw.displayName) { string(it) }
         writeMapIdentity(sw.map)
     }
+    optional(value.scriptEntry) { stream.string(it) }
+    stream.map(value.scriptSources.toSortedMap()) { k, v -> string(k); string(v) }
+    optional(value.compiledScript?.contentHash) { stream.string(it) }
 }
 
 internal fun StateReader.readScenario(): Scenario {
@@ -58,6 +61,40 @@ internal fun StateReader.readScenario(): Scenario {
         val swMap = readSubWorldMapIdentity(wid, defaultWorldId)
         ScenarioSubWorld(wid, swMap, wake, label)
     }
+    val savedEntry = optional { stream.string() }
+    val savedSources = stream.map { string() to string() }
+    val savedScriptHash = optional { stream.string() }
+    val effectiveEntry = savedEntry ?: scriptEntry
+    val effectiveSources = if (savedSources.isNotEmpty()) savedSources else scriptSources
+    val resolvedCompiled = when {
+        compiledScript != null -> {
+            require(savedScriptHash == null || savedScriptHash == compiledScript.contentHash) {
+                "Map script content hash changed"
+            }
+            compiledScript
+        }
+        effectiveEntry != null && effectiveSources.isNotEmpty() -> {
+            val objectsByWorld = if (subWorlds.isNotEmpty()) {
+                subWorlds.associateTo(LinkedHashMap()) { it.worldId to it.map.mapObjects }
+            } else {
+                linkedMapOf(defaultWorldId to map.mapObjects)
+            }
+            val catalog = com.rustedwarfare.reforge.core.sim.script.ScriptWorldCatalog(defaultWorldId, objectsByWorld)
+            val res = com.rustedwarfare.reforge.core.sim.script.RwcmdCompiler.compile(effectiveEntry, effectiveSources, catalog)
+            val compiled = (res as? com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult.Ok)?.program
+                ?: throw IllegalArgumentException(
+                    "Failed to restore map script: ${(res as? com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult.Err)?.errors?.firstOrNull()?.message}",
+                )
+            require(savedScriptHash == null || savedScriptHash == compiled.contentHash) {
+                "Restored map script hash mismatch"
+            }
+            compiled
+        }
+        else -> null
+    }
+    require((savedScriptHash != null) == (resolvedCompiled != null)) {
+        "Checkpoint script presence mismatch"
+    }
     return Scenario(
         scenarioId = scenarioId,
         map = map,
@@ -75,6 +112,9 @@ internal fun StateReader.readScenario(): Scenario {
         matchRulesContract = matchRulesContract,
         defaultWorldId = defaultWorldId,
         subWorlds = subWorlds,
+        compiledScript = resolvedCompiled,
+        scriptEntry = effectiveEntry,
+        scriptSources = effectiveSources,
     )
 }
 

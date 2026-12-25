@@ -404,6 +404,7 @@ internal class CombatProjectileSettlement(
         val mapForRetarget = checkNotNull(runtime.currentScenario).map
         for (candidate in checkNotNull(runtime.currentStepState.missileTargets).candidates(x, y, profile.retargetRadius, runtime.currentStepState.units)) {
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null ||
+                com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId) ||
                 PlayableZoneRuntime.isUnitDormant(candidate, runtime.currentStepState.units, mapForRetarget) ||
                 candidate.ownerPlayerId == source.ownerPlayerId ||
                 teams[source.ownerPlayerId]?.let { it == teams[candidate.ownerPlayerId] } == true
@@ -442,6 +443,7 @@ internal class CombatProjectileSettlement(
         try {
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(center, 121.0) { candidate ->
                 if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
+                if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
                 if (PlayableZoneRuntime.isUnitDormant(candidate, runtime.currentStepState.units, input.map)) return@forEachInAllLayersCenterBoxUnordered
                 if (candidate.ownerPlayerId == owner) return@forEachInAllLayersCenterBoxUnordered
                 if (source == null) {
@@ -501,7 +503,7 @@ internal class CombatProjectileSettlement(
         val players = checkNotNull(runtime.currentScenario).players
         val teams = combat.teamsByPlayer(players)
         val team = teams[owner]
-        if (!combat.hasHostileOwnerBoxInRange(owner, team, projectile.position, profile.radius.toDouble() + 65.0, players)) {
+        if (!combat.hasHostileOwnerBoxInRange(owner, team, projectile.position, profile.radius.toDouble() + 65.0, players, includePassive = true)) {
             return
         }
         val x = projectile.position.x.toFloat()
@@ -517,6 +519,8 @@ internal class CombatProjectileSettlement(
         try {
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(projectile.position, profile.radius.toDouble() + 1.0) { target ->
                 if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
+                    (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner) &&
+                        com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)) ||
                     team != null && teams[target.ownerPlayerId] == team
                 ) return@forEachInAllLayersCenterBoxUnordered
                 if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
@@ -558,7 +562,7 @@ internal class CombatProjectileSettlement(
         val players = checkNotNull(runtime.currentScenario).players
         val teams = combat.teamsByPlayer(players)
         val team = teams[owner]
-        if (!combat.hasHostileOwnerBoxInRange(owner, team, center, currentRadius.toDouble() + 65.0, players)) {
+        if (!combat.hasHostileOwnerBoxInRange(owner, team, center, currentRadius.toDouble() + 65.0, players, includePassive = true)) {
             return
         }
         val x = center.x.toFloat()
@@ -573,6 +577,8 @@ internal class CombatProjectileSettlement(
         try {
             runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(center, currentRadius.toDouble() + 1.0) { target ->
                 if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner ||
+                    (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner) &&
+                        com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)) ||
                     team != null && teams[target.ownerPlayerId] == team
                 ) return@forEachInAllLayersCenterBoxUnordered
                 if (CombatTargetQuery.isFlying(target) != (height >= 5f) ||
@@ -638,9 +644,24 @@ internal class CombatProjectileSettlement(
         target.health = after
         if (after < before) target.sandboxPreservesPositiveAttachmentHealth = false
         runtime.currentStepState.pendingEvents += Event("unit-damaged", target.unitId)
+        if (killerPlayerId != null && com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(target.ownerPlayerId)) {
+            val sc = runtime.currentScenario
+            if (sc != null) {
+                com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.provokeOnSourcedHit(
+                    state = runtime.currentStepState,
+                    target = target,
+                    sourceOwnerId = killerPlayerId,
+                    players = sc.players,
+                    scenario = sc,
+                )
+            }
+        }
         if (!target.alive && attachment == null) processDeath(target, killerPlayerId)
         return before - after
     }
+
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null): Double =
+        applyDamage(target, amount, killerPlayerId = sourceOwnerId)
 
     private fun damageAfterShield(target: MutableUnit, applied: Double, modifiers: ProjectileDamageModifiers): Double =
         UnitShield.damage(target, applied, modifiers) { runtime.currentStepState.pendingEvents += Event("shield-damaged", target.unitId) }
@@ -649,6 +670,14 @@ internal class CombatProjectileSettlement(
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
         stepState.slots.release(target)
+        val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
+        if (scriptBus != null) {
+            scriptBus.forgetUnitHealth(target.objectId)
+            if (scriptBus.hasUnitDiedTriggers && target.attachment == null) {
+                scriptBus.recordUnitDeath(target, stepState.scriptSidecar.tagsOf(target.unitId))
+            }
+        }
+        stepState.scriptSidecar.removeUnit(target.unitId)
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)
         target.spiderBlink = null

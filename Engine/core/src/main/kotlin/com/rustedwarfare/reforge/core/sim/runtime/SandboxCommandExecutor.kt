@@ -24,14 +24,36 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         sequence: Long,
         targetSubWorldId: String? = null,
     ): SimulationError? {
-        val root = checkNotNull(context.rootScenario)
-        val wid = targetSubWorldId ?: root.defaultWorldId
-        if (root.subWorld(wid) == null) return SimulationError("unknown-sub-world", "Sandbox spawn rejected: unknown-sub-world")
-        val id = UnitRegistration.sandboxId(command.ownerPlayerId, generation, sequence)
-        return context.subWorldCoordinator.withMountedSubWorld(wid) {
-            validateSandboxSpawn(command, id, context.currentStepState)
-        }
+        val id = UnitRegistration.sandboxId(
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.normalizeOwnerId(command.ownerPlayerId),
+            generation,
+            sequence,
+        )
+        return context.worldPrimitives.validateSpawn(
+            com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn(
+                typeId = command.typeId,
+                placement = com.rustedwarfare.reforge.core.sim.primitives.SpawnPlacement.Coordinates(null, command.position),
+                ownerPlayerId = command.ownerPlayerId,
+                heading = command.heading,
+                state = command.state,
+            ),
+            id,
+            targetSubWorldId,
+        )
     }
+
+    fun validatePrimitiveSpawn(
+        command: com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn,
+        generation: Long,
+        sequence: Long,
+        targetSubWorldId: String? = null,
+    ): SimulationError? {
+        val canonicalOwner = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.normalizeOwnerId(command.ownerPlayerId)
+        val id = UnitRegistration.sandboxId(canonicalOwner, generation, sequence)
+        return context.worldPrimitives.validateSpawn(command, id, targetSubWorldId)
+    }
+
+    internal fun sandboxRefundsForPrimitives(player: String): Sequence<Long> = sandboxRefunds(player)
 
     private fun validateSandboxSpawn(command: SandboxCommand.Spawn, id: String, state: StepState): SimulationError? {
         val input = checkNotNull(context.currentScenario)
@@ -44,7 +66,7 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
             return rejected("deployment-identities-exhausted")
         if (id in state.units)
             return rejected("duplicate-unit-id")
-        if (input.players.none { it.playerId == command.ownerPlayerId }) return rejected("unknown-owner")
+        if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isDeclaredOrSystemOwner(command.ownerPlayerId, input.players)) return rejected("unknown-owner")
         if (command.state == SandboxInitialState.DAMAGED && definition.maximumHealth == null)
             return rejected("unsupported-state")
         if (definition.production != null && state.productionLedger == null) return rejected("unsupported-type")
@@ -91,102 +113,66 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
         step: Step,
         commands: List<Pair<SandboxCommandRequest, SandboxCommand>>,
         materializeObservation: Boolean = true,
+    ): Pair<Observation, List<SandboxCommandReceipt>> = advanceSandboxPrimitives(
+        step = step,
+        commands = commands.map { (req, cmd) -> Triple(req, cmd, SandboxCommands.toWorldPrimitive(cmd)) },
+        materializeObservation = materializeObservation,
+    )
+
+    fun advanceSandboxPrimitives(
+        step: Step,
+        commands: List<Triple<SandboxCommandRequest, SandboxCommand?, com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand>>,
+        materializeObservation: Boolean = true,
     ): Pair<Observation, List<SandboxCommandReceipt>> {
         val results = mutableListOf<SandboxCommandReceipt>()
         val observation = context.advanceInternal(step, materializeObservation = materializeObservation) {
-            for ((request, command) in commands) {
-                when (command) {
-                    SandboxCommand.Help -> error("Help cannot be queued")
-                    is SandboxCommand.Credits -> results += applySandboxCredits(request, command, step.stepIndex)
-                    is SandboxCommand.Destroy -> results += applySandboxUnitChange(request, command, command.unitId, null, step.stepIndex)
-                    is SandboxCommand.Health -> results += applySandboxUnitChange(request, command, command.unitId, command.amount, step.stepIndex)
-                    is SandboxCommand.SpawnBatch -> results += applySandboxBatch(request, command, step.stepIndex)
-                    is SandboxCommand.ProjectileBatch -> results += applySandboxProjectiles(request, command, step.stepIndex)
-                    is SandboxCommand.Teleport -> results += applySandboxTeleport(request, command, step.stepIndex)
-                    is SandboxCommand.Zone -> results += applySandboxZone(request, command, step.stepIndex)
-                    is SandboxCommand.Spawn -> {
-                        val root = checkNotNull(context.rootScenario)
-                        val targetWid = request.defaultSubWorldId ?: root.defaultWorldId
-                        if (root.subWorld(targetWid) == null) {
-                            results += SandboxCommandReceipt(
-                                request.sequence,
-                                request.generation,
-                                context.world.id,
-                                SandboxCommandStatus.REJECTED,
-                                command,
-                                step.stepIndex,
-                                code = "unknown-sub-world",
-                            )
-                        } else {
-                            results += context.subWorldCoordinator.withMountedSubWorld(targetWid) {
-                                val id = UnitRegistration.sandboxId(command.ownerPlayerId, request.generation, request.sequence)
-                                val error = validateSandboxSpawn(command, id, context.currentStepState)
-                                if (error != null) {
-                                    SandboxCommandReceipt(
-                                        request.sequence,
-                                        request.generation,
-                                        context.world.id,
-                                        SandboxCommandStatus.REJECTED,
-                                        command,
-                                        step.stepIndex,
-                                        code = error.code,
-                                    )
-                                } else {
-                                    context.subWorldCoordinator.ensureSlotMutableAndMounted(targetWid, wake = true)
-                                    val born = UnitRegistration.sandbox(context.currentStepState, checkNotNull(context.currentScenario), command, id)
-                                    SubWorldStateMount.syncMounted(context.currentStepState)
-                                    context.pendingEvents += Event("unit-spawned", born.unitId)
-                                    SandboxCommandReceipt(
-                                        request.sequence,
-                                        request.generation,
-                                        context.world.id,
-                                        SandboxCommandStatus.APPLIED,
-                                        command,
-                                        step.stepIndex,
-                                        born.unitId,
-                                    )
-                                }
-                            }
-                        }
-                    }
+            for ((request, legacyCommand, primitive) in commands) {
+                when (primitive) {
+                    com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Help ->
+                        error("Help cannot be queued")
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch ->
+                        results += applySandboxBatch(request, primitive.legacy, step.stepIndex)
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProjectileBatch ->
+                        results += applySandboxProjectiles(request, primitive.legacy, step.stepIndex)
+                    else -> results += executePrimitiveForRequest(request, legacyCommand, primitive, step.stepIndex)
                 }
             }
         }
         return observation to results
     }
 
-    private fun applySandboxCredits(
+    private fun executePrimitiveForRequest(
         request: SandboxCommandRequest,
-        command: SandboxCommand.Credits,
+        shellCommand: SandboxCommand?,
+        primitive: com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand,
         stepIndex: Long,
     ): SandboxCommandReceipt {
-        fun rejected(code: String) = SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.REJECTED,
-            command,
-            stepIndex,
-            code = code,
+        val res = context.worldPrimitives.execute(
+            command = primitive,
+            stepIndex = stepIndex,
+            defaultSubWorldId = request.defaultSubWorldId,
+            spawnUnitIdProvider = { owner -> UnitRegistration.sandboxId(owner, request.generation, request.sequence) },
         )
-        val player = command.playerId
-        if (checkNotNull(context.currentScenario).players.none { it.playerId == player }) return rejected("unknown-owner")
-        val ledger = context.productionLedger ?: return rejected("economy-unavailable")
-        return when (val adjusted = ledger.adjustSandboxCredits(player, command.amount) { sandboxRefunds(player) }) {
-            is SandboxCreditAdjustment.Rejected -> rejected(adjusted.code)
-            is SandboxCreditAdjustment.Accepted -> {
-                context.productionLedger = adjusted.ledger
-                SandboxCommandReceipt(
-                    request.sequence,
-                    request.generation,
-                    context.world.id,
-                    SandboxCommandStatus.APPLIED,
-                    command,
-                    stepIndex,
-                    credits = adjusted.change,
-                )
-            }
-        }
+        return SandboxCommandReceipt(
+            sequence = request.sequence,
+            generation = request.generation,
+            worldId = context.world.id,
+            status = res.status,
+            command = shellCommand,
+            stepIndex = res.stepIndex,
+            unitId = res.unitId,
+            code = res.code,
+            errorPosition = res.errorPosition,
+            generated = res.generated,
+            failedEntry = res.failedEntry,
+            projectileIds = res.projectileIds,
+            credits = res.credits,
+            unitChange = res.unitChange,
+            affectedUnitIds = res.affectedUnitIds,
+            protectedSkippedCount = res.protectedSkippedCount,
+            protectedSkippedUnitIds = res.protectedSkippedUnitIds,
+            primitiveCommand = primitive,
+        )
     }
 
     private fun sandboxRefunds(player: String): Sequence<Long> = sequence {
@@ -215,209 +201,6 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                 null -> Unit
             }
         }
-    }
-
-    private fun applySandboxUnitChange(
-        request: SandboxCommandRequest,
-        command: SandboxCommand,
-        unitId: String,
-        amount: Double?,
-        stepIndex: Long,
-    ): SandboxCommandReceipt {
-        fun rejected(code: String) = SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.REJECTED,
-            command,
-            stepIndex,
-            code = code,
-        )
-        val unitWorldId = SubWorldStateMount.findUnitWorldId(context.currentStepState, unitId)
-            ?: return rejected("unknown-unit")
-        return context.subWorldCoordinator.withMountedSubWorld(unitWorldId) {
-            context.subWorldCoordinator.ensureSlotMutableAndMounted(unitWorldId, wake = false)
-            val unit = context.units[unitId] ?: return@withMountedSubWorld rejected("unknown-unit")
-            if (!unit.alive || unit.deathPending || unit.reclaimed) return@withMountedSubWorld rejected("inactive-unit")
-            if (unit.definition.attachmentModule?.empty == true) return@withMountedSubWorld rejected("unit-unavailable")
-            val binding = unit.attachment
-            if (binding != null) {
-                val parent = context.units[binding.parentId]
-                if (parent == null || !parent.alive || parent.deathPending || parent.reclaimed)
-                    return@withMountedSubWorld rejected("inactive-unit")
-            }
-            val before = unit.health
-            val after = if (amount == null) before?.let { 0.0 } else {
-                if (before == null) return@withMountedSubWorld rejected("health-unavailable")
-                (before + amount).coerceIn(0.0, checkNotNull(unit.definition.maximumHealth))
-            }
-            unit.health = after
-            if (after == null) unit.destroyedWithoutHealth = true
-            val destroyed = amount == null || after == 0.0
-            unit.sandboxPreservesPositiveAttachmentHealth = binding != null && after != null && after > 0.0 && after < 1.0
-            if (binding == null && destroyed) context.combat.processDeath(unit)
-            SandboxCommandReceipt(
-                request.sequence,
-                request.generation,
-                context.world.id,
-                SandboxCommandStatus.APPLIED,
-                command,
-                stepIndex,
-                unitId,
-                unitChange = SandboxUnitChange(unitId, before, after, destroyed),
-            )
-        }
-    }
-
-    private fun applySandboxTeleport(
-        request: SandboxCommandRequest,
-        command: SandboxCommand.Teleport,
-        stepIndex: Long,
-    ): SandboxCommandReceipt {
-        fun rejected(code: String) = SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.REJECTED,
-            command,
-            stepIndex,
-            code = code,
-        )
-        if (!command.deadzoneTiles.isFinite() || command.deadzoneTiles < 0.0) {
-            return rejected("invalid-deadzone")
-        }
-        val root = checkNotNull(context.rootScenario)
-        val state = context.currentStepState
-        val defaultWid = request.defaultSubWorldId ?: root.defaultWorldId
-        if (root.subWorld(defaultWid) == null) return rejected("unknown-sub-world")
-
-        // Validate destination first.
-        val dstWorldId: String
-        val dstObjectName: String?
-        val dstPoint: Position?
-        when (val dst = command.destination) {
-            is SandboxCommand.TeleportDestination.Coordinates -> {
-                dstWorldId = dst.worldId ?: defaultWid
-                if (root.subWorld(dstWorldId) == null) return rejected("unknown-sub-world")
-                if (!dst.position.x.isFinite() || !dst.position.y.isFinite()) return rejected("invalid-placement")
-                dstObjectName = null
-                dstPoint = dst.position
-            }
-            is SandboxCommand.TeleportDestination.RegionObject -> {
-                dstWorldId = dst.worldId ?: defaultWid
-                val dstSw = root.subWorld(dstWorldId) ?: return rejected("unknown-sub-world")
-                if (dstSw.map.findMapObjectByName(dst.objectName) == null) return rejected("unknown-object")
-                dstObjectName = dst.objectName
-                dstPoint = null
-            }
-        }
-
-        // Resolve source unit(s) and enqueue into the authoritative End-of-Tick Transfer Mailbox.
-        val queued = linkedMapOf<String, String>()
-        var nextSeq = state.pendingTransfers.size.toLong() + 1L
-        when (val src = command.source) {
-            is SandboxCommand.TeleportSource.UnitId -> {
-                val srcWorldId = SubWorldStateMount.findUnitWorldId(state, src.unitId)
-                    ?: return rejected("unknown-unit")
-                val unit = SubWorldStateMount.findUnit(state, src.unitId) ?: return rejected("unknown-unit")
-                if (!unit.alive || unit.reclaimed || unit.deathPending) return rejected("inactive-unit")
-                if (unit.carriedBy != null || unit.attachment != null) return rejected("unit-unavailable")
-                state.pendingTransfers.add(
-                    PendingUnitTransfer(
-                        requestSequence = nextSeq++,
-                        unitId = unit.unitId,
-                        sourceWorldId = srcWorldId,
-                        sourceObjectName = null,
-                        targetWorldId = dstWorldId,
-                        targetObjectName = dstObjectName,
-                        targetPoint = dstPoint,
-                        deadzoneTiles = command.deadzoneTiles,
-                        respectSourceHysteresis = false,
-                    ),
-                )
-                queued[unit.unitId] = dstWorldId
-            }
-            is SandboxCommand.TeleportSource.RegionObject -> {
-                val srcWorldId = src.worldId ?: defaultWid
-                val srcSw = root.subWorld(srcWorldId) ?: return rejected("unknown-sub-world")
-                val srcObj = srcSw.map.findMapObjectByName(src.objectName) ?: return rejected("unknown-object")
-                val srcUnits = if (state.subWorlds == null) {
-                    state.units
-                } else {
-                    SubWorldStateMount.syncMounted(state)
-                    checkNotNull(state.subWorlds)[srcWorldId]?.state?.units ?: emptyMap()
-                }
-                for (unit in srcUnits.values) {
-                    if (!unit.alive || unit.reclaimed || unit.deathPending ||
-                        unit.carriedBy != null || unit.attachment != null
-                    ) continue
-                    if (!srcObj.shape.containsPoint(unit.position.x, unit.position.y)) continue
-                    if (EndOfTickTransferMailbox.isLockedForRegion(state, unit.unitId, srcWorldId, src.objectName)) {
-                        state.totalHysteresisSkips++
-                        continue
-                    }
-                    state.pendingTransfers.add(
-                        PendingUnitTransfer(
-                            requestSequence = nextSeq++,
-                            unitId = unit.unitId,
-                            sourceWorldId = srcWorldId,
-                            sourceObjectName = src.objectName,
-                            targetWorldId = dstWorldId,
-                            targetObjectName = dstObjectName,
-                            targetPoint = dstPoint,
-                            deadzoneTiles = command.deadzoneTiles,
-                            respectSourceHysteresis = true,
-                        ),
-                    )
-                    queued[unit.unitId] = dstWorldId
-                }
-            }
-        }
-        return SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.APPLIED,
-            command,
-            stepIndex,
-            unitId = queued.keys.singleOrNull(),
-            generated = Collections.unmodifiableMap(queued),
-        )
-    }
-
-    private fun applySandboxZone(
-        request: SandboxCommandRequest,
-        command: SandboxCommand.Zone,
-        stepIndex: Long,
-    ): SandboxCommandReceipt {
-        fun rejected(code: String) = SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.REJECTED,
-            command,
-            stepIndex,
-            code = code,
-        )
-        val root = checkNotNull(context.rootScenario)
-        val targetWid = command.worldId ?: request.defaultSubWorldId ?: root.defaultWorldId
-        val sw = root.subWorld(targetWid) ?: return rejected("unknown-sub-world")
-        val obj = sw.map.findMapObjectByName(command.objectName) ?: return rejected("unknown-object")
-        if (!com.rustedwarfare.reforge.core.content.PlayableZoneMask.isSupportedZoneShape(obj.shape)) {
-            return rejected("invalid-zone-shape")
-        }
-        context.currentStepState.pendingZoneMutations.add(
-            PendingZoneMutation(worldId = targetWid, objectName = command.objectName, unlock = command.unlock),
-        )
-        return SandboxCommandReceipt(
-            request.sequence,
-            request.generation,
-            context.world.id,
-            SandboxCommandStatus.APPLIED,
-            command,
-            stepIndex,
-            unitId = "$targetWid:${command.objectName}",
-        )
     }
 
     private fun applySandboxBatch(

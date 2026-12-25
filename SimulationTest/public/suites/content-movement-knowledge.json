@@ -67,6 +67,7 @@
       "com.rustedwarfare.reforge.core.sim.MultiWorldIsolationAndDormancyTest",
       "com.rustedwarfare.reforge.core.sim.EndOfTickTransferAndHysteresisTpTest",
       "com.rustedwarfare.reforge.core.sim.PlayableZoneMaskAndDormancyTest",
+      "com.rustedwarfare.reforge.core.sim.text.EngP040003RichTextAndDualTextDisplayTest",
       "com.rustedwarfare.reforge.core.sim.CapsuleKinematicsAndBerthingContractTest",
       "com.rustedwarfare.reforge.core.content.EngP019001ContentFoundationTest",
       "com.rustedwarfare.reforge.core.content.EngP021001ContentDeepeningTest",

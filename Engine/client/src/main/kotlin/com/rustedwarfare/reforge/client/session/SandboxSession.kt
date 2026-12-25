@@ -44,7 +44,12 @@ class SandboxSession(
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
+    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
+        this.scenario,
+        options.deploymentEnabled && this.scenario.players.any { it.control == PlayerControl.LOCAL },
+        generation,
+        cameraCues,
+    )
     private val context = commandHost.context
     internal val parallelAvoidanceBatches: Long get() = context.shardedAvoidanceStats().parallelBatches
     internal var avoidanceThreads: Int
@@ -90,7 +95,9 @@ class SandboxSession(
     val renderResources: SandboxRenderResources = SandboxRenderResources.from(this.scenario)
         .withPlayerColorOverrides(options.playerColorOverrides, if (isAllAiSpectator) null else localPlayerId)
     override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
-        this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
+        this.scenario.players.map { it.playerId }.filterNot {
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(it)
+        },
     )
     private var activeSpectatorViewPlayerId: String? = restoredView?.spectatorViewPlayerId
     override val spectatorViewPlayerId: String?
@@ -146,17 +153,27 @@ class SandboxSession(
         return setSpectatorPerspective(targetId)
     }
 
-    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled && !isAllAiSpectator
+    val canDeploy: Boolean get() = isOpen && playback == null && options.deploymentEnabled && !isAllAiSpectator
 
     internal fun prewarmNavigationTerrains() {
         context.prewarmNavigationTerrains()
     }
 
+    internal val hasPendingRuntimeCameraMotions: Boolean
+        get() = isOpen && commandHost.hasPendingRuntimeCameraMotions(observation.playerId)
+
     internal fun updateCamera(camera: OfflineCameraController) {
         val view = observation
-        camera.advance(view.stepIndex, commandHost.takeCameraMotions(view.playerId)) { id ->
-            view.units.firstOrNull { it.unitId == id && it.alive }?.position
-        }
+        val motions = commandHost.takeCameraMotions(view.playerId)
+        camera.advance(
+            stepIndex = view.stepIndex,
+            motions = motions,
+            currentWorldId = { activeWorldId },
+            onSwitchWorld = { wid -> switchActiveWorld(wid) },
+            authorizedPosition = { id ->
+                observation.units.firstOrNull { it.unitId == id && it.alive }?.position
+            },
+        )
     }
 
     fun submitSandboxCommand(text: String): SandboxCommandReceipt = cheatsBridge.submitCommand(text)
@@ -397,7 +414,7 @@ class SandboxSession(
             localPlayerId = localPlayerId,
             definitions = scenario.unitDefinitions,
             titleProvider = { typeId -> localizedUnitTitle(typeId, UiStrings.currentLanguage, panel = true) },
-        )
+        ).filter { it.typeId !in observation.forbiddenBuildTypes }
     override fun isUpgradedBlueprintTarget(typeId: String): Boolean =
         BlueprintPlanningModel.isUpgradedTargetType(typeId, scenario.unitDefinitions)
     override fun resolveBaseTierTypeId(typeId: String): String =
@@ -424,6 +441,10 @@ class SandboxSession(
     override fun isAlliedPlayer(otherPlayerId: String): Boolean {
         if (isAllAiSpectator) return false
         if (otherPlayerId == localPlayerId) return true
+        val liveAllies = latestFrame?.observation?.alliedPlayerIds
+        if (liveAllies != null && liveAllies.isNotEmpty()) {
+            return otherPlayerId in liveAllies
+        }
         val ownTeam = scenario.players.firstOrNull { it.playerId == localPlayerId }?.teamId ?: return false
         val otherTeam = scenario.players.firstOrNull { it.playerId == otherPlayerId }?.teamId ?: return false
         return ownTeam == otherTeam

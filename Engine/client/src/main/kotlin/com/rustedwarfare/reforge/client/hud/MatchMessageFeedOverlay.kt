@@ -44,6 +44,7 @@ internal class MatchMessageFeedOverlay(
     private val outGame: UiThemeOutGameColors get() = themeProvider.currentTheme().outGame
     private val drawPrimitives = HudDrawPrimitives()
     private val touchControls: Boolean get() = touchControlsProvider()
+    internal val streamState: MatchMessageStreamState get() = state
 
     private data class RenderedLinkHit(val rect: Rectangle, val entryId: Long, val worldTarget: Position)
     private val linkHits = ArrayList<RenderedLinkHit>(12)
@@ -444,9 +445,24 @@ internal class MatchMessageFeedOverlay(
             val coordStr = item.coordinateLabel(tw, th)
             val linkW = if (coordStr != null) drawPrimitives.measureWidth(mFont, coordStr) else 0f
             val maxBodyW = (textWidth - prefixW - (if (coordStr != null) linkW + 10f else 0f)).coerceAtLeast(40f)
-            val bodyDraw = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
             val bodyColor = if (item.isAlert) colors.debugLegendHard else colors.debugText
-            val bodyW = drawPrimitives.drawShadowedTextLeft(batch, font, bodyDraw, textLeft + prefixW, cy, bodyColor, itemAlpha)
+            val bodySpans = item.bodySpans
+            val bodyW = if (bodySpans != null) {
+                RichTextRenderer.drawSingleLine(
+                    batch = batch,
+                    spans = bodySpans,
+                    bodyFont = font,
+                    boldFont = fontsProvider()?.keyBold,
+                    x = textLeft + prefixW,
+                    centerY = cy,
+                    defaultColor = bodyColor,
+                    alpha = itemAlpha,
+                    maxWidth = maxBodyW,
+                )
+            } else {
+                val bodyDraw = drawPrimitives.ellipsize(font, item.bodyText, maxBodyW)
+                drawPrimitives.drawShadowedTextLeft(batch, font, bodyDraw, textLeft + prefixW, cy, bodyColor, itemAlpha)
+            }
 
             if (coordStr != null) {
                 val lx = textLeft + prefixW + bodyW + 6f

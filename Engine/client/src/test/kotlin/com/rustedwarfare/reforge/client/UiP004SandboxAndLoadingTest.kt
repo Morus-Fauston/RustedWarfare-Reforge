@@ -390,7 +390,10 @@ class UiP004SandboxAndLoadingTest {
         assertFalse(devScreen.prepareSkirmishLobbyLaunchOptionsForTest())
         assertEquals(SandboxMode.HARDCORE, devScreen.currentLaunchOptionsForTest.mode)
         assertFalse(devScreen.currentLaunchOptionsForTest.nukesEnabled)
-        assertTrue(devScreen.currentLaunchOptionsForTest.deploymentEnabled, "development=true skirmish must keep deploymentEnabled=true")
+        assertFalse(
+            devScreen.currentLaunchOptionsForTest.deploymentEnabled,
+            "Ordinary skirmish without developerMode must lock deploymentEnabled=false even under --development",
+        )
 
         devScreen.selectTestSceneSeedForTest(spiderSeed)
         assertTrue(devScreen.prepareSkirmishLobbyLaunchOptionsForTest(), "Choosing locked seed must reset lobbyExplicitMapChosen")

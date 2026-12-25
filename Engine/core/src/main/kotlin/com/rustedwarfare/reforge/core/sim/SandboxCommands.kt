@@ -53,197 +53,134 @@ sealed interface SandboxParseResult {
 /** Finite author commands shared by local UI, headless callers and command replay. */
 object SandboxCommands {
     const val DEFAULT_TP_DEADZONE_TILES: Double = 3.0
-    const val HELP = "/help\n/spawn <type> <x> <y> <owner> [heading=<angle>] [state=ready|damaged]\n" +
+    const val HELP = "/help\n/spawn <type> (<x> <y>|@[world:]obj) <owner|-3|-2> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<t>] [neutral_group=<g>]\n" +
         "/spawn-batch <alias> <type> <x> <y> <owner> [options] | <alias> …\n" +
-        "/credits <player> <+amount|-amount>\n/destroy <unit-id>\n/health <unit-id> <+amount|-amount>\n" +
-        "/tp <unit-id|@[world:]obj> <@[world:]obj|[world] x y> [deadzone=<tiles>]\n" +
-        "/zone <unlock|lock> <@[world:]obj|[world:]obj>"
+        "/credits <player> <+amount|-amount>\n/destroy <unit|@e[...]>\n/remove <unit|@e[...]>\n" +
+        "/damage <unit|@e[...]> <amount> [source=<owner>]\n/heal <unit|@e[...]> <amount>\n" +
+        "/health <unit|@e[...]> <+amount|-amount>\n/owner <unit|@e[...]> <owner|-3|-2>\n" +
+        "/tag <add|remove> <unit|@e[...]> <tag>\n" +
+        "/tp <unit|@[world:]obj|@e[...]> <@[world:]obj|[world] x y> [deadzone=<tiles>]\n" +
+        "/zone <unlock|lock> <@[world:]obj|[world:]obj>\n" +
+        "/rule protect_remove <add|clear> [owner=...] [team=...] [type=...] [tag=...]"
     internal const val MAX_BATCH_SIZE = 32
     private val identifier = Regex("[A-Za-z0-9._:-]+")
-    private val objectNamePattern = Regex("[A-Za-z0-9._-]+")
-    private val signedInteger = Regex("[+-][0-9]+")
-    private val signedDecimal = Regex("[+-](?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-    private val token = Regex("\\S+")
 
     fun parse(text: String): SandboxParseResult {
-        fun reject(code: String, position: Int, entry: Int? = null) = SandboxParseResult.Rejected(code, position, entry)
-        if (text.length > 512) return reject("input-too-long", 513)
-        val lineBreak = text.indexOfFirst { it == '\n' || it == '\r' }
-        if (lineBreak >= 0) return reject("single-line-required", lineBreak + 1)
-        val head = token.find(text)
-        if (head?.value == "/spawn-batch") {
-            val entries = mutableListOf<SandboxCommand.Deployment>()
-            var offset = head.range.last + 1
-            for ((index, part) in text.substring(offset).split('|').withIndex()) {
-                val alias = token.find(part) ?: return reject("missing-deployment-entry", offset + 1, index)
-                if (!validAlias(alias.value)) return reject("invalid-alias", offset + alias.range.first + 1, index)
-                val args = part.substring(alias.range.last + 1)
-                val spawn = parse("/spawn$args")
-                if (spawn is SandboxParseResult.Rejected)
-                    return reject(spawn.code, offset + alias.range.last + spawn.position - 5, index)
-                val parsed = (spawn as SandboxParseResult.Parsed).command as SandboxCommand.Spawn
-                entries += SandboxCommand.Deployment(alias.value, parsed)
-                offset += part.length + 1
-            }
-            return SandboxParseResult.Parsed(SandboxCommand.SpawnBatch(entries))
-        }
-        val words = token.findAll(text).toList()
-        if (words.isEmpty()) return reject("expected-command", 1)
-        fun at(index: Int) = words[index].range.first + 1
-        if (words[0].value == "/help") return if (words.size == 1)
-            SandboxParseResult.Parsed(SandboxCommand.Help) else reject("unexpected-argument", at(1))
-        if (words[0].value == "/credits") {
-            if (words.size < 3) return reject("missing-argument", text.length + 1)
-            if (words.size > 3) return reject("unexpected-argument", at(3))
-            val owner = words[1].value
-            if (!identifier.matches(owner)) return reject("invalid-owner-id", at(1))
-            val amount = words[2].value
-            if (!signedInteger.matches(amount)) return reject("invalid-signed-integer", at(2))
-            return SandboxParseResult.Parsed(SandboxCommand.Credits(owner,
-                amount.toLongOrNull() ?: return reject("amount-out-of-range", at(2))))
-        }
-        if (words[0].value == "/destroy" || words[0].value == "/health") {
-            val destroy = words[0].value == "/destroy"
-            val expected = if (destroy) 2 else 3
-            if (words.size < expected) return reject("missing-argument", text.length + 1)
-            if (words.size > expected) return reject("unexpected-argument", at(expected))
-            val unitId = words[1].value
-            if (!identifier.matches(unitId)) return reject("invalid-unit-id", at(1))
-            if (destroy) return SandboxParseResult.Parsed(SandboxCommand.Destroy(unitId))
-            val rawAmount = words[2].value
-            val amount = rawAmount.takeIf(signedDecimal::matches)?.toDoubleOrNull()?.takeIf { it.isFinite() }
-                ?: return reject("invalid-signed-number", at(2))
-            return SandboxParseResult.Parsed(SandboxCommand.Health(unitId, amount))
-        }
-        if (words[0].value == "/tp") {
-            return parseTeleport(text, words)
-        }
-        if (words[0].value == "/zone") {
-            return parseZone(text, words)
-        }
-        if (words[0].value != "/spawn") return reject("unknown-command", at(0))
-        if (words.size < 5) return reject("missing-argument", text.length + 1)
-        if (!identifier.matches(words[1].value)) return reject("invalid-type-id", at(1))
-        if (!identifier.matches(words[4].value)) return reject("invalid-owner-id", at(4))
-        fun number(value: String) = value.toDoubleOrNull()?.takeIf { it.isFinite() }
-        val x = number(words[2].value) ?: return reject("invalid-number", at(2))
-        val y = number(words[3].value) ?: return reject("invalid-number", at(3))
-        var heading = 0.0
-        var state = SandboxInitialState.READY
-        val seen = mutableSetOf<String>()
-        for (index in 5 until words.size) {
-            val option = words[index].value
-            val key = option.substringBefore('=')
-            if (key !in setOf("heading", "state")) return reject("unknown-field", at(index))
-            if (!seen.add(key)) return reject("duplicate-field", at(index))
-            val value = option.substringAfter('=', "")
-            when (key) {
-                "heading" -> heading = number(value) ?: return reject("invalid-number", at(index))
-                "state" -> state = when (value) {
-                    "ready" -> SandboxInitialState.READY
-                    "damaged" -> SandboxInitialState.DAMAGED
-                    else -> return reject("invalid-state", at(index))
-                }
+        return when (val parsed = com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParser.parse(text, requireLeadingSlash = true)) {
+            is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Rejected ->
+                SandboxParseResult.Rejected(parsed.code, parsed.position, parsed.failedEntry)
+            is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Parsed -> {
+                val legacy = toLegacySandboxCommandOrNull(parsed.command)
+                    ?: return SandboxParseResult.Rejected("requires-world-primitive", 1)
+                SandboxParseResult.Parsed(legacy)
             }
         }
-        return SandboxParseResult.Parsed(SandboxCommand.Spawn(words[1].value, Position(x, y), words[4].value, heading, state))
     }
 
-    private fun parseTeleport(text: String, words: List<MatchResult>): SandboxParseResult {
-        fun reject(code: String, position: Int) = SandboxParseResult.Rejected(code, position)
-        fun at(index: Int) = words[index].range.first + 1
-        fun number(value: String) = value.toDoubleOrNull()?.takeIf { it.isFinite() }
-        fun parseObjectRef(raw: String, pos: Int): Pair<String?, String>? {
-            if (!raw.startsWith('@') || raw.length <= 1) return null
-            val body = raw.substring(1)
-            val colon = body.indexOf(':')
-            return if (colon < 0) {
-                if (!objectNamePattern.matches(body)) null else (null to body)
+    internal fun toLegacySandboxCommandOrNull(
+        cmd: com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand,
+    ): SandboxCommand? = when (cmd) {
+        com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Help -> SandboxCommand.Help
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Credits ->
+            SandboxCommand.Credits(cmd.playerId, cmd.amount)
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch -> cmd.legacy
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProjectileBatch -> cmd.legacy
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn -> {
+            val placement = cmd.placement
+            if (placement is com.rustedwarfare.reforge.core.sim.primitives.SpawnPlacement.Coordinates &&
+                placement.worldId == null && cmd.hpRatio == null && cmd.tags.isEmpty() && cmd.neutralGroup == null
+            ) {
+                SandboxCommand.Spawn(cmd.typeId, placement.position, cmd.ownerPlayerId, cmd.heading, cmd.state)
             } else {
-                val w = body.substring(0, colon)
-                val obj = body.substring(colon + 1)
-                if (w.isEmpty() || obj.isEmpty() || !objectNamePattern.matches(w) || !objectNamePattern.matches(obj)) {
+                null
+            }
+        }
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Destroy -> {
+            val target = cmd.target
+            if (target is com.rustedwarfare.reforge.core.sim.primitives.TargetSpec.UnitId) {
+                SandboxCommand.Destroy(target.unitId)
+            } else {
+                null
+            }
+        }
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Health -> {
+            val target = cmd.target
+            if (target is com.rustedwarfare.reforge.core.sim.primitives.TargetSpec.UnitId) {
+                SandboxCommand.Health(target.unitId, cmd.amount)
+            } else {
+                null
+            }
+        }
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Teleport -> {
+            val src = when (val s = cmd.source) {
+                is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportSource.UnitId ->
+                    SandboxCommand.TeleportSource.UnitId(s.unitId)
+                is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportSource.RegionObject ->
+                    SandboxCommand.TeleportSource.RegionObject(s.ref.worldId, s.ref.objectName)
+                is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportSource.Selector ->
                     null
-                } else {
-                    w to obj
+            }
+            if (src != null) {
+                val dst = when (val d = cmd.destination) {
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportDestination.Coordinates ->
+                        SandboxCommand.TeleportDestination.Coordinates(d.worldId, d.position)
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportDestination.RegionObject ->
+                        SandboxCommand.TeleportDestination.RegionObject(d.ref.worldId, d.ref.objectName)
                 }
-            }
-        }
-        if (words.size < 3) return reject("missing-argument", text.length + 1)
-        val rawSource = words[1].value
-        val source: SandboxCommand.TeleportSource = if (rawSource.startsWith('@')) {
-            val (w, obj) = parseObjectRef(rawSource, at(1)) ?: return reject("invalid-object-ref", at(1))
-            SandboxCommand.TeleportSource.RegionObject(w, obj)
-        } else {
-            if (!identifier.matches(rawSource)) return reject("invalid-unit-id", at(1))
-            SandboxCommand.TeleportSource.UnitId(rawSource)
-        }
-        var optionStart: Int
-        val destination: SandboxCommand.TeleportDestination
-        val firstDst = words[2].value
-        if (firstDst.startsWith('@')) {
-            val (w, obj) = parseObjectRef(firstDst, at(2)) ?: return reject("invalid-object-ref", at(2))
-            destination = SandboxCommand.TeleportDestination.RegionObject(w, obj)
-            optionStart = 3
-        } else {
-            val firstNum = number(firstDst)
-            if (firstNum != null) {
-                if (words.size < 4) return reject("missing-argument", text.length + 1)
-                val y = number(words[3].value) ?: return reject("invalid-number", at(3))
-                destination = SandboxCommand.TeleportDestination.Coordinates(null, Position(firstNum, y))
-                optionStart = 4
+                SandboxCommand.Teleport(src, dst, cmd.deadzoneTiles)
             } else {
-                if (!objectNamePattern.matches(firstDst)) return reject("invalid-world-id", at(2))
-                if (words.size < 5) return reject("missing-argument", text.length + 1)
-                val x = number(words[3].value) ?: return reject("invalid-number", at(3))
-                val y = number(words[4].value) ?: return reject("invalid-number", at(4))
-                destination = SandboxCommand.TeleportDestination.Coordinates(firstDst, Position(x, y))
-                optionStart = 5
+                null
             }
         }
-        var deadzoneTiles = DEFAULT_TP_DEADZONE_TILES
-        val seen = mutableSetOf<String>()
-        for (index in optionStart until words.size) {
-            val option = words[index].value
-            val eq = option.indexOf('=')
-            if (eq <= 0) return reject("unexpected-argument", at(index))
-            val key = option.substring(0, eq)
-            if (key != "deadzone") return reject("unknown-field", at(index))
-            if (!seen.add(key)) return reject("duplicate-field", at(index))
-            val value = number(option.substring(eq + 1)) ?: return reject("invalid-number", at(index))
-            if (value < 0.0) return reject("invalid-deadzone", at(index))
-            deadzoneTiles = value
-        }
-        return SandboxParseResult.Parsed(SandboxCommand.Teleport(source, destination, deadzoneTiles))
+        is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Zone ->
+            SandboxCommand.Zone(cmd.unlock, cmd.ref.worldId, cmd.ref.objectName)
+        else -> null
     }
 
-    private fun parseZone(text: String, words: List<MatchResult>): SandboxParseResult {
-        fun reject(code: String, position: Int) = SandboxParseResult.Rejected(code, position)
-        fun at(index: Int) = words[index].range.first + 1
-        if (words.size < 3) return reject("missing-argument", text.length + 1)
-        if (words.size > 3) return reject("unexpected-argument", at(3))
-        val unlock = when (words[1].value.lowercase()) {
-            "unlock" -> true
-            "lock" -> false
-            else -> return reject("invalid-zone-operation", at(1))
+    internal fun toWorldPrimitive(cmd: SandboxCommand): com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand =
+        when (cmd) {
+            SandboxCommand.Help -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Help
+            is SandboxCommand.Credits -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Credits(cmd.playerId, cmd.amount)
+            is SandboxCommand.Destroy -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Destroy(
+                com.rustedwarfare.reforge.core.sim.primitives.TargetSpec.UnitId(cmd.unitId),
+            )
+            is SandboxCommand.Health -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Health(
+                com.rustedwarfare.reforge.core.sim.primitives.TargetSpec.UnitId(cmd.unitId),
+                cmd.amount,
+            )
+            is SandboxCommand.Spawn -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn(
+                typeId = cmd.typeId,
+                placement = com.rustedwarfare.reforge.core.sim.primitives.SpawnPlacement.Coordinates(null, cmd.position),
+                ownerPlayerId = cmd.ownerPlayerId,
+                heading = cmd.heading,
+                state = cmd.state,
+            )
+            is SandboxCommand.SpawnBatch -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch(cmd)
+            is SandboxCommand.ProjectileBatch -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProjectileBatch(cmd)
+            is SandboxCommand.Teleport -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Teleport(
+                source = when (val s = cmd.source) {
+                    is SandboxCommand.TeleportSource.UnitId ->
+                        com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportSource.UnitId(s.unitId)
+                    is SandboxCommand.TeleportSource.RegionObject ->
+                        com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportSource.RegionObject(
+                            com.rustedwarfare.reforge.core.sim.primitives.MapObjectRef(s.worldId, s.objectName),
+                        )
+                },
+                destination = when (val d = cmd.destination) {
+                    is SandboxCommand.TeleportDestination.Coordinates ->
+                        com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportDestination.Coordinates(d.worldId, d.position)
+                    is SandboxCommand.TeleportDestination.RegionObject ->
+                        com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.TeleportDestination.RegionObject(
+                            com.rustedwarfare.reforge.core.sim.primitives.MapObjectRef(d.worldId, d.objectName),
+                        )
+                },
+                deadzoneTiles = cmd.deadzoneTiles,
+            )
+            is SandboxCommand.Zone -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Zone(
+                unlock = cmd.unlock,
+                ref = com.rustedwarfare.reforge.core.sim.primitives.MapObjectRef(cmd.worldId, cmd.objectName),
+            )
         }
-        val rawRef = words[2].value
-        val body = if (rawRef.startsWith('@')) rawRef.substring(1) else rawRef
-        if (body.isEmpty()) return reject("invalid-object-ref", at(2))
-        val colon = body.indexOf(':')
-        val (worldId, objectName) = if (colon < 0) {
-            if (!objectNamePattern.matches(body)) return reject("invalid-object-ref", at(2))
-            null to body
-        } else {
-            val w = body.substring(0, colon)
-            val obj = body.substring(colon + 1)
-            if (w.isEmpty() || obj.isEmpty() || !objectNamePattern.matches(w) || !objectNamePattern.matches(obj)) {
-                return reject("invalid-object-ref", at(2))
-            }
-            w to obj
-        }
-        return SandboxParseResult.Parsed(SandboxCommand.Zone(unlock = unlock, worldId = worldId, objectName = objectName))
-    }
 
     internal fun validAlias(value: String): Boolean = value.length <= 64 && identifier.matches(value)
 }

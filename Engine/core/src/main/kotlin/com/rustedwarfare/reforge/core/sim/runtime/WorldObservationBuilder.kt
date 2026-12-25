@@ -178,8 +178,17 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val cohortMissionRevision = context.currentStepState.cohortMissions.revisionForPlayer(playerId)
         val playableZoneMask = input.map.playableZoneMask
         val playableZoneRevision = playableZoneMask?.revision ?: -1L
+        val tileDeltaTable = context.currentStepState.tileDeltaTable
+        val extrasSig = PlayerObservationProjectorExtras.extrasSignature(
+            tileDeltaTable.revision,
+            context.currentStepState.dynamicRules,
+            context.currentStepState.recentAuthoritativeMessages,
+            playerId,
+        )
         val projectorKey = if (filterBySubWorld) "$subWorldId::$playerId" else playerId
-        val existingProjector = playerObservationProjectors[projectorKey]
+        val existingProjector = playerObservationProjectors[projectorKey]?.takeIf {
+            it.bakedTileDeltaRevision == input.map.tileDeltaRevision
+        }
         if (existingProjector != null) {
             existingProjector.cachedIfUnchanged(
                 observation = observation,
@@ -195,6 +204,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 fogBuildingGhostRevision = fogBuildingGhostRevision,
                 cohortMissionRevision = cohortMissionRevision,
                 playableZoneRevision = playableZoneRevision,
+                extrasSignature = extrasSig,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(
@@ -212,6 +222,14 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         } else {
             buildUnitVisibilityMetadata()
         }
+        val extras = PlayerObservationProjectorExtras.project(
+            input = input,
+            viewerPlayerId = playerId,
+            knowledge = knowledge,
+            tileDeltaTable = tileDeltaTable,
+            dynamicRules = context.currentStepState.dynamicRules,
+            pendingMessages = context.currentStepState.recentAuthoritativeMessages,
+        )
         val frame = PlayerObservationFrame(
             observation,
             committed,
@@ -234,8 +252,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             ownCohortMissions = context.currentStepState.cohortMissions.summariesForPlayer(playerId),
             ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
             playableZoneMask = playableZoneMask,
+            extras = extras,
         )
-        return projector.observe(frame)
+        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig) }
     }
 
     /**
@@ -355,7 +374,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_SCOREBOARD_FORBIDDEN: Match has active human player (ADR-015)")
         }
-        val participants = input.players.filterNot { it.playerId.equals("neutral", ignoreCase = true) }
+        val participants = input.players.filterNot {
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(it.playerId)
+        }
         if (participants.isEmpty()) return emptyList()
 
         val mobileCounts = LinkedHashMap<String, Int>(participants.size * 2)
@@ -433,10 +454,20 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val cohortMissionRevision = if (isNeutralSpectator) 0L else context.currentStepState.cohortMissions.revisionForPlayer(viewerPlayerId)
         val playableZoneMask = input.map.playableZoneMask
         val playableZoneRevision = playableZoneMask?.revision ?: -1L
+        val tileDeltaTable = context.currentStepState.tileDeltaTable
+        val viewerIdOrNull = if (isNeutralSpectator) null else viewerPlayerId
+        val extrasSig = PlayerObservationProjectorExtras.extrasSignature(
+            tileDeltaTable.revision,
+            context.currentStepState.dynamicRules,
+            context.currentStepState.recentAuthoritativeMessages,
+            viewerIdOrNull,
+        )
         val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
         if (reuseSpectatorCache) {
-            val existing = spectatorFullMapProjectors[cacheKey]
+            val existing = spectatorFullMapProjectors[cacheKey]?.takeIf {
+                it.bakedTileDeltaRevision == input.map.tileDeltaRevision
+            }
             if (existing != null) {
                 existing.cachedIfUnchanged(
                     observation = observation,
@@ -451,6 +482,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     destroyedBuildingRevision = destroyedBuildingRevision,
                     cohortMissionRevision = cohortMissionRevision,
                     playableZoneRevision = playableZoneRevision,
+                    extrasSignature = extrasSig,
                 )?.let { return it }
             }
         }
@@ -458,6 +490,14 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val owners = buildActionResultOwners(observation, committed)
         val meta = buildUnitVisibilityMetadata()
         val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
+        val extras = PlayerObservationProjectorExtras.project(
+            input = input,
+            viewerPlayerId = viewerIdOrNull,
+            knowledge = null,
+            tileDeltaTable = tileDeltaTable,
+            dynamicRules = context.currentStepState.dynamicRules,
+            pendingMessages = context.currentStepState.recentAuthoritativeMessages,
+        )
         val frame = PlayerObservationFrame(
             current = observation,
             committed = committed,
@@ -494,9 +534,12 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 context.currentStepState.cohortMissions.unitMissionMapForPlayer(viewerPlayerId)
             },
             playableZoneMask = playableZoneMask,
+            extras = extras,
         )
         val projector = if (reuseSpectatorCache) {
-            spectatorFullMapProjectors[cacheKey] ?: PlayerObservationProjector(
+            spectatorFullMapProjectors[cacheKey]?.takeIf {
+                it.bakedTileDeltaRevision == input.map.tileDeltaRevision
+            } ?: PlayerObservationProjector(
                 world = world,
                 scenario = input,
                 playerId = viewerPlayerId,
@@ -516,7 +559,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 filterBySubWorld = filterBySubWorld,
             )
         }
-        return projector.observe(frame)
+        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig) }
     }
 
     internal fun projectorCacheHitsForTest(playerId: String): Long =

@@ -46,6 +46,9 @@ internal class StateReader(
     val primaryTerrain: MapDefinition,
     val definitions: Map<String, UnitDefinition>,
     val subWorldMaps: Map<String, MapDefinition> = emptyMap(),
+    val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
+    val scriptEntry: String? = null,
+    val scriptSources: Map<String, String> = emptyMap(),
 ) {
     var terrain: MapDefinition = primaryTerrain
     lateinit var plan: MovePlanning
@@ -61,12 +64,23 @@ internal class StateReader(
 
     private val terrainHash by lazy { primaryTerrain.authoritativeTerrainDigest() }
     private val subWorldHashes by lazy { subWorldMaps.mapValues { (_, m) -> m.authoritativeTerrainDigest() } }
+    private val dynamicTerrainHashes = java.util.IdentityHashMap<MapDefinition, String>()
     private val terrainIds = mutableMapOf<Long, Long>()
     fun gridId(id: Long) = if (id == 0L) 0L else terrainIds.getOrPut(id) { PlanningTerrain.allocateTerrainId() }
 
+    private fun digestOf(map: MapDefinition): String =
+        if (map === primaryTerrain) terrainHash
+        else dynamicTerrainHashes.getOrPut(map) { map.authoritativeTerrainDigest() }
+
     fun readMapIdentity(): MapDefinition {
-        require(stream.string() == terrainHash) { "Map terrain changed" }
-        return primaryTerrain
+        val expected = stream.string()
+        val active = terrain
+        if (expected == digestOf(active)) return active
+        if (active !== primaryTerrain && expected == terrainHash) return primaryTerrain
+        for ((wid, swMap) in subWorldMaps) {
+            if (expected == subWorldHashes[wid]) return swMap
+        }
+        throw IllegalArgumentException("Map terrain changed")
     }
 
     fun readSubWorldMapIdentity(worldId: String, defaultWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID): MapDefinition {

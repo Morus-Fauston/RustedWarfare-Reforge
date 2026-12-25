@@ -18,7 +18,8 @@
       "com.rustedwarfare.reforge.core.content.ShieldContentTest",
       "com.rustedwarfare.reforge.core.content.MapPackageContainerAndSparseTilesTest",
       "com.rustedwarfare.reforge.core.content.MapObjectSpatialContractTest",
-      "com.rustedwarfare.reforge.core.content.MapPackageTranspilerTest"
+      "com.rustedwarfare.reforge.core.content.MapPackageTranspilerTest",
+      "com.rustedwarfare.reforge.core.sim.script.EngP040004RwcmdCompilerAndRwhTest"
     ],
     "client": [
       "com.rustedwarfare.reforge.client.ThreeFormatSandboxTest",

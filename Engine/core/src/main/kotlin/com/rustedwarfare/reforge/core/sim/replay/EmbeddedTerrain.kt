@@ -120,6 +120,8 @@ internal object EmbeddedTerrain {
             defaultWorldId = pkg.defaultWorldId,
             rulesOverride = pkg.rulesOverride,
             worlds = worlds,
+            entryScript = pkg.entryScript,
+            scripts = pkg.scripts,
         )
     }
 
@@ -143,6 +145,8 @@ internal object EmbeddedTerrain {
             defaultWorldId = scenario.defaultWorldId,
             rulesOverride = emptyMap(),
             worlds = worlds,
+            entryScript = scenario.scriptEntry,
+            scripts = scenario.scriptSources,
         )
     }
 
@@ -191,6 +195,8 @@ internal object EmbeddedTerrain {
         defaultWorldId: String,
         rulesOverride: Map<String, String>,
         worlds: List<StrippedWorldInput>,
+        entryScript: String? = null,
+        scripts: Map<String, String> = emptyMap(),
     ): ByteArray {
         val files = sortedMapOf<String, ByteArray>()
         val allTileSets = linkedMapOf<Int, TileSetDefinition>()
@@ -292,6 +298,18 @@ internal object EmbeddedTerrain {
             val rObj = JsonObject()
             for ((k, v) in rulesOverride.toSortedMap()) rObj.add(k, v)
             manifest.add("rulesOverride", rObj)
+        }
+        entryScript?.replace('\\', '/')?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            manifest.add("entryScript", it)
+        }
+        for ((rel, src) in scripts.toSortedMap()) {
+            val norm = rel.replace('\\', '/').trim()
+            if (norm.isNotEmpty()) {
+                require(norm.startsWith("scripts/") && !norm.contains("..") && !norm.contains("//")) {
+                    "Invalid script archive path '$rel'"
+                }
+                files[norm] = src.toByteArray(Charsets.UTF_8)
+            }
         }
         files["map.json"] = manifest.toString(Stringify.PLAIN).toByteArray(Charsets.UTF_8)
 

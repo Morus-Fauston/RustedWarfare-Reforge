@@ -16,6 +16,9 @@ class ReplayDriver private constructor(
     expectedTerrainHash: String,
     private val definitions: Map<String, UnitDefinition>,
     targetStep: Long,
+    private val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
+    private val scriptEntry: String? = null,
+    private val scriptSources: Map<String, String> = emptyMap(),
 ) : AutoCloseable {
     constructor(
         tape: ReplayTape,
@@ -45,6 +48,9 @@ class ReplayDriver private constructor(
         expectedTerrainHash = replayMapPackageHash(mapPackage),
         definitions = definitions,
         targetStep = targetStep,
+        compiledScript = mapPackage.compiledScript,
+        scriptEntry = mapPackage.entryScript,
+        scriptSources = mapPackage.scripts,
     )
 
     constructor(
@@ -54,14 +60,27 @@ class ReplayDriver private constructor(
         definitions: Map<String, UnitDefinition>,
         wakeOnEnterByWorld: Map<String, Boolean> = emptyMap(),
         targetStep: Long = if (tape.initial.isEmpty()) tape.anchors.first().step else -1L,
+        entryScript: String? = null,
+        scriptSources: Map<String, String> = emptyMap(),
+        compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
     ) : this(
         tape = tape,
         map = subWorldMaps.getValue(defaultWorldId),
         subWorldMaps = subWorldMaps,
         defaultWorldId = defaultWorldId,
-        expectedTerrainHash = replaySubWorldsHash(subWorldMaps, defaultWorldId, wakeOnEnterByWorld),
+        expectedTerrainHash = replaySubWorldsHash(
+            subWorlds = subWorldMaps,
+            defaultWorldId = defaultWorldId,
+            wakeOnEnterByWorld = wakeOnEnterByWorld,
+            entryScript = entryScript,
+            scripts = scriptSources,
+            compiledScriptHash = compiledScript?.contentHash,
+        ),
         definitions = definitions,
         targetStep = targetStep,
+        compiledScript = compiledScript,
+        scriptEntry = entryScript,
+        scriptSources = scriptSources,
     )
 
     val host: OfflineSandboxHost
@@ -98,7 +117,7 @@ class ReplayDriver private constructor(
         try {
             return tape.initial.unpack {
                 val budget = int().also { require(it > 0) }
-                with(StateReader(this, map, definitions, subWorldMaps)) {
+                with(StateReader(this, map, definitions, subWorldMaps, compiledScript, scriptEntry, scriptSources)) {
                     val input = readScenario()
                     val ctx = SimulationContext(movePlanningBudgetPerStep = budget)
                     pending = ctx
@@ -120,11 +139,16 @@ class ReplayDriver private constructor(
         var pending: RestoredMatch? = null
         try {
             val restored = SaveEnvelope.decode(requireNotNull(payload)) {
-                val r = if (subWorldMaps.isNotEmpty()) {
-                    readWorld(subWorldMaps, defaultWorldId, definitions)
-                } else {
-                    readWorld(map, definitions)
-                }
+                val r = readWorldInternal(
+                    primaryMap = map,
+                    subWorldMaps = subWorldMaps,
+                    definitions = definitions,
+                    kinematics = null,
+                    plugins = { null },
+                    compiledScript = compiledScript,
+                    scriptEntry = scriptEntry,
+                    scriptSources = scriptSources,
+                )
                 r.also { pending = it }
             }
             require(restored.nextStep == anchor.step + 1)

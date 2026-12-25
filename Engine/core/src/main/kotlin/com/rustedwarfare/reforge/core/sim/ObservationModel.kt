@@ -77,6 +77,63 @@ class UpgradeObservation private constructor(
         get() = resolvedQueues ?: checkNotNull(lazyQueues).invoke().also { resolvedQueues = it }
 }
 
+enum class MatchMessageChannel {
+    FEED,
+    BANNER,
+}
+
+data class AuthoritativeMessageObservation(
+    val messageId: Long,
+    val stepIndex: Long,
+    val channel: MatchMessageChannel,
+    val text: String,
+    val durationTicks: Int,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan> = emptyList(),
+)
+
+enum class ObjectiveStatus {
+    ACTIVE,
+    COMPLETED,
+    FAILED,
+}
+
+data class ObjectiveEntry(
+    val id: String,
+    val status: ObjectiveStatus,
+    val text: String,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan> = emptyList(),
+)
+
+data class WorldTextObservation(
+    val id: String,
+    val position: Position,
+    val text: String,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>,
+    val visibility: com.rustedwarfare.reforge.core.sim.text.WorldTextVisibility,
+    val colorRgb: Int? = null,
+    val scale: Double = 1.0,
+    val offsetY: Double = 0.0,
+)
+
+data class ScreenTextObservation(
+    val id: String,
+    val anchor: com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor,
+    val text: String,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>,
+    val colorRgb: Int? = null,
+    val priority: Int = 0,
+)
+
+data class TileCellDeltaObservation(
+    val col: Int,
+    val row: Int,
+    val groundGid: Int,
+    val detailsGid: Int,
+    val details2Gid: Int,
+    val itemsGid: Int,
+    val semantics: Short,
+)
+
 class UpgradeQueueObservation(val unitId: String, items: List<UpgradeQueueItem>) {
     val items: List<UpgradeQueueItem> = immutable(items)
     override fun equals(other: Any?): Boolean = other is UpgradeQueueObservation && unitId == other.unitId && items == other.items

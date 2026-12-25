@@ -11,8 +11,8 @@ import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 
 /**
- * `RWRESAVE FORMAT = 3` multi-world, `PlayableZoneMask`, reserved sparse `Tile Delta` patch slot,
- * and step-end transfer / spatial hysteresis deadzone persistence (`ADR-031 §7` / `ENG-P039-006`).
+ * `RWRESAVE FORMAT = 3` multi-world, `PlayableZoneMask`, multi-layer sparse `Tile Delta` patch table,
+ * and step-end transfer / spatial hysteresis deadzone persistence (`ADR-031 §7` / `ENG-P040-006`).
  */
 internal fun StateWriter.writePlayableZoneMask(mask: PlayableZoneMask?) {
     optional(mask) { m ->
@@ -44,25 +44,6 @@ internal fun StateReader.readPlayableZoneMask(): PlayableZoneMask? = optional {
         (packed[i ushr 3].toInt() and (1 shl (i and 7))) != 0
     }
     PlayableZoneMask.fromBooleanArray(w, h, cells, revision)
-}
-
-/**
- * Reserved sparse per-sub-world tile patch slot (`Tile Delta`) for B-wave `tile set` (`ENG-P040`)
- * so `RWRESAVE FORMAT = 3` needs zero breaking wire bump when runtime terrain editing lands.
- */
-internal fun StateWriter.writeTileDeltaSlot() {
-    stream.int(0)
-}
-
-internal fun StateReader.readTileDeltaSlot() {
-    val count = stream.int()
-    require(count in 0..1_048_576) { "Invalid tile delta patch count: $count" }
-    repeat(count) {
-        stream.int() // col
-        stream.int() // row
-        stream.int() // gid
-        stream.int() // packed semantics
-    }
 }
 
 internal fun StateWriter.writeMultiWorldTransfersAndLocks(state: StepState) {
@@ -247,7 +228,7 @@ internal fun StateReader.readAllSubWorlds(
 private fun StateWriter.writeSubWorldBody(context: SimulationContext, state: StepState) {
     resetWorldScopedRefs()
     writePlayableZoneMask(state.playableZoneMask)
-    writeTileDeltaSlot()
+    writeSubWorldTileDeltaTable(state.tileDeltaTable)
     writeConstructionBlueprintPool(state.blueprintPool)
     writeDestroyedBuildingLog(state.destroyedBuildingLog)
     stream.long(state.lastScheduledBlueprintRevision)
@@ -272,9 +253,10 @@ private fun StateReader.readSubWorldBody(
     resetWorldScopedRefs()
     terrain = root.mapForWorld(worldId)
     val restoredMask = readPlayableZoneMask()
-    readTileDeltaSlot()
+    val restoredTileDeltas = readSubWorldTileDeltaTable()
     state.playableZoneMask = restoredMask
-    val updatedScenario = context.subWorldCoordinator.updateSubWorldPlayableZoneMask(worldId, restoredMask)
+    state.tileDeltaTable = restoredTileDeltas
+    val updatedScenario = context.subWorldCoordinator.updateSubWorldTerrain(worldId, restoredTileDeltas, restoredMask)
     terrain = updatedScenario.map
 
     state.blueprintPool = readConstructionBlueprintPool()

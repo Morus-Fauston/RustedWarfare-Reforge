@@ -351,7 +351,8 @@ internal class HudSandboxConsole(
             @Suppress("UNUSED_PARAMETER") touchControls: Boolean,
             canDeploy: Boolean,
             textFieldFocused: Boolean,
-        ): Boolean = development && !commandConsoleOpen && !appPaused && !loading &&
+            matchDeveloperMode: Boolean = false,
+        ): Boolean = (development || matchDeveloperMode) && !commandConsoleOpen && !appPaused && !loading &&
             !hudMenuOpen && canDeploy && !textFieldFocused
 
         fun parseFeedbackLines(feedback: String): List<String> =

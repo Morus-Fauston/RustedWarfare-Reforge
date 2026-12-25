@@ -220,6 +220,7 @@ internal class InGameShortcutRouter(
                     touchControls = host.touchControls,
                     canDeploy = host.session?.canDeploy == true,
                     textFieldFocused = host.stage.keyboardFocus is TextField,
+                    matchDeveloperMode = host.session?.developerMode == true,
                 )
             ) {
                 host.openCommandConsole(gen, swallowKeyTyped = true)
@@ -410,6 +411,7 @@ internal class InGameShortcutRouter(
                     touchControls = host.touchControls,
                     canDeploy = host.session?.canDeploy == true,
                     textFieldFocused = host.stage.keyboardFocus is TextField,
+                    matchDeveloperMode = host.session?.developerMode == true,
                 )
             ) {
                 host.openCommandConsole(activeGenerationProvider(), swallowKeyTyped = false)

@@ -49,6 +49,17 @@ data class MapStartingUnit(
     val isCustomUnit: Boolean = false,
 )
 
+/** Immutable sparse runtime tile patch cell carrying multi-layer visual GIDs and baked 10-bit semantics (`ENG-P040-002`). */
+data class TileCellDelta(
+    val col: Int,
+    val row: Int,
+    val groundGid: Int,
+    val detailsGid: Int,
+    val details2Gid: Int,
+    val itemsGid: Int,
+    val semantics: Short,
+)
+
 /** Basic metadata parsed from <objectgroup name="Triggers"> map_info objects. */
 class MapTriggerInfo(
     val mapType: String? = null,
@@ -89,6 +100,8 @@ class MapDefinition private constructor(
     val initialZoneNames: List<String>,
     val playableZoneMask: PlayableZoneMask?,
     val isStrategicAiDisabled: Boolean,
+    val tileDeltaRevision: Long = 0L,
+    val scriptSources: Map<String, String> = emptyMap(),
     @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
@@ -134,6 +147,7 @@ class MapDefinition private constructor(
         mapObjects: List<MapObjectDefinition> = emptyList(),
         initialZoneNames: List<String> = emptyList(),
         playableZoneMaskOverride: PlayableZoneMask? = null,
+        scriptSources: Map<String, String> = emptyMap(),
     ) : this(
         widthTiles = widthTiles,
         heightTiles = heightTiles,
@@ -169,6 +183,7 @@ class MapDefinition private constructor(
         playableZoneMask = playableZoneMaskOverride
             ?: PlayableZoneMask.fromInitialZones(widthTiles, heightTiles, tileWidth, tileHeight, mapObjects, initialZoneNames),
         isStrategicAiDisabled = parseStrategicAiDisabled(triggerInfo.properties, mapProperties),
+        scriptSources = if (scriptSources.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(scriptSources)),
         sharedStaticMarker = true,
     ) {
         // Validate only caller-supplied visualLayers here so empty visualLayers keeps delegating
@@ -241,6 +256,8 @@ class MapDefinition private constructor(
             initialZoneNames = initialZoneNames,
             playableZoneMask = playableZoneMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
+            tileDeltaRevision = tileDeltaRevision,
+            scriptSources = scriptSources,
             sharedStaticMarker = true,
         ).also { derived ->
             derived.dynamicBaseMap = this
@@ -293,6 +310,138 @@ class MapDefinition private constructor(
             initialZoneNames = initialZoneNames,
             playableZoneMask = nextMask,
             isStrategicAiDisabled = isStrategicAiDisabled,
+            tileDeltaRevision = tileDeltaRevision,
+            scriptSources = scriptSources,
+            sharedStaticMarker = true,
+        )
+    }
+
+    /**
+     * Returns a derived [MapDefinition] applying sparse runtime [deltas] on top of this base map,
+     * rebaking visual layers and all 10-bit movement/building/resource semantics while preserving
+     * [playableZoneMask] and [dynamicAddedCells] (`ENG-P040-002`).
+     */
+    fun withTileDeltas(deltas: Collection<TileCellDelta>, revision: Long): MapDefinition {
+        if (deltas.isEmpty() && revision == tileDeltaRevision) return this
+        val total = widthTiles * heightTiles
+        val nextGids = gids.copyOf()
+        val layerArrays = LinkedHashMap<MapVisualLayerKind, IntArray>(4)
+        val layerNames = LinkedHashMap<MapVisualLayerKind, String>(4)
+        for (layer in visualLayers) {
+            layerArrays[layer.kind] = layer.rawGids
+            layerNames[layer.kind] = layer.name
+        }
+        val groundArr = layerArrays.getOrPut(MapVisualLayerKind.GROUND) { nextGids.copyOf() }
+        layerNames.putIfAbsent(MapVisualLayerKind.GROUND, "Ground")
+
+        val landArr = BooleanArray(total) { i -> rawStaticBlocking.isBlocked(i % widthTiles, i / widthTiles) }
+        val waterArr = BooleanArray(total) { i ->
+            val c = i % widthTiles
+            val r = i / widthTiles
+            staticWaterOverride?.isBlocked(c, r) ?: tileSets.waterBlocked(gids.getOrNull(i) ?: 0)
+        }
+        val hoverArr = BooleanArray(total) { i ->
+            val c = i % widthTiles
+            val r = i / widthTiles
+            staticHoverOverride?.isBlocked(c, r) ?: GroundRules.blocked(tileSets, gids.getOrNull(i) ?: 0, MovementType.HOVER)
+        }
+        val overCliffArr = BooleanArray(total) { i ->
+            val c = i % widthTiles
+            val r = i / widthTiles
+            staticOverCliffOverride?.isBlocked(c, r) ?: GroundRules.blocked(tileSets, gids.getOrNull(i) ?: 0, MovementType.OVER_CLIFF)
+        }
+        val overCliffWaterArr = BooleanArray(total) { i ->
+            val c = i % widthTiles
+            val r = i / widthTiles
+            staticOverCliffWaterOverride?.isBlocked(c, r)
+                ?: GroundRules.blocked(tileSets, gids.getOrNull(i) ?: 0, MovementType.OVER_CLIFF_WATER)
+        }
+        val poolArr = resourcePools?.copyOf() ?: BooleanArray(total) { i -> GroundRules.resourcePool(tileSets, gids.getOrNull(i) ?: 0) }
+        val bldBlkArr = buildingBlockedCells?.copyOf() ?: BooleanArray(total) { i -> GroundRules.buildingBlocked(tileSets, gids.getOrNull(i) ?: 0) }
+        val waterCellArr = waterCells?.copyOf() ?: BooleanArray(total) { i -> GroundRules.liquid(tileSets, gids.getOrNull(i) ?: 0) }
+        val nativeLiqArr = nativeLiquidCells?.copyOf() ?: BooleanArray(total) { i -> GroundRules.nativeLiquid(tileSets, gids.getOrNull(i) ?: 0) }
+        val cliffArr = cliffCells?.copyOf() ?: BooleanArray(total) { i -> GroundRules.cliff(tileSets, gids.getOrNull(i) ?: 0) }
+
+        for (d in deltas) {
+            if (d.col !in 0 until widthTiles || d.row !in 0 until heightTiles) continue
+            val idx = d.row * widthTiles + d.col
+            groundArr[idx] = d.groundGid
+            nextGids[idx] = GroundRules.stripFlipFlags(d.groundGid)
+            if (d.detailsGid != 0 || MapVisualLayerKind.GROUND_DETAILS in layerArrays) {
+                val arr = layerArrays.getOrPut(MapVisualLayerKind.GROUND_DETAILS) { IntArray(total) }
+                layerNames.putIfAbsent(MapVisualLayerKind.GROUND_DETAILS, "GroundDetails")
+                arr[idx] = d.detailsGid
+            }
+            if (d.details2Gid != 0 || MapVisualLayerKind.GROUND_DETAILS_2 in layerArrays) {
+                val arr = layerArrays.getOrPut(MapVisualLayerKind.GROUND_DETAILS_2) { IntArray(total) }
+                layerNames.putIfAbsent(MapVisualLayerKind.GROUND_DETAILS_2, "GroundDetails2")
+                arr[idx] = d.details2Gid
+            }
+            if (d.itemsGid != 0 || MapVisualLayerKind.ITEMS in layerArrays) {
+                val arr = layerArrays.getOrPut(MapVisualLayerKind.ITEMS) { IntArray(total) }
+                layerNames.putIfAbsent(MapVisualLayerKind.ITEMS, "Items")
+                arr[idx] = d.itemsGid
+            }
+            val bits = d.semantics.toInt() and 0xFFFF
+            landArr[idx] = (bits and TilesBinCodec.SEM_LAND_BLOCKED) != 0
+            waterArr[idx] = (bits and TilesBinCodec.SEM_WATER_BLOCKED) != 0
+            hoverArr[idx] = (bits and TilesBinCodec.SEM_HOVER_BLOCKED) != 0
+            overCliffArr[idx] = (bits and TilesBinCodec.SEM_OVER_CLIFF_BLOCKED) != 0
+            overCliffWaterArr[idx] = (bits and TilesBinCodec.SEM_OVER_CLIFF_WATER_BLOCKED) != 0
+            poolArr[idx] = (bits and TilesBinCodec.SEM_RESOURCE_POOL) != 0
+            bldBlkArr[idx] = (bits and TilesBinCodec.SEM_BUILDING_BLOCKED) != 0
+            waterCellArr[idx] = (bits and TilesBinCodec.SEM_WATER_CELL) != 0
+            nativeLiqArr[idx] = (bits and TilesBinCodec.SEM_NATIVE_LIQUID_CELL) != 0
+            cliffArr[idx] = (bits and TilesBinCodec.SEM_CLIFF_CELL) != 0
+        }
+
+        val orderedKinds = listOf(
+            MapVisualLayerKind.GROUND,
+            MapVisualLayerKind.GROUND_DETAILS,
+            MapVisualLayerKind.GROUND_DETAILS_2,
+            MapVisualLayerKind.ITEMS,
+        )
+        val nextVisualLayers = ArrayList<MapVisualLayer>(layerArrays.size)
+        for (kind in orderedKinds) {
+            val arr = layerArrays[kind] ?: continue
+            nextVisualLayers.add(MapVisualLayer(layerNames[kind] ?: kind.name, kind, arr))
+        }
+        val nextRawLand = BlockingGrid(widthTiles, heightTiles, landArr)
+        val maskedLand = if (playableZoneMask != null && !playableZoneMask.isFullOpen) {
+            nextRawLand.withNonPlayableBlocked(playableZoneMask)
+        } else nextRawLand
+        val effectiveLand = if (dynamicAddedCells.isNotEmpty()) maskedLand.withExtraBlocked(dynamicAddedCells) else maskedLand
+        return MapDefinition(
+            widthTiles = widthTiles,
+            heightTiles = heightTiles,
+            tileWidth = tileWidth,
+            tileHeight = tileHeight,
+            tileSets = tileSets,
+            gids = nextGids,
+            rawStaticBlocking = nextRawLand,
+            blocking = effectiveLand,
+            waterObstacles = waterObstacles,
+            visualLayers = Collections.unmodifiableList(nextVisualLayers),
+            staticWaterOverride = BlockingGrid(widthTiles, heightTiles, waterArr),
+            staticHoverOverride = BlockingGrid(widthTiles, heightTiles, hoverArr),
+            staticOverCliffOverride = BlockingGrid(widthTiles, heightTiles, overCliffArr),
+            staticOverCliffWaterOverride = BlockingGrid(widthTiles, heightTiles, overCliffWaterArr),
+            resourcePools = poolArr,
+            buildingBlockedCells = bldBlkArr,
+            waterCells = waterCellArr,
+            nativeLiquidCells = nativeLiqArr,
+            cliffCells = cliffArr,
+            startingUnits = startingUnits,
+            triggerInfo = triggerInfo,
+            ignoredDiagnostics = ignoredDiagnostics,
+            mapProperties = mapProperties,
+            backgroundColor = backgroundColor,
+            mapObjects = mapObjects,
+            initialZoneNames = initialZoneNames,
+            playableZoneMask = playableZoneMask,
+            isStrategicAiDisabled = isStrategicAiDisabled,
+            tileDeltaRevision = revision,
+            scriptSources = scriptSources,
             sharedStaticMarker = true,
         )
     }

@@ -40,6 +40,7 @@ internal object UnitRegistration {
             state,
             input,
             spawn.copy(
+                ownerPlayerId = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.normalizeOwnerId(spawn.ownerPlayerId),
                 heading = if (chassis) 90.0 else ScreenPlane.normalize(spawn.heading),
                 height = resolvedHeight,
             ),
@@ -731,13 +732,8 @@ internal object UnitRegistration {
         return Identity(objectId, updateKey, nextObjectId, serial)
     }
 
-    private fun resolveTeamId(players: List<Player>, ownerPlayerId: String): String? {
-        for (i in 0 until players.size) {
-            val p = players[i]
-            if (p.playerId == ownerPlayerId) return p.teamId
-        }
-        return null
-    }
+    private fun resolveTeamId(players: List<Player>, ownerPlayerId: String): String? =
+        com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.resolveTeamId(ownerPlayerId, players)
 
     private fun create(input: Scenario, spawn: UnitSpawn, objectId: Long?, updateKey: String = spawn.unitId,
                        origin: ProducedOrigin? = null, birthRemaining: Float = 0f,
@@ -788,13 +784,14 @@ internal object UnitRegistration {
                              paidLedger: ProductionLedger? = state.productionLedger) {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
         unit.worldId = state.activeSubWorldId
-        val baseLedger = unit.definition.production?.let { producer ->
+        val isSystemNeutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId)
+        val baseLedger = if (isSystemNeutral) paidLedger else unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,
                 FactoryProductionSpec(unit.ownerPlayerId, producer.unitTypeIds.associateWith {
                     checkNotNull(input.unitDefinitions.getValue(it).build)
                 }, unit.definition.upgrades?.actions.orEmpty()))
         } ?: paidLedger
-        val ledger = if (baseLedger != null && state.ordinaryUpgrades != null &&
+        val ledger = if (!isSystemNeutral && baseLedger != null && state.ordinaryUpgrades != null &&
             unit.definition.production == null && unit.definition.upgrades != null
         ) {
             state.ordinaryUpgrades!!.register(unit.unitId, unit.ownerPlayerId, unit.definition, baseLedger)
