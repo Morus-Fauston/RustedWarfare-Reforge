@@ -51,6 +51,14 @@ internal class MatchSettlementOverlay(
     var surrenderConfirmOpen: Boolean = false
         private set
 
+    val currentBannerTone: SettlementBannerTone?
+        get() {
+            if (phase != SettlementOverlayPhase.BANNER && phase != SettlementOverlayPhase.EXPANDED) return null
+            val s = activeSession ?: return null
+            val outcome = s.matchOutcome ?: return null
+            return resolveTone(s, outcome)
+        }
+
     private var localEliminationTriggered = false
     private var matchFinishedTriggered = false
     private var rowScrollIndex: Int = 0

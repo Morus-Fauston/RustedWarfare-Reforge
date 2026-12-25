@@ -1,0 +1,9 @@
+{
+  "formatVersion": 1,
+  "slots": {
+    "shell": [],
+    "match": [],
+    "settlementVictory": [],
+    "settlementDefeat": []
+  }
+}

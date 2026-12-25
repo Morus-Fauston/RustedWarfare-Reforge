@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.11.18 (2026-12-26 05:59)
+
+### 新增
+
+- **纯客户端 `sounds/bgm.json` 四槽位流式背景配乐底座**：
+  - 新增零反射 `ResourceBgmManifest` 与 `ResourceBgmComposer`，支持从客户端内置 `sounds/bgm.json`（`formatVersion = 1`，默认四槽位留空且随仓零占位 `.ogg` 文件）及已启用外部表现/音乐资源包按优先级栈解析 `shell`、`match`、`settlementVictory`、`settlementDefeat` 四个逻辑槽位；高优先级非空槽位覆盖下层，空槽位自动回退下层，`match` 槽位额外支持 `append: true` 合并多曲轮播池，严格拦截路径穿越、非 `.ogg`、非法数值、重复键与符号链接逃逸，并同步更新 `sounds/README.md` 与 `THIRD_PARTY_AUDIO.md` 原创母带投放标准。
+  - 桌面端受管资源包存储 `PcAcceptedResourceStore` 同步校验并签名保留外部资源包中的 `sounds/bgm.{json,hjson}` 与引用 `.ogg` 文件（单曲上限 `64 MiB`，纳入 `receipt.json` / `receipt.mac` HMAC 完整性保护），局外资源包导入、启停与重排实时重绑生效曲目表。
+- **单轨流式 `PlaybackMusic`、`bgmVolume` 设置与缺省结算 `55%` Ducking 生命周期**：
+  - 新增纯客户端流式抽象 `PlaybackMusic`、`GdxPlaybackMusicFactory`（严格走 LibGDX 流式 `Gdx.audio.newMusic`，杜绝长音频进入 `SoundPool`）与线程安全控制器 `ClientBgmController`（统一加锁防护 Android 曲末主线程回调与渲染线程并发）：支持 `loopStartSec == 0` 原生零缝循环与 `loopStartSec > 0` 前奏曲目曲末无缝回跳、`1.2s` 场景交叉淡入淡出、多曲池轮播及打开失败顺延降级、全空槽位静默零报错。
+  - 进入终局结算时，若对应胜/负结算槽位已配曲则 `1.2s` 交叉切换，若槽位为空则保持当前战斗配乐连续播放并在 `1.2s` 内平滑压低至 `55%` 增益（Ducking）且支持热换/卸载资源包即时同步与无跳变淡出；当 `bgmVolume == 0`、全局静音或应用 `onPause` 切入后台时立即挂起解码器以消除后台耗电，`onResume` 仅在非静音态平滑续播。
+  - 在 `UserSettings` / `UserSettingsStore` 新增 `bgmVolume`（默认 `0.70`，旧配置缺省平滑回退）并在设置页「音频」分类补齐双语「背景音乐 / Music Volume」滑块。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处单源版本号消费者至 `v0.11.18`，保持模拟核心零改动与 6 模块静态检查零警告；已完成 `bgm.json` 清单校验、资源包分层覆盖与多曲合并、PC `format 4` 托管保留与防篡改、双模 `loopStartSec`、`1.2s` 交叉淡入淡出、缺省结算 `55%` Ducking、静音/后台挂起恢复、设置持久化及 Android API 26 字节码守卫验证（音乐音量滑块实窗视觉核验随下一版本设置页一并完成）。
+
+---
+
 ## v0.11.17 (2026-12-26 05:20)
 
 ### 新增

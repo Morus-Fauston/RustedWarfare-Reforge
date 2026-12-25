@@ -57,6 +57,7 @@ class BootstrapScreen(
     private var initialReplay: Path? = null,
     internal val environment: Environment = desktopEnvironment(),
     benchmarkPack: () -> ContentPackChoice = ::builtInSavePack,
+    musicFactory: PlaybackMusicFactory = GdxPlaybackMusicFactory,
 ) : ApplicationAdapter() {
     class Environment(os: String, device: String, chip: String) {
         val osVersion = cleanHardwareText(os)
@@ -88,6 +89,8 @@ class BootstrapScreen(
     internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
 
     internal val displayInput = BootstrapDisplayAndInputController(this)
+    internal val bgmController = ClientBgmController(musicFactory = musicFactory)
+    private var lastBgmCatalogSignature: Pair<List<String>, Map<String, String>>? = null
 
     internal val platformDeviceFormFactor: DeviceFormFactor get() = displayInput.platformDeviceFormFactor
     internal val activeDisplaySafeInsets: DisplaySafeInsets get() = displayInput.activeDisplaySafeInsets
@@ -323,14 +326,17 @@ class BootstrapScreen(
                 skin = if (::skin.isInitialized) skin else null,
                 preloadStringsProvider = { collectFontPreloadStrings() },
             )
+            refreshBgmCatalog(force = true)
         },
         onResetContentQualification = { launchCoordinator.resetContentQualification() },
         onClearLoadErrorAndRefreshHud = {
             launchCoordinator.loadError = null
+            refreshBgmCatalog()
             outGameShell.invalidate()
             if (presentationReady) updateHud()
         },
         onInvalidateAndRefreshHud = {
+            refreshBgmCatalog()
             outGameShell.invalidate()
             if (presentationReady) updateHud()
         },
@@ -356,7 +362,54 @@ class BootstrapScreen(
 
     override fun create() {
         evidenceAndAutomation.createPresentation()
+        refreshBgmCatalog(force = true)
         updateHud()
+    }
+
+    internal fun refreshBgmCatalog(force: Boolean = false) {
+        val eff = effectiveSettingsStore.effective
+        bgmController.applySettings(eff)
+        val extraPaths = LinkedHashMap<String, Path>()
+        visualState?.rows?.forEach { row ->
+            row.manifest?.let { extraPaths[row.id] = it }
+        }
+        val mergedEnabled = if (visualState != null) {
+            val sessionEnabled = visualState.selection.packs.enabled
+                .filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
+            val fallbackSaved = if (sessionEnabled.isEmpty() && !visualState.selection.temporary) {
+                eff.enabledResourcePacks.filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
+            } else {
+                emptyList()
+            }
+            (sessionEnabled + fallbackSaved).distinct() + UserSettings.BASE_RESOURCE_PACK_ID
+        } else {
+            eff.enabledResourcePacks
+        }
+        val pathMap = LinkedHashMap<String, Path>(eff.knownResourcePackPaths.size + extraPaths.size)
+        for ((id, raw) in eff.knownResourcePackPaths) {
+            runCatching { Paths.get(raw) }.getOrNull()?.let { pathMap[id] = it }
+        }
+        pathMap.putAll(extraPaths)
+        val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
+        if (!force && sig == lastBgmCatalogSignature) return
+        lastBgmCatalogSignature = sig
+        bgmController.applyCatalog(ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap))
+    }
+
+    internal fun syncBgmFrame(deltaSeconds: Float) {
+        val current = inGameScreen.session
+        val targetScene = when {
+            current == null || !current.isOpen -> BgmScene.SHELL
+            inGameScreen.actorsInitialized -> when (inGameScreen.settlementOverlay.currentBannerTone) {
+                SettlementBannerTone.VICTORY -> BgmScene.SETTLEMENT_VICTORY
+                SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> BgmScene.SETTLEMENT_DEFEAT
+                SettlementBannerTone.DRAW, SettlementBannerTone.SPECTATOR_END -> BgmScene.SETTLEMENT_NEUTRAL
+                null -> BgmScene.MATCH
+            }
+            else -> BgmScene.MATCH
+        }
+        bgmController.setScene(targetScene)
+        bgmController.update(deltaSeconds)
     }
 
     fun setBuiltInTheme(themeId: BuiltInUiThemeId, persist: Boolean = true) {
@@ -629,6 +682,7 @@ class BootstrapScreen(
         if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, System.nanoTime() - hudPrepStart)
 
         val frameDt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+        syncBgmFrame(frameDt)
         themeController.pollFontRebuild(
             frameDt = frameDt,
             stage = if (::stage.isInitialized) stage else null,
@@ -798,6 +852,7 @@ class BootstrapScreen(
         if (disposed) return
         benchmark.cancel()
         paused = true
+        bgmController.onHostPause()
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
         if (isAndroidPlatform) {
@@ -843,6 +898,7 @@ class BootstrapScreen(
             { packState.close() },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
+            { bgmController.close() },
             { evidenceAndAutomation.cleanupEphemeralSettingsDir() },
             { TilesetAtlasResolver.clearExtractedCache() },
             { ClientUiAudioRouter.BundledUiSoundCache.clearCache() },

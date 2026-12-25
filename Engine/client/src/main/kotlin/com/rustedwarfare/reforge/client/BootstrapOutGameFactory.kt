@@ -317,6 +317,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
+                screen.bgmController.applySettings(updated)
                 val nowTouch = screen.effectiveTouchControls
                 val touchModeFlipped = screen.lastObservedTouchControls != null && screen.lastObservedTouchControls != nowTouch
                 screen.lastObservedTouchControls = nowTouch

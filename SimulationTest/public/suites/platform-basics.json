@@ -60,6 +60,7 @@
       "com.rustedwarfare.reforge.client.replay.EngP041001ReplayArchiveAndPlaybackTest",
       "com.rustedwarfare.reforge.client.hud.EngP041002TimelineChartAndReplaySeekTest",
       "com.rustedwarfare.reforge.client.replay.EngP041003DirectorAndCinemaModeTest",
+      "com.rustedwarfare.reforge.client.audio.EngP041004BgmStreamingAndLifecycleTest",
       "com.rustedwarfare.reforge.client.UiP004ShellSettingsThemeTest",
       "com.rustedwarfare.reforge.client.UiP004MainMenuAndMapPickerTest",
       "com.rustedwarfare.reforge.client.PickerStreamTest",
@@ -160,6 +161,7 @@
       "com.rustedwarfare.reforge.pc.PcPackVariantOptionsTest",
       "com.rustedwarfare.reforge.pc.PcPortableModeTest",
       "com.rustedwarfare.reforge.pc.PcUiThemeResourcePackTest",
+      "com.rustedwarfare.reforge.pc.EngP041004PcBgmPackAcceptanceTest",
       "com.rustedwarfare.reforge.pc.PersistedResourceAuditTest",
       "com.rustedwarfare.reforge.pc.EngTest015001WindowsCrashLogTest"
     ],

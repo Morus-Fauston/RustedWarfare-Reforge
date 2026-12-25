@@ -405,8 +405,13 @@ internal class PackSettingsController(
         if (!state.busy && state.error == null && !state.selection.temporary) {
             val sessionNonBase = state.selection.packs.enabled.filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
             val nextSaved = sessionNonBase + UserSettings.BASE_RESOURCE_PACK_ID
-            if (store.effective.enabledResourcePacks != nextSaved) {
-                store.update { it.copy(enabledResourcePacks = nextSaved) }
+            val rowPaths = LinkedHashMap(store.effective.knownResourcePackPaths)
+            for (row in state.rows) {
+                val manifestPath = row.manifest?.toString() ?: continue
+                if (row.id != UserSettings.BASE_RESOURCE_PACK_ID) rowPaths[row.id] = manifestPath
+            }
+            if (store.effective.enabledResourcePacks != nextSaved || store.effective.knownResourcePackPaths != rowPaths) {
+                store.update { it.copy(enabledResourcePacks = nextSaved, knownResourcePackPaths = rowPaths) }
             }
         }
         evidence.recordVisualAssetMenu(state)
@@ -467,8 +472,13 @@ internal class PackSettingsController(
             if (!vs.busy && vs.error == null && !vs.selection.temporary) {
                 val sessionNonBase = vs.selection.packs.enabled.filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
                 val nextSaved = sessionNonBase + UserSettings.BASE_RESOURCE_PACK_ID
-                if (store.effective.enabledResourcePacks != nextSaved) {
-                    store.update { it.copy(enabledResourcePacks = nextSaved) }
+                val rowPaths = LinkedHashMap(store.effective.knownResourcePackPaths)
+                for (row in vs.rows) {
+                    val manifestPath = row.manifest?.toString() ?: continue
+                    if (row.id != UserSettings.BASE_RESOURCE_PACK_ID) rowPaths[row.id] = manifestPath
+                }
+                if (store.effective.enabledResourcePacks != nextSaved || store.effective.knownResourcePackPaths != rowPaths) {
+                    store.update { it.copy(enabledResourcePacks = nextSaved, knownResourcePackPaths = rowPaths) }
                 }
             }
         }

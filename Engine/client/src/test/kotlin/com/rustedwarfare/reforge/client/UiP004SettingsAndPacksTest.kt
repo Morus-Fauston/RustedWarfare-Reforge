@@ -202,14 +202,17 @@ class UiP004SettingsAndPacksTest {
         screen.languageSegmented.select(UiLanguage.ZH)
         assertEquals(UiLanguage.ZH, UserSettingsStore(settingsFile).effective.language)
 
-        // 2. Audio -> master volume, sfx volume, mute
+        // 2. Audio -> master volume, sfx volume, bgm volume, mute
         screen.selectCategory(SettingsCategory.AUDIO)
+        assertEquals(0.70f, screen.bgmVolumeSlider.value, 1e-3f)
         screen.masterVolumeSlider.setValueAndNotify(0.75f)
         screen.sfxVolumeSlider.setValueAndNotify(0.40f)
+        screen.bgmVolumeSlider.setValueAndNotify(0.55f)
         screen.muteSegmented.select(true)
         val reloadedAudio = UserSettingsStore(settingsFile).effective
         assertEquals(0.75f, reloadedAudio.masterVolume, 1e-3f)
         assertEquals(0.40f, reloadedAudio.sfxVolume, 1e-3f)
+        assertEquals(0.55f, reloadedAudio.bgmVolume, 1e-3f)
         assertTrue(reloadedAudio.muted)
 
         // 3. Video -> contains ONLY `UI 缩放` (zero duplicate `settings-theme` row); built-in themes live in `reforge:base` options!

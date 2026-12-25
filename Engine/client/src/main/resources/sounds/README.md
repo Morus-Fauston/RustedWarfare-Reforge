@@ -11,3 +11,9 @@
 - 逐条外部 `CC0 1.0` 原始采样来源、作者、原始 URL、核验日期、混音构成与全部 36 份成品 SHA-256 见同目录 [`THIRD_PARTY_AUDIO.md`](THIRD_PARTY_AUDIO.md)（并由自动化单测双向校验）；
 - 默认无原版目录运行时：`sounds.json` 与 `PcBaseSoundResources` 将全部 36 个主事件（`reforge:events/*`）及 7 个既有玩法别名绑定至本目录 36 份自有 WAV；
 - 启用经校验的原版 PC 资源包后：`pc-original-resources-profile.json` 精确覆盖原版真实存在的 `#1 ~ #30` 事件，`#31 ~ #36` 自动按事件粒度静默回退至本目录自有内置 WAV；退出对局释放外部包句柄后自动无缝回到内建大厅音效。
+
+## 流式背景配乐（`bgm.json`）接口与原创音源投放标准
+
+- 同目录 `bgm.json`（`formatVersion = 1`）定义纯客户端四逻辑槽位：`shell`（主菜单与大厅）、`match`（对局实战、观战与录像回放，支持高优资源包 `append: true` 多曲轮播）、`settlementVictory` 与 `settlementDefeat`。随仓默认四槽位保持空数组 `[]` 且静默零报错，**严禁随仓塞入脚本合成占位 `.ogg`**；
+- 结算槽位为空时，客户端不粗暴切断当前 `match` 配乐，而是以 `1.2s` 平滑压低至 `55%` 增益（Ducking）延续战场余韵；`bgmVolume == 0`、全局静音或切入后台时立即挂起流式解码；
+- **原创 `BGM` 母带推荐规格**：`44100 Hz` 或 `48000 Hz` 立体声 Ogg Vorbis（`q5 ~ q6`，约 `160 ~ 192 kbps`），真峰值 `<= -1.0 dBTP`，综合响度 `-16 ~ -14 LUFS`（配合 `250 Hz – 4.5 kHz` 战场中频让位）；全曲从头循环留空或设 `loopStartSec: 0.0` 走原生无缝循环，带前奏曲目将 `loopStartSec` 设为循环起点小节线过零点秒数；原创曲目就绪后可直接投放本目录并登记 `bgm.json`，或封装为外部表现/音乐资源包即插即用覆盖。

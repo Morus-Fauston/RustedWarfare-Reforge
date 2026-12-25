@@ -218,6 +218,7 @@ data class UserSettings internal constructor(
     val language: UiLanguage = UiLanguage.ZH,
     val masterVolume: Float = 1.0f,
     val sfxVolume: Float = 1.0f,
+    val bgmVolume: Float = DEFAULT_BGM_VOLUME,
     val muted: Boolean = false,
     /** Manual UI scale multiplier layered on top of [UiScale] nonlinear baseline (`0.75..1.50`). */
     val uiScaleMultiplier: Float = 1.0f,
@@ -359,6 +360,7 @@ data class UserSettings internal constructor(
             schemaVersion = CURRENT_SCHEMA_VERSION,
             masterVolume = masterVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1.0f,
             sfxVolume = sfxVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1.0f,
+            bgmVolume = bgmVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: DEFAULT_BGM_VOLUME,
             uiScaleMultiplier = uiScaleMultiplier.takeIf(Float::isFinite)?.coerceIn(MIN_UI_SCALE_MULTIPLIER, MAX_UI_SCALE_MULTIPLIER) ?: 1.0f,
             cameraPanSensitivity = cameraPanSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
             cameraZoomSensitivity = cameraZoomSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
@@ -372,6 +374,7 @@ data class UserSettings internal constructor(
 
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val DEFAULT_BGM_VOLUME: Float = 0.70f
         const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
         const val BASE_THEME_OPTION_ID: String = "theme"
         const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
@@ -550,6 +553,7 @@ class UserSettingsStore(
                 .add("language", s.language.code)
                 .add("masterVolume", roundFloat(s.masterVolume))
                 .add("sfxVolume", roundFloat(s.sfxVolume))
+                .add("bgmVolume", roundFloat(s.bgmVolume))
                 .add("muted", s.muted)
                 .add("uiScaleMultiplier", roundFloat(s.uiScaleMultiplier))
                 .add("touchCameraJoystick", s.touchCameraJoystick)
@@ -674,6 +678,7 @@ class UserSettingsStore(
                 language = language,
                 masterVolume = optFloat("masterVolume", 1.0f),
                 sfxVolume = optFloat("sfxVolume", 1.0f),
+                bgmVolume = optFloat("bgmVolume", UserSettings.DEFAULT_BGM_VOLUME),
                 muted = optBoolean("muted", false),
                 uiScaleMultiplier = optFloat("uiScaleMultiplier", 1.0f),
                 touchCameraJoystick = optBoolean("touchCameraJoystick", false),

@@ -208,6 +208,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "settings.lang.en" to "English",
     "settings.masterVolume" to "主音量",
     "settings.sfxVolume" to "音效音量",
+    "settings.bgmVolume" to "背景音乐",
     "settings.mute" to "静音",
     "settings.uiScale" to "UI 缩放",
     "settings.theme" to "界面主题",

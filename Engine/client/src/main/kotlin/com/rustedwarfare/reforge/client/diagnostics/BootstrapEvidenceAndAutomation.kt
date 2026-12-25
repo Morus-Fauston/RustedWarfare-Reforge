@@ -194,6 +194,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             return
         }
         screen.paused = false
+        screen.bgmController.onHostResume()
         screen.inGameScreen.onResumed(screen.launchCoordinator.generation)
         screen.clientEvidence.record("resume") { emptyMap() }
     }

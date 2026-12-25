@@ -181,6 +181,65 @@ internal class PcAcceptedResourceStore(
             stageThemeAssets(parsedPatch)
         }
 
+        fun stageBgmAssets() {
+            if (sourceRoot == null) return
+            val realRoot = runCatching { sourceRoot.toRealPath() }.getOrNull() ?: return
+            val bgmCandidates = listOf(
+                "sounds/bgm.json",
+                "sounds/bgm.hjson",
+                "bgm.json",
+                "bgm.hjson",
+            )
+            val foundRel = bgmCandidates.firstOrNull { rel ->
+                val p = sourceRoot.resolve(rel).normalize()
+                p.startsWith(sourceRoot) && Files.isRegularFile(p, NOFOLLOW_LINKS)
+            } ?: return
+            val srcBgm = sourceRoot.resolve(foundRel).normalize()
+            val realBgm = runCatching { srcBgm.toRealPath() }.getOrNull() ?: return
+            require(realBgm.startsWith(realRoot)) { "RESOURCE_PACK_BGM_INVALID: $foundRel: Escapes pack root" }
+            val bgmBytes = read(realBgm, ResourceBgmManifest.MAX_MANIFEST_BYTES)
+            val manifestObj = ResourceBgmManifest.read(bgmBytes, foundRel)
+
+            fun stageRelativeMember(relUnix: String, srcFile: Path, limit: Int) {
+                if (relUnix in reservedTopNames || relUnix.matches(Regex("media-[0-9]+\\.(png|wav)"))) {
+                    throw IllegalArgumentException("RESOURCE_PACK_BGM_INVALID: $relUnix: Conflicts with reserved pack file")
+                }
+                val dest = stage.resolve(relUnix).normalize()
+                require(dest.startsWith(stage) && dest != stage) { "RESOURCE_PACK_BGM_INVALID: $relUnix: Escapes stage root" }
+                if (Files.notExists(dest, NOFOLLOW_LINKS)) {
+                    val fileBytes = read(srcFile, limit)
+                    Files.createDirectories(dest.parent)
+                    Files.write(dest, fileBytes, CREATE_NEW)
+                    members.add(relUnix, JsonObject().add("bytes", fileBytes.size).add("sha256", visualHash(fileBytes)))
+                    uiMembers.add(JsonValue(relUnix))
+                }
+            }
+
+            stageRelativeMember(foundRel, realBgm, ResourceBgmManifest.MAX_MANIFEST_BYTES)
+            val bgmBaseDir = realBgm.parent ?: realRoot
+            val referencedOggs = LinkedHashSet<String>()
+            for (slot in BgmSlot.entries) {
+                for (track in manifestObj.declarationFor(slot)?.tracks.orEmpty()) {
+                    referencedOggs.add(track.file)
+                    referencedOggs.addAll(track.stems.values)
+                }
+            }
+            for (relOgg in referencedOggs) {
+                val resolved = listOf(
+                    bgmBaseDir.resolve(relOgg).normalize(),
+                    realRoot.resolve(relOgg).normalize(),
+                ).firstOrNull { Files.isRegularFile(it, NOFOLLOW_LINKS) } ?: continue
+                val realOgg = runCatching { resolved.toRealPath() }.getOrNull() ?: continue
+                require(realOgg.startsWith(realRoot)) { "RESOURCE_PACK_BGM_INVALID: $relOgg: Escapes pack root" }
+                require(realOgg.fileName.toString().endsWith(".ogg", ignoreCase = true)) {
+                    "RESOURCE_PACK_BGM_INVALID: $relOgg: Expected .ogg"
+                }
+                val stageRel = realRoot.relativize(realOgg).toString().replace('\\', '/')
+                stageRelativeMember(stageRel, realOgg, MAX_BGM_OGG_BYTES)
+            }
+        }
+        stageBgmAssets()
+
         if (pack.variants.isNotEmpty()) {
             val variantsJson = JsonObject()
             var varThemeIdx = 0
@@ -380,7 +439,8 @@ internal class PcAcceptedResourceStore(
                 } catch (e: IllegalArgumentException) {
                     throw IllegalArgumentException("RESOURCE_PACK_ACCEPTANCE_INVALID: Invalid UI member path $relName: ${e.message}", e)
                 } ?: throw IllegalArgumentException("RESOURCE_PACK_ACCEPTANCE_INVALID: Missing accepted UI theme file: $relName")
-                val actual = read(memberFile)
+                val memberLimit = if (relName.endsWith(".ogg", ignoreCase = true)) MAX_BGM_OGG_BYTES else DEFAULT_READ_LIMIT
+                val actual = read(memberFile, memberLimit)
                 require(actual.size == entry.getInt("bytes", -1) && visualHash(actual) == entry.getString("sha256", "")) {
                     "RESOURCE_PACK_ACCEPTANCE_INVALID: Accepted UI theme file changed: $relName"
                 }
@@ -432,5 +492,9 @@ internal class PcAcceptedResourceStore(
     private fun JsonValue.add(name: String, value: Boolean): JsonValue = add(name, JsonValue(value))
     private fun JsonValue.add(name: String, value: JsonValue): JsonValue = apply { addChild(name, value) }
     private fun JsonValue.add(value: JsonValue) { addChild(value) }
-    companion object { private const val RULES = 1 }
+    companion object {
+        private const val RULES = 1
+        private const val DEFAULT_READ_LIMIT = 16 * 1024 * 1024
+        private const val MAX_BGM_OGG_BYTES = 64 * 1024 * 1024
+    }
 }

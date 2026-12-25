@@ -209,6 +209,7 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "settings.lang.en" to "English",
     "settings.masterVolume" to "Master Volume",
     "settings.sfxVolume" to "SFX Volume",
+    "settings.bgmVolume" to "Music Volume",
     "settings.mute" to "Mute",
     "settings.uiScale" to "UI Scale",
     "settings.theme" to "UI Theme",

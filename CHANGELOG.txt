@@ -1,3 +1,12 @@
+v0.11.18 (2026-12-26 05:59)
+  新增: 上线纯客户端 sounds/bgm.json 四槽位流式背景配乐解析与分层合成（默认空槽位静默零占位 .ogg，支持高优覆盖、空槽回退与 match 多曲 append 轮播，严格防路径穿越与逃逸）。
+  - 桌面端受管资源包存储 PcAcceptedResourceStore 同步校验并签名保留外部包 sounds/bgm.json 与引用 .ogg（单曲上限 64 MiB），局外资源包导入、启停与重排实时热重绑生效曲目表。
+  - 实装基于 Gdx.audio.newMusic 的流式播放器 PlaybackMusic 与线程安全 ClientBgmController，支持双模无缝 loopStartSec、1.2s 交叉淡入淡出、缺省结算槽平滑压低至 55% 增益及静音/后台立即挂起解码。
+  - 新增持久化设置项 bgmVolume（默认 0.70，兼容旧配置回退）并在设置页音频分类补齐“背景音乐 / Music Volume”滑块，同步更新 sounds 说明与合规文档。
+  技术: 同步版本号至 v0.11.18，保持模拟核心零改动与 6 模块静态检查零警告；已完成清单校验、分层合并、PC 托管防篡改、交叉淡入淡出与 Ducking 生命周期及 API 26 守卫验证（滑块实渲染核验随后续设置页一并完成）。
+
+====
+
 v0.11.17 (2026-12-26 05:20)
   新增: 上线无污染 .cam.json 伴生机位导播轨与向心 Catmull-Rom (alpha=0.5) (x, y, ln(zoom)) 样条运镜，支持 spline/cut/hold 模式、跨 worldId 自动强制硬切与导播抽屉/快捷键打点跳帧。
   - 导播轨迹原子落盘同名 .cam.json（零修改 .rwrereplay 字节、读取前 4 MiB 预检、自动豁免滚动淘汰），在大厅回放管理器与导播栏补齐独立导出，桌面/Android 选择器与受管导入支持配对导入且拒绝空轨道覆写。

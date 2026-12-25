@@ -145,6 +145,7 @@ internal class SettingsScreen(
     val languageSegmented: SegmentedControl<UiLanguage> get() = sectionControls.languageSegmented
     val masterVolumeSlider: OutGameSlider get() = sectionControls.masterVolumeSlider
     val sfxVolumeSlider: OutGameSlider get() = sectionControls.sfxVolumeSlider
+    val bgmVolumeSlider: OutGameSlider get() = sectionControls.bgmVolumeSlider
     val muteSegmented: SegmentedControl<Boolean> get() = sectionControls.muteSegmented
     val hudLayoutDensitySegmented: SegmentedControl<HudLayoutDensity> get() = sectionControls.hudLayoutDensitySegmented
     val minimapDockSegmented: SegmentedControl<MinimapDockPosition> get() = sectionControls.minimapDockSegmented

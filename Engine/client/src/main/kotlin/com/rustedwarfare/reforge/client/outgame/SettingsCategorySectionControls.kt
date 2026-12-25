@@ -84,6 +84,24 @@ internal class SettingsCategorySectionControls(
         },
     )
 
+    val bgmVolumeSlider = OutGameSlider(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        minValue = 0f,
+        maxValue = 1f,
+        stepSize = 0.05f,
+        initialValue = settingsStore.effective.bgmVolume,
+        valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
+        onValueChanged = { v ->
+            val updated = settingsStore.update { it.copy(bgmVolume = v) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
     val muteSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -338,6 +356,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(languageSegmented)
         parent.addActor(masterVolumeSlider)
         parent.addActor(sfxVolumeSlider)
+        parent.addActor(bgmVolumeSlider)
         parent.addActor(muteSegmented)
         parent.addActor(uiScaleSegmented)
         parent.addActor(hudLayoutDensitySegmented)
@@ -361,6 +380,7 @@ internal class SettingsCategorySectionControls(
         languageSegmented.isVisible = false
         masterVolumeSlider.isVisible = false
         sfxVolumeSlider.isVisible = false
+        bgmVolumeSlider.isVisible = false
         muteSegmented.isVisible = false
         hudLayoutDensitySegmented.isVisible = false
         minimapDockSegmented.isVisible = false
@@ -383,6 +403,7 @@ internal class SettingsCategorySectionControls(
         languageSegmented.setOptionsAndSelection(listOf(UiLanguage.ZH, UiLanguage.EN), eff.language)
         masterVolumeSlider.setValueSilently(eff.masterVolume)
         sfxVolumeSlider.setValueSilently(eff.sfxVolume)
+        bgmVolumeSlider.setValueSilently(eff.bgmVolume)
         muteSegmented.setOptionsAndSelection(listOf(false, true), eff.muted)
         hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
@@ -414,9 +435,11 @@ internal class SettingsCategorySectionControls(
             SettingsCategory.AUDIO -> {
                 masterVolumeSlider.isVisible = true
                 sfxVolumeSlider.isVisible = true
+                bgmVolumeSlider.isVisible = true
                 muteSegmented.isVisible = true
                 outRows += "settings.masterVolume" to masterVolumeSlider
                 outRows += "settings.sfxVolume" to sfxVolumeSlider
+                outRows += "settings.bgmVolume" to bgmVolumeSlider
                 outRows += "settings.mute" to muteSegmented
             }
             SettingsCategory.VIDEO -> {
@@ -471,6 +494,7 @@ internal class SettingsCategorySectionControls(
             SettingsCategory.AUDIO -> {
                 out += DrawnAction("settings-master-volume", masterVolumeSlider, "${(masterVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
                 out += DrawnAction("settings-sfx-volume", sfxVolumeSlider, "${(sfxVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
+                out += DrawnAction("settings-bgm-volume", bgmVolumeSlider, "${(bgmVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
                 out += DrawnAction("settings-mute", muteSegmented, UiStrings.get(if (muteSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.VIDEO -> {
