@@ -99,6 +99,7 @@ internal data class StepState(
     var routeContinuationDiagnostics: MutableList<RouteContinuationSample>? = null,
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
+    var matchTimeline: PostMatchTimelineTracker? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
     var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
     var queuedTaskGroups: OrderedIdTable<GroupMoveRequest> = OrderedIdTable(),
@@ -282,6 +283,7 @@ internal data class StepState(
             dst.motionDiagnostics = motionDiagnostics
             dst.routeContinuationDiagnostics = routeContinuationDiagnostics
             dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+            dst.matchTimeline = matchTimeline?.fork(dst.matchTimeline)
             dst.forkEpoch = nextEpoch
             dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
             dst.pendingTransfers.overwriteFrom(pendingTransfers)
@@ -431,6 +433,7 @@ internal data class StepState(
         dst.motionDiagnostics = motionDiagnostics
         dst.routeContinuationDiagnostics = routeContinuationDiagnostics
         dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+        dst.matchTimeline = matchTimeline?.fork(dst.matchTimeline)
         dst.interceptableDirty = true
         dst.interceptableIndex = null
         dst.inFlightNuclearCount = forkedInFlightNukes

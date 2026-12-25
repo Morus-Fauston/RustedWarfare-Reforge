@@ -93,6 +93,7 @@ internal fun StateWriter.writeDynamicWorldAndScriptState(context: SimulationCont
     writeRemoveProtectionRules(state)
     writeDynamicRulesAndText(state)
     writeScriptVmAndBusState(context, state)
+    writeMatchTimeline(state.matchTimeline)
 }
 
 internal fun StateReader.readDynamicWorldAndScriptState(
@@ -109,6 +110,7 @@ internal fun StateReader.readDynamicWorldAndScriptState(
     readRemoveProtectionRules(state)
     readDynamicRulesAndText(state)
     readScriptVmAndBusState(context, state, root)
+    state.matchTimeline = readMatchTimeline(root)
     if (state.dynamicRules.diplomacyRevision > 0L) {
         syncRestoredDiplomacyTeams(state, root)
     }
@@ -659,4 +661,93 @@ private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue
         ScriptValue.PointVal(ScriptPointValue(wid, x, y))
     }
     else -> throw IllegalArgumentException("Invalid ScriptValue tag")
+}
+
+internal fun StateWriter.writeMatchTimeline(tracker: com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker?) {
+    optional(tracker) { t ->
+        val pCount = t.playerCount
+        stream.int(pCount)
+        for (i in 0 until pCount) stream.string(t.participantIds[i])
+        for (i in 0 until pCount) stream.double(t.cumulativeIncomeCredits[i])
+        for (i in 0 until pCount) stream.long(t.cumulativeKillValueCredits[i])
+        for (i in 0 until pCount) stream.long(t.eliminatedAtStep[i])
+        stream.boolean(t.finalSampleRecorded)
+        val sCount = t.sampleCount
+        stream.int(sCount)
+        for (s in 0 until sCount) {
+            stream.long(t.sampleSteps[s])
+            stream.double(t.sampleTimes[s])
+            val base = s * pCount
+            for (i in 0 until pCount) {
+                stream.long(t.incomeSeries[base + i])
+                stream.long(t.armyValueSeries[base + i])
+                stream.long(t.killValueSeries[base + i])
+                stream.int(t.unitCountSeries[base + i])
+            }
+        }
+    }
+}
+
+private fun StateReader.readMatchTimeline(
+    root: Scenario,
+): com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker? = optional {
+    val pCount = stream.int().also { require(it in 0..64) { "Invalid timeline playerCount: $it" } }
+    val seenIds = HashSet<String>(pCount * 2)
+    val ids = Array(pCount) {
+        stream.string().also { pid ->
+            require(pid.isNotBlank() && seenIds.add(pid)) { "Duplicate or blank timeline participantId: '$pid'" }
+        }
+    }
+    val cumIncome = DoubleArray(pCount) {
+        stream.double().also { require(it.isFinite() && it >= 0.0) { "Invalid timeline cumulativeIncome: $it" } }
+    }
+    val cumKill = LongArray(pCount) {
+        stream.long().also { require(it >= 0L) { "Negative timeline cumulativeKillValue: $it" } }
+    }
+    val elim = LongArray(pCount) {
+        stream.long().also { require(it >= -1L) { "Invalid timeline eliminatedAtStep: $it" } }
+    }
+    val finalRecorded = stream.boolean()
+    val sCount = stream.int().also {
+        require(it in 0..200_000) { "Invalid timeline sampleCount: $it" }
+        require(it.toLong() * pCount.coerceAtLeast(1) <= 250_000L) { "Timeline cell count exceeds safety bound: $it x $pCount" }
+    }
+    val cap = maxOf(sCount, 128)
+    val steps = LongArray(cap)
+    val times = DoubleArray(cap)
+    val flatCap = cap * pCount
+    val incomes = LongArray(flatCap)
+    val armies = LongArray(flatCap)
+    val kills = LongArray(flatCap)
+    val counts = IntArray(flatCap)
+    var prevStep = -1L
+    for (s in 0 until sCount) {
+        val st = stream.long().also { require(it >= 0L && it > prevStep) { "Invalid timeline sample step: $it <= $prevStep" } }
+        prevStep = st
+        val tm = stream.double().also { require(it.isFinite() && it >= 0.0) { "Invalid timeline sample time: $it" } }
+        steps[s] = st
+        times[s] = tm
+        val base = s * pCount
+        for (i in 0 until pCount) {
+            incomes[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline income: $it" } }
+            armies[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline armyValue: $it" } }
+            kills[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline killValue: $it" } }
+            counts[base + i] = stream.int().also { require(it >= 0) { "Negative timeline unitCount: $it" } }
+        }
+    }
+    com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker.restore(
+        scenario = root,
+        participantIds = ids,
+        cumulativeIncomeCredits = cumIncome,
+        cumulativeKillValueCredits = cumKill,
+        eliminatedAtStep = elim,
+        sampleCount = sCount,
+        sampleSteps = steps,
+        sampleTimes = times,
+        incomeSeries = incomes,
+        armyValueSeries = armies,
+        killValueSeries = kills,
+        unitCountSeries = counts,
+        finalSampleRecorded = finalRecorded,
+    )
 }

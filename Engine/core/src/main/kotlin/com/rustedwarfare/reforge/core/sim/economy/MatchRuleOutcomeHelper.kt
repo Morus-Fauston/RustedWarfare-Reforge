@@ -34,6 +34,7 @@ internal object MatchRuleOutcomeHelper {
                 runtime.finishedAtTime = simTime
                 state.scheduledActions.clear()
                 state.pendingEvents += Event("match-ended", null)
+                PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true
             }
             OutcomeDirectiveKind.VICTORY -> {
@@ -60,6 +61,7 @@ internal object MatchRuleOutcomeHelper {
                         stats.status = MatchPlayerStatus.ELIMINATED
                         stats.eliminationReason = MatchEliminationReason.LOST_SURVIVAL_PIVOT
                         stats.eliminatedAtStep = stepIndex
+                        state.matchTimeline?.recordEliminated(pid, stepIndex)
                     }
                 }
                 val displayTeam = winners.first().teamId ?: winners.first().playerId
@@ -70,6 +72,7 @@ internal object MatchRuleOutcomeHelper {
                 runtime.finishedAtTime = simTime
                 state.scheduledActions.clear()
                 state.pendingEvents += Event("match-ended", displayTeam)
+                PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true
             }
             OutcomeDirectiveKind.DEFEAT -> {
@@ -83,6 +86,7 @@ internal object MatchRuleOutcomeHelper {
                     stats.status = MatchPlayerStatus.ELIMINATED
                     stats.eliminationReason = MatchEliminationReason.LOST_SURVIVAL_PIVOT
                     stats.eliminatedAtStep = stepIndex
+                    state.matchTimeline?.recordEliminated(pid, stepIndex)
                 }
                 val remaining = runtime.participants.values.filter { it.status == MatchPlayerStatus.ACTIVE }
                 if (remaining.isEmpty()) {
@@ -100,6 +104,7 @@ internal object MatchRuleOutcomeHelper {
                 runtime.finishedAtTime = simTime
                 state.scheduledActions.clear()
                 state.pendingEvents += Event("match-ended", runtime.winningTeamId)
+                PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true
             }
         }

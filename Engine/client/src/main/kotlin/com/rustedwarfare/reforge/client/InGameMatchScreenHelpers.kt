@@ -113,3 +113,13 @@ internal fun InGameMatchScreen.onReplaySeekAppliedInternal() {
     stepClock.discardCatchup()
     onHudDirty()
 }
+
+internal fun InGameMatchScreen.toggleReplayChartInternal() {
+    if (session?.isReplaySession != true) return
+    replayChartOpen = !replayChartOpen
+    uiAudio.play(
+        if (replayChartOpen) com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_OPEN
+        else com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_CLOSE,
+    )
+    onHudDirty()
+}

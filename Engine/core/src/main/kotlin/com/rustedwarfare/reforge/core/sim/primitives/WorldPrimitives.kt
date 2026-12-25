@@ -244,6 +244,12 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is com.rustedwarfare.reforge.core.sim.economy.SandboxCreditAdjustment.Rejected -> rejected(adjusted.code)
             is com.rustedwarfare.reforge.core.sim.economy.SandboxCreditAdjustment.Accepted -> {
                 context.productionLedger = adjusted.ledger
+                val beforeBal = adjusted.change.before.toDoubleOrNull()
+                val afterBal = adjusted.change.after.toDoubleOrNull()
+                val positiveDelta = if (beforeBal != null && afterBal != null) afterBal - beforeBal else 0.0
+                if (positiveDelta.isFinite() && positiveDelta > 0.0) {
+                    context.currentStepState.matchTimeline?.recordIncome(player, positiveDelta)
+                }
                 WorldPrimitiveReceipt(
                     status = SandboxCommandStatus.APPLIED,
                     command = command,

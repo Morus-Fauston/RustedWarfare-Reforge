@@ -34,6 +34,7 @@ internal class HudZOrderSynchronizer(
         val touchPlacementVisible: Boolean = false,
         val subWorldBarVisible: Boolean = false,
         val replayBarVisible: Boolean = false,
+        val replayChartVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -78,6 +79,7 @@ internal class HudZOrderSynchronizer(
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
         hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -98,6 +100,7 @@ internal class HudZOrderSynchronizer(
             touchPlacementVisible = touchPlacementBar?.isVisible == true,
             subWorldBarVisible = hudSubWorldBar?.isVisible == true,
             replayBarVisible = hudReplayBar?.isVisible == true,
+            replayChartVisible = hudReplayChartOverlay?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -119,6 +122,7 @@ internal class HudZOrderSynchronizer(
             consider(hudDebugOverlay)
             hudSubWorldBar?.let(::consider)
             hudReplayBar?.let(::consider)
+            hudReplayChartOverlay?.let(::consider)
             consider(hudGroupBar)
             consider(messageFeedOverlay)
             consider(settlementOverlay)
@@ -143,7 +147,10 @@ internal class HudZOrderSynchronizer(
                 topZ = bringAbove(minimapColorToggleActor, topZ)
             }
             if (hudReplayBar != null && hudReplayBar.isVisible) {
-                bringAbove(hudReplayBar, topZ)
+                topZ = bringAbove(hudReplayBar, topZ)
+            }
+            if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
+                bringAbove(hudReplayChartOverlay, topZ)
             }
         } else {
             var z = hudOverlay.zIndex
@@ -156,6 +163,9 @@ internal class HudZOrderSynchronizer(
             }
             if (hudReplayBar != null && hudReplayBar.isVisible) {
                 z = bringAbove(hudReplayBar, z)
+            }
+            if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
+                z = bringAbove(hudReplayChartOverlay, z)
             }
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
@@ -269,6 +279,8 @@ internal class HudZOrderSynchronizer(
         touchPlacementRallyTierLabel: String = "",
         hudSubWorldBar: HudSubWorldSwitchBar? = null,
         hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
     ) {
         val touchControls = touchControlsProvider()
         val sw = stageWidth.coerceAtLeast(1f)
@@ -338,11 +350,21 @@ internal class HudZOrderSynchronizer(
             stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
         )
         val replayBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && current?.isReplaySession == true
+        hudOverlay.suppressPauseModal = current?.isReplaySession == true
         hudReplayBar?.update(
             visible = replayBarVisible,
             session = current,
             simPaused = stepClock.isPaused,
             sidebarLeft = prelimLayout.sidebarLeft,
+            safeInsets = safeInsets,
+            lang = lang,
+        )
+        hudReplayChartOverlay?.updateFloatingOverlay(
+            visible = replayBarVisible && replayChartOpen,
+            session = current,
+            sidebarLeft = prelimLayout.sidebarLeft,
+            replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+            stageHeight = sh,
             safeInsets = safeInsets,
             lang = lang,
         )
@@ -399,7 +421,12 @@ internal class HudZOrderSynchronizer(
         touchPlacementBarVisible: Boolean, feedVisible: Boolean, safeLeft: Float, safeTop: Float, safeBottom: Float,
         hudEvents: HudEventStream,
         hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
     ) {
+        if (replayChartOpen && hudReplayChartOverlay?.isVisible == true) {
+            hudReplayChartOverlay.refreshSeries(current)
+        }
         hudActionPanel.syncModels(
             actionSnapshot = actionListSnap, targetModeCard = targetModeCard, primaryUnitId = current?.selectedId,
             language = lang, selectionToken = selectionToken,

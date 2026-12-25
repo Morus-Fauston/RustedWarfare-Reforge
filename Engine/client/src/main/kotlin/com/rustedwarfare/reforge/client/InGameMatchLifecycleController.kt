@@ -421,6 +421,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         screen.shortcutRouter.resetForMatchClose()
         screen.inMatchSettingsOpen = false
         screen.hudMenuOpen = false
+        screen.replayChartOpen = false
         screen.hudEvents.clear()
         screen.messageStreamState.clear()
         if (screen.actorsInitialized) screen.settlementOverlay.reset()
@@ -463,6 +464,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             entries += screen.hudGroupBar.drawnActions()
             entries += screen.hudSubWorldBar.drawnActions()
             entries += screen.hudReplayBar.drawnActions()
+            entries += screen.hudReplayChartOverlay.drawnActions()
             entries += screen.messageFeedOverlay.drawnActions()
             entries += screen.touchLeftControls.drawnActions()
             entries += screen.touchPlacementBar.drawnActions()
@@ -484,6 +486,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         for (da in screen.hudGroupBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudSubWorldBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudReplayBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in screen.hudReplayChartOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.messageFeedOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
@@ -621,6 +624,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (screen.hudGroupBar.containsPoint(point.x, point.y)) return false
         if (screen.hudSubWorldBar.containsPoint(point.x, point.y)) return false
         if (screen.hudReplayBar.containsPoint(point.x, point.y)) return false
+        if (screen.hudReplayChartOverlay.containsPoint(point.x, point.y)) return false
         if (screen.touchLeftControls.containsPoint(point.x, point.y)) return false
         if (screen.touchPlacementBar.containsPoint(point.x, point.y)) return false
         if (screen.hudConsole.containsPoint(point.x, point.y)) return false

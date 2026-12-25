@@ -208,6 +208,7 @@ internal class InGameHudOverlay(
     }
 
     private val drawPrimitives = HudDrawPrimitives()
+    internal var suppressPauseModal: Boolean = false
     private val sidebarRenderer = HudSidebarRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, unitIconProvider, themeProvider, commandIconProvider)
     private val modalRenderer = HudInMatchModalRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, commandIconProvider, themeProvider)
     private val systemBarActors = HudInMatchModalRenderer.SystemBarActors(btnMenu, btnPause, btnRate1, btnRate2, btnRate4, btnRate8, btnDebug, btnConsole)
@@ -488,7 +489,8 @@ internal class InGameHudOverlay(
             queueSlotActors.forEach { it.disable() }
         }
 
-        val modalOpen = hudSnapshot.menuOpen || hudSnapshot.simPaused
+        val showPauseModal = hudSnapshot.simPaused && !suppressPauseModal
+        val modalOpen = hudSnapshot.menuOpen || showPauseModal
         scrimActor.setBounds(0f, 0f, stageW, stageH)
         scrimActor.touchable = if (modalOpen) Touchable.enabled else Touchable.disabled
 
@@ -522,7 +524,7 @@ internal class InGameHudOverlay(
             btnMenuSettings.disable()
         }
 
-        if (hudSnapshot.simPaused && !hudSnapshot.menuOpen) {
+        if (showPauseModal && !hudSnapshot.menuOpen) {
             val r = HudOverlayLayoutEngine.computePauseResumeButtonRect(stageW, stageH, callbacks.hasSaveMenu())
             if (callbacks.hasSaveMenu()) {
                 saveButton.setActiveBounds(stageW / 2 - 99f, r.y + 86f, 198f, MENU_ROW_H)
@@ -830,7 +832,8 @@ internal class InGameHudOverlay(
 
     fun drawModalLayer(batch: Batch, parentAlpha: Float) {
         val snap = snapshot ?: return
-        if (!snap.menuOpen && !snap.simPaused) return
+        val showPauseModal = snap.simPaused && !suppressPauseModal
+        if (!snap.menuOpen && !showPauseModal) return
         val white = skin.getRegion("white")
         val origColor = batch.packedColor
 
@@ -864,7 +867,7 @@ internal class InGameHudOverlay(
                 add(HudInMatchModalRenderer.MenuRowItem(btnMenuSettings, btnMenuSettings.hovered, "⚙", UiStrings.get("menu.settings", lang), null, danger = false))
             }
             modalRenderer.drawMenuPanel(batch, white, layout.systemBarRect.y, snap.canSurrender, rows, parentAlpha, panelLeftX = layout.systemBarRect.x)
-        } else if (snap.simPaused) {
+        } else if (showPauseModal) {
             modalRenderer.drawPauseCard(batch, white, stageW, stageH, snap.language, btnPauseResume, btnPauseResume.hovered, parentAlpha, saveRows)
         }
 

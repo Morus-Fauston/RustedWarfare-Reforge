@@ -84,6 +84,7 @@ class CheckpointContinuityTest {
         }
         sample["knowledge"] = hash(ctx) { writeSight(ctx) }
         sample["economy"] = hash(ctx) { writeLedger(state) }
+        sample["timeline"] = hash(ctx) { writeMatchTimeline(state.matchTimeline) }
         sample["missions"] = hash(ctx) {
             writeCohortMissionRegistry(state.cohortMissions)
             frame.cohortMissionEvents.forEach { writeCohortMissionEvent(it) }
@@ -376,7 +377,7 @@ class CheckpointContinuityTest {
             live.enableStepDiagnostics(live.world)
             (181L..520).map { advanceBridge(live, it) }
         } finally { live.close() }
-        val cases = listOf("clean", "strategy", "random", "missions")
+        val cases = listOf("clean", "strategy", "random", "missions", "timeline")
         for (fault in cases) {
             val slot = if (fault == "clean") header.slotId else "slot-2"
             if (fault != "clean") {
@@ -387,6 +388,7 @@ class CheckpointContinuityTest {
                         "random" -> ctx.aiSession.seatRandom.getValue("p2").nextInt()
                         "missions" -> ctx.currentStepState.cohortMissions.missions.values
                             .single { it.kind == CohortMissionKind.PATROL }.activeLapArrivalsByLegId.clear()
+                        "timeline" -> ctx.currentStepState.matchTimeline!!.cumulativeKillValueCredits[0] += 777L
                     }
                     saves.save(header.copy(slotId = slot, stepIndex = ctx.stepIndex, simSeconds = ctx.simulationTime / 60)) {
                         writeWorld(ctx)

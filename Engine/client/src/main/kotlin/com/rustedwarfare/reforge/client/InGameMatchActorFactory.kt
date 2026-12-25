@@ -187,6 +187,19 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
             onScrubEnded = { step -> screen.endReplayScrubInternal(step) },
             onDebouncedSeekApplied = { screen.onReplaySeekAppliedInternal() },
             onCyclePerspective = { rev -> screen.cycleReplayPerspective(rev) },
+            onToggleTimelineChart = { screen.toggleReplayChartInternal() },
+            isTimelineChartOpen = { screen.replayChartOpen },
+        ).also(stage::addActor)
+        screen.hudReplayChartOverlay = MatchTimelineChartPanel(
+            skin = skin,
+            fontsProvider = screen.fontsProvider,
+            fallbackFontProvider = screen.fallbackFontProvider,
+            themeProvider = screen.uiThemeProvider,
+            embedded = false,
+            onScrubEnded = { step -> screen.endReplayScrubInternal(step) },
+            onCloseRequested = {
+                if (screen.replayChartOpen) screen.toggleReplayChartInternal()
+            },
         ).also(stage::addActor)
         screen.messageFeedOverlay = createMessageFeedActor(skin, stage)
         stage.addActor(screen.settlementOverlay)

@@ -9,105 +9,6 @@ import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.units.*
 
-internal class MutablePlayerMatchStats(
-    val playerId: String,
-    val teamId: String?,
-    val normalizedTeamKey: String,
-    var status: MatchPlayerStatus = MatchPlayerStatus.ACTIVE,
-    var eliminationReason: MatchEliminationReason? = null,
-    var eliminatedAtStep: Long? = null,
-    var unitsProduced: Int = 0,
-    var buildingsConstructed: Int = 0,
-    var unitsKilled: Int = 0,
-    var unitsLost: Int = 0,
-    var totalIncomeCredits: Double = 0.0,
-) {
-    fun copyFrom(source: MutablePlayerMatchStats) {
-        status = source.status
-        eliminationReason = source.eliminationReason
-        eliminatedAtStep = source.eliminatedAtStep
-        unitsProduced = source.unitsProduced
-        buildingsConstructed = source.buildingsConstructed
-        unitsKilled = source.unitsKilled
-        unitsLost = source.unitsLost
-        totalIncomeCredits = source.totalIncomeCredits
-    }
-
-    fun copy(): MutablePlayerMatchStats = MutablePlayerMatchStats(
-        playerId = playerId,
-        teamId = teamId,
-        normalizedTeamKey = normalizedTeamKey,
-        status = status,
-        eliminationReason = eliminationReason,
-        eliminatedAtStep = eliminatedAtStep,
-        unitsProduced = unitsProduced,
-        buildingsConstructed = buildingsConstructed,
-        unitsKilled = unitsKilled,
-        unitsLost = unitsLost,
-        totalIncomeCredits = totalIncomeCredits,
-    )
-
-    fun toObservation(): PlayerMatchStats = PlayerMatchStats(
-        playerId = playerId,
-        teamId = teamId,
-        status = status,
-        eliminationReason = eliminationReason,
-        eliminatedAtStep = eliminatedAtStep,
-        unitsProduced = unitsProduced,
-        buildingsConstructed = buildingsConstructed,
-        unitsKilled = unitsKilled,
-        unitsLost = unitsLost,
-        totalIncomeCredits = totalIncomeCredits,
-    )
-}
-
-internal class MatchRuntimeState(
-    val publishMatchOutcome: Boolean,
-    val winMode: MatchWinMode,
-    val incomeMultiplier: Float,
-    val initialDistinctTeamCount: Int,
-    val participants: LinkedHashMap<String, MutablePlayerMatchStats>,
-    var outcomeKind: MatchOutcomeKind = MatchOutcomeKind.ONGOING,
-    var winningTeamId: String? = null,
-    var winningPlayerIds: Set<String> = emptySet(),
-    var finishedAtStep: Long? = null,
-    var finishedAtTime: Double? = null,
-) {
-    fun fork(recycle: MatchRuntimeState? = null): MatchRuntimeState {
-        val dst = recycle?.takeIf {
-            it.publishMatchOutcome == publishMatchOutcome && it.winMode == winMode &&
-                it.incomeMultiplier.toRawBits() == incomeMultiplier.toRawBits() &&
-                it.initialDistinctTeamCount == initialDistinctTeamCount
-        } ?: MatchRuntimeState(publishMatchOutcome, winMode, incomeMultiplier, initialDistinctTeamCount, LinkedHashMap())
-        if (!dst.participants.keys.sameOrder(participants.keys)) dst.participants.clear()
-        for ((id, src) in participants) {
-            val stats = dst.participants[id]
-            if (stats != null && stats.playerId == src.playerId && stats.teamId == src.teamId &&
-                stats.normalizedTeamKey == src.normalizedTeamKey
-            ) stats.copyFrom(src) else dst.participants[id] = src.copy()
-        }
-        dst.outcomeKind = outcomeKind
-        dst.winningTeamId = winningTeamId
-        dst.winningPlayerIds = winningPlayerIds
-        dst.finishedAtStep = finishedAtStep
-        dst.finishedAtTime = finishedAtTime
-        return dst
-    }
-
-    fun observe(): MatchOutcomeObservation? {
-        if (!publishMatchOutcome) return null
-        return MatchOutcomeObservation(
-            winMode = winMode,
-            kind = outcomeKind,
-            winningTeamId = winningTeamId,
-            winningPlayerIds = winningPlayerIds,
-            finishedAtStep = finishedAtStep,
-            finishedAtTime = finishedAtTime,
-            playerStats = participants.values.map { it.toObservation() },
-        )
-    }
-}
-
 /**
  * Match rules, economy income, production/upgrade/construction coordination, and player vision/building
  * knowledge projection extracted from [SimulationContext] (ENG-P018-001 / ADR-017).
@@ -640,6 +541,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
     private fun recordIncomeCredits(ownerPlayerId: String, credits: Double) {
         val stats = stepRuntime.currentStepState.matchRuntime?.participants?.get(ownerPlayerId) ?: return
         stats.totalIncomeCredits += credits
+        stepRuntime.currentStepState.matchTimeline?.recordIncome(ownerPlayerId, credits)
     }
 
     fun onUnitDestroyed(victim: MutableUnit, killerPlayerId: String?) {
@@ -653,6 +555,9 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         if (killerPlayerId != null && killerPlayerId != victim.ownerPlayerId && !areAllies(input, victim.ownerPlayerId, killerPlayerId)) {
             runtime.participants[killerPlayerId]?.let { it.unitsKilled += 1 }
         }
+        stepRuntime.currentStepState.matchTimeline?.recordKill(
+            victim, killerPlayerId, input, stepRuntime.currentStepState.dynamicRules,
+        )
     }
 
     fun surrenderPlayer(
@@ -670,6 +575,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val events = mutableListOf<Event>()
         eliminateSinglePlayer(runtime, stats, MatchEliminationReason.SURRENDERED, executionStep, immediateBetweenSteps, events)
         settleOverallOutcome(runtime, executionStep, executionTime, events = events)
+        if (immediateBetweenSteps && runtime.outcomeKind != MatchOutcomeKind.ONGOING) {
+            stepRuntime.currentScenario?.let { sc ->
+                PostMatchTimelineTracker.sampleStepEnd(stepRuntime.currentStepState, sc, executionStep, executionTime)
+            }
+        }
         return events
     }
 
@@ -792,6 +702,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stats.status = MatchPlayerStatus.ELIMINATED
         stats.eliminationReason = reason
         stats.eliminatedAtStep = stepIndex
+        stepRuntime.currentStepState.matchTimeline?.recordEliminated(playerId, stepIndex)
         val removedScheduled = stepRuntime.currentStepState.scheduledActions.filter { it.actorPlayerId == playerId }
         for (act in removedScheduled) {
             stepRuntime.currentStepState.scheduledActionGroups.remove(act)

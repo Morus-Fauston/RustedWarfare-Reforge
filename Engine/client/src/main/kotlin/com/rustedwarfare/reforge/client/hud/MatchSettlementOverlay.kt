@@ -44,6 +44,8 @@ internal class MatchSettlementOverlay(
 
     var phase: SettlementOverlayPhase = SettlementOverlayPhase.HIDDEN
         private set
+    var activeTab: SettlementReportTab = SettlementReportTab.SUMMARY
+        private set
     var bannerElapsedSec: Float = 0f
         private set
     var surrenderConfirmOpen: Boolean = false
@@ -76,6 +78,7 @@ internal class MatchSettlementOverlay(
     fun cancelActivePresses() {
         modalDragPointer = -1
         modalDragAccumY = 0f
+        timelineChartPanel.cancelActivePresses()
     }
 
     internal fun modalBlockerActorForTest(): Actor = modalBlocker
@@ -172,11 +175,33 @@ internal class MatchSettlementOverlay(
         syncHitActors()
         onConfirmSurrender()
     }
+    private val btnTabSummary = SettlementModalButtonActor {
+        if (activeTab != SettlementReportTab.SUMMARY) {
+            emitUiSound(ClientUiSoundCue.UI_TAB_SWITCH)
+            selectReportTab(SettlementReportTab.SUMMARY)
+        }
+    }
+    private val btnTabTimeline = SettlementModalButtonActor {
+        if (activeTab != SettlementReportTab.TIMELINE && hasTimelineSamples()) {
+            emitUiSound(ClientUiSoundCue.UI_TAB_SWITCH)
+            selectReportTab(SettlementReportTab.TIMELINE)
+        }
+    }
+    internal val timelineChartPanel = MatchTimelineChartPanel(
+        skin = skin,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        themeProvider = themeProvider,
+        embedded = true,
+    )
 
     init {
         isTransform = false
         touchable = Touchable.childrenOnly
         addActor(modalBlocker)
+        addActor(btnTabSummary)
+        addActor(btnTabTimeline)
+        addActor(timelineChartPanel)
         addActor(btnSpectate)
         addActor(btnWatchReplay)
         addActor(btnExport)
@@ -185,6 +210,18 @@ internal class MatchSettlementOverlay(
         addActor(btnReopenReport)
         addActor(btnCancelSurrender)
         addActor(btnConfirmSurrender)
+    }
+
+    private fun hasTimelineSamples(): Boolean =
+        activeSession?.hasMatchTimelineSamples() == true
+
+    fun selectReportTab(tab: SettlementReportTab) {
+        activeTab = if (tab == SettlementReportTab.TIMELINE && !hasTimelineSamples()) {
+            SettlementReportTab.SUMMARY
+        } else {
+            tab
+        }
+        syncHitActors()
     }
 
     val blocksBattlefieldInput: Boolean
@@ -199,6 +236,7 @@ internal class MatchSettlementOverlay(
         exportKey = "replay.export"
         cancelActivePresses()
         phase = SettlementOverlayPhase.HIDDEN
+        activeTab = SettlementReportTab.SUMMARY
         bannerElapsedSec = 0f
         surrenderConfirmOpen = false
         localEliminationTriggered = false
@@ -332,6 +370,13 @@ internal class MatchSettlementOverlay(
             list += DrawnAction("cancel-surrender", btnCancelSurrender, UiStrings.get("surrender.cancel", language), enabled = true)
             list += DrawnAction("confirm-surrender", btnConfirmSurrender, UiStrings.get("surrender.confirm", language), enabled = true)
         } else if (phase == SettlementOverlayPhase.EXPANDED) {
+            if (hasTimelineSamples()) {
+                list += DrawnAction("settlement-tab-summary", btnTabSummary, UiStrings.get("settlement.tab.summary", language), enabled = true)
+                list += DrawnAction("settlement-tab-timeline", btnTabTimeline, UiStrings.get("settlement.tab.timeline", language), enabled = true)
+            }
+            if (activeTab == SettlementReportTab.TIMELINE) {
+                list += timelineChartPanel.drawnActions()
+            }
             list += DrawnAction("settlement-spectate", btnSpectate, UiStrings.get("settlement.spectate", language), enabled = true)
             if (canShowWatchReplayButton()) {
                 list += DrawnAction("settlement-watch-replay", btnWatchReplay, UiStrings.get("settlement.watchReplay", language), enabled = true)
@@ -356,6 +401,15 @@ internal class MatchSettlementOverlay(
         btnReopenReport.disable()
         btnCancelSurrender.disable()
         btnConfirmSurrender.disable()
+        btnTabSummary.disable()
+        btnTabTimeline.disable()
+        val keepTimelineVisible = !surrenderConfirmOpen &&
+            phase == SettlementOverlayPhase.EXPANDED &&
+            activeTab == SettlementReportTab.TIMELINE &&
+            hasTimelineSamples()
+        if (!keepTimelineVisible) {
+            timelineChartPanel.updateEmbedded(false, Rectangle(), null, language)
+        }
 
         if (activeSession == null || activeSession?.isReplaySession == true) {
             modalBlocker.touchable = Touchable.disabled
@@ -386,7 +440,27 @@ internal class MatchSettlementOverlay(
             SettlementOverlayPhase.EXPANDED -> {
                 modalBlocker.setBounds(0f, 0f, stageW, stageH)
                 modalBlocker.touchable = Touchable.enabled
+                val hasTimeline = hasTimelineSamples()
+                if (!hasTimeline && activeTab == SettlementReportTab.TIMELINE) {
+                    activeTab = SettlementReportTab.SUMMARY
+                }
                 val sheet = computeReportSheetRect()
+                if (hasTimeline) {
+                    val headY = sheet.y + sheet.height - HEAD_H
+                    val tabW = 92f
+                    val tabH = 26f
+                    val tabY = headY + (HEAD_H - tabH) * 0.5f
+                    val rightLimit = sheet.x + sheet.width - 94f
+                    btnTabTimeline.setActiveBounds(rightLimit - tabW, tabY, tabW, tabH)
+                    btnTabSummary.setActiveBounds(rightLimit - tabW * 2f - 6f, tabY, tabW, tabH)
+                }
+                if (activeTab == SettlementReportTab.TIMELINE && hasTimeline) {
+                    val padX = 16f
+                    val bodyTop = sheet.y + sheet.height - HEAD_H - 6f
+                    val bodyBottom = sheet.y + FOOT_H + 6f
+                    val chartBounds = Rectangle(sheet.x + padX, bodyBottom, sheet.width - padX * 2f, (bodyTop - bodyBottom).coerceAtLeast(180f))
+                    timelineChartPanel.updateEmbedded(true, chartBounds, activeSession, language)
+                }
                 val footY = sheet.y + (FOOT_H - FOOT_BTN_H) * 0.5f
                 val showWatch = canShowWatchReplayButton()
                 val showExport = exportRecording != null
@@ -562,75 +636,83 @@ internal class MatchSettlementOverlay(
         val durationSec = ((outcome.finishedAtTime ?: session.observation.simulationTime).coerceAtLeast(0.0)).toLong()
         val durStr = HudFormatters.formatClockMmSs(durationSec)
         drawTextRight(batch, creditsFont(), durStr, sheet.x + sheet.width - 22f, headCy, colors.text, alpha)
-
-        val padX = 20f
-        val tableLeft = sheet.x + padX
-        val tableW = sheet.width - padX * 2f
-        val cols = computeColumnStops(tableLeft, tableW)
-
-        val cy = headY - 6f - TH_H * 0.5f
-        val sFont = smallFont()
-        drawTextLeft(batch, sFont, UiStrings.get("settlement.col.player", language), cols[0].first + 6f, cy, colors.dim, alpha)
-        drawTextLeft(batch, sFont, UiStrings.get("settlement.col.team", language), cols[1].first + 4f, cy, colors.dim, alpha)
-        drawTextLeft(batch, sFont, UiStrings.get("settlement.col.status", language), cols[2].first + 4f, cy, colors.dim, alpha)
-        drawTextRight(batch, sFont, UiStrings.get("settlement.col.produced", language), cols[3].second - 4f, cy, colors.dim, alpha)
-        drawTextRight(batch, sFont, UiStrings.get("settlement.col.built", language), cols[4].second - 4f, cy, colors.dim, alpha)
-        drawTextRight(batch, sFont, UiStrings.get("settlement.col.killed", language), cols[5].second - 4f, cy, colors.dim, alpha)
-        drawTextRight(batch, sFont, UiStrings.get("settlement.col.lost", language), cols[6].second - 4f, cy, colors.dim, alpha)
-        drawTextRight(batch, sFont, UiStrings.get("settlement.col.income", language), cols[7].second - 4f, cy, colors.dim, alpha)
-        fillRect(batch, white, tableLeft, headY - 6f - TH_H, tableW, 1f, colors.line, alpha)
-
-        val stats = outcome.playerStats
-        val roundedIncomeByPlayer = stats.associate { it.playerId to it.totalIncomeCredits.roundToLong() }
-        val maxScroll = (stats.size - MAX_VISIBLE_SEAT_ROWS).coerceAtLeast(0)
-        val startIdx = rowScrollIndex.coerceIn(0, maxScroll)
-        val visibleStats = stats.subList(startIdx, minOf(stats.size, startIdx + MAX_VISIBLE_SEAT_ROWS))
-
-        var rowTop = headY - 6f - TH_H
-        for (st in visibleStats) {
-            val rowBottom = rowTop - ROW_H
-            val rowCy = rowBottom + ROW_H * 0.5f
-            val isLocal = !session.isAllAiSpectator && st.playerId == session.localPlayerId
-            if (isLocal) {
-                fillRect(batch, white, tableLeft, rowBottom, tableW, ROW_H, outGame.selfRowBg, alpha)
-                val barAccent = if (colors.solid.r > 0.5f) colors.rust else colors.bone
-                fillRect(batch, white, tableLeft, rowBottom, 3f, ROW_H, barAccent, alpha)
-            }
-            fillRect(batch, white, tableLeft, rowBottom, tableW, 1f, colors.hair, alpha)
-
-            val swatchCol = session.renderResources.playerColor(st.playerId)
-            val swSz = 10f
-            val swX = cols[0].first + 8f
-            val swY = rowCy - swSz * 0.5f
-            fillRect(batch, white, swX, swY, swSz, swSz, swatchCol, alpha)
-            strokeRect(batch, white, swX, swY, swSz, swSz, colors.line, alpha * 0.7f)
-            val pName = ellipsize(bodyFont(), session.playerDisplayName(st.playerId, language), (cols[0].second - swX - swSz - 10f).coerceAtLeast(36f))
-            drawTextLeft(batch, bodyFont(), pName, swX + swSz + 7f, rowCy, outGame.textStrong, alpha)
-
-            drawTextLeft(batch, bodyFont(), formatTeamLabel(st, language), cols[1].first + 4f, rowCy, colors.text, alpha)
-            val (statusText, statusCol) = formatPlayerStatus(session, st, language)
-            drawTextLeft(batch, bodyFont(), statusText, cols[2].first + 4f, rowCy, statusCol, alpha)
-
-            val mFont = monoFont()
-            drawTextRight(batch, mFont, formatInt(st.unitsProduced), cols[3].second - 4f, rowCy, colors.text, alpha)
-            drawTextRight(batch, mFont, formatInt(st.buildingsConstructed), cols[4].second - 4f, rowCy, colors.text, alpha)
-            drawTextRight(batch, mFont, formatInt(st.unitsKilled), cols[5].second - 4f, rowCy, colors.text, alpha)
-            drawTextRight(batch, mFont, formatInt(st.unitsLost), cols[6].second - 4f, rowCy, colors.text, alpha)
-            val rowRoundedIncome = roundedIncomeByPlayer[st.playerId] ?: st.totalIncomeCredits.roundToLong()
-            drawTextRight(batch, mFont, "$${formatLong(rowRoundedIncome)}", cols[7].second - 4f, rowCy, colors.text, alpha)
-
-            rowTop = rowBottom
+        if (btnTabSummary.isVisible && btnTabTimeline.isVisible) {
+            drawTabButton(batch, white, btnTabSummary, UiStrings.get("settlement.tab.summary", language), activeTab == SettlementReportTab.SUMMARY, alpha)
+            drawTabButton(batch, white, btnTabTimeline, UiStrings.get("settlement.tab.timeline", language), activeTab == SettlementReportTab.TIMELINE, alpha)
         }
 
-        val sumBottom = rowTop - SUM_ROW_H
-        val sumCy = sumBottom + SUM_ROW_H * 0.5f
-        drawTextLeft(batch, smallFont(), UiStrings.get("settlement.total", language), cols[0].first + 8f, sumCy, colors.dim, alpha)
-        val mFont = monoFont()
-        drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsProduced }), cols[3].second - 4f, sumCy, colors.dim, alpha)
-        drawTextRight(batch, mFont, formatInt(stats.sumOf { it.buildingsConstructed }), cols[4].second - 4f, sumCy, colors.dim, alpha)
-        drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsKilled }), cols[5].second - 4f, sumCy, colors.dim, alpha)
-        drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsLost }), cols[6].second - 4f, sumCy, colors.dim, alpha)
-        drawTextRight(batch, mFont, "$${formatLong(roundedIncomeByPlayer.values.sum())}", cols[7].second - 4f, sumCy, colors.dim, alpha)
+        if (activeTab == SettlementReportTab.TIMELINE && timelineChartPanel.isVisible) {
+            timelineChartPanel.draw(batch, alpha)
+        } else {
+            val padX = 20f
+            val tableLeft = sheet.x + padX
+            val tableW = sheet.width - padX * 2f
+            val cols = computeColumnStops(tableLeft, tableW)
+
+            val cy = headY - 6f - TH_H * 0.5f
+            val sFont = smallFont()
+            drawTextLeft(batch, sFont, UiStrings.get("settlement.col.player", language), cols[0].first + 6f, cy, colors.dim, alpha)
+            drawTextLeft(batch, sFont, UiStrings.get("settlement.col.team", language), cols[1].first + 4f, cy, colors.dim, alpha)
+            drawTextLeft(batch, sFont, UiStrings.get("settlement.col.status", language), cols[2].first + 4f, cy, colors.dim, alpha)
+            drawTextRight(batch, sFont, UiStrings.get("settlement.col.produced", language), cols[3].second - 4f, cy, colors.dim, alpha)
+            drawTextRight(batch, sFont, UiStrings.get("settlement.col.built", language), cols[4].second - 4f, cy, colors.dim, alpha)
+            drawTextRight(batch, sFont, UiStrings.get("settlement.col.killed", language), cols[5].second - 4f, cy, colors.dim, alpha)
+            drawTextRight(batch, sFont, UiStrings.get("settlement.col.lost", language), cols[6].second - 4f, cy, colors.dim, alpha)
+            drawTextRight(batch, sFont, UiStrings.get("settlement.col.income", language), cols[7].second - 4f, cy, colors.dim, alpha)
+            fillRect(batch, white, tableLeft, headY - 6f - TH_H, tableW, 1f, colors.line, alpha)
+
+            val stats = outcome.playerStats
+            val roundedIncomeByPlayer = stats.associate { it.playerId to it.totalIncomeCredits.roundToLong() }
+            val maxScroll = (stats.size - MAX_VISIBLE_SEAT_ROWS).coerceAtLeast(0)
+            val startIdx = rowScrollIndex.coerceIn(0, maxScroll)
+            val visibleStats = stats.subList(startIdx, minOf(stats.size, startIdx + MAX_VISIBLE_SEAT_ROWS))
+
+            var rowTop = headY - 6f - TH_H
+            for (st in visibleStats) {
+                val rowBottom = rowTop - ROW_H
+                val rowCy = rowBottom + ROW_H * 0.5f
+                val isLocal = !session.isAllAiSpectator && st.playerId == session.localPlayerId
+                if (isLocal) {
+                    fillRect(batch, white, tableLeft, rowBottom, tableW, ROW_H, outGame.selfRowBg, alpha)
+                    val barAccent = if (colors.solid.r > 0.5f) colors.rust else colors.bone
+                    fillRect(batch, white, tableLeft, rowBottom, 3f, ROW_H, barAccent, alpha)
+                }
+                fillRect(batch, white, tableLeft, rowBottom, tableW, 1f, colors.hair, alpha)
+
+                val swatchCol = session.renderResources.playerColor(st.playerId)
+                val swSz = 10f
+                val swX = cols[0].first + 8f
+                val swY = rowCy - swSz * 0.5f
+                fillRect(batch, white, swX, swY, swSz, swSz, swatchCol, alpha)
+                strokeRect(batch, white, swX, swY, swSz, swSz, colors.line, alpha * 0.7f)
+                val pName = ellipsize(bodyFont(), session.playerDisplayName(st.playerId, language), (cols[0].second - swX - swSz - 10f).coerceAtLeast(36f))
+                drawTextLeft(batch, bodyFont(), pName, swX + swSz + 7f, rowCy, outGame.textStrong, alpha)
+
+                drawTextLeft(batch, bodyFont(), formatTeamLabel(st, language), cols[1].first + 4f, rowCy, colors.text, alpha)
+                val (statusText, statusCol) = formatPlayerStatus(session, st, language)
+                drawTextLeft(batch, bodyFont(), statusText, cols[2].first + 4f, rowCy, statusCol, alpha)
+
+                val mFont = monoFont()
+                drawTextRight(batch, mFont, formatInt(st.unitsProduced), cols[3].second - 4f, rowCy, colors.text, alpha)
+                drawTextRight(batch, mFont, formatInt(st.buildingsConstructed), cols[4].second - 4f, rowCy, colors.text, alpha)
+                drawTextRight(batch, mFont, formatInt(st.unitsKilled), cols[5].second - 4f, rowCy, colors.text, alpha)
+                drawTextRight(batch, mFont, formatInt(st.unitsLost), cols[6].second - 4f, rowCy, colors.text, alpha)
+                val rowRoundedIncome = roundedIncomeByPlayer[st.playerId] ?: st.totalIncomeCredits.roundToLong()
+                drawTextRight(batch, mFont, "$${formatLong(rowRoundedIncome)}", cols[7].second - 4f, rowCy, colors.text, alpha)
+
+                rowTop = rowBottom
+            }
+
+            val sumBottom = rowTop - SUM_ROW_H
+            val sumCy = sumBottom + SUM_ROW_H * 0.5f
+            drawTextLeft(batch, smallFont(), UiStrings.get("settlement.total", language), cols[0].first + 8f, sumCy, colors.dim, alpha)
+            val mFont = monoFont()
+            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsProduced }), cols[3].second - 4f, sumCy, colors.dim, alpha)
+            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.buildingsConstructed }), cols[4].second - 4f, sumCy, colors.dim, alpha)
+            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsKilled }), cols[5].second - 4f, sumCy, colors.dim, alpha)
+            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsLost }), cols[6].second - 4f, sumCy, colors.dim, alpha)
+            drawTextRight(batch, mFont, "$${formatLong(roundedIncomeByPlayer.values.sum())}", cols[7].second - 4f, sumCy, colors.dim, alpha)
+        }
 
         fillRect(batch, white, sheet.x + 1f, sheet.y + 1f, sheet.width - 2f, FOOT_H - 1f, outGame.railSolid, alpha)
         fillRect(batch, white, sheet.x + 1f, sheet.y + FOOT_H, sheet.width - 2f, 1f, colors.line, alpha)
@@ -696,10 +778,33 @@ internal class MatchSettlementOverlay(
         drawTextCenter(batch, commandFont(), display, actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f, fg, alpha)
     }
 
+    private fun drawTabButton(
+        batch: Batch,
+        white: TextureRegion,
+        actor: SettlementModalButtonActor,
+        label: String,
+        selected: Boolean,
+        alpha: Float,
+    ) {
+        val bg = when {
+            selected -> colors.value
+            actor.hovered -> colors.cellHover
+            else -> colors.cell
+        }
+        val fg = if (selected) colors.well else colors.text
+        val border = if (selected) colors.rust else colors.line
+        fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, bg, alpha)
+        strokeRect(batch, white, actor.x, actor.y, actor.width, actor.height, border, alpha)
+        drawTextCenter(batch, smallFont(), ellipsize(smallFont(), label, (actor.width - 8f).coerceAtLeast(20f)), actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f, fg, alpha)
+    }
+
     private fun computeReportSheetRect(): Rectangle {
         val statsCount = (activeSession?.matchOutcome?.playerStats?.size ?: 2).coerceIn(1, MAX_VISIBLE_SEAT_ROWS)
         val w = 900f.coerceAtMost((stageW - 36f).coerceAtLeast(480f))
-        val h = HEAD_H + 6f + TH_H + statsCount * ROW_H + SUM_ROW_H + 8f + FOOT_H
+        val tableH = HEAD_H + 6f + TH_H + statsCount * ROW_H + SUM_ROW_H + 8f + FOOT_H
+        val h = if (activeTab == SettlementReportTab.TIMELINE) {
+            maxOf(tableH, 412f).coerceAtMost((stageH - 28f).coerceAtLeast(320f))
+        } else tableH
         val x = (stageW - w) * 0.5f
         val y = ((stageH - h) * 0.5f).coerceAtLeast(12f)
         return Rectangle(x, y, w, h)

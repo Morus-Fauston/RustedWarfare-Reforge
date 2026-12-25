@@ -96,6 +96,54 @@ data class SpectatorPlayerSummary(
     val eliminated: Boolean,
 )
 
+enum class MatchTimelineMetric {
+    TOTAL_INCOME,
+    ARMY_VALUE,
+    KILL_VALUE,
+    UNIT_COUNT,
+}
+
+data class PlayerTimelinePoint(
+    val playerId: String,
+    val totalIncomeCredits: Long,
+    val armyValueCredits: Long,
+    val killValueCredits: Long,
+    val unitCount: Int,
+) {
+    fun valueFor(metric: MatchTimelineMetric): Long = when (metric) {
+        MatchTimelineMetric.TOTAL_INCOME -> totalIncomeCredits
+        MatchTimelineMetric.ARMY_VALUE -> armyValueCredits
+        MatchTimelineMetric.KILL_VALUE -> killValueCredits
+        MatchTimelineMetric.UNIT_COUNT -> unitCount.toLong()
+    }
+}
+
+data class MatchTimelineSample(
+    val stepIndex: Long,
+    val simulationTime: Double,
+    val players: List<PlayerTimelinePoint>,
+)
+
+/**
+ * Authoritative 300-step (`5s`) 4-metric post-match / replay / pure-AI-spectator timeline series
+ * (`ENG-P041-002`). Never injected into live mid-match [PlayerObservation].
+ */
+data class MatchTimelineSeries(
+    val sampleIntervalSteps: Long,
+    val participantIds: List<String>,
+    val eliminatedAtSteps: Map<String, Long>,
+    val samples: List<MatchTimelineSample>,
+) {
+    companion object {
+        val EMPTY: MatchTimelineSeries = MatchTimelineSeries(
+            sampleIntervalSteps = 300L,
+            participantIds = emptyList(),
+            eliminatedAtSteps = emptyMap(),
+            samples = emptyList(),
+        )
+    }
+}
+
 class MatchOutcomeObservation(
     val winMode: MatchWinMode,
     val kind: MatchOutcomeKind,

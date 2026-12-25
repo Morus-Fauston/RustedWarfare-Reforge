@@ -33,6 +33,11 @@ internal enum class SettlementOverlayPhase {
     COLLAPSED,
 }
 
+internal enum class SettlementReportTab {
+    SUMMARY,
+    TIMELINE,
+}
+
 internal class SettlementModalButtonActor(private val onClick: () -> Unit) : Actor() {
     var hovered: Boolean = false
         private set

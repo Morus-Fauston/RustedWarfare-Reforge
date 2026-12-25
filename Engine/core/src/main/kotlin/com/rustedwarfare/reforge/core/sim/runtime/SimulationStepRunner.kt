@@ -222,6 +222,7 @@ internal class SimulationStepRunner(
             context.subWorldCoordinator.mount(rootScenario.defaultWorldId)
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
             context.scriptBus.onStepEndOutcomeCheck(context, rootScenario, step.stepIndex)
+            PostMatchTimelineTracker.sampleStepEnd(candidate.state, rootScenario, step.stepIndex, candidate.state.simulationTime + step.delta)
             if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
             return null
         } finally {
@@ -297,6 +298,7 @@ internal class SimulationStepRunner(
         candidate.stageBuildings(stagedBld)
         fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, effectiveScenario)
         candidate.state.cohortMissions.reconcileStep(candidate.state)
+        PostMatchTimelineTracker.sampleStepEnd(candidate.state, currentScenario, step.stepIndex, candidate.state.simulationTime + step.delta)
         if (prof != null) {
             prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
         }

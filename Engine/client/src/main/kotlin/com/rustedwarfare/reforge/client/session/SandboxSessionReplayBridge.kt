@@ -4,6 +4,10 @@ import com.rustedwarfare.reforge.client.replay.ReplayPlaybackController
 import com.rustedwarfare.reforge.client.replay.ReplaySpeed
 import com.rustedwarfare.reforge.core.ai.BasicSkirmishAiController
 import com.rustedwarfare.reforge.core.sim.PlayerControl
+import com.rustedwarfare.reforge.core.sim.hasMatchTimelineSamples
+import com.rustedwarfare.reforge.core.sim.matchTimelineRevision
+import com.rustedwarfare.reforge.core.sim.observeMatchTimeline
+import com.rustedwarfare.reforge.core.sim.observeMatchTimelineSeries
 
 /**
  * Replay seek, speed selection, and post-seek AI/observation rebinding extracted from
@@ -45,6 +49,26 @@ internal fun SandboxSession.endReplayScrub(targetStep: Long): ReplayPlaybackCont
     val result = ctrl.endScrub(targetStep) ?: return null
     rebindAfterReplaySeekInternal(result)
     return result
+}
+
+internal fun SandboxSession.observeMatchTimeline(): List<com.rustedwarfare.reforge.core.sim.MatchTimelineSample> {
+    if (!isOpen) return emptyList()
+    return commandContextInternal.observeMatchTimeline(commandContextInternal.world)
+}
+
+internal fun SandboxSession.observeMatchTimelineSeries(): com.rustedwarfare.reforge.core.sim.MatchTimelineSeries {
+    if (!isOpen) return com.rustedwarfare.reforge.core.sim.MatchTimelineSeries.EMPTY
+    return commandContextInternal.observeMatchTimelineSeries(commandContextInternal.world)
+}
+
+internal fun SandboxSession.hasMatchTimelineSamples(): Boolean {
+    if (!isOpen) return false
+    return commandContextInternal.hasMatchTimelineSamples(commandContextInternal.world)
+}
+
+internal fun SandboxSession.matchTimelineRevision(): Long {
+    if (!isOpen) return -1L
+    return commandContextInternal.matchTimelineRevision(commandContextInternal.world)
 }
 
 internal fun SandboxSession.rebindAfterReplaySeekInternal(result: ReplayPlaybackController.SeekResult) {

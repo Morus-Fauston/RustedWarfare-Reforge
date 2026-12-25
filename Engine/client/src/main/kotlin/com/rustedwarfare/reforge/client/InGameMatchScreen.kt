@@ -198,6 +198,7 @@ internal class InGameMatchScreen(
             hudGroupBar.cancelHold()
             hudSubWorldBar.cancelActivePresses()
             hudReplayBar.cancelActivePresses()
+            hudReplayChartOverlay.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()
             messageFeedOverlay.cancelActivePresses()
@@ -352,6 +353,9 @@ internal class InGameMatchScreen(
         internal set
     lateinit var hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar
         internal set
+    lateinit var hudReplayChartOverlay: MatchTimelineChartPanel
+        internal set
+    internal var replayChartOpen: Boolean = false
     lateinit var hudDebugOverlay: HudDebugOverlay
         internal set
     lateinit var hudConsole: HudSandboxConsole
@@ -650,6 +654,8 @@ internal class InGameMatchScreen(
             minimapColorToggleActor = minimapColorToggleActor,
             hudSubWorldBar = hudSubWorldBar,
             hudReplayBar = hudReplayBar,
+            hudReplayChartOverlay = hudReplayChartOverlay,
+            replayChartOpen = replayChartOpen,
         )
     }
 
@@ -818,6 +824,7 @@ internal class InGameMatchScreen(
             hudGroupBar.cancelHold()
             hudSubWorldBar.cancelActivePresses()
             hudReplayBar.cancelActivePresses()
+            hudReplayChartOverlay.cancelActivePresses()
             hudActionPanel.cancelActivePresses()
             touchLeftControls.cancelActivePresses()
             touchPlacementBar.cancelActivePresses()

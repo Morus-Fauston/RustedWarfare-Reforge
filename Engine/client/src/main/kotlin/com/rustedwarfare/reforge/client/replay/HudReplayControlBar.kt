@@ -44,7 +44,8 @@ internal class HudReplayControlBar(
     private val onScrubEnded: (Long) -> Unit,
     private val onDebouncedSeekApplied: () -> Unit = {},
     private val onCyclePerspective: (reverse: Boolean) -> Unit,
-    private val onToggleTimelineChart: (() -> Unit)? = null, // FRONTIER-STUB: replaced by ENG-P041-002
+    private val onToggleTimelineChart: (() -> Unit)? = null,
+    private val isTimelineChartOpen: () -> Boolean = { false },
     private val onToggleDirectorOrCinema: (() -> Unit)? = null, // FRONTIER-STUB: replaced by ENG-P041-003
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group() {
@@ -166,7 +167,7 @@ internal class HudReplayControlBar(
         onClick = { onCyclePerspective(false) },
         onRightClick = { onCyclePerspective(true) },
     )
-    private val btnChartStub = BarButton("replay-chart-toggle", onClick = { onToggleTimelineChart?.invoke() })
+    private val btnChartToggle = BarButton("replay-chart-toggle", onClick = { onToggleTimelineChart?.invoke() })
     private val btnDirectorStub = BarButton("replay-director-toggle", onClick = { onToggleDirectorOrCinema?.invoke() })
 
     init {
@@ -179,7 +180,7 @@ internal class HudReplayControlBar(
         addActor(btnFwd10)
         speedButtons.forEach(::addActor)
         addActor(btnPerspective)
-        addActor(btnChartStub)
+        addActor(btnChartToggle)
         addActor(btnDirectorStub)
     }
 
@@ -278,20 +279,28 @@ internal class HudReplayControlBar(
             session.playerDisplayName(viewPid, lang)
         }
         btnPerspective.active = viewPid != null
-        val perspW = (barX + barW - padX - cx).coerceIn(72f, 124f)
+
+        val showChartBtn = onToggleTimelineChart != null
+        val showDirectorBtn = onToggleDirectorOrCinema != null
+        val rightExtrasW = (if (showChartBtn) 50f else 0f) + (if (showDirectorBtn) 50f else 0f)
+        val perspW = (barX + barW - padX - cx - rightExtrasW).coerceIn(66f, 118f)
         btnPerspective.setBounds(cx, rowY, perspW, btnH)
 
-        // Frontier stubs stay hidden until wired in 002 / 003
-        btnChartStub.isVisible = onToggleTimelineChart != null
-        btnChartStub.touchable = if (btnChartStub.isVisible) Touchable.enabled else Touchable.disabled
-        btnDirectorStub.isVisible = onToggleDirectorOrCinema != null
-        btnDirectorStub.touchable = if (btnDirectorStub.isVisible) Touchable.enabled else Touchable.disabled
-        if (btnChartStub.isVisible) {
-            btnChartStub.setBounds(barX + barW - padX - 48f, rowY, 48f, btnH)
+        var rx = barX + barW - padX
+        btnChartToggle.isVisible = showChartBtn
+        btnChartToggle.touchable = if (showChartBtn) Touchable.enabled else Touchable.disabled
+        if (showChartBtn) {
+            rx -= 46f
+            btnChartToggle.label = UiStrings.get("replay.bar.chart", lang)
+            btnChartToggle.active = isTimelineChartOpen()
+            btnChartToggle.setBounds(rx, rowY, 46f, btnH)
+            rx -= 4f
         }
-        if (btnDirectorStub.isVisible) {
-            val dx = if (btnChartStub.isVisible) btnChartStub.x - 52f else barX + barW - padX - 48f
-            btnDirectorStub.setBounds(dx, rowY, 48f, btnH)
+        btnDirectorStub.isVisible = showDirectorBtn
+        btnDirectorStub.touchable = if (showDirectorBtn) Touchable.enabled else Touchable.disabled
+        if (showDirectorBtn) {
+            rx -= 46f
+            btnDirectorStub.setBounds(rx, rowY, 46f, btnH)
         }
     }
 
@@ -308,6 +317,7 @@ internal class HudReplayControlBar(
         out += DrawnAction(btnFwd10.id, btnFwd10, btnFwd10.label, enabled = true)
         for (btn in speedButtons) out += DrawnAction(btn.id, btn, btn.label, enabled = true)
         out += DrawnAction(btnPerspective.id, btnPerspective, btnPerspective.label, enabled = true)
+        if (btnChartToggle.isVisible) out += DrawnAction(btnChartToggle.id, btnChartToggle, btnChartToggle.label, enabled = true)
         out += DrawnAction("replay-scrubber", scrubberActor, "Scrubber", enabled = true)
         return out
     }

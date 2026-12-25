@@ -741,6 +741,7 @@ class SimulationContext internal constructor(
         matchRules.resetCaches()
         worldPrimitives.resetSessionCounters()
         matchRules.initializeMatchRuntime(normalizedScenario)
+        steps.current.matchTimeline = PostMatchTimelineTracker.initialize(normalizedScenario, initialLedger)
         aiSession.onWorldInitializing(normalizedScenario)
         stepRunner.clearStepBoardingIndex()
         productionLedger = initialLedger

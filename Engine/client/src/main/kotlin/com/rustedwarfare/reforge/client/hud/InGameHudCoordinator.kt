@@ -109,6 +109,7 @@ internal class InGameHudCoordinator(
         val isReplaySession: Boolean = false,
         val replaySpeedOrdinal: Int = 1,
         val replayEnded: Boolean = false,
+        val replayChartOpen: Boolean = false,
         val spectatorPerspectiveId: String? = null,
     )
 
@@ -229,6 +230,8 @@ internal class InGameHudCoordinator(
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: HudSubWorldSwitchBar? = null,
         hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
     ) {
         cameraJoystickArea.isVisible = joystickActive
         cameraJoystickArea.setPosition(
@@ -473,6 +476,7 @@ internal class InGameHudCoordinator(
             isReplaySession = current?.isReplaySession == true,
             replaySpeedOrdinal = current?.replayController?.speed?.ordinal ?: 1,
             replayEnded = current?.replayController?.ended == true,
+            replayChartOpen = replayChartOpen && current?.isReplaySession == true,
             spectatorPerspectiveId = current?.spectatorViewPlayerId,
         )
 
@@ -495,6 +499,8 @@ internal class InGameHudCoordinator(
                 touchPlacementRallyTierLabel = touchRallyTierLabel,
                 hudSubWorldBar = hudSubWorldBar,
                 hudReplayBar = hudReplayBar,
+                hudReplayChartOverlay = hudReplayChartOverlay,
+                replayChartOpen = replayChartOpen,
             )
         } else {
             zOrderSync.applyLightweightHudSync(
@@ -504,6 +510,8 @@ internal class InGameHudCoordinator(
                 hudChromeVisible, showConsole, debugOpen, effectiveHudSnap, actionListSnap, targetModeCard, selectionToken,
                 groupBarVisible, touchPlacementBarVisible, feedVisible, safeLeft, safeTop, safeBottom, hudEvents,
                 hudReplayBar = hudReplayBar,
+                hudReplayChartOverlay = hudReplayChartOverlay,
+                replayChartOpen = replayChartOpen,
             )
         }
 
@@ -533,6 +541,7 @@ internal class InGameHudCoordinator(
             minimapColorToggleActor = minimapColorToggleActor,
             hudSubWorldBar = hudSubWorldBar,
             hudReplayBar = hudReplayBar,
+            hudReplayChartOverlay = hudReplayChartOverlay,
         )
     }
 
@@ -562,6 +571,7 @@ internal class InGameHudCoordinator(
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
         hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -590,6 +600,7 @@ internal class InGameHudCoordinator(
         minimapColorToggleActor = minimapColorToggleActor,
         hudSubWorldBar = hudSubWorldBar,
         hudReplayBar = hudReplayBar,
+        hudReplayChartOverlay = hudReplayChartOverlay,
     )
 
     internal fun syncZOrderActors(
@@ -620,6 +631,7 @@ internal class InGameHudCoordinator(
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
         hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
     ) = zOrderSync.syncZOrderActors(
         stage = stage,
         hasSession = hasSession,
@@ -648,6 +660,7 @@ internal class InGameHudCoordinator(
         minimapColorToggleActor = minimapColorToggleActor,
         hudSubWorldBar = hudSubWorldBar,
         hudReplayBar = hudReplayBar,
+        hudReplayChartOverlay = hudReplayChartOverlay,
     )
 
     private fun refreshDebugOverlay(
