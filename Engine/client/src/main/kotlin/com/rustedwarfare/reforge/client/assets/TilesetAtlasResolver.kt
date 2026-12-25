@@ -51,6 +51,8 @@ internal object TilesetAtlasResolver {
         "river_crossing.tmx",
         "volcanic_archipelago.tmx",
         "ring_atoll.tmx",
+        "dual_front_transfer.map",
+        "corridor_breakthrough.map",
     )
 
     data class BuiltInDemoMap(val id: String, val displayName: String, val path: Path)
@@ -58,7 +60,9 @@ internal object TilesetAtlasResolver {
     private fun isExtractedRootValid(root: Path?): Boolean {
         if (root == null || !Files.isDirectory(root)) return false
         return Files.isRegularFile(root.resolve("visuals/placeholder/tilesets/grass.png")) &&
-            Files.isRegularFile(root.resolve("maps/skirmish/river_crossing.tmx"))
+            Files.isRegularFile(root.resolve("maps/skirmish/river_crossing.tmx")) &&
+            Files.isRegularFile(root.resolve("maps/skirmish/dual_front_transfer.map")) &&
+            Files.isRegularFile(root.resolve("maps/skirmish/corridor_breakthrough.map"))
     }
 
     private fun ensurePackagedRoot(): Path {

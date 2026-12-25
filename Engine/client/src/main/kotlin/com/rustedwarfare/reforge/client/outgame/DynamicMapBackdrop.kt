@@ -216,6 +216,9 @@ internal object OutGameMapCatalog {
     @Volatile
     private var cachedEntries: List<MapPickerEntry>? = null
 
+    private var cachedOfficialMapsDir: Path? = null
+    private var cachedOfficialEntries: List<MapPickerEntry>? = null
+
     @Volatile
     var defaultOriginalDirectory: Path? = null
 
@@ -226,6 +229,11 @@ internal object OutGameMapCatalog {
     private val parenPlayerRegex = Regex("""\((\d+)p\)""", RegexOption.IGNORE_CASE)
     private val trailingAuthorRegex = Regex("""\[by[_\s][^\]]+]""", RegexOption.IGNORE_CASE)
     private val leadingBracketTagRegex = Regex("""^\[[^\]]+]\s*""")
+
+    private val officialSampleMapFiles: List<String> = listOf(
+        "dual_front_transfer.map",
+        "corridor_breakthrough.map",
+    )
 
     private val packagedFallbackFiles: List<Pair<String, List<Pair<Float, Float>>>> = listOf(
         "river_crossing.tmx" to listOf(0.19f to 0.24f, 0.81f to 0.76f, 0.81f to 0.24f, 0.19f to 0.76f),
@@ -254,6 +262,8 @@ internal object OutGameMapCatalog {
             revision++
             cachedKey = null
             cachedEntries = null
+            cachedOfficialMapsDir = null
+            cachedOfficialEntries = null
             fingerprints = emptyMap()
         }
     }
@@ -284,7 +294,45 @@ internal object OutGameMapCatalog {
         val all = ensureEntries(originalDirectory, userMapsDirectory, cancelled)
         return when (filter) {
             MapPickerFilter.SKIRMISH -> all
-            MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> massSandboxEntriesCache + all
+            MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> {
+                val existingPkgIds = all.mapNotNullTo(HashSet()) { it.packageId }
+                val needOfficial = officialSamplePackageIds.any { it !in existingPkgIds }
+                val extraOfficial = if (needOfficial) {
+                    loadOfficialSampleMapEntriesLocked(cancelled)
+                        .filter { it.packageId == null || it.packageId !in existingPkgIds }
+                } else emptyList()
+                massSandboxEntriesCache + extraOfficial + all
+            }
+        }
+    }
+
+    private val officialSamplePackageIds: Set<String> = setOf(
+        "reforge:dual_front_transfer",
+        "reforge:corridor_breakthrough",
+    )
+
+    internal fun loadOfficialSampleMapEntriesLocked(cancelled: () -> Boolean = { false }): List<MapPickerEntry> {
+        synchronized(lock) {
+            val mapsDir = TilesetAtlasResolver.packagedMapsDir()
+            val cached = cachedOfficialEntries
+            if (cached != null && cachedOfficialMapsDir == mapsDir && cached.all { it.tmxPath?.let(Files::isRegularFile) == true }) {
+                return cached
+            }
+            val out = ArrayList<MapPickerEntry>(officialSampleMapFiles.size)
+            for (fileName in officialSampleMapFiles) {
+                checkScan(cancelled)
+                val targetMap = mapsDir.resolve(fileName)
+                if (!Files.isRegularFile(targetMap)) continue
+                val pkg = when (val res = PickerIo.loadMapPackage(targetMap)) {
+                    is ContentResult.Success -> res.value
+                    is ContentResult.Failure -> continue
+                }
+                val stem = fileName.removeSuffix(".map")
+                out += entryFromMapPackage(targetMap, pkg).copy(id = "official:$stem", slug = stem)
+            }
+            cachedOfficialMapsDir = mapsDir
+            cachedOfficialEntries = out
+            return out
         }
     }
 
@@ -605,24 +653,22 @@ internal object OutGameMapCatalog {
             val fallbackRoots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(key.originalDir)
             val discovered = ArrayList<MapPickerEntry>()
 
-            resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->
+            val hasOriginalSkirmish = resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->
                 discovered += scanTmxDirectory(skDir, fallbackRoots, "orig", cancelled)
-            }
+                true
+            } ?: false
             key.userMapsDir?.let { uDir ->
                 discovered += scanTmxDirectory(uDir, fallbackRoots, "user", cancelled)
             }
 
             checkScan(cancelled)
-            if (discovered.isEmpty()) {
+            if (!hasOriginalSkirmish && discovered.isEmpty()) {
                 val tilesetDir = TilesetAtlasResolver.placeholderTilesetDir()
                 val mapsDir = TilesetAtlasResolver.packagedMapsDir()
                 for ((fileName, fallbackSpawns) in packagedFallbackFiles) {
                     checkScan(cancelled)
                     val targetTmx = mapsDir.resolve(fileName)
-                    if (!Files.isRegularFile(targetTmx)) {
-                        val stream = OutGameMapCatalog::class.java.getResourceAsStream("/maps/skirmish/$fileName") ?: continue
-                        stream.use { Files.write(targetTmx, it.readBytes()) }
-                    }
+                    if (!Files.isRegularFile(targetTmx)) continue
                     val loaded = when (val res = PickerIo.load(targetTmx, listOf(tilesetDir))) {
                         is ContentResult.Success -> res.value
                         is ContentResult.Failure -> error("Failed to load packaged skirmish map $fileName: ${res.error.describe()}")
@@ -641,9 +687,16 @@ internal object OutGameMapCatalog {
                     )
                 }
             }
+            val existingPkgIds = discovered.mapNotNullTo(HashSet()) { it.packageId }
+            for (entry in loadOfficialSampleMapEntriesLocked(cancelled)) {
+                if (entry.packageId == null || entry.packageId !in existingPkgIds) {
+                    discovered += entry
+                }
+            }
 
             val sorted = discovered.sortedWith(
                 compareBy<MapPickerEntry> { it.maxPlayers }
+                    .thenBy { if (it.id.startsWith("official:")) 0 else 1 }
                     .thenBy { it.localizedTitle(UiLanguage.EN).lowercase(Locale.ROOT) }
                     .thenBy { it.id },
             )

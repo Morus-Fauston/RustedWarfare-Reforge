@@ -154,7 +154,12 @@ internal class MatchSaves(
                                         displayName = sw.rulesOverride["title"],
                                     )
                                 }
-                                built.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                                val remappedUnits = if (pkg.defaultWorldId != built.defaultWorldId) {
+                                    built.units.map { u ->
+                                        if (u.worldId == null || u.worldId == built.defaultWorldId) u.copy(worldId = pkg.defaultWorldId) else u
+                                    }
+                                } else built.units
+                                built.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId, units = remappedUnits)
                             } else built
                             withWorlds.copy(
                                 compiledScript = pkg.compiledScript,

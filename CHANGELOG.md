@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.11.14 (2026-12-25 23:55)
+
+### 新增
+
+- **两张官方纯自有可玩样板 `.map` 关卡（`dual_front_transfer.map` / `corridor_breakthrough.map`）**：
+  - **双界前线（`dual_front_transfer.map`）**：包含地表主战区与 `wake_on_enter` 地下掩体双子世界、4 端口双向条状矩形地图对象与 `on enter` 驱动的源-目标矩形 `tp`（相对比例队形保持 + 默认 `3` 格迟滞死区防乒乓）、`on transfer_arrive` 跨图唤醒提示、单源导出三层 `defs/{std,mods/reforge_core,map_objects}.rwh` 以及自定义子模块 `scripts/transfer_ops.{rwh,rwcmd}` 双向契约示范。
+  - **破障长廊（`corridor_breakthrough.map`）**：包含 `N` 字形凹多边形禁空走廊与开局局部 `initialZones`、`on area_hold` 占领信标触发 `zone unlock` 唤醒东岸休眠守军与 `tile set` 动态架桥、`-3 -> -2` 被动中立哨站小队受击按 `neutral_group` 成组转敌、`Xoroshiro128++` `rand.point` 援军刷新与 `order attack-move` 进攻、`rule protect_remove` 关键单位保护，以及双模富文本 `Text Display`（顶中计分板原地刷新、左上 `objective` 任务推进、世界路牌原地替换与阶段横幅）。
+- **官方样板地图选图目录接入与随包内置**：将两张官方 `.map` 随客户端内置资源打包并统一挂载至 `OutGameMapCatalog`（遭遇战与自由沙盒均可见，按 `packageId` 去重、锁内缓存避免重复解析与无锁写竞争，玩家导入自定义地图后仍保持可见且自带构成主义预览图），退出清理复用 `TilesetAtlasResolver.clearExtractedCache()` 保持临时目录零残留。
+
+### 修复
+
+- **非默认主子世界单位绑定与跨子世界导航读档校验**：
+  - 修复 `SandboxLoader` 与 `MatchSaves` 加载 `defaultWorld != "main"` 的 `.map` 包时未同步将 `worldId` 为空或旧默认值的初始单位显式重绑定至 `pkg.defaultWorldId` 的问题。
+  - 修复 `StateReader.readMapIdentity()` 硬编码比对主世界地形哈希导致非默认子世界在发生寻路缓存后读取 `RWRESAVE v3` 存档误报 `Map terrain changed` 的缺陷，改为优先按当前活动子世界地形哈希校验并保留防篡改拒绝守卫。
+
+### 技术
+
+- **全栈端到端脚本回归与视觉验证**：新增并向公开测试套件登记两张官方 `.map` 的核心端到端测试（实证双向条状 `tp` 相对队形、`3` 格死区防乒乓与驶离回传、中立成组激怒、动态开图与架桥、`RWRESAVE v3` 恢复及 `.rwrereplay v2` 从第 `0` 拍与锚点全链路零脚本帧膨胀位级同轨）、客户端目录与开局测试，以及桌面真 OpenGL 选图页与双关卡全流程实渲染抓图核验；同步 5 处单源版本号消费者至 `v0.11.14`，保持寻路核心零改动与 6 模块静态检查零警告；Android 物理真机复杂多子图脚本长局触控手感仍待人工抽检。
+
+---
+
 ## v0.11.13 (2026-12-25 23:09)
 
 ### 新增

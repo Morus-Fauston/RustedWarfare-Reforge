@@ -11,6 +11,7 @@
       "com.rustedwarfare.reforge.core.sim.primitives.EngP040002OrderDiplomacyTileSetAndOutcomeTest",
       "com.rustedwarfare.reforge.core.sim.script.EngP040005RwcmdVmWatchdogHandlesAndRngTest",
       "com.rustedwarfare.reforge.core.sim.script.EngP040006ScriptBusAndFullStatePersistenceTest",
+      "com.rustedwarfare.reforge.core.sim.script.EngP040007OfficialSampleMapsAndClosureTest",
       "com.rustedwarfare.reforge.core.content.CombatContentLoadTest",
       "com.rustedwarfare.reforge.core.content.CommandCenterContentLoadTest",
       "com.rustedwarfare.reforge.core.content.FactoryContentLoadTest",
@@ -360,7 +361,8 @@
       "com.rustedwarfare.reforge.client.EngP022005LobbyAndSandboxAiWiringTest",
       "com.rustedwarfare.reforge.client.EngP025009SyntheticSpawnParityTest",
       "com.rustedwarfare.reforge.client.MechFlameSandboxTest",
-      "com.rustedwarfare.reforge.client.ModularSpiderSandboxTest"
+      "com.rustedwarfare.reforge.client.ModularSpiderSandboxTest",
+      "com.rustedwarfare.reforge.client.EngP040007OfficialSampleMapsCatalogAndLaunchTest"
     ],
     "pc": [
       "com.rustedwarfare.reforge.pc.PatrolJsonlPairingTest",

@@ -1,3 +1,12 @@
+v0.11.14 (2026-12-25 23:55)
+  新增: 随包交付两张官方纯自有可玩样板 .map 关卡（dual_front_transfer.map 双子世界双向条状 tp/3 格迟滞/相对队形/.rwh 子模块示范；corridor_breakthrough.map N 字动态开图/被动中立成组转敌/tile set 浮桥/rand.point 援军/双模富文本）。
+  - 将两张官方样板 .map 接入遭遇战与自由沙盒选图目录（锁内缓存防并发写竞态、按 packageId 去重且导入自定义图后仍可见，退出自动清理缓存零残留）。
+  修复: 修复 SandboxLoader 与 MatchSaves 加载非 main 默认子世界 .map 时未将初始单位显式重绑定至 pkg.defaultWorldId 的问题。
+  - 修复 StateReader.readMapIdentity() 硬编码校验主世界哈希导致非默认子世界含寻路缓存时读取 RWRESAVE v3 存档误报地形变更的缺陷。
+  技术: 同步版本号至 v0.11.14，保持寻路核心零改动与 6 模块静态检查零警告；新增双样板端到端存读档/第 0 拍零脚本帧膨胀回放同轨、目录开局及桌面真 OpenGL 选图/跨图/开图/建桥实渲染测试，Android 真机长局触控手感待人工抽检。
+
+====
+
 v0.11.13 (2026-12-25 23:09)
   新增: 实装原生单位形心纯有理跨界位图差分器 ScriptBusState/ScriptStepBus，联动 3 格 tp 迟滞死区与跨图 rebuildSlots 位图重映射；百单位区域驻留稳态保持 0 B/step 堆分配与零字节码开销，多单位离境按 objectId 升序派发。
   - 接入四段式单步权威总线（on start、物理后/邮箱前 5 类 12 项触发器与 emit/signal、步末结算后共享剩余配额的 on transfer_arrive 且二次 tp 推迟下拍、终局首拍唯一 on end），实装 /trigger list|fire|enable|disable，脚本原语保持 0 回放外部动作帧并支持 state unit 句柄。

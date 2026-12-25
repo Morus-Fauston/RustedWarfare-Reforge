@@ -271,7 +271,12 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                             displayName = sw.rulesOverride["title"],
                         )
                     }
-                    base.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                    val remappedUnits = if (pkg.defaultWorldId != base.defaultWorldId) {
+                        base.units.map { u ->
+                            if (u.worldId == null || u.worldId == base.defaultWorldId) u.copy(worldId = pkg.defaultWorldId) else u
+                        }
+                    } else base.units
+                    base.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId, units = remappedUnits)
                 } else base
                 return if (pkg.compiledScript != null || pkg.entryScript != null || pkg.scripts.isNotEmpty()) {
                     withWorlds.copy(
