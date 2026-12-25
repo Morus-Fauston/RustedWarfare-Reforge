@@ -285,16 +285,22 @@ internal class MatchLaunchCoordinator(
 
     fun replay(path: Path) {
         check(launch.canEdit && !loading)
-        replay(ReplayArchive.load(path))
+        replay(ReplayArchive.load(path), sourcePath = path)
     }
 
-    fun replay(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape) {
+    fun replay(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape, sourcePath: Path? = null) {
         check(launch.canEdit && !loading)
         val selected = if (packState.canStart) packState.choice() else null
         val pack = selected?.takeIf { it.content.fingerprint == tape.identity.contentHash } ?: benchmarkPack()
         val maps = listOf(skirmishLobbyState.selectedMap, freeSandboxLobbyState.selectedMap) +
             OutGameMapCatalog.entries(MapPickerFilter.ALL)
-        val config = launch.configuration.forReplay(tape, pack, maps, visualState?.selection ?: launch.configuration.visuals)
+        val config = launch.configuration.forReplay(
+            tape = tape,
+            pack = pack,
+            maps = maps,
+            selection = visualState?.selection ?: launch.configuration.visuals,
+            sourcePath = sourcePath,
+        )
         requestLoad(null, replay = config)
     }
 
@@ -302,12 +308,15 @@ internal class MatchLaunchCoordinator(
      * Transitions directly from a finished live/spectator match into replay playback of the exact
      * same match (`ENG-P041-001` settlement "Watch Replay" direct path).
      */
-    fun replayCurrentMatch(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape) {
+    fun replayCurrentMatch(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape, sourcePath: Path? = null) {
         if (loading) return
+        inGameScreen.lifecycleController.lastStoredReplayPath = null
         if (inGameScreen.hasSession) {
             leaveMatch()
         }
-        replay(tape)
+        val resolvedPath = sourcePath ?: inGameScreen.lifecycleController.lastStoredReplayPath
+        inGameScreen.lifecycleController.lastStoredReplayPath = null
+        replay(tape, sourcePath = resolvedPath)
     }
 
     // Keep the current world, generation and controls until the loader has rechecked
@@ -426,7 +435,7 @@ internal class MatchLaunchCoordinator(
                     skirmishMapName = skirmish?.displayName ?: catalog?.entry?.displayName,
                     catalogScenarioId = catalog?.entry?.id,
                     skirmishLaunchConfig = if (scene != null) null else lastSkirmishLaunchConfig,
-                    resumedMap = null, replay = null, embeddedTerrain = null, embeddedMapPackage = null,
+                    resumedMap = null, replay = null, replaySourcePath = null, embeddedTerrain = null, embeddedMapPackage = null,
                 ))
                 launch.start()
             } else {
@@ -548,6 +557,12 @@ internal class MatchLaunchCoordinator(
         cancelStageFocusAndDropdowns()
         appShell.enterMatch()
         val activated = loaded.contentPack
+        val replayTape = request.configuration.replay
+        if (replayTape != null) {
+            inGameScreen.directorController.bindForReplay(request.configuration.replaySourcePath, replayTape.identity.contentHash)
+        } else {
+            inGameScreen.directorController.reset()
+        }
         if (request.configuration.replay == null && beforeBenchmark == null) inGameScreen.saveControls?.activated(request, activated)
         if (outGameShell.screensInitialized) {
             outGameShell.settingsScreen.dismissAllModals()
@@ -577,7 +592,7 @@ internal class MatchLaunchCoordinator(
             catalogSelectedByFreeSandbox = false
         }
         launch.exit()
-        launch.configure(launch.configuration.copy(replay = null, embeddedTerrain = null, embeddedMapPackage = null, options = launch.configuration.options.copy(deploymentEnabled = false)))
+        launch.configure(launch.configuration.copy(replay = null, replaySourcePath = null, embeddedTerrain = null, embeddedMapPackage = null, options = launch.configuration.options.copy(deploymentEnabled = false)))
         if (outGameShell.bridgeControlsInitialized) outGameShell.deploymentBox.isChecked = false
         if (visualState?.busy == true) visualState.cancel()
         if (cancelled && !released) appShell.cancelLoading() else appShell.returnToLobby()

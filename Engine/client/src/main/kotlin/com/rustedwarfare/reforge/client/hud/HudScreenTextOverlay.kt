@@ -84,6 +84,7 @@ internal class HudScreenTextOverlay {
         isMultiWorld: Boolean,
         activeBannerHeightOffset: Float,
         parentAlpha: Float,
+        fullWidthCinema: Boolean = false,
     ) {
         lastPlacedRectsForTest.clear()
         if ((currentObjectives.isEmpty() && currentScreenTexts.isEmpty()) || parentAlpha <= 0.01f) {
@@ -152,6 +153,7 @@ internal class HudScreenTextOverlay {
             safeInsets = safeInsets,
             isMultiWorld = isMultiWorld,
             activeBannerHeightOffset = activeBannerHeightOffset,
+            fullWidthCinema = fullWidthCinema,
         )
 
         val origColor = batch.packedColor
@@ -228,6 +230,7 @@ internal class HudScreenTextOverlay {
             safeInsets: DisplaySafeInsets,
             isMultiWorld: Boolean,
             activeBannerHeightOffset: Float,
+            fullWidthCinema: Boolean = false,
         ): List<PlacedSlot> {
             if (items.isEmpty()) return emptyList()
             val safeTop = safeInsets.top.coerceAtLeast(0f)
@@ -235,12 +238,16 @@ internal class HudScreenTextOverlay {
             val safeLeft = safeInsets.left.coerceAtLeast(0f)
             val safeRight = safeInsets.right.coerceAtLeast(0f)
 
-            val sidebarW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
+            val sidebarW = if (fullWidthCinema) 0f else UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
             val leftEdge = safeLeft + EDGE_MARGIN
             val rightEdge = (stageWidth - sidebarW - safeRight - EDGE_MARGIN).coerceAtLeast(leftEdge + 160f)
             val usableW = rightEdge - leftEdge
-            val topStart = stageHeight - (safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT +
-                (if (isMultiWorld) 44f else 14f)) - 4f
+            val topStart = if (fullWidthCinema) {
+                stageHeight - safeTop - 16f
+            } else {
+                stageHeight - (safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT +
+                    (if (isMultiWorld) 44f else 14f)) - 4f
+            }
             val topCenterStart = topStart - activeBannerHeightOffset.coerceAtLeast(0f)
             val bottomStart = safeBottom + 16f
 

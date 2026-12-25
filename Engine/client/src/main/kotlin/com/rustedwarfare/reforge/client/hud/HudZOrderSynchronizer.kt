@@ -35,6 +35,8 @@ internal class HudZOrderSynchronizer(
         val subWorldBarVisible: Boolean = false,
         val replayBarVisible: Boolean = false,
         val replayChartVisible: Boolean = false,
+        val replayDirectorVisible: Boolean = false,
+        val cinemaCornerVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -80,6 +82,8 @@ internal class HudZOrderSynchronizer(
         hudSubWorldBar: Actor? = null,
         hudReplayBar: Actor? = null,
         hudReplayChartOverlay: Actor? = null,
+        hudReplayDirectorDrawer: Actor? = null,
+        hudCinemaRestoreCorner: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -101,6 +105,8 @@ internal class HudZOrderSynchronizer(
             subWorldBarVisible = hudSubWorldBar?.isVisible == true,
             replayBarVisible = hudReplayBar?.isVisible == true,
             replayChartVisible = hudReplayChartOverlay?.isVisible == true,
+            replayDirectorVisible = hudReplayDirectorDrawer?.isVisible == true,
+            cinemaCornerVisible = hudCinemaRestoreCorner?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -123,6 +129,8 @@ internal class HudZOrderSynchronizer(
             hudSubWorldBar?.let(::consider)
             hudReplayBar?.let(::consider)
             hudReplayChartOverlay?.let(::consider)
+            hudReplayDirectorDrawer?.let(::consider)
+            hudCinemaRestoreCorner?.let(::consider)
             consider(hudGroupBar)
             consider(messageFeedOverlay)
             consider(settlementOverlay)
@@ -150,7 +158,13 @@ internal class HudZOrderSynchronizer(
                 topZ = bringAbove(hudReplayBar, topZ)
             }
             if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
-                bringAbove(hudReplayChartOverlay, topZ)
+                topZ = bringAbove(hudReplayChartOverlay, topZ)
+            }
+            if (hudReplayDirectorDrawer != null && hudReplayDirectorDrawer.isVisible) {
+                topZ = bringAbove(hudReplayDirectorDrawer, topZ)
+            }
+            if (hudCinemaRestoreCorner != null && hudCinemaRestoreCorner.isVisible) {
+                bringAbove(hudCinemaRestoreCorner, topZ)
             }
         } else {
             var z = hudOverlay.zIndex
@@ -166,6 +180,12 @@ internal class HudZOrderSynchronizer(
             }
             if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
                 z = bringAbove(hudReplayChartOverlay, z)
+            }
+            if (hudReplayDirectorDrawer != null && hudReplayDirectorDrawer.isVisible) {
+                z = bringAbove(hudReplayDirectorDrawer, z)
+            }
+            if (hudCinemaRestoreCorner != null && hudCinemaRestoreCorner.isVisible) {
+                z = bringAbove(hudCinemaRestoreCorner, z)
             }
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
@@ -212,8 +232,9 @@ internal class HudZOrderSynchronizer(
         sysBarBottomY: Float,
         hudDebugOverlay: HudDebugOverlay,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        debugOpen: Boolean = developmentProvider() && debugLayerState.enabled,
     ) {
-        if (!developmentProvider() || !debugLayerState.enabled || current == null || !current.isOpen) {
+        if (!debugOpen || !developmentProvider() || !debugLayerState.enabled || current == null || !current.isOpen) {
             hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, null, safeInsets)
             return
         }
@@ -281,6 +302,9 @@ internal class HudZOrderSynchronizer(
         hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
         hudReplayChartOverlay: MatchTimelineChartPanel? = null,
         replayChartOpen: Boolean = false,
+        hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer? = null,
+        hudCinemaRestoreCorner: HudCinemaRestoreCorner? = null,
+        directorController: com.rustedwarfare.reforge.client.replay.ReplayDirectorController? = null,
     ) {
         val touchControls = touchControlsProvider()
         val sw = stageWidth.coerceAtLeast(1f)
@@ -347,7 +371,8 @@ internal class HudZOrderSynchronizer(
             current = current, graphics = graphics, debugLayerState = debugLayerState, stepClock = stepClock,
             lastPacingFrame = lastPacingFrame, lastFrameMs = lastFrameMs, maxFrameMsWindow = maxFrameMsWindow,
             lastCursorWorld = lastCursorWorld, activeMapId = activeMapId, stageWidth = stageWidth,
-            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
+            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY,
+            hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets, debugOpen = debugOpen,
         )
         val replayBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && current?.isReplaySession == true
         hudOverlay.suppressPauseModal = current?.isReplaySession == true
@@ -364,6 +389,29 @@ internal class HudZOrderSynchronizer(
             session = current,
             sidebarLeft = prelimLayout.sidebarLeft,
             replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+            stageHeight = sh,
+            safeInsets = safeInsets,
+            lang = lang,
+        )
+        hudReplayDirectorDrawer?.let { drawer ->
+            val ctrl = directorController
+            drawer.setStatusNotice(ctrl?.statusNotice)
+            drawer.update(
+                visible = replayBarVisible && ctrl?.drawerOpen == true,
+                track = ctrl?.track ?: com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack.EMPTY,
+                currentStep = (current?.replayController?.displayStep ?: current?.observation?.stepIndex ?: 0L).coerceAtLeast(0L),
+                followEnabled = ctrl?.followEnabled == true,
+                hideMapText = ctrl?.cinemaHideMapText == true,
+                sidebarLeft = prelimLayout.sidebarLeft,
+                replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+                stageHeight = sh,
+                safeInsets = safeInsets,
+                lang = lang,
+            )
+        }
+        hudCinemaRestoreCorner?.update(
+            cinemaModeEnabled = current != null && !inMatchSettingsOpen && !settlementBlocks && directorController?.cinemaModeEnabled == true,
+            stageWidth = sw,
             stageHeight = sh,
             safeInsets = safeInsets,
             lang = lang,
@@ -423,9 +471,26 @@ internal class HudZOrderSynchronizer(
         hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
         hudReplayChartOverlay: MatchTimelineChartPanel? = null,
         replayChartOpen: Boolean = false,
+        hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer? = null,
+        directorController: com.rustedwarfare.reforge.client.replay.ReplayDirectorController? = null,
     ) {
         if (replayChartOpen && hudReplayChartOverlay?.isVisible == true) {
             hudReplayChartOverlay.refreshSeries(current)
+        }
+        if (directorController?.drawerOpen == true && hudReplayDirectorDrawer?.isVisible == true && current != null) {
+            hudReplayDirectorDrawer.setStatusNotice(directorController.statusNotice)
+            hudReplayDirectorDrawer.update(
+                visible = hudChromeVisible && !paused && current.isReplaySession,
+                track = directorController.track,
+                currentStep = (current.replayController?.displayStep ?: current.observation.stepIndex).coerceAtLeast(0L),
+                followEnabled = directorController.followEnabled,
+                hideMapText = directorController.cinemaHideMapText,
+                sidebarLeft = hudOverlay.layout.sidebarLeft,
+                replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+                stageHeight = stageHeight.coerceAtLeast(1f),
+                safeInsets = safeInsets,
+                lang = lang,
+            )
         }
         hudActionPanel.syncModels(
             actionSnapshot = actionListSnap, targetModeCard = targetModeCard, primaryUnitId = current?.selectedId,

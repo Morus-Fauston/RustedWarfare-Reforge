@@ -24,12 +24,12 @@ import com.rustedwarfare.reforge.client.session.*
  */
 internal class InGameHudOverlay(
     internal val skin: Skin,
-    private val fontsProvider: () -> UiFontSet?,
-    private val fallbackFontProvider: () -> BitmapFont,
+    internal val fontsProvider: () -> UiFontSet?,
+    internal val fallbackFontProvider: () -> BitmapFont,
     unitIconProvider: (String) -> TextureRegion?,
     commandIconProvider: (String) -> TextureRegion? = { null },
     private val callbacks: InGameHudCallbacks,
-    private val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
+    internal val themeProvider: UiThemeProvider = UiThemeProvider { UiTheme.DEFAULT },
     private val touchControlsProvider: () -> Boolean = { false },
     private val modifierKeyPressed: (Int) -> Boolean = { key -> Gdx.input?.isKeyPressed(key) == true },
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -41,9 +41,9 @@ internal class InGameHudOverlay(
     private var cameraFollowing: Boolean = false
     internal val tacticalBannerOverlay: HudTacticalBannerOverlay = HudTacticalBannerOverlay()
     internal val screenTextOverlay: HudScreenTextOverlay = HudScreenTextOverlay()
-    private var tacticalBannerMultiWorld: Boolean = false
-    private var stageW: Float = 960f
-    private var stageH: Float = 640f
+    internal var tacticalBannerMultiWorld: Boolean = false
+    internal var stageW: Float = 960f
+    internal var stageH: Float = 640f
     private var minimapWellH: Float = 148f
     private var externalActionsH: Float = 0f
     private var showDebugButton: Boolean = false
@@ -52,7 +52,7 @@ internal class InGameHudOverlay(
     private var consoleActive: Boolean = false
     private var debugLeftColumnBottomY: Float? = null
     private var noticeTopYOverride: Float? = null
-    private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
+    internal var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     var layout: HudOverlayLayout = computeLayout(
         stageW = 960f,

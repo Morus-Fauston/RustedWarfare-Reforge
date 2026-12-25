@@ -52,6 +52,7 @@ internal fun SandboxConfiguration.forReplay(
     pack: ContentPackChoice,
     maps: List<MapPickerEntry>,
     selection: VisualAssetSelection,
+    sourcePath: Path? = null,
 ): SandboxConfiguration {
     val id = tape.identity
     require(id.engineVersion == ReforgeVersion.DISPLAY_VERSION) { "Replay version mismatch" }
@@ -95,5 +96,6 @@ internal fun SandboxConfiguration.forReplay(
         options = config?.applyToSandboxOptions(base)?.copy(deploymentEnabled = false, spectatorMode = true) ?: base,
         skirmishMapPath = entry?.tmxPath, skirmishMapName = config?.mapDisplayName ?: entry?.localizedTitle(),
         catalogScenarioId = catalog, skirmishLaunchConfig = config, resumedMap = entry, replay = tape,
+        replaySourcePath = sourcePath,
         embeddedTerrain = embedded, embeddedMapPackage = embeddedPkg)
 }

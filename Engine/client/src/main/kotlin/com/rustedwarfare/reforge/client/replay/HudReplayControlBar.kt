@@ -46,7 +46,9 @@ internal class HudReplayControlBar(
     private val onCyclePerspective: (reverse: Boolean) -> Unit,
     private val onToggleTimelineChart: (() -> Unit)? = null,
     private val isTimelineChartOpen: () -> Boolean = { false },
-    private val onToggleDirectorOrCinema: (() -> Unit)? = null, // FRONTIER-STUB: replaced by ENG-P041-003
+    private val onToggleDirectorDrawer: (() -> Unit)? = null,
+    private val isDirectorActive: () -> Boolean = { false },
+    private val onToggleCinemaMode: (() -> Unit)? = null,
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
@@ -168,7 +170,8 @@ internal class HudReplayControlBar(
         onRightClick = { onCyclePerspective(true) },
     )
     private val btnChartToggle = BarButton("replay-chart-toggle", onClick = { onToggleTimelineChart?.invoke() })
-    private val btnDirectorStub = BarButton("replay-director-toggle", onClick = { onToggleDirectorOrCinema?.invoke() })
+    private val btnDirectorToggle = BarButton("replay-director-toggle", onClick = { onToggleDirectorDrawer?.invoke() })
+    private val btnCinemaToggle = BarButton("replay-cinema-toggle", onClick = { onToggleCinemaMode?.invoke() })
 
     init {
         isTransform = false
@@ -181,7 +184,8 @@ internal class HudReplayControlBar(
         speedButtons.forEach(::addActor)
         addActor(btnPerspective)
         addActor(btnChartToggle)
-        addActor(btnDirectorStub)
+        addActor(btnDirectorToggle)
+        addActor(btnCinemaToggle)
     }
 
     fun cancelActivePresses() {
@@ -227,7 +231,7 @@ internal class HudReplayControlBar(
         val safeBottom = safeInsets.bottom.coerceAtLeast(0f)
         val margin = UiTokens.SCREEN_MARGIN
         val availW = (sidebarLeft - safeLeft - margin * 2f).coerceAtLeast(360f)
-        val barW = minOf(680f, availW)
+        val barW = minOf(730f, availW)
         val barH = BAR_HEIGHT
         val barX = safeLeft + margin + (availW - barW) * 0.5f
         val barY = safeBottom + 10f
@@ -281,26 +285,40 @@ internal class HudReplayControlBar(
         btnPerspective.active = viewPid != null
 
         val showChartBtn = onToggleTimelineChart != null
-        val showDirectorBtn = onToggleDirectorOrCinema != null
-        val rightExtrasW = (if (showChartBtn) 50f else 0f) + (if (showDirectorBtn) 50f else 0f)
-        val perspW = (barX + barW - padX - cx - rightExtrasW).coerceIn(66f, 118f)
+        val showDirectorBtn = onToggleDirectorDrawer != null
+        val showCinemaBtn = onToggleCinemaMode != null
+        val rightExtrasW = (if (showChartBtn) 48f else 0f) +
+            (if (showDirectorBtn) 48f else 0f) +
+            (if (showCinemaBtn) 48f else 0f)
+        val perspW = (barX + barW - padX - cx - rightExtrasW).coerceIn(58f, 108f)
         btnPerspective.setBounds(cx, rowY, perspW, btnH)
 
         var rx = barX + barW - padX
+        btnCinemaToggle.isVisible = showCinemaBtn
+        btnCinemaToggle.touchable = if (showCinemaBtn) Touchable.enabled else Touchable.disabled
+        if (showCinemaBtn) {
+            rx -= 44f
+            btnCinemaToggle.label = UiStrings.get("replay.bar.cinema", lang)
+            btnCinemaToggle.active = false
+            btnCinemaToggle.setBounds(rx, rowY, 44f, btnH)
+            rx -= 4f
+        }
+        btnDirectorToggle.isVisible = showDirectorBtn
+        btnDirectorToggle.touchable = if (showDirectorBtn) Touchable.enabled else Touchable.disabled
+        if (showDirectorBtn) {
+            rx -= 44f
+            btnDirectorToggle.label = UiStrings.get("replay.bar.director", lang)
+            btnDirectorToggle.active = isDirectorActive()
+            btnDirectorToggle.setBounds(rx, rowY, 44f, btnH)
+            rx -= 4f
+        }
         btnChartToggle.isVisible = showChartBtn
         btnChartToggle.touchable = if (showChartBtn) Touchable.enabled else Touchable.disabled
         if (showChartBtn) {
-            rx -= 46f
+            rx -= 44f
             btnChartToggle.label = UiStrings.get("replay.bar.chart", lang)
             btnChartToggle.active = isTimelineChartOpen()
-            btnChartToggle.setBounds(rx, rowY, 46f, btnH)
-            rx -= 4f
-        }
-        btnDirectorStub.isVisible = showDirectorBtn
-        btnDirectorStub.touchable = if (showDirectorBtn) Touchable.enabled else Touchable.disabled
-        if (showDirectorBtn) {
-            rx -= 46f
-            btnDirectorStub.setBounds(rx, rowY, 46f, btnH)
+            btnChartToggle.setBounds(rx, rowY, 44f, btnH)
         }
     }
 
@@ -318,6 +336,8 @@ internal class HudReplayControlBar(
         for (btn in speedButtons) out += DrawnAction(btn.id, btn, btn.label, enabled = true)
         out += DrawnAction(btnPerspective.id, btnPerspective, btnPerspective.label, enabled = true)
         if (btnChartToggle.isVisible) out += DrawnAction(btnChartToggle.id, btnChartToggle, btnChartToggle.label, enabled = true)
+        if (btnDirectorToggle.isVisible) out += DrawnAction(btnDirectorToggle.id, btnDirectorToggle, btnDirectorToggle.label, enabled = true)
+        if (btnCinemaToggle.isVisible) out += DrawnAction(btnCinemaToggle.id, btnCinemaToggle, btnCinemaToggle.label, enabled = true)
         out += DrawnAction("replay-scrubber", scrubberActor, "Scrubber", enabled = true)
         return out
     }

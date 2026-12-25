@@ -64,6 +64,23 @@ internal class ManagedFileImport(
         val work = Files.createTempDirectory(root, ".incoming-")
         try {
             val payload = Files.createDirectory(work.resolve("payload"))
+            val lowerName = source.name.lowercase()
+            if (lowerName.endsWith(ReplayArchive.CAM_SIDECAR_SUFFIX)) {
+                val stem = source.name.dropLast(ReplayArchive.CAM_SIDECAR_SUFFIX.length)
+                val tempCam = payload.resolve("incoming.cam.json")
+                copy(source.open(), tempCam, 4)
+                val parsed = com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack.decodeJson(
+                    String(Files.readAllBytes(tempCam), Charsets.UTF_8),
+                )
+                require(!parsed.isEmpty) { "Sidecar .cam.json contains no keyframes" }
+                val replaysDir = root.resolve(ManagedKind.REPLAY.folder)
+                val matched = ReplayArchive(root.resolve("diagnostics")).allReplayFiles().firstOrNull { candidate ->
+                    ReplayArchive.stripReplaySuffix(candidate.fileName.toString()).equals(stem, ignoreCase = true)
+                } ?: error("No matching replay found for sidecar '${source.name}'")
+                require(matched.toAbsolutePath().normalize().startsWith(replaysDir.toAbsolutePath().normalize()))
+                val saved = com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack.saveSidecar(matched, parsed)
+                return ManagedFile(ManagedKind.REPLAY, saved)
+            }
             val checked = when (source.name.substringAfterLast('.', "").lowercase()) {
                 "rwmod", "zip" -> pack(source, root, work, payload)
                 "map" -> mapPackage(source, root, work, payload)

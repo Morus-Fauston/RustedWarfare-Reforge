@@ -393,6 +393,8 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         }
     }
 
+    internal var lastStoredReplayPath: java.nio.file.Path? = null
+
     fun flushHotspotSummaryIfReady(owner: SandboxSession? = screen.session) {
         if (screen.hotspotProfiler.totalMatchFrames <= 0L) return
         screen.diagnosticsDirectory?.let { root ->
@@ -403,7 +405,10 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 } else {
                     rawTape
                 }
-                if (tape != null || owner?.recorder == null) ReplayArchive(root, screen.environment).store(screen.hotspotProfiler, tape)
+                if (tape != null || owner?.recorder == null) {
+                    val stored = ReplayArchive(root, screen.environment).store(screen.hotspotProfiler, tape)
+                    if (stored != null) lastStoredReplayPath = stored
+                }
             }.onFailure { error ->
                 Gdx.app?.error("hotspot-profiler", "Failed to publish rolling summary", error)
             }
@@ -422,6 +427,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         screen.inMatchSettingsOpen = false
         screen.hudMenuOpen = false
         screen.replayChartOpen = false
+        screen.directorController.reset()
         screen.hudEvents.clear()
         screen.messageStreamState.clear()
         if (screen.actorsInitialized) screen.settlementOverlay.reset()
@@ -465,6 +471,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
             entries += screen.hudSubWorldBar.drawnActions()
             entries += screen.hudReplayBar.drawnActions()
             entries += screen.hudReplayChartOverlay.drawnActions()
+            entries += screen.hudReplayDirectorDrawer.drawnActions()
             entries += screen.messageFeedOverlay.drawnActions()
             entries += screen.touchLeftControls.drawnActions()
             entries += screen.touchPlacementBar.drawnActions()
@@ -487,6 +494,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         for (da in screen.hudSubWorldBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudReplayBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.hudReplayChartOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
+        for (da in screen.hudReplayDirectorDrawer.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.messageFeedOverlay.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchLeftControls.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
         for (da in screen.touchPlacementBar.drawnActions()) if (da.button == "left") registerActor(da.actionId, da.actor, da.enabled)
@@ -501,9 +509,13 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         battlefieldHeight: Float,
     ) {
         val safeInsets = screen.currentSafeInsets()
-        val sideW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(
-            (viewport.worldWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
-        ).toDouble() + safeInsets.right.coerceAtLeast(0f).toDouble()
+        val sideW = if (screen.cinemaModeEnabled) {
+            0.0
+        } else {
+            UiTokens.SIDEBAR_WIDTH.coerceAtMost(
+                (viewport.worldWidth - safeInsets.left.coerceAtLeast(0f) - safeInsets.right.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN * 2f).coerceAtLeast(160f),
+            ).toDouble() + safeInsets.right.coerceAtLeast(0f).toDouble()
+        }
         val pxPerUi = if (battlefieldWidth > 0f && viewport.screenWidth > 0) {
             viewport.screenWidth.toDouble() / battlefieldWidth.toDouble()
         } else 1.0
@@ -625,6 +637,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         if (screen.hudSubWorldBar.containsPoint(point.x, point.y)) return false
         if (screen.hudReplayBar.containsPoint(point.x, point.y)) return false
         if (screen.hudReplayChartOverlay.containsPoint(point.x, point.y)) return false
+        if (screen.hudReplayDirectorDrawer.containsPoint(point.x, point.y)) return false
         if (screen.touchLeftControls.containsPoint(point.x, point.y)) return false
         if (screen.touchPlacementBar.containsPoint(point.x, point.y)) return false
         if (screen.hudConsole.containsPoint(point.x, point.y)) return false
@@ -634,12 +647,20 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         return hit == null || hit === screen.stage.root || screen.hudOverlay.isPauseOnlyScrimActor(hit)
     }
 
-    internal fun switchActiveWorld(targetWorldId: String): Boolean {
+    private var directorSwitchingWorld: Boolean = false
+
+    internal fun switchActiveWorld(targetWorldId: String, fromDirector: Boolean = false): Boolean {
         val current = screen.session?.takeIf { it.isOpen && it.isMultiWorld } ?: return false
         if (current.activeWorldId == targetWorldId) return false
         if (screen.actorsInitialized) screen.mapInput.cancel()
-        val switched = current.switchActiveWorld(targetWorldId)
-        if (switched) {
+        val prevFlag = directorSwitchingWorld
+        directorSwitchingWorld = fromDirector
+        val switched = try {
+            current.switchActiveWorld(targetWorldId)
+        } finally {
+            directorSwitchingWorld = prevFlag
+        }
+        if (switched && !fromDirector) {
             screen.uiAudio.play(ClientUiSoundCue.UI_TAB_SWITCH)
         }
         return switched
@@ -660,7 +681,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val g = screen.graphics
         if (g != null) {
             current.multiWorldState.saveCamera(previousWorldId, g.projection.camera)
-            screen.takeOverCamera("sub-world-switch")
+            if (!directorSwitchingWorld) screen.takeOverCamera("sub-world-switch")
             val saved = current.savedCameraForWorld(targetWorldId)
             val initialCam = when {
                 focusPosition != null -> MapCamera(focusPosition, saved?.zoom ?: g.projection.camera.zoom)

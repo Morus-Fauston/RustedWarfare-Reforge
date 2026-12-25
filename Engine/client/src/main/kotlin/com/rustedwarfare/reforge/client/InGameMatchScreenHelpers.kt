@@ -1,8 +1,19 @@
 package com.rustedwarfare.reforge.client
 
+import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.rustedwarfare.reforge.client.hud.HudCinemaRestoreCorner
+import com.rustedwarfare.reforge.client.hud.MatchTimelineChartPanel
 import com.rustedwarfare.reforge.client.hud.SettlementOverlayPhase
+import com.rustedwarfare.reforge.client.render.MapCamera
 import com.rustedwarfare.reforge.client.render.SandboxGraphics
+import com.rustedwarfare.reforge.client.replay.DirectorKeyframe
+import com.rustedwarfare.reforge.client.replay.DirectorTransitionMode
+import com.rustedwarfare.reforge.client.replay.HudReplayControlBar
+import com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer
+import com.rustedwarfare.reforge.client.replay.ReplayArchive
 import com.rustedwarfare.reforge.client.session.endReplayScrub
+import com.rustedwarfare.reforge.core.sim.Position
 
 /**
  * Minimap dock synchronization and HUD sync slice extraction for [InGameMatchScreen],
@@ -117,9 +128,172 @@ internal fun InGameMatchScreen.onReplaySeekAppliedInternal() {
 internal fun InGameMatchScreen.toggleReplayChartInternal() {
     if (session?.isReplaySession != true) return
     replayChartOpen = !replayChartOpen
+    if (replayChartOpen) directorController.closeDrawer()
     uiAudio.play(
         if (replayChartOpen) com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_OPEN
         else com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_CLOSE,
     )
     onHudDirty()
+}
+
+internal fun InGameMatchScreen.toggleDirectorDrawerInternal() {
+    if (session?.isReplaySession != true) return
+    val opened = directorController.toggleDrawer()
+    if (opened) replayChartOpen = false
+    uiAudio.play(
+        if (opened) com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_OPEN
+        else com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_MODAL_CLOSE,
+    )
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.toggleCinemaModeInternal() {
+    if (session == null) return
+    directorController.toggleCinemaMode()
+    graphics?.let { g ->
+        if (actorsInitialized) {
+            applyProjectionViewportMetrics(g.projection, stage.viewport as com.badlogic.gdx.utils.viewport.ScreenViewport, stage.viewport.worldWidth, stage.viewport.worldHeight)
+        }
+    }
+    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.toggleCinemaHideMapTextInternal() {
+    directorController.toggleCinemaHideMapText()
+    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.toggleDirectorFollowInternal() {
+    if (session?.isReplaySession != true) return
+    if (directorController.toggleFollow()) {
+        applyReplayDirectorCameraIfActive()
+    }
+    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.recordDirectorKeyframeInternal() {
+    val active = session?.takeIf { it.isReplaySession } ?: return
+    val proj = graphics?.projection ?: return
+    directorController.recordCurrentKeyframe(active, proj)
+    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.setDirectorModeInternal(mode: DirectorTransitionMode) {
+    val active = session?.takeIf { it.isReplaySession } ?: return
+    if (directorController.setTransitionModeAtCurrent(active, mode)) {
+        uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+        onHudDirty()
+    }
+}
+
+internal fun InGameMatchScreen.deleteDirectorKeyframeInternal() {
+    val active = session?.takeIf { it.isReplaySession } ?: return
+    if (directorController.deleteKeyframeAtCurrent(active)) {
+        uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+        onHudDirty()
+    }
+}
+
+internal fun InGameMatchScreen.jumpDirectorKeyframeInternal(kf: DirectorKeyframe) {
+    val active = session?.takeIf { it.isReplaySession } ?: return
+    seekReplayTo(kf.stepIndex)
+    if (active.isMultiWorld && kf.worldId != active.activeWorldId && kf.worldId in active.subWorldIds) {
+        lifecycleController.switchActiveWorld(kf.worldId, fromDirector = true)
+    }
+    graphics?.projection?.let { proj ->
+        proj.restoreCamera(MapCamera(Position(kf.x, kf.y), kf.zoom.coerceIn(proj.minZoom, proj.maxZoom)))
+    }
+    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.jumpDirectorRelativeInternal(next: Boolean) {
+    val active = session?.takeIf { it.isReplaySession } ?: return
+    val target = if (next) directorController.nextKeyframe(active) else directorController.previousKeyframe(active)
+    if (target != null) jumpDirectorKeyframeInternal(target)
+}
+
+internal fun InGameMatchScreen.exportDirectorCamInternal() {
+    val diag = diagnosticsDirectory ?: return
+    val exported = runCatching {
+        directorController.exportSidecar(ReplayArchive(diag, environment))
+    }.getOrNull()
+    if (exported != null) {
+        directorController.setStatusNotice(com.rustedwarfare.reforge.client.assets.UiStrings.get("director.exportedCam"))
+        uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    } else {
+        uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_ERROR)
+    }
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.applyReplayDirectorCameraIfActive() {
+    val active = session?.takeIf { it.isOpen && it.isReplaySession } ?: return
+    val proj = graphics?.projection ?: return
+    directorController.applyCameraIfFollowing(active, proj) { targetWorldId ->
+        lifecycleController.switchActiveWorld(targetWorldId, fromDirector = true)
+    }
+}
+
+internal fun InGameMatchScreen.createReplayActorsInternal(
+    skin: Skin,
+    stage: Stage,
+    activeGenerationProvider: () -> Long,
+) {
+    hudReplayBar = HudReplayControlBar(
+        skin = skin,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        themeProvider = uiThemeProvider,
+        onTogglePause = { togglePauseInternal(activeGenerationProvider()) },
+        onSelectSpeed = { spd -> selectReplaySpeed(spd, activeGenerationProvider()) },
+        onJumpRelativeSeconds = { sec -> jumpReplayRelativeSeconds(sec) },
+        onScrubEnded = { step -> endReplayScrubInternal(step) },
+        onDebouncedSeekApplied = { onReplaySeekAppliedInternal() },
+        onCyclePerspective = { rev -> cycleReplayPerspective(rev) },
+        onToggleTimelineChart = { toggleReplayChartInternal() },
+        isTimelineChartOpen = { replayChartOpen },
+        onToggleDirectorDrawer = { toggleDirectorDrawerInternal() },
+        isDirectorActive = { directorController.drawerOpen || directorController.followEnabled },
+        onToggleCinemaMode = { toggleCinemaModeInternal() },
+    ).also(stage::addActor)
+    hudReplayChartOverlay = MatchTimelineChartPanel(
+        skin = skin,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        themeProvider = uiThemeProvider,
+        embedded = false,
+        onScrubEnded = { step -> endReplayScrubInternal(step) },
+        onCloseRequested = {
+            if (replayChartOpen) toggleReplayChartInternal()
+        },
+    ).also(stage::addActor)
+    hudReplayDirectorDrawer = HudReplayDirectorDrawer(
+        skin = skin,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        themeProvider = uiThemeProvider,
+        onAddKeyframe = { recordDirectorKeyframeInternal() },
+        onPrevKeyframe = { jumpDirectorRelativeInternal(next = false) },
+        onNextKeyframe = { jumpDirectorRelativeInternal(next = true) },
+        onSelectMode = { mode -> setDirectorModeInternal(mode) },
+        onDeleteKeyframe = { deleteDirectorKeyframeInternal() },
+        onToggleFollow = { toggleDirectorFollowInternal() },
+        onToggleCinema = { toggleCinemaModeInternal() },
+        onToggleHideMapText = { toggleCinemaHideMapTextInternal() },
+        onExportCam = { exportDirectorCamInternal() },
+        onJumpToKeyframe = { kf -> jumpDirectorKeyframeInternal(kf) },
+        onCloseRequested = { toggleDirectorDrawerInternal() },
+    ).also(stage::addActor)
+    hudCinemaRestoreCorner = HudCinemaRestoreCorner(
+        skin = skin,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        themeProvider = uiThemeProvider,
+        onRestoreHud = { if (cinemaModeEnabled) toggleCinemaModeInternal() },
+    ).also(stage::addActor)
 }

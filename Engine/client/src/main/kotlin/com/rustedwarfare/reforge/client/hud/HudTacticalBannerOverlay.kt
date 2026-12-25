@@ -124,6 +124,7 @@ internal class HudTacticalBannerOverlay {
         safeInsets: DisplaySafeInsets,
         isMultiWorld: Boolean,
         parentAlpha: Float,
+        fullWidthCinema: Boolean = false,
     ): Float {
         val banner = activeBanner ?: return 0f
         val a = (banner.alpha * parentAlpha).coerceIn(0f, 1f)
@@ -131,11 +132,15 @@ internal class HudTacticalBannerOverlay {
 
         val safeTop = safeInsets.top.coerceAtLeast(0f)
         val safeLeft = safeInsets.left.coerceAtLeast(0f)
-        val topClearance = safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT +
-            (if (isMultiWorld) 44f else 14f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val topClearance = if (fullWidthCinema) {
+            safeTop + 16f
+        } else {
+            safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT + (if (isMultiWorld) 44f else 14f)
+        }
 
-        val sidebarW = UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
-        val centerAreaW = (stageWidth - sidebarW - safeLeft).coerceAtLeast(220f)
+        val sidebarW = if (fullWidthCinema) 0f else UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
+        val centerAreaW = (stageWidth - sidebarW - safeLeft - safeRight).coerceAtLeast(220f)
         val maxBannerW = (centerAreaW - 32f).coerceIn(220f, 560f)
         val layout = RichTextRenderer.measure(banner.spans, bodyFont, boldFont, 1f)
         val padX = 18f

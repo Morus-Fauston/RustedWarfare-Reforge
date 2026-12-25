@@ -26,7 +26,7 @@ import java.util.Date
 import java.util.Locale
 
 internal enum class ReplayMenuAction {
-    PLAY, LOCK, RENAME, EXPORT, DELETE, IMPORT, CLOSE,
+    PLAY, LOCK, RENAME, EXPORT, EXPORT_CAM, DELETE, IMPORT, CLOSE,
     CONFIRM_DELETE, CANCEL_MODAL, CONFIRM_RENAME, SCROLL_UP, SCROLL_DOWN,
 }
 
@@ -211,6 +211,20 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
                     screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     showNotice {
                         UiStrings.get(if (screen.isAndroidPlatform) "replay.sharedSingle" else "replay.exportedSingle")
+                    }
+                } else {
+                    screen.uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                    showNotice { UiStrings.get("replay.failed") }
+                }
+            }
+            ReplayMenuAction.EXPORT_CAM -> {
+                val entry = cur.entries.getOrNull(target.index) ?: return
+                val exported = runCatching { archive().exportCamSidecar(entry.file) }.getOrNull()
+                if (exported != null) {
+                    screen.hostPort.shareReplay(exported)
+                    screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                    showNotice {
+                        UiStrings.get(if (screen.isAndroidPlatform) "replay.sharedSingle" else "director.exportedCam")
                     }
                 } else {
                     screen.uiAudio.play(ClientUiSoundCue.UI_ERROR)
@@ -510,6 +524,12 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
         rx -= (shareW + gap)
         val shareKey = if (screen.isAndroidPlatform) "replay.shareAndroid" else "replay.share"
         button(ReplayMenuTarget(ReplayMenuAction.EXPORT, index), UiStrings.get(shareKey), rx, btnY, shareW, btnH)
+
+        if (entry.hasCamSidecar) {
+            val camW = 54f
+            rx -= (camW + gap)
+            button(ReplayMenuTarget(ReplayMenuAction.EXPORT_CAM, index), UiStrings.get("replay.exportCam"), rx, btnY, camW, btnH)
+        }
 
         val renW = 54f
         rx -= (renW + gap)

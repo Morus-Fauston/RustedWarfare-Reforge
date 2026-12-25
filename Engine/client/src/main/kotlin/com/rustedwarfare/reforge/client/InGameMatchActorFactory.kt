@@ -176,31 +176,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
             themeProvider = screen.uiThemeProvider,
             touchOwnership = screen.touchOwnership,
         ).also(stage::addActor)
-        screen.hudReplayBar = com.rustedwarfare.reforge.client.replay.HudReplayControlBar(
-            skin = skin,
-            fontsProvider = screen.fontsProvider,
-            fallbackFontProvider = screen.fallbackFontProvider,
-            themeProvider = screen.uiThemeProvider,
-            onTogglePause = { screen.togglePauseInternal(activeGenerationProvider()) },
-            onSelectSpeed = { spd -> screen.selectReplaySpeed(spd, activeGenerationProvider()) },
-            onJumpRelativeSeconds = { sec -> screen.jumpReplayRelativeSeconds(sec) },
-            onScrubEnded = { step -> screen.endReplayScrubInternal(step) },
-            onDebouncedSeekApplied = { screen.onReplaySeekAppliedInternal() },
-            onCyclePerspective = { rev -> screen.cycleReplayPerspective(rev) },
-            onToggleTimelineChart = { screen.toggleReplayChartInternal() },
-            isTimelineChartOpen = { screen.replayChartOpen },
-        ).also(stage::addActor)
-        screen.hudReplayChartOverlay = MatchTimelineChartPanel(
-            skin = skin,
-            fontsProvider = screen.fontsProvider,
-            fallbackFontProvider = screen.fallbackFontProvider,
-            themeProvider = screen.uiThemeProvider,
-            embedded = false,
-            onScrubEnded = { step -> screen.endReplayScrubInternal(step) },
-            onCloseRequested = {
-                if (screen.replayChartOpen) screen.toggleReplayChartInternal()
-            },
-        ).also(stage::addActor)
+        screen.createReplayActorsInternal(skin, stage, activeGenerationProvider)
         screen.messageFeedOverlay = createMessageFeedActor(skin, stage)
         stage.addActor(screen.settlementOverlay)
 

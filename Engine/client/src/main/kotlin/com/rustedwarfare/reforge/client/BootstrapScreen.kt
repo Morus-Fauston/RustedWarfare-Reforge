@@ -545,11 +545,11 @@ class BootstrapScreen(
             runCatching { rawTape.withEmbeddedScenario(active.scenario) }.getOrDefault(rawTape)
         } else rawTape
         val willFlushOnLeave = diagnosticsDirectory != null && hotspotProfiler.totalMatchFrames > 0L
-        if (!willFlushOnLeave) {
-            runCatching { replayControls.archive().storeDirect(tape) }
-        }
+        val preStored = if (!willFlushOnLeave) {
+            runCatching { replayControls.archive().storeDirect(tape) }.getOrNull()
+        } else null
         try {
-            launchCoordinator.replayCurrentMatch(tape)
+            launchCoordinator.replayCurrentMatch(tape, sourcePath = preStored)
         } catch (failure: Exception) {
             launchCoordinator.loadError = UiStrings.get("replay.unavailable")
             Gdx.app?.error("replay", "Unable to start current match replay", failure)

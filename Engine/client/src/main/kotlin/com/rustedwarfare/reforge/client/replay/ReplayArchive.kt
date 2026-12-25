@@ -382,6 +382,31 @@ internal class ReplayArchive(
         }
     }
 
+    /**
+     * Exports the companion `<base>.cam.json` director sidecar independently without ever touching
+     * the companion `.rwrereplay` binary file (`ENG-P041-003`).
+     */
+    fun exportCamSidecar(replayFile: Path, targetDir: Path = exportsDir): Path? {
+        val source = requireManagedReplay(replayFile)
+        val cam = sidecarCamPath(source)
+        if (!Files.isRegularFile(cam, NOFOLLOW_LINKS)) return null
+        Files.createDirectories(targetDir)
+        val destination = targetDir.resolve(cam.fileName.toString())
+        return publishFile(destination) { tmp ->
+            Files.copy(cam, tmp, REPLACE_EXISTING)
+        }
+    }
+
+    /**
+     * Validates and atomically installs a `.cam.json` director sidecar paired with [replayFile],
+     * automatically exempting the paired replay from auto-pool eviction (`ENG-P041-003`).
+     */
+    fun importCamSidecar(replayFile: Path, rawJson: String): Path {
+        val source = requireManagedReplay(replayFile)
+        val parsed = ReplayDirectorTrack.decodeJson(rawJson)
+        return ReplayDirectorTrack.saveSidecar(source, parsed)
+    }
+
     fun latest(): Path = history().firstOrNull { Files.isRegularFile(summary(it), NOFOLLOW_LINKS) }
         ?: throw IllegalStateException("No recent recording")
 

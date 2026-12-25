@@ -285,6 +285,11 @@ internal class InGameMatchScreen(
             override fun toggleMinimapColorMode() = this@InGameMatchScreen.toggleMinimapColorMode()
             override fun jumpToRecentAlert(): Boolean = this@InGameMatchScreen.jumpToRecentAlert()
             override fun cycleSubWorld(delta: Int): Boolean = this@InGameMatchScreen.cycleActiveWorld(delta)
+            override val cinemaModeEnabled: Boolean get() = this@InGameMatchScreen.cinemaModeEnabled
+            override fun toggleCinemaMode() = this@InGameMatchScreen.toggleCinemaModeInternal()
+            override fun recordDirectorKeyframe() = this@InGameMatchScreen.recordDirectorKeyframeInternal()
+            override fun toggleDirectorFollow() = this@InGameMatchScreen.toggleDirectorFollowInternal()
+            override fun jumpDirectorKeyframe(next: Boolean) = this@InGameMatchScreen.jumpDirectorRelativeInternal(next)
             override fun selectRate(rate: OfflineRate, generation: Long) =
                 this@InGameMatchScreen.selectRate(rate, generation)
             override fun notifyHudDirty() = host.notifyHudStateMutated()
@@ -310,20 +315,12 @@ internal class InGameMatchScreen(
     }
 
     internal fun seekReplayTo(targetStep: Long) {
-        val current = session ?: return
-        if (!current.isReplaySession) return
-        current.seekReplayTo(targetStep)
-        stepClock.discardCatchup()
-        onHudDirty()
+        val current = session?.takeIf { it.isReplaySession } ?: return
+        current.seekReplayTo(targetStep); stepClock.discardCatchup(); onHudDirty()
     }
-
     internal fun jumpReplayRelativeSeconds(deltaSec: Int) {
-        val current = session ?: return
-        if (!current.isReplaySession) return
-        current.jumpReplayRelativeSeconds(deltaSec)
-        stepClock.discardCatchup()
-        uiAudio.play(ClientUiSoundCue.UI_CLICK)
-        onHudDirty()
+        val current = session?.takeIf { it.isReplaySession } ?: return
+        current.jumpReplayRelativeSeconds(deltaSec); stepClock.discardCatchup(); uiAudio.play(ClientUiSoundCue.UI_CLICK); onHudDirty()
     }
 
     internal fun cycleReplayPerspective(reverse: Boolean) = cycleReplayPerspectiveInternal(reverse)
@@ -355,7 +352,14 @@ internal class InGameMatchScreen(
         internal set
     lateinit var hudReplayChartOverlay: MatchTimelineChartPanel
         internal set
+    lateinit var hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer
+        internal set
+    lateinit var hudCinemaRestoreCorner: HudCinemaRestoreCorner
+        internal set
+    internal val directorController = com.rustedwarfare.reforge.client.replay.ReplayDirectorController()
     internal var replayChartOpen: Boolean = false
+    val cinemaModeEnabled: Boolean get() = directorController.cinemaModeEnabled
+    val cinemaHideMapText: Boolean get() = directorController.cinemaHideMapText
     lateinit var hudDebugOverlay: HudDebugOverlay
         internal set
     lateinit var hudConsole: HudSandboxConsole
@@ -609,7 +613,7 @@ internal class InGameMatchScreen(
             }
         }
         minimapColorToggleActor.isVisible = session != null && !inMatchSettingsOpen && !hudMenuOpen &&
-            !settlementOverlay.blocksBattlefieldInput
+            !settlementOverlay.blocksBattlefieldInput && !cinemaModeEnabled
         if (minimapColorToggleActor.isVisible) {
             graphics?.let { syncMinimapActorBounds(it) }
         }
@@ -656,6 +660,9 @@ internal class InGameMatchScreen(
             hudReplayBar = hudReplayBar,
             hudReplayChartOverlay = hudReplayChartOverlay,
             replayChartOpen = replayChartOpen,
+            hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+            hudCinemaRestoreCorner = hudCinemaRestoreCorner,
+            directorController = directorController,
         )
     }
 
@@ -854,6 +861,7 @@ internal class InGameMatchScreen(
 
     internal fun takeOverCamera(reason: String) {
         scriptedCamera?.takeOver(reason)
+        if (directorController.onManualCameraTakeover()) onHudDirty()
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
         if (actorsInitialized) hudOverlay.syncEventStream(hudEvents)
     }

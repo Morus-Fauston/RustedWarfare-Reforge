@@ -16,6 +16,7 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.drawCinemaScreenTextOnly
 import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.session.movementCollisionForView
 
@@ -41,6 +42,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         val current = screen.session ?: return
         val g = screen.graphics ?: return
         screen.syncRuntimeScriptedCamera()
+        screen.applyReplayDirectorCameraIfActive()
         val clip = battlefieldClipScratch
         val area = g.projection.mapArea
         val stagePerWorldX = viewport.worldWidth / battlefieldWidth
@@ -55,7 +57,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
         if (g.projection.hasPendingSmoothZoom) {
-            screen.scriptedCamera?.takeOver("zoom")
+            screen.takeOverCamera("zoom")
             if (g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())) {
                 screen.mapInput.refreshDragOverlayAfterCameraChange()
             }
@@ -187,7 +189,8 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             g.drawEngineeringFx(shapes, current.frame, deltaSec = frameDt, paused = simFrozen)
             g.drawFlameEffects(shapes, current.frame)
             val worldTexts = current.observation.worldTexts
-            if (worldTexts.isNotEmpty() && screen.actorsInitialized) {
+            val suppressWorldText = screen.cinemaModeEnabled && screen.cinemaHideMapText
+            if (worldTexts.isNotEmpty() && screen.actorsInitialized && !suppressWorldText) {
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
@@ -204,7 +207,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     battlefieldHeight = battlefieldHeight,
                 )
                 batch.end()
-            } else if (worldTexts.isEmpty()) {
+            } else if (worldTexts.isEmpty() || suppressWorldText) {
                 worldTextOverlay.lastDrawnBoundsForTest.clear()
                 worldTextOverlay.lastDrawnScalesForTest.clear()
             }
@@ -214,7 +217,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         }
         batch.projectionMatrix = viewport.camera.combined
         shapes.projectionMatrix = viewport.camera.combined
-        if (!screen.inMatchSettingsOpen) {
+        if (!screen.inMatchSettingsOpen && !screen.cinemaModeEnabled) {
             val miniStart = if (profilingMatchFrame) System.nanoTime() else 0L
             val pulseProgress = if (screen.minimapPulseElapsed >= 0f) {
                 (screen.minimapPulseElapsed / InGameMatchScreen.MINIMAP_PULSE_DURATION_SEC).coerceIn(0f, 1f)
@@ -257,14 +260,18 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     ) {
         val current = screen.session
         val showHudModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
-            (screen.hudMenuOpen || screen.stepClock.isPaused)
+            !screen.cinemaModeEnabled && (screen.hudMenuOpen || screen.stepClock.isPaused)
+        val showCinemaMapText = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
+            screen.cinemaModeEnabled && !screen.cinemaHideMapText
         val showSettlementModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
             screen.settlementOverlay.blocksBattlefieldInput
-        if (showHudModal || showSettlementModal) {
+        if (showHudModal || showCinemaMapText || showSettlementModal) {
             batch.projectionMatrix = viewport.camera.combined
             batch.begin()
             if (showHudModal && !showSettlementModal) {
                 screen.hudOverlay.drawModalLayer(batch, 1f)
+            } else if (showCinemaMapText && !showSettlementModal) {
+                screen.hudOverlay.drawCinemaScreenTextOnly(batch, 1f)
             }
             if (showSettlementModal) {
                 screen.settlementOverlay.drawHighestModalLayer(batch, 1f)

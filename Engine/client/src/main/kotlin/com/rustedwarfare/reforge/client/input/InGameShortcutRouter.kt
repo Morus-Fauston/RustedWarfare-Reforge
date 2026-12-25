@@ -59,6 +59,11 @@ internal interface InGameShortcutHost {
     fun toggleMinimapColorMode() = Unit
     fun jumpToRecentAlert(): Boolean = false
     fun cycleSubWorld(delta: Int): Boolean = false
+    val cinemaModeEnabled: Boolean get() = false
+    fun toggleCinemaMode() {}
+    fun recordDirectorKeyframe() {}
+    fun toggleDirectorFollow() {}
+    fun jumpDirectorKeyframe(next: Boolean) {}
     fun selectRate(rate: OfflineRate, generation: Long) {
         stepClock.setRate(rate)
         notifyHudDirty()
@@ -244,6 +249,32 @@ internal class InGameShortcutRouter(
                         host.selectRate(rates[i], gen)
                         return true
                     }
+                    if (keycode == com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.TOGGLE_CINEMA_MODE &&
+                        !host.hasActiveShellModal()
+                    ) {
+                        host.toggleCinemaMode()
+                        return true
+                    }
+                    if (host.session?.isReplaySession == true && !host.hasActiveShellModal()) {
+                        when (keycode) {
+                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.ADD_DIRECTOR_KEYFRAME -> {
+                                host.recordDirectorKeyframe()
+                                return true
+                            }
+                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.TOGGLE_DIRECTOR_FOLLOW -> {
+                                host.toggleDirectorFollow()
+                                return true
+                            }
+                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.PREV_DIRECTOR_KEYFRAME -> {
+                                host.jumpDirectorKeyframe(next = false)
+                                return true
+                            }
+                            com.rustedwarfare.reforge.client.replay.ReplayDirectorHotkeys.NEXT_DIRECTOR_KEYFRAME -> {
+                                host.jumpDirectorKeyframe(next = true)
+                                return true
+                            }
+                        }
+                    }
                     if (keycode == Input.Keys.SPACE && host.session?.isMatchFinished != true) {
                         host.togglePauseInternal(gen)
                         return true
@@ -324,6 +355,10 @@ internal class InGameShortcutRouter(
                         host.setHudMenuOpen(false)
                         host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
+                        return true
+                    }
+                    if (host.cinemaModeEnabled) {
+                        host.toggleCinemaMode()
                         return true
                     }
                     if (host.stepClock.isPaused) {
