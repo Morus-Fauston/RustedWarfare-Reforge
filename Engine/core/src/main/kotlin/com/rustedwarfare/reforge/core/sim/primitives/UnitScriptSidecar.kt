@@ -5,6 +5,13 @@ import com.rustedwarfare.reforge.core.sim.combat.CombatTargetQuery
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import java.util.Collections
 
+internal data class SidecarExportEntry(
+    val unitId: String,
+    val tags: List<String>,
+    val neutralGroup: String?,
+    val firedDamageThresholds: List<Int>,
+)
+
 /**
  * Per-unit sparse script metadata entry held exclusively inside [UnitScriptSidecar] on
  * [com.rustedwarfare.reforge.core.sim.runtime.StepState], keeping [MutableUnit] at 35 fields
@@ -120,6 +127,24 @@ internal class UnitScriptSidecar private constructor(
                 if (members.isEmpty()) neutralGroupIndex.remove(group)
             }
         }
+    }
+
+    fun exportEntries(): List<SidecarExportEntry> {
+        if (byUnitId.isEmpty()) return emptyList()
+        val out = ArrayList<SidecarExportEntry>(byUnitId.size)
+        for ((uid, meta) in byUnitId) {
+            if (meta.isEmpty()) continue
+            out.add(
+                SidecarExportEntry(
+                    unitId = uid,
+                    tags = meta.tags?.sorted().orEmpty(),
+                    neutralGroup = meta.neutralGroup,
+                    firedDamageThresholds = meta.firedDamageThresholds?.sorted().orEmpty(),
+                ),
+            )
+        }
+        out.sortBy { it.unitId }
+        return out
     }
 
     fun fork(): UnitScriptSidecar {

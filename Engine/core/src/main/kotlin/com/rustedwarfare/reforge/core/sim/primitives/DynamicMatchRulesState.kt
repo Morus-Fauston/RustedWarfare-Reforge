@@ -53,6 +53,7 @@ internal class DynamicMatchRulesState(
     private var worldTextTablesByWorldId: LinkedHashMap<String, SubWorldTextDisplayTable>? = null
     private var mapLogicRng: com.rustedwarfare.reforge.core.sim.script.MapLogicRng? = null
     private var scriptRuntimeState: com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState? = null
+    private var scriptBusState: com.rustedwarfare.reforge.core.sim.script.ScriptBusState? = null
     var nextMessageId: Long = 1L
         private set
 
@@ -71,6 +72,7 @@ internal class DynamicMatchRulesState(
             worldTextTablesByWorldId == null &&
             mapLogicRng == null &&
             scriptRuntimeState == null &&
+            scriptBusState == null &&
             nextMessageId == 1L
 
     fun fork(): DynamicMatchRulesState {
@@ -104,6 +106,7 @@ internal class DynamicMatchRulesState(
         copy.nextMessageId = nextMessageId
         copy.mapLogicRng = mapLogicRng?.copy()
         copy.scriptRuntimeState = scriptRuntimeState?.fork()
+        copy.scriptBusState = scriptBusState?.fork()
         return copy
     }
 
@@ -367,6 +370,108 @@ internal class DynamicMatchRulesState(
     fun restoreScriptRuntimeState(restored: com.rustedwarfare.reforge.core.sim.script.ScriptRuntimeState) {
         check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
         scriptRuntimeState = restored
+    }
+
+    fun currentScriptBusStateOrNull(): com.rustedwarfare.reforge.core.sim.script.ScriptBusState? =
+        scriptBusState
+
+    fun ensureScriptBusState(
+        program: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript,
+        rootScenario: Scenario,
+    ): com.rustedwarfare.reforge.core.sim.script.ScriptBusState {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        return scriptBusState ?: com.rustedwarfare.reforge.core.sim.script.ScriptBusState.fromProgram(program, rootScenario).also {
+            scriptBusState = it
+        }
+    }
+
+    internal data class WorldTextTableCheckpointData(
+        val revision: Long,
+        val clearedAllStatic: Boolean,
+        val clearedStaticIds: List<String>,
+        val entries: List<WorldTextEntry>,
+    )
+
+    internal data class RulesCheckpointSnapshot(
+        val diplomacyRevision: Long,
+        val forbidBuildRevision: Long,
+        val objectivesRevision: Long,
+        val textDisplayRevision: Long,
+        val nextMessageId: Long,
+        val effectiveTeamByPlayerId: Map<String, String?>,
+        val disabledAiPlayers: List<String>,
+        val enabledAiPlayers: List<String>,
+        val globalDisableAiOverride: Boolean?,
+        val forbiddenBuildByScope: Map<String, List<String>>,
+        val objectives: List<ObjectiveEntry>,
+        val screenTexts: List<ScreenTextEntry>,
+        val worldTextTables: Map<String, WorldTextTableCheckpointData>,
+    )
+
+    internal fun exportCheckpointSnapshot(): RulesCheckpointSnapshot {
+        val worldMap = LinkedHashMap<String, WorldTextTableCheckpointData>()
+        worldTextTablesByWorldId?.forEach { (wid, tbl) ->
+            tbl.exportCheckpoint { rev, clearedAll, clearedIds, entries ->
+                worldMap[wid] = WorldTextTableCheckpointData(rev, clearedAll, clearedIds, entries)
+            }
+        }
+        return RulesCheckpointSnapshot(
+            diplomacyRevision = diplomacyRevision,
+            forbidBuildRevision = forbidBuildRevision,
+            objectivesRevision = objectivesRevision,
+            textDisplayRevision = textDisplayRevision,
+            nextMessageId = nextMessageId,
+            effectiveTeamByPlayerId = effectiveTeamByPlayerId?.let { LinkedHashMap(it) }.orEmpty(),
+            disabledAiPlayers = disabledAiPlayers?.sorted().orEmpty(),
+            enabledAiPlayers = enabledAiPlayers?.sorted().orEmpty(),
+            globalDisableAiOverride = globalDisableAiOverride,
+            forbiddenBuildByScope = forbiddenBuildByScope?.mapValues { it.value.sorted() }.orEmpty(),
+            objectives = objectivesSnapshot(),
+            screenTexts = ArrayList(screenTextTable.values()),
+            worldTextTables = worldMap,
+        )
+    }
+
+    internal fun restoreCheckpointSnapshot(snap: RulesCheckpointSnapshot) {
+        check(!readOnlySingleton) { "Cannot mutate EMPTY DynamicMatchRulesState" }
+        diplomacyRevision = snap.diplomacyRevision
+        forbidBuildRevision = snap.forbidBuildRevision
+        objectivesRevision = snap.objectivesRevision
+        textDisplayRevision = snap.textDisplayRevision
+        nextMessageId = snap.nextMessageId
+        effectiveTeamByPlayerId = if (snap.effectiveTeamByPlayerId.isEmpty()) null else LinkedHashMap(snap.effectiveTeamByPlayerId)
+        disabledAiPlayers = if (snap.disabledAiPlayers.isEmpty()) null else LinkedHashSet(snap.disabledAiPlayers)
+        enabledAiPlayers = if (snap.enabledAiPlayers.isEmpty()) null else LinkedHashSet(snap.enabledAiPlayers)
+        globalDisableAiOverride = snap.globalDisableAiOverride
+        forbiddenBuildByScope = if (snap.forbiddenBuildByScope.isEmpty()) {
+            null
+        } else {
+            LinkedHashMap<String, LinkedHashSet<String>>(snap.forbiddenBuildByScope.size * 2).also { dst ->
+                for ((k, list) in snap.forbiddenBuildByScope) {
+                    if (list.isNotEmpty()) dst[k] = LinkedHashSet(list)
+                }
+            }
+        }
+        objectivesMap = if (snap.objectives.isEmpty()) {
+            null
+        } else {
+            LinkedHashMap<String, ObjectiveEntry>(snap.objectives.size * 2).also { dst ->
+                for (o in snap.objectives) dst[o.id] = o
+            }
+        }
+        screenTextTable = ScreenTextDisplayTable.restore(snap.screenTexts, snap.textDisplayRevision)
+        worldTextTablesByWorldId = if (snap.worldTextTables.isEmpty()) {
+            null
+        } else {
+            LinkedHashMap<String, SubWorldTextDisplayTable>(snap.worldTextTables.size * 2).also { dst ->
+                for ((wid, data) in snap.worldTextTables) {
+                    val tbl = SubWorldTextDisplayTable.restore(
+                        data.revision, data.clearedAllStatic, data.clearedStaticIds, data.entries,
+                    )
+                    if (tbl !== SubWorldTextDisplayTable.EMPTY) dst[wid] = tbl
+                }
+            }
+        }
     }
 
     fun putWorldText(worldId: String, entry: WorldTextEntry, map: com.rustedwarfare.reforge.core.content.MapDefinition?): String? {

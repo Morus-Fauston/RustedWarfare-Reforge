@@ -143,6 +143,7 @@ internal class RwcmdParser private constructor(
             RwcmdTokenKind.IDENT -> when (tok.text) {
                 "true" -> { cursor.advance(); ScriptLiteral.BoolLit(true) }
                 "false" -> { cursor.advance(); ScriptLiteral.BoolLit(false) }
+                "null" -> { cursor.advance(); ScriptLiteral.NullLit }
                 else -> {
                     errors.add(ScriptCompileError("expected-literal", "Expected literal value, found '${tok.text}'", tok.pos))
                     null
@@ -257,10 +258,18 @@ internal class RwcmdParser private constructor(
 
         when (kind) {
             TriggerKind.ON_START, TriggerKind.ON_END -> Unit
-            TriggerKind.ON_ENTER, TriggerKind.ON_LEAVE, TriggerKind.ON_AREA_CLEAR -> {
+            TriggerKind.ON_ENTER, TriggerKind.ON_LEAVE -> {
                 val objTok = cursor.expect(RwcmdTokenKind.OBJECT_REF, "expected-region-ref", "Expected @region reference for 'on ${kind.wireName}'")
                     ?: run { cursor.syncToNextStatement(); return null }
                 objectRefRaw = objTok.text
+            }
+            TriggerKind.ON_AREA_CLEAR -> {
+                val objTok = cursor.expect(RwcmdTokenKind.OBJECT_REF, "expected-region-ref", "Expected @region reference for 'on area_clear'")
+                    ?: run { cursor.syncToNextStatement(); return null }
+                objectRefRaw = objTok.text
+                if (cursor.peek().kind == RwcmdTokenKind.TIME || cursor.peek().kind == RwcmdTokenKind.INT) {
+                    holdTicks = parseTicksToken() ?: run { cursor.syncToNextStatement(); return null }
+                }
             }
             TriggerKind.ON_AREA_HOLD -> {
                 val objTok = cursor.expect(RwcmdTokenKind.OBJECT_REF, "expected-region-ref", "Expected @region reference for 'on area_hold'")

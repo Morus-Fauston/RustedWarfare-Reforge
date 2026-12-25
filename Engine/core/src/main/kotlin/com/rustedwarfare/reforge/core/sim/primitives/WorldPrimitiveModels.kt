@@ -210,9 +210,7 @@ sealed interface WorldPrimitiveCommand {
         val idOrWildcard: String,
     ) : WorldPrimitiveCommand
 
-    /**
-     * // FRONTIER-STUB: replaced by ENG-P040-006
-     */
+    /** Authoritative `/trigger <list|fire|enable|disable> [triggerId]` developer command (`ENG-P040-006`). */
     data class TriggerDebug(
         val operation: String,
         val triggerId: String? = null,

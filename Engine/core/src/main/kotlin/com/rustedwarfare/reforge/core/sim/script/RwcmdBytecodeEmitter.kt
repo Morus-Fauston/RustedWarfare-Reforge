@@ -93,6 +93,7 @@ internal object RwcmdBytecodeEmitter {
                     is ScriptLiteral.FloatLit -> emitInstr(BytecodeOp.PUSH_FLOAT, internFloat(lit.value), pos = expr.pos)
                     is ScriptLiteral.BoolLit -> emitInstr(BytecodeOp.PUSH_BOOL, if (lit.value) 1 else 0, pos = expr.pos)
                     is ScriptLiteral.StringLit -> emitInstr(BytecodeOp.PUSH_STRING, internString(lit.value), pos = expr.pos)
+                    ScriptLiteral.NullLit -> emitInstr(BytecodeOp.PUSH_NULL, pos = expr.pos)
                 }
                 is ExprAst.VarExpr -> emitInstr(BytecodeOp.LOAD_LOCAL, locals.resolve(expr.name), pos = expr.pos)
                 is ExprAst.StateVarExpr -> emitInstr(BytecodeOp.LOAD_STATE, stateSlotByName.getValue(expr.name), pos = expr.pos)

@@ -101,6 +101,7 @@ class SimulationContext internal constructor(
     internal val tacticalTasks = TacticalTaskDriver(this)
     internal val sandboxCommands = SandboxCommandExecutor(this)
     internal val worldPrimitives = com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitives(this)
+    internal val scriptBus = com.rustedwarfare.reforge.core.sim.script.ScriptStepBus()
     internal val aiSession = AiSessionHost(this)
     internal val observations = WorldObservationBuilder(this)
     internal val movementPlanning = MovementPlanningCoordinator(this)

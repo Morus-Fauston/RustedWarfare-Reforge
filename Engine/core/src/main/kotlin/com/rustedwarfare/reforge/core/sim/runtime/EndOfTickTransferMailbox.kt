@@ -24,11 +24,18 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+internal data class TransferArrivalRecord(
+    val unitId: String,
+    val targetWorldId: String,
+    val targetObjectName: String?,
+)
+
 internal data class TransferSettlementSummary(
     val transferredUnitIds: List<String>,
     val rejectedUnitIds: List<String>,
     val affectedWorldIds: Set<String>,
     val skippedByHysteresisCount: Int,
+    val arrivals: List<TransferArrivalRecord> = emptyList(),
 )
 
 /**
@@ -160,6 +167,7 @@ internal object EndOfTickTransferMailbox {
         )
 
         val transferred = ArrayList<String>(batch.size)
+        val arrivals = ArrayList<TransferArrivalRecord>(batch.size)
         val rejected = ArrayList<String>()
         val affectedWorlds = LinkedHashSet<String>()
         val seenUnits = HashSet<String>(batch.size * 2)
@@ -234,6 +242,7 @@ internal object EndOfTickTransferMailbox {
                 currentStep = currentStep,
             )
             transferred.add(unit.unitId)
+            arrivals.add(TransferArrivalRecord(unit.unitId, req.targetWorldId, dstObj?.name ?: req.targetObjectName))
             affectedWorlds.add(currentWorldId)
             affectedWorlds.add(req.targetWorldId)
             state.pendingEvents += Event("unit-transferred", unit.unitId)
@@ -246,7 +255,7 @@ internal object EndOfTickTransferMailbox {
                 SubWorldStateMount.mountInto(state, activeSlot)
             }
         }
-        return TransferSettlementSummary(transferred, rejected, affectedWorlds, skippedByHysteresis)
+        return TransferSettlementSummary(transferred, rejected, affectedWorlds, skippedByHysteresis, arrivals)
     }
 
     private fun executeAtomicTransfer(
@@ -331,6 +340,10 @@ internal object EndOfTickTransferMailbox {
             }
             srcState.rebuildSlots(rootScenario.players)
             dstState.rebuildSlots(rootScenario.players)
+            state.dynamicRules.currentScriptBusStateOrNull()?.let { bus ->
+                bus.remapWorldAfterRebuildSlots(sourceWorldId, srcState)
+                bus.remapWorldAfterRebuildSlots(targetWorldId, dstState)
+            }
             dstState.spatialIndex.insert(unit)
             for (c in children) {
                 dstState.spatialIndex.insert(c)

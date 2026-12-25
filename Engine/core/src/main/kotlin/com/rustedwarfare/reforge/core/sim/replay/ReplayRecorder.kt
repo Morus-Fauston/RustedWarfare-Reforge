@@ -15,8 +15,13 @@ internal fun replaySubWorldsHash(
     subWorlds: Map<String, com.rustedwarfare.reforge.core.content.MapDefinition>,
     defaultWorldId: String,
     wakeOnEnterByWorld: Map<String, Boolean> = emptyMap(),
+    entryScript: String? = null,
+    scripts: Map<String, String> = emptyMap(),
+    compiledScriptHash: String? = null,
 ): String {
-    if (subWorlds.size == 1) {
+    val normEntry = entryScript?.replace('\\', '/')?.trim()?.takeIf { it.isNotEmpty() }
+    val hasScripts = normEntry != null || scripts.isNotEmpty() || !compiledScriptHash.isNullOrBlank()
+    if (!hasScripts && subWorlds.size == 1) {
         val (wid, map) = subWorlds.entries.first()
         if (wid == Scenario.DEFAULT_SUB_WORLD_ID && defaultWorldId == Scenario.DEFAULT_SUB_WORLD_ID &&
             wakeOnEnterByWorld[wid] != true
@@ -33,8 +38,33 @@ internal fun replaySubWorldsHash(
             boolean(wakeOnEnterByWorld[wid] == true)
             string(map.authoritativeTerrainDigest())
         }
-        // Reserved sorted scripts/*.rwcmd hash slot for B-wave forward alignment.
-        int(0)
+        // Sorted scripts/**/*.rwcmd (+ *.rwh) + normalized entryScript authoritative hash slot (`ENG-P040-006`).
+        if (!hasScripts) {
+            int(0)
+        } else {
+            val sortedScripts = scripts.entries
+                .map { (k, v) -> k.replace('\\', '/').trim() to v }
+                .sortedBy { it.first }
+            int(
+                sortedScripts.size +
+                    (if (normEntry != null) 1 else 0) +
+                    (if (sortedScripts.isEmpty() && !compiledScriptHash.isNullOrBlank()) 1 else 0),
+            )
+            if (normEntry != null) {
+                string("__entryScript__")
+                string(normEntry)
+            }
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+            for ((path, content) in sortedScripts) {
+                string(path)
+                val h = sha.digest(content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+                string(h)
+            }
+            if (sortedScripts.isEmpty() && !compiledScriptHash.isNullOrBlank()) {
+                string("__compiledHash__")
+                string(compiledScriptHash)
+            }
+        }
     }
     return digest.digest(payload).joinToString("") { "%02x".format(it) }
 }
@@ -46,11 +76,19 @@ internal fun replayMapPackageHash(pkg: com.rustedwarfare.reforge.core.content.Lo
         maps[w.id] = w.map
         wakes[w.id] = w.wakeOnEnter
     }
-    return replaySubWorldsHash(maps, pkg.defaultWorldId, wakes)
+    return replaySubWorldsHash(
+        subWorlds = maps,
+        defaultWorldId = pkg.defaultWorldId,
+        wakeOnEnterByWorld = wakes,
+        entryScript = pkg.entryScript,
+        scripts = pkg.scripts,
+        compiledScriptHash = pkg.compiledScript?.contentHash,
+    )
 }
 
 internal fun replayScenarioMapHash(scenario: Scenario): String {
-    if (!scenario.isMultiWorld && scenario.defaultWorldId == Scenario.DEFAULT_SUB_WORLD_ID &&
+    val hasScripts = scenario.scriptEntry != null || scenario.scriptSources.isNotEmpty() || scenario.compiledScript != null
+    if (!hasScripts && !scenario.isMultiWorld && scenario.defaultWorldId == Scenario.DEFAULT_SUB_WORLD_ID &&
         scenario.subWorlds.firstOrNull()?.wakeOnEnter != true
     ) {
         return scenario.map.authoritativeTerrainDigest()
@@ -62,7 +100,14 @@ internal fun replayScenarioMapHash(scenario: Scenario): String {
         maps[sw.worldId] = sw.map
         wakes[sw.worldId] = sw.wakeOnEnter
     }
-    return replaySubWorldsHash(maps, scenario.defaultWorldId, wakes)
+    return replaySubWorldsHash(
+        subWorlds = maps,
+        defaultWorldId = scenario.defaultWorldId,
+        wakeOnEnterByWorld = wakes,
+        entryScript = scenario.scriptEntry,
+        scripts = scenario.scriptSources,
+        compiledScriptHash = scenario.compiledScript?.contentHash,
+    )
 }
 
 /** The simulation owner calls committed once after the host commits, before UI follow-up orders. */

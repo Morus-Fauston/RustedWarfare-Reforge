@@ -780,6 +780,7 @@ class RwcmdVirtualMachine {
                     val locText = (loc as? CommandArgPart.Literal)?.text
                     when {
                         locText != null && locText.startsWith('@') -> 4
+                        loc is CommandArgPart.ExprSlot && (tmpl.parts.getOrNull(4) !is CommandArgPart.ExprSlot) -> 4
                         locText != null && locText.toDoubleOrNull() != null -> 5
                         else -> 6
                     }

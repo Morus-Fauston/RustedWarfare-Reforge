@@ -564,7 +564,6 @@ object WorldPrimitiveParser {
     }
 
     private fun parseTrigger(text: String, tokens: List<Token>): WorldPrimitiveParseResult {
-        // FRONTIER-STUB: replaced by ENG-P040-006
         if (tokens.size < 2) return WorldPrimitiveParseResult.Rejected("missing-argument", text.length + 1)
         val op = tokens[1].text.lowercase()
         if (op !in setOf("list", "fire", "enable", "disable")) {

@@ -42,6 +42,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeLedger(state)
             writeMultiWorldTransfersAndLocks(state)
             writeAllSubWorlds(context, input)
+            writeDynamicWorldAndScriptState(context, state)
             writeAudio(context.soundAuthority)
             writePublication(state)
             optional(host) { writeHost(it) }
@@ -80,6 +81,9 @@ fun CheckpointReader.readWorld(
     definitions = definitions,
     kinematics = kinematics,
     plugins = plugins,
+    compiledScript = mapPackage.compiledScript,
+    scriptEntry = mapPackage.entryScript,
+    scriptSources = mapPackage.scripts,
 )
 
 /** Multi-world overload restoring explicit `worldId -> MapDefinition` bindings (`RWRESAVE FORMAT = 3`). */
@@ -97,13 +101,16 @@ fun CheckpointReader.readWorld(
     plugins = plugins,
 )
 
-private fun CheckpointReader.readWorldInternal(
+internal fun CheckpointReader.readWorldInternal(
     primaryMap: MapDefinition,
     subWorldMaps: Map<String, MapDefinition>,
     definitions: Map<String, UnitDefinition>,
     kinematics: KinematicsExperimentConfig?,
     plugins: (String) -> CheckpointAiController?,
-): RestoredMatch = with(StateReader(this, primaryMap, definitions, subWorldMaps)) {
+    compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
+    scriptEntry: String? = null,
+    scriptSources: Map<String, String> = emptyMap(),
+): RestoredMatch = with(StateReader(this, primaryMap, definitions, subWorldMaps, compiledScript, scriptEntry, scriptSources)) {
     val budget = stream.int().also { require(it > 0) }
     val saved = readKinematicsExperimentConfig()
     val physics = saved.copy(avoidanceThreads = kinematics?.avoidanceThreads ?: saved.avoidanceThreads)
@@ -123,6 +130,7 @@ private fun CheckpointReader.readWorldInternal(
         require(state.hasAdvanced)
         val savedActiveWorldId = readMultiWorldTransfersAndLocks(state)
         readAllSubWorlds(context, input, savedActiveWorldId)
+        readDynamicWorldAndScriptState(context, state, input)
         readAudio(context.soundAuthority)
         readPublication(context)
         val host = optional { readHost(context) }

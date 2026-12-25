@@ -137,6 +137,7 @@ internal data class StepState(
     var pendingCameraCues: MutableList<Pair<Long, OfflineCameraCue>> = mutableListOf(),
     var nextCameraCueSeq: Long = 1L,
     var nextOrderActionSeq: Long = 1L,
+    var scriptSpawnSequence: Long = 0L,
 ) {
     val publication = PublicationWindow(this)
 
@@ -296,6 +297,7 @@ internal data class StepState(
             dst.pendingCameraCues.overwriteFrom(pendingCameraCues)
             dst.nextCameraCueSeq = nextCameraCueSeq
             dst.nextOrderActionSeq = nextOrderActionSeq
+            dst.scriptSpawnSequence = scriptSpawnSequence
             dst.publication.inherit(publication)
             val mounted = dstSubWorlds[dst.activeSubWorldId] ?: dstSubWorlds.values.first()
             SubWorldStateMount.mountInto(dst, mounted)
@@ -457,6 +459,7 @@ internal data class StepState(
         dst.pendingCameraCues.overwriteFrom(pendingCameraCues)
         dst.nextCameraCueSeq = nextCameraCueSeq
         dst.nextOrderActionSeq = nextOrderActionSeq
+        dst.scriptSpawnSequence = scriptSpawnSequence
         dst.publication.inherit(publication)
         return dst
     }
@@ -526,6 +529,7 @@ internal data class StepState(
         pendingCameraCues.clear()
         nextCameraCueSeq = 1L
         nextOrderActionSeq = 1L
+        scriptSpawnSequence = 0L
         subWorlds?.values?.forEach { it.prepareForRecycle() }
         if (subWorlds == null) {
             spatialIndex.prepareForRecycle()

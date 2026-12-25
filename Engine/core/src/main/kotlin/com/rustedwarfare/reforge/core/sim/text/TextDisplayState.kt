@@ -161,6 +161,17 @@ internal class SubWorldTextDisplayTable(
         return removed
     }
 
+    fun exportCheckpoint(
+        builder: (revision: Long, clearedAllStatic: Boolean, clearedStaticIds: List<String>, entries: List<WorldTextEntry>) -> Unit,
+    ) {
+        builder(
+            revision,
+            clearedAllStatic,
+            clearedStaticIds?.sorted().orEmpty(),
+            ArrayList(entries.values),
+        )
+    }
+
     fun fork(): SubWorldTextDisplayTable {
         if (readOnlySingleton || (isEmpty() && revision == 0L)) return EMPTY
         val copy = SubWorldTextDisplayTable()
@@ -173,6 +184,21 @@ internal class SubWorldTextDisplayTable(
 
     companion object {
         val EMPTY: SubWorldTextDisplayTable = SubWorldTextDisplayTable(readOnlySingleton = true)
+
+        fun restore(
+            revision: Long,
+            clearedAllStatic: Boolean,
+            clearedStaticIds: List<String>,
+            entriesList: List<WorldTextEntry>,
+        ): SubWorldTextDisplayTable {
+            if (revision == 0L && !clearedAllStatic && clearedStaticIds.isEmpty() && entriesList.isEmpty()) return EMPTY
+            val tbl = SubWorldTextDisplayTable()
+            tbl.revision = revision
+            tbl.clearedAllStatic = clearedAllStatic
+            if (clearedStaticIds.isNotEmpty()) tbl.clearedStaticIds = HashSet(clearedStaticIds)
+            for (e in entriesList) tbl.entries[e.id] = e
+            return tbl
+        }
 
         fun staticEntriesFromMap(map: MapDefinition): List<WorldTextEntry> {
             val objs = map.mapObjects
@@ -295,5 +321,13 @@ internal class ScreenTextDisplayTable(
 
     companion object {
         val EMPTY: ScreenTextDisplayTable = ScreenTextDisplayTable(readOnlySingleton = true)
+
+        fun restore(entriesList: List<ScreenTextEntry>, revision: Long = entriesList.size.toLong()): ScreenTextDisplayTable {
+            if (entriesList.isEmpty() && revision == 0L) return EMPTY
+            val tbl = ScreenTextDisplayTable()
+            tbl.revision = revision
+            for (e in entriesList) tbl.entries[e.id] = e
+            return tbl
+        }
     }
 }

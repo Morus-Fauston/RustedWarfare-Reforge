@@ -670,6 +670,13 @@ internal class CombatProjectileSettlement(
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
         stepState.slots.release(target)
+        val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
+        if (scriptBus != null) {
+            scriptBus.forgetUnitHealth(target.objectId)
+            if (scriptBus.hasUnitDiedTriggers && target.attachment == null) {
+                scriptBus.recordUnitDeath(target, stepState.scriptSidecar.tagsOf(target.unitId))
+            }
+        }
         stepState.scriptSidecar.removeUnit(target.unitId)
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)

@@ -127,6 +127,7 @@ internal class MatchSaves(
                 pending?.context?.close()
                 val config = readLaunch(maps)
                 val defs = pack.content.units
+                var loadedPkg: com.rustedwarfare.reforge.core.content.LoadedMapPackage? = null
                 val template = if (config.catalogSceneId != null) {
                     val entry = requireNotNull(ScenarioCatalog.byId(config.catalogSceneId))
                     catalogLaunch(entry, defs, config).scenario
@@ -137,27 +138,35 @@ internal class MatchSaves(
                     val name = mapPath.fileName?.toString().orEmpty()
                     if (name.endsWith(".map", ignoreCase = true) || name.equals("map.json", ignoreCase = true) || Files.isDirectory(mapPath)) {
                         val pkgRes = ContentLoader.loadMapPackage(mapPath)
-                        if (
-                            pkgRes is ContentResult.Success && (
-                                pkgRes.value.worlds.size > 1 ||
-                                    pkgRes.value.defaultWorldId != com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID ||
-                                    pkgRes.value.worlds.any { it.wakeOnEnter }
-                                )
-                        ) {
+                        if (pkgRes is ContentResult.Success) {
                             val pkg = pkgRes.value
-                            val subWorlds = pkg.worlds.map { sw ->
-                                com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
-                                    worldId = sw.id,
-                                    map = if (sw.id == pkg.defaultWorldId) built.map else sw.map,
-                                    wakeOnEnter = sw.wakeOnEnter,
-                                    displayName = sw.rulesOverride["title"],
-                                )
-                            }
-                            built.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                            loadedPkg = pkg
+                            val withWorlds = if (
+                                pkg.worlds.size > 1 ||
+                                pkg.defaultWorldId != com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID ||
+                                pkg.worlds.any { it.wakeOnEnter }
+                            ) {
+                                val subWorlds = pkg.worlds.map { sw ->
+                                    com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
+                                        worldId = sw.id,
+                                        map = if (sw.id == pkg.defaultWorldId) built.map else sw.map,
+                                        wakeOnEnter = sw.wakeOnEnter,
+                                        displayName = sw.rulesOverride["title"],
+                                    )
+                                }
+                                built.copy(subWorlds = subWorlds, defaultWorldId = pkg.defaultWorldId)
+                            } else built
+                            withWorlds.copy(
+                                compiledScript = pkg.compiledScript,
+                                scriptEntry = pkg.entryScript,
+                                scriptSources = pkg.scripts,
+                            )
                         } else built
                     } else built
                 }
-                val restored = if (template.subWorlds.isNotEmpty()) {
+                val restored = if (loadedPkg != null) {
+                    readWorld(loadedPkg, template.unitDefinitions)
+                } else if (template.subWorlds.isNotEmpty()) {
                     readWorld(template.subWorlds.associate { it.worldId to it.map }, template.defaultWorldId, template.unitDefinitions)
                 } else {
                     readWorld(template.map, template.unitDefinitions)

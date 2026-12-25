@@ -57,7 +57,8 @@ enum class ScriptType(val wireName: String) {
     ;
 
     val isNumeric: Boolean get() = this == INT || this == FLOAT
-    val isPersistableStateType: Boolean get() = this == INT || this == FLOAT || this == BOOL || this == STRING
+    val isPersistableStateType: Boolean get() =
+        this == INT || this == FLOAT || this == BOOL || this == STRING || this == UNIT
 
     companion object {
         private val byName: Map<String, ScriptType> = entries.associateBy { it.wireName }
@@ -82,6 +83,10 @@ sealed interface ScriptLiteral {
 
     data class StringLit(val value: String) : ScriptLiteral {
         override val type: ScriptType get() = ScriptType.STRING
+    }
+
+    data object NullLit : ScriptLiteral {
+        override val type: ScriptType get() = ScriptType.UNIT
     }
 }
 

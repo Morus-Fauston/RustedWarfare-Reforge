@@ -106,6 +106,16 @@ internal class SubWorldTileDeltaTable(
     companion object {
         val EMPTY: SubWorldTileDeltaTable = SubWorldTileDeltaTable(readOnlySingleton = true)
         fun packKey(col: Int, row: Int): Long = (col.toLong() shl 32) or (row.toLong() and 0xFFFFFFFFL)
+
+        fun restore(revision: Long, entries: List<TileCellDelta>): SubWorldTileDeltaTable {
+            if (revision == 0L && entries.isEmpty()) return EMPTY
+            val tbl = SubWorldTileDeltaTable()
+            tbl.revision = revision
+            for (d in entries) {
+                tbl.deltasByKey[packKey(d.col, d.row)] = d
+            }
+            return tbl
+        }
     }
 }
 

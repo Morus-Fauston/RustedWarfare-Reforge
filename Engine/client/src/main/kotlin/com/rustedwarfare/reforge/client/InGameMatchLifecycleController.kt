@@ -86,13 +86,17 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val playback = request.configuration.replay?.let { tape ->
             val content = requireNotNull(loaded.contentPack).content
             require(content.fingerprint == tape.identity.contentHash)
-            if (scenario.subWorlds.isNotEmpty()) {
+            if (scenario.subWorlds.isNotEmpty() || scenario.compiledScript != null || scenario.scriptEntry != null || scenario.scriptSources.isNotEmpty()) {
+                val effective = scenario.effectiveSubWorlds()
                 ReplayDriver(
                     tape = tape,
-                    subWorldMaps = scenario.subWorlds.associate { it.worldId to it.map },
+                    subWorldMaps = effective.associate { it.worldId to it.map },
                     defaultWorldId = scenario.defaultWorldId,
                     definitions = scenario.unitDefinitions,
-                    wakeOnEnterByWorld = scenario.subWorlds.associate { it.worldId to it.wakeOnEnter },
+                    wakeOnEnterByWorld = effective.associate { it.worldId to it.wakeOnEnter },
+                    entryScript = scenario.scriptEntry,
+                    scriptSources = scenario.scriptSources,
+                    compiledScript = scenario.compiledScript,
                 )
             } else {
                 ReplayDriver(tape, scenario.map, scenario.unitDefinitions)

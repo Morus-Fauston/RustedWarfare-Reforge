@@ -36,10 +36,8 @@ import java.util.Collections
  * - `.rwcmd` script shell (called directly on authoritative ticks with zero replay action frames)
  */
 internal class WorldPrimitives(private val context: SimulationContext) {
-    private var scriptSpawnSequence: Long = 0L
-
     fun resetSessionCounters() {
-        scriptSpawnSequence = 0L
+        // Script spawn sequence now lives on rollback-safe StepState (`ENG-P040-006`).
     }
 
     fun execute(
@@ -82,10 +80,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.WorldTextClear -> WorldPrimitivesAdvanced.executeWorldTextClear(context, command, stepIndex, defaultSubWorldId)
             is WorldPrimitiveCommand.ScreenTextSet -> WorldPrimitivesAdvanced.executeScreenTextSet(context, command, stepIndex)
             is WorldPrimitiveCommand.ScreenTextClear -> WorldPrimitivesAdvanced.executeScreenTextClear(context, command, stepIndex)
-            is WorldPrimitiveCommand.TriggerDebug -> {
-                // FRONTIER-STUB: replaced by ENG-P040-006
-                rejected("trigger-runtime-not-installed")
-            }
+            is WorldPrimitiveCommand.TriggerDebug -> context.scriptBus.executeTriggerDebug(context, command, stepIndex)
             is WorldPrimitiveCommand.SpawnBatch,
             is WorldPrimitiveCommand.ProjectileBatch,
             -> rejected("batch-command-requires-host-request")
@@ -295,8 +290,9 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         }
         return context.subWorldCoordinator.withMountedSubWorld(targetWid) {
             val id = spawnUnitIdProvider?.invoke(owner) ?: run {
-                scriptSpawnSequence = Math.incrementExact(scriptSpawnSequence)
-                "script:$owner:${context.currentStepState.stepIndex}:$scriptSpawnSequence"
+                val seq = Math.incrementExact(context.currentStepState.scriptSpawnSequence)
+                context.currentStepState.scriptSpawnSequence = seq
+                "script:$owner:${context.currentStepState.stepIndex}:$seq"
             }
             val pos = if (regionShape != null) {
                 findLegalRegionSpawnPosition(command, owner, id, regionShape, context.currentStepState)
@@ -474,6 +470,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             val target = state.units[id] ?: continue
             if (target.definition.building != null) hadBuilding = true
             state.slots.release(target)
+            state.dynamicRules.currentScriptBusStateOrNull()?.forgetUnitHealth(target.objectId)
             state.movePlanning.cancel(id)
             state.pendingFlowStart.remove(id)
             state.spatialIndex.remove(id)

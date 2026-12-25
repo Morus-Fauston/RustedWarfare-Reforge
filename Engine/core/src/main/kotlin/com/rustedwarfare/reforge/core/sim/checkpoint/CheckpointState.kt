@@ -46,6 +46,9 @@ internal class StateReader(
     val primaryTerrain: MapDefinition,
     val definitions: Map<String, UnitDefinition>,
     val subWorldMaps: Map<String, MapDefinition> = emptyMap(),
+    val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
+    val scriptEntry: String? = null,
+    val scriptSources: Map<String, String> = emptyMap(),
 ) {
     var terrain: MapDefinition = primaryTerrain
     lateinit var plan: MovePlanning

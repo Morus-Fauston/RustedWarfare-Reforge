@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.11.13 (2026-12-25 23:09)
+
+### 新增
+
+- **原生单位形心纯有理跨界位图差分器（`ScriptBusState` / `ScriptStepBus`）**：在 Kotlin 核心层按脚本实际监听区域预分配“监听区域 × 槽位”驻留位图（`LongArray`）与 `area_hold / area_clear` 模拟步计数器，所有区域进出判定以单位形心坐标对 `rect`、`circle`、`ellipse`、`polygon` 执行纯有理几何比较（零三角函数、零开方）。深度联动步末跨图邮箱默认 `3` 格空间迟滞死区（回传锁内落地单位不产生重入激发），并在跨子世界 `tp` 触发 `rebuildSlots` 后即时按 `objectId` 重映射旁观单位位图且挂起离境记录；百单位在监听区域内持续驻留时保持稳态 `0 B/step` 堆分配与零字节码解释开销，同拍多单位离境按 `objectId` 原地升序派发确保跨存读档完全一致。
+- **5 类 12 项触发器四段式单步权威总线与 `/trigger` 联调原语**：
+  - 将脚本总线正式接入单/多子世界 `SimulationStepRunner` 四段式单步握手：① 第 `0` 拍常规步进前执行一次 `on start`（并即时结算开局队列中的 `zone` / `tile` 变更）；② 各活跃子世界物理/战斗步进与迟滞锁刷新后、步末邮箱结算前，按确定性顺序派发时钟（`after`、`every [warmup=...]`）、空间差分（`on enter / leave / area_hold / area_clear [ticks]`）、产线战斗（`on unit_born`、`on unit_damaged [below_hp=<pct>%]` 首次边沿、`on unit_died` 精准区分真实死亡与静默 `remove`）、经济淘汰（`on credits_reach`、`on player_eliminated`）及 `emit` 入队的 `on signal`；③ 步末原子结算 `tp`（每单位单拍最多移交 `1` 次）、`zone` 与 `tile set` 后，在视野重算前共享当拍剩余配额立即派发 `on transfer_arrive`（其内二次 `tp` 自动排入下一拍，杜绝同拍跨图乒乓）；④ 终局首拍共享剩余配额触发唯一一次 `on end`。
+  - 正式实装 `/trigger <list | fire | enable | disable> [triggerId]` 开发者联调原语并移除所有遗留前沿桩；人工控制台命令正常入录回放，而脚本每拍自动触发的原语产生 `0` 条 `.rwrereplay` 外部动作帧；同时支持 `state <name>: unit = null` 持久世代实体句柄声明。
+- **`RWRESAVE FORMAT = 3` 与 `.rwrereplay FORMAT = 2` 全动态玩法状态跨进程位级同轨**：
+  - 将各子世界多层视觉 GID + 打包语义位稀疏 `Tile Delta`（原地替换旧占位槽，读档原样重建瓦片与通行补丁）、双模 `WorldText` / `ScreenText` 与 `objective` 有序表、单位脚本侧车（`tags`、`neutralGroup`、`below_hp` 已触发位）、动态规则表（`ally` 读档同步刷新各子世界空间索引与阵营缓存、`disableAi`、`forbid_build`、`protect_remove`）、回滚安全的 `StepState.scriptSpawnSequence`、`16 Bytes` `mapLogicRng`、VM 持久 `state`（`UnitVal` 按 `(unitId, objectId)` 序列化并在 `rebuildSlots` 后重绑新世代槽位）与 `FAULTED_SUSPENDED` 及事件总线计时器/驻留位图/离境队列完整纳入 `RWRESAVE FORMAT = 3`，并补齐数组界检、类型匹配、有限数与非负反恶意载荷校验。
+  - 升级 `ReplayRecorder` 与 `EmbeddedTerrain`：将规范化 `entryScript` 及按相对路径排序的全部 `scripts/**/*.rwcmd`（及校验安全路径后的模块源码）纳入 `RWRE-MAP-CONTENT-V2` 权威哈希与剥离私有 `.png` 后的轻量内联 `.map` ZIP 载荷（含脚本单子世界地图不再走纯地形单图短路），同步衔接客户端读档、选图与回放启动，确保无外部地图目录的独立跨进程回放与中间关键帧秒跳 100% 逐拍位级全等。
+
+### 技术
+
+- **验证范围与版本对齐**：同步 5 处版本号消费者至 `v0.11.13`，保持寻路核心零改动、全仓生产文件行数合规与 6 模块静态检查零警告；已完成 5 类 12 项触发器与四段式握手、百单位区域驻留稳态 `0 B/step`、跨图 `tp` `rebuildSlots` 位图重映射、`CandidateStep` 回滚、动态 `ally` 读档同轨、畸形存档拒绝、`RWRESAVE v3` 与剥离内联 `.rwrereplay v2` 全动态状态跨进程位级同轨及 5 项漏字段故障注入验证，以及既有存读档/回放与双模块 Android API 26 字节码守卫回归；面向选图游玩的官方可玩样板 `.map` 关卡、真机/桌面渲染验收与双端成包将在后续版本收口。
+
+---
+
 ## v0.11.12 (2026-12-25 22:22)
 
 ### 新增

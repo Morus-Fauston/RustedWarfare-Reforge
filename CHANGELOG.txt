@@ -1,3 +1,11 @@
+v0.11.13 (2026-12-25 23:09)
+  新增: 实装原生单位形心纯有理跨界位图差分器 ScriptBusState/ScriptStepBus，联动 3 格 tp 迟滞死区与跨图 rebuildSlots 位图重映射；百单位区域驻留稳态保持 0 B/step 堆分配与零字节码开销，多单位离境按 objectId 升序派发。
+  - 接入四段式单步权威总线（on start、物理后/邮箱前 5 类 12 项触发器与 emit/signal、步末结算后共享剩余配额的 on transfer_arrive 且二次 tp 推迟下拍、终局首拍唯一 on end），实装 /trigger list|fire|enable|disable，脚本原语保持 0 回放外部动作帧并支持 state unit 句柄。
+  - 闭合 RWRESAVE v3 与 .rwrereplay v2 全动态玩法同轨：持久化多层 Tile Delta、双模文本与 objective、脚本侧车/外交/规则（同步刷新空间索引阵营）、回滚安全刷兵序号、16B 随机流及 VM/总线全状态（含越界与非有限数校验）；升级带脚本地图内容哈希与去贴图轻量内联 .map 载荷并贯通客户端。
+  技术: 同步版本号至 v0.11.13，移除全部遗留前沿桩，6 模块静态检查零警告；已完成触发器总线、稳态零分配、跨图重映射、回滚、畸形存档拒绝、全状态存读档/秒跳回放同轨与故障注入及双模块 API 26 守卫回归，官方可玩样板关卡与双端成包待后续版本收口。
+
+====
+
 v0.11.12 (2026-12-25 22:22)
   新增: 实装纯 64-bit 位运算 Xoroshiro128++ 地图逻辑随机流 MapLogicRng（SplitMix64 派生、与 AI 随机流物理隔离、随步状态回滚拷贝），移除随机选择器临时桩并与 rand.int/float/chance/pick/point（含 PlayableZoneMask 与 BuildingTerrain 多格建筑占格校验）共用同一流。
   - 实装预分配定长栈帧的定额字节码虚拟机 RwcmdVirtualMachine 与世代空安全实体句柄（slotGeneration + objectId 双重校验、跨子图 tp 重绑、槽位复用后 is_alive=false 且修改原语确定性安全 No-op 零误伤），支持预分段富文本正文槽位防注入透传。

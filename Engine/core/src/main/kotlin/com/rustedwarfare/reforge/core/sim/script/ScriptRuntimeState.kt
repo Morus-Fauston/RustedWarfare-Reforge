@@ -50,6 +50,7 @@ sealed interface ScriptValue {
             is ScriptLiteral.FloatLit -> FloatVal(lit.value)
             is ScriptLiteral.BoolLit -> BoolVal(lit.value)
             is ScriptLiteral.StringLit -> StrVal(lit.value)
+            ScriptLiteral.NullLit -> NullVal
         }
     }
 }
