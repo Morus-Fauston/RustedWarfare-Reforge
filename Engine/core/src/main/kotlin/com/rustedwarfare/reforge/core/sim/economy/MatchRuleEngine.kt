@@ -264,6 +264,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
             stepRuntime.currentStepState.slots.release(removed)
+            stepRuntime.currentStepState.scriptSidecar.removeUnit(id)
             val cargoIds = removed.transportState?.passengerIds
             Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
             stepRuntime.currentStepState.spatialIndex.remove(id)
@@ -474,6 +475,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
 
     fun advanceIncome(unit: MutableUnit, delta: Float) {
         val income = unit.definition.income ?: return
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId)) return
         unit.incomeElapsed += delta
         require(unit.incomeElapsed.isFinite()) { "Income elapsed time must remain finite" }
         if (unit.incomeElapsed > income.period - .1f) {
@@ -906,7 +908,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             input.unitDefinitions.values.any { it.builder != null || it.maintenance != null }
 
         internal fun isParticipantPlayer(player: Player): Boolean =
-            !player.playerId.equals("neutral", ignoreCase = true) &&
+            !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(player.playerId) &&
                 !player.teamId.equals("neutral", ignoreCase = true)
 
         internal fun normalizedTeamKey(player: Player): String =

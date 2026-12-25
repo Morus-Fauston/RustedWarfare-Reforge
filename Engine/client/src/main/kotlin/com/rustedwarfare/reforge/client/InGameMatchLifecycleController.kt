@@ -466,7 +466,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
     }
 
     fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean = false) {
-        if (!screen.actorsInitialized) return
+        if (!screen.actorsInitialized || screen.session?.canDeploy != true) return
         screen.mapInput.cancel()
         screen.commandConsoleOpen = true
         screen.shortcutRouter.swallowNextSlashTyped = swallowKeyTyped

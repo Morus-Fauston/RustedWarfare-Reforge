@@ -183,5 +183,6 @@ class ReplayRecorder(
 private fun OfflineSandboxHost.replaySnapshot(): OfflineSandboxHost {
     val copy = OfflineSandboxHost(requireNotNull(context.rootScenario), deploymentEnabled, generation, emptyList(), null, context)
     for (key in pending.keys) copy.requests[key] = requests.getValue(key)
+    for (key in pendingPrimitives.keys) copy.requests[key] = requests.getValue(key)
     return copy
 }

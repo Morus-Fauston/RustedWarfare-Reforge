@@ -44,7 +44,12 @@ class SandboxSession(
         nukesEnabled = options.nukesEnabled,
         matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
     )
-    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(this.scenario, options.deploymentEnabled, generation, cameraCues)
+    private val commandHost = playback?.host ?: restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
+        this.scenario,
+        options.deploymentEnabled && this.scenario.players.any { it.control == PlayerControl.LOCAL },
+        generation,
+        cameraCues,
+    )
     private val context = commandHost.context
     internal val parallelAvoidanceBatches: Long get() = context.shardedAvoidanceStats().parallelBatches
     internal var avoidanceThreads: Int
@@ -90,7 +95,9 @@ class SandboxSession(
     val renderResources: SandboxRenderResources = SandboxRenderResources.from(this.scenario)
         .withPlayerColorOverrides(options.playerColorOverrides, if (isAllAiSpectator) null else localPlayerId)
     override val spectatorParticipantIds: List<String> = java.util.Collections.unmodifiableList(
-        this.scenario.players.map { it.playerId }.filterNot { it.equals("neutral", ignoreCase = true) },
+        this.scenario.players.map { it.playerId }.filterNot {
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(it)
+        },
     )
     private var activeSpectatorViewPlayerId: String? = restoredView?.spectatorViewPlayerId
     override val spectatorViewPlayerId: String?
@@ -146,7 +153,7 @@ class SandboxSession(
         return setSpectatorPerspective(targetId)
     }
 
-    val canDeploy: Boolean get() = isOpen && options.deploymentEnabled && !isAllAiSpectator
+    val canDeploy: Boolean get() = isOpen && playback == null && options.deploymentEnabled && !isAllAiSpectator
 
     internal fun prewarmNavigationTerrains() {
         context.prewarmNavigationTerrains()

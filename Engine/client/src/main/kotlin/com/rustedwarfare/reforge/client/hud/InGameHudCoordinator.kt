@@ -231,7 +231,8 @@ internal class InGameHudCoordinator(
             safeInsets.bottom.coerceAtLeast(0f) + 78f,
         )
         if (current?.canDeploy != true) onCloseCommandConsole(generation)
-        val showConsole = development && commandConsoleOpen && current?.canDeploy == true
+        val effectiveDev = development || current?.developerMode == true
+        val showConsole = effectiveDev && commandConsoleOpen && current?.canDeploy == true
         val lang = UiStrings.currentLanguage
         val consoleFeedback = if (showConsole) (commandPickError ?: checkNotNull(current).sandboxCommandFeedback) else ""
         if (showConsole != lastConsoleOpenApplied ||
@@ -264,8 +265,8 @@ internal class InGameHudCoordinator(
         val worldW = graphics?.projection?.worldWidth ?: 1000.0
         val worldH = graphics?.projection?.worldHeight ?: 1000.0
 
-        val showTouchDebugBtn = development && touchControls && hudChromeVisible
-        val showTouchConsoleBtn = development && touchControls && hudChromeVisible && current.canDeploy
+        val showTouchDebugBtn = effectiveDev && touchControls && hudChromeVisible
+        val showTouchConsoleBtn = effectiveDev && touchControls && hudChromeVisible && current.canDeploy
         hudEvents.setCameraFollowing(scriptedCamera?.followsUnit == true)
         if (current != null && !inMatchSettingsOpen) {
             forwardCohortMissionEvents(current, lang)

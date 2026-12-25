@@ -30,7 +30,11 @@ data class SandboxCommandReceipt(val sequence: Long, val generation: Long, val w
     val unitId: String? = null, val code: String? = null, val errorPosition: Int? = null,
     val generated: Map<String, String> = emptyMap(), val failedEntry: Int? = null,
     val projectileIds: Map<String, Long> = emptyMap(), val credits: SandboxCreditChange? = null,
-    val unitChange: SandboxUnitChange? = null)
+    val unitChange: SandboxUnitChange? = null,
+    val affectedUnitIds: List<String> = emptyList(),
+    val protectedSkippedCount: Int = 0,
+    val protectedSkippedUnitIds: List<String> = emptyList(),
+    val primitiveCommand: com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand? = null)
 
 /** Local host capability, fixed before the match; ordinary player Actions never grant deployment. */
 class OfflineSandboxHost internal constructor(
@@ -78,13 +82,15 @@ class OfflineSandboxHost internal constructor(
     private var closed = false
     internal val requests = linkedMapOf<Long, SeenRequest>()
     internal val pending = linkedMapOf<Long, Pair<SandboxCommandRequest, SandboxCommand>>()
+    internal val pendingPrimitives = linkedMapOf<Long, Pair<SandboxCommandRequest, com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand>>()
 
     private val cameraSchedule = cameraCues.groupBy { it.playerId }
         .mapValues { (_, cues) -> ArrayDeque(cues.sortedBy { it.stepIndex }) }
     private var cameraStep = restored?.stepIndex ?: -1L
 
     val highestRequestSequence: Long get() = requests.keys.maxOrNull() ?: 0L
-    val queuedRequests: List<SandboxCommandRequest> get() = pending.values.map { it.first }
+    val queuedRequests: List<SandboxCommandRequest>
+        get() = (pending.values.map { it.first } + pendingPrimitives.values.map { it.first }).sortedBy { it.sequence }
 
     fun takeCameraMotions(playerId: String): List<OfflineCameraMotion> {
         if (closed || !context.isCurrentSandboxWorld(world)) return emptyList()
@@ -128,21 +134,41 @@ class OfflineSandboxHost internal constructor(
             requests[request.sequence] = SeenRequest(request, result)
             return result
         }
-        val parsed = (request.batch ?: request.projectiles)?.let { SandboxParseResult.Parsed(it) } ?: SandboxCommands.parse(request.text)
-        if (parsed is SandboxParseResult.Rejected) {
-            val result = rejected(parsed.code, parsed.position).copy(failedEntry = parsed.failedEntry)
+        val parsedPrimitive = when {
+            request.batch != null -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Parsed(
+                com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch(request.batch),
+            )
+            request.projectiles != null -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Parsed(
+                com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProjectileBatch(request.projectiles),
+            )
+            else -> com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParser.parse(request.text, requireLeadingSlash = true)
+        }
+        if (parsedPrimitive is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Rejected) {
+            val result = rejected(parsedPrimitive.code, parsedPrimitive.position).copy(failedEntry = parsedPrimitive.failedEntry)
             // Do not retain arbitrarily large caller strings in the bounded local request ledger.
             return if (request.text.length <= 512) retain(result) else result
         }
-        val command = (parsed as SandboxParseResult.Parsed).command.let {
-            if (it is SandboxCommand.SpawnBatch) SandboxCommand.SpawnBatch(Collections.unmodifiableList(it.entries)) else it
+        val primitive = (parsedPrimitive as com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Parsed).command.let {
+            if (it is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch) {
+                com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch(
+                    SandboxCommand.SpawnBatch(Collections.unmodifiableList(it.legacy.entries)),
+                )
+            } else it
         }
-        if (command is SandboxCommand.Spawn) context.validateSandboxSpawn(command, request.generation, request.sequence, request.defaultSubWorldId)?.let {
-            return retain(rejected(it.code).copy(command = command))
+        val legacyCommand = SandboxCommands.toLegacySandboxCommandOrNull(primitive)
+        if (primitive is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn) {
+            context.validatePrimitiveSpawn(
+                primitive,
+                request.generation,
+                request.sequence,
+                request.defaultSubWorldId,
+            )?.let {
+                return retain(rejected(it.code).copy(command = legacyCommand, primitiveCommand = primitive))
+            }
         }
-        val aliases = when (command) {
-            is SandboxCommand.SpawnBatch -> command.entries.map { it.alias }
-            is SandboxCommand.ProjectileBatch -> command.entries.map { it.alias }
+        val aliases = when (primitive) {
+            is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.SpawnBatch -> primitive.legacy.entries.map { it.alias }
+            is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProjectileBatch -> primitive.legacy.entries.map { it.alias }
             else -> null
         }
         if (aliases != null) {
@@ -154,10 +180,23 @@ class OfflineSandboxHost internal constructor(
                     return retain(rejected("invalid-or-duplicate-alias").copy(failedEntry = index))
             }
         }
-        val receipt = SandboxCommandReceipt(request.sequence, generation, world.id,
-            if (command == SandboxCommand.Help) SandboxCommandStatus.HELP else SandboxCommandStatus.QUEUED, command)
+        val isHelp = primitive == com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Help
+        val receipt = SandboxCommandReceipt(
+            request.sequence,
+            generation,
+            world.id,
+            if (isHelp) SandboxCommandStatus.HELP else SandboxCommandStatus.QUEUED,
+            command = legacyCommand,
+            primitiveCommand = primitive,
+        )
         requests[request.sequence] = SeenRequest(request, receipt)
-        if (command != SandboxCommand.Help) pending[request.sequence] = request to command
+        if (!isHelp) {
+            if (legacyCommand != null) {
+                pending[request.sequence] = request to legacyCommand
+            } else {
+                pendingPrimitives[request.sequence] = request to primitive
+            }
+        }
         if (receipt.status == SandboxCommandStatus.QUEUED) context.externalRecorder?.queued(request)
         return receipt
     }
@@ -201,11 +240,21 @@ class OfflineSandboxHost internal constructor(
 
     fun advance(step: Step, materializeObservation: Boolean = true): Observation {
         check(!closed && context.isCurrentSandboxWorld(world)) { "Local sandbox host is closed" }
-        val (observation, applied) = context.advanceSandbox(step, pending.values.toList(), materializeObservation)
+        val combined = buildList<Triple<SandboxCommandRequest, SandboxCommand?, com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand>> {
+            for ((req, cmd) in pending.values) {
+                add(Triple(req, cmd, SandboxCommands.toWorldPrimitive(cmd)))
+            }
+            for ((req, prim) in pendingPrimitives.values) {
+                add(Triple(req, null, prim))
+            }
+            sortBy { it.first.sequence }
+        }
+        val (observation, applied) = context.advanceSandboxPrimitives(step, combined, materializeObservation)
         // Publish deduplication results only after the entire real simulation step committed.
         for (result in applied) {
             requests[result.sequence] = requests.getValue(result.sequence).copy(receipt = result)
             pending.remove(result.sequence)
+            pendingPrimitives.remove(result.sequence)
         }
         cameraStep = observation.stepIndex
         return observation
@@ -215,6 +264,7 @@ class OfflineSandboxHost internal constructor(
         if (closed) return
         closed = true
         pending.clear()
+        pendingPrimitives.clear()
         context.close()
     }
 }

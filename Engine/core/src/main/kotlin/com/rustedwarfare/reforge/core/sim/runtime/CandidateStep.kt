@@ -124,8 +124,26 @@ internal data class StepState(
     var scheduledActionWorlds: IdentityHashMap<Action, String> = IdentityHashMap(),
     var totalCompletedTransfers: Long = 0L,
     var totalHysteresisSkips: Long = 0L,
+    var scriptSidecar: com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar =
+        com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY,
+    var removeProtectionRules: com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules =
+        com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY,
 ) {
     val publication = PublicationWindow(this)
+
+    fun ensureMutableScriptSidecar(): com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar {
+        if (scriptSidecar === com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY) {
+            scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar()
+        }
+        return scriptSidecar
+    }
+
+    fun ensureMutableRemoveProtectionRules(): com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules {
+        if (removeProtectionRules === com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY) {
+            removeProtectionRules = com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules()
+        }
+        return removeProtectionRules
+    }
 
     fun rebuildSlots(players: List<Player>) {
         slots.rebuild(units.values, players)
@@ -233,6 +251,8 @@ internal data class StepState(
             SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
             dst.totalCompletedTransfers = totalCompletedTransfers
             dst.totalHysteresisSkips = totalHysteresisSkips
+            dst.scriptSidecar = scriptSidecar.fork()
+            dst.removeProtectionRules = removeProtectionRules.fork()
             dst.publication.inherit(publication)
             val mounted = dstSubWorlds[dst.activeSubWorldId] ?: dstSubWorlds.values.first()
             SubWorldStateMount.mountInto(dst, mounted)
@@ -385,6 +405,8 @@ internal data class StepState(
         dst.scheduledActionWorlds.syncLookup(scheduledActionWorlds)
         dst.totalCompletedTransfers = totalCompletedTransfers
         dst.totalHysteresisSkips = totalHysteresisSkips
+        dst.scriptSidecar = scriptSidecar.fork()
+        dst.removeProtectionRules = removeProtectionRules.fork()
         dst.publication.inherit(publication)
         return dst
     }
@@ -445,6 +467,8 @@ internal data class StepState(
         transferHysteresisLocks.clear()
         regionTransferLinks.clear()
         scheduledActionWorlds.clear()
+        scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY
+        removeProtectionRules = com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY
         subWorlds?.values?.forEach { it.prepareForRecycle() }
         if (subWorlds == null) {
             spatialIndex.prepareForRecycle()

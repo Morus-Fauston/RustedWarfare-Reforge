@@ -288,6 +288,9 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             var anyDiff = false
             for (unit in stepRuntime.currentStepState.units.values) {
                 if (!unit.alive || unit.carriedBy != null) continue
+                if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId) &&
+                    unit.ownerPlayerId !in oldStores
+                ) continue
                 if (PlayableZoneRuntime.isUnitDormant(unit, stepRuntime.currentStepState.units, input.map)) continue
                 val radius = MatchRuleEngine.effectiveFogSightRange(unit)
                 if (radius <= 0) continue
@@ -311,6 +314,9 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         sourceIds.clear()
         for (unit in stepRuntime.currentStepState.units.values) {
             if (!unit.alive || unit.carriedBy != null) continue
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId) &&
+                unit.ownerPlayerId !in oldStores
+            ) continue
             if (PlayableZoneRuntime.isUnitDormant(unit, stepRuntime.currentStepState.units, input.map)) continue
             val radius = MatchRuleEngine.effectiveFogSightRange(unit)
             if (radius <= 0) continue
@@ -482,7 +488,13 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         stepRuntime.currentStepState.pendingKnowledgeDiscoveries.putAll(next.discoveries)
     }
 
-    fun visionFor(playerId: String): VisionSnapshot? = stepRuntime.currentStepState.automaticVisionSnapshots?.getValue(playerId)
+    fun visionFor(playerId: String): VisionSnapshot? {
+        val snaps = stepRuntime.currentStepState.automaticVisionSnapshots ?: return null
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(playerId)) {
+            return snaps[playerId]
+        }
+        return snaps.getValue(playerId)
+    }
 
     fun isVisibleTo(playerId: String, storedPosition: Position, nativeTransportPlacement: Boolean = false): Boolean {
         val map = checkNotNull(stepRuntime.currentScenario).map

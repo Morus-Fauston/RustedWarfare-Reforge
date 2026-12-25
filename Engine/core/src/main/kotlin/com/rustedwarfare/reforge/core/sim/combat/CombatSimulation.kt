@@ -80,10 +80,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         center: Position,
         rangeWithMargin: Double,
         players: List<Player>,
+        includePassive: Boolean = false,
     ): Boolean {
         val ownerBoxes = stepOwnerBounds ?: return true
         if (runtime.currentStepState.units.size != stepInitialUnitCount) return true
-        return ownerBoxes.hostile(actorOwnerId, actorTeamId, center, rangeWithMargin, players)
+        return ownerBoxes.hostile(actorOwnerId, actorTeamId, center, rangeWithMargin, players, includePassive = includePassive)
     }
 
     internal fun isStepOwnerBoundsActiveForTest(): Boolean = stepOwnerBounds != null
@@ -237,6 +238,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         hasAnyHostileOnMap: Boolean = true,
     ) {
         if (unit.immortalTarget || unit.exhibitionPedestal || unit.pacifistShowcase) return
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(unit.ownerPlayerId)) return
         val attachmentParent = unit.attachment?.let { runtime.currentStepState.units[it.parentId] }
         if (attachmentParent != null && (attachmentParent.immortalTarget || attachmentParent.exhibitionPedestal || attachmentParent.pacifistShowcase)) {
             return
@@ -327,8 +329,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val maxRangeSq = maxBoxRange * maxBoxRange
         runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
-            if (candidate.ownerPlayerId == actorOwner) return@forEachInAllLayersCenterBoxUnordered
-            if (actorTeam != null && CombatTargetQuery.teamId(candidate, input.players) == actorTeam) return@forEachInAllLayersCenterBoxUnordered
+            if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
+            if (!CombatTargetQuery.isEnemy(actorOwner, candidate, input.players)) return@forEachInAllLayersCenterBoxUnordered
             if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
             if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
             scratch.add(candidate)
@@ -751,6 +753,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
 
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) =
         settlement.processDeath(target, killerPlayerId)
+
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null): Double =
+        settlement.applyPrimitiveDamage(target, amount, sourceOwnerId)
 
     fun projectileObservation(projectile: MutableProjectile): ProjectileObservation =
         settlement.projectileObservation(projectile)

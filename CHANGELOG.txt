@@ -1,3 +1,13 @@
+v0.11.8 (2026-12-25 18:43)
+  新增: 下沉 WorldPrimitives 一核双壳权威原语底座与统一解析器，控制台指令继续记入 .rwrereplay 而权威脚本直调免录外部动作帧，并支持排队新原语检查点与录像锚点恢复。
+  - 实装 @[world:]对象 与 @e[...] 确定性目标选择器及步状态稀疏元数据侧车（MutableUnit 维持 35 字段零新增），扩展 spawn/destroy/remove（含 rule protect_remove 动态跳过）/damage/heal/owner/tag 与 @e[...] 批量 tp。
+  - 引入内置无控制者被动中立（neutral_passive/-3）与敌对中立（neutral_hostile/-2）体系，不阻断常规胜负且受有源命中（含 0 伤护盾抵消与致死命中）后按单体或跨子世界 neutral_group 原子转敌对中立还击。
+  修复: 统一普通遭遇战、全 AI 观战与只读回放的 / 控制台客户端与核心双层硬锁（--development 不再放开普通局部署），并修复正式发布配置开启对局开发者模式无法打开控制台的问题。
+  文档: 同步 CONTEXT.md 被动/敌对中立术语与 AGENTS.md 非私仓阶段分支提交推送规则。
+  技术: 同步版本号至 v0.11.8 并收紧 MutableUnit 字段门禁至 <= 35；已完成核心与客户端定向及既有沙盒/多图存读档回归、Android API 26 字节码守卫与 6 模块静态检查。
+
+====
+
 v0.11.7 (2026-12-25 07:53)
   修复: 将 Windows 便携包打包脚本及其单元测试中的快速存档头校验同步升级至 RWRESAVE FORMAT = 3（拒收旧 FORMAT = 2），闭合便携 .exe 异地中文与空格路径下的 F5/F9 存读档真机冒烟。
   技术: 同步版本号至 v0.11.7，便携包单测、Windows 便携 .exe 真机冒烟与 Android R8 + Baseline Profile release .apk 校验均已通过；将在本最终候选提交上完成同头全矩阵与 Python 全套件复验。

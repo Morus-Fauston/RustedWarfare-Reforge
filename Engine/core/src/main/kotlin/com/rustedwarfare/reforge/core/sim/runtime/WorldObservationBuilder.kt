@@ -355,7 +355,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld) {
             throw IllegalStateException("SPECTATOR_SCOREBOARD_FORBIDDEN: Match has active human player (ADR-015)")
         }
-        val participants = input.players.filterNot { it.playerId.equals("neutral", ignoreCase = true) }
+        val participants = input.players.filterNot {
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(it.playerId)
+        }
         if (participants.isEmpty()) return emptyList()
 
         val mobileCounts = LinkedHashMap<String, Int>(participants.size * 2)

@@ -75,7 +75,21 @@ internal fun StateReader.readHost(context: SimulationContext): OfflineSandboxHos
         require(host.requests.put(seq, OfflineSandboxHost.SeenRequest(identity, receipt)) == null)
         if (receipt.status == SandboxCommandStatus.QUEUED) {
             require(identity is SandboxCommandRequest)
-            host.pending[seq] = identity to requireNotNull(receipt.command)
+            val legacyCmd = receipt.command
+            if (legacyCmd != null) {
+                host.pending[seq] = identity to legacyCmd
+            } else {
+                val parsed = com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParser.parse(
+                    identity.text,
+                    requireLeadingSlash = true,
+                )
+                require(parsed is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParseResult.Parsed) {
+                    "Queued primitive request cannot be restored: ${identity.text}"
+                }
+                val restoredReceipt = receipt.copy(primitiveCommand = parsed.command)
+                host.requests[seq] = OfflineSandboxHost.SeenRequest(identity, restoredReceipt)
+                host.pendingPrimitives[seq] = identity to parsed.command
+            }
         }
     }
     return host

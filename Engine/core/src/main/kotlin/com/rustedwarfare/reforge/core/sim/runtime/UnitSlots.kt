@@ -78,6 +78,16 @@ internal class UnitSlots {
         }
     }
 
+    fun updatePlayerIndex(unit: MutableUnit, players: List<Player>) {
+        val i = unit.slotIndex
+        if (this[i] !== unit) return
+        playersByCell[i] = -1
+        for (p in players.indices) if (players[p].playerId == unit.ownerPlayerId) {
+            playersByCell[i] = p
+            break
+        }
+    }
+
     fun release(unit: MutableUnit) {
         val i = unit.slotIndex
         if (this[i] !== unit) return

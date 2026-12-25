@@ -7,6 +7,7 @@
     "core": [
       "com.rustedwarfare.reforge.core.sim.CrossSeaBenchmarkTest",
       "com.rustedwarfare.reforge.core.sim.replay.ReplayContractTest",
+      "com.rustedwarfare.reforge.core.sim.primitives.EngP040001WorldPrimitivesAndNeutralTest",
       "com.rustedwarfare.reforge.core.content.CombatContentLoadTest",
       "com.rustedwarfare.reforge.core.content.CommandCenterContentLoadTest",
       "com.rustedwarfare.reforge.core.content.FactoryContentLoadTest",

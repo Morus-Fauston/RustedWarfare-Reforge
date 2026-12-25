@@ -125,6 +125,18 @@ internal class SandboxCheatsBridge(
                 unitChange != null -> "Health for ${unitChange.unitId} ${unitChange.healthBefore} to ${unitChange.healthAfter}"
                 result.command is SandboxCommand.Teleport ->
                     "Teleported ${result.generated.size.takeIf { it > 0 } ?: if (result.unitId != null) 1 else 0} unit(s)"
+                result.command == null && result.primitiveCommand != null -> when (val prim = result.primitiveCommand) {
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Remove ->
+                        "Removed ${result.affectedUnitIds.size} unit(s)" +
+                            if (result.protectedSkippedCount > 0) " (${result.protectedSkippedCount} protected)" else ""
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Owner ->
+                        "Changed owner of ${result.affectedUnitIds.size} unit(s) to ${prim.ownerPlayerId}"
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Tag ->
+                        "${if (prim.add) "Added" else "Removed"} tag '${prim.tagName}' on ${result.affectedUnitIds.size} unit(s)"
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.ProtectRemove ->
+                        if (prim.add) "Added protect_remove rule" else "Cleared protect_remove rule"
+                    else -> "Applied (${result.affectedUnitIds.size} affected)"
+                }
                 result.unitId != null -> "Spawned ${result.unitId}"
                 result.projectileIds.isNotEmpty() -> "Deployed ${result.projectileIds.size} projectiles"
                 else -> "Spawned ${result.generated.size} units"

@@ -25,7 +25,7 @@ class CoreSeamAndLazyObservationTest {
     fun ordinary_combat_units_keep_all_specialized_component_slots_null_across_fork() {
         val instanceFieldCount = MutableUnit::class.java.declaredFields.count { !Modifier.isStatic(it.modifiers) }
         assertTrue(
-            instanceFieldCount <= 36,
+            instanceFieldCount <= 35,
             "MutableUnit should stay slim via component slots, actual instance fields=$instanceFieldCount",
         )
 

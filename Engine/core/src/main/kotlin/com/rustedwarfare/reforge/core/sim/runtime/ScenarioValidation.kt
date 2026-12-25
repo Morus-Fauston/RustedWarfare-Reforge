@@ -69,8 +69,12 @@ internal object ScenarioValidation {
         val incomes = input.unitDefinitions.values.mapNotNull { it.income }
         if (incomes.any { it.period !in 1f..IncomeProfile.MAX_PERIOD || !it.credits.isFinite() || it.credits < 0f })
             return SimulationError("unsupported-income", "Income requires a finite period of at least one tick and finite nonnegative credits")
+        val nonNeutralPlayers = input.players.filterNot {
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(it.playerId)
+        }.map { it.playerId }.toSet()
         input.economyContract?.let { economy ->
-            if (economy.initialBalances.keys != players || economy.initialBalances.values.any {
+            val keysMatch = economy.initialBalances.keys == players || economy.initialBalances.keys == nonNeutralPlayers
+            if (!keysMatch || economy.initialBalances.values.any {
                     it < 0L || (incomes.isNotEmpty() && it > ProductionLedger.INCOME_LIMIT.toLong()) }) {
                 return SimulationError("invalid-economy-contract", "Expected an explicit nonnegative balance for every declared player")
             }
@@ -79,7 +83,8 @@ internal object ScenarioValidation {
                 it.construction != null || (it.blink?.unlockCredits ?: 0L) > 0L } && input.economyContract == null) {
             return SimulationError("missing-economy-contract", "Production, income and construction require an explicit economy contract")
         }
-        if (input.units.any { it.ownerPlayerId !in players }) return SimulationError("bad-reference", "Unit owner is not a declared player")
+        if (input.units.any { !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isDeclaredOrSystemOwner(it.ownerPlayerId, input.players) })
+            return SimulationError("bad-reference", "Unit owner is not a declared player")
         if (input.units.any { it.typeId !in input.unitDefinitions }) return SimulationError("bad-reference", "Unit type is not declared")
         if (input.unitDefinitions.values.any { it.attachmentLayout != null } &&
             input.units.any { it.unitId.startsWith(UnitAttachments.UNIT_PREFIX) })
