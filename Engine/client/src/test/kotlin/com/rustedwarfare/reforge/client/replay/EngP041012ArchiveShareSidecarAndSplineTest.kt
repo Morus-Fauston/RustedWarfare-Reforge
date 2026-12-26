@@ -683,4 +683,145 @@ class EngP041012ArchiveShareSidecarAndSplineTest {
         assertTrue(protectedController.isSidecarOverwriteProtected, "On-disk step 0 sidecar for firstSeekStep=600 replay must enter protected mode")
         assertContentEquals(badOnDiskBytes, Files.readAllBytes(sidecarFile))
     }
+
+    @Test
+    fun sameBatchMultiEvictionHaltsOnUnresolvedRecoveryAndProtectsSurvivingSidecars() {
+        val scene = buildScene()
+        val tape = recordTape(scene, steps = 20L, seed = 41501L)
+
+        // 1) 21 -> 22 auto-pool stores: match 21 eviction fails cleanly and rolls back (leaving 21 replays);
+        //    match 22 sees TWO eviction candidates [r1, r0]. Injecting EVICT_STAGE_SUMMARY + EVICT_ROLLBACK_MAIN
+        //    on the first candidate (r1) writes unresolved recovery state and MUST immediately halt before evicting r0!
+        val evictDir = tempDir.resolve("case-b04-r5-batch-evict/diagnostics")
+        val evictArchive = ReplayArchive(evictDir)
+        val initial = (0 until 20).map { idx ->
+            val f = evictArchive.store(com.rustedwarfare.reforge.client.diagnostics.LiveHotspotProfiler(), recordTape(scene, steps = 10L, seed = 70_000L + idx))!!
+            Files.setLastModifiedTime(f, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L + idx * 1000L))
+            f
+        }
+        val r0 = initial[0]
+        val r1 = initial[1]
+        val r0MainBytes = Files.readAllBytes(r0)
+        val r0SumBytes = Files.readAllBytes(evictArchive.summary(r0))
+
+        // Match 21: temporary summary failure rolls back r0 cleanly -> 21 replays on disk, archive still healthy
+        evictArchive.transactionStepHookForTest = { step ->
+            if (step == "EVICT_STAGE_SUMMARY") {
+                throw IOException("Injected temporary summary lock on match 21")
+            }
+        }
+        val r20 = evictArchive.store(com.rustedwarfare.reforge.client.diagnostics.LiveHotspotProfiler(), recordTape(scene, steps = 10L, seed = 70_020L))!!
+        Files.setLastModifiedTime(r20, java.nio.file.attribute.FileTime.fromMillis(1_700_000_020_000L))
+        evictArchive.transactionStepHookForTest = null
+        assertFalse(evictArchive.isLockMetadataCorrupted, "Cleanly rolled-back eviction on match 21 must keep archive healthy")
+        assertTrue(Files.isRegularFile(r0) && Files.isRegularFile(r1))
+
+        // Match 22: two candidates [r1 (1700000001s), r0 (1700000000s)] enter the eviction loop;
+        // double-fail only the first candidate (r1), and verify r0 + r0 summary are untouched!
+        var stageSumHits = 0
+        evictArchive.transactionStepHookForTest = { step ->
+            if (step == "EVICT_STAGE_SUMMARY" && stageSumHits == 0) {
+                stageSumHits++
+                throw IOException("Injected first-candidate summary failure on match 22")
+            }
+            if (step == "EVICT_ROLLBACK_MAIN") {
+                throw IOException("Injected first-candidate rollback main failure on match 22")
+            }
+        }
+        val r21 = evictArchive.store(com.rustedwarfare.reforge.client.diagnostics.LiveHotspotProfiler(), recordTape(scene, steps = 10L, seed = 70_021L))!!
+        Files.setLastModifiedTime(r21, java.nio.file.attribute.FileTime.fromMillis(1_700_000_021_000L))
+        evictArchive.transactionStepHookForTest = null
+
+        assertTrue(evictArchive.isLockMetadataCorrupted, "Double-failed first eviction must immediately flag unresolved recovery")
+        assertTrue(Files.isRegularFile(r0), "Second eviction candidate r0 must NOT be evicted after first candidate left unresolved recovery")
+        assertTrue(Files.isRegularFile(evictArchive.summary(r0)), "Second eviction candidate r0 summary must remain intact")
+        assertContentEquals(r0MainBytes, Files.readAllBytes(r0))
+        assertContentEquals(r0SumBytes, Files.readAllBytes(evictArchive.summary(r0)))
+
+        // 2) Rename replay A (with valid .cam.json) -> B hits triple failure (RENAME_COMMIT_LOCKS + RENAME_ROLLBACK_CAM + RENAME_ROLLBACK_MAIN):
+        //    B.rwrereplay and B.cam.json are sole surviving copies in recovery manifest; sidecar import, saveSidecar,
+        //    controller edit, empty-track deletion, and confirmResetProtectedSidecar must ALL preserve B.cam.json bytes!
+        val camDir = tempDir.resolve("case-b04-r5-sidecar/diagnostics")
+        val camArchive = ReplayArchive(camDir)
+        val fileA = camArchive.rename(camArchive.storeDirect(tape), "MatchAlpha")
+        val origTrack = ReplayDirectorTrack(
+            keyframes = listOf(DirectorKeyframe(0L, "main", 110.0, 130.0, 1.25)),
+        ).withReplayBinding(tape)
+        ReplayDirectorTrack.saveSidecar(fileA, origTrack)
+
+        camArchive.transactionStepHookForTest = { step ->
+            if (step == "RENAME_COMMIT_LOCKS" || step == "RENAME_ROLLBACK_CAM" || step == "RENAME_ROLLBACK_MAIN") {
+                throw IOException("Injected rename triple failure at $step")
+            }
+        }
+        assertFailsWith<IOException> {
+            camArchive.rename(fileA, "MatchBravo")
+        }
+        camArchive.transactionStepHookForTest = null
+
+        val survivingMain = camArchive.root.resolve("MatchBravo.rwrereplay")
+        val survivingCam = camArchive.root.resolve("MatchBravo.cam.json")
+        assertTrue(Files.isRegularFile(survivingMain) && Files.isRegularFile(survivingCam))
+        val survivingMainBytes = Files.readAllBytes(survivingMain)
+        val survivingCamBytes = Files.readAllBytes(survivingCam)
+
+        val altValidTrack = ReplayDirectorTrack(
+            keyframes = listOf(DirectorKeyframe(10L, "main", 260.0, 280.0, 1.6)),
+        ).withReplayBinding(tape)
+        val altValidJson = altValidTrack.encodeJson()
+
+        assertFailsWith<IllegalStateException>("Direct archive sidecar import must freeze while recovery is unresolved") {
+            camArchive.importCamSidecar(survivingMain, altValidJson)
+        }
+        assertFailsWith<IllegalStateException>("ManagedFileImport sidecar replacement must freeze while recovery is unresolved") {
+            ManagedFileImport(camDir.parent, null, { error("unused") }).receive(
+                BootstrapScreen.ExternalDocument("MatchBravo.cam.json", { altValidJson.byteInputStream(Charsets.UTF_8) }),
+            )
+        }
+        assertFailsWith<IllegalStateException>("Direct saveSidecar overwrite must freeze while recovery is unresolved") {
+            ReplayDirectorTrack.saveSidecar(survivingMain, altValidTrack)
+        }
+        assertFailsWith<IllegalStateException>("Direct saveSidecar empty-track deletion must freeze while recovery is unresolved") {
+            ReplayDirectorTrack.saveSidecar(survivingMain, ReplayDirectorTrack.EMPTY)
+        }
+        assertContentEquals(survivingCamBytes, Files.readAllBytes(survivingCam))
+        assertContentEquals(survivingMainBytes, Files.readAllBytes(survivingMain))
+
+        val director = ReplayDirectorController()
+        director.bindForReplay(
+            replayFile = survivingMain,
+            replayHeader = tape.header,
+            validWorldIds = setOf("main"),
+            firstSeekStep = tape.firstSeekStep,
+        )
+        assertTrue(director.isSidecarOverwriteProtected, "Director bound to unresolved-recovery archive must activate overwrite protection")
+        assertEquals(1, director.track.keyframes.size, "Surviving valid sidecar keyframes must still load for playback")
+        SandboxSession(scene, playback = ReplayDriver(tape, scene.map, scene.unitDefinitions, targetStep = 0L)).use { session ->
+            assertTrue(director.setTransitionModeAtCurrent(session, DirectorTransitionMode.CUT))
+            assertTrue(Files.isRegularFile(ReplayDirectorController.draftSidecarPath(survivingMain)), "Edits must divert to .cam.json.draft")
+            assertContentEquals(survivingCamBytes, Files.readAllBytes(survivingCam))
+
+            director.confirmResetProtectedSidecar()
+            assertTrue(director.isSidecarOverwriteProtected, "confirmResetProtectedSidecar must not bypass unresolved archive recovery")
+            assertContentEquals(survivingCamBytes, Files.readAllBytes(survivingCam))
+
+            assertTrue(director.deleteKeyframeAtCurrent(session))
+            assertTrue(director.track.isEmpty)
+            director.confirmResetProtectedSidecar()
+            assertTrue(Files.isRegularFile(survivingCam), "Deleting last keyframe must NEVER delete recovery-referenced .cam.json")
+            assertContentEquals(survivingCamBytes, Files.readAllBytes(survivingCam))
+            assertContentEquals(survivingMainBytes, Files.readAllBytes(survivingMain))
+        }
+
+        // Also verify import-<uuid> sub-slot replay sidecars inside the same frozen archive root are protected!
+        val importedSlotDir = Files.createDirectories(camArchive.root.resolve("import-slot1"))
+        val importedMain = importedSlotDir.resolve("ImportedMatch.rwrereplay")
+        Files.write(importedMain, survivingMainBytes)
+        val importedCam = ReplayArchive.sidecarCamPath(importedMain)
+        Files.write(importedCam, survivingCamBytes)
+        assertFailsWith<IllegalStateException>("Imported-slot sidecar must also refuse overwrite while parent archive recovery is unresolved") {
+            ReplayDirectorTrack.saveSidecar(importedMain, altValidTrack)
+        }
+        assertContentEquals(survivingCamBytes, Files.readAllBytes(importedCam))
+    }
 }

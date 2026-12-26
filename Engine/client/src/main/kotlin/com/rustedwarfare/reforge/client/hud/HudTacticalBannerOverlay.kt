@@ -44,15 +44,42 @@ internal class HudTacticalBannerOverlay {
     private var currentObjectives: List<ObjectiveEntry> = emptyList()
     private val colorScratch = Color()
     private val defaultTextColor = Color(0.95f, 0.97f, 0.99f, 1f)
+    private val obstaclePool = ArrayList<Rectangle>(24)
+    private var obstaclePoolUsed = 0
+    internal val activeObstaclesStage = ArrayList<Rectangle>(24)
 
     val currentBannerForTest: ActiveBanner? get() = activeBanner
     val currentObjectivesForTest: List<ObjectiveEntry> get() = currentObjectives
+    val lastPlacedRectForTest: Rectangle = Rectangle()
+    var hasPlacedBannerForTest: Boolean = false
+        private set
+
+    fun beginObstacleSync() {
+        obstaclePoolUsed = 0
+        activeObstaclesStage.clear()
+    }
+
+    fun addObstacleStage(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f || !x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite()) return
+        val rect = if (obstaclePoolUsed < obstaclePool.size) {
+            obstaclePool[obstaclePoolUsed]
+        } else {
+            Rectangle().also(obstaclePool::add)
+        }
+        obstaclePoolUsed++
+        rect.set(x, y, w, h)
+        activeObstaclesStage.add(rect)
+    }
 
     fun reset() {
         lastSessionIdentity = 0
         lastIngestedMessageId = 0L
         activeBanner = null
         currentObjectives = emptyList()
+        obstaclePoolUsed = 0
+        activeObstaclesStage.clear()
+        hasPlacedBannerForTest = false
+        lastPlacedRectForTest.set(0f, 0f, 0f, 0f)
     }
 
     /**
@@ -116,6 +143,7 @@ internal class HudTacticalBannerOverlay {
         safeInsets: DisplaySafeInsets,
         isMultiWorld: Boolean,
         fullWidthCinema: Boolean = false,
+        obstacles: List<Rectangle> = if (fullWidthCinema) emptyList() else activeObstaclesStage,
         out: Rectangle = Rectangle(),
     ): Rectangle? {
         val banner = activeBanner ?: return null
@@ -136,9 +164,73 @@ internal class HudTacticalBannerOverlay {
         val padY = 10f
         val boxW = (layout.width + padX * 2f + 6f).coerceIn(180f, maxBannerW)
         val boxH = (layout.height + padY * 2f).coerceAtLeast(34f)
-        val boxX = safeLeft + (centerAreaW - boxW) * 0.5f
-        val boxY = (stageHeight - topClearance - boxH).coerceAtLeast(16f)
-        return out.set(boxX, boxY, boxW, boxH)
+        val leftEdge = safeLeft + 14f
+        val rightEdge = (stageWidth - sidebarW - safeRight - 14f).coerceAtLeast(leftEdge + boxW)
+        val maxX = (rightEdge - boxW).coerceAtLeast(leftEdge)
+        val minY = safeInsets.bottom.coerceAtLeast(0f) + 16f
+        val nomX = (safeLeft + (centerAreaW - boxW) * 0.5f).coerceIn(leftEdge, maxX)
+        val nomY = (stageHeight - topClearance - boxH).coerceAtLeast(minY)
+        if (obstacles.isEmpty()) {
+            return out.set(nomX, nomY, boxW, boxH)
+        }
+        val rx0 = leftEdge - OBSTACLE_PAD
+        val rx1 = maxX + boxW + OBSTACLE_PAD
+        val ry0 = minY - OBSTACLE_PAD
+        val ry1 = nomY + boxH + OBSTACLE_PAD
+        val relevant = ArrayList<Rectangle>(minOf(obstacles.size, 32))
+        for (i in obstacles.indices) {
+            val o = obstacles[i]
+            if (o.x < rx1 && o.x + o.width > rx0 && o.y < ry1 && o.y + o.height > ry0) {
+                relevant.add(o)
+            }
+        }
+        if (relevant.isEmpty() || !overlapsAny(nomX, nomY, boxW, boxH, relevant, OBSTACLE_PAD)) {
+            return out.set(nomX, nomY, boxW, boxH)
+        }
+        val anchors = HudScreenTextOverlay.clusterObstaclesBounded(relevant, OBSTACLE_PAD)
+        var bestX = Float.NaN
+        var bestY = Float.NaN
+        var bestScore = Float.POSITIVE_INFINITY
+        fun considerSameRow(rawCx: Float) {
+            val cx = rawCx.coerceIn(leftEdge, maxX)
+            if (overlapsAny(cx, nomY, boxW, boxH, relevant, OBSTACLE_PAD)) return
+            val s = kotlin.math.abs(cx - nomX)
+            if (s < bestScore) {
+                bestScore = s
+                bestX = cx
+                bestY = nomY
+            }
+        }
+        for (i in anchors.indices) {
+            val o = anchors[i]
+            considerSameRow(o.x + o.width + OBSTACLE_PAD + 1f)
+            considerSameRow(o.x - OBSTACLE_PAD - 1f - boxW)
+        }
+        if (bestX.isFinite()) return out.set(bestX, bestY, boxW, boxH)
+
+        fun considerShifted(rawCx: Float, cy: Float) {
+            val cx = rawCx.coerceIn(leftEdge, maxX)
+            if (overlapsAny(cx, cy, boxW, boxH, relevant, OBSTACLE_PAD)) return
+            val s = (nomY - cy) * 2f + kotlin.math.abs(cx - nomX) * 0.25f
+            if (s < bestScore) {
+                bestScore = s
+                bestX = cx
+                bestY = cy
+            }
+        }
+        for (i in anchors.indices) {
+            val oy = anchors[i]
+            val cy = (oy.y - OBSTACLE_PAD - 1f - boxH).coerceIn(minY, nomY)
+            considerShifted(nomX, cy)
+            considerShifted(leftEdge, cy)
+            considerShifted(maxX, cy)
+            for (j in anchors.indices) {
+                val ox = anchors[j]
+                considerShifted(ox.x + ox.width + OBSTACLE_PAD + 1f, cy)
+                considerShifted(ox.x - OBSTACLE_PAD - 1f - boxW, cy)
+            }
+        }
+        return if (bestX.isFinite()) out.set(bestX, bestY, boxW, boxH) else out.set(nomX, nomY, boxW, boxH)
     }
 
     /**
@@ -147,6 +239,17 @@ internal class HudTacticalBannerOverlay {
      * height occupied by the banner so [HudScreenTextOverlay] places `top_center` slots cleanly
      * underneath with zero overlap.
      */
+    internal fun computeEffectiveHeightOffset(rect: Rectangle, stageHeight: Float, safeInsets: DisplaySafeInsets, isMultiWorld: Boolean, fullWidthCinema: Boolean): Float {
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val topClearance = if (fullWidthCinema) {
+            safeTop + 16f
+        } else {
+            safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT + (if (isMultiWorld) 44f else 14f)
+        }
+        val nominalTopY = stageHeight - topClearance
+        return ((nominalTopY - rect.y) + 8f).coerceAtLeast(rect.height + 8f)
+    }
+
     fun draw(
         batch: Batch,
         white: TextureRegion,
@@ -160,9 +263,15 @@ internal class HudTacticalBannerOverlay {
         parentAlpha: Float,
         fullWidthCinema: Boolean = false,
     ): Float {
-        val banner = activeBanner ?: return 0f
+        val banner = activeBanner ?: run {
+            hasPlacedBannerForTest = false
+            return 0f
+        }
         val a = (banner.alpha * parentAlpha).coerceIn(0f, 1f)
-        if (a <= 0.01f) return 0f
+        if (a <= 0.01f) {
+            hasPlacedBannerForTest = false
+            return 0f
+        }
 
         val rect = computeActiveBannerRect(
             bodyFont = bodyFont,
@@ -172,7 +281,12 @@ internal class HudTacticalBannerOverlay {
             safeInsets = safeInsets,
             isMultiWorld = isMultiWorld,
             fullWidthCinema = fullWidthCinema,
-        ) ?: return 0f
+        ) ?: run {
+            hasPlacedBannerForTest = false
+            return 0f
+        }
+        lastPlacedRectForTest.set(rect)
+        hasPlacedBannerForTest = true
         val layout = RichTextRenderer.measure(banner.spans, bodyFont, boldFont, 1f)
         val padX = 18f
         val padY = 10f
@@ -208,11 +322,24 @@ internal class HudTacticalBannerOverlay {
             shadow = true,
         )
         batch.packedColor = origColor
-        return boxH + 8f
+        return computeEffectiveHeightOffset(rect, stageHeight, safeInsets, isMultiWorld, fullWidthCinema)
     }
 
     companion object {
         private const val FADE_IN_SEC: Float = 0.20f
         private const val FADE_OUT_SEC: Float = 0.45f
+        private const val OBSTACLE_PAD: Float = 4f
+
+        private fun overlapsAny(x: Float, y: Float, w: Float, h: Float, obstacles: List<Rectangle>, pad: Float): Boolean {
+            for (i in obstacles.indices) {
+                val o = obstacles[i]
+                if (x < o.x + o.width + pad && x + w > o.x - pad &&
+                    y < o.y + o.height + pad && y + h > o.y - pad
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 }

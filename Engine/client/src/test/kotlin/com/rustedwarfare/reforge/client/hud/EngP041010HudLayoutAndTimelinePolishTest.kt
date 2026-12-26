@@ -910,6 +910,344 @@ class EngP041010HudLayoutAndTimelinePolishTest {
             )
             assertFalse(placedA04.overlaps(topObjA04))
             assertFalse(placedA04.overlaps(bottomReplayBarA04))
+
+            // 5) B27 + A05: TOP_CENTER shifted horizontally must NEVER be overlapped by TOP_RIGHT (or any other anchor),
+            //    and 500 dense selected-unit obstacles must stay pairwise collision-free in bounded linear time!
+            val dummyLayout = RichTextRenderer.measure(RichTextParser.parseLenient("测试"), font, font, 1f)
+            val b27Unit = com.badlogic.gdx.math.Rectangle(465f, 590f, 70f, 72f)
+            val b27Placed = HudScreenTextOverlay.layoutItems(
+                items = listOf(
+                    HudScreenTextOverlay.MeasuredItem("scr:tc", ScreenTextAnchor.TOP_CENTER, false, null, null, 212f, 24f, dummyLayout),
+                    HudScreenTextOverlay.MeasuredItem("scr:tr", ScreenTextAnchor.TOP_RIGHT, false, null, null, 340f, 24f, dummyLayout),
+                ),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = listOf(b27Unit),
+            )
+            val b27ByKey = b27Placed.associate { it.key to it.rect }
+            val tcRect = assertNotNull(b27ByKey["scr:tc"])
+            val trRect = assertNotNull(b27ByKey["scr:tr"])
+            assertFalse(tcRect.overlaps(trRect), "B27 failed: TOP_CENTER $tcRect overlapped TOP_RIGHT $trRect")
+            assertFalse(tcRect.overlaps(b27Unit), "B27 failed: TOP_CENTER $tcRect overlapped unit $b27Unit")
+            assertFalse(trRect.overlaps(b27Unit), "B27 failed: TOP_RIGHT $trRect overlapped unit $b27Unit")
+
+            // Multi-anchor 10-slot stress (both TOP_CENTER and TOP_RIGHT blocked by units at nominal spots)
+            val multiObstacles = listOf(
+                com.badlogic.gdx.math.Rectangle(465f, 590f, 70f, 72f),
+                com.badlogic.gdx.math.Rectangle(820f, 595f, 80f, 65f),
+                com.badlogic.gdx.math.Rectangle(480f, 340f, 90f, 60f),
+            )
+            val multiItems = listOf(
+                HudScreenTextOverlay.MeasuredItem("obj:1", ScreenTextAnchor.TOP_LEFT, true, ObjectiveStatus.ACTIVE, null, 220f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:tl2", ScreenTextAnchor.TOP_LEFT, false, null, null, 190f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:tr1", ScreenTextAnchor.TOP_RIGHT, false, null, null, 300f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:tr2", ScreenTextAnchor.TOP_RIGHT, false, null, null, 260f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:tc1", ScreenTextAnchor.TOP_CENTER, false, null, null, 240f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:tc2", ScreenTextAnchor.TOP_CENTER, false, null, null, 220f, 24f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:c1", ScreenTextAnchor.CENTER, false, null, null, 260f, 28f, dummyLayout),
+                HudScreenTextOverlay.MeasuredItem("scr:bc1", ScreenTextAnchor.BOTTOM_CENTER, false, null, null, 240f, 24f, dummyLayout),
+            )
+            val multiPlaced = HudScreenTextOverlay.layoutItems(
+                items = multiItems,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = multiObstacles,
+            )
+            assertEquals(multiItems.size, multiPlaced.size)
+            for (i in multiPlaced.indices) {
+                for (j in i + 1 until multiPlaced.size) {
+                    assertFalse(
+                        multiPlaced[i].rect.overlaps(multiPlaced[j].rect),
+                        "Multi-anchor overlap between ${multiPlaced[i].key} (${multiPlaced[i].rect}) and ${multiPlaced[j].key} (${multiPlaced[j].rect})",
+                    )
+                }
+                for (obs in multiObstacles) {
+                    assertFalse(
+                        multiPlaced[i].rect.overlaps(obs),
+                        "Multi-anchor ${multiPlaced[i].key} (${multiPlaced[i].rect}) overlapped unit obstacle $obs",
+                    )
+                }
+            }
+
+            // A05: 500 dense + out-of-band selected units must complete cleanly in bounded time with zero overlap
+            val dense500 = ArrayList<com.badlogic.gdx.math.Rectangle>(500)
+            for (idx in 0 until 500) {
+                val gx = (idx % 25) * 22f + (if (idx % 3 == 0) 1150f else 180f) // mix in-band cluster + out-of-band sidebar/offscreen
+                val gy = (idx / 25) * 18f + 160f
+                dense500.add(com.badlogic.gdx.math.Rectangle(gx, gy, 32f, 28f))
+            }
+            val densePlaced = HudScreenTextOverlay.layoutItems(
+                items = multiItems.take(5),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = dense500,
+            )
+            for (i in densePlaced.indices) {
+                for (j in i + 1 until densePlaced.size) {
+                    assertFalse(densePlaced[i].rect.overlaps(densePlaced[j].rect))
+                }
+            }
+
+            // B27-R1 Counterexample A: BOTTOM_CENTER upward stack overflow must never intrude above topCenterStart
+            // (active tactical banner / system top bar) and must escape horizontally inside [bottomStart, topCenterStart].
+            val activeBannerRect = com.badlogic.gdx.math.Rectangle(320f, 594f, 400f, 42f)
+            val bottomUnitCluster = com.badlogic.gdx.math.Rectangle(300f, 16f, 380f, 60f)
+            val bottomOverflowItems = (1..8).map { idx ->
+                HudScreenTextOverlay.MeasuredItem(
+                    key = "scr:bc_$idx",
+                    anchor = ScreenTextAnchor.BOTTOM_CENTER,
+                    isObjective = false,
+                    objectiveStatus = null,
+                    accentRgb = 0x5CE0E8,
+                    width = 320f,
+                    height = 84f,
+                    layout = dummyLayout,
+                )
+            }
+            val bottomOverflowPlaced = HudScreenTextOverlay.layoutItems(
+                items = bottomOverflowItems,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 50f, // topStart = 636 -> topCenterStart = 586
+                battlefieldObstacles = listOf(activeBannerRect, bottomUnitCluster),
+            )
+            assertEquals(8, bottomOverflowPlaced.size)
+            for (i in bottomOverflowPlaced.indices) {
+                val r = bottomOverflowPlaced[i].rect
+                assertTrue(r.y >= 16f - 0.01f, "BOTTOM_CENTER ${bottomOverflowPlaced[i].key} dropped below bottomStart: $r")
+                assertTrue(
+                    r.y + r.height <= 586f + 0.01f,
+                    "BOTTOM_CENTER ${bottomOverflowPlaced[i].key} intruded above topCenterStart (586): $r",
+                )
+                assertFalse(r.overlaps(activeBannerRect), "BOTTOM_CENTER ${bottomOverflowPlaced[i].key} overlapped banner: $r")
+                assertFalse(r.overlaps(bottomUnitCluster), "BOTTOM_CENTER ${bottomOverflowPlaced[i].key} overlapped bottom unit: $r")
+                for (j in i + 1 until bottomOverflowPlaced.size) {
+                    assertFalse(
+                        r.overlaps(bottomOverflowPlaced[j].rect),
+                        "BOTTOM_CENTER ${bottomOverflowPlaced[i].key} overlapped ${bottomOverflowPlaced[j].key}",
+                    )
+                }
+            }
+
+            // B27-R1 Counterexample B: TOP_LEFT compressed cursor (topLimit < bottomStart + h) must not under-filter
+            // obstacles in [topLimit, bottomStart + h], and multi-item overflow must widen to full legal band.
+            val trickyObstacle = com.badlogic.gdx.math.Rectangle(14f, 36f, 80f, 50f)
+            val compressedTopLeft = HudScreenTextOverlay.layoutItems(
+                items = listOf(
+                    HudScreenTextOverlay.MeasuredItem(
+                        key = "obj:compressed",
+                        anchor = ScreenTextAnchor.TOP_LEFT,
+                        isObjective = true,
+                        objectiveStatus = ObjectiveStatus.ACTIVE,
+                        accentRgb = null,
+                        width = 220f,
+                        height = 24f,
+                        layout = dummyLayout,
+                    ),
+                ),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                topLeftMaxTopY = 30f,
+                battlefieldObstacles = listOf(trickyObstacle),
+            )
+            assertFalse(
+                compressedTopLeft.single().rect.overlaps(trickyObstacle),
+                "Compressed TOP_LEFT ${compressedTopLeft.single().rect} overlapped obstacle $trickyObstacle",
+            )
+            val tallTopLeftItems = (1..10).map { idx ->
+                HudScreenTextOverlay.MeasuredItem(
+                    key = "obj:tl_$idx",
+                    anchor = ScreenTextAnchor.TOP_LEFT,
+                    isObjective = true,
+                    objectiveStatus = ObjectiveStatus.ACTIVE,
+                    accentRgb = null,
+                    width = 240f,
+                    height = 68f,
+                    layout = dummyLayout,
+                )
+            }
+            val tallTopLeftPlaced = HudScreenTextOverlay.layoutItems(
+                items = tallTopLeftItems,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = listOf(trickyObstacle, com.badlogic.gdx.math.Rectangle(14f, 16f, 520f, 20f)),
+            )
+            for (i in tallTopLeftPlaced.indices) {
+                val r = tallTopLeftPlaced[i].rect
+                assertFalse(r.overlaps(trickyObstacle), "Tall TOP_LEFT #${i + 1} overlapped trickyObstacle: $r")
+                for (j in i + 1 until tallTopLeftPlaced.size) {
+                    assertFalse(r.overlaps(tallTopLeftPlaced[j].rect), "Tall TOP_LEFT #${i + 1} overlapped #${j + 1}")
+                }
+            }
+
+            // 6) V03d: HudDebugOverlay exact pillBoundsStage (left rows incl. 'fog off' + LEGEND + right column)
+            //    must keep both HudTacticalBannerOverlay and HudScreenTextOverlay 100% collision-free!
+            val dbgOverlay = HudDebugOverlay(
+                skin = skin,
+                touchControlsProvider = { false },
+                fontsProvider = { null },
+                fallbackFontProvider = { font },
+                onToggleBoxes = {},
+                onToggleRoutes = {},
+                onToggleGrid = {},
+            )
+            dbgOverlay.update(
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                systemBarBottomY = 684f,
+                snap = HudDebugOverlaySnapshot(
+                    leftLines = listOf(
+                        "RustedWarfare-Reforge dev · development",
+                        "Windows 11..0.0 (amd64) · Desktop PC · Intel64 Fam..nuineIntel",
+                        "fps 81 · frame 1.7 ms (max 25.4)",
+                        "sim step 22 · rate 1× · actual --× · backlog 0",
+                        "map Dual Front Transfer · 48×32 tiles · fog off",
+                        "camera 285, 220 · zoom 1.85",
+                        "cursor world -- · tile -- · --",
+                        "units visible 6 / 6 · projectiles 1",
+                        "layers [B] boxes ON · [R] routes ON · [D] details off · [G] grid off",
+                        "LEGEND",
+                    ),
+                    rightLines = listOf(
+                        "selected sandbox:p1:11:2 · builder · p1",
+                        "pos 185.0, 295.0 · heading 0.0° · speed 0.00",
+                        "state idle · cmd idle",
+                        "shape circle r 10.0 · coarse r 10.0 · mass 3000",
+                        "contacts 0 · buffer 0",
+                        "route 0 nodes · remaining 0.0 · target --",
+                    ),
+                    stacked = false,
+                    showBoxes = true,
+                    showRoutes = true,
+                    showDetails = false,
+                    showGrid = false,
+                ),
+            )
+            assertEquals(16, dbgOverlay.pillBoundsStage.size, "10 left pills + 6 right pills must all be recorded")
+            val bannerV03d = HudTacticalBannerOverlay()
+            bannerV03d.sync(
+                deltaSeconds = 0.3f,
+                messages = listOf(
+                    com.rustedwarfare.reforge.core.sim.AuthoritativeMessageObservation(
+                        messageId = 1L,
+                        stepIndex = 1L,
+                        channel = com.rustedwarfare.reforge.core.sim.MatchMessageChannel.BANNER,
+                        text = "双界前线: 穿越西翼传送带经地下掩体奇袭敌后!",
+                        durationTicks = 240,
+                        spans = RichTextParser.parseLenient("双界前线: 穿越西翼传送带经地下掩体奇袭敌后!"),
+                    ),
+                ),
+                objectives = emptyList(),
+            )
+            bannerV03d.sync(deltaSeconds = 0.25f, messages = emptyList(), objectives = emptyList())
+            bannerV03d.beginObstacleSync()
+            screenTextOverlay.reset()
+            screenTextOverlay.sync(
+                objectives = listOf(
+                    ObjectiveEntry("obj_west", ObjectiveStatus.ACTIVE, "经西翼传送带进入地下掩体", RichTextParser.parseLenient("经西翼传送带进入地下掩体")),
+                ),
+                screenTexts = listOf(
+                    ScreenTextObservation(
+                        id = "dual_front_counter",
+                        anchor = ScreenTextAnchor.TOP_CENTER,
+                        text = "双界前线 · 跨图传送计数: 0",
+                        spans = RichTextParser.parseLenient("双界前线 · 跨图传送计数: 0"),
+                        colorRgb = 0x5CE0E8,
+                    ),
+                ),
+            )
+            screenTextOverlay.beginBattlefieldObstacleSync()
+            for (pill in dbgOverlay.pillBoundsStage) {
+                bannerV03d.addObstacleStage(pill.x, pill.y, pill.width, pill.height)
+                screenTextOverlay.addBattlefieldObstacleStage(pill.x, pill.y, pill.width, pill.height)
+            }
+            batch.begin()
+            val v03dOffset = bannerV03d.draw(
+                batch = batch,
+                white = skin.getRegion("white"),
+                bodyFont = font,
+                boldFont = font,
+                theme = UiTheme.DEFAULT,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                parentAlpha = 1f,
+            )
+            assertTrue(bannerV03d.hasPlacedBannerForTest)
+            val placedBannerV03d = com.badlogic.gdx.math.Rectangle(bannerV03d.lastPlacedRectForTest)
+            screenTextOverlay.addBattlefieldObstacleStage(placedBannerV03d.x, placedBannerV03d.y, placedBannerV03d.width, placedBannerV03d.height)
+            screenTextOverlay.draw(
+                batch = batch,
+                white = skin.getRegion("white"),
+                bodyFont = font,
+                boldFont = font,
+                theme = UiTheme.DEFAULT,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = v03dOffset,
+                parentAlpha = 1f,
+                topLeftMaxTopY = dbgOverlay.leftColumnBottomY - 8f,
+            )
+            batch.end()
+            val placedCounterV03d = assertNotNull(screenTextOverlay.lastPlacedRectsForTest["scr:dual_front_counter"])
+            val placedObjV03d = assertNotNull(screenTextOverlay.lastPlacedRectsForTest["obj:obj_west"])
+            assertFalse(placedCounterV03d.overlaps(placedBannerV03d), "V03d counter overlapped banner")
+            assertFalse(placedCounterV03d.overlaps(placedObjV03d), "V03d counter overlapped objective")
+            for ((pIdx, pill) in dbgOverlay.pillBoundsStage.withIndex()) {
+                assertFalse(placedBannerV03d.overlaps(pill), "V03d banner $placedBannerV03d overlapped debug pill #$pIdx $pill")
+                assertFalse(placedCounterV03d.overlaps(pill), "V03d counter $placedCounterV03d overlapped debug pill #$pIdx $pill")
+                assertFalse(placedObjV03d.overlaps(pill), "V03d objective $placedObjV03d overlapped debug pill #$pIdx $pill")
+            }
+
+            // A05-Banner: 500 dense units + 16 F3 debug pills on HudTacticalBannerOverlay must also converge cleanly
+            bannerV03d.beginObstacleSync()
+            for (pill in dbgOverlay.pillBoundsStage) {
+                bannerV03d.addObstacleStage(pill.x, pill.y, pill.width, pill.height)
+            }
+            for (u in dense500) {
+                bannerV03d.addObstacleStage(u.x, u.y, u.width, u.height)
+            }
+            batch.begin()
+            bannerV03d.draw(
+                batch = batch,
+                white = skin.getRegion("white"),
+                bodyFont = font,
+                boldFont = font,
+                theme = UiTheme.DEFAULT,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                parentAlpha = 1f,
+            )
+            batch.end()
+            val denseBannerRect = com.badlogic.gdx.math.Rectangle(bannerV03d.lastPlacedRectForTest)
+            for ((pIdx, pill) in dbgOverlay.pillBoundsStage.withIndex()) {
+                assertFalse(denseBannerRect.overlaps(pill), "A05 banner $denseBannerRect overlapped debug pill #$pIdx $pill")
+            }
+            for ((uIdx, u) in dense500.withIndex()) {
+                assertFalse(denseBannerRect.overlaps(u), "A05 banner $denseBannerRect overlapped unit #$uIdx $u")
+            }
         } finally {
             skin.dispose()
             font.dispose()

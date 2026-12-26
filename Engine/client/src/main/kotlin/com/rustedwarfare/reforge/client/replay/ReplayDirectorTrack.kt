@@ -685,6 +685,9 @@ internal class ReplayDirectorTrack(
          * [replayFile] without ever opening or modifying [replayFile] itself.
          */
         fun saveSidecar(replayFile: Path, track: ReplayDirectorTrack): Path {
+            check(!ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(replayFile)) {
+                "Replay archive has unresolved transaction recovery; refusing to overwrite or delete sidecar"
+            }
             val existingOld = ReplayArchive.existingSidecarCamPath(replayFile)
             val camPath = ReplayArchive.sidecarCamPath(replayFile)
             if (track.isEmpty) {

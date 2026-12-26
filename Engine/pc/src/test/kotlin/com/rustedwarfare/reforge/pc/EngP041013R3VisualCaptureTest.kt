@@ -273,7 +273,8 @@ class EngP041013R3VisualCaptureTest {
     fun capturesR3VisualGateSameCameraLandmarkSafeZoneMultiRectAvoidanceUnscrolledGridAndRegressionSet() {
         val root = repoRoot()
         val userCaptureDir = (
-            System.getenv("RTS_P041_014_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
+            System.getenv("RTS_P041_015_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("RTS_P041_014_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
                 ?: System.getenv("RTS_P041_013_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
             )?.let { Paths.get(it) }
         val captureDir = userCaptureDir ?: Files.createTempDirectory("p041-013-r3-visual-")
@@ -704,8 +705,51 @@ class EngP041013R3VisualCaptureTest {
                                     if (!screen.inGameScreen.debugLayerState.showBoxes) {
                                         screen.inGameScreen.toggleDebugSubLayer("boxes", gen)
                                     }
+                                    fun assertDebugPillsClearOfHudAndLandmarks(shotLabel: String) {
+                                        val debugPills = screen.inGameScreen.hudDebugOverlay.pillBoundsStage
+                                        assertTrue(debugPills.size >= 10, "$shotLabel: expected >= 10 F3 debug pills, got ${debugPills.size}")
+                                        val bannerOv = screen.inGameScreen.hudOverlay.tacticalBannerOverlay
+                                        val screenRects = screen.inGameScreen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest
+                                        assertTrue(screenRects.isNotEmpty(), "$shotLabel: expected active screenTexts/objectives")
+                                        val stagePerWorldX = screen.viewport.worldWidth / screen.battlefieldWidth
+                                        val stagePerWorldY = screen.viewport.worldHeight / screen.battlefieldHeight
+                                        for ((pIdx, pill) in debugPills.withIndex()) {
+                                            if (bannerOv.hasPlacedBannerForTest) {
+                                                assertFalse(
+                                                    bannerOv.lastPlacedRectForTest.overlaps(pill),
+                                                    "V03d ($shotLabel): tactical banner ${bannerOv.lastPlacedRectForTest} overlapped F3 debug pill #$pIdx $pill",
+                                                )
+                                            }
+                                            for ((sKey, sRect) in screenRects) {
+                                                assertFalse(
+                                                    sRect.overlaps(pill),
+                                                    "V03d ($shotLabel): screenText '$sKey' $sRect overlapped F3 debug pill #$pIdx $pill",
+                                                )
+                                                if (bannerOv.hasPlacedBannerForTest) {
+                                                    assertFalse(
+                                                        sRect.overlaps(bannerOv.lastPlacedRectForTest),
+                                                        "V03d ($shotLabel): screenText '$sKey' $sRect overlapped banner ${bannerOv.lastPlacedRectForTest}",
+                                                    )
+                                                }
+                                            }
+                                            val pillBf = com.badlogic.gdx.math.Rectangle(
+                                                pill.x / stagePerWorldX,
+                                                pill.y / stagePerWorldY,
+                                                pill.width / stagePerWorldX,
+                                                pill.height / stagePerWorldY,
+                                            )
+                                            for ((wKey, wRect) in screen.inGameScreen.renderPipeline.worldTextOverlay.lastDrawnBoundsForTest) {
+                                                assertFalse(
+                                                    wRect.overlaps(pillBf),
+                                                    "V03d ($shotLabel): world landmark '$wKey' $wRect overlapped F3 debug pill #$pIdx $pillBf",
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     screen.inGameScreen.onHudDirty()
                                     shot("07a-devmode-f3b-collision-boxes-positive-control.png")
+                                    assertDebugPillsClearOfHudAndLandmarks("07a")
 
                                     live.emitOrderRipple(Position(255.0, 290.0), OrderRippleKind.MOVE)
                                     checkNotNull(Gdx.input.inputProcessor).keyDown(Input.Keys.F10)
@@ -723,6 +767,7 @@ class EngP041013R3VisualCaptureTest {
                                     live.emitOrderRipple(Position(255.0, 290.0), OrderRippleKind.PATROL)
                                     screen.inGameScreen.onHudDirty()
                                     shot("07d-esc-restored-hud-and-f3b-boxes.png")
+                                    assertDebugPillsClearOfHudAndLandmarks("07d")
 
                                     if (screen.inGameScreen.debugLayerState.enabled) {
                                         screen.inGameScreen.toggleDebugLayer(gen)

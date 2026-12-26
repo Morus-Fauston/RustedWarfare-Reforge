@@ -97,6 +97,7 @@ internal class InGameShortcutRouter(
             (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))
     },
 ) {
+    private val heldModifierKeys = HashSet<Int>()
     private val modifierSuppressedKeys = HashSet<Int>()
     private val panSuppressedKeys = HashSet<Int>()
     private val activeModifierPanChords = HashMap<Int, KeyChord>()
@@ -115,7 +116,21 @@ internal class InGameShortcutRouter(
 
     fun lockedPanChordForKey(keycode: Int): KeyChord? = activeModifierPanChords[keycode]
 
+    private fun isModifierFamilyStillHeld(
+        leftKey: Int,
+        rightKey: Int,
+        releasingKeycode: Int,
+        familyProvider: () -> Boolean,
+    ): Boolean {
+        if (releasingKeycode != leftKey && releasingKeycode != rightKey) {
+            return familyProvider() || leftKey in heldModifierKeys || rightKey in heldModifierKeys
+        }
+        val siblingKey = if (releasingKeycode == leftKey) rightKey else leftKey
+        return siblingKey in heldModifierKeys || (Gdx.input != null && Gdx.input.isKeyPressed(siblingKey))
+    }
+
     fun resetKeyState() {
+        heldModifierKeys.clear()
         modifierSuppressedKeys.clear()
         panSuppressedKeys.clear()
         activeModifierPanChords.clear()
@@ -221,6 +236,9 @@ internal class InGameShortcutRouter(
         }
 
         override fun keyDown(keycode: Int): Boolean {
+            if (keycode in InGameHotkeyRegistry.reservedModifierKeys) {
+                heldModifierKeys.add(keycode)
+            }
             val gen = activeGenerationProvider()
             if (host.inMatchSettingsOpen && host.handleInMatchSettingsKeyDown(keycode)) {
                 return true
@@ -233,9 +251,12 @@ internal class InGameShortcutRouter(
                 return true
             }
             val bindings = host.keyBindings
-            val ctrlPressed = ctrlPressedProvider()
-            val shiftPressed = shiftPressedProvider()
-            val altPressed = altPressedProvider()
+            val ctrlPressed = ctrlPressedProvider() ||
+                Input.Keys.CONTROL_LEFT in heldModifierKeys || Input.Keys.CONTROL_RIGHT in heldModifierKeys
+            val shiftPressed = shiftPressedProvider() ||
+                Input.Keys.SHIFT_LEFT in heldModifierKeys || Input.Keys.SHIFT_RIGHT in heldModifierKeys
+            val altPressed = altPressedProvider() ||
+                Input.Keys.ALT_LEFT in heldModifierKeys || Input.Keys.ALT_RIGHT in heldModifierKeys
             val isReplay = host.session?.isReplaySession == true
             if (!host.commandConsoleOpen && host.session?.isOpen == true && !host.inMatchSettingsOpen &&
                 !textFieldFocused && !host.hasActiveShellModal() &&
@@ -524,17 +545,36 @@ internal class InGameShortcutRouter(
         }
 
         override fun keyUp(keycode: Int): Boolean {
+            heldModifierKeys.remove(keycode)
             modifierSuppressedKeys.remove(keycode)
             panSuppressedKeys.remove(keycode)
             activeModifierPanChords.remove(keycode)
             if (keycode in InGameHotkeyRegistry.reservedModifierKeys && activeModifierPanChords.isNotEmpty()) {
-                val ctrlNow = ctrlPressedProvider() && keycode != Input.Keys.CONTROL_LEFT && keycode != Input.Keys.CONTROL_RIGHT
-                val shiftNow = shiftPressedProvider() && keycode != Input.Keys.SHIFT_LEFT && keycode != Input.Keys.SHIFT_RIGHT
-                val altNow = altPressedProvider() && keycode != Input.Keys.ALT_LEFT && keycode != Input.Keys.ALT_RIGHT
+                val ctrlNow = isModifierFamilyStillHeld(
+                    Input.Keys.CONTROL_LEFT,
+                    Input.Keys.CONTROL_RIGHT,
+                    keycode,
+                    ctrlPressedProvider,
+                )
+                val shiftNow = isModifierFamilyStillHeld(
+                    Input.Keys.SHIFT_LEFT,
+                    Input.Keys.SHIFT_RIGHT,
+                    keycode,
+                    shiftPressedProvider,
+                )
+                val altNow = isModifierFamilyStillHeld(
+                    Input.Keys.ALT_LEFT,
+                    Input.Keys.ALT_RIGHT,
+                    keycode,
+                    altPressedProvider,
+                )
                 val it = activeModifierPanChords.entries.iterator()
                 while (it.hasNext()) {
                     val (primaryKey, lockedChord) = it.next()
-                    if (!lockedChord.matches(primaryKey, ctrlNow, shiftNow, altNow, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
+                    val requiredHeld = (!lockedChord.ctrl || ctrlNow) &&
+                        (!lockedChord.shift || shiftNow) &&
+                        (!lockedChord.alt || altNow)
+                    if (!requiredHeld) {
                         panSuppressedKeys.add(primaryKey)
                         it.remove()
                     }

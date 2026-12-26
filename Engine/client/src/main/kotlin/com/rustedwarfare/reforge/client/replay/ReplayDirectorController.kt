@@ -94,6 +94,10 @@ internal class ReplayDirectorController {
         } else {
             track = ReplayDirectorTrack(replayFingerprint = replayFingerprint)
         }
+        if (replayFile != null && ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(replayFile)) {
+            isSidecarOverwriteProtected = true
+            statusNotice = UiStrings.get("director.corruptProtected")
+        }
         followEnabled = !track.isEmpty
     }
 
@@ -144,6 +148,10 @@ internal class ReplayDirectorController {
         } else {
             track = defaultEmpty
         }
+        if (replayFile != null && ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(replayFile)) {
+            isSidecarOverwriteProtected = true
+            statusNotice = UiStrings.get("director.corruptProtected")
+        }
         followEnabled = !track.isEmpty
     }
 
@@ -153,6 +161,12 @@ internal class ReplayDirectorController {
      */
     fun confirmResetProtectedSidecar() {
         if (!isSidecarOverwriteProtected) return
+        if (activeReplayFile?.let { ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(it) } == true) {
+            persistSidecarIfBound()
+            hasUnsavedChanges = true
+            statusNotice = UiStrings.get("director.corruptProtected")
+            return
+        }
         isSidecarOverwriteProtected = false
         persistSidecarIfBound()
         if (hasUnsavedChanges) {
@@ -293,7 +307,8 @@ internal class ReplayDirectorController {
     fun exportSidecar(archive: ReplayArchive): Path? {
         if (track.isEmpty) return null
         val file = activeReplayFile
-        if (file != null && !isSidecarOverwriteProtected) {
+        val recoveryFrozen = file != null && ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(file)
+        if (file != null && !isSidecarOverwriteProtected && !recoveryFrozen) {
             try {
                 sidecarWriter(file, track)
                 hasUnsavedChanges = false
@@ -349,6 +364,9 @@ internal class ReplayDirectorController {
             hasUnsavedChanges = false
             statusNotice = null
             return
+        }
+        if (ReplayArchiveTransactions.hasUnresolvedRecoveryForReplay(file)) {
+            isSidecarOverwriteProtected = true
         }
         if (isSidecarOverwriteProtected) {
             hasUnsavedChanges = !track.isEmpty

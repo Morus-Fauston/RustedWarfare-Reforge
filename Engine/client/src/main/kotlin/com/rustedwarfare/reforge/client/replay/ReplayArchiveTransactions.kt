@@ -22,6 +22,21 @@ internal object ReplayArchiveTransactions {
     private const val TXN_PREFIX: String = ".txn-"
     private const val PENDING_MARKER_SUFFIX: String = "-pending.json"
     private const val RECOVERY_MANIFEST_SUFFIX: String = "-recovery.json"
+    private const val LOCKS_FILE_NAME: String = "replay-locks.json"
+
+    fun hasUnresolvedRecoveryForReplay(replayFile: Path): Boolean {
+        val norm = replayFile.toAbsolutePath().normalize()
+        val parent = norm.parent ?: return false
+        if (hasUnresolvedRecoveryState(parent, parent.resolve(LOCKS_FILE_NAME))) return true
+        val parentName = parent.fileName?.toString().orEmpty()
+        if (parentName.startsWith("import-")) {
+            val grandParent = parent.parent
+            if (grandParent != null && hasUnresolvedRecoveryState(grandParent, grandParent.resolve(LOCKS_FILE_NAME))) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun writePendingMarker(
         dir: Path?,

@@ -67,9 +67,12 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         unitObstaclesScratch.add(r)
     }
 
+    private val bannerScratchStage = Rectangle()
+
     private fun syncSelectedUnitObstacles(
         current: com.rustedwarfare.reforge.client.session.SandboxSession,
         g: SandboxGraphics,
+        viewport: ScreenViewport,
         cinemaMode: Boolean,
         effectiveSelectedIds: Set<String>,
         stagePerWorldX: Float,
@@ -78,36 +81,85 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         unitObstaclePoolUsed = 0
         unitObstaclesScratch.clear()
         if (!screen.actorsInitialized) return
-        screen.hudOverlay.screenTextOverlay.beginBattlefieldObstacleSync()
-        if (cinemaMode || effectiveSelectedIds.isEmpty()) return
-        val units = current.observation.units
-        val defs = current.scenario.unitDefinitions
-        for (ui in 0 until units.size) {
-            val u = units[ui]
-            if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true) continue
-            val def = defs[u.typeId] ?: continue
-            val center = u.displayedBodyPosition()
-            val ux = g.projection.x(center.x)
-            val uy = g.projection.y(center.y)
-            if (!ux.isFinite() || !uy.isFinite()) continue
-            val radius = (def.displayRadius * g.projection.scale).toFloat()
-            val ringR = radius + 5.5f
-            val barW = (radius * 2f).coerceIn(18f, 68f)
-            val halfW = maxOf(ringR, barW * 0.5f) + 3f
-            val bottomExt = ringR + if (u.constructionProgress < 1f) 11f else 2f
-            val topExt = radius + if (u.shield != null && u.shield!!.maximum > 0f) 15f else 10.5f
-            val rx = ux - halfW
-            val ry = uy - bottomExt
-            val rw = halfW * 2f
-            val rh = bottomExt + topExt
-            obtainUnitObstacleBf(rx, ry, rw, rh)
-            screen.hudOverlay.screenTextOverlay.addBattlefieldObstacleStage(
-                rx * stagePerWorldX,
-                ry * stagePerWorldY,
-                rw * stagePerWorldX,
-                rh * stagePerWorldY,
-            )
+        val bannerOverlay = screen.hudOverlay.tacticalBannerOverlay
+        val screenOverlay = screen.hudOverlay.screenTextOverlay
+        bannerOverlay.beginObstacleSync()
+        screenOverlay.beginBattlefieldObstacleSync()
+        if (cinemaMode) return
+
+        if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled && screen.hudDebugOverlay.isVisible) {
+            val debugPills = screen.hudDebugOverlay.pillBoundsStage
+            for (pi in debugPills.indices) {
+                val p = debugPills[pi]
+                bannerOverlay.addObstacleStage(p.x, p.y, p.width, p.height)
+                screenOverlay.addBattlefieldObstacleStage(p.x, p.y, p.width, p.height)
+            }
         }
+
+        if (effectiveSelectedIds.isNotEmpty()) {
+            val units = current.observation.units
+            val defs = current.scenario.unitDefinitions
+            for (ui in 0 until units.size) {
+                val u = units[ui]
+                if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true) continue
+                val def = defs[u.typeId] ?: continue
+                val center = u.displayedBodyPosition()
+                val ux = g.projection.x(center.x)
+                val uy = g.projection.y(center.y)
+                if (!ux.isFinite() || !uy.isFinite()) continue
+                val radius = (def.displayRadius * g.projection.scale).toFloat()
+                val ringR = radius + 5.5f
+                val barW = (radius * 2f).coerceIn(18f, 68f)
+                val halfW = maxOf(ringR, barW * 0.5f) + 3f
+                val bottomExt = ringR + if (u.constructionProgress < 1f) 11f else 2f
+                val topExt = radius + if (u.shield != null && u.shield!!.maximum > 0f) 15f else 10.5f
+                val rx = ux - halfW
+                val ry = uy - bottomExt
+                val rw = halfW * 2f
+                val rh = bottomExt + topExt
+                obtainUnitObstacleBf(rx, ry, rw, rh)
+                val sx = rx * stagePerWorldX
+                val sy = ry * stagePerWorldY
+                val sw = rw * stagePerWorldX
+                val sh = rh * stagePerWorldY
+                bannerOverlay.addObstacleStage(sx, sy, sw, sh)
+                screenOverlay.addBattlefieldObstacleStage(sx, sy, sw, sh)
+            }
+        }
+
+        val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
+        val boldFont = screen.fontsProvider()?.keyBold
+        val safeInsets = screen.hudOverlay.activeSafeInsets
+        val stageW = screen.hudOverlay.stageW.takeIf { it > 1f } ?: viewport.worldWidth
+        val stageH = screen.hudOverlay.stageH.takeIf { it > 1f } ?: viewport.worldHeight
+        val isMultiWorld = screen.hudOverlay.tacticalBannerMultiWorld
+        val bannerRect = bannerOverlay.computeActiveBannerRect(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageW,
+            stageHeight = stageH,
+            safeInsets = safeInsets,
+            isMultiWorld = isMultiWorld,
+            fullWidthCinema = false,
+            out = bannerScratchStage,
+        )
+        val bannerOffset = if (bannerRect != null) {
+            screenOverlay.addBattlefieldObstacleStage(bannerRect.x, bannerRect.y, bannerRect.width, bannerRect.height)
+            bannerOverlay.computeEffectiveHeightOffset(bannerRect, stageH, safeInsets, isMultiWorld, fullWidthCinema = false)
+        } else {
+            0f
+        }
+        screenOverlay.precomputePlacements(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageW,
+            stageHeight = stageH,
+            safeInsets = safeInsets,
+            isMultiWorld = isMultiWorld,
+            activeBannerHeightOffset = bannerOffset,
+            fullWidthCinema = false,
+            topLeftMaxTopY = screen.hudOverlay.topLeftClearanceY,
+        )
     }
 
     private fun collectVisibleHudObstaclesAndBanner(
@@ -170,10 +222,18 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         screen.settlementOverlay.collapsedBarBottomY?.let { colBottom ->
             obtainHudObstacleBf(safeLeftStage, colBottom, bfStageW, stageH - colBottom, invScaleX, invScaleY)
         }
-        if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {
-            val dbgBottom = screen.hudDebugOverlay.leftColumnBottomY
-            if (dbgBottom < stageH) {
-                obtainHudObstacleBf(safeLeftStage, dbgBottom, minOf(360f, bfStageW), stageH - dbgBottom, invScaleX, invScaleY)
+        if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled && screen.hudDebugOverlay.isVisible) {
+            val debugPills = screen.hudDebugOverlay.pillBoundsStage
+            if (debugPills.isNotEmpty()) {
+                for (pi in debugPills.indices) {
+                    val p = debugPills[pi]
+                    obtainHudObstacleBf(p.x, p.y, p.width, p.height, invScaleX, invScaleY)
+                }
+            } else {
+                val dbgBottom = screen.hudDebugOverlay.leftColumnBottomY
+                if (dbgBottom < stageH) {
+                    obtainHudObstacleBf(safeLeftStage, dbgBottom, minOf(360f, bfStageW), stageH - dbgBottom, invScaleX, invScaleY)
+                }
             }
         }
 
@@ -345,7 +405,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             g.drawFlameEffects(shapes, current.frame)
             val worldTexts = current.observation.worldTexts
             val suppressWorldText = screen.cinemaModeEnabled && screen.cinemaHideMapText
-            syncSelectedUnitObstacles(current, g, cinemaMode, effectiveSelectedIds, stagePerWorldX, stagePerWorldY)
+            syncSelectedUnitObstacles(current, g, viewport, cinemaMode, effectiveSelectedIds, stagePerWorldX, stagePerWorldY)
             if (worldTexts.isNotEmpty() && screen.actorsInitialized && !suppressWorldText) {
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold

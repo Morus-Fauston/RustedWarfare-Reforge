@@ -296,22 +296,25 @@ internal class ReplayArchive(
             return
         }
         val keepOthers = (autoRetentionLimit - 1).coerceAtLeast(0)
-        history()
+        val candidates = history()
             .filter { it != protectedFile && !isUserPreserved(it, meta) }
             .drop(keepOthers)
-            .forEach { old ->
-                val oldSum = summary(old)
-                runCatching {
-                    ReplayArchiveTransactions.evictSingleAutoEntry(
-                        replayFile = old,
-                        summaryFile = oldSum,
-                        forceNonAtomic = forceNonAtomicMoveForTest,
-                        stepHook = transactionStepHookForTest,
-                    )
-                }.onFailure { err ->
-                    lastEvictionFailureForTest = err
-                }
+        for (old in candidates) {
+            if (readRetentionMetadata().corrupted) break
+            val oldSum = summary(old)
+            val res = runCatching {
+                ReplayArchiveTransactions.evictSingleAutoEntry(
+                    replayFile = old,
+                    summaryFile = oldSum,
+                    forceNonAtomic = forceNonAtomicMoveForTest,
+                    stepHook = transactionStepHookForTest,
+                )
             }
+            if (res.isFailure) {
+                lastEvictionFailureForTest = res.exceptionOrNull()
+                if (readRetentionMetadata().corrupted) break
+            }
+        }
     }
 
     fun allReplayFiles(): List<Path> {
@@ -802,6 +805,7 @@ internal class ReplayArchive(
      */
     fun importCamSidecar(replayFile: Path, rawJson: String): Path {
         val source = requireManagedReplay(replayFile)
+        requireHealthyRetentionMetadata()
         val parsed = ReplayDirectorTrack.decodeJson(rawJson)
         require(!parsed.isEmpty) { "Sidecar .cam.json contains no keyframes" }
         parsed.validateAgainstReplay(source)

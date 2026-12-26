@@ -300,12 +300,28 @@ internal class HudDebugOverlay(
     private val touchControls: Boolean get() = touchControlsProvider()
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
 
+    private data class ComputedPill(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float,
+        val text: String,
+        val isLegend: Boolean = false,
+    )
+
     private var snapshot: HudDebugOverlaySnapshot? = null
     private var stageW: Float = 960f
     private var stageH: Float = 640f
     private var leftTopY: Float = 596f
     private var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
     private val drawPrimitives = HudDrawPrimitives()
+    private val computedPills = ArrayList<ComputedPill>(24)
+    private val pillRectPool = ArrayList<com.badlogic.gdx.math.Rectangle>(24)
+    private val pillBoundsMutable = ArrayList<com.badlogic.gdx.math.Rectangle>(24)
+
+    /** Exact Stage-space rectangles of every rendered F3 debug pill (left column, legend, hotspots, right column). */
+    val pillBoundsStage: List<com.badlogic.gdx.math.Rectangle>
+        get() = pillBoundsMutable
 
     /** Bottom Y (in stage coordinates) of the rendered left column (including stacked right column on narrow screens). */
     var leftColumnBottomY: Float = 640f
@@ -374,6 +390,8 @@ internal class HudDebugOverlay(
         if (snap == null) {
             isVisible = false
             leftColumnBottomY = systemBarBottomY
+            computedPills.clear()
+            pillBoundsMutable.clear()
             btnToggleBoxes.disable(); btnToggleRoutes.disable(); btnToggleDetails.disable(); btnToggleGrid.disable(); btnToggleHotspots.disable()
             return
         }
@@ -383,6 +401,7 @@ internal class HudDebugOverlay(
         val layersExtraH = (layersRowHeight() - ROW_H).coerceAtLeast(0f)
         val totalLeftRows = snap.leftLines.size + snap.hotspotLines.size + if (snap.stacked) snap.rightLines.size else 0
         leftColumnBottomY = leftTopY - totalLeftRows * (ROW_H + ROW_GAP) - layersExtraH - if (snap.hotspotLines.isNotEmpty()) 4f else 0f
+        rebuildComputedPills(snap)
 
         // Keep the touch hitboxes on the same row as the shortcut labels.
         if (touchControls) {
@@ -432,15 +451,30 @@ internal class HudDebugOverlay(
         )
     }
 
-    override fun draw(batch: Batch, parentAlpha: Float) {
-        val snap = snapshot ?: return
-        if (!isVisible) return
-        val white = skin.getRegion("white")
-        val orig = batch.packedColor
-        val alpha = parentAlpha * color.a
-        val font = monoFont()
+    private fun recordComputedPill(x: Float, y: Float, w: Float, h: Float, text: String, isLegend: Boolean = false) {
+        val idx = computedPills.size
+        computedPills.add(ComputedPill(x, y, w, h, text, isLegend))
+        val rect = if (idx < pillRectPool.size) {
+            pillRectPool[idx]
+        } else {
+            com.badlogic.gdx.math.Rectangle().also(pillRectPool::add)
+        }
+        rect.set(x, y, w, h)
+        pillBoundsMutable.add(rect)
+    }
 
-        // 1. Left column (top-left below system bar)
+    private fun legendTotalWidth(font: BitmapFont): Float {
+        val sq = 7f
+        val w1 = textWidth(font, LEGEND_PART_1)
+        val w2 = textWidth(font, LEGEND_PART_2)
+        val w3 = textWidth(font, LEGEND_PART_3)
+        return ceil(PAD_X * 2f + sq + w1 + sq + w2 + sq + w3)
+    }
+
+    private fun rebuildComputedPills(snap: HudDebugOverlaySnapshot) {
+        computedPills.clear()
+        pillBoundsMutable.clear()
+        val font = monoFont()
         val leftX = activeSafeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
         val combinedLeft = if (snap.stacked) snap.leftLines + snap.rightLines else snap.leftLines
         var cy = leftTopY
@@ -455,11 +489,13 @@ internal class HudDebugOverlay(
                     listOf(environment.osVersion, environment.deviceModel, environment.socModel)
                         .joinToString(" · ") { OutGameDraw.ellipsizeMiddle(font, it, part) }
                 }
-                drawMonoPillLeft(batch, white, font, text, leftX, rowY, alpha)
+                val w = ceil(textWidth(font, text) + PAD_X * 2f)
+                recordComputedPill(leftX, rowY, w, h, text)
             } else if (line == "LEGEND") {
-                drawLegendRow(batch, white, font, leftX, rowY, alpha)
+                recordComputedPill(leftX, rowY, legendTotalWidth(font), h, line, isLegend = true)
             } else {
-                drawMonoPillLeft(batch, white, font, line, leftX, rowY, alpha, h)
+                val w = ceil(textWidth(font, line) + PAD_X * 2f)
+                recordComputedPill(leftX, rowY, w, h, line)
             }
             cy -= (h + ROW_GAP)
         }
@@ -469,19 +505,39 @@ internal class HudDebugOverlay(
                 val rowY = cy - ROW_H
                 val room = stageW - activeSafeInsets.right - leftX - UiTokens.SCREEN_MARGIN - 2 * PAD_X
                 val value = if (textWidth(font, line) <= room) line else OutGameDraw.ellipsizeMiddle(font, line, room)
-                drawMonoPillLeft(batch, white, font, value, leftX, rowY, alpha)
+                val w = ceil(textWidth(font, value) + PAD_X * 2f)
+                recordComputedPill(leftX, rowY, w, ROW_H, value)
                 cy -= (ROW_H + ROW_GAP)
             }
         }
-
-        // 2. Right column (right-aligned to left of sidebar, top=safeTop+8) when not stacked
         if (!snap.stacked && snap.rightLines.isNotEmpty()) {
             val rightEdge = stageW - activeSafeInsets.right.coerceAtLeast(0f) - UiTokens.SIDEBAR_WIDTH - UiTokens.SCREEN_MARGIN
             var ry = stageH - activeSafeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
             for (line in snap.rightLines) {
                 val rowY = ry - ROW_H
-                drawMonoPillRight(batch, white, font, line, rightEdge, rowY, alpha)
+                val w = ceil(textWidth(font, line) + PAD_X * 2f)
+                recordComputedPill(rightEdge - w, rowY, w, ROW_H, line)
                 ry -= (ROW_H + ROW_GAP)
+            }
+        }
+    }
+
+    override fun draw(batch: Batch, parentAlpha: Float) {
+        val snap = snapshot ?: return
+        if (!isVisible) return
+        val white = skin.getRegion("white")
+        val orig = batch.packedColor
+        val alpha = parentAlpha * color.a
+        val font = monoFont()
+        rebuildComputedPills(snap)
+
+        for (i in computedPills.indices) {
+            val pill = computedPills[i]
+            if (pill.isLegend) {
+                drawLegendRow(batch, white, font, pill.x, pill.y, pill.w, alpha)
+            } else {
+                drawPrimitives.fillRect(batch, white, pill.x, pill.y, pill.w, pill.h, colors.debugBg, alpha)
+                drawPrimitives.drawTextLeft(batch, font, pill.text, pill.x + PAD_X, pill.y + pill.h * 0.5f, colors.debugText, alpha)
             }
         }
 
@@ -489,43 +545,25 @@ internal class HudDebugOverlay(
         super.draw(batch, parentAlpha)
     }
 
-    private fun drawMonoPillLeft(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, x: Float, y: Float, alpha: Float, rowH: Float = ROW_H) {
-        val w = ceil(textWidth(font, text) + PAD_X * 2f)
-        drawPrimitives.fillRect(batch, white, x, y, w, rowH, colors.debugBg, alpha)
-        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + rowH * 0.5f, colors.debugText, alpha)
-    }
-
-    private fun drawMonoPillRight(batch: Batch, white: TextureRegion, font: BitmapFont, text: String, rightX: Float, y: Float, alpha: Float) {
-        val w = ceil(textWidth(font, text) + PAD_X * 2f)
-        val x = rightX - w
-        drawPrimitives.fillRect(batch, white, x, y, w, ROW_H, colors.debugBg, alpha)
-        drawPrimitives.drawTextLeft(batch, font, text, x + PAD_X, y + ROW_H * 0.5f, colors.debugText, alpha)
-    }
-
-    private fun drawLegendRow(batch: Batch, white: TextureRegion, font: BitmapFont, x: Float, y: Float, alpha: Float) {
-        val part1 = " hard shape / heading   "
-        val part2 = " stalled ≥2s   "
-        val part3 = " selected / [D] details & routes"
+    private fun drawLegendRow(batch: Batch, white: TextureRegion, font: BitmapFont, x: Float, y: Float, totalW: Float, alpha: Float) {
         val sq = 7f
-        val w1 = textWidth(font, part1)
-        val w2 = textWidth(font, part2)
-        val w3 = textWidth(font, part3)
-        val totalW = ceil(PAD_X * 2f + sq + w1 + sq + w2 + sq + w3)
+        val w1 = textWidth(font, LEGEND_PART_1)
+        val w2 = textWidth(font, LEGEND_PART_2)
         drawPrimitives.fillRect(batch, white, x, y, totalW, ROW_H, colors.debugBg, alpha)
 
         var cx = x + PAD_X
         val midY = y + ROW_H * 0.5f
         drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendHard, alpha)
         cx += sq
-        drawPrimitives.drawTextLeft(batch, font, part1, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, LEGEND_PART_1, cx, midY, colors.debugText, alpha)
         cx += w1
         drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendStalled, alpha)
         cx += sq
-        drawPrimitives.drawTextLeft(batch, font, part2, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, LEGEND_PART_2, cx, midY, colors.debugText, alpha)
         cx += w2
         drawPrimitives.fillRect(batch, white, cx, midY - sq * 0.5f, sq, sq, colors.debugLegendDetail, alpha)
         cx += sq
-        drawPrimitives.drawTextLeft(batch, font, part3, cx, midY, colors.debugText, alpha)
+        drawPrimitives.drawTextLeft(batch, font, LEGEND_PART_3, cx, midY, colors.debugText, alpha)
     }
 
     private fun monoFont(): BitmapFont = fontsProvider()?.smallMono ?: fallbackFontProvider()
@@ -538,5 +576,8 @@ internal class HudDebugOverlay(
         const val ROW_H: Float = 17f
         const val ROW_GAP: Float = 2f
         const val PAD_X: Float = 6f
+        private const val LEGEND_PART_1 = " hard shape / heading   "
+        private const val LEGEND_PART_2 = " stalled ≥2s   "
+        private const val LEGEND_PART_3 = " selected / [D] details & routes"
     }
 }

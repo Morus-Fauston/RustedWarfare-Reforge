@@ -990,6 +990,46 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 h.releaseKey(Input.Keys.RIGHT)
                 assertTrue(bareRightDx < 0.0, "Fresh bare RIGHT press after releasing pan combo must pan camera right (uiDx < 0, got $bareRightDx)")
 
+                // 1c) Dual-side modifier handoff across Shift, Ctrl, and Alt:
+                // Holding Left-Mod + RIGHT, then pressing Right-Mod and releasing Left-Mod MUST keep panning continuously
+                // while Right-Mod remains held, and only stop to 0 once Right-Mod (the last held side) is also released!
+                val dualModifierCases = listOf(
+                    Triple(KeyChord(Input.Keys.RIGHT, shift = true), Input.Keys.SHIFT_LEFT, Input.Keys.SHIFT_RIGHT),
+                    Triple(KeyChord(Input.Keys.RIGHT, ctrl = true), Input.Keys.CONTROL_LEFT, Input.Keys.CONTROL_RIGHT),
+                    Triple(KeyChord(Input.Keys.RIGHT, alt = true), Input.Keys.ALT_LEFT, Input.Keys.ALT_RIGHT),
+                )
+                for ((panLeftChord, leftModKey, rightModKey) in dualModifierCases) {
+                    h.bindings = (KeyBindings.DEFAULT.rebind(
+                        KeyBindAction.CAMERA_LEFT,
+                        panLeftChord,
+                        swapOnConflict = true,
+                    ) as KeyRebindResult.Applied).bindings
+                    h.pressKey(leftModKey)
+                    h.pressKey(Input.Keys.RIGHT)
+                    assertTrue(h.pollCameraPan().first > 0.0, "Initial $panLeftChord press must pan camera left")
+                    h.pressKey(rightModKey)
+                    h.releaseKey(leftModKey)
+                    repeat(5) { frameIdx ->
+                        val (handoffDx, handoffDy) = h.pollCameraPan()
+                        assertTrue(
+                            handoffDx > 0.0,
+                            "Frame $frameIdx after releasing one modifier side while sibling $rightModKey stays held must continue panning left (got $handoffDx)",
+                        )
+                        assertEquals(0.0, handoffDy, 1e-9)
+                    }
+                    h.releaseKey(rightModKey)
+                    repeat(10) { frameIdx ->
+                        val (stoppedDx, stoppedDy) = h.pollCameraPan()
+                        assertEquals(0.0, stoppedDx, 1e-9, "Frame $frameIdx after releasing final modifier $rightModKey must stay 0")
+                        assertEquals(0.0, stoppedDy, 1e-9)
+                    }
+                    h.releaseKey(Input.Keys.RIGHT)
+                    h.pressKey(Input.Keys.RIGHT)
+                    val (resumedBareDx, _) = h.pollCameraPan()
+                    h.releaseKey(Input.Keys.RIGHT)
+                    assertTrue(resumedBareDx < 0.0, "Fresh bare RIGHT press after dual-modifier release must pan right")
+                }
+
                 // Consecutive unmodified ESCAPE presses without keyUp still pop modes cleanly
                 h.mapInput.beginAttackMove()
                 assertTrue(h.mapInput.attackMoveMode)
