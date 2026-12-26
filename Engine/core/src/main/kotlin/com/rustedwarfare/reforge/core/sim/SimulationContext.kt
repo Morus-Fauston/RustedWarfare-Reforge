@@ -650,9 +650,13 @@ class SimulationContext internal constructor(
     fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> =
         observations.observeSpectatorScoreboard(world)
 
-    /** Authoritative net credits-per-second income for a single authorized player (`ENG-TEST015-002`). */
-    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double =
-        observations.observePlayerIncomePerSecond(world, playerId)
+    /** Authoritative net credits-per-second income for a single authorized player. */
+    @JvmOverloads
+    fun observePlayerIncomePerSecond(
+        world: WorldHandle,
+        playerId: String,
+        viewerPlayerId: String = playerId,
+    ): Double = observations.observePlayerIncomePerSecond(world, playerId, viewerPlayerId)
 
     internal fun projectorCacheHitsForTest(playerId: String): Long = observations.projectorCacheHitsForTest(playerId)
 

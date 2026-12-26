@@ -332,19 +332,41 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
 
     /**
      * Authoritative per-second credits income for [playerId], summing all alive ready income-bearing
-     * units owned by [playerId] with the active match `incomeMultiplier` (`ENG-TEST015-002`).
+     * units owned by [playerId] with the active match `incomeMultiplier`.
      * Single source of truth shared with [observeSpectatorScoreboard].
      */
-    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double {
+    fun observePlayerIncomePerSecond(
+        world: WorldHandle,
+        playerId: String,
+        viewerPlayerId: String = playerId,
+    ): Double {
         context.checkKnowledgeWorld(world)
         val input = checkNotNull(context.rootScenario)
+        val hasLocalHuman = input.players.any { it.control == PlayerControl.LOCAL }
+        val hasFog = input.automaticVision != null ||
+            context.knowledgeRules != null ||
+            context.automaticVisionSnapshots != null ||
+            context.knowledgeStores != null
+        if (hasLocalHuman && !context.matchRules.isMatchFinished && !context.isReplayWorld && hasFog) {
+            val viewerSeat = input.players.firstOrNull { it.playerId == viewerPlayerId }
+            if (viewerSeat == null || viewerSeat.control != PlayerControl.LOCAL || viewerPlayerId != playerId) {
+                throw IllegalStateException(
+                    "PLAYER_INCOME_QUERY_FORBIDDEN: Unauthorized mid-match fog income query for '$playerId' by '$viewerPlayerId'",
+                )
+            }
+        }
         val incomeMult = activeIncomeMultiplier(input)
+        val rootState = context.currentStepState
         var total = 0.0
-        SubWorldStateMount.forEachSubWorldUnits(context.currentStepState) { wid, unitsMap ->
-            val swMap = context.subWorldCoordinator.scenarioViewFor(wid).map
+        SubWorldStateMount.forEachSubWorldUnits(rootState) { wid, unitsMap ->
+            val slotState = rootState.subWorlds?.get(wid)?.state ?: rootState
+            val baseMap = input.subWorld(wid)?.map ?: input.map
+            val activeMask = slotState.playableZoneMask ?: baseMap.playableZoneMask
+            val tw = baseMap.tileWidth
+            val th = baseMap.tileHeight
             for (unit in unitsMap.values) {
                 if (!unit.alive || unit.ownerPlayerId != playerId) continue
-                if (PlayableZoneRuntime.isUnitDormant(unit, unitsMap, swMap)) continue
+                if (PlayableZoneRuntime.isUnitDormant(unit, unitsMap, activeMask, tw, th)) continue
                 total += unitNetIncomePerSecond(unit, incomeMult)
             }
         }

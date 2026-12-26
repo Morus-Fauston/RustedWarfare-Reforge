@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.11.22 (2026-12-26 15:32)
+
+### 修复
+
+- **未终局迷雾统计侧信道脱敏与实时收入查询观察席鉴权**：
+  - 在 `PlayerObservationProjector` 非全图迷雾玩家及直接 AI 观测路径（综合校验场景与运行时迷雾视野及地形知识状态）中，仅保留观察者本席完整 `PlayerMatchStats` 计数，将其他席位的生产、建造、击毁、战损与累计总收入统一归零脱敏（完整保留席位身份、在场状态与淘汰原因/步号，维持公共淘汰播报与公开评测构造签名不变）；组队对局本地玩家先淘汰且整局仍在进行中时，`MatchSettlementOverlay` 中期战报表对非本席脱敏列与合计列展示 `—` 掩码，直至整局终结解锁全席真实数据。
+  - 为 `SimulationContext.observePlayerIncomePerSecond` 与 `WorldObservationBuilder.observePlayerIncomePerSecond` 增加 `viewerPlayerId` 观察席位权限校验：在有迷雾未终局人类对局中仅放行本地人类席位查询自身收入，跨席位或针对非本地席位查询硬拒绝抛出 `IllegalStateException`（无迷雾、纯 AI 观战、录像回放与终局状态保持既有行为）。
+- **动态战区运行时掩码存活采样与检查点统计子域语义交叉校验**：
+  - 在 `PlayableZoneRuntime.isUnitDormant` 新增直接接收 `PlayableZoneMask?` 的零分配重载，修正 `PostMatchTimelineTracker` 优先读取各子世界槽当前运行时生效的战区掩码判定单位休眠态，解决动态解锁或重新封锁战区后存活单位数与兵力总造价仍沿用开局静态掩码的问题。
+  - 收紧 `CheckpointDynamicWorldState` 战局统计子域解码校验：硬拒绝统计子域缺失，并对照当前权威 `stepIndex`、正式参战席位列表、席位淘汰状态及终局标志做语义交叉校验（拦截未来样本步号、非法或缺失席位、越界淘汰步及未终局却标记已录终局样本的损坏载荷）；同步收敛 `MatchRuleOutcomeHelper.forceOutcome` 拒绝已终局二次覆写并保留获胜或战败队伍中已淘汰席位的历史淘汰步。
+- **淘汰步精确阶跃水平断点与图表展开序列代际缓存**：
+  - 在 `PostMatchTimelineTracker` 与 `MatchTimelineSeries` 新增 `PlayerEliminationBreakpoint` 并随 `RWRESAVE v3` 持久化各淘汰席位在淘汰当步的精确累计收入与累计击杀断点终值；`MatchTimelineChartPanel` 在精确 `eliminatedAtStep` 横坐标处绘制阶跃断点与 `×` 淘汰标记（消除前后两个 `300` 步采样点间的斜线插值，自淘汰步起存活单位数与兵力造价立归 `0`、累计收入与击杀价值严格水平延续）。
+  - 将 `MatchTimelineChartPanel` 展开序列缓存键改为绑定会话、回放驱动实例、观察范围标志与序列修订号而与实时 `stepIndex` 解耦，消除回放无新样本连续播放帧对 `toSeries()` 的重复重建。
+
+### 技术
+
+- **版本同步与回归验证**：同步 5 处单源版本号消费者至 `v0.11.22` 并将客户端期末版本守卫收敛至跨模块单源比对，保持全仓生产源码单文件 `<= 950` 行与 6 模块静态检查零警告；已完成有雾对局玩家/AI 观测逐字段不可区分性、多子图休眠外交变更与手动知识模式保密、动态战区开锁采样、检查点语义坏档拦截、淘汰步阶跃断点与回放图表缓存及双模块 API 26 字节码守卫验证。
+
+---
+
 ## v0.11.21 (2026-12-26 07:57)
 
 ### 修复

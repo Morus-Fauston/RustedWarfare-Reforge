@@ -468,8 +468,19 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
 
     @Test
     fun phaseThirteenFinalVersionStubAndForbiddenWordHygieneGuardsPass() {
-        assertEquals("v0.11.21", ReforgeVersion.DISPLAY_VERSION)
         val root = repoRoot()
+        val researchSource = String(
+            Files.readAllBytes(root.resolve("Engine/research/src/main/kotlin/com/rustedwarfare/reforge/research/ResearchStateHash.kt")),
+            Charsets.UTF_8,
+        )
+        val researchVer = Regex("""RESEARCH_ENGINE_VERSION\s*:\s*String\s*=\s*"([^"]+)"""")
+            .find(researchSource)?.groupValues?.get(1)
+        assertEquals(ReforgeVersion.DISPLAY_VERSION, researchVer)
+        assertTrue(
+            ReforgeVersion.DISPLAY_VERSION.startsWith("v0.11.") &&
+                (ReforgeVersion.DISPLAY_VERSION.removePrefix("v0.11.").toIntOrNull() ?: 0) >= 22,
+            "Expected C-wave version >= v0.11.22, got ${ReforgeVersion.DISPLAY_VERSION}",
+        )
         val forbidden = "\u5bbe\u8bed"
         val offenders = ArrayList<String>()
         val stubOffenders = ArrayList<String>()

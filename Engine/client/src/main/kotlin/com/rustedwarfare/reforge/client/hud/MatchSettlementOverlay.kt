@@ -701,12 +701,19 @@ internal class MatchSettlementOverlay(
                 drawTextLeft(batch, bodyFont(), statusText, cols[2].first + 4f, rowCy, statusCol, alpha)
 
                 val mFont = monoFont()
-                drawTextRight(batch, mFont, formatInt(st.unitsProduced), cols[3].second - 4f, rowCy, colors.text, alpha)
-                drawTextRight(batch, mFont, formatInt(st.buildingsConstructed), cols[4].second - 4f, rowCy, colors.text, alpha)
-                drawTextRight(batch, mFont, formatInt(st.unitsKilled), cols[5].second - 4f, rowCy, colors.text, alpha)
-                drawTextRight(batch, mFont, formatInt(st.unitsLost), cols[6].second - 4f, rowCy, colors.text, alpha)
-                val rowRoundedIncome = roundedIncomeByPlayer[st.playerId] ?: st.totalIncomeCredits.roundToLong()
-                drawTextRight(batch, mFont, "$${formatLong(rowRoundedIncome)}", cols[7].second - 4f, rowCy, colors.text, alpha)
+                if (SettlementReportFormatting.shouldMaskMidMatchSeatRow(session, outcome, st.playerId)) {
+                    val mask = SettlementReportFormatting.REDACTED_STAT_MASK
+                    for (colIdx in 3..7) {
+                        drawTextRight(batch, mFont, mask, cols[colIdx].second - 4f, rowCy, colors.dim, alpha)
+                    }
+                } else {
+                    drawTextRight(batch, mFont, formatInt(st.unitsProduced), cols[3].second - 4f, rowCy, colors.text, alpha)
+                    drawTextRight(batch, mFont, formatInt(st.buildingsConstructed), cols[4].second - 4f, rowCy, colors.text, alpha)
+                    drawTextRight(batch, mFont, formatInt(st.unitsKilled), cols[5].second - 4f, rowCy, colors.text, alpha)
+                    drawTextRight(batch, mFont, formatInt(st.unitsLost), cols[6].second - 4f, rowCy, colors.text, alpha)
+                    val rowRoundedIncome = roundedIncomeByPlayer[st.playerId] ?: st.totalIncomeCredits.roundToLong()
+                    drawTextRight(batch, mFont, "$${formatLong(rowRoundedIncome)}", cols[7].second - 4f, rowCy, colors.text, alpha)
+                }
 
                 rowTop = rowBottom
             }
@@ -715,11 +722,20 @@ internal class MatchSettlementOverlay(
             val sumCy = sumBottom + SUM_ROW_H * 0.5f
             drawTextLeft(batch, smallFont(), UiStrings.get("settlement.total", language), cols[0].first + 8f, sumCy, colors.dim, alpha)
             val mFont = monoFont()
-            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsProduced }), cols[3].second - 4f, sumCy, colors.dim, alpha)
-            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.buildingsConstructed }), cols[4].second - 4f, sumCy, colors.dim, alpha)
-            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsKilled }), cols[5].second - 4f, sumCy, colors.dim, alpha)
-            drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsLost }), cols[6].second - 4f, sumCy, colors.dim, alpha)
-            drawTextRight(batch, mFont, "$${formatLong(roundedIncomeByPlayer.values.sum())}", cols[7].second - 4f, sumCy, colors.dim, alpha)
+            if (SettlementReportFormatting.shouldMaskMidMatchStats(session, outcome) &&
+                stats.any { it.playerId != session.localPlayerId }
+            ) {
+                val mask = SettlementReportFormatting.REDACTED_STAT_MASK
+                for (colIdx in 3..7) {
+                    drawTextRight(batch, mFont, mask, cols[colIdx].second - 4f, sumCy, colors.dim, alpha)
+                }
+            } else {
+                drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsProduced }), cols[3].second - 4f, sumCy, colors.dim, alpha)
+                drawTextRight(batch, mFont, formatInt(stats.sumOf { it.buildingsConstructed }), cols[4].second - 4f, sumCy, colors.dim, alpha)
+                drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsKilled }), cols[5].second - 4f, sumCy, colors.dim, alpha)
+                drawTextRight(batch, mFont, formatInt(stats.sumOf { it.unitsLost }), cols[6].second - 4f, sumCy, colors.dim, alpha)
+                drawTextRight(batch, mFont, "$${formatLong(roundedIncomeByPlayer.values.sum())}", cols[7].second - 4f, sumCy, colors.dim, alpha)
+            }
         }
 
         fillRect(batch, white, sheet.x + 1f, sheet.y + 1f, sheet.width - 2f, FOOT_H - 1f, outGame.railSolid, alpha)

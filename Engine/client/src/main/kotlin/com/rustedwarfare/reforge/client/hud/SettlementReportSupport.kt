@@ -79,6 +79,21 @@ internal class SettlementModalButtonActor(private val onClick: () -> Unit) : Act
 }
 
 internal object SettlementReportFormatting {
+    const val REDACTED_STAT_MASK: String = "—"
+
+    fun shouldMaskMidMatchStats(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+    ): Boolean = !outcome.isFinished &&
+        !session.isAllAiSpectator &&
+        (session.observation.vision != null || session.observation.knowledge != null || session.scenario.automaticVision != null)
+
+    fun shouldMaskMidMatchSeatRow(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+        rowPlayerId: String,
+    ): Boolean = shouldMaskMidMatchStats(session, outcome) && rowPlayerId != session.localPlayerId
+
     fun resolveTone(session: SandboxSession, outcome: MatchOutcomeObservation): SettlementBannerTone {
         if (session.isAllAiSpectator) {
             return when (outcome.kind) {

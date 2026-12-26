@@ -35,3 +35,9 @@ fun SimulationContext.matchTimelineRevision(world: WorldHandle): Long {
     val tracker = state.matchTimeline ?: return -1L
     return if (tracker.sampleCount <= 0) 0L else tracker.seriesRevision
 }
+
+/** Monotonic count of full timeline series materializations (`toSeries()`) on the active world. */
+fun SimulationContext.matchTimelineSeriesMaterializationCount(world: WorldHandle): Long {
+    checkKnowledgeWorld(world)
+    return currentStepState.matchTimeline?.toSeriesCallCountForTest ?: 0L
+}

@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.MatchOutcomeKind
 import com.rustedwarfare.reforge.core.sim.MatchPlayerStatus
 import com.rustedwarfare.reforge.core.sim.MatchTimelineSample
 import com.rustedwarfare.reforge.core.sim.MatchTimelineSeries
+import com.rustedwarfare.reforge.core.sim.PlayerEliminationBreakpoint
 import com.rustedwarfare.reforge.core.sim.PlayerTimelinePoint
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
@@ -80,6 +81,8 @@ internal class PostMatchTimelineTracker private constructor(
     val cumulativeIncomeCredits: DoubleArray,
     val cumulativeKillValueCredits: LongArray,
     val eliminatedAtStep: LongArray,
+    val eliminatedIncomeCredits: LongArray,
+    val eliminatedKillValueCredits: LongArray,
     var sampleCount: Int,
     var sampleSteps: LongArray,
     var sampleTimes: DoubleArray,
@@ -89,11 +92,14 @@ internal class PostMatchTimelineTracker private constructor(
     var unitCountSeries: IntArray,
     var finalSampleRecorded: Boolean,
     var seriesRevision: Long,
+    private val sharedToSeriesCounter: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(0L),
 ) {
     val playerCount: Int get() = participantIds.size
     private val scratchArmyValue = LongArray(playerCount)
     private val scratchUnitCount = IntArray(playerCount)
     private var syncedRevision: Long = seriesRevision
+    val toSeriesCallCountForTest: Long
+        get() = sharedToSeriesCounter.get()
 
     fun participantIndex(playerId: String): Int = participantIndexById[playerId] ?: -1
 
@@ -131,6 +137,10 @@ internal class PostMatchTimelineTracker private constructor(
         val idx = participantIndexById[playerId] ?: return
         if (eliminatedAtStep[idx] < 0L) {
             eliminatedAtStep[idx] = stepIndex.coerceAtLeast(0L)
+            eliminatedIncomeCredits[idx] = cumulativeIncomeCredits[idx].roundToLong().coerceAtLeast(0L)
+            eliminatedKillValueCredits[idx] = cumulativeKillValueCredits[idx]
+            seriesRevision++
+            syncedRevision = seriesRevision
         }
     }
 
@@ -144,6 +154,8 @@ internal class PostMatchTimelineTracker private constructor(
             System.arraycopy(cumulativeIncomeCredits, 0, recycle.cumulativeIncomeCredits, 0, pCount)
             System.arraycopy(cumulativeKillValueCredits, 0, recycle.cumulativeKillValueCredits, 0, pCount)
             System.arraycopy(eliminatedAtStep, 0, recycle.eliminatedAtStep, 0, pCount)
+            System.arraycopy(eliminatedIncomeCredits, 0, recycle.eliminatedIncomeCredits, 0, pCount)
+            System.arraycopy(eliminatedKillValueCredits, 0, recycle.eliminatedKillValueCredits, 0, pCount)
             recycle.finalSampleRecorded = finalSampleRecorded
             if (recycle.syncedRevision != seriesRevision) {
                 recycle.ensureSampleCapacity(sampleCount)
@@ -171,6 +183,8 @@ internal class PostMatchTimelineTracker private constructor(
             cumulativeIncomeCredits = cumulativeIncomeCredits.copyOf(),
             cumulativeKillValueCredits = cumulativeKillValueCredits.copyOf(),
             eliminatedAtStep = eliminatedAtStep.copyOf(),
+            eliminatedIncomeCredits = eliminatedIncomeCredits.copyOf(),
+            eliminatedKillValueCredits = eliminatedKillValueCredits.copyOf(),
             sampleCount = sampleCount,
             sampleSteps = sampleSteps.copyOf(cap),
             sampleTimes = sampleTimes.copyOf(cap),
@@ -180,6 +194,7 @@ internal class PostMatchTimelineTracker private constructor(
             unitCountSeries = unitCountSeries.copyOf(flatCap),
             finalSampleRecorded = finalSampleRecorded,
             seriesRevision = seriesRevision,
+            sharedToSeriesCounter = sharedToSeriesCounter,
         )
         return copied
     }
@@ -210,6 +225,8 @@ internal class PostMatchTimelineTracker private constructor(
                 val stats = runtimeParticipants[participantIds[i]]
                 if (stats != null && stats.status == MatchPlayerStatus.ELIMINATED && eliminatedAtStep[i] < 0L) {
                     eliminatedAtStep[i] = (stats.eliminatedAtStep ?: stepIndex).coerceAtLeast(0L)
+                    eliminatedIncomeCredits[i] = cumulativeIncomeCredits[i].roundToLong().coerceAtLeast(0L)
+                    eliminatedKillValueCredits[i] = cumulativeKillValueCredits[i]
                 }
             }
         }
@@ -244,10 +261,18 @@ internal class PostMatchTimelineTracker private constructor(
         sampleTimes[writeIndex] = simTime.coerceAtLeast(0.0)
         val baseOffset = writeIndex * pCount
         for (i in 0 until pCount) {
-            incomeSeries[baseOffset + i] = cumulativeIncomeCredits[i].roundToLong().coerceAtLeast(0L)
-            armyValueSeries[baseOffset + i] = scratchArmyValue[i]
-            killValueSeries[baseOffset + i] = cumulativeKillValueCredits[i]
-            unitCountSeries[baseOffset + i] = scratchUnitCount[i]
+            val elimStep = eliminatedAtStep[i]
+            if (elimStep in 0L..stepIndex) {
+                incomeSeries[baseOffset + i] = eliminatedIncomeCredits[i]
+                armyValueSeries[baseOffset + i] = 0L
+                killValueSeries[baseOffset + i] = eliminatedKillValueCredits[i]
+                unitCountSeries[baseOffset + i] = 0
+            } else {
+                incomeSeries[baseOffset + i] = cumulativeIncomeCredits[i].roundToLong().coerceAtLeast(0L)
+                armyValueSeries[baseOffset + i] = scratchArmyValue[i]
+                killValueSeries[baseOffset + i] = cumulativeKillValueCredits[i]
+                unitCountSeries[baseOffset + i] = scratchUnitCount[i]
+            }
         }
         seriesRevision++
         syncedRevision = seriesRevision
@@ -257,14 +282,17 @@ internal class PostMatchTimelineTracker private constructor(
         scanState: StepState,
         map: com.rustedwarfare.reforge.core.content.MapDefinition,
     ) {
-        val activePz = map.playableZoneMask?.takeIf { !it.isFullOpen }
+        val effectiveMask = scanState.playableZoneMask ?: map.playableZoneMask
+        val activePz = effectiveMask?.takeIf { !it.isFullOpen }
+        val tw = map.tileWidth
+        val th = map.tileHeight
         val slots = scanState.slots
         for (cell in 0 until slots.limit) {
             val unit = slots[cell] ?: continue
             if (!unit.alive || unit.reclaimed || unit.attachment != null) continue
             val idx = participantIndexById[unit.ownerPlayerId] ?: continue
             if (eliminatedAtStep[idx] >= 0L) continue
-            if (activePz != null && PlayableZoneRuntime.isUnitDormant(unit, scanState.units, map)) continue
+            if (activePz != null && PlayableZoneRuntime.isUnitDormant(unit, scanState.units, activePz, tw, th)) continue
             scratchUnitCount[idx] += 1
             if (unit.definition.building == null || BuildingWork.isReady(unit)) {
                 scratchArmyValue[idx] += costTable.costOf(unit.typeId)
@@ -286,6 +314,7 @@ internal class PostMatchTimelineTracker private constructor(
     }
 
     fun toSeries(): MatchTimelineSeries {
+        sharedToSeriesCounter.incrementAndGet()
         val pCount = playerCount
         if (pCount == 0 || sampleCount == 0) return MatchTimelineSeries.EMPTY
         val samples = ArrayList<MatchTimelineSample>(sampleCount)
@@ -306,14 +335,26 @@ internal class PostMatchTimelineTracker private constructor(
             samples.add(MatchTimelineSample(sampleSteps[s], sampleTimes[s], pts))
         }
         val elimMap = LinkedHashMap<String, Long>(pCount)
+        val breakpointsMap = LinkedHashMap<String, PlayerEliminationBreakpoint>(pCount)
         for (i in 0 until pCount) {
-            if (eliminatedAtStep[i] >= 0L) elimMap[participantIds[i]] = eliminatedAtStep[i]
+            val elimStep = eliminatedAtStep[i]
+            if (elimStep >= 0L) {
+                val pid = participantIds[i]
+                elimMap[pid] = elimStep
+                breakpointsMap[pid] = PlayerEliminationBreakpoint(
+                    playerId = pid,
+                    stepIndex = elimStep,
+                    totalIncomeCredits = eliminatedIncomeCredits[i],
+                    killValueCredits = eliminatedKillValueCredits[i],
+                )
+            }
         }
         return MatchTimelineSeries(
             sampleIntervalSteps = SAMPLE_INTERVAL_STEPS,
             participantIds = participantIds.toList(),
             eliminatedAtSteps = elimMap,
             samples = samples,
+            eliminationBreakpoints = breakpointsMap,
         )
     }
 
@@ -337,6 +378,8 @@ internal class PostMatchTimelineTracker private constructor(
             }
             val kills = LongArray(ids.size)
             val elim = LongArray(ids.size) { -1L }
+            val elimInc = LongArray(ids.size)
+            val elimKill = LongArray(ids.size)
             val costTable = UnitCumulativeCostTable.build(scenario.unitDefinitions)
             return PostMatchTimelineTracker(
                 participantIds = ids,
@@ -345,6 +388,8 @@ internal class PostMatchTimelineTracker private constructor(
                 cumulativeIncomeCredits = income,
                 cumulativeKillValueCredits = kills,
                 eliminatedAtStep = elim,
+                eliminatedIncomeCredits = elimInc,
+                eliminatedKillValueCredits = elimKill,
                 sampleCount = 0,
                 sampleSteps = LongArray(INITIAL_SAMPLE_CAPACITY),
                 sampleTimes = DoubleArray(INITIAL_SAMPLE_CAPACITY),
@@ -371,6 +416,12 @@ internal class PostMatchTimelineTracker private constructor(
             killValueSeries: LongArray,
             unitCountSeries: IntArray,
             finalSampleRecorded: Boolean,
+            eliminatedIncomeCredits: LongArray = LongArray(participantIds.size) { idx ->
+                if (eliminatedAtStep[idx] >= 0L) cumulativeIncomeCredits[idx].roundToLong().coerceAtLeast(0L) else 0L
+            },
+            eliminatedKillValueCredits: LongArray = LongArray(participantIds.size) { idx ->
+                if (eliminatedAtStep[idx] >= 0L) cumulativeKillValueCredits[idx] else 0L
+            },
         ): PostMatchTimelineTracker {
             val indexMap = HashMap<String, Int>(participantIds.size * 2)
             for (i in participantIds.indices) indexMap[participantIds[i]] = i
@@ -381,6 +432,8 @@ internal class PostMatchTimelineTracker private constructor(
                 cumulativeIncomeCredits = cumulativeIncomeCredits,
                 cumulativeKillValueCredits = cumulativeKillValueCredits,
                 eliminatedAtStep = eliminatedAtStep,
+                eliminatedIncomeCredits = eliminatedIncomeCredits,
+                eliminatedKillValueCredits = eliminatedKillValueCredits,
                 sampleCount = sampleCount,
                 sampleSteps = sampleSteps,
                 sampleTimes = sampleTimes,

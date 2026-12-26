@@ -124,15 +124,30 @@ data class MatchTimelineSample(
     val players: List<PlayerTimelinePoint>,
 )
 
+data class PlayerEliminationBreakpoint(
+    val playerId: String,
+    val stepIndex: Long,
+    val totalIncomeCredits: Long,
+    val killValueCredits: Long,
+) {
+    fun valueFor(metric: MatchTimelineMetric): Long = when (metric) {
+        MatchTimelineMetric.TOTAL_INCOME -> totalIncomeCredits
+        MatchTimelineMetric.ARMY_VALUE -> 0L
+        MatchTimelineMetric.KILL_VALUE -> killValueCredits
+        MatchTimelineMetric.UNIT_COUNT -> 0L
+    }
+}
+
 /**
- * Authoritative 300-step (`5s`) 4-metric post-match / replay / pure-AI-spectator timeline series
- * (`ENG-P041-002`). Never injected into live mid-match [PlayerObservation].
+ * Authoritative 300-step (`5s`) 4-metric post-match / replay / pure-AI-spectator timeline series.
+ * Never injected into live mid-match [PlayerObservation].
  */
 data class MatchTimelineSeries(
     val sampleIntervalSteps: Long,
     val participantIds: List<String>,
     val eliminatedAtSteps: Map<String, Long>,
     val samples: List<MatchTimelineSample>,
+    val eliminationBreakpoints: Map<String, PlayerEliminationBreakpoint> = emptyMap(),
 ) {
     companion object {
         val EMPTY: MatchTimelineSeries = MatchTimelineSeries(
@@ -140,6 +155,7 @@ data class MatchTimelineSeries(
             participantIds = emptyList(),
             eliminatedAtSteps = emptyMap(),
             samples = emptyList(),
+            eliminationBreakpoints = emptyMap(),
         )
     }
 }

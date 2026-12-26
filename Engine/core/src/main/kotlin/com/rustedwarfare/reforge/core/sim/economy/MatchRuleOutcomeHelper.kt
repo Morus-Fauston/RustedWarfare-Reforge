@@ -22,6 +22,10 @@ internal object MatchRuleOutcomeHelper {
         stepIndex: Long,
         simTime: Double,
     ): Boolean {
+        val existing = state.matchRuntime
+        if (existing != null && existing.publishMatchOutcome && existing.outcomeKind != MatchOutcomeKind.ONGOING) {
+            return false
+        }
         val runtime = ensurePublishableMatchRuntime(state, scenario)
         val players = state.dynamicRules.resolveEffectivePlayers(scenario.players)
 
@@ -55,9 +59,7 @@ internal object MatchRuleOutcomeHelper {
                     }
                 }
                 for ((pid, stats) in runtime.participants) {
-                    if (pid in winnerIds) {
-                        stats.status = MatchPlayerStatus.ACTIVE
-                    } else if (stats.status == MatchPlayerStatus.ACTIVE) {
+                    if (pid !in winnerIds && stats.status == MatchPlayerStatus.ACTIVE) {
                         stats.status = MatchPlayerStatus.ELIMINATED
                         stats.eliminationReason = MatchEliminationReason.LOST_SURVIVAL_PIVOT
                         stats.eliminatedAtStep = stepIndex
@@ -83,10 +85,12 @@ internal object MatchRuleOutcomeHelper {
                 val loserIds = losers.mapTo(LinkedHashSet()) { it.playerId }
                 for (pid in loserIds) {
                     val stats = runtime.participants[pid] ?: continue
-                    stats.status = MatchPlayerStatus.ELIMINATED
-                    stats.eliminationReason = MatchEliminationReason.LOST_SURVIVAL_PIVOT
-                    stats.eliminatedAtStep = stepIndex
-                    state.matchTimeline?.recordEliminated(pid, stepIndex)
+                    if (stats.status == MatchPlayerStatus.ACTIVE) {
+                        stats.status = MatchPlayerStatus.ELIMINATED
+                        stats.eliminationReason = MatchEliminationReason.LOST_SURVIVAL_PIVOT
+                        stats.eliminatedAtStep = stepIndex
+                        state.matchTimeline?.recordEliminated(pid, stepIndex)
+                    }
                 }
                 val remaining = runtime.participants.values.filter { it.status == MatchPlayerStatus.ACTIVE }
                 if (remaining.isEmpty()) {

@@ -61,8 +61,12 @@ internal class MatchTimelineChartPanel(
 
     private var activeSession: SandboxSession? = null
     private var lastLoadedSession: SandboxSession? = null
+    private var lastLoadedReplayDriver: com.rustedwarfare.reforge.core.sim.replay.ReplayDriver? = null
+    private var lastLoadedViewerFlags: Int = Int.MIN_VALUE
+    private var lastLoadedViewerId: String? = null
     private var lastLoadedRevision: Long = Long.MIN_VALUE
-    private var lastLoadedStep: Long = Long.MIN_VALUE
+    internal var seriesReloadCountForTest: Long = 0L
+        private set
     private var highWaterSeries: MatchTimelineSeries = MatchTimelineSeries.EMPTY
     private var activeSeries: MatchTimelineSeries = MatchTimelineSeries.EMPTY
     private var language: UiLanguage = UiLanguage.ZH
@@ -234,8 +238,10 @@ internal class MatchTimelineChartPanel(
         activeSession = session
         if (session == null) {
             lastLoadedSession = null
+            lastLoadedReplayDriver = null
+            lastLoadedViewerFlags = Int.MIN_VALUE
+            lastLoadedViewerId = null
             lastLoadedRevision = Long.MIN_VALUE
-            lastLoadedStep = Long.MIN_VALUE
             highWaterSeries = MatchTimelineSeries.EMPTY
             activeSeries = MatchTimelineSeries.EMPTY
             hoveredSampleIndex = -1
@@ -244,18 +250,30 @@ internal class MatchTimelineChartPanel(
         val sessionChanged = session !== lastLoadedSession
         if (sessionChanged) {
             lastLoadedSession = session
+            lastLoadedReplayDriver = null
+            lastLoadedViewerFlags = Int.MIN_VALUE
+            lastLoadedViewerId = null
             lastLoadedRevision = Long.MIN_VALUE
-            lastLoadedStep = Long.MIN_VALUE
             highWaterSeries = MatchTimelineSeries.EMPTY
             activeSeries = MatchTimelineSeries.EMPTY
         }
+        val curDriver = session.replayController?.driver
+        val vFlags = packViewerScopeFlags(session)
+        val vId = session.spectatorViewPlayerId ?: session.localPlayerId
         val rev = session.matchTimelineRevision()
-        val step = session.observation.stepIndex
-        if (!sessionChanged && rev == lastLoadedRevision && step == lastLoadedStep) {
+        if (!sessionChanged &&
+            curDriver === lastLoadedReplayDriver &&
+            vFlags == lastLoadedViewerFlags &&
+            vId == lastLoadedViewerId &&
+            rev == lastLoadedRevision
+        ) {
             return
         }
+        lastLoadedReplayDriver = curDriver
+        lastLoadedViewerFlags = vFlags
+        lastLoadedViewerId = vId
         lastLoadedRevision = rev
-        lastLoadedStep = step
+        seriesReloadCountForTest++
         val fresh = session.observeMatchTimelineSeries()
         if (session.isReplaySession) {
             val freshMax = fresh.samples.lastOrNull()?.stepIndex ?: -1L
@@ -270,6 +288,15 @@ internal class MatchTimelineChartPanel(
         if (hoveredSampleIndex >= activeSeries.samples.size) {
             hoveredSampleIndex = activeSeries.samples.lastIndex
         }
+    }
+
+    private fun packViewerScopeFlags(session: SandboxSession): Int {
+        var bits = 0
+        if (session.isReplaySession) bits = bits or 1
+        if (session.isAllAiSpectator) bits = bits or 2
+        if (session.isMatchFinished) bits = bits or 4
+        if (session.isPostMatchFullMapReplay) bits = bits or 8
+        return bits
     }
 
     fun updateEmbedded(
@@ -330,8 +357,10 @@ internal class MatchTimelineChartPanel(
         activeDragPointer = -1
         hoveredSampleIndex = -1
         lastLoadedSession = null
+        lastLoadedReplayDriver = null
+        lastLoadedViewerFlags = Int.MIN_VALUE
+        lastLoadedViewerId = null
         lastLoadedRevision = Long.MIN_VALUE
-        lastLoadedStep = Long.MIN_VALUE
         highWaterSeries = MatchTimelineSeries.EMPTY
         panelRect.set(0f, 0f, 0f, 0f)
         plotRect.set(0f, 0f, 0f, 0f)
@@ -560,14 +589,14 @@ internal class MatchTimelineChartPanel(
         val ids = activeSeries.participantIds
         for ((pIdx, pid) in ids.withIndex()) {
             val seatCol = session.renderResources.playerColor(pid)
+            val plotPoints = buildPlayerPlotPoints(activeSeries, pIdx, metric)
             var prevX = 0f
             var prevY = 0f
-            for (sIdx in samples.indices) {
-                val sample = samples[sIdx]
-                val pt = sample.players.getOrNull(pIdx) ?: continue
-                val cx = xForStep(sample.stepIndex)
-                val cy = yForVal(pt.valueFor(metric))
-                if (sIdx > 0) {
+            for (ptIdx in plotPoints.indices) {
+                val (ptStep, ptVal) = plotPoints[ptIdx]
+                val cx = xForStep(ptStep)
+                val cy = yForVal(ptVal)
+                if (ptIdx > 0) {
                     drawBatchedSegment(batch, white, prevX, prevY, cx, cy, LINE_THICKNESS, seatCol, alpha)
                 }
                 if (samples.size <= 32) {
@@ -577,16 +606,13 @@ internal class MatchTimelineChartPanel(
                 prevY = cy
             }
 
-            // Elimination anchor marker ("×" cross) interpolated linearly onto the polyline segment
-            val elimStep = activeSeries.eliminatedAtSteps[pid]
-            if (elimStep != null && elimStep in minStep..maxStep) {
-                val interpVal = interpolateSeriesValue(samples, pIdx, metric, elimStep)
-                if (interpVal != null) {
-                    val ex = xForStep(elimStep)
-                    val ey = yForVal(interpVal)
-                    drawCrossMarker(batch, white, ex, ey, 4.5f, colors.foe, alpha)
-                    drawCrossMarker(batch, white, ex, ey, 3.0f, seatCol, alpha)
-                }
+            // Exact elimination step-function breakpoint marker ("×" cross)
+            val markerPt = resolveEliminationMarkerPoint(activeSeries, pIdx, metric)
+            if (markerPt != null) {
+                val ex = xForStep(markerPt.first)
+                val ey = yForVal(markerPt.second)
+                drawCrossMarker(batch, white, ex, ey, 4.5f, colors.foe, alpha)
+                drawCrossMarker(batch, white, ex, ey, 3.0f, seatCol, alpha)
             }
         }
 
@@ -687,39 +713,89 @@ internal class MatchTimelineChartPanel(
         drawBatchedSegment(batch, white, cx - halfLen, cy + halfLen, cx + halfLen, cy - halfLen, 1.8f, color, alpha)
     }
 
-    private fun interpolateSeriesValue(
-        samples: List<MatchTimelineSample>,
-        playerIndex: Int,
-        metric: MatchTimelineMetric,
-        step: Long,
-    ): Long? {
-        if (samples.isEmpty()) return null
-        if (samples.size == 1 || step <= samples.first().stepIndex) {
-            return samples.first().players.getOrNull(playerIndex)?.valueFor(metric)
-        }
-        if (step >= samples.last().stepIndex) {
-            return samples.last().players.getOrNull(playerIndex)?.valueFor(metric)
-        }
-        for (i in 1 until samples.size) {
-            val right = samples[i]
-            if (right.stepIndex >= step) {
-                val left = samples[i - 1]
-                val v0 = left.players.getOrNull(playerIndex)?.valueFor(metric) ?: return null
-                val v1 = right.players.getOrNull(playerIndex)?.valueFor(metric) ?: return null
-                val span = (right.stepIndex - left.stepIndex).coerceAtLeast(1L).toDouble()
-                val t = ((step - left.stepIndex).toDouble() / span).coerceIn(0.0, 1.0)
-                return (v0 + (v1 - v0) * t).toLong()
-            }
-        }
-        return samples.last().players.getOrNull(playerIndex)?.valueFor(metric)
-    }
-
     private fun commandFont(): BitmapFont = fontsProvider()?.command ?: fontsProvider()?.body ?: fallbackFontProvider()
     private fun smallFont(): BitmapFont = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
     private fun monoFont(): BitmapFont = fontsProvider()?.countMono ?: smallFont()
 
     companion object {
         private const val LINE_THICKNESS: Float = 2.2f
+
+        internal fun resolveEliminationValue(
+            series: MatchTimelineSeries,
+            playerIndex: Int,
+            playerId: String,
+            metric: MatchTimelineMetric,
+        ): Long? {
+            val elimStep = series.eliminatedAtSteps[playerId] ?: return null
+            val bp = series.eliminationBreakpoints[playerId]
+            if (bp != null) return bp.valueFor(metric)
+            if (metric == MatchTimelineMetric.ARMY_VALUE || metric == MatchTimelineMetric.UNIT_COUNT) return 0L
+            val postSample = series.samples.firstOrNull { it.stepIndex >= elimStep } ?: series.samples.lastOrNull()
+            return postSample?.players?.getOrNull(playerIndex)?.valueFor(metric)
+        }
+
+        internal fun resolveEliminationMarkerPoint(
+            series: MatchTimelineSeries,
+            playerIndex: Int,
+            metric: MatchTimelineMetric,
+        ): Pair<Long, Long>? {
+            val samples = series.samples
+            if (samples.isEmpty()) return null
+            val pid = series.participantIds.getOrNull(playerIndex) ?: return null
+            val elimStep = series.eliminatedAtSteps[pid] ?: return null
+            val minStep = samples.first().stepIndex
+            val maxStep = samples.last().stepIndex
+            if (elimStep !in minStep..maxStep) return null
+            val elimVal = resolveEliminationValue(series, playerIndex, pid, metric) ?: return null
+            return elimStep to elimVal
+        }
+
+        internal fun buildPlayerPlotPoints(
+            series: MatchTimelineSeries,
+            playerIndex: Int,
+            metric: MatchTimelineMetric,
+        ): List<Pair<Long, Long>> {
+            val samples = series.samples
+            if (samples.isEmpty()) return emptyList()
+            val pid = series.participantIds.getOrNull(playerIndex) ?: return emptyList()
+            val elimStep = series.eliminatedAtSteps[pid]
+            val elimVal = if (elimStep != null) resolveEliminationValue(series, playerIndex, pid, metric) else null
+            val out = ArrayList<Pair<Long, Long>>(samples.size + 2)
+            var breakpointInserted = false
+            var lastPreElimVal: Long? = null
+            for (s in samples) {
+                val pt = s.players.getOrNull(playerIndex) ?: continue
+                val rawVal = pt.valueFor(metric)
+                if (elimStep == null || elimVal == null || s.stepIndex < elimStep) {
+                    out.add(s.stepIndex to rawVal)
+                    lastPreElimVal = rawVal
+                } else {
+                    if (!breakpointInserted) {
+                        val preVal = lastPreElimVal
+                        if (preVal != null && preVal != elimVal) {
+                            out.add(elimStep to preVal)
+                        }
+                        out.add(elimStep to elimVal)
+                        breakpointInserted = true
+                    }
+                    if (s.stepIndex > elimStep) {
+                        out.add(s.stepIndex to elimVal)
+                    }
+                }
+            }
+            if (elimStep != null && elimVal != null && !breakpointInserted) {
+                val minStep = samples.first().stepIndex
+                val maxStep = samples.last().stepIndex
+                if (elimStep in minStep..maxStep) {
+                    val preVal = lastPreElimVal
+                    if (preVal != null && preVal != elimVal) {
+                        out.add(elimStep to preVal)
+                    }
+                    out.add(elimStep to elimVal)
+                }
+            }
+            return out
+        }
 
         internal fun metricLabel(metric: MatchTimelineMetric, lang: UiLanguage): String = when (metric) {
             MatchTimelineMetric.TOTAL_INCOME -> UiStrings.get("timeline.metric.income", lang)

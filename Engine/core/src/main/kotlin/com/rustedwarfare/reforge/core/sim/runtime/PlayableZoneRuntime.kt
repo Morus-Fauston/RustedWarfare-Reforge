@@ -53,24 +53,31 @@ internal object PlayableZoneRuntime {
         unit: MutableUnit,
         units: Map<String, MutableUnit>,
         map: MapDefinition,
+    ): Boolean = isUnitDormant(unit, units, map.playableZoneMask, map.tileWidth, map.tileHeight)
+
+    fun isUnitDormant(
+        unit: MutableUnit,
+        units: Map<String, MutableUnit>,
+        mask: PlayableZoneMask?,
+        tileWidth: Int,
+        tileHeight: Int,
     ): Boolean {
-        val mask = map.playableZoneMask ?: return false
-        if (mask.isFullOpen) return false
+        if (mask == null || mask.isFullOpen) return false
         val attachment = unit.attachment
         if (attachment != null) {
             val parent = units[attachment.parentId]
             if (parent != null) {
-                return !mask.isPlayableWorldPoint(parent.position.x, parent.position.y, map.tileWidth, map.tileHeight)
-            }
+                return !mask.isPlayableWorldPoint(parent.position.x, parent.position.y, tileWidth, tileHeight)
+             }
         }
         val carriedBy = unit.carriedBy
         if (carriedBy != null) {
             val carrier = units[carriedBy]
             if (carrier != null) {
-                return !mask.isPlayableWorldPoint(carrier.position.x, carrier.position.y, map.tileWidth, map.tileHeight)
+                return !mask.isPlayableWorldPoint(carrier.position.x, carrier.position.y, tileWidth, tileHeight)
             }
         }
-        return !mask.isPlayableWorldPoint(unit.position.x, unit.position.y, map.tileWidth, map.tileHeight)
+        return !mask.isPlayableWorldPoint(unit.position.x, unit.position.y, tileWidth, tileHeight)
     }
 
     fun isUnitDormant(unit: MutableUnit, map: MapDefinition): Boolean {
