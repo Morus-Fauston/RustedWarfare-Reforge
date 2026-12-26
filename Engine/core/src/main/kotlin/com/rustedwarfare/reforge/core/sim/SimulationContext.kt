@@ -771,6 +771,7 @@ class SimulationContext internal constructor(
             }
             closed = false
             stepIndex = 0
+            steps.current.firstCommittedStep = -1L
             simulationTime = 0.0
             hasAdvanced = false
             revision = 0
@@ -799,6 +800,7 @@ class SimulationContext internal constructor(
                 MissileTargetIndex.initial(normalizedScenario.map, orderedUnits()) else null
             closed = false
             stepIndex = 0
+            steps.current.firstCommittedStep = -1L
             simulationTime = 0.0
             hasAdvanced = false
             revision = 0
@@ -892,6 +894,9 @@ class SimulationContext internal constructor(
         forkedState.spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         forkedState.spatialIndex.teamByPlayerId =
             forkedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        if (forkedState.hasAdvanced && forkedState.firstCommittedStep < 0L) {
+            forkedState.firstCommittedStep = forkedState.stepIndex
+        }
         steps.installState(forkedState)
         val preservedMask = forkedState.playableZoneMask
         subWorldCoordinator.installSingleWorld(forkedScenario)

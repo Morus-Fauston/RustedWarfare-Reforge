@@ -766,10 +766,29 @@ private fun StateReader.readMatchTimeline(
         require(it in 0..200_000) { "Invalid timeline sampleCount: $it" }
         require(it.toLong() * pCount.coerceAtLeast(1) <= 250_000L) { "Timeline cell count exceeds safety bound: $it x $pCount" }
     }
+    val expectedOpeningStep = if (state.hasAdvanced) {
+        state.firstCommittedStep.also {
+            require(it in 0L..authoritativeStep) {
+                "Invalid ledger firstCommittedStep $it for authoritative stepIndex $authoritativeStep"
+            }
+        }
+    } else {
+        -1L
+    }
+    val preAdvanceFinishedAtZero = state.hasAdvanced &&
+        isMatchFinished &&
+        runtime.finishedAtStep == 0L &&
+        expectedOpeningStep > 0L
     if (pCount == 0) {
         require(sCount == 0) { "Zero-participant match cannot contain timeline samples: $sCount" }
     } else if (state.hasAdvanced) {
-        require(sCount >= 1) { "Advanced checkpoint must contain at least step-0 timeline sample" }
+        if (preAdvanceFinishedAtZero) {
+            require(sCount >= 2) {
+                "Pre-advance step-0 finish followed by firstCommittedStep=$expectedOpeningStep requires opening samples [0, $expectedOpeningStep]"
+            }
+        } else {
+            require(sCount >= 1) { "Advanced checkpoint must contain opening timeline sample" }
+        }
     }
     val cap = maxOf(sCount, 128)
     val steps = LongArray(cap)
@@ -788,9 +807,21 @@ private fun StateReader.readMatchTimeline(
                 "Future timeline sample step $it exceeds checkpoint authoritative stepIndex $authoritativeStep"
             }
         }
-        if (s == 0 && state.hasAdvanced) {
-            require(st <= com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker.SAMPLE_INTERVAL_STEPS) {
-                "Initial timeline sample step must lie within opening interval, got $st"
+        if (state.hasAdvanced) {
+            if (preAdvanceFinishedAtZero) {
+                if (s == 0) {
+                    require(st == 0L) {
+                        "Pre-advance step-0 finish must carry initial timeline sample at step 0, got $st"
+                    }
+                } else if (s == 1) {
+                    require(st == expectedOpeningStep) {
+                        "Second timeline sample after pre-advance finish must match ledger firstCommittedStep $expectedOpeningStep, got $st"
+                    }
+                }
+            } else if (s == 0) {
+                require(st == expectedOpeningStep) {
+                    "Initial timeline sample step $st must match ledger firstCommittedStep $expectedOpeningStep"
+                }
             }
         }
         prevStep = st

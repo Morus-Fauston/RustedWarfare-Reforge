@@ -106,6 +106,17 @@ class ReplayDriver private constructor(
     val isFailed: Boolean get() = failed
     private val catchupCapturedAnchors = ArrayDeque<ReplayHotAnchor>()
     val capturedHotAnchors: List<ReplayHotAnchor> get() = catchupCapturedAnchors.toList()
+
+    /**
+     * Atomically drains and returns all hot anchors collected during catch-up so ownership
+     * transfers to the caller's bounded cache without retaining duplicate snapshots in this driver.
+     */
+    fun drainCapturedHotAnchors(): List<ReplayHotAnchor> {
+        if (catchupCapturedAnchors.isEmpty()) return emptyList()
+        val drained = catchupCapturedAnchors.toList()
+        catchupCapturedAnchors.clear()
+        return drained
+    }
     private var failed = false
     private var cursor = 0
     private val replayGroups = ArrayList<GroupMoveRequest>()
@@ -381,7 +392,10 @@ class ReplayDriver private constructor(
         require(expected == results.map { it is ActionResult.Accepted })
     }
 
-    override fun close() = host.close()
+    override fun close() {
+        catchupCapturedAnchors.clear()
+        host.close()
+    }
 }
 
 class ReplayFailure(step: Long, cause: Exception) : IllegalArgumentException("Invalid replay at step $step", cause)

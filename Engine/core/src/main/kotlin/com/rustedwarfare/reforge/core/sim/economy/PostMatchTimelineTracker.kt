@@ -206,7 +206,10 @@ internal class PostMatchTimelineTracker private constructor(
         isFinishedNow: Boolean,
     ) {
         if (playerCount == 0) return
-        val dueBySchedule = sampleCount == 0 || stepIndex == 0L || (stepIndex > 0L && stepIndex % SAMPLE_INTERVAL_STEPS == 0L)
+        val openingStep = state.firstCommittedStep
+        val dueBySchedule = sampleCount == 0 ||
+            (openingStep >= 0L && stepIndex == openingStep) ||
+            (stepIndex > 0L && stepIndex % SAMPLE_INTERVAL_STEPS == 0L)
         val dueByFinish = isFinishedNow && !finalSampleRecorded
         if (!dueBySchedule && !dueByFinish) return
         recordSample(state, rootScenario, stepIndex, simTime)

@@ -77,6 +77,12 @@ internal class ReplayPlaybackController(
     // Access-ordered LRU cache of up to 6 in-memory hot checkpoints captured at 900-step multiples.
     private val hotAnchors = LinkedHashMap<Long, ReplayHotAnchor>(hotAnchorCapacity * 2, 0.75f, true)
 
+    init {
+        for (captured in initialDriver.drainCapturedHotAnchors()) {
+            insertHotAnchor(captured)
+        }
+    }
+
     var isScrubbing: Boolean = false
         private set
     var scrubPreviewStep: Long = currentStep
@@ -96,6 +102,8 @@ internal class ReplayPlaybackController(
     fun hotAnchorSteps(): List<Long> = hotAnchors.keys.toList()
 
     fun hotAnchorCount(): Int = hotAnchors.size
+
+    internal fun retainedHotAnchorsForTest(): Collection<ReplayHotAnchor> = hotAnchors.values
 
     fun selectSpeed(next: ReplaySpeed) {
         if (speed != next) {
@@ -250,7 +258,7 @@ internal class ReplayPlaybackController(
                         )
                     }.getOrNull()
                     if (recovered != null) {
-                        for (captured in recovered.capturedHotAnchors) insertHotAnchor(captured)
+                        for (captured in recovered.drainCapturedHotAnchors()) insertHotAnchor(captured)
                         driver = recovered
                         runCatching { broken.close() }
                     }
@@ -276,7 +284,7 @@ internal class ReplayPlaybackController(
             cancelScrub()
             throw failure
         }
-        for (captured in nextDriver.capturedHotAnchors) {
+        for (captured in nextDriver.drainCapturedHotAnchors()) {
             insertHotAnchor(captured)
         }
         driver = nextDriver

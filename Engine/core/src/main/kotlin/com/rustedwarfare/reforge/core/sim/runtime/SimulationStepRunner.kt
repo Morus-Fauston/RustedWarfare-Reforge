@@ -178,32 +178,14 @@ internal class SimulationStepRunner(
                 candidate.state.cohortMissions.reconcileStep(candidate.state)
                 SubWorldStateMount.syncFrom(candidate.state, slot)
             }
-            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
-            context.scriptBus.onPostPhysicsPreMailbox(context, rootScenario, step.stepIndex)
-            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, rootScenario)
-            val settlement = EndOfTickTransferMailbox.settleAll(
+            val endSettlement = SimulationStepEndSettlement.settleMultiWorldPostPhysics(
                 context = context,
-                state = candidate.state,
+                candidate = candidate,
                 rootScenario = rootScenario,
-                currentStep = step.stepIndex,
-                planningRollback = candidate.planningRollback,
+                swMap = swMap,
+                step = step,
             )
-            candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
-            val zoneAffectedWorlds = PlayableZoneRuntime.settlePendingMutations(context, candidate.state, rootScenario)
-            val tileAffectedWorlds = com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
-                context, candidate.state, rootScenario,
-            )
-            context.scriptBus.onPostMailboxSettlement(context, rootScenario, settlement.arrivals, step.stepIndex)
-            val allReStageWorlds = LinkedHashSet<String>(
-                settlement.affectedWorldIds.size + zoneAffectedWorlds.size + tileAffectedWorlds.size,
-            )
-            allReStageWorlds.addAll(settlement.affectedWorldIds)
-            allReStageWorlds.addAll(zoneAffectedWorlds)
-            allReStageWorlds.addAll(tileAffectedWorlds)
-            if (rootScenario.compiledScript != null) {
-                for (sw in rootScenario.subWorlds) if (swMap[sw.worldId]?.awake == true) allReStageWorlds.add(sw.worldId)
-            }
-            for (affectedWid in allReStageWorlds) {
+            for (affectedWid in endSettlement.reStageWorldIds) {
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
                 val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
@@ -264,7 +246,7 @@ internal class SimulationStepRunner(
             candidate.state.pendingTransfers.isNotEmpty()
         ) {
             if (!hasScript) EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
-            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(candidate.state, effectiveScenario)
+            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(context, candidate.state, effectiveScenario)
             val settlement = EndOfTickTransferMailbox.settleAll(
                 context = context,
                 state = candidate.state,
