@@ -59,7 +59,17 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
         private const val P2_ELIMINATE_STEP: Long = 932L
         private const val END_STEP: Long = 938L
         private const val SLOT_ID: String = "slot-1"
-        private const val ENGINE_VER: String = "v0.11.25"
+        private val ENGINE_VER: String by lazy {
+            val refFile = sequenceOf(Paths.get(""), Paths.get(".."), Paths.get("../.."))
+                .map {
+                    it.toAbsolutePath().normalize()
+                        .resolve("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/ReforgeVersion.kt")
+                }
+                .first { Files.isRegularFile(it) }
+            val text = String(Files.readAllBytes(refFile), StandardCharsets.UTF_8)
+            Regex("""DISPLAY_VERSION\s*:\s*String\s*=\s*"([^"]+)"""").find(text)?.groupValues?.get(1)
+                ?: error("Missing DISPLAY_VERSION in $refFile")
+        }
 
         private val COORD_MODEL = CoordinateModel(
             "public.coordinate.v1", "2d", "x-right", "y-down", "top-left", "world-unit", "double", "ieee754-binary64",

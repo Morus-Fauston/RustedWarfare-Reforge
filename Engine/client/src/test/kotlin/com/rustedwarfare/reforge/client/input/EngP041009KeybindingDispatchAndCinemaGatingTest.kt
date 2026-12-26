@@ -42,7 +42,27 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
             add("white", TextureRegion(), TextureRegion::class.java)
             add("white", com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable(), com.badlogic.gdx.scenes.scene2d.utils.Drawable::class.java)
         }
-        val font = BitmapFont(BitmapFont.BitmapFontData(), GdxArray.with(TextureRegion()), true)
+        val font = BitmapFont(BitmapFont.BitmapFontData(), GdxArray.with(TextureRegion()), true).apply {
+            data.missingGlyph = BitmapFont.Glyph().apply {
+                id = '?'.code
+                width = 8
+                height = 12
+                xadvance = 8
+                page = 0
+            }
+            for (code in 32..126) {
+                data.setGlyph(
+                    code,
+                    BitmapFont.Glyph().apply {
+                        id = code
+                        width = 8
+                        height = 12
+                        xadvance = 8
+                        page = 0
+                    },
+                )
+            }
+        }
         val noJniCamera = object : OrthographicCamera() {
             override fun update() = Unit
             override fun update(updateFrustum: Boolean) = Unit
@@ -232,6 +252,7 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
             }
             override fun openCommandConsole(generation: Long, swallowKeyTyped: Boolean) {
                 consoleOpenState = true
+                if (swallowKeyTyped) routerRef?.swallowNextSlashTyped = true
             }
             override fun closeCommandConsole(generation: Long) {
                 consoleOpenState = false
@@ -274,12 +295,14 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
             override fun notifyHudDirty() = Unit
         }
 
+        private var routerRef: InGameShortcutRouter? = null
+
         val router = InGameShortcutRouter(
             host = host,
             altPressedProvider = { Input.Keys.ALT_LEFT in heldPhysicalKeys || Input.Keys.ALT_RIGHT in heldPhysicalKeys },
             ctrlPressedProvider = { Input.Keys.CONTROL_LEFT in heldPhysicalKeys || Input.Keys.CONTROL_RIGHT in heldPhysicalKeys },
             shiftPressedProvider = { Input.Keys.SHIFT_LEFT in heldPhysicalKeys || Input.Keys.SHIFT_RIGHT in heldPhysicalKeys },
-        )
+        ).also { routerRef = it }
 
         val preStage = router.createPreStageInputProcessor(
             viewport = stage.viewport as ScreenViewport,
@@ -293,6 +316,32 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
         )
 
         val multiplexer = InputMultiplexer(preStage, stage, mapInput)
+
+        fun <T> withHeadlessInput(block: () -> T): T = withHeadlessGdx {
+            val prevInput = com.badlogic.gdx.Gdx.input
+            com.badlogic.gdx.Gdx.input = java.lang.reflect.Proxy.newProxyInstance(
+                Input::class.java.classLoader,
+                arrayOf(Input::class.java),
+            ) { _, method, args ->
+                if (method.name == "isKeyPressed" && args != null && args.isNotEmpty()) {
+                    (args[0] as Int) in heldPhysicalKeys
+                } else {
+                    when (method.returnType) {
+                        Boolean::class.javaPrimitiveType -> false
+                        Int::class.javaPrimitiveType -> 0
+                        Long::class.javaPrimitiveType -> 0L
+                        Float::class.javaPrimitiveType -> 0f
+                        Double::class.javaPrimitiveType -> 0.0
+                        else -> null
+                    }
+                }
+            } as Input
+            try {
+                block()
+            } finally {
+                com.badlogic.gdx.Gdx.input = prevInput
+            }
+        }
 
         fun pressKey(keycode: Int): Boolean = withHeadlessGdx {
             heldPhysicalKeys.add(keycode)
@@ -326,6 +375,7 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 allowEdgeScroll = false,
                 keyBindings = bindings,
                 suppressReplayBoundKeys = session.isReplaySession,
+                isPanKeySuppressed = router::isPanKeySuppressed,
             )
 
         fun close() {
@@ -863,6 +913,145 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
         } finally {
             skin.dispose()
             font.dispose()
+        }
+    }
+
+    @Test
+    fun `releasing modifier while keeping bound arrow held produces zero camera pan and slash rebind preempts console`() {
+        val loaded = buildPlayableScenario()
+        val combatType = loaded.unitDefinitions.entries.first { (_, d) ->
+            d.movement.type == MovementType.LAND && d.combat != null
+        }.key
+        SandboxSession(loaded, ClientEvidence.NONE, SandboxOptions(deploymentEnabled = true)).use { session ->
+            session.submitSandboxBatch(
+                SandboxCommand.SpawnBatch(
+                    listOf(
+                        SandboxCommand.Deployment("u_main", SandboxCommand.Spawn(combatType, Position(220.0, 220.0), "p1")),
+                    ),
+                ),
+            )
+            session.tick()
+            val h = MultiplexerHarness(session, development = true)
+            try {
+                val unit = session.observation.units.first { it.ownerPlayerId == "p1" && it.typeId == combatType }
+                session.selectBox(
+                    Position(unit.position.x - 14.0, unit.position.y - 14.0),
+                    Position(unit.position.x + 14.0, unit.position.y + 14.0),
+                )
+
+                // 1) Bind ATTACK_MOVE to Shift+RIGHT while CAMERA_RIGHT stays on unmodified RIGHT:
+                // Press Shift, press RIGHT, then release ONLY Shift while keeping RIGHT physically held for 10 frames!
+                h.bindings = (KeyBindings.DEFAULT.rebind(
+                    KeyBindAction.ATTACK_MOVE,
+                    KeyChord(Input.Keys.RIGHT, shift = true),
+                    swapOnConflict = true,
+                ) as KeyRebindResult.Applied).bindings
+                h.pressKey(Input.Keys.SHIFT_LEFT)
+                h.pressKey(Input.Keys.RIGHT)
+                assertTrue(h.mapInput.attackMoveMode, "Shift+RIGHT must trigger ATTACK_MOVE")
+                h.releaseKey(Input.Keys.SHIFT_LEFT)
+                repeat(10) { frameIdx ->
+                    val (dx, dy) = h.pollCameraPan()
+                    assertEquals(0.0, dx, 1e-9, "Frame $frameIdx after releasing Shift while holding RIGHT must produce 0 pan")
+                    assertEquals(0.0, dy, 1e-9)
+                }
+                // Releasing RIGHT and pressing bare RIGHT fresh must restore normal camera pan!
+                h.releaseKey(Input.Keys.RIGHT)
+                h.mapInput.cancel()
+                h.pressKey(Input.Keys.RIGHT)
+                val (freshDx, _) = h.pollCameraPan()
+                h.releaseKey(Input.Keys.RIGHT)
+                assertTrue(freshDx < 0.0, "Fresh bare RIGHT press must pan camera right normally")
+
+                // Consecutive unmodified ESCAPE presses without keyUp still pop modes cleanly
+                h.mapInput.beginAttackMove()
+                assertTrue(h.mapInput.attackMoveMode)
+                withHeadlessGdx { h.multiplexer.keyDown(Input.Keys.ESCAPE) }
+                assertFalse(h.mapInput.attackMoveMode)
+                withHeadlessGdx { h.multiplexer.keyDown(Input.Keys.ESCAPE) }
+                assertTrue(h.menuOpenState)
+                withHeadlessGdx { h.multiplexer.keyDown(Input.Keys.ESCAPE) }
+                assertFalse(h.menuOpenState)
+
+                // 2) Developer mode + deploymentEnabled: default '/' opens console, but binding STOP to '/' preempts console across keyDown + keyTyped!
+                h.bindings = KeyBindings.DEFAULT
+                withHeadlessGdx {
+                    h.multiplexer.keyDown(Input.Keys.SLASH)
+                    h.multiplexer.keyTyped('/')
+                    h.multiplexer.keyUp(Input.Keys.SLASH)
+                }
+                assertTrue(h.consoleOpenState, "Unbound '/' in developer mode must still open sandbox console")
+                h.tapKey(Input.Keys.ESCAPE)
+                assertFalse(h.consoleOpenState)
+
+                h.bindings = (KeyBindings.DEFAULT.rebind(
+                    KeyBindAction.STOP,
+                    KeyChord(Input.Keys.SLASH),
+                    swapOnConflict = true,
+                ) as KeyRebindResult.Applied).bindings
+                h.mapInput.beginAttackMove()
+                assertTrue(h.mapInput.attackMoveMode)
+                withHeadlessGdx {
+                    h.multiplexer.keyDown(Input.Keys.SLASH)
+                    h.multiplexer.keyTyped('/')
+                    h.multiplexer.keyUp(Input.Keys.SLASH)
+                }
+                assertFalse(h.consoleOpenState, "'/' bound to STOP must NEVER open developer console on keyDown or keyTyped")
+                assertFalse(h.mapInput.attackMoveMode, "'/' bound to STOP must dispatch STOP and cancel target mode")
+                withHeadlessGdx { h.multiplexer.keyTyped('/') }
+                assertFalse(h.consoleOpenState, "Standalone keyTyped('/') must also respect explicit '/' binding")
+
+                // 3) While STOP is bound to '/', typing '/' inside an open sandbox console OR any focused Stage TextField
+                //    (including in-match settings path field) MUST NOT be swallowed, and Ctrl+/ without keyTyped leaves zero stale flag!
+                if (!h.commandField.hasParent()) {
+                    h.stage.addActor(h.commandField)
+                }
+                h.consoleOpenState = true
+                h.commandField.text = ""
+                h.stage.keyboardFocus = h.commandField
+                h.withHeadlessInput {
+                    h.multiplexer.keyDown(Input.Keys.SLASH)
+                    h.multiplexer.keyTyped('/')
+                    h.multiplexer.keyUp(Input.Keys.SLASH)
+                }
+                assertEquals("/", h.commandField.text, "Open sandbox console TextField must receive '/' even when STOP is bound to '/'")
+
+                h.consoleOpenState = false
+                h.settingsOpenState = true
+                h.commandField.text = "D:"
+                h.commandField.cursorPosition = 2
+                h.stage.keyboardFocus = h.commandField
+                h.withHeadlessInput {
+                    h.multiplexer.keyDown(Input.Keys.SLASH)
+                    h.multiplexer.keyTyped('/')
+                    h.multiplexer.keyUp(Input.Keys.SLASH)
+                }
+                assertEquals("D:/", h.commandField.text, "Focused settings TextField must receive '/' even when STOP is bound to '/'")
+                h.settingsOpenState = false
+                h.stage.keyboardFocus = null
+
+                // Bind STOP to Ctrl+/ (no keyTyped generated by OS on Ctrl+/), press & release Ctrl+/, then type '/' into focused TextField!
+                h.bindings = (KeyBindings.DEFAULT.rebind(
+                    KeyBindAction.STOP,
+                    KeyChord(Input.Keys.SLASH, ctrl = true),
+                    swapOnConflict = true,
+                ) as KeyRebindResult.Applied).bindings
+                h.pressKey(Input.Keys.CONTROL_LEFT)
+                h.pressKey(Input.Keys.SLASH)
+                h.releaseKey(Input.Keys.SLASH)
+                h.releaseKey(Input.Keys.CONTROL_LEFT)
+                h.consoleOpenState = true
+                h.commandField.text = ""
+                h.stage.keyboardFocus = h.commandField
+                h.withHeadlessInput {
+                    h.multiplexer.keyDown(Input.Keys.SLASH)
+                    h.multiplexer.keyTyped('/')
+                    h.multiplexer.keyUp(Input.Keys.SLASH)
+                }
+                assertEquals("/", h.commandField.text, "Ctrl+/ without keyTyped must clear swallowNextSlashTyped on keyUp so subsequent '/' is typed")
+            } finally {
+                h.close()
+            }
         }
     }
 }

@@ -657,4 +657,136 @@ class EngP041004BgmStreamingAndLifecycleTest {
             assertFalse(ctrl.hasOpenStreams)
         }
     }
+
+    @Test
+    fun duckingPreservesProgressAcrossMultiTrackRotationsAndResumeConsumesQueuedCompletionsFirst() {
+        val multiManifest = ResourceBgmManifest.read(
+            """
+            {
+              "formatVersion": 1,
+              "slots": {
+                "shell": [],
+                "match": [
+                  { "id": "test:bgm/m1", "file": "m1.ogg", "gain": 1.0 },
+                  { "id": "test:bgm/m2", "file": "m2.ogg", "gain": 1.0 },
+                  { "id": "test:bgm/m3", "file": "m3.ogg", "gain": 1.0 },
+                  { "id": "test:bgm/m4", "file": "m4.ogg", "gain": 1.0 }
+                ],
+                "settlementVictory": [],
+                "settlementDefeat": []
+              }
+            }
+            """.trimIndent().toByteArray(Charsets.UTF_8),
+            "bgm.json",
+        )
+        val multiCatalog = ResourceBgmComposer.compose(
+            listOf(ResourceBgmComposer.Layer("test:multi", multiManifest) { BgmAudioSource.Classpath("bgm-test/$it") }),
+        )
+
+        // 1) Natural multi-track rotations at 0.2s, 0.6s, 1.0s (and all three in one settlement) must NOT reset duckRamp elapsed!
+        for (switchSteps in listOf(setOf(1), setOf(3), setOf(5), setOf(1, 3, 5))) {
+            val opened = ArrayList<FakePlaybackMusic>()
+            ClientBgmController(
+                musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(opened::add) },
+                crossfadeSeconds = 1.2f,
+                settlementDuckFactor = 0.55f,
+            ).use { ctrl ->
+                ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f))
+                ctrl.setScene(BgmScene.MATCH)
+                ctrl.applyCatalog(multiCatalog)
+                assertEquals("test:bgm/m1", ctrl.activeTrack?.id?.value)
+
+                ctrl.setScene(BgmScene.SETTLEMENT_VICTORY)
+                for (step in 1..6) {
+                    if (step in switchSteps) {
+                        opened.last().simulateStoppedWithoutCallback()
+                    }
+                    ctrl.update(0.2f)
+                    val expectedDuck = (1.0f + (0.55f - 1.0f) * (step * 0.2f / 1.2f)).coerceAtLeast(0.55f)
+                    assertEquals(
+                        expectedDuck,
+                        ctrl.currentDuckFactor,
+                        1e-3f,
+                        "Ducking curve drifted at t=${step * 0.2f}s for switches=$switchSteps",
+                    )
+                    assertEquals(expectedDuck, ctrl.currentPrimaryVolume, 1e-3f)
+                }
+                assertEquals(0.55f, ctrl.currentDuckFactor, 1e-4f, "Must reach 0.55 at 1.2s for switches=$switchSteps")
+                assertEquals(1 + switchSteps.size, opened.size)
+            }
+        }
+
+        // 2) Queued cross-thread completion + onHostPause/onHostResume AND mute/unmute must consume completion ONCE before resuming!
+        val introManifest = ResourceBgmManifest.read(
+            """
+            {
+              "formatVersion": 1,
+              "slots": {
+                "match": [ { "id": "test:bgm/intro", "file": "intro.ogg", "gain": 1.0, "loopStartSec": 8.5 } ]
+              }
+            }
+            """.trimIndent().toByteArray(Charsets.UTF_8),
+            "bgm.json",
+        )
+        val introCatalog = ResourceBgmComposer.compose(
+            listOf(ResourceBgmComposer.Layer("test:intro", introManifest) { BgmAudioSource.Classpath("bgm-test/$it") }),
+        )
+        val introOpened = ArrayList<FakePlaybackMusic>()
+        ClientBgmController(
+            musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(introOpened::add) },
+        ).use { ctrl ->
+            ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f))
+            ctrl.setScene(BgmScene.MATCH)
+            ctrl.applyCatalog(introCatalog)
+            val stream = introOpened.single()
+
+            // 2a) Foreign thread queues completion BEFORE onHostPause -> onHostResume
+            stream.seekHistory.clear()
+            stream.simulateStoppedWithoutCallback()
+            val cb1 = checkNotNull(stream.captureCompletionListener())
+            Thread { cb1.invoke() }.apply { start(); join() }
+            ctrl.onHostPause()
+            ctrl.onHostResume()
+            ctrl.update(0.02f)
+            assertEquals(listOf(8.5f), stream.seekHistory.toList(), "onHostPause/Resume must not swallow queued loopStartSec jump")
+            assertTrue(stream.isPlaying)
+
+            // 2b) Foreign thread queues completion BEFORE mute -> unmute
+            stream.seekHistory.clear()
+            stream.simulateStoppedWithoutCallback()
+            val cb2 = checkNotNull(stream.captureCompletionListener())
+            Thread { cb2.invoke() }.apply { start(); join() }
+            ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f, muted = true))
+            ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f, muted = false))
+            ctrl.update(0.02f)
+            assertEquals(listOf(8.5f), stream.seekHistory.toList(), "Mute/Unmute must not swallow queued loopStartSec jump")
+
+            // 2c) Foreign thread delivers completion callback WHILE host is already paused -> consumed once on resume
+            stream.seekHistory.clear()
+            val cb3 = checkNotNull(stream.captureCompletionListener())
+            ctrl.onHostPause()
+            Thread { cb3.invoke() }.apply { start(); join() }
+            ctrl.onHostResume()
+            ctrl.update(0.02f)
+            assertEquals(listOf(8.5f), stream.seekHistory.toList(), "Completion arriving during hostPause must jump once on resume")
+        }
+
+        // 2d) Multi-track pool: completion queued before onHostPause -> onHostResume advances immediately to track 2!
+        val poolOpened = ArrayList<FakePlaybackMusic>()
+        ClientBgmController(
+            musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(poolOpened::add) },
+        ).use { ctrl ->
+            ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f))
+            ctrl.setScene(BgmScene.MATCH)
+            ctrl.applyCatalog(multiCatalog)
+            val first = poolOpened.single()
+            first.simulateStoppedWithoutCallback()
+            val cb = checkNotNull(first.captureCompletionListener())
+            Thread { cb.invoke() }.apply { start(); join() }
+            ctrl.onHostPause()
+            ctrl.onHostResume()
+            assertEquals("test:bgm/m2", ctrl.activeTrack?.id?.value, "Resume after queued completion must advance to m2")
+            assertTrue(poolOpened.last().isPlaying)
+        }
+    }
 }

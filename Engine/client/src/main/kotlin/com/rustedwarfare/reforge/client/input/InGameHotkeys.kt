@@ -322,6 +322,63 @@ internal object InGameHotkeyRegistry {
         return idx
     }
 
+    private val CAMERA_PAN_ACTIONS: List<KeyBindAction> = listOf(
+        KeyBindAction.CAMERA_LEFT,
+        KeyBindAction.CAMERA_RIGHT,
+        KeyBindAction.CAMERA_UP,
+        KeyBindAction.CAMERA_DOWN,
+    )
+
+    private fun matchesCameraPanChord(
+        chord: KeyChord,
+        keyBindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        suppressReplayBoundKeys: Boolean,
+    ): Boolean {
+        if (chord.isUnbound) return false
+        if (suppressReplayBoundKeys &&
+            (keyBindings.hasExactMatchInScope(KeyBindingScope.REPLAY, chord.keycode, ctrl, shift, alt) ||
+                keyBindings.isChordBoundInScope(KeyBindingScope.REPLAY, chord))
+        ) {
+            return false
+        }
+        if (chord.matches(chord.keycode, ctrl, shift, alt, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
+            return true
+        }
+        if (keyBindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, chord.keycode, ctrl, shift, alt)) {
+            return false
+        }
+        return chord.matches(
+            pressedKeycode = chord.keycode,
+            ctrlPressed = ctrl,
+            shiftPressed = shift,
+            altPressed = alt,
+            ignoreOptionalShift = true,
+            ignoreOptionalAlt = true,
+        )
+    }
+
+    fun isKeyActiveForCameraPan(
+        keycode: Int,
+        keyBindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        suppressReplayBoundKeys: Boolean,
+    ): Boolean {
+        for (action in CAMERA_PAN_ACTIONS) {
+            val chord = keyBindings.chordOf(action)
+            if (!chord.isUnbound && chord.keycode == keycode &&
+                matchesCameraPanChord(chord, keyBindings, ctrl, shift, alt, suppressReplayBoundKeys)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /**
      * Computes per-frame UI-space camera pan delta `(uiDx, uiDy)` from held arrow keys and optional
      * desktop window-edge scroll.
@@ -342,6 +399,7 @@ internal object InGameHotkeyRegistry {
         allowEdgeScroll: Boolean,
         keyBindings: KeyBindings = KeyBindings.DEFAULT,
         suppressReplayBoundKeys: Boolean = false,
+        isPanKeySuppressed: (Int) -> Boolean = { false },
     ): Pair<Double, Double> {
         val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f }?.coerceAtMost(0.1f)?.toDouble() ?: return 0.0 to 0.0
         val sens = panSensitivity.takeIf { it.isFinite() }?.coerceIn(UserSettings.MIN_SENSITIVITY, UserSettings.MAX_SENSITIVITY)?.toDouble() ?: 1.0
@@ -350,27 +408,8 @@ internal object InGameHotkeyRegistry {
         val alt = isKeyPressed(Input.Keys.ALT_LEFT) || isKeyPressed(Input.Keys.ALT_RIGHT)
         fun isPanHeld(action: KeyBindAction): Boolean {
             val chord = keyBindings.chordOf(action)
-            if (chord.isUnbound || !isKeyPressed(chord.keycode)) return false
-            if (suppressReplayBoundKeys &&
-                (keyBindings.hasExactMatchInScope(KeyBindingScope.REPLAY, chord.keycode, ctrl, shift, alt) ||
-                    keyBindings.isChordBoundInScope(KeyBindingScope.REPLAY, chord))
-            ) {
-                return false
-            }
-            if (chord.matches(chord.keycode, ctrl, shift, alt, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
-                return true
-            }
-            if (keyBindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, chord.keycode, ctrl, shift, alt)) {
-                return false
-            }
-            return chord.matches(
-                pressedKeycode = chord.keycode,
-                ctrlPressed = ctrl,
-                shiftPressed = shift,
-                altPressed = alt,
-                ignoreOptionalShift = true,
-                ignoreOptionalAlt = true,
-            )
+            if (chord.isUnbound || !isKeyPressed(chord.keycode) || isPanKeySuppressed(chord.keycode)) return false
+            return matchesCameraPanChord(chord, keyBindings, ctrl, shift, alt, suppressReplayBoundKeys)
         }
         var dirX = 0.0
         var dirY = 0.0

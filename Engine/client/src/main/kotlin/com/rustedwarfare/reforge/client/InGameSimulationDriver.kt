@@ -241,6 +241,7 @@ internal class InGameSimulationDriver(
         onReleaseSounds: () -> Unit,
         onSettlementBannerOpened: () -> Unit,
         onCameraPanned: () -> Unit = {},
+        isPanKeySuppressed: (Int) -> Boolean = { false },
         onHudDirty: () -> Unit,
     ): Boolean {
         val profilingMatchFrame = current != null && !paused && !loading && !ignoreNextHostFrame
@@ -313,6 +314,7 @@ internal class InGameSimulationDriver(
                             allowEdgeScroll = !messageStreamState.historyOpen,
                             keyBindings = us.keyBindings,
                             suppressReplayBoundKeys = current.isReplaySession,
+                            isPanKeySuppressed = isPanKeySuppressed,
                         )
                         if (uiDx != 0.0 || uiDy != 0.0) {
                             onTakeOverCamera("keyboard-or-edge-pan")

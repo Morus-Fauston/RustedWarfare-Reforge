@@ -98,6 +98,7 @@ internal class InGameShortcutRouter(
     },
 ) {
     private val modifierSuppressedKeys = HashSet<Int>()
+    private val panSuppressedKeys = HashSet<Int>()
     private var debugHoldKeycode: Int = KeyChord.UNBOUND_KEYCODE
     private var f3Held = false
     private var f3ComboUsed = false
@@ -109,11 +110,15 @@ internal class InGameShortcutRouter(
     var lastMouseMovedScreenY: Int = -1
         private set
 
+    fun isPanKeySuppressed(keycode: Int): Boolean = keycode in panSuppressedKeys
+
     fun resetKeyState() {
         modifierSuppressedKeys.clear()
+        panSuppressedKeys.clear()
         debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
         f3Held = false
         f3ComboUsed = false
+        swallowNextSlashTyped = false
     }
 
     fun resetPointerState() {
@@ -227,6 +232,7 @@ internal class InGameShortcutRouter(
             val ctrlPressed = ctrlPressedProvider()
             val shiftPressed = shiftPressedProvider()
             val altPressed = altPressedProvider()
+            val isReplay = host.session?.isReplaySession == true
             if (!host.commandConsoleOpen && host.session?.isOpen == true && !host.inMatchSettingsOpen &&
                 !textFieldFocused && !host.hasActiveShellModal() &&
                 (ctrlPressed || shiftPressed || altPressed) &&
@@ -234,27 +240,45 @@ internal class InGameShortcutRouter(
                 keycode != Input.Keys.ESCAPE && keycode != Input.Keys.BACK
             ) {
                 modifierSuppressedKeys.add(keycode)
+                if (!InGameHotkeyRegistry.isKeyActiveForCameraPan(
+                        keycode = keycode,
+                        keyBindings = bindings,
+                        ctrl = ctrlPressed,
+                        shift = shiftPressed,
+                        alt = altPressed,
+                        suppressReplayBoundKeys = isReplay,
+                    )
+                ) {
+                    panSuppressedKeys.add(keycode)
+                }
             }
-            val isReplay = host.session?.isReplaySession == true
-            val canDispatchDebug = host.development && !host.touchControls && host.session?.isOpen == true &&
-                !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.stepClock.isPaused
+            val canRouteMatchHotkeys = !host.commandConsoleOpen &&
+                !host.touchControls &&
+                host.session?.isOpen == true &&
+                !isHostLoading() &&
+                !isHostPaused() &&
+                !host.hudMenuOpen &&
+                !host.inMatchSettingsOpen &&
+                !textFieldFocused &&
+                !host.hasActiveShellModal() &&
+                (!host.actorsInitialized || !host.settlementOverlay.blocksBattlefieldInput)
+            val canDispatchDebug = host.development && canRouteMatchHotkeys && !host.stepClock.isPaused
             // Active F3+B/R/D/G/H sub-layer chord while the debug hold key is already depressed
             if (canDispatchDebug && f3Held && host.debugLayerState.enabled) {
                 when (keycode) {
-                    Input.Keys.B -> { f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
-                    Input.Keys.R -> { f3ComboUsed = true; host.toggleDebugSubLayer("routes", gen); return true }
-                    Input.Keys.D -> { f3ComboUsed = true; host.toggleDebugSubLayer("details", gen); return true }
-                    Input.Keys.G -> { f3ComboUsed = true; host.toggleDebugSubLayer("grid", gen); return true }
-                    Input.Keys.H -> { f3ComboUsed = true; host.toggleDebugSubLayer("hotspots", gen); return true }
+                    Input.Keys.B -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
+                    Input.Keys.R -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("routes", gen); return true }
+                    Input.Keys.D -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("details", gen); return true }
+                    Input.Keys.G -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("grid", gen); return true }
+                    Input.Keys.H -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("hotspots", gen); return true }
                 }
             }
             // In replay sessions, REPLAY-scoped bindings strictly precede IN_MATCH debug F3 so custom or cross-scope bindings are never swallowed.
-            if (!host.commandConsoleOpen && isReplay && !host.touchControls && host.session?.isOpen == true &&
-                !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen &&
-                !host.settlementOverlay.blocksBattlefieldInput && host.stage.keyboardFocus !is TextField &&
-                !host.hasActiveShellModal()
-            ) {
+            if (canRouteMatchHotkeys && isReplay) {
                 if (dispatchReplayScopedKeyDown(keycode, bindings, ctrlPressed, shiftPressed, altPressed, gen)) {
+                    if (HudSandboxConsole.isConsoleOpenKey(keycode)) {
+                        swallowNextSlashTyped = true
+                    }
                     return true
                 }
             }
@@ -262,6 +286,9 @@ internal class InGameShortcutRouter(
                 val debugChord = bindings.chordOf(KeyBindAction.TOGGLE_DEBUG)
                 val allowDebugToggle = !isReplay || debugChord == KeyBindAction.TOGGLE_DEBUG.defaultChord
                 if (allowDebugToggle && debugChord.matches(keycode, ctrlPressed, shiftPressed, altPressed)) {
+                    if (HudSandboxConsole.isConsoleOpenKey(keycode)) {
+                        swallowNextSlashTyped = true
+                    }
                     if (!f3Held) {
                         f3Held = true
                         debugHoldKeycode = keycode
@@ -273,28 +300,41 @@ internal class InGameShortcutRouter(
                     (allowDebugToggle && !debugChord.isUnbound && Gdx.input != null && Gdx.input.isKeyPressed(debugChord.keycode))
                 if (f3PressedNow && host.debugLayerState.enabled) {
                     when (keycode) {
-                        Input.Keys.B -> { f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
-                        Input.Keys.R -> { f3ComboUsed = true; host.toggleDebugSubLayer("routes", gen); return true }
-                        Input.Keys.D -> { f3ComboUsed = true; host.toggleDebugSubLayer("details", gen); return true }
-                        Input.Keys.G -> { f3ComboUsed = true; host.toggleDebugSubLayer("grid", gen); return true }
-                        Input.Keys.H -> { f3ComboUsed = true; host.toggleDebugSubLayer("hotspots", gen); return true }
+                        Input.Keys.B -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
+                        Input.Keys.R -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("routes", gen); return true }
+                        Input.Keys.D -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("details", gen); return true }
+                        Input.Keys.G -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("grid", gen); return true }
+                        Input.Keys.H -> { panSuppressedKeys.add(keycode); f3ComboUsed = true; host.toggleDebugSubLayer("hotspots", gen); return true }
                     }
                 }
             }
-            if (HudSandboxConsole.isConsoleOpenKey(keycode) && HudSandboxConsole.canOpenConsole(
-                    development = host.development,
-                    commandConsoleOpen = host.commandConsoleOpen,
-                    appPaused = isHostPaused(),
-                    loading = isHostLoading(),
-                    hudMenuOpen = host.hudMenuOpen || host.inMatchSettingsOpen,
-                    touchControls = host.touchControls,
-                    canDeploy = host.session?.canDeploy == true,
-                    textFieldFocused = host.stage.keyboardFocus is TextField,
-                    matchDeveloperMode = host.session?.developerMode == true,
+            if (HudSandboxConsole.isConsoleOpenKey(keycode)) {
+                val slashClaimed = canRouteMatchHotkeys && isConsoleKeyClaimedByActiveScope(
+                    keycode = keycode,
+                    bindings = bindings,
+                    ctrl = ctrlPressed,
+                    shift = shiftPressed,
+                    alt = altPressed,
+                    isReplay = isReplay,
                 )
-            ) {
-                host.openCommandConsole(gen, swallowKeyTyped = true)
-                return true
+                if (slashClaimed) {
+                    swallowNextSlashTyped = true
+                } else if (HudSandboxConsole.canOpenConsole(
+                        development = host.development,
+                        commandConsoleOpen = host.commandConsoleOpen,
+                        appPaused = isHostPaused(),
+                        loading = isHostLoading(),
+                        hudMenuOpen = host.hudMenuOpen || host.inMatchSettingsOpen,
+                        touchControls = host.touchControls,
+                        canDeploy = host.session?.canDeploy == true,
+                        textFieldFocused = textFieldFocused,
+                        matchDeveloperMode = host.session?.developerMode == true,
+                        claimedByExplicitBinding = false,
+                    )
+                ) {
+                    host.openCommandConsole(gen, swallowKeyTyped = true)
+                    return true
+                }
             }
             if (!host.commandConsoleOpen) {
                 if (!host.touchControls && host.session?.isOpen == true && !isHostLoading() && !isHostPaused() &&
@@ -479,6 +519,10 @@ internal class InGameShortcutRouter(
 
         override fun keyUp(keycode: Int): Boolean {
             modifierSuppressedKeys.remove(keycode)
+            panSuppressedKeys.remove(keycode)
+            if (HudSandboxConsole.isConsoleOpenKey(keycode)) {
+                swallowNextSlashTyped = false
+            }
             if (f3Held && keycode == debugHoldKeycode) {
                 val usedCombo = f3ComboUsed
                 f3Held = false
@@ -499,20 +543,30 @@ internal class InGameShortcutRouter(
                 swallowNextSlashTyped = false
                 if (HudSandboxConsole.isConsoleOpenChar(character)) return true
             }
-            if (HudSandboxConsole.isConsoleOpenChar(character) && HudSandboxConsole.canOpenConsole(
-                    development = host.development,
-                    commandConsoleOpen = host.commandConsoleOpen,
-                    appPaused = isHostPaused(),
-                    loading = isHostLoading(),
-                    hudMenuOpen = host.hudMenuOpen || host.inMatchSettingsOpen,
-                    touchControls = host.touchControls,
-                    canDeploy = host.session?.canDeploy == true,
-                    textFieldFocused = host.stage.keyboardFocus is TextField,
-                    matchDeveloperMode = host.session?.developerMode == true,
-                )
-            ) {
-                host.openCommandConsole(activeGenerationProvider(), swallowKeyTyped = false)
-                return true
+            if (HudSandboxConsole.isConsoleOpenChar(character)) {
+                val bindings = host.keyBindings
+                val ctrl = ctrlPressedProvider()
+                val shift = shiftPressedProvider()
+                val alt = altPressedProvider()
+                val isReplay = host.session?.isReplaySession == true
+                val slashClaimed = isConsoleKeyClaimedByActiveScope(Input.Keys.SLASH, bindings, ctrl, shift, alt, isReplay) ||
+                    isConsoleKeyClaimedByActiveScope(Input.Keys.NUMPAD_DIVIDE, bindings, ctrl, shift, alt, isReplay)
+                if (HudSandboxConsole.canOpenConsole(
+                        development = host.development,
+                        commandConsoleOpen = host.commandConsoleOpen,
+                        appPaused = isHostPaused(),
+                        loading = isHostLoading(),
+                        hudMenuOpen = host.hudMenuOpen || host.inMatchSettingsOpen,
+                        touchControls = host.touchControls,
+                        canDeploy = host.session?.canDeploy == true,
+                        textFieldFocused = host.stage.keyboardFocus is TextField,
+                        matchDeveloperMode = host.session?.developerMode == true,
+                        claimedByExplicitBinding = slashClaimed,
+                    )
+                ) {
+                    host.openCommandConsole(activeGenerationProvider(), swallowKeyTyped = false)
+                    return true
+                }
             }
             return host.commandConsoleOpen && (character == '\r' || character == '\n')
         }
@@ -596,6 +650,25 @@ internal class InGameShortcutRouter(
             }
         }
         return 0
+    }
+
+    private fun isConsoleKeyClaimedByActiveScope(
+        keycode: Int,
+        bindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        isReplay: Boolean,
+    ): Boolean {
+        if (isReplay) {
+            return bindings.hasExactMatchInScope(KeyBindingScope.REPLAY, keycode, ctrl, shift, alt) ||
+                bindings.matches(KeyBindAction.REPLAY_CYCLE_PERSPECTIVE, keycode, ctrl, shift, alt, ignoreOptionalShift = true) ||
+                InGameHotkeyRegistry.isKeyActiveForCameraPan(keycode, bindings, ctrl, shift, alt, suppressReplayBoundKeys = true)
+        }
+        return isClaimedByInMatchInput(keycode, bindings, ctrl, shift, alt) ||
+            bindings.matches(KeyBindAction.TOGGLE_PAUSE, keycode, ctrl, shift, alt, ignoreOptionalShift = true) ||
+            bindings.matches(KeyBindAction.TOGGLE_DEBUG, keycode, ctrl, shift, alt) ||
+            bindings.matches(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE, keycode, ctrl, shift, alt)
     }
 
     private fun isClaimedByInMatchInput(

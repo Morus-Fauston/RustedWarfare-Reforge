@@ -174,8 +174,11 @@ internal class ClientBgmController(
     fun onHostPause() {
         synchronized(lock) {
             if (disposed || hostPaused) return
+            val wasSuspended = isSuspendedLocked()
             hostPaused = true
-            suspendAllStreamsLocked()
+            if (!wasSuspended) {
+                suspendAllStreamsLocked()
+            }
         }
     }
 
@@ -271,13 +274,17 @@ internal class ClientBgmController(
             }
             if (active != null && active.slot == BgmSlot.MATCH && matchTracks.isNotEmpty() && !isSuspendedLocked()) {
                 // Match pack hot-swapped during ducked settlement: smoothly switch to the replacement match track while staying ducked.
+                if (duckRamp.current == 1.0f && duckRamp.target == 1.0f) {
+                    duckRamp.setImmediate(settlementDuckFactor)
+                } else {
+                    duckRamp.setTarget(settlementDuckFactor, crossfadeSeconds)
+                }
                 startTrackFromPoolLocked(
                     slot = BgmSlot.MATCH,
                     pool = matchTracks,
                     poolIndex = 0,
                     crossfade = true,
-                    initialDuck = settlementDuckFactor,
-                    nextTargetDuck = settlementDuckFactor,
+                    preserveDuckRamp = true,
                 )
                 return
             }
@@ -340,8 +347,7 @@ internal class ClientBgmController(
         pool: List<ResolvedBgmTrack>,
         poolIndex: Int,
         crossfade: Boolean,
-        initialDuck: Float = 1.0f,
-        nextTargetDuck: Float = 1.0f,
+        preserveDuckRamp: Boolean = false,
     ) {
         if (pool.isEmpty()) {
             fadeOutPrimaryLocked(immediate = false)
@@ -407,8 +413,9 @@ internal class ClientBgmController(
                 outgoing = null
             }
         }
-        duckRamp.setImmediate(initialDuck)
-        duckRamp.setTarget(nextTargetDuck, crossfadeSeconds)
+        if (!preserveDuckRamp) {
+            duckRamp.setImmediate(1.0f)
+        }
 
         primary = newStream
         pendingTrackStart = false
@@ -421,10 +428,10 @@ internal class ClientBgmController(
         val expectedCycle = stream.activeCycle
         stream.music.setOnCompletionListener {
             val handleNow = synchronized(lock) {
-                if (disposed || isSuspendedLocked() || primary !== stream || stream.activeCycle != expectedCycle) {
+                if (disposed || primary !== stream || stream.activeCycle != expectedCycle) {
                     return@setOnCompletionListener
                 }
-                if (Thread.currentThread() === ownerThread) {
+                if (!isSuspendedLocked() && Thread.currentThread() === ownerThread) {
                     true
                 } else {
                     deferredCompletionStream = stream
@@ -474,8 +481,7 @@ internal class ClientBgmController(
             pool = pool,
             poolIndex = nextIdx,
             crossfade = false,
-            initialDuck = duckRamp.current,
-            nextTargetDuck = duckRamp.target,
+            preserveDuckRamp = true,
         )
     }
 
@@ -503,6 +509,10 @@ internal class ClientBgmController(
         outgoing?.let(::closeStream)
         outgoing = null
         primary?.let { stream ->
+            if (!stream.music.isPlaying && stream.targetEnvelope > 0f && deferredCompletionStream == null) {
+                deferredCompletionStream = stream
+                deferredCompletionCycle = stream.activeCycle
+            }
             stream.music.pause()
             stream.music.volume = 0f
         }
@@ -511,6 +521,15 @@ internal class ClientBgmController(
     private fun resumeOrStartAfterUnsuspendLocked() {
         val active = primary
         if (active != null && !pendingTrackStart) {
+            val pendingStream = deferredCompletionStream
+            val pendingCycle = deferredCompletionCycle
+            if (pendingStream === active && pendingCycle == active.activeCycle) {
+                deferredCompletionStream = null
+                deferredCompletionCycle = -1L
+                handleTrackFinishedLocked(active)
+                refreshStreamVolumesLocked()
+                return
+            }
             active.music.volume = computeStreamVolumeLocked(active)
             active.music.play()
             refreshStreamVolumesLocked()

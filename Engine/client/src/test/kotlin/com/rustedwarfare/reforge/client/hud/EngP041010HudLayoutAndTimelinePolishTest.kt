@@ -673,4 +673,139 @@ class EngP041010HudLayoutAndTimelinePolishTest {
             font.dispose()
         }
     }
+
+    @Test
+    fun `V03a V03b world landmarks clamp inside battlefield safe zone avoiding right sidebar banner and selected unit health bars`() {
+        val (skin, font, _) = stubStageAndFont()
+        try {
+            val worldRenderer = WorldTextOverlayRenderer()
+            val batch = HeadlessNoOpBatch()
+
+            // 1) V03a: Landmark near right sidebar / credits bar boundary (sidebarLeft = 1040 in 1280x720, and 1.15x UI scale)
+            for ((stageW, stageH, rightInset) in listOf(
+                Triple(1280f, 720f, 240.0),
+                Triple(1113f, 626f, 240.0),
+            )) {
+                val sidebarLeft = stageW - rightInset.toFloat()
+                val proj = MapProjection(2000.0, 2000.0, MapArea(0.0, 0.0, stageW.toDouble(), stageH.toDouble()), fillViewport = true, overscrollFence = true)
+                proj.updateViewportMetrics(stageW.toDouble(), stageH.toDouble(), rightInset = rightInset)
+                proj.setCamera(Position(1000.0, 1000.0), 1.5)
+
+                val eastAnchorWorld = assertNotNull(proj.toWorld((sidebarLeft - 4f).toDouble(), (stageH - 198f).toDouble()))
+                val leftEdgeWorld = assertNotNull(proj.toWorld(10.0, 300.0))
+                val landmarks = listOf(
+                    WorldTextObservation(
+                        id = "sign_portal_east",
+                        position = eastAnchorWorld,
+                        text = "东翼掩体出口",
+                        spans = RichTextParser.parseLenient("[gold]东翼掩体出口"),
+                        visibility = WorldTextVisibility.ALWAYS,
+                        colorRgb = 0xE6B84D,
+                        scale = 1.0,
+                        offsetY = 0.0,
+                    ),
+                    WorldTextObservation(
+                        id = "sign_west_edge",
+                        position = leftEdgeWorld,
+                        text = "西侧前哨边界站",
+                        spans = RichTextParser.parseLenient("西侧前哨边界站"),
+                        visibility = WorldTextVisibility.ALWAYS,
+                        colorRgb = 0x5CE0E8,
+                        scale = 1.0,
+                        offsetY = 0.0,
+                    ),
+                )
+                val creditsRect = com.badlogic.gdx.math.Rectangle(sidebarLeft, stageH - 218f, rightInset.toFloat(), 38f)
+                val minimapRect = com.badlogic.gdx.math.Rectangle(sidebarLeft, stageH - 180f, rightInset.toFloat(), 180f)
+                val safeBounds = com.badlogic.gdx.math.Rectangle(6f, 6f, sidebarLeft - 12f, stageH - 12f)
+                batch.begin()
+                worldRenderer.draw(
+                    batch = batch,
+                    white = skin.getRegion("white"),
+                    bodyFont = font,
+                    boldFont = font,
+                    projection = proj,
+                    theme = UiTheme.DEFAULT,
+                    worldTexts = landmarks,
+                    battlefieldWidth = stageW,
+                    battlefieldHeight = stageH,
+                    safeBattlefieldBounds = safeBounds,
+                    hudObstacleRects = listOf(creditsRect, minimapRect),
+                )
+                batch.end()
+                val eastBox = assertNotNull(worldRenderer.lastDrawnBoundsForTest["sign_portal_east"])
+                assertTrue(
+                    eastBox.x >= safeBounds.x && eastBox.x + eastBox.width <= sidebarLeft - 4f,
+                    "V03a failed at stageW=$stageW: east landmark $eastBox protruded into right sidebar (>= $sidebarLeft)",
+                )
+                assertFalse(eastBox.overlaps(creditsRect), "V03a failed: east landmark $eastBox overlapped credits bar $creditsRect")
+                assertFalse(eastBox.overlaps(minimapRect), "V03a failed: east landmark $eastBox overlapped minimap $minimapRect")
+
+                val westBox = assertNotNull(worldRenderer.lastDrawnBoundsForTest["sign_west_edge"])
+                assertTrue(
+                    westBox.x >= safeBounds.x && westBox.x + westBox.width <= sidebarLeft - 4f,
+                    "V03a failed at stageW=$stageW: west edge landmark $westBox clipped outside safe battlefield",
+                )
+            }
+
+            // 2) V03b: Simultaneous top tactical banner + top-left HUD + selected builder (selection ring + overhead health bar) right below banner!
+            for ((stageW, stageH) in listOf(1280f to 720f, 1113f to 626f)) {
+                val sidebarLeft = stageW - 240f
+                val proj = MapProjection(2000.0, 2000.0, MapArea(0.0, 0.0, stageW.toDouble(), stageH.toDouble()), fillViewport = true, overscrollFence = true)
+                proj.updateViewportMetrics(stageW.toDouble(), stageH.toDouble(), rightInset = 240.0)
+                proj.setCamera(Position(1000.0, 1000.0), 1.75)
+
+                val safeBounds = com.badlogic.gdx.math.Rectangle(6f, 6f, sidebarLeft - 12f, stageH - 12f)
+                val topLeftHud = com.badlogic.gdx.math.Rectangle(8f, stageH - 104f, 280f, 96f)
+                val bannerRect = com.badlogic.gdx.math.Rectangle(245f, stageH - 168f, 540f, 168f)
+                // Selected builder + green selection circle + overhead health bar directly below banner where simple downward flip used to land!
+                val selectedBuilderBox = com.badlogic.gdx.math.Rectangle(346f, stageH - 228f, 58f, 56f)
+                val anchorWorld = assertNotNull(proj.toWorld(412.0, (stageH - 96f).toDouble()))
+                val westPortal = WorldTextObservation(
+                    id = "sign_portal_west",
+                    position = anchorWorld,
+                    text = "西翼传送带 <-> 地下掩体",
+                    spans = RichTextParser.parseLenient("[cyan]西翼传送带 <-> 地下掩体"),
+                    visibility = WorldTextVisibility.ALWAYS,
+                    colorRgb = 0x5CE0E8,
+                    scale = 1.0,
+                    offsetY = 0.0,
+                )
+                batch.begin()
+                worldRenderer.draw(
+                    batch = batch,
+                    white = skin.getRegion("white"),
+                    bodyFont = font,
+                    boldFont = font,
+                    projection = proj,
+                    theme = UiTheme.DEFAULT,
+                    worldTexts = listOf(westPortal),
+                    battlefieldWidth = stageW,
+                    battlefieldHeight = stageH,
+                    reservedHudRect = bannerRect,
+                    safeBattlefieldBounds = safeBounds,
+                    hudObstacleRects = listOf(topLeftHud),
+                    unitObstacleRects = listOf(selectedBuilderBox),
+                )
+                batch.end()
+                val placed = assertNotNull(worldRenderer.lastDrawnBoundsForTest["sign_portal_west"])
+                assertTrue(
+                    placed.x >= safeBounds.x &&
+                        placed.x + placed.width <= safeBounds.x + safeBounds.width &&
+                        placed.y >= safeBounds.y &&
+                        placed.y + placed.height <= safeBounds.y + safeBounds.height,
+                    "V03b failed at stageW=$stageW: landmark $placed escaped safeBounds $safeBounds",
+                )
+                assertFalse(placed.overlaps(bannerRect), "V03b failed: landmark $placed overlapped tactical banner $bannerRect")
+                assertFalse(placed.overlaps(topLeftHud), "V03b failed: landmark $placed overlapped top-left HUD $topLeftHud")
+                assertFalse(
+                    placed.overlaps(selectedBuilderBox),
+                    "V03b failed at stageW=$stageW: landmark $placed overlapped selected builder & health bar $selectedBuilderBox",
+                )
+            }
+        } finally {
+            skin.dispose()
+            font.dispose()
+        }
+    }
 }

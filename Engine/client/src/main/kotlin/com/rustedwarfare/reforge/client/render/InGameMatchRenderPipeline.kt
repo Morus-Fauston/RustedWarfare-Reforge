@@ -27,7 +27,45 @@ import com.rustedwarfare.reforge.client.session.movementCollisionForView
 internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) {
     private val battlefieldClipScratch = Rectangle()
     private val battlefieldAreaScratch = Rectangle()
+    private val worldTextSafeBoundsScratch = Rectangle()
+    private val hudObstaclePool = ArrayList<Rectangle>(24)
+    private var hudObstaclePoolUsed = 0
+    private val hudObstaclesScratch = ArrayList<Rectangle>(24)
+    private val unitObstaclePool = ArrayList<Rectangle>(32)
+    private var unitObstaclePoolUsed = 0
+    private val unitObstaclesScratch = ArrayList<Rectangle>(32)
     internal val worldTextOverlay = WorldTextOverlayRenderer()
+
+    private fun obtainHudObstacleBf(
+        stageX: Float,
+        stageY: Float,
+        stageW: Float,
+        stageH: Float,
+        invScaleX: Float,
+        invScaleY: Float,
+    ) {
+        if (stageW <= 0f || stageH <= 0f) return
+        val r = if (hudObstaclePoolUsed < hudObstaclePool.size) {
+            hudObstaclePool[hudObstaclePoolUsed]
+        } else {
+            Rectangle().also(hudObstaclePool::add)
+        }
+        hudObstaclePoolUsed++
+        r.set(stageX * invScaleX, stageY * invScaleY, stageW * invScaleX, stageH * invScaleY)
+        hudObstaclesScratch.add(r)
+    }
+
+    private fun obtainUnitObstacleBf(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        val r = if (unitObstaclePoolUsed < unitObstaclePool.size) {
+            unitObstaclePool[unitObstaclePoolUsed]
+        } else {
+            Rectangle().also(unitObstaclePool::add)
+        }
+        unitObstaclePoolUsed++
+        r.set(x, y, w, h)
+        unitObstaclesScratch.add(r)
+    }
 
     fun renderBattlefieldAndChrome(
         batch: SpriteBatch,
@@ -154,17 +192,103 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
+                val invScaleX = if (stagePerWorldX > 1e-5f) 1f / stagePerWorldX else 1f
+                val invScaleY = if (stagePerWorldY > 1e-5f) 1f / stagePerWorldY else 1f
+                val safeInsets = screen.hudOverlay.activeSafeInsets
                 val pauseModalOpen = screen.stepClock.isPaused && !current.isReplaySession
-                val reservedBannerRect = if (!cinemaMode && !screen.inMatchSettingsOpen &&
+                val hudChromeActive = !cinemaMode && !screen.inMatchSettingsOpen &&
                     !screen.hudMenuOpen && !pauseModalOpen &&
                     !screen.settlementOverlay.blocksBattlefieldInput && screen.hudOverlay.isVisible
-                ) {
-                    screen.hudOverlay.tacticalBannerOverlay.computeActiveBannerRect(
+
+                hudObstaclePoolUsed = 0
+                hudObstaclesScratch.clear()
+                unitObstaclePoolUsed = 0
+                unitObstaclesScratch.clear()
+
+                val safeLeftBf = safeInsets.left.coerceAtLeast(0f) * invScaleX + 6f
+                val safeBottomBf = safeInsets.bottom.coerceAtLeast(0f) * invScaleY + 6f
+                val safeTopBf = battlefieldHeight - safeInsets.top.coerceAtLeast(0f) * invScaleY - 6f
+                val safeRightBf = if (hudChromeActive) {
+                    screen.hudOverlay.layout.sidebarLeft * invScaleX - 6f
+                } else {
+                    battlefieldWidth - safeInsets.right.coerceAtLeast(0f) * invScaleX - 6f
+                }
+                worldTextSafeBoundsScratch.set(
+                    safeLeftBf,
+                    safeBottomBf,
+                    (safeRightBf - safeLeftBf).coerceAtLeast(1f),
+                    (safeTopBf - safeBottomBf).coerceAtLeast(1f),
+                )
+
+                var reservedBannerRect: Rectangle? = null
+                if (hudChromeActive) {
+                    val hudLayout = screen.hudOverlay.layout
+                    val stageW = viewport.worldWidth
+                    val stageH = viewport.worldHeight
+                    val safeLeftStage = safeInsets.left.coerceAtLeast(0f)
+                    val bfStageW = (hudLayout.sidebarLeft - safeLeftStage).coerceAtLeast(1f)
+
+                    // Right sidebar column, minimap (including detached SIDEBAR_LEFT), and credits/spectator bar
+                    obtainHudObstacleBf(hudLayout.sidebarLeft, 0f, (stageW - hudLayout.sidebarLeft).coerceAtLeast(0f), stageH, invScaleX, invScaleY)
+                    obtainHudObstacleBf(hudLayout.minimapRect.x, hudLayout.minimapRect.y, hudLayout.minimapRect.width, hudLayout.minimapRect.height, invScaleX, invScaleY)
+                    obtainHudObstacleBf(hudLayout.creditsRect.x, hudLayout.creditsRect.y, hudLayout.creditsRect.width, hudLayout.creditsRect.height, invScaleX, invScaleY)
+
+                    // Top bar, spectator scoreboard, row-1/row-2 sub-world bar, collapsed settlement pill, and F3 debug text column
+                    obtainHudObstacleBf(hudLayout.systemBarRect.x, hudLayout.systemBarRect.y, hudLayout.systemBarRect.width, stageH - hudLayout.systemBarRect.y, invScaleX, invScaleY)
+                    screen.hudOverlay.spectatorScoreboardBottomY?.let { sbBottom ->
+                        obtainHudObstacleBf(safeLeftStage, sbBottom, bfStageW, stageH - sbBottom, invScaleX, invScaleY)
+                    }
+                    if (screen.hudSubWorldBar.isVisible) {
+                        screen.hudSubWorldBar.bottomYIfSecondRow?.let { row2Bottom ->
+                            obtainHudObstacleBf(safeLeftStage, row2Bottom, bfStageW, stageH - row2Bottom, invScaleX, invScaleY)
+                        }
+                        screen.hudSubWorldBar.rightXIfFirstRow?.let { row1Right ->
+                            obtainHudObstacleBf(safeLeftStage, hudLayout.systemBarRect.y, (row1Right - safeLeftStage).coerceAtLeast(1f), stageH - hudLayout.systemBarRect.y, invScaleX, invScaleY)
+                        }
+                    }
+                    screen.settlementOverlay.collapsedBarBottomY?.let { colBottom ->
+                        obtainHudObstacleBf(safeLeftStage, colBottom, bfStageW, stageH - colBottom, invScaleX, invScaleY)
+                    }
+                    if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {
+                        val dbgBottom = screen.hudDebugOverlay.leftColumnBottomY
+                        if (dbgBottom < stageH) {
+                            obtainHudObstacleBf(safeLeftStage, dbgBottom, minOf(360f, bfStageW), stageH - dbgBottom, invScaleX, invScaleY)
+                        }
+                    }
+
+                    // All active placed ScreenText & objective items (TOP_LEFT, TOP_CENTER, TOP_RIGHT, CENTER, BOTTOM_CENTER)
+                    for (sr in screen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest.values) {
+                        obtainHudObstacleBf(sr.x, sr.y, sr.width, sr.height, invScaleX, invScaleY)
+                    }
+
+                    // Bottom floating bars: replay control bar, floating 4D chart panel, director keyframe drawer, and sandbox console
+                    if (screen.hudReplayBar.isVisible && screen.hudReplayBar.barTopY > 0f) {
+                        obtainHudObstacleBf(0f, 0f, hudLayout.sidebarLeft, screen.hudReplayBar.barTopY, invScaleX, invScaleY)
+                    }
+                    if (screen.hudReplayChartOverlay.isVisible) {
+                        val cr = screen.hudReplayChartOverlay.panelBoundsForTest()
+                        obtainHudObstacleBf(cr.x, cr.y, cr.width, cr.height, invScaleX, invScaleY)
+                    }
+                    if (screen.hudReplayDirectorDrawer.isVisible) {
+                        val dr = screen.hudReplayDirectorDrawer.panelBoundsForTest()
+                        obtainHudObstacleBf(dr.x, dr.y, dr.width, dr.height, invScaleX, invScaleY)
+                    }
+                    if (screen.commandConsoleOpen && screen.hudConsole.isVisible) {
+                        val conRect = com.rustedwarfare.reforge.client.hud.HudSandboxConsole.computePanelRect(
+                            stageWidth = stageW,
+                            hasFeedback = !screen.commandPickError.isNullOrBlank(),
+                            touchControls = screen.touchControls,
+                        )
+                        obtainHudObstacleBf(conRect.x, conRect.y, conRect.width, conRect.height, invScaleX, invScaleY)
+                    }
+
+                    // Active tactical banner + top-center screen text envelope
+                    reservedBannerRect = screen.hudOverlay.tacticalBannerOverlay.computeActiveBannerRect(
                         bodyFont = bodyFont,
                         boldFont = boldFont,
-                        stageWidth = viewport.worldWidth,
-                        stageHeight = viewport.worldHeight,
-                        safeInsets = screen.hudOverlay.activeSafeInsets,
+                        stageWidth = stageW,
+                        stageHeight = stageH,
+                        safeInsets = safeInsets,
                         isMultiWorld = screen.hudOverlay.tacticalBannerMultiWorld,
                         fullWidthCinema = false,
                     )?.also { r ->
@@ -174,21 +298,37 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                                     val minX = minOf(r.x, sr.x)
                                     val maxX = maxOf(r.x + r.width, sr.x + sr.width)
                                     val minY = minOf(r.y, sr.y)
-                                    r.set(minX, minY, maxX - minX, viewport.worldHeight - minY)
+                                    r.set(minX, minY, maxX - minX, stageH - minY)
                                 }
                             }
                         }
-                        r.height = (viewport.worldHeight - r.y).coerceAtLeast(r.height)
-                        if (stagePerWorldX > 1e-5f && stagePerWorldY > 1e-5f) {
-                            r.set(
-                                r.x / stagePerWorldX,
-                                r.y / stagePerWorldY,
-                                r.width / stagePerWorldX,
-                                r.height / stagePerWorldY,
-                            )
-                        }
+                        r.height = (stageH - r.y).coerceAtLeast(r.height)
+                        r.set(r.x * invScaleX, r.y * invScaleY, r.width * invScaleX, r.height * invScaleY)
                     }
-                } else null
+                }
+
+                // Selected units (selection ring + overhead health/shield bars + under-construction bar) in battlefield coordinates
+                if (!cinemaMode && effectiveSelectedIds.isNotEmpty()) {
+                    val units = current.observation.units
+                    val defs = current.scenario.unitDefinitions
+                    for (ui in 0 until units.size) {
+                        val u = units[ui]
+                        if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true) continue
+                        val def = defs[u.typeId] ?: continue
+                        val center = u.displayedBodyPosition()
+                        val ux = g.projection.x(center.x)
+                        val uy = g.projection.y(center.y)
+                        if (!ux.isFinite() || !uy.isFinite()) continue
+                        val radius = (def.displayRadius * g.projection.scale).toFloat()
+                        val ringR = radius + 5.5f
+                        val barW = (radius * 2f).coerceIn(18f, 68f)
+                        val halfW = maxOf(ringR, barW * 0.5f) + 2f
+                        val bottomExt = ringR + if (u.constructionProgress < 1f) 11f else 2f
+                        val topExt = radius + if (u.shield != null && u.shield!!.maximum > 0f) 14f else 9.5f
+                        obtainUnitObstacleBf(ux - halfW, uy - bottomExt, halfW * 2f, bottomExt + topExt)
+                    }
+                }
+
                 batch.begin()
                 worldTextOverlay.draw(
                     batch = batch,
@@ -201,11 +341,15 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     battlefieldWidth = battlefieldWidth,
                     battlefieldHeight = battlefieldHeight,
                     reservedHudRect = reservedBannerRect,
+                    safeBattlefieldBounds = worldTextSafeBoundsScratch,
+                    hudObstacleRects = hudObstaclesScratch,
+                    unitObstacleRects = unitObstaclesScratch,
                 )
                 batch.end()
             } else if (worldTexts.isEmpty() || suppressWorldText) {
                 worldTextOverlay.lastDrawnBoundsForTest.clear()
                 worldTextOverlay.lastDrawnScalesForTest.clear()
+                worldTextOverlay.lastDrawnLeaderLinesForTest.clear()
             }
             if (profilingMatchFrame) screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_ENTITIES, System.nanoTime() - entStart)
         } finally {

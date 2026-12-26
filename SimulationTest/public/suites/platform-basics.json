@@ -142,6 +142,7 @@
       "com.rustedwarfare.reforge.pc.EngP041005SettingsKeybindingsAndHudVisualCaptureTest",
       "com.rustedwarfare.reforge.pc.EngP041006PolishAndColorblindVisualCaptureTest",
       "com.rustedwarfare.reforge.pc.EngP041010R2VisualCaptureTest",
+      "com.rustedwarfare.reforge.pc.EngP041013R3VisualCaptureTest",
       "com.rustedwarfare.reforge.pc.PickerWindowTest",
       "com.rustedwarfare.reforge.pc.VisualAssetPreparationTest",
       "com.rustedwarfare.reforge.pc.VisualAssetCacheTest",
