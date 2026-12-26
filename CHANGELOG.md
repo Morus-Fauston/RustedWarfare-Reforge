@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.26 (2026-12-26 21:02)
+
+### 修复
+
+- **非零起始步场景的开局统计基线采样与检查点语义恢复兼容**：
+  - 在 `PostMatchTimelineTracker.sampleIfDue` 补齐 `sampleCount == 0` 首拍基线采样条件，使以非 `0` 起始步（如 `initialFrameCounter = 0`、首拍 `stepIndex = 1`）启动的沙盒与多子图对局在首个推进拍稳定记录开局统计样本（非采样拍继续保持 `0 B/step` 零分配），并同步将 `CheckpointDynamicWorldState` 首样本步号校验收敛为首个采样周期区间（`0 <= step <= 300` 且不超过当前权威 `stepIndex`），在完整保留未来步号、非法席位、越界淘汰步及终局标志矛盾坏档硬拒绝的前提下兼容非零起始步存档恢复。
+
+### 技术
+
+- **版本同步与折线图内缩坐标测试对齐**：同步 5 处单源版本号消费者至 `v0.11.26`，并将 `EngP041002TimelineChartAndReplaySeekTest` 点击跳步断言坐标对齐至 `MatchTimelineChartPanel` 内缩绘图域，保持全仓生产源码单文件 `<= 950` 行与 6 模块静态检查零警告。
+
+---
+
 ## v0.11.25 (2026-12-26 20:40)
 
 ### 修复

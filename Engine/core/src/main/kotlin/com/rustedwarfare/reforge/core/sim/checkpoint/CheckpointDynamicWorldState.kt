@@ -789,7 +789,9 @@ private fun StateReader.readMatchTimeline(
             }
         }
         if (s == 0 && state.hasAdvanced) {
-            require(st == 0L) { "Initial timeline sample step must be 0, got $st" }
+            require(st <= com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker.SAMPLE_INTERVAL_STEPS) {
+                "Initial timeline sample step must lie within opening interval, got $st"
+            }
         }
         prevStep = st
         val tm = stream.double().also {

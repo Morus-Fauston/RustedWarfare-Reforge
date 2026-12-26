@@ -112,7 +112,8 @@ class EngP041002TimelineChartAndReplaySeekTest {
             // Refreshing panel after backward seek preserves high-water x-axis (600L) so dragging right seeks forward!
             panel.refreshSeries(replay)
             assertEquals(600L, panel.activeSeriesMaxStepForTest(), "High-water x-axis must not collapse after backward seek")
-            val stepRight = assertNotNull(panel.stepForLocalX(plotW * 0.75f))
+            val innerW = (plotW - MatchTimelineChartPanel.PLOT_INSET_X * 2f).coerceAtLeast(1f)
+            val stepRight = assertNotNull(panel.stepForLocalX(MatchTimelineChartPanel.PLOT_INSET_X + innerW * 0.75f))
             assertEquals(450L, stepRight)
             ctrl.beginScrub(stepRight, nowMs = 2_000L)
             val fwdRes = assertNotNull(replay.endReplayScrub(stepRight))
