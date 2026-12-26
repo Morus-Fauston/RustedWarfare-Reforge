@@ -234,7 +234,7 @@ data class UserSettings internal constructor(
     internal val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
     internal val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
     val showIdleBuilderBadge: Boolean = false,
-    /** High-contrast 10-seat colorblind-safe faction palette (`ENG-P041-006`). */
+    /** High-contrast 10-seat colorblind-safe faction palette. */
     val colorblindPalette: Boolean = false,
     /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
     internal val hudLayoutDensity: HudLayoutDensity? = null,
@@ -259,7 +259,7 @@ data class UserSettings internal constructor(
     val enabledContentPacks: List<String> = listOf(DEFAULT_BASE_CONTENT_PACK_ID),
     /** Known external content pack directory/manifest paths keyed by pack ID. */
     val knownContentPackPaths: Map<String, String> = emptyMap(),
-    /** Persisted dual-scope (`IN_MATCH` & `REPLAY`) keyboard bindings (`ENG-P041-005`). */
+    /** Persisted dual-scope (`IN_MATCH` & `REPLAY`) keyboard bindings. */
     internal val keyBindings: KeyBindings = KeyBindings.DEFAULT,
 ) {
     enum class FrameRateLimit(val fps: Int) {

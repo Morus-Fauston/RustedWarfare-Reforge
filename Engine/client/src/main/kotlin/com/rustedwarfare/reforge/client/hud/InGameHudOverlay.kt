@@ -52,6 +52,7 @@ internal class InGameHudOverlay(
     private var consoleActive: Boolean = false
     private var debugLeftColumnBottomY: Float? = null
     private var noticeTopYOverride: Float? = null
+    internal var topLeftClearanceY: Float? = null
     internal var activeSafeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO
 
     var layout: HudOverlayLayout = computeLayout(
@@ -94,7 +95,7 @@ internal class InGameHudOverlay(
 
     internal fun isPauseOnlyScrimActor(actor: Actor?): Boolean {
         val snap = snapshot ?: return false
-        return actor === scrimActor && snap.simPaused && !snap.menuOpen
+        return actor === scrimActor && snap.simPaused && !suppressPauseModal && !snap.menuOpen
     }
 
     private val btnMenu = HudHitActor(onClick = { callbacks.onToggleMenu() })
@@ -340,33 +341,26 @@ internal class InGameHudOverlay(
         val sysTop = stageH - safeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
         val sysY = sysTop - sysBarH
         val lang = hudSnapshot.language
-        val wMenu = measureSystemCellWidth(UiStrings.get("menu", lang), bodyFont())
-        val pauseLabel = UiStrings.get(if (hudSnapshot.simPaused) "resume" else "pause", lang)
-        val wPause = measureSystemCellWidth(pauseLabel, bodyFont())
-        val wRate1 = measureSystemCellWidth("1×", countMonoFont())
-        val wRate2 = measureSystemCellWidth("2×", countMonoFont())
-        val wRate4 = measureSystemCellWidth("4×", countMonoFont())
-
-        var cx = sysLeft
-        btnMenu.setActiveBounds(cx, sysY, wMenu, sysBarH); cx += wMenu
-        btnPause.setActiveBounds(cx, sysY, wPause, sysBarH); cx += wPause
-        btnRate1.setActiveBounds(cx, sysY, wRate1, sysBarH); cx += wRate1
-        btnRate2.setActiveBounds(cx, sysY, wRate2, sysBarH); cx += wRate2
-        btnRate4.setActiveBounds(cx, sysY, wRate4, sysBarH); cx += wRate4
-        val wRate8 = measureSystemCellWidth("8×", countMonoFont())
-        btnRate8.setActiveBounds(cx, sysY, wRate8, sysBarH); cx += wRate8
-        if (showDebugButton) {
-            val wDebug = measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
-            btnDebug.setActiveBounds(cx, sysY, wDebug, sysBarH); cx += wDebug
-        } else {
-            btnDebug.disable()
-        }
-        if (showConsoleButton) {
-            val wConsole = measureSystemCellWidth(UiStrings.get("consoleBtn", lang), bodyFont())
-            btnConsole.setActiveBounds(cx, sysY, wConsole, sysBarH); cx += wConsole
-        } else {
-            btnConsole.disable()
-        }
+        val cx = InGameHudTopBarSupport.layoutSystemBarActors(
+            sysLeft = sysLeft,
+            sysY = sysY,
+            sysBarH = sysBarH,
+            hudSnapshot = hudSnapshot,
+            hideSpeedControls = suppressPauseModal,
+            showDebugButton = showDebugButton,
+            showConsoleButton = showConsoleButton,
+            bodyFont = bodyFont(),
+            countMonoFont = countMonoFont(),
+            measureCellWidth = ::measureSystemCellWidth,
+            btnMenu = btnMenu,
+            btnPause = btnPause,
+            btnRate1 = btnRate1,
+            btnRate2 = btnRate2,
+            btnRate4 = btnRate4,
+            btnRate8 = btnRate8,
+            btnDebug = btnDebug,
+            btnConsole = btnConsole,
+        )
         layout = layout.copy(
             systemBarRect = Rectangle(sysLeft, sysY, cx - sysLeft, sysBarH),
         )
@@ -376,8 +370,9 @@ internal class InGameHudOverlay(
         } else {
             layout.sidebarLeft - 8f
         }
+        val showPauseModal = hudSnapshot.simPaused && !suppressPauseModal
         var topExtraRightX = cx
-        if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !showPauseModal) {
             val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
             val badgeX = topExtraRightX + 8f
             if (badgeX + badgeW <= maxBadgeRight) {
@@ -390,7 +385,7 @@ internal class InGameHudOverlay(
             btnIdleBuilders.disable()
         }
 
-        if (touchMode && !hudSnapshot.isAllAiSpectator && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (touchMode && !hudSnapshot.isAllAiSpectator && !hudSnapshot.menuOpen && !showPauseModal) {
             val allW = measureSystemCellWidth(UiStrings.get("touch.shortcut.allCombat", lang), bodyFont()).coerceAtLeast(36f)
             val baseW = measureSystemCellWidth(UiStrings.get("touch.shortcut.base", lang), bodyFont()).coerceAtLeast(36f)
             val allX = topExtraRightX + 6f
@@ -413,7 +408,7 @@ internal class InGameHudOverlay(
         }
 
         val cardRect = layout.cardRect
-        if (touchMode && hudSnapshot.selectionCard != null && cardRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (touchMode && hudSnapshot.selectionCard != null && cardRect != null && !hudSnapshot.menuOpen && !showPauseModal) {
             val clearSz = if (compactLayout) UiTokens.TOUCH_CLEAR_BTN_SIZE_COMPACT else UiTokens.TOUCH_CLEAR_BTN_SIZE
             btnTouchClearSelection.setActiveBounds(
                 cardRect.x + cardRect.width - clearSz,
@@ -432,7 +427,7 @@ internal class InGameHudOverlay(
         } else {
             sidebarBlocker.touchable = Touchable.disabled
         }
-        if (hudSnapshot.hasAliveBuilder && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (hudSnapshot.hasAliveBuilder && !hudSnapshot.menuOpen && !showPauseModal) {
             val cr = layout.creditsRect
             val btnSize = UiTokens.globalBuildButtonSize(touchMode, compactLayout)
             // Keep visual PC-crisp (`24×24` in STANDARD, `26×26` in COMPACT) while expanding touch hitboxes to row height.
@@ -453,7 +448,7 @@ internal class InGameHudOverlay(
         cachedTypeChipRectCount = if (chipsSection != null && chipsRect != null) {
             HudOverlayLayoutEngine.populateTypeChipRects(chipsRect, chipsSection, cachedTypeChipRects, touchMode, compactLayout)
         } else 0
-        if (chipsSection != null && chipsRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
+        if (chipsSection != null && chipsRect != null && !hudSnapshot.menuOpen && !showPauseModal) {
             typeChipActors.forEachIndexed { idx, actor ->
                 if (idx < chipsSection.chips.size && idx < cachedTypeChipRectCount) {
                     val r = cachedTypeChipRects[idx]
@@ -471,7 +466,7 @@ internal class InGameHudOverlay(
         if (queueRect != null) {
             HudOverlayLayoutEngine.populateQueueSlotRects(queueRect, lang, cachedQueueSlotRects, touchMode, compactLayout)
         }
-        if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !hudSnapshot.simPaused && !hudSnapshot.isAllAiSpectator) {
+        if (queueSection != null && queueRect != null && !hudSnapshot.menuOpen && !showPauseModal && !hudSnapshot.isAllAiSpectator) {
             queueSlotActors.forEachIndexed { idx, actor ->
                 val slot = queueSection.slots.getOrNull(idx)
                 val r = cachedQueueSlotRects.getOrNull(idx)
@@ -489,7 +484,6 @@ internal class InGameHudOverlay(
             queueSlotActors.forEach { it.disable() }
         }
 
-        val showPauseModal = hudSnapshot.simPaused && !suppressPauseModal
         val modalOpen = hudSnapshot.menuOpen || showPauseModal
         scrimActor.setBounds(0f, 0f, stageW, stageH)
         scrimActor.touchable = if (modalOpen) Touchable.enabled else Touchable.disabled
@@ -537,7 +531,12 @@ internal class InGameHudOverlay(
     }
 
     private fun relayoutSpectatorChrome() {
-        spectatorChrome.relayout(snapshot, layout, debugActive, debugLeftColumnBottomY, activeSafeInsets)
+        val effectiveSnap = if (suppressPauseModal && snapshot?.simPaused == true) {
+            snapshot?.copy(simPaused = false)
+        } else {
+            snapshot
+        }
+        spectatorChrome.relayout(effectiveSnap, layout, debugActive, debugLeftColumnBottomY, activeSafeInsets)
     }
 
     internal fun setSpectatorBarScrollXForTest(offset: Float) {
@@ -568,50 +567,27 @@ internal class InGameHudOverlay(
         maxRightX: Float = Float.POSITIVE_INFINITY,
         showTouchConsoleButton: Boolean = false,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
-    ): Rectangle {
-        val sh = stageHeight.coerceAtLeast(1f)
-        val touchMode = touchControlsProvider()
-        val sysBarH = UiTokens.systemBarHeight(touchMode)
-        val sysLeft = safeInsets.left.coerceAtLeast(0f) + UiTokens.SCREEN_MARGIN
-        val sysTop = sh - safeInsets.top.coerceAtLeast(0f) - UiTokens.SCREEN_MARGIN
-        val sysY = sysTop - sysBarH
-        if (hudSnapshot == null) {
-            return out.set(sysLeft, sysY, 0f, sysBarH)
-        }
-        val lang = hudSnapshot.language
-        var cx = sysLeft
-        cx += measureSystemCellWidth(UiStrings.get("menu", lang), bodyFont())
-        cx += measureSystemCellWidth(UiStrings.get(if (hudSnapshot.simPaused) "resume" else "pause", lang), bodyFont())
-        cx += measureSystemCellWidth("1×", countMonoFont())
-        cx += measureSystemCellWidth("2×", countMonoFont())
-        cx += measureSystemCellWidth("4×", countMonoFont())
-        cx += measureSystemCellWidth("8×", countMonoFont())
-        if (showTouchDebugButton) {
-            cx += measureSystemCellWidth(UiStrings.get("debugBtn", lang), bodyFont())
-        }
-        if (showTouchConsoleButton) {
-            cx += measureSystemCellWidth(UiStrings.get("consoleBtn", lang), bodyFont())
-        }
-        if (hudSnapshot.showIdleBuilderBadge && hudSnapshot.idleBuilderCount > 0 && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
-            val badgeW = measureIdleBuilderBadgeWidth(hudSnapshot.idleBuilderCount, lang)
-            val badgeX = cx + 8f
-            if (badgeX + badgeW <= maxRightX) {
-                cx = badgeX + badgeW
-            }
-        }
-        if (touchMode && !hudSnapshot.isAllAiSpectator && !hudSnapshot.menuOpen && !hudSnapshot.simPaused) {
-            val allW = measureSystemCellWidth(UiStrings.get("touch.shortcut.allCombat", lang), bodyFont()).coerceAtLeast(36f)
-            if (cx + 6f + allW <= maxRightX) cx += 6f + allW
-            val baseW = measureSystemCellWidth(UiStrings.get("touch.shortcut.base", lang), bodyFont()).coerceAtLeast(36f)
-            if (cx + 6f + baseW <= maxRightX) cx += 6f + baseW
-        }
-        return out.set(sysLeft, sysY, cx - sysLeft, sysBarH)
-    }
+    ): Rectangle = InGameHudTopBarSupport.measureSystemBarBounds(
+        stageHeight = stageHeight,
+        touchMode = touchControlsProvider(),
+        hudSnapshot = hudSnapshot,
+        hideSpeedControls = suppressPauseModal,
+        showTouchDebugButton = showTouchDebugButton,
+        showTouchConsoleButton = showTouchConsoleButton,
+        maxRightX = maxRightX,
+        safeInsets = safeInsets,
+        bodyFont = bodyFont(),
+        countMonoFont = countMonoFont(),
+        measureCellWidth = ::measureSystemCellWidth,
+        measureIdleBadgeWidth = ::measureIdleBuilderBadgeWidth,
+        out = out,
+    )
 
     fun containsHudPoint(stageX: Float, stageY: Float): Boolean {
         val snap = snapshot ?: return false
         if (snap.menuOpen) return true
-        if (snap.simPaused) {
+        val showPauseModal = snap.simPaused && !suppressPauseModal
+        if (showPauseModal) {
             val stageW = if (scrimActor.width > 0f) scrimActor.width else width
             val stageH = if (scrimActor.height > 0f) scrimActor.height else height
             if (HudOverlayLayoutEngine.computePauseCardRect(stageW, stageH, callbacks.hasSaveMenu()).contains(stageX, stageY)) return true
@@ -652,12 +628,7 @@ internal class InGameHudOverlay(
             UiStrings.get(if (snap.simPaused) "resume" else "pause", lang),
             enabled = true,
         )
-        list += DrawnAction("set-speed:1", btnRate1, "1×", enabled = true)
-        list += DrawnAction("set-speed:2", btnRate2, "2×", enabled = true)
-        list += DrawnAction("set-speed:4", btnRate4, "4×", enabled = true)
-        if (btnRate8.isVisible) {
-            list += DrawnAction("set-speed:8", btnRate8, "8×", enabled = true)
-        }
+        InGameHudTopBarSupport.appendTopBarSpeedActions(list, suppressPauseModal, btnRate1, btnRate2, btnRate4, btnRate8)
         if (showDebugButton) {
             val dbgLabel = UiStrings.get("debugBtn", lang)
             list += DrawnAction("debug-layer-toggle", btnDebug, dbgLabel, enabled = true)
@@ -677,14 +648,15 @@ internal class InGameHudOverlay(
             list += DrawnAction("exit-match", btnMenuBack, UiStrings.get("menu.backToStart", lang), enabled = true)
             list += DrawnAction("menu-settings", btnMenuSettings, UiStrings.get("menu.settings", lang), enabled = true)
         }
-        if (callbacks.hasSaveMenu() && (snap.menuOpen || snap.simPaused)) {
+        val showPauseModal = snap.simPaused && !suppressPauseModal
+        if (callbacks.hasSaveMenu() && (snap.menuOpen || showPauseModal)) {
             list += DrawnAction("match-save", saveButton, UiStrings.get("save.write", lang), enabled = true)
             list += DrawnAction("match-load", loadButton, UiStrings.get("save.read", lang), enabled = true)
         }
-        if (snap.simPaused && !snap.menuOpen) {
+        if (showPauseModal && !snap.menuOpen) {
             list += DrawnAction("pause-resume", btnPauseResume, UiStrings.get("resume", lang), enabled = true)
         }
-        if (!snap.menuOpen && !snap.simPaused) {
+        if (!snap.menuOpen && !showPauseModal) {
             if (snap.showIdleBuilderBadge && snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible && btnIdleBuilders.touchable == Touchable.enabled) {
                 val idleLabel = UiStrings.format("idleBuilders", "N" to snap.idleBuilderCount, language = lang)
                 list += DrawnAction("idle-builder-badge", btnIdleBuilders, idleLabel, enabled = true)
@@ -754,18 +726,24 @@ internal class InGameHudOverlay(
             leftX = layout.systemBarRect.x,
             maxRightX = layout.sidebarLeft - 8f,
         )
-        if (!snap.menuOpen && !snap.simPaused) {
-            modalRenderer.drawSystemBar(
+        val showPauseModal = snap.simPaused && !suppressPauseModal
+        if (!snap.menuOpen && !showPauseModal) {
+            InGameHudTopBarSupport.drawSystemBar(
+                drawPrimitives = drawPrimitives,
+                modalRenderer = modalRenderer,
                 batch = batch,
                 white = white,
                 barRect = layout.systemBarRect,
                 snap = snap,
                 actors = systemBarActors,
+                hideSpeedControls = suppressPauseModal,
                 showDebugButton = showDebugButton,
                 debugActive = debugActive,
-                alpha = parentAlpha,
                 showConsoleButton = showConsoleButton,
                 consoleActive = consoleActive,
+                bodyFont = bodyFont(),
+                colors = colors,
+                alpha = parentAlpha,
             )
             if (snap.showIdleBuilderBadge && snap.idleBuilderCount > 0 && btnIdleBuilders.isVisible) {
                 modalRenderer.drawIdleBuilderBadge(
@@ -810,6 +788,7 @@ internal class InGameHudOverlay(
             screenTextOverlay.draw(
                 batch, white, bodyFont(), bold, themeProvider.currentTheme(),
                 stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, bannerOffset, parentAlpha,
+                topLeftMaxTopY = topLeftClearanceY,
             )
         }
 
@@ -838,17 +817,22 @@ internal class InGameHudOverlay(
         val origColor = batch.packedColor
 
         drawPrimitives.fillRect(batch, white, 0f, 0f, stageW, stageH, colors.scrim, parentAlpha)
-        modalRenderer.drawSystemBar(
+        InGameHudTopBarSupport.drawSystemBar(
+            drawPrimitives = drawPrimitives,
+            modalRenderer = modalRenderer,
             batch = batch,
             white = white,
             barRect = layout.systemBarRect,
             snap = snap,
             actors = systemBarActors,
+            hideSpeedControls = suppressPauseModal,
             showDebugButton = showDebugButton,
             debugActive = debugActive,
-            alpha = parentAlpha,
             showConsoleButton = showConsoleButton,
             consoleActive = consoleActive,
+            bodyFont = bodyFont(),
+            colors = colors,
+            alpha = parentAlpha,
         )
         val saveRows = if (callbacks.hasSaveMenu()) listOf(
             HudInMatchModalRenderer.MenuRowItem(saveButton, saveButton.hovered, "save", UiStrings.get("save.write", snap.language), null, false),

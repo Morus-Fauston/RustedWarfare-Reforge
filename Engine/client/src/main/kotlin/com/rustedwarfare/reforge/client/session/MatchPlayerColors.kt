@@ -33,7 +33,7 @@ internal object MatchPlayerColors {
     )
 
     /**
-     * 10-seat colorblind-safe high-contrast industrial palette (`ENG-P041-006` / Okabe-Ito + Paul Tol
+     * 10-seat colorblind-safe high-contrast industrial palette (Okabe-Ito + Paul Tol
      * dual luminance & hue separation for Deuteranopia / Protanopia / Tritanopia clarity).
      */
     val COLORBLIND_PALETTE_RGB: List<Int> = listOf(

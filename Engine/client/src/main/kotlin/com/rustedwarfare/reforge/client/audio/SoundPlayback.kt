@@ -42,7 +42,7 @@ class SoundPlayback internal constructor(
     private val drawTicket: (Long) -> Long,
 ) : AutoCloseable {
     var volumeMultiplierProvider: () -> Float = { 1f }
-    /** Pure client presentation pitch jitter supplier (`ENG-P041-006`, `[0.95f, 1.05f]`); injectable for tests. */
+    /** Pure client presentation pitch jitter supplier (`[0.95f, 1.05f]`); injectable for tests. */
     internal var drawPitchMultiplier: () -> Float = ::defaultWeaponPitchJitter
     /** Cross-frame minimum replay cooldown per sound file (`ENG-P024-009`, default 3 frames ≈ 50ms @ 60fps). */
     var minReplayCooldownFrames: Long = DEFAULT_MIN_REPLAY_COOLDOWN_FRAMES

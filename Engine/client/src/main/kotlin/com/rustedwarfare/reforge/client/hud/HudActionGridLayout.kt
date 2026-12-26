@@ -106,7 +106,20 @@ internal object HudActionGridLayout {
         val rawGridH = slotsBlockH + sectionGap + keysBlockH
         val clampedAvail = availForScroll.coerceAtLeast(0f)
         val needsScroll = rawGridH > clampedAvail + 0.5f
-        val scrollH = minOf(rawGridH, clampedAvail)
+        val scrollH = if (!needsScroll) {
+            minOf(rawGridH, clampedAvail)
+        } else {
+            var bestWholeRowH = 0f
+            for (s in 0 until slotRows) {
+                val endH = (s + 1) * slotH + s * gap
+                if (endH <= clampedAvail + 0.5f) bestWholeRowH = endH
+            }
+            for (r in 0 until keyRows) {
+                val endH = slotsBlockH + sectionGap + (r + 1) * keyH + r * gap
+                if (endH <= clampedAvail + 0.5f) bestWholeRowH = endH
+            }
+            if (bestWholeRowH > 0f) bestWholeRowH else clampedAvail
+        }
         val usableW = if (needsScroll) (anchorWidth - scrollbarWidth - 3f).coerceAtLeast(120f) else anchorWidth
         val slotW = ((usableW - gap * 2f) / 3f).coerceAtLeast(42f)
         val colW = ((usableW - gap) * 0.5f).coerceAtLeast(56f)

@@ -20,7 +20,7 @@ data class ReplayIdentity(val engineVersion: String, val contentHash: String, va
 
 /**
  * Read-only lightweight replay header parsed from the leading stream prefix without decoding
- * initial world state, embedded terrain, frame stream, or persistent keyframe anchors (`ENG-P041-001`).
+ * initial world state, embedded terrain, frame stream, or persistent keyframe anchors.
  */
 class ReplayHeader internal constructor(
     val formatVersion: Int,

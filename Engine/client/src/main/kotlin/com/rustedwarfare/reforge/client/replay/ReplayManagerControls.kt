@@ -67,7 +67,7 @@ internal fun ReplayListEntry.compatibilityBadgeKey(): String = when (status) {
 }
 
 /**
- * Out-of-game lobby Replay Manager modal controller (`ENG-P041-001` / `ADR-031 §8`):
+ * Out-of-game lobby Replay Manager modal controller:
  * - Lightweight header scan with compatibility badges (broken/incompatible files never block list);
  * - Play (disabled when incompatible), Import, Lock/Unlock, Rename (atomic `.cam.json` sync),
  *   Player single-file Export/Share, and two-step Confirm Delete (atomic `.cam.json` cleanup).

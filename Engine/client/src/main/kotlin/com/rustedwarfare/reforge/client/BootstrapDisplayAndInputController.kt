@@ -9,7 +9,7 @@ import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Display safe-area insets, dynamic touch/desktop input switching, and font preload aggregation
- * extracted from [BootstrapScreen] to keep it well below the 950-line file guard (`ENG-P041-001`).
+ * extracted from [BootstrapScreen] to keep it well below the 950-line file guard.
  */
 internal class BootstrapDisplayAndInputController(private val screen: BootstrapScreen) {
     @Volatile private var externalPointerOrKeyboardConnected: Boolean = false

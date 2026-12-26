@@ -30,7 +30,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Settings tab 8 (`KEYBINDINGS`) panel (`ENG-P041-005` / `ADR-031` Decision 5):
+ * Settings tab 8 (`KEYBINDINGS`) panel:
  * - Dual-scope switcher (`IN_MATCH` vs `REPLAY`) allowing cross-scope key reuse with zero conflict;
  * - Scrollable list of actions with keycap rebind capture and per-row + global Reset Defaults;
  * - Immediate same-scope conflict highlight & constructivist "Swap / Cancel" confirmation modal.

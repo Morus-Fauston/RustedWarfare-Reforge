@@ -36,7 +36,7 @@ import com.rustedwarfare.reforge.core.sim.replay.ReplayFailure
 
 /**
  * Minimap dock synchronization and HUD sync slice extraction for [InGameMatchScreen],
- * keeping [InGameMatchScreen] comfortably below the 950-line monolith guard (`ENG-P041-001`).
+ * keeping [InGameMatchScreen] comfortably below the 950-line monolith guard.
  */
 internal fun InGameMatchScreen.buildHudSyncSliceInternal(): InGameMatchScreen.HudSyncSlice {
     val current = session

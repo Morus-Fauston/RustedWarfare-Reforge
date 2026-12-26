@@ -9,7 +9,7 @@ import com.rustedwarfare.reforge.core.sim.checkpoint.*
 
 /**
  * In-memory hot checkpoint snapshot captured at committed replay step boundaries (`@900` steps)
- * so timeline scrubbing avoids re-running from distant persistent `14,400`-step file anchors (`ENG-P041-001`).
+ * so timeline scrubbing avoids re-running from distant persistent `14,400`-step file anchors.
  */
 class ReplayHotAnchor internal constructor(
     val step: Long,

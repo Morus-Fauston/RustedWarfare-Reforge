@@ -23,7 +23,7 @@ import kotlin.math.roundToLong
 /**
  * Highest-modal-layer match end banner (~2.0s), 8-column settlement report sheet (with optional
  * direct "Watch Replay" button for recorded matches), collapsed top-left spectate pill, and
- * surrender confirmation dialog (`ENG-P018-007` / `ENG-P041-001`).
+ * surrender confirmation dialog.
  */
 internal class MatchSettlementOverlay(
     private val skin: Skin,
@@ -641,8 +641,7 @@ internal class MatchSettlementOverlay(
                 sheet.x + 22f + titleW + 16f, headCy - 1f, colors.dim, alpha,
             )
         }
-        val durationSec = ((outcome.finishedAtTime ?: session.observation.simulationTime).coerceAtLeast(0.0)).toLong()
-        val durStr = HudFormatters.formatClockMmSs(durationSec)
+        val durStr = SettlementReportFormatting.formatMatchDurationMmSs(session, outcome)
         drawTextRight(batch, creditsFont(), durStr, sheet.x + sheet.width - 22f, headCy, colors.text, alpha)
         if (btnTabSummary.isVisible && btnTabTimeline.isVisible) {
             drawTabButton(batch, white, btnTabSummary, UiStrings.get("settlement.tab.summary", language), activeTab == SettlementReportTab.SUMMARY, alpha)

@@ -4,7 +4,7 @@ import com.rustedwarfare.reforge.client.assets.BgmAudioSource
 
 /**
  * Streaming long-form music handle decoupled from LibGDX so [ClientBgmController] can run
- * deterministic headless lifecycle, crossfade, `loopStartSec`, and ducking tests (`ENG-P041-004`).
+ * deterministic headless lifecycle, crossfade, `loopStartSec`, and ducking tests.
  *
  * Production backends MUST use streaming decoding (`Gdx.audio.newMusic`) and NEVER load long
  * `.ogg` tracks into memory-resident `SoundPool` buffers.

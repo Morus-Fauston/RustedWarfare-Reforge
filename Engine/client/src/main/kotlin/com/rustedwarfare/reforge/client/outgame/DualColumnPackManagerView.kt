@@ -81,6 +81,7 @@ internal class DualColumnPackManagerView(
                 noticePage = 0
                 noticePages = emptyList()
                 measuredFont = null
+                layoutContent()
             }
         }
     var statusIsError: Boolean = false

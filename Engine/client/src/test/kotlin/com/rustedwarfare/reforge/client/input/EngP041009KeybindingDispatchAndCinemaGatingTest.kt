@@ -173,6 +173,7 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
         val debugSubLayers = ArrayList<String>()
         var cinemaToggleCount = 0
         var directorKeyframeRecordCount = 0
+        var replayPerspectiveDelta = 0
         var alertJumpCount = 0
 
         val mapInput = SandboxInput(
@@ -266,6 +267,9 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
             }
             override fun recordDirectorKeyframe() {
                 directorKeyframeRecordCount++
+            }
+            override fun cycleReplayPerspective(reverse: Boolean) {
+                replayPerspectiveDelta += if (reverse) -1 else 1
             }
             override fun notifyHudDirty() = Unit
         }
@@ -376,6 +380,23 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 h.bindings = KeyBindings.DEFAULT
                 h.tapKey(Input.Keys.F3)
                 assertEquals(1, h.debugToggleCount)
+
+                // 1d) Replay modifier-release repeat guard: pressing Shift+Tab (reverse perspective) then releasing
+                // Shift while Tab is still held must swallow OS auto-repeat keyDown(TAB) without bouncing forward!
+                assertEquals(0, h.replayPerspectiveDelta)
+                h.pressKey(Input.Keys.SHIFT_LEFT)
+                h.pressKey(Input.Keys.TAB)
+                assertEquals(-1, h.replayPerspectiveDelta, "Shift+Tab in replay must cycle spectator perspective backward")
+                h.releaseKey(Input.Keys.SHIFT_LEFT)
+                h.repeatKeyDownWhileHeld(Input.Keys.TAB)
+                assertEquals(
+                    -1,
+                    h.replayPerspectiveDelta,
+                    "Releasing Shift while holding Tab in replay must not misfire unmodified forward Tab on auto-repeat",
+                )
+                h.releaseKey(Input.Keys.TAB)
+                h.tapKey(Input.Keys.TAB)
+                assertEquals(0, h.replayPerspectiveDelta, "Fresh unmodified Tab after keyUp must cycle forward normally")
             } finally {
                 h.close()
             }
@@ -502,6 +523,36 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 assertTrue(h.messageStreamState.historyOpen)
                 h.messageStreamState.closeHistory()
 
+                // 2e) Unbound Ctrl+S modifier-release repeat guard: issuing a move order, pressing Ctrl+S (unbound),
+                // then releasing Ctrl while S is still depressed must swallow repeat keyDown(S) and NEVER misfire STOP!
+                h.bindings = KeyBindings.DEFAULT
+                matchSession.selectBox(
+                    Position(uActive.position.x - 12.0, uActive.position.y - 12.0),
+                    Position(uActive.position.x + 12.0, uActive.position.y + 12.0),
+                )
+                matchSession.move(Position(480.0, 120.0))
+                repeat(20) { matchSession.tick() }
+                val posBeforeCtrlS = matchSession.observation.units.first { it.unitId == uActive.unitId }.position
+                assertTrue(posBeforeCtrlS.x > 221.0, "Unit must already be translating before Ctrl+S test: $posBeforeCtrlS")
+                h.pressKey(Input.Keys.CONTROL_LEFT)
+                h.pressKey(Input.Keys.S)
+                h.releaseKey(Input.Keys.CONTROL_LEFT)
+                h.repeatKeyDownWhileHeld(Input.Keys.S)
+                h.releaseKey(Input.Keys.S)
+                repeat(20) { matchSession.tick() }
+                val posAfterCtrlS = matchSession.observation.units.first { it.unitId == uActive.unitId }.position
+                assertTrue(
+                    posAfterCtrlS.x > posBeforeCtrlS.x + 1.0,
+                    "Releasing Ctrl while holding S after unbound Ctrl+S must not leak STOP to SandboxInput ($posBeforeCtrlS -> $posAfterCtrlS)",
+                )
+                // Positive control: a fresh unmodified 'S' tap immediately stops the moving unit
+                h.tapKey(Input.Keys.S)
+                repeat(10) { matchSession.tick() }
+                val posStopped1 = matchSession.observation.units.first { it.unitId == uActive.unitId }.position
+                repeat(15) { matchSession.tick() }
+                val posStopped2 = matchSession.observation.units.first { it.unitId == uActive.unitId }.position
+                assertEquals(posStopped1, posStopped2, "Fresh unmodified S tap must still dispatch STOP cleanly")
+
                 assertTrue(pack.units.isNotEmpty())
             } finally {
                 h.close()
@@ -627,14 +678,18 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 h.projection.centerBattlefieldOn(Position(160.0, 160.0))
                 val preShiftBsCam = h.projection.camera.center
                 h.pressKey(Input.Keys.SHIFT_LEFT)
-                h.tapKey(Input.Keys.BACKSPACE)
-                h.releaseKey(Input.Keys.SHIFT_LEFT)
-                session.tick()
+                h.pressKey(Input.Keys.BACKSPACE)
                 assertEquals(3, h.alertJumpCount, "Explicit Shift+Backspace JUMP_RECENT_ALERT must jump even when blueprint is selected")
                 assertNotEquals(preShiftBsCam, h.projection.camera.center)
+                // Release Shift FIRST while Backspace (67) is still depressed, then fire OS repeat keyDown(67):
+                // modifierSuppressedKeys must swallow repeat keyDown(67) so SandboxInput NEVER deletes bp3!
+                h.releaseKey(Input.Keys.SHIFT_LEFT)
+                h.repeatKeyDownWhileHeld(Input.Keys.BACKSPACE)
+                h.releaseKey(Input.Keys.BACKSPACE)
+                session.tick()
                 assertTrue(
                     session.observation.constructionBlueprints.any { it.blueprintId == bp3 },
-                    "Explicit Shift+Backspace JUMP_RECENT_ALERT must leave selected blueprint intact",
+                    "Releasing Shift while still holding Backspace after Shift+Backspace alert jump must NOT delete selected blueprint",
                 )
                 h.tapKey(Input.Keys.DEL)
                 session.tick()

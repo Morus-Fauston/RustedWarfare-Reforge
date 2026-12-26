@@ -7,8 +7,8 @@ import com.rustedwarfare.reforge.core.sim.replay.ReplayHotAnchor
 import com.rustedwarfare.reforge.core.sim.replay.ReplayTape
 
 /**
- * Five-tier replay speed selector (`0.5× / 1× / 2× / 4× / 8×`) keeping [OfflineRate] untouched
- * (`ENG-P041-001` / `ADR-031 §8`). `0.5×` is implemented orthogonally inside [ReplayPlaybackController]
+ * Five-tier replay speed selector (`0.5× / 1× / 2× / 4× / 8×`) keeping [OfflineRate] untouched.
+ * `0.5×` is implemented orthogonally inside [ReplayPlaybackController]
  * via half-rate substep division on top of `OfflineRate.NORMAL`.
  */
 internal enum class ReplaySpeed(
@@ -39,7 +39,7 @@ internal enum class ReplaySpeed(
 /**
  * Wraps [ReplayDriver] with a `6`-slot `@900`-step LRU in-memory hot checkpoint cache,
  * release / `120ms` debounce timeline scrubbing, `-10s / +10s` relative jumps, and `0.5× ~ 8×`
- * five-tier playback speed control (`ENG-P041-001`).
+ * five-tier playback speed control.
  */
 internal class ReplayPlaybackController(
     initialDriver: ReplayDriver,

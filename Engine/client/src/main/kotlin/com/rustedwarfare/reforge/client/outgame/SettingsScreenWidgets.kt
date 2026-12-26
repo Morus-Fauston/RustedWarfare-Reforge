@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 
-/** Eight top-level settings categories in [SettingsScreen] (`ENG-P041-005`). */
+/** Eight top-level settings categories in [SettingsScreen]. */
 internal enum class SettingsCategory(val labelKey: String, val navActionId: String) {
     GENERAL("settings.nav.general", "settings-nav-general"),
     AUDIO("settings.nav.audio", "settings-nav-audio"),

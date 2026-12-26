@@ -10,7 +10,7 @@ import com.rustedwarfare.reforge.core.sim.runtime.sameOrder
 
 /**
  * Per-participant mutable match stats and overall runtime state extracted from [MatchRuleEngine]
- * so [MatchRuleEngine] stays well below the 950-line monolith guard (`ENG-P041-002`).
+ * so [MatchRuleEngine] stays well below the 950-line monolith guard.
  * [PlayerMatchStats] observation signature remains 100% source/binary compatible with `:Engine:research`.
  */
 internal class MutablePlayerMatchStats(

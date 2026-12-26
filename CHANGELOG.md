@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.11.25 (2026-12-26 20:40)
+
+### 修复
+
+- **局内多浮层动态包络避让、回放暂停态界面可见性与单一倍速控件收口**：
+  - 在 `InGameHudTopBarSupport`、`HudZOrderSynchronizer`、`InGameHudOverlay` 与 `HudScreenTextOverlay` 中，按顶栏、观战多席经济记分板、二排多子图切换栏、调试叠层及收起态结算胶囊的实时最低底高（含帧间轻量同步路径）动态下移左上任务目标与 `top_left` 屏幕文本栈，消除 2 席至 10 席下的左上重叠；区分对局暂停遮罩弹窗与回放暂停态，确保回放暂停时顶栏、观战记分板、多子图切换栏与屏幕目标保持完整可见可交互，并在回放会话下隐藏顶栏旧整数倍速胶囊、统一由底部 `HudReplayControlBar` 单一展示与高亮 `0.5× ~ 8×` 五档倍速。
+  - 在 `HudZOrderSynchronizer` 计算左下实时消息流底边间隙时同时取底部回放控制条、展开态 4 维统计折线图面板及导播关键帧抽屉三者可见顶边的最高包络上移；在 `InGameMatchRenderPipeline` 与 `WorldTextOverlayRenderer` 中，当顶部战术横幅激活可见时合并顶栏与 `top_center` 屏幕文本占用包络，驱动相交的世界空间地标标签自动向下偏移避让并施加视口边界防裁切。
+- **动作网格整行裁剪留白、结算 `60 步/秒` 时长统一、折线端点内缩与松修饰键连发拦截**：
+  - 在 `HudActionGridLayout` 与 `HudActionKeyRenderer` 将专属动作滚动窗高度按完整卡片行高向下取整吸附并微调字底与快捷键标内边距，消除默认 `720p` 与界面放大档下底排文字及键帽底边半切；`DualColumnPackManagerView` 在路径导入抽屉展开与多行校验提示并存时动态上移列表底高防止文案重叠。
+  - 修正 `SettlementReportSupport` 结算表头总对局时长按权威步频（`60 步 = 1 秒`）与统计折线图横轴一致格式化，并在 `MatchTimelineChartPanel` 同步内缩折线绘图域及纵轴参考网格/刻度，使右端与底边淘汰 `×` 标记完整处于绘图框线内部。
+  - 在 `InGameShortcutRouter` 进入局内与回放快捷键分派前先行登记带修饰按键，并在物理按键未释放期间直接吞掉仅松开修饰键后的系统自动连发事件，阻断向预舞台自身及下游 `SandboxInput` 泄漏（同时保持无修饰连续 `Esc` 模态退栈兼容）。
+
+### 技术
+
+- **版本同步、公开测试套件补齐、生产注释清理与跨进程/便携包回放冒烟验证**：同步 5 处单源版本号消费者至 `v0.11.25` 并将客户端期末守卫切换为引用 `ReforgeVersion.DISPLAY_VERSION` 单源常量，清理本阶段新增生产源码注释中的内部追踪编号，将新增桌面真 OpenGL 视觉核验测试与独立子进程 `600` 步全特征（字节码脚本、动态战区开锁、跨子图传送、双模文本、4 维统计非整百步淘汰断点与 `@900` 步热锚边界）存档恢复至终局逐域逐点全等测试全量登记入 `SimulationTest/public/suites/platform-basics.json`，并在 `Decompile/tools/package_portable_windows.py` 异地含中文空格路径 `--smoke-test` 中补齐归档 `.rwrereplay` 打开、进度条跳转与前后 `10s` 回跳步号命中及 `LOCALAPPDATA` 零泄漏校验（保持全仓生产源码单文件 `<= 950` 行、`:client` 顶层 `public <= 62` 与 6 模块静态检查零警告；Android 物理真机长局视听与外接键鼠综合游玩体验留待真机抽检）。
+
+---
+
 ## v0.11.24 (2026-12-26 18:20)
 
 ### 修复

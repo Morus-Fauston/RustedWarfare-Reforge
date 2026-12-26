@@ -6,7 +6,7 @@ import com.rustedwarfare.reforge.client.assets.UiStrings
 import java.util.Collections
 
 /**
- * Orthogonal hotkey scopes (`ENG-P041-005` / `ADR-031` Decision 5):
+ * Orthogonal hotkey scopes:
  * Actions in different scopes may freely reuse the same [KeyChord] with zero conflict warnings.
  */
 internal enum class KeyBindingScope(val code: String, val labelKey: String) {
@@ -207,8 +207,7 @@ internal data class KeyChord(
 }
 
 /**
- * Unified rebindable keyboard actions across both orthogonal scopes (`IN_MATCH` & `REPLAY`),
- * retiring `ENG-P041-003`'s `ReplayDirectorHotkeys` frontier stub (`ENG-P041-005`).
+ * Unified rebindable keyboard actions across both orthogonal scopes (`IN_MATCH` & `REPLAY`).
  */
 internal enum class KeyBindAction(
     val id: String,
@@ -288,7 +287,7 @@ internal sealed interface KeyRebindResult {
 
 /**
  * Immutable dual-scope keybinding table with same-scope conflict detection, atomic conflict swap,
- * cross-scope reuse, and compact non-default persistence (`ENG-P041-005`).
+ * cross-scope reuse, and compact non-default persistence.
  */
 internal class KeyBindings private constructor(
     bindings: Map<KeyBindAction, KeyChord>,

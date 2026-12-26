@@ -85,6 +85,7 @@ internal class HudScreenTextOverlay {
         activeBannerHeightOffset: Float,
         parentAlpha: Float,
         fullWidthCinema: Boolean = false,
+        topLeftMaxTopY: Float? = null,
     ) {
         lastPlacedRectsForTest.clear()
         if ((currentObjectives.isEmpty() && currentScreenTexts.isEmpty()) || parentAlpha <= 0.01f) {
@@ -154,6 +155,7 @@ internal class HudScreenTextOverlay {
             isMultiWorld = isMultiWorld,
             activeBannerHeightOffset = activeBannerHeightOffset,
             fullWidthCinema = fullWidthCinema,
+            topLeftMaxTopY = topLeftMaxTopY,
         )
 
         val origColor = batch.packedColor
@@ -231,6 +233,7 @@ internal class HudScreenTextOverlay {
             isMultiWorld: Boolean,
             activeBannerHeightOffset: Float,
             fullWidthCinema: Boolean = false,
+            topLeftMaxTopY: Float? = null,
         ): List<PlacedSlot> {
             if (items.isEmpty()) return emptyList()
             val safeTop = safeInsets.top.coerceAtLeast(0f)
@@ -248,6 +251,11 @@ internal class HudScreenTextOverlay {
                 stageHeight - (safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT +
                     (if (isMultiWorld) 44f else 14f)) - 4f
             }
+            val topLeftStart = if (!fullWidthCinema && topLeftMaxTopY != null) {
+                minOf(topStart, topLeftMaxTopY)
+            } else {
+                topStart
+            }
             val topCenterStart = topStart - activeBannerHeightOffset.coerceAtLeast(0f)
             val bottomStart = safeBottom + 16f
 
@@ -260,7 +268,7 @@ internal class HudScreenTextOverlay {
 
             // 1. TOP_LEFT: objectives first, then custom top_left entries directly underneath.
             byAnchor[ScreenTextAnchor.TOP_LEFT]?.let { list ->
-                var cursorY = topStart
+                var cursorY = topLeftStart
                 for (it in list) {
                     val w = it.width.coerceAtMost(usableW * 0.45f)
                     val y = (cursorY - it.height).coerceAtLeast(bottomStart)

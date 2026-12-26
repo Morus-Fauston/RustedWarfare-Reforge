@@ -81,6 +81,15 @@ internal class SettlementModalButtonActor(private val onClick: () -> Unit) : Act
 internal object SettlementReportFormatting {
     const val REDACTED_STAT_MASK: String = "—"
 
+    fun formatMatchDurationMmSs(
+        session: SandboxSession,
+        outcome: MatchOutcomeObservation,
+    ): String {
+        val steps = (outcome.finishedAtStep ?: session.observation.stepIndex).coerceAtLeast(0L)
+        val durationSec = steps / com.rustedwarfare.reforge.client.replay.ReplayPlaybackController.TICKS_PER_SECOND
+        return HudFormatters.formatClockMmSs(durationSec)
+    }
+
     fun shouldMaskMidMatchStats(
         session: SandboxSession,
         outcome: MatchOutcomeObservation,

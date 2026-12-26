@@ -26,7 +26,7 @@ import com.rustedwarfare.reforge.client.input.KeyBindings
 import java.util.Locale
 
 /**
- * Compact expandable director keyframe drawer above [HudReplayControlBar] (`ENG-P041-003` / `ADR-031 §8`):
+ * Compact expandable director keyframe drawer above [HudReplayControlBar]:
  * - Houses independent "Director Follow" toggle, "Cinema Mode (F10)" toggle, and "Hide Map Text"
  *   checkbox;
  * - Provides `+ Record Keyframe`, `Prev / Next Keyframe`, `spline | cut | hold` transition mode

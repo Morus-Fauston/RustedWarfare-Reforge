@@ -80,7 +80,7 @@ internal interface InGameShortcutHost {
 /**
  * Deep module owning pre-stage input routing: hover scroll-focus arbitration, cursor world tracking,
  * `F3` / `F3+B/R/D/G/H` debug combos, `/` sandbox console trigger, dual-scope (`IN_MATCH` & `REPLAY`)
- * customizable keybindings, and `ESC`/`BACK` modal & target-mode stack pop (`ENG-P024-006`, `ENG-P041-005`).
+ * customizable keybindings, and `ESC`/`BACK` modal & target-mode stack pop (`ENG-P024-006`).
  */
 internal class InGameShortcutRouter(
     internal val host: InGameShortcutHost,
@@ -97,7 +97,7 @@ internal class InGameShortcutRouter(
             (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))
     },
 ) {
-    private val heldPhysicalKeys = HashSet<Int>()
+    private val modifierSuppressedKeys = HashSet<Int>()
     private var debugHoldKeycode: Int = KeyChord.UNBOUND_KEYCODE
     private var f3Held = false
     private var f3ComboUsed = false
@@ -110,7 +110,7 @@ internal class InGameShortcutRouter(
         private set
 
     fun resetKeyState() {
-        heldPhysicalKeys.clear()
+        modifierSuppressedKeys.clear()
         debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
         f3Held = false
         f3ComboUsed = false
@@ -216,14 +216,25 @@ internal class InGameShortcutRouter(
             if (host.inMatchSettingsOpen && host.handleInMatchSettingsKeyDown(keycode)) {
                 return true
             }
-            val isNewPhysicalPress = keycode in InGameHotkeyRegistry.reservedModifierKeys || heldPhysicalKeys.add(keycode)
-            if (!isNewPhysicalPress) {
-                return f3Held && keycode == debugHoldKeycode
+            val textFieldFocused = host.actorsInitialized && host.stage.keyboardFocus is TextField
+            if (keycode in modifierSuppressedKeys && !host.commandConsoleOpen && !textFieldFocused) {
+                return true
+            }
+            if (f3Held && keycode == debugHoldKeycode) {
+                return true
             }
             val bindings = host.keyBindings
             val ctrlPressed = ctrlPressedProvider()
             val shiftPressed = shiftPressedProvider()
             val altPressed = altPressedProvider()
+            if (!host.commandConsoleOpen && host.session?.isOpen == true && !host.inMatchSettingsOpen &&
+                !textFieldFocused && !host.hasActiveShellModal() &&
+                (ctrlPressed || shiftPressed || altPressed) &&
+                keycode !in InGameHotkeyRegistry.reservedModifierKeys &&
+                keycode != Input.Keys.ESCAPE && keycode != Input.Keys.BACK
+            ) {
+                modifierSuppressedKeys.add(keycode)
+            }
             val isReplay = host.session?.isReplaySession == true
             val canDispatchDebug = host.development && !host.touchControls && host.session?.isOpen == true &&
                 !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.stepClock.isPaused
@@ -467,7 +478,7 @@ internal class InGameShortcutRouter(
         }
 
         override fun keyUp(keycode: Int): Boolean {
-            heldPhysicalKeys.remove(keycode)
+            modifierSuppressedKeys.remove(keycode)
             if (f3Held && keycode == debugHoldKeycode) {
                 val usedCombo = f3ComboUsed
                 f3Held = false

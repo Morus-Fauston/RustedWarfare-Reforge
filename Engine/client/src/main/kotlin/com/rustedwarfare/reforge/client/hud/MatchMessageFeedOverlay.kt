@@ -219,6 +219,8 @@ internal class MatchMessageFeedOverlay(
     }
 
     internal fun historyToggleActorForTest(): Actor = historyToggleBtn
+    internal val bottomClearanceYForTest: Float get() = feedBottom
+    internal val maxTopYForTest: Float get() = feedMaxTopY
 
     internal val isHistoryButtonVisible: Boolean
         get() = isVisible && historyToggleBtn.isVisible && historyToggleBtn.touchable == Touchable.enabled

@@ -165,7 +165,7 @@ class EngP024006ClientDeepModuleSeamTest {
         )
         assertTrue(gridScroll.needsScroll)
         assertTrue(gridScroll.gridContentWidth < 220f)
-        assertEquals(120f, gridScroll.scrollHeight, 0.01f)
+        assertEquals(99f, gridScroll.scrollHeight, 0.01f)
         assertEquals(3, gridScroll.slotBounds.size)
         assertEquals(12, gridScroll.keyBounds.size)
 

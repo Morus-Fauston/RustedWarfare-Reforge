@@ -9,7 +9,7 @@ import java.nio.charset.CharacterCodingException
 import java.util.Collections
 
 /**
- * Pure client-presentation logical BGM slots (`ENG-P041-004` / `ADR-031` Decision 5).
+ * Pure client-presentation logical BGM slots.
  * Strictly isolated from `Engine/core` simulation and `.rwcmd` script bytecode.
  */
 internal enum class BgmSlot(val wireKey: String) {

@@ -1,8 +1,7 @@
 package com.rustedwarfare.reforge.core.sim
 
 /**
- * Kernel-level secrecy gate for authoritative 300-step 4-metric timeline statistics
- * (`ENG-P041-002` / `ADR-031 §8`):
+ * Kernel-level secrecy gate for authoritative 300-step 4-metric timeline statistics:
  * returns empty unless the match is finished, running in read-only replay, or a pure all-AI
  * spectator match (zero [PlayerControl.LOCAL] seats). Never injected into live [PlayerObservation].
  */

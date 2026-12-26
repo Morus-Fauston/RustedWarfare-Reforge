@@ -10,7 +10,7 @@ import com.rustedwarfare.reforge.client.audio.UiSoundSink
 import com.rustedwarfare.reforge.client.hud.DrawnAction
 
 /**
- * Collapsible advanced local path import drawer (`ENG-P041-006`) shared by both modes of
+ * Collapsible advanced local path import drawer shared by both modes of
  * [TestAndSandboxScreen] so bare `.map`/`.tmx`/`.json` path inputs stay hidden by default
  * until explicitly expanded by the user.
  */

@@ -64,7 +64,7 @@ object ResourceSoundComposer {
         return ResolvedResourceSounds(stack.packOrder, sounds, events, soundProviders, eventProviders, candidateProviders)
     }
 
-    /** Narrow public BGM custody & inspection facade avoiding extra top-level client exports (`ENG-P041-004`/`005`). */
+    /** Narrow public BGM custody & inspection facade avoiding extra top-level client exports. */
     object Bgm {
         const val MAX_MANIFEST_BYTES: Int = ResourceBgmManifest.MAX_MANIFEST_BYTES
 

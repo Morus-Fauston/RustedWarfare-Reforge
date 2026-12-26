@@ -27,7 +27,7 @@ internal data class ResolvedBgmTrack(
 
 /**
  * Composes built-in `sounds/bgm.json` and enabled external resource pack `sounds/bgm.json` layers
- * in high-to-low priority order (`ENG-P041-004` / `ADR-031` Decision 5):
+ * in high-to-low priority order:
  * - Non-empty higher-priority slots override lower-priority slots;
  * - Empty slots `[]` in higher packs fall through cleanly to lower packs (zero accidental silencing);
  * - `match` slots declaring `append: true` merge unique tracks into a multi-track rotation pool.

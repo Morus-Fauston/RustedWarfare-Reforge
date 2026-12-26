@@ -19,7 +19,7 @@ import com.rustedwarfare.reforge.client.input.KeyBindAction
 import com.rustedwarfare.reforge.client.input.KeyBindings
 
 /**
- * Unobtrusive top-right hot-zone restore micro-pill active ONLY during Cinema Mode (`ENG-P041-003`):
+ * Unobtrusive top-right hot-zone restore micro-pill active ONLY during Cinema Mode:
  * - Invisible (0 pixels drawn) during normal clean capture;
  * - Reveals a subtle translucent "Restore HUD (F10)" pill when the pointer enters the top-right
  *   corner hot-zone or when touched on touch devices; clicking immediately exits Cinema Mode.
@@ -151,7 +151,7 @@ internal class HudCinemaRestoreCorner(
 
 /**
  * Renders ONLY map-authored `Text Display` (`HudTacticalBannerOverlay` + `HudScreenTextOverlay`)
- * during Cinema Mode when `cinemaHideMapText == false` (`ENG-P041-003`), keeping all system HUD
+ * during Cinema Mode when `cinemaHideMapText == false`, keeping all system HUD
  * chrome 100% hidden. Extracted as an extension so [InGameHudOverlay] stays below the 950-line guard.
  */
 internal fun InGameHudOverlay.drawCinemaScreenTextOnly(batch: Batch, parentAlpha: Float) {

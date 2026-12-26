@@ -32,12 +32,12 @@ import kotlin.math.hypot
 import kotlin.math.pow
 
 /**
- * Shared zero-FBO, SpriteBatch-batched multi-line match statistics chart (`ENG-P041-002` / `ADR-031 §8`):
+ * Shared zero-FBO, SpriteBatch-batched multi-line match statistics chart:
  * - Embedded inside [MatchSettlementOverlay] ("Statistics Curve" tab) and hosted as a toggleable
  *   translucent overlay above [com.rustedwarfare.reforge.client.replay.HudReplayControlBar];
  * - Switches between the 4 authoritative 300-step metrics (Total Income, Living Army Value,
  *   Cumulative Kill Value, Living Unit Count), renders seat colors via `renderResources.playerColor`
- *   (auto-adapts to `ENG-P041-006` colorblind palettes), marks exact elimination anchors, and
+ *   (auto-adapts to high-contrast colorblind palettes), marks exact elimination anchors, and
  *   shows hover/scrub readout tooltips;
  * - When [onSeekToStep] is bound (replay mode), clicking or dragging along the chart x-axis seeks
  *   [ReplayPlaybackController] directly to the clicked simulation step.
@@ -350,6 +350,25 @@ internal class MatchTimelineChartPanel(
         layoutChildren()
     }
 
+    internal val floatingTopY: Float
+        get() = if (visiblePanel && !embedded && panelRect.height > 0f) panelRect.y + panelRect.height else 0f
+
+    internal fun projectPlotPointForTest(
+        step: Long,
+        minStep: Long,
+        maxStep: Long,
+        value: Long,
+        yMax: Long,
+    ): Pair<Float, Float> {
+        val innerLeft = plotRect.x + PLOT_INSET_X
+        val innerW = (plotRect.width - PLOT_INSET_X * 2f).coerceAtLeast(1f)
+        val innerBottom = plotRect.y + PLOT_INSET_Y
+        val innerH = (plotRect.height - PLOT_INSET_Y * 2f).coerceAtLeast(1f)
+        val fx = if (maxStep <= minStep) 0f else ((step - minStep).toDouble() / (maxStep - minStep).toDouble()).toFloat().coerceIn(0f, 1f)
+        val fy = if (yMax <= 0L) 0f else (value.toDouble() / yMax.toDouble()).toFloat().coerceIn(0f, 1f)
+        return (innerLeft + fx * innerW) to (innerBottom + fy * innerH)
+    }
+
     private fun hide() {
         visiblePanel = false
         isVisible = false
@@ -420,7 +439,8 @@ internal class MatchTimelineChartPanel(
             hoveredSampleIndex = -1
             return
         }
-        val frac = (localX / plotRect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val innerW = (plotRect.width - PLOT_INSET_X * 2f).coerceAtLeast(1f)
+        val frac = ((localX - PLOT_INSET_X) / innerW).coerceIn(0f, 1f)
         val minStep = samples.first().stepIndex
         val maxStep = samples.last().stepIndex
         val span = (maxStep - minStep).coerceAtLeast(1L)
@@ -440,7 +460,8 @@ internal class MatchTimelineChartPanel(
     internal fun stepForLocalX(localX: Float): Long? {
         val samples = activeSeries.samples
         if (samples.isEmpty()) return null
-        val frac = (localX / plotRect.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val innerW = (plotRect.width - PLOT_INSET_X * 2f).coerceAtLeast(1f)
+        val frac = ((localX - PLOT_INSET_X) / innerW).coerceIn(0f, 1f)
         val minStep = samples.first().stepIndex
         val maxStep = samples.last().stepIndex
         val span = (maxStep - minStep).coerceAtLeast(0L)
@@ -541,11 +562,16 @@ internal class MatchTimelineChartPanel(
         val maxStep = samples.last().stepIndex
         val stepSpan = (maxStep - minStep).coerceAtLeast(1L).toDouble()
 
-        // Horizontal reference grid lines + Y-axis labels
+        val plotInnerLeft = plotRect.x + PLOT_INSET_X
+        val plotInnerW = (plotRect.width - PLOT_INSET_X * 2f).coerceAtLeast(1f)
+        val plotInnerBottom = plotRect.y + PLOT_INSET_Y
+        val plotInnerH = (plotRect.height - PLOT_INSET_Y * 2f).coerceAtLeast(1f)
+
+        // Horizontal reference grid lines + Y-axis labels aligned to the inset data-point vertical span
         val sFont = monoFont()
         for (tick in 0..3) {
             val frac = tick / 3.0f
-            val gy = plotRect.y + plotRect.height * frac
+            val gy = plotInnerBottom + plotInnerH * frac
             if (tick in 1..2) {
                 drawPrimitives.fillRect(batch, white, plotRect.x + 1f, gy, plotRect.width - 2f, 1f, colors.hair, alpha * 0.75f)
             }
@@ -568,14 +594,14 @@ internal class MatchTimelineChartPanel(
         }
 
         fun xForStep(step: Long): Float {
-            if (samples.size == 1 || maxStep <= minStep) return plotRect.x
+            if (samples.size == 1 || maxStep <= minStep) return plotInnerLeft
             val f = ((step - minStep).toDouble() / stepSpan).toFloat().coerceIn(0f, 1f)
-            return plotRect.x + f * plotRect.width
+            return plotInnerLeft + f * plotInnerW
         }
 
         fun yForVal(value: Long): Float {
             val f = (value.toDouble() / yMax.toDouble()).toFloat().coerceIn(0f, 1f)
-            return plotRect.y + 2f + f * (plotRect.height - 4f)
+            return plotInnerBottom + f * plotInnerH
         }
 
         // Replay playhead indicator line
@@ -611,7 +637,7 @@ internal class MatchTimelineChartPanel(
             if (markerPt != null) {
                 val ex = xForStep(markerPt.first)
                 val ey = yForVal(markerPt.second)
-                drawCrossMarker(batch, white, ex, ey, 4.5f, colors.foe, alpha)
+                drawCrossMarker(batch, white, ex, ey, ELIMINATION_CROSS_RADIUS, colors.foe, alpha)
                 drawCrossMarker(batch, white, ex, ey, 3.0f, seatCol, alpha)
             }
         }
@@ -719,6 +745,9 @@ internal class MatchTimelineChartPanel(
 
     companion object {
         private const val LINE_THICKNESS: Float = 2.2f
+        internal const val PLOT_INSET_X: Float = 7.0f
+        internal const val PLOT_INSET_Y: Float = 7.0f
+        internal const val ELIMINATION_CROSS_RADIUS: Float = 4.5f
 
         internal fun resolveEliminationValue(
             series: MatchTimelineSeries,

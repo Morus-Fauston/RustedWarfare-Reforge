@@ -19,7 +19,7 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
-/** Instant 0-frame tactical order ground-ripple category (`ENG-P041-006`: distinct sky-blue `PATROL`). */
+/** Instant 0-frame tactical order ground-ripple category (with distinct sky-blue `PATROL`). */
 internal enum class OrderRippleKind {
     MOVE,
     ATTACK_MOVE,
@@ -580,7 +580,7 @@ internal class BattlefieldEffectsOverlayRenderer(
         /**
          * Renders 0-frame ground order ripples directly into the active [SpriteBatch] using the
          * shared atlas white pixel + vertex colors (zero `ShapeRenderer` flush, zero offscreen FBO,
-         * zero per-frame heap allocation, `ENG-P041-006`).
+         * zero per-frame heap allocation).
          */
         internal fun drawOrderRipplesBatched(
             batch: SpriteBatch,

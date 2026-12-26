@@ -299,10 +299,10 @@ internal class HudActionKeyRenderer(
         }
 
         val iconPadL = 7f
-        val iconTopY = y + h - 5f
+        val iconTopY = y + h - 4f
         val unitReg = m.unitIconTypeId?.let(unitIconProvider)
         if (unitReg != null) {
-            val maxSz = 26f
+            val maxSz = 25f
             val asp = unitReg.regionWidth.toFloat() / unitReg.regionHeight.coerceAtLeast(1).toFloat()
             val dw = if (asp >= 1f) maxSz else maxSz * asp
             val dh = if (asp >= 1f) maxSz / asp else maxSz
@@ -343,21 +343,22 @@ internal class HudActionKeyRenderer(
             val bw = (glyphLayout.width + 7f).coerceAtLeast(17f)
             val bh = 16f
             val bx = rightX - bw
-            val by = y + 7f
+            val by = y + 7.5f
             drawPrimitives.fillRect(batch, white, bx, by, bw, bh, colors.rust, alpha)
             drawPrimitives.drawTextCenter(batch, smallMonoFont(), badgeText, bx + bw * 0.5f, by + bh * 0.5f, colors.queueCountBadgeText, alpha)
             bottomRightLimit = bx - 4f
         }
+        val bottomTextCenterY = y + 14.5f
         if (m.hotkeyLabel != null) {
             val hkColor = if (isBone) colors.ink else colors.dim
             glyphLayout.setText(smallMonoFont(), m.hotkeyLabel)
-            drawPrimitives.drawTextRight(batch, smallMonoFont(), m.hotkeyLabel, bottomRightLimit, y + 13f, hkColor, alpha * 0.65f)
+            drawPrimitives.drawTextRight(batch, smallMonoFont(), m.hotkeyLabel, bottomRightLimit, bottomTextCenterY, hkColor, alpha * 0.65f)
             bottomRightLimit -= (glyphLayout.width + 4f)
         }
 
         val availNameW = (bottomRightLimit - (x + 7f)).coerceAtLeast(24f)
         val titleDraw = drawPrimitives.ellipsize(keyBoldFont(), m.title, availNameW)
-        drawPrimitives.drawTextLeft(batch, keyBoldFont(), titleDraw, x + 7f, y + 13f, fg, alpha)
+        drawPrimitives.drawTextLeft(batch, keyBoldFont(), titleDraw, x + 7f, bottomTextCenterY, fg, alpha)
 
         m.progress?.let { p ->
             val pw = w * p.coerceIn(0f, 1f)

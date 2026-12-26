@@ -11,7 +11,7 @@ import com.rustedwarfare.reforge.core.sim.observeMatchTimelineSeries
 
 /**
  * Replay seek, speed selection, and post-seek AI/observation rebinding extracted from
- * [SandboxSession] to keep [SandboxSession] well below the 950-line file guard (`ENG-P041-001`).
+ * [SandboxSession] to keep [SandboxSession] well below the 950-line file guard.
  */
 internal fun SandboxSession.selectReplaySpeed(speed: ReplaySpeed) {
     replayController?.selectSpeed(speed)

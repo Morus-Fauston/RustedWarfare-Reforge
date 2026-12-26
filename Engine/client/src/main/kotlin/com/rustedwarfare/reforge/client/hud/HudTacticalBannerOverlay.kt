@@ -4,6 +4,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.math.Rectangle
 import com.rustedwarfare.reforge.client.assets.DisplaySafeInsets
 import com.rustedwarfare.reforge.client.assets.UiTheme
 import com.rustedwarfare.reforge.client.assets.UiTokens
@@ -107,6 +108,39 @@ internal class HudTacticalBannerOverlay {
         currentObjectives = objectives
     }
 
+    internal fun computeActiveBannerRect(
+        bodyFont: BitmapFont,
+        boldFont: BitmapFont?,
+        stageWidth: Float,
+        stageHeight: Float,
+        safeInsets: DisplaySafeInsets,
+        isMultiWorld: Boolean,
+        fullWidthCinema: Boolean = false,
+        out: Rectangle = Rectangle(),
+    ): Rectangle? {
+        val banner = activeBanner ?: return null
+        if (banner.alpha <= 0.01f) return null
+        val safeTop = safeInsets.top.coerceAtLeast(0f)
+        val safeLeft = safeInsets.left.coerceAtLeast(0f)
+        val safeRight = safeInsets.right.coerceAtLeast(0f)
+        val topClearance = if (fullWidthCinema) {
+            safeTop + 16f
+        } else {
+            safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT + (if (isMultiWorld) 44f else 14f)
+        }
+        val sidebarW = if (fullWidthCinema) 0f else UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
+        val centerAreaW = (stageWidth - sidebarW - safeLeft - safeRight).coerceAtLeast(220f)
+        val maxBannerW = (centerAreaW - 32f).coerceIn(220f, 560f)
+        val layout = RichTextRenderer.measure(banner.spans, bodyFont, boldFont, 1f)
+        val padX = 18f
+        val padY = 10f
+        val boxW = (layout.width + padX * 2f + 6f).coerceIn(180f, maxBannerW)
+        val boxH = (layout.height + padY * 2f).coerceAtLeast(34f)
+        val boxX = safeLeft + (centerAreaW - boxW) * 0.5f
+        val boxY = (stageHeight - topClearance - boxH).coerceAtLeast(16f)
+        return out.set(boxX, boxY, boxW, boxH)
+    }
+
     /**
      * Draws the active top-center transient tactical banner below the top system / multi-world bar
      * using pure `SpriteBatch` + [RichTextRenderer] (zero FBO). Returns the vertical clearance
@@ -130,25 +164,22 @@ internal class HudTacticalBannerOverlay {
         val a = (banner.alpha * parentAlpha).coerceIn(0f, 1f)
         if (a <= 0.01f) return 0f
 
-        val safeTop = safeInsets.top.coerceAtLeast(0f)
-        val safeLeft = safeInsets.left.coerceAtLeast(0f)
-        val safeRight = safeInsets.right.coerceAtLeast(0f)
-        val topClearance = if (fullWidthCinema) {
-            safeTop + 16f
-        } else {
-            safeTop + HudOverlayLayoutEngine.SYSTEM_BAR_HEIGHT + (if (isMultiWorld) 44f else 14f)
-        }
-
-        val sidebarW = if (fullWidthCinema) 0f else UiTokens.SIDEBAR_WIDTH.coerceAtMost(stageWidth * 0.34f)
-        val centerAreaW = (stageWidth - sidebarW - safeLeft - safeRight).coerceAtLeast(220f)
-        val maxBannerW = (centerAreaW - 32f).coerceIn(220f, 560f)
+        val rect = computeActiveBannerRect(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageWidth,
+            stageHeight = stageHeight,
+            safeInsets = safeInsets,
+            isMultiWorld = isMultiWorld,
+            fullWidthCinema = fullWidthCinema,
+        ) ?: return 0f
         val layout = RichTextRenderer.measure(banner.spans, bodyFont, boldFont, 1f)
         val padX = 18f
         val padY = 10f
-        val boxW = (layout.width + padX * 2f + 6f).coerceIn(180f, maxBannerW)
-        val boxH = (layout.height + padY * 2f).coerceAtLeast(34f)
-        val boxX = safeLeft + (centerAreaW - boxW) * 0.5f
-        val boxY = (stageHeight - topClearance - boxH).coerceAtLeast(16f)
+        val boxX = rect.x
+        val boxY = rect.y
+        val boxW = rect.width
+        val boxH = rect.height
 
         val origColor = batch.packedColor
         colorScratch.set(0.07f, 0.10f, 0.14f, 0.90f * a)

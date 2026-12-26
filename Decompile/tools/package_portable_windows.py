@@ -716,6 +716,192 @@ def exercise_quick_save(send: Any, root: Path, current: dict[str, Any]) -> dict[
             "resumedStep": resumed["stepIndex"], "fromGeneration": generation, "toGeneration": resumed["generation"]}
 
 
+def exercise_replay_playback(
+    native_exe: Path,
+    run_dir: Path,
+    tmp_root: Path,
+    env: dict[str, str],
+    replay_file: Path,
+) -> dict[str, Any]:
+    """Launch packaged RustedWarfare-Reforge.exe directly with --replay and verify open + forward seek + backward rewind."""
+    ev_replay_dir = tmp_root / "ev_replay"
+    stdout_log = tmp_root / "replay_stdout.log"
+    stderr_log = tmp_root / "replay_stderr.log"
+    cli = [
+        str(native_exe),
+        "--mode",
+        "sandbox",
+        "--replay",
+        str(replay_file),
+        "--diagnostics",
+        "false",
+        "--background-input",
+        "true",
+        "--background-size",
+        "1280x800",
+        "--evidence",
+        str(ev_replay_dir),
+    ]
+    with stdout_log.open("wb") as out_f, stderr_log.open("wb") as err_f:
+        proc = subprocess.Popen(cli, cwd=str(run_dir), env=env, stdout=out_f, stderr=err_f)
+        try:
+            bridge = ev_replay_dir / "background-input"
+            ready_file = bridge / "ready.json"
+            deadline = time.monotonic() + 60.0
+            while time.monotonic() < deadline:
+                if ready_file.is_file():
+                    break
+                if proc.poll() is not None:
+                    err_txt = stderr_log.read_text(encoding="utf-8", errors="replace")
+                    out_txt = stdout_log.read_text(encoding="utf-8", errors="replace")
+                    raise RuntimeError(
+                        f"Portable replay smoke exited before ready.json (rc={proc.returncode})\nSTDOUT:\n{out_txt}\nSTDERR:\n{err_txt}"
+                    )
+                time.sleep(0.05)
+            else:
+                raise TimeoutError("Timed out waiting for portable replay smoke ready.json")
+
+            ready = json.loads(ready_file.read_text(encoding="utf-8"))
+            run_id = ready["runId"]
+            req_id = 0
+
+            def send(p: dict[str, Any]) -> dict[str, Any]:
+                nonlocal req_id
+                req_id += 1
+                return _bridge_send(bridge, run_id, req_id, proc, p)
+
+            # 1. Wait until replay session opens and HudReplayControlBar buttons are live
+            deadline = time.monotonic() + 90.0
+            open_st: dict[str, Any] | None = None
+            while time.monotonic() < deadline:
+                st = send({"action": "status"})
+                if st.get("loadError"):
+                    raise RuntimeError(f"Portable replay open loadError: {st['loadError']}")
+                btns = st.get("uiButtons") or {}
+                if st.get("hasSession") and not st.get("loading") and "replay-play-pause" in btns and "replay-scrubber" in btns:
+                    open_st = st
+                    break
+                time.sleep(0.08)
+            if open_st is None:
+                raise TimeoutError("Portable replay smoke never activated HudReplayControlBar")
+
+            gen = int(open_st["generation"])
+            btns = open_st["uiButtons"]
+
+            def click_btn(btn_id: str, buttons: dict[str, Any]) -> None:
+                b = buttons.get(btn_id)
+                if not b:
+                    raise RuntimeError(f"Missing expected replay control button '{btn_id}' in {list(buttons.keys())}")
+                send({"action": "click", "generation": gen, "button": "left", "x": int(b["x"]), "y": int(b["y"])})
+
+            # 2. Pause playback and rewind to minSeekStep (0) to establish a deterministic baseline
+            click_btn("replay-play-pause", btns)
+            time.sleep(0.12)
+            st_base = send({"action": "status"})
+            base_step = int(st_base.get("stepIndex") or 0)
+            for _ in range(6):
+                if base_step <= 0:
+                    break
+                click_btn("replay-back-10s", st_base.get("uiButtons") or btns)
+                time.sleep(0.12)
+                st_base = send({"action": "status"})
+                if st_base.get("loadError"):
+                    raise RuntimeError(f"Portable replay baseline rewind loadError: {st_base['loadError']}")
+                next_base = int(st_base.get("stepIndex") or 0)
+                if next_base >= base_step:
+                    base_step = next_base
+                    break
+                base_step = next_base
+
+            # 3. Click scrubber midpoint (50% seek) and +10s forward seek, verifying monotonic forward step hits
+            click_btn("replay-scrubber", st_base.get("uiButtons") or btns)
+            deadline = time.monotonic() + 20.0
+            mid_step = base_step
+            while time.monotonic() < deadline:
+                st_mid = send({"action": "status"})
+                if st_mid.get("loadError"):
+                    raise RuntimeError(f"Portable replay scrubber seek loadError: {st_mid['loadError']}")
+                mid_step = int(st_mid.get("stepIndex") or 0)
+                if mid_step > base_step + 15:
+                    break
+                time.sleep(0.06)
+            if mid_step <= base_step + 15:
+                raise RuntimeError(f"Portable replay scrubber seek did not advance stepIndex (base={base_step}, mid={mid_step})")
+
+            click_btn("replay-fwd-10s", st_base.get("uiButtons") or btns)
+            deadline = time.monotonic() + 20.0
+            fwd_step = mid_step
+            while time.monotonic() < deadline:
+                st_fwd = send({"action": "status"})
+                if st_fwd.get("loadError"):
+                    raise RuntimeError(f"Portable replay forward seek loadError: {st_fwd['loadError']}")
+                fwd_step = int(st_fwd.get("stepIndex") or 0)
+                if fwd_step > mid_step + 15:
+                    break
+                time.sleep(0.06)
+            if fwd_step <= mid_step + 15:
+                raise RuntimeError(f"Portable replay +10s seek did not advance past midpoint (mid={mid_step}, fwd={fwd_step})")
+
+            # 4. Backward rewind (-10s): first verify stepIndex drops below fwd_step, and if a >=1200-step
+            # replay landed on rewound_step == mid_step after one -10s (-600 ticks), rewind once more below mid_step.
+            click_btn("replay-back-10s", st_base.get("uiButtons") or btns)
+            deadline = time.monotonic() + 20.0
+            rewound_step = fwd_step
+            while time.monotonic() < deadline:
+                st_rew = send({"action": "status"})
+                if st_rew.get("loadError"):
+                    raise RuntimeError(f"Portable replay backward rewind loadError: {st_rew['loadError']}")
+                rewound_step = int(st_rew.get("stepIndex") or 0)
+                if rewound_step < fwd_step:
+                    break
+                time.sleep(0.06)
+            if rewound_step >= fwd_step:
+                raise RuntimeError(
+                    f"Portable replay backward rewind did not decrease stepIndex (fwd={fwd_step}, rewound={rewound_step})"
+                )
+            if rewound_step >= mid_step:
+                click_btn("replay-back-10s", st_base.get("uiButtons") or btns)
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    st_rew = send({"action": "status"})
+                    if st_rew.get("loadError"):
+                        raise RuntimeError(f"Portable replay second backward rewind loadError: {st_rew['loadError']}")
+                    rewound_step = int(st_rew.get("stepIndex") or 0)
+                    if rewound_step < mid_step:
+                        break
+                    time.sleep(0.06)
+            if rewound_step >= mid_step:
+                raise RuntimeError(
+                    f"Portable replay backward rewind failed to drop below mid_step (fwd={fwd_step}, mid={mid_step}, rewound={rewound_step})"
+                )
+
+            send({"action": "close"})
+            try:
+                proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+            time.sleep(0.25)
+        if proc.returncode != 0:
+            err_txt = stderr_log.read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(f"Portable replay smoke exited with rc={proc.returncode}\nSTDERR:\n{err_txt}")
+
+    return {
+        "replayFile": replay_file.relative_to(run_dir).as_posix(),
+        "baseStep": base_step,
+        "scrubberMidStep": mid_step,
+        "forwardSeekStep": fwd_step,
+        "rewoundStep": rewound_step,
+    }
+
+
 def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path | None = None) -> dict[str, Any]:
     source_desc = str(zip_path) if zip_path is not None else str(target_dir)
     print(f"[6/6] Running real-GL offscreen native .exe smoke test from relocated Chinese+space copy ({source_desc}) ...")
@@ -742,12 +928,13 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
         # 1. Native .exe binds bundled jlink runtime/ with zero system Java dependency;
         # 2. Portable mode self-redirects userdata/ inside run_dir (zero canary_localappdata writes);
         # 3. Internal bundle auto-detects Rusted Warfare/game-lib.jar automatically!
+        # 4. --diagnostics true archives a real .rwrereplay into portable userdata/ for replay seek/rewind smoke!
         cli = [
             str(native_exe),
             "--mode",
             "sandbox",
             "--diagnostics",
-            "false",
+            "true",
             "--background-input",
             "true",
             "--background-size",
@@ -802,16 +989,23 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
                 send({"action": "click", "generation": gen, "button": "left", "x": int(start_btn["x"]), "y": int(start_btn["y"])})
                 deadline = time.monotonic() + 90.0
                 match_st = None
+                sped_up = False
                 while time.monotonic() < deadline:
                     st = send({"action": "status"})
                     if st.get("loadError"):
                         raise RuntimeError(f"Native .exe smoke test match loadError: {st['loadError']}")
-                    if st.get("hasSession") and not st.get("loading") and int(st.get("stepIndex") or 0) >= 15:
-                        match_st = st
-                        break
-                    time.sleep(0.1)
+                    if st.get("hasSession") and not st.get("loading"):
+                        btns = st.get("uiButtons") or {}
+                        if not sped_up and "set-speed:EIGHT" in btns:
+                            b8 = btns["set-speed:EIGHT"]
+                            send({"action": "click", "generation": int(st["generation"]), "button": "left", "x": int(b8["x"]), "y": int(b8["y"])})
+                            sped_up = True
+                        if int(st.get("stepIndex") or 0) >= 90:
+                            match_st = st
+                            break
+                    time.sleep(0.08)
                 if match_st is None:
-                    raise TimeoutError("Native .exe smoke test never entered running match")
+                    raise TimeoutError("Native .exe smoke test never entered running match (>= 90 steps)")
 
                 quick_save = exercise_quick_save(send, run_dir, match_st)
                 send({"action": "close"})
@@ -831,6 +1025,22 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
             if proc.returncode != 0:
                 err_txt = stderr_log.read_text(encoding="utf-8", errors="replace")
                 raise RuntimeError(f"Native .exe smoke test exited with rc={proc.returncode}\nSTDERR:\n{err_txt}")
+
+        replays_dir = run_dir / "userdata" / "RustedWarfare-Reforge" / "replays"
+        recorded_replays = sorted(
+            replays_dir.glob("*.rwrereplay"),
+            key=lambda p: (p.stat().st_mtime_ns, p.name),
+        ) if replays_dir.is_dir() else []
+        if not recorded_replays:
+            raise RuntimeError(f"Expected portable match to archive at least 1 .rwrereplay in {replays_dir}")
+        # First archived replay belongs to generation 1 (starts at step 0 with >= 90 recorded steps)
+        replay_smoke = exercise_replay_playback(
+            native_exe=native_exe,
+            run_dir=run_dir,
+            tmp_root=tmp_root,
+            env=env,
+            replay_file=recorded_replays[0],
+        )
 
         # Verify zero system LOCALAPPDATA pollution and portable userdata/ population!
         canary_entries = list(canary_localappdata.rglob("*"))
@@ -860,6 +1070,7 @@ def smoke_test_portable(target_dir: Path, include_original: bool, zip_path: Path
             "canaryLocalAppDataFiles": 0,
             "portableUserdataPopulated": True,
             "quickSave": quick_save,
+            "replayPlayback": replay_smoke,
         }
 
 

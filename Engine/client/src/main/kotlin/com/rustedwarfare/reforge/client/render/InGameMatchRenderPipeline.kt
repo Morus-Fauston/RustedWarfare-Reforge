@@ -154,6 +154,41 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
+                val pauseModalOpen = screen.stepClock.isPaused && !current.isReplaySession
+                val reservedBannerRect = if (!cinemaMode && !screen.inMatchSettingsOpen &&
+                    !screen.hudMenuOpen && !pauseModalOpen &&
+                    !screen.settlementOverlay.blocksBattlefieldInput && screen.hudOverlay.isVisible
+                ) {
+                    screen.hudOverlay.tacticalBannerOverlay.computeActiveBannerRect(
+                        bodyFont = bodyFont,
+                        boldFont = boldFont,
+                        stageWidth = viewport.worldWidth,
+                        stageHeight = viewport.worldHeight,
+                        safeInsets = screen.hudOverlay.activeSafeInsets,
+                        isMultiWorld = screen.hudOverlay.tacticalBannerMultiWorld,
+                        fullWidthCinema = false,
+                    )?.also { r ->
+                        for (st in current.observation.screenTexts) {
+                            if (st.anchor == com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor.TOP_CENTER) {
+                                screen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest["scr:${st.id}"]?.let { sr ->
+                                    val minX = minOf(r.x, sr.x)
+                                    val maxX = maxOf(r.x + r.width, sr.x + sr.width)
+                                    val minY = minOf(r.y, sr.y)
+                                    r.set(minX, minY, maxX - minX, viewport.worldHeight - minY)
+                                }
+                            }
+                        }
+                        r.height = (viewport.worldHeight - r.y).coerceAtLeast(r.height)
+                        if (stagePerWorldX > 1e-5f && stagePerWorldY > 1e-5f) {
+                            r.set(
+                                r.x / stagePerWorldX,
+                                r.y / stagePerWorldY,
+                                r.width / stagePerWorldX,
+                                r.height / stagePerWorldY,
+                            )
+                        }
+                    }
+                } else null
                 batch.begin()
                 worldTextOverlay.draw(
                     batch = batch,
@@ -165,6 +200,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     worldTexts = worldTexts,
                     battlefieldWidth = battlefieldWidth,
                     battlefieldHeight = battlefieldHeight,
+                    reservedHudRect = reservedBannerRect,
                 )
                 batch.end()
             } else if (worldTexts.isEmpty() || suppressWorldText) {
@@ -219,8 +255,9 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         hudDrawStartNanos: Long,
     ) {
         val current = screen.session
+        val pauseModalOpen = screen.stepClock.isPaused && current?.isReplaySession != true
         val showHudModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
-            !screen.cinemaModeEnabled && (screen.hudMenuOpen || screen.stepClock.isPaused)
+            !screen.cinemaModeEnabled && (screen.hudMenuOpen || pauseModalOpen)
         val showCinemaMapText = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
             screen.cinemaModeEnabled && !screen.cinemaHideMapText
         val showSettlementModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&

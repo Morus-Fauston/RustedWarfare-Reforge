@@ -15,7 +15,7 @@ internal enum class BgmScene {
 }
 
 /**
- * Pure-client single-track streaming BGM lifecycle controller (`ENG-P041-004` / `ADR-031` Decision 5):
+ * Pure-client single-track streaming BGM lifecycle controller:
  * - Driven exclusively by client presentation state (`shell`, `match`, `settlementVictory`, `settlementDefeat`);
  * - Thread-safe across GLThread updates and Android `MediaPlayer.OnCompletionListener` main-looper callbacks;
  * - Empty slots are 100% silent zero-warning no-ops;

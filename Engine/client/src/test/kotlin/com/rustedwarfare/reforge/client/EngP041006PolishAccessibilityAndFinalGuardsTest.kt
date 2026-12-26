@@ -593,21 +593,25 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
     @Test
     fun phaseThirteenFinalVersionStubAndForbiddenWordHygieneGuardsPass() {
         val root = repoRoot()
+        val displayVer = ReforgeVersion.DISPLAY_VERSION
+        assertTrue(Regex("""^v\d+\.\d+\.\d+$""").matches(displayVer), "Invalid DISPLAY_VERSION format: $displayVer")
+        val bareVer = displayVer.removePrefix("v")
         val researchSource = String(
             Files.readAllBytes(root.resolve("Engine/research/src/main/kotlin/com/rustedwarfare/reforge/research/ResearchStateHash.kt")),
             Charsets.UTF_8,
         )
         val researchVer = Regex("""RESEARCH_ENGINE_VERSION\s*:\s*String\s*=\s*"([^"]+)"""")
             .find(researchSource)?.groupValues?.get(1)
-        assertEquals(ReforgeVersion.DISPLAY_VERSION, researchVer)
-        assertTrue(
-            ReforgeVersion.DISPLAY_VERSION.startsWith("v0.11.") &&
-                (ReforgeVersion.DISPLAY_VERSION.removePrefix("v0.11.").toIntOrNull() ?: 0) >= 22,
-            "Expected C-wave version >= v0.11.22, got ${ReforgeVersion.DISPLAY_VERSION}",
-        )
+        assertEquals(displayVer, researchVer)
+        val readmeText = String(Files.readAllBytes(root.resolve("README.md")), Charsets.UTF_8)
+        assertTrue(readmeText.contains("`$displayVer`"), "README.md must match single-source ReforgeVersion.DISPLAY_VERSION ($displayVer)")
+        val citationText = String(Files.readAllBytes(root.resolve("CITATION.cff")), Charsets.UTF_8)
+        assertTrue(citationText.contains("""version: "$bareVer""""), "CITATION.cff must match single-source ReforgeVersion.DISPLAY_VERSION ($bareVer)")
+
         val forbidden = "\u5bbe\u8bed"
         val offenders = ArrayList<String>()
         val stubOffenders = ArrayList<String>()
+        val internalIdOffenders = ArrayList<String>()
         val moduleDirs = Files.list(root.resolve("Engine")).use { dirs ->
             dirs.filter { Files.isDirectory(it.resolve("src/main")) }.toList()
         }
@@ -622,10 +626,14 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
                     if (text.contains("FRONTIER-STUB") && text.contains("ENG-P041")) {
                         stubOffenders += rel
                     }
+                    if (text.contains("ENG-P041")) {
+                        internalIdOffenders += rel
+                    }
                 }
             }
         }
         assertTrue(offenders.isEmpty(), "Forbidden wording found in production Kotlin sources: $offenders")
         assertTrue(stubOffenders.isEmpty(), "Residual ENG-P041 FRONTIER-STUB markers found: $stubOffenders")
+        assertTrue(internalIdOffenders.isEmpty(), "Residual ENG-P041 internal tracking IDs found in production sources: $internalIdOffenders")
     }
 }

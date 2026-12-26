@@ -17,7 +17,7 @@ import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 import kotlin.math.roundToLong
 
 /**
- * Precomputed cumulative invested cost table per [UnitDefinition.id] (`ENG-P041-002`):
+ * Precomputed cumulative invested cost table per [UnitDefinition.id]:
  * - Base units/buildings use `siteConstruction?.price ?: construction?.price ?: build?.price ?: 0L`.
  * - Completed upgrade targets (`T2`/`T3`, excluding downgrade/sell actions with `completionCredits > 0`)
  *   accumulate `base + upgradeAction.price` along their upgrade chain so living army value and enemy
@@ -65,8 +65,7 @@ internal class UnitCumulativeCostTable private constructor(
 }
 
 /**
- * Authoritative 300-step (`5s`) 4-metric timeline sampler backed by compact primitive arrays
- * (`ENG-P041-002` / `ADR-031 §8`):
+ * Authoritative 300-step (`5s`) 4-metric timeline sampler backed by compact primitive arrays:
  * - Non-sample ticks incur strictly `0 B/step` heap allocation and `O(playerCount)` ping-pong fork copy;
  * - Excludes neutral seats (`-3` passive / `-2` hostile) from chart series while crediting kills of
  *   `-2` hostile neutrals to the killer's cumulative kill value;

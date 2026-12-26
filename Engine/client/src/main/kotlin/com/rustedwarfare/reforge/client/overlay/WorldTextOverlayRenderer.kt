@@ -43,6 +43,7 @@ internal class WorldTextOverlayRenderer {
         worldTexts: List<WorldTextObservation>,
         battlefieldWidth: Float,
         battlefieldHeight: Float,
+        reservedHudRect: Rectangle? = null,
     ) {
         lastDrawnBoundsForTest.clear()
         lastDrawnScalesForTest.clear()
@@ -69,9 +70,36 @@ internal class WorldTextOverlayRenderer {
             val boxW = layout.width + padX * 2f
             val boxH = layout.height + padY * 2f
             val anchorX = projection.x(entry.position.x)
-            val anchorY = projection.y(entry.position.y) + (entry.offsetY * projection.scale).toFloat()
+            val rawAnchorY = projection.y(entry.position.y)
+            val offsetUi = (entry.offsetY * projection.scale).toFloat()
+            val anchorY = rawAnchorY + offsetUi
             val boxX = anchorX - boxW * 0.5f
-            val boxY = anchorY - boxH * 0.5f
+            var boxY = anchorY - boxH * 0.5f
+            if (reservedHudRect != null && reservedHudRect.width > 0f && reservedHudRect.height > 0f) {
+                val rLeft = reservedHudRect.x - 6f
+                val rRight = reservedHudRect.x + reservedHudRect.width + 6f
+                val rBottom = reservedHudRect.y - 6f
+                val rTop = reservedHudRect.y + reservedHudRect.height + 6f
+                if (boxX < rRight && boxX + boxW > rLeft && boxY < rTop && boxY + boxH > rBottom) {
+                    val minFlipDist = boxH * 0.5f + 6f
+                    val flippedCenterY = when {
+                        kotlin.math.abs(offsetUi) >= minFlipDist -> rawAnchorY - offsetUi
+                        offsetUi >= 0f -> rawAnchorY - minFlipDist
+                        else -> rawAnchorY + minFlipDist
+                    }
+                    val flippedBoxY = flippedCenterY - boxH * 0.5f
+                    val topSafeLimit = (battlefieldHeight - 4f).coerceAtLeast(boxH + 4f)
+                    boxY = if ((flippedBoxY >= rTop && flippedBoxY + boxH <= topSafeLimit) ||
+                        (flippedBoxY + boxH <= rBottom && flippedBoxY >= 4f)
+                    ) {
+                        flippedBoxY
+                    } else if (rBottom - boxH >= 4f) {
+                        rBottom - boxH
+                    } else {
+                        rTop.coerceAtMost(topSafeLimit - boxH)
+                    }
+                }
+            }
 
             // Frustum cull labels fully outside the battlefield viewport.
             if (boxX + boxW < -16f || boxX > battlefieldWidth + 16f ||

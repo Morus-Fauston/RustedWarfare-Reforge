@@ -306,7 +306,7 @@ internal class MatchLaunchCoordinator(
 
     /**
      * Transitions directly from a finished live/spectator match into replay playback of the exact
-     * same match (`ENG-P041-001` settlement "Watch Replay" direct path).
+     * same match (settlement "Watch Replay" direct path).
      */
     fun replayCurrentMatch(tape: com.rustedwarfare.reforge.core.sim.replay.ReplayTape, sourcePath: Path? = null) {
         if (loading) return

@@ -536,7 +536,7 @@ internal class SkirmishLobbyState(
     private var nextSeatId: Int = 1
     private var seatsCustomized: Boolean = false
     private val mutableSeats = ArrayList<MatchSeatConfig>()
-    /** Currently highlighted seat ID in the lobby table (`ENG-P041-006`); defaults to local host or seat 0 when null. */
+    /** Currently highlighted seat ID in the lobby table; defaults to local host or seat 0 when null. */
     var selectedSeatId: Int? = null
         private set
 
@@ -672,7 +672,7 @@ internal class SkirmishLobbyState(
 
     fun toggleSpectatorMode(): Boolean = setSpectatorMode(!spectatorMode)
 
-    /** Resolves the active seat index targeted by direct map-preview spawn pin clicks (`ENG-P041-006`). */
+    /** Resolves the active seat index targeted by direct map-preview spawn pin clicks. */
     fun effectiveSelectedSeatIndex(): Int {
         if (mutableSeats.isEmpty()) return -1
         selectedSeatId?.let { sid ->
@@ -694,7 +694,7 @@ internal class SkirmishLobbyState(
     }
 
     /**
-     * Direct map-preview spawn pin click (`ENG-P024-009` / `ENG-P041-006`): moves the currently selected seat
+     * Direct map-preview spawn pin click: moves the currently selected seat
      * (human or AI; defaults to local host or seat 0) to [spawnPoint], automatically swapping on collision.
      */
     fun clickSpawnPointOnPreview(spawnPoint: Int): Boolean {

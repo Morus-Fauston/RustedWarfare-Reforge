@@ -25,13 +25,13 @@ import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.client.session.pollReplayScrubDebounce
 
 /**
- * Compact constructivist in-game replay playback control bar (`ENG-P041-001` / `ADR-031 §8`):
+ * Compact constructivist in-game replay playback control bar:
  * - Sits at the bottom-center of the battlefield avoiding `DisplaySafeInsets`, right sidebar,
  *   message feed, and top sub-world switch bar;
  * - Provides Play/Pause, `-10s / +10s` relative jumps, interactive timeline scrubber (live preview
  *   + release / `120ms` idle debounce commit), `0.5× / 1× / 2× / 4× / 8×` speed selector, and
  *   omniscient / per-seat fog perspective cycling;
- * - Reserves frontier hooks for `ENG-P041-002` (timeline chart) and `ENG-P041-003` (director/cinema).
+ * - Hosts toggles for the 4-metric timeline statistics chart, director keyframe drawer, and Cinema Mode.
  */
 internal class HudReplayControlBar(
     private val skin: Skin,
