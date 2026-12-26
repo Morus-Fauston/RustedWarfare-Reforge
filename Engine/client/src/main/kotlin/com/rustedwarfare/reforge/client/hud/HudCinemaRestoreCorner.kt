@@ -15,6 +15,8 @@ import com.rustedwarfare.reforge.client.assets.UiStrings
 import com.rustedwarfare.reforge.client.assets.UiTheme
 import com.rustedwarfare.reforge.client.assets.UiThemeColors
 import com.rustedwarfare.reforge.client.assets.UiThemeProvider
+import com.rustedwarfare.reforge.client.input.KeyBindAction
+import com.rustedwarfare.reforge.client.input.KeyBindings
 
 /**
  * Unobtrusive top-right hot-zone restore micro-pill active ONLY during Cinema Mode (`ENG-P041-003`):
@@ -37,6 +39,7 @@ internal class HudCinemaRestoreCorner(
     private var touchRevealTimerSec: Float = 0f
     private var forceRevealedForTest: Boolean = false
     private var language: UiLanguage = UiLanguage.ZH
+    private var resolvedRestoreLabel: String = ""
 
     val isPillRevealed: Boolean
         get() = cinemaActive && (hovered || touchRevealTimerSec > 0f || forceRevealedForTest)
@@ -78,15 +81,21 @@ internal class HudCinemaRestoreCorner(
         forceRevealedForTest = revealed
     }
 
+    internal fun resolvedRestoreLabelForTest(): String = resolvedRestoreLabel
+
     fun update(
         cinemaModeEnabled: Boolean,
         stageWidth: Float,
         stageHeight: Float,
         safeInsets: DisplaySafeInsets,
         lang: UiLanguage,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ) {
         cinemaActive = cinemaModeEnabled
         language = lang
+        val cinemaChord = keyBindings.chordOf(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE)
+        val keyHint = if (cinemaChord.isUnbound) "Esc" else cinemaChord.shortBadgeLabel(lang)
+        resolvedRestoreLabel = UiStrings.format("director.restoreHud", "KEY" to keyHint, language = lang)
         if (!cinemaModeEnabled) {
             isVisible = false
             touchable = Touchable.disabled
@@ -122,7 +131,14 @@ internal class HudCinemaRestoreCorner(
         drawPrimitives.fillRect(batch, white, x, pillY, width, pillH, colors.solid, alpha)
         drawPrimitives.strokeRect(batch, white, x, pillY, width, pillH, colors.line, alpha)
         val font = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
-        val label = drawPrimitives.ellipsize(font, UiStrings.get("director.restoreHud", language), width - 10f)
+        val rawLabel = resolvedRestoreLabel.ifEmpty {
+            UiStrings.format(
+                "director.restoreHud",
+                "KEY" to KeyBindings.DEFAULT.badgeOf(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE, language),
+                language = language,
+            )
+        }
+        val label = drawPrimitives.ellipsize(font, rawLabel, width - 10f)
         drawPrimitives.drawTextCenter(batch, font, label, x + width * 0.5f, pillY + pillH * 0.5f, colors.boneHi, parentAlpha * 0.92f)
         batch.packedColor = orig
     }

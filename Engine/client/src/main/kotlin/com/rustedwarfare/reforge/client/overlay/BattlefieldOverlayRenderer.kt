@@ -93,7 +93,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
 
             if (drawHp && health != null && maximum != null && maximum > 0.0) {
                 val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
-                val rgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
+                val rgb = resources.healthBarHighColorRgb(obs.playerId, unit.ownerPlayerId)
                 statusBarRects(white, bx, by, barW, barH, ratio, 1f) { region, fill, left, bottom, w, h ->
                     when {
                         !fill -> batch.setColor(0.05f, 0.07f, 0.09f, 0.86f)

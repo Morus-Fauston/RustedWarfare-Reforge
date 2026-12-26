@@ -23,7 +23,12 @@ class EngP041004BgmStreamingAndLifecycleTest {
         override var isLooping: Boolean = false
         override var isPlaying: Boolean = false
             private set
+        val seekHistory = ArrayList<Float>()
         override var positionSeconds: Float = 0f
+            set(value) {
+                field = value
+                seekHistory += value
+            }
 
         var playCalls: Int = 0
         var pauseCalls: Int = 0
@@ -56,6 +61,8 @@ class EngP041004BgmStreamingAndLifecycleTest {
         override fun setOnCompletionListener(listener: (() -> Unit)?) {
             completionListener = listener
         }
+
+        fun captureCompletionListener(): (() -> Unit)? = completionListener
 
         fun simulateTrackEnded() {
             isPlaying = false
@@ -324,18 +331,23 @@ class EngP041004BgmStreamingAndLifecycleTest {
             assertTrue(matchStream.isPlaying)
             assertEquals(8.5f, matchStream.positionSeconds, 1e-3f)
 
-            // 3) Empty settlementDefeat slot -> keep matchStream playing & duck smoothly to 55% (0.70 * 0.55 = 0.385)!
+            // 3) Empty settlementDefeat slot -> keep matchStream playing & duck smoothly to 55% over exact 1.2s (0.6s midpoint = 0.775)!
             ctrl.setScene(BgmScene.SETTLEMENT_DEFEAT)
             assertEquals(2, opened.size, "Empty settlement slot must NOT open a new track or cut match music")
             assertSame(matchStream, opened.last())
-            repeat(6) { ctrl.update(0.2f) }
+            repeat(3) { ctrl.update(0.2f) }
+            assertEquals(0.775f, ctrl.currentDuckFactor, 1e-3f, "0.6s midpoint of 1.0 -> 0.55 ducking over 1.2s must equal 0.775")
+            assertEquals(0.70f * 0.775f, matchStream.volume, 1e-3f)
+            repeat(3) { ctrl.update(0.2f) }
             assertEquals(0.55f, ctrl.currentDuckFactor, 1e-3f)
             assertEquals(0.70f * 0.55f, matchStream.volume, 1e-3f)
             assertTrue(matchStream.isPlaying)
 
-            // Return to MATCH from ducked state -> smoothly un-duck back to 1.0 without reopening stream
+            // Return to MATCH from ducked state -> smoothly un-duck back to 1.0 over exact 1.2s (0.6s midpoint = 0.775)
             ctrl.setScene(BgmScene.MATCH)
-            repeat(6) { ctrl.update(0.2f) }
+            repeat(3) { ctrl.update(0.2f) }
+            assertEquals(0.775f, ctrl.currentDuckFactor, 1e-3f)
+            repeat(3) { ctrl.update(0.2f) }
             assertEquals(1.0f, ctrl.currentDuckFactor, 1e-3f)
             assertEquals(0.70f, matchStream.volume, 1e-3f)
             assertEquals(2, opened.size)
@@ -557,6 +569,92 @@ class EngP041004BgmStreamingAndLifecycleTest {
             assertEquals("test:bgm/fallback", ctrl.activeTrack?.id?.value)
             assertEquals(1, poolOpened.size)
             assertTrue(poolOpened.single().isPlaying)
+        }
+    }
+
+    @Test
+    fun midFadeReversalDelayedCompletionDedupCrossThreadOwnerDrainAndOutgoingPackUnloadDisposal() {
+        val opened = ArrayList<FakePlaybackMusic>()
+        val manifest = ResourceBgmManifest.read(
+            """
+            {
+              "formatVersion": 1,
+              "slots": {
+                "shell": [],
+                "match": [ { "id": "test:bgm/match", "file": "match.ogg", "gain": 1.0, "loopStartSec": 8.5 } ],
+                "settlementVictory": [],
+                "settlementDefeat": []
+              }
+            }
+            """.trimIndent().toByteArray(Charsets.UTF_8),
+            "bgm.json",
+        )
+        val catalog = ResourceBgmComposer.compose(
+            listOf(ResourceBgmComposer.Layer("test:pack", manifest) { BgmAudioSource.Classpath("bgm-test/$it") }),
+        )
+
+        ClientBgmController(
+            musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(opened::add) },
+            crossfadeSeconds = 1.2f,
+            settlementDuckFactor = 0.55f,
+        ).use { ctrl ->
+            ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f))
+            ctrl.setScene(BgmScene.MATCH)
+            ctrl.applyCatalog(catalog)
+            val match = opened.single()
+            assertEquals(1.0f, match.volume, 1e-4f)
+
+            // 1) Mid-fade reversal: 1.0 -> 0.55 for 0.4s reaches 0.85, then reversing back to MATCH takes full 1.2s (0.6s -> 0.925)!
+            ctrl.setScene(BgmScene.SETTLEMENT_DEFEAT)
+            repeat(2) { ctrl.update(0.2f) }
+            assertEquals(0.85f, ctrl.currentDuckFactor, 1e-3f)
+            ctrl.setScene(BgmScene.MATCH)
+            repeat(3) { ctrl.update(0.2f) }
+            assertEquals(0.925f, ctrl.currentDuckFactor, 1e-3f, "Midpoint of reversed 0.85 -> 1.0 ramp must be 0.925")
+            repeat(3) { ctrl.update(0.2f) }
+            assertEquals(1.0f, ctrl.currentDuckFactor, 1e-3f)
+
+            // 2) Playback-generation completion deduplication:
+            // Frame fallback detects !isPlaying first and restarts/seeks to 8.5f; late cycle-1 callback MUST NOT seek again!
+            val staleCycle1Callback = checkNotNull(match.captureCompletionListener())
+            match.seekHistory.clear()
+            match.simulateStoppedWithoutCallback()
+            ctrl.update(0.05f) // Frame fallback restarts cycle 2 and seeks once to 8.5f
+            assertEquals(listOf(8.5f), match.seekHistory.toList())
+            match.positionSeconds = 9.2f // Simulate normal playback progress in cycle 2
+            match.seekHistory.clear()
+            // Late cycle-1 callback fires both via captured listener AND current listener while cycle 2 is playing:
+            staleCycle1Callback.invoke()
+            match.captureCompletionListener()?.invoke()
+            assertEquals(emptyList(), match.seekHistory.toList(), "Late completion callback from prior cycle must not re-seek active cycle")
+            assertEquals(9.2f, match.positionSeconds, 1e-4f)
+
+            // 3) Cross-thread Android Looper completion callback is queued onto audio owner thread and drained on update()
+            match.seekHistory.clear()
+            match.simulateStoppedWithoutCallback()
+            val cycle2Callback = checkNotNull(match.captureCompletionListener())
+            val bgThread = Thread { cycle2Callback.invoke() }
+            bgThread.start()
+            bgThread.join()
+            assertEquals(emptyList(), match.seekHistory.toList(), "Foreign thread callback must not touch PlaybackMusic off owner thread")
+            ctrl.update(0.02f)
+            assertEquals(listOf(8.5f), match.seekHistory.toList(), "Queued completion must be applied on next owner-thread update()")
+
+            // 4) Unloading pack while primary == null and outgoing != null immediately closes outgoing fade-out stream!
+            ctrl.setScene(BgmScene.SETTLEMENT_DEFEAT)
+            repeat(6) { ctrl.update(0.2f) }
+            assertEquals(0.55f, match.volume, 1e-3f)
+            // Switch to empty SHELL slot -> primary becomes null, ducked match moves to outgoing (0.55 -> 0.0 over 1.2s)
+            ctrl.setScene(BgmScene.SHELL)
+            assertNull(ctrl.activeTrack)
+            assertTrue(ctrl.hasOpenStreams)
+            repeat(3) { ctrl.update(0.2f) } // 0.6s into outgoing fade: midpoint of 0.55 -> 0.0 must still be alive at 0.275!
+            assertFalse(match.closed, "Ducked outgoing fade-out must span full 1.2s, not terminate early at 0.66s")
+            assertEquals(0.275f, match.volume, 1e-3f)
+            // Now unload all packs while primary == null and outgoing == match -> MUST close outgoing immediately!
+            ctrl.applyCatalog(ResourceBgmComposer.EMPTY)
+            assertTrue(match.closed, "Unloading packs while primary == null must immediately close fading outgoing stream")
+            assertFalse(ctrl.hasOpenStreams)
         }
     }
 }

@@ -157,8 +157,10 @@ internal class InGameSimulationDriver(
 
     /**
      * Computes true monotonic wall-clock frame delta via [nanoTimeProvider] (default `System.nanoTime()`),
-     * avoiding LibGDX's 5-frame smoothed `Gdx.graphics.deltaTime` and clamping anomalous hangs to `100ms`
-     * (`ENG-P041-005`).
+     * avoiding LibGDX's 5-frame smoothed `Gdx.graphics.deltaTime`:
+     * - Barrier frame 0 after match load/pause/resume returns `0.0` while anchoring [lastSimFrameNanos];
+     * - First active rendered frame clamps measured monotonic delta to `<= 1/60s`;
+     * - Subsequent active frames clamp measured monotonic delta to `[0.0, 0.10s]`.
      */
     internal fun consumeMonotonicFrameDeltaSeconds(nowNanos: Long = nanoTimeProvider()): Double {
         val rawDelta = if (lastSimFrameNanos == 0L) {

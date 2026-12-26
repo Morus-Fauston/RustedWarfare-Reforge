@@ -328,6 +328,27 @@ class SandboxRenderResources private constructor(
         }
     }
 
+    /**
+     * High-HP (`ratio > 0.58f`) health bar faction fill RGB: when the high-contrast colorblind
+     * palette is active, renders every non-neutral seat (including distinct enemy factions under a
+     * normal player viewer) in its own seat color so multi-enemy skirmishes remain distinguishable
+     * while preserving mid/low-HP damage semantics and classic `FOE_SELECTION_RGB` selection rings.
+     */
+    fun healthBarHighColorRgb(
+        viewerPlayerId: String,
+        ownerPlayerId: String,
+        colorblind: Boolean = MatchPlayerColors.colorblindModeEnabled,
+    ): Int {
+        if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) {
+            return MatchPlayerColors.NEUTRAL_RGB
+        }
+        return if (colorblind) {
+            playerColorRgb(ownerPlayerId)
+        } else {
+            selectionRingColorRgb(viewerPlayerId, ownerPlayerId)
+        }
+    }
+
     /** 战场选中单位的单层选中圈配色：己方与盟友取对局玩家色，敌方统一 FOE 红 #E0564A，中立取中立灰。 */
     fun selectionRingColor(viewerPlayerId: String, ownerPlayerId: String): Color =
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))

@@ -231,7 +231,7 @@ internal class InGameMatchScreen(
 
     internal fun selectReplaySpeed(speed: com.rustedwarfare.reforge.client.replay.ReplaySpeed, generation: Long = host.activeGeneration) {
         session?.selectReplaySpeed(speed)
-        stepClock.setRate(speed.clockRate)
+        stepClock.setRate(speed.clockRate, halfRateSubsteps = speed.isHalfSpeed)
         uiAudio.play(ClientUiSoundCue.UI_CLICK)
         simDriver.recordSimulationControl("replay-speed-${speed.name.lowercase()}", generation, session)
         onHudDirty()

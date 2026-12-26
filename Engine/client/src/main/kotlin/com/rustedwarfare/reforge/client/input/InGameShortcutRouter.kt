@@ -97,6 +97,7 @@ internal class InGameShortcutRouter(
             (Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT))
     },
 ) {
+    private val heldPhysicalKeys = HashSet<Int>()
     private var debugHoldKeycode: Int = KeyChord.UNBOUND_KEYCODE
     private var f3Held = false
     private var f3ComboUsed = false
@@ -109,6 +110,7 @@ internal class InGameShortcutRouter(
         private set
 
     fun resetKeyState() {
+        heldPhysicalKeys.clear()
         debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
         f3Held = false
         f3ComboUsed = false
@@ -214,15 +216,41 @@ internal class InGameShortcutRouter(
             if (host.inMatchSettingsOpen && host.handleInMatchSettingsKeyDown(keycode)) {
                 return true
             }
+            val isNewPhysicalPress = keycode in InGameHotkeyRegistry.reservedModifierKeys || heldPhysicalKeys.add(keycode)
+            if (!isNewPhysicalPress) {
+                return f3Held && keycode == debugHoldKeycode
+            }
             val bindings = host.keyBindings
             val ctrlPressed = ctrlPressedProvider()
             val shiftPressed = shiftPressedProvider()
             val altPressed = altPressedProvider()
-            if (host.development && !host.touchControls && host.session?.isOpen == true &&
+            val isReplay = host.session?.isReplaySession == true
+            val canDispatchDebug = host.development && !host.touchControls && host.session?.isOpen == true &&
                 !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.stepClock.isPaused
+            // Active F3+B/R/D/G/H sub-layer chord while the debug hold key is already depressed
+            if (canDispatchDebug && f3Held && host.debugLayerState.enabled) {
+                when (keycode) {
+                    Input.Keys.B -> { f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
+                    Input.Keys.R -> { f3ComboUsed = true; host.toggleDebugSubLayer("routes", gen); return true }
+                    Input.Keys.D -> { f3ComboUsed = true; host.toggleDebugSubLayer("details", gen); return true }
+                    Input.Keys.G -> { f3ComboUsed = true; host.toggleDebugSubLayer("grid", gen); return true }
+                    Input.Keys.H -> { f3ComboUsed = true; host.toggleDebugSubLayer("hotspots", gen); return true }
+                }
+            }
+            // In replay sessions, REPLAY-scoped bindings strictly precede IN_MATCH debug F3 so custom or cross-scope bindings are never swallowed.
+            if (!host.commandConsoleOpen && isReplay && !host.touchControls && host.session?.isOpen == true &&
+                !isHostLoading() && !isHostPaused() && !host.hudMenuOpen && !host.inMatchSettingsOpen &&
+                !host.settlementOverlay.blocksBattlefieldInput && host.stage.keyboardFocus !is TextField &&
+                !host.hasActiveShellModal()
             ) {
+                if (dispatchReplayScopedKeyDown(keycode, bindings, ctrlPressed, shiftPressed, altPressed, gen)) {
+                    return true
+                }
+            }
+            if (canDispatchDebug) {
                 val debugChord = bindings.chordOf(KeyBindAction.TOGGLE_DEBUG)
-                if (debugChord.matches(keycode, ctrlPressed, shiftPressed, altPressed)) {
+                val allowDebugToggle = !isReplay || debugChord == KeyBindAction.TOGGLE_DEBUG.defaultChord
+                if (allowDebugToggle && debugChord.matches(keycode, ctrlPressed, shiftPressed, altPressed)) {
                     if (!f3Held) {
                         f3Held = true
                         debugHoldKeycode = keycode
@@ -230,7 +258,8 @@ internal class InGameShortcutRouter(
                     }
                     return true
                 }
-                val f3PressedNow = f3Held || (!debugChord.isUnbound && Gdx.input != null && Gdx.input.isKeyPressed(debugChord.keycode))
+                val f3PressedNow = f3Held ||
+                    (allowDebugToggle && !debugChord.isUnbound && Gdx.input != null && Gdx.input.isKeyPressed(debugChord.keycode))
                 if (f3PressedNow && host.debugLayerState.enabled) {
                     when (keycode) {
                         Input.Keys.B -> { f3ComboUsed = true; host.toggleDebugSubLayer("boxes", gen); return true }
@@ -261,13 +290,7 @@ internal class InGameShortcutRouter(
                     !host.hudMenuOpen && !host.inMatchSettingsOpen && !host.settlementOverlay.blocksBattlefieldInput &&
                     host.stage.keyboardFocus !is TextField
                 ) {
-                    val isReplay = host.session?.isReplaySession == true
-                    if (isReplay && !host.hasActiveShellModal()) {
-                        if (dispatchReplayScopedKeyDown(keycode, bindings, ctrlPressed, shiftPressed, altPressed, gen)) {
-                            return true
-                        }
-                    }
-                    val speedDelta = resolveSpeedDelta(keycode, bindings, ctrlPressed, shiftPressed, altPressed)
+                    val speedDelta = if (!isReplay) resolveSpeedDelta(keycode, bindings, ctrlPressed, shiftPressed, altPressed) else 0
                     if (speedDelta != 0 && !host.stepClock.isPaused && host.session?.isMatchFinished != true &&
                         !host.messageStreamState.historyOpen && !host.hasActiveShellModal()
                     ) {
@@ -278,7 +301,7 @@ internal class InGameShortcutRouter(
                     }
                     if (!isReplay && !host.hasActiveShellModal() &&
                         bindings.matches(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE, keycode, ctrlPressed, shiftPressed, altPressed) &&
-                        !matchesAnyInMatchAction(keycode, bindings, ctrlPressed, shiftPressed, altPressed)
+                        !isClaimedByInMatchInput(keycode, bindings, ctrlPressed, shiftPressed, altPressed)
                     ) {
                         host.toggleCinemaMode()
                         return true
@@ -292,7 +315,12 @@ internal class InGameShortcutRouter(
                         host.togglePauseInternal(gen)
                         return true
                     }
-                    if (bindings.matches(KeyBindAction.JUMP_RECENT_ALERT, keycode, ctrlPressed, shiftPressed, altPressed)) {
+                    if (!isReplay &&
+                        bindings.matches(KeyBindAction.JUMP_RECENT_ALERT, keycode, ctrlPressed, shiftPressed, altPressed) &&
+                        !InGameHotkeyRegistry.shouldYieldKey67AlertJumpToDelete(
+                            keycode, bindings, ctrlPressed, shiftPressed, altPressed, host.session,
+                        )
+                    ) {
                         if (host.jumpToRecentAlert()) return true
                     }
                     if (!host.stepClock.isPaused && !host.messageStreamState.historyOpen && !host.hasActiveShellModal()) {
@@ -303,13 +331,16 @@ internal class InGameShortcutRouter(
                             if (host.cycleSubWorld(worldDelta)) return true
                         }
                     }
-                    if (bindings.matches(KeyBindAction.TOGGLE_MINIMAP_COLOR, keycode, ctrlPressed, shiftPressed, altPressed)) {
+                    if (!isReplay && bindings.matches(KeyBindAction.TOGGLE_MINIMAP_COLOR, keycode, ctrlPressed, shiftPressed, altPressed)) {
                         host.toggleMinimapColorMode()
                         return true
                     }
-                    val openHistoryMatch = bindings.matches(KeyBindAction.OPEN_MESSAGE_HISTORY, keycode, ctrlPressed, shiftPressed, altPressed) ||
-                        (!ctrlPressed && !shiftPressed && !altPressed && keycode == Input.Keys.ENTER &&
-                            bindings.chordOf(KeyBindAction.OPEN_MESSAGE_HISTORY) == KeyBindAction.OPEN_MESSAGE_HISTORY.defaultChord)
+                    val openHistoryMatch = !isReplay && (
+                        bindings.matches(KeyBindAction.OPEN_MESSAGE_HISTORY, keycode, ctrlPressed, shiftPressed, altPressed) ||
+                            (!ctrlPressed && !shiftPressed && !altPressed && keycode == Input.Keys.ENTER &&
+                                bindings.chordOf(KeyBindAction.OPEN_MESSAGE_HISTORY) == KeyBindAction.OPEN_MESSAGE_HISTORY.defaultChord &&
+                                !bindings.isChordBoundInScope(KeyBindingScope.IN_MATCH, KeyChord(Input.Keys.ENTER)))
+                        )
                     if (openHistoryMatch && !host.messageStreamState.historyOpen) {
                         host.messageStreamState.openHistory()
                         if (host.actorsInitialized) {
@@ -337,6 +368,10 @@ internal class InGameShortcutRouter(
                         }
                         host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
+                        return true
+                    }
+                    if (host.cinemaModeEnabled) {
+                        host.toggleCinemaMode()
                         return true
                     }
                     if (host.actorsInitialized && host.settlementOverlay.surrenderConfirmOpen) {
@@ -373,10 +408,6 @@ internal class InGameShortcutRouter(
                         host.setHudMenuOpen(false)
                         host.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         host.notifyHudDirty()
-                        return true
-                    }
-                    if (host.cinemaModeEnabled) {
-                        host.toggleCinemaMode()
                         return true
                     }
                     if (host.stepClock.isPaused) {
@@ -436,6 +467,7 @@ internal class InGameShortcutRouter(
         }
 
         override fun keyUp(keycode: Int): Boolean {
+            heldPhysicalKeys.remove(keycode)
             if (f3Held && keycode == debugHoldKeycode) {
                 val usedCombo = f3ComboUsed
                 f3Held = false
@@ -540,7 +572,7 @@ internal class InGameShortcutRouter(
     ): Int {
         if (bindings.matches(KeyBindAction.SPEED_UP, keycode, ctrl, shift, alt)) return 1
         if (bindings.matches(KeyBindAction.SPEED_DOWN, keycode, ctrl, shift, alt)) return -1
-        if (!ctrl && !shift && !alt) {
+        if (!ctrl && !shift && !alt && !bindings.isChordBoundInScope(KeyBindingScope.IN_MATCH, KeyChord(keycode))) {
             if (bindings.chordOf(KeyBindAction.SPEED_UP) == KeyBindAction.SPEED_UP.defaultChord &&
                 (keycode == Input.Keys.PLUS || keycode == Input.Keys.NUMPAD_ADD)
             ) {
@@ -555,13 +587,58 @@ internal class InGameShortcutRouter(
         return 0
     }
 
-    private fun matchesAnyInMatchAction(
+    private fun isClaimedByInMatchInput(
         keycode: Int,
         bindings: KeyBindings,
         ctrl: Boolean,
         shift: Boolean,
         alt: Boolean,
-    ): Boolean = KeyBindAction.actionsForScope(KeyBindingScope.IN_MATCH).any {
-        bindings.matches(it, keycode, ctrl, shift, alt)
+    ): Boolean {
+        if (bindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrl, shift, alt)) return true
+        if (InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt) != null) return true
+        if (InGameHotkeyRegistry.resolveControlGroupIndex(
+                keycode = keycode,
+                keyBindings = bindings,
+                ctrl = ctrl,
+                shift = shift,
+                alt = alt,
+                isReplaySession = false,
+            ) != null
+        ) return true
+        if (host.session?.isAllAiSpectator == true && (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0)) {
+            return true
+        }
+        if (resolveSpeedDelta(keycode, bindings, ctrl, shift, alt) != 0) return true
+        if (bindings.isKeycodeUsedByCameraPan(keycode)) return true
+        if (!ctrl && host.actorsInitialized) {
+            when (host.mapInput.reconciledState()) {
+                is TargetSelectionState.FormationDeploy -> if (keycode in FORMATION_SUBMODE_KEYS) return true
+                is TargetSelectionState.RallyWait -> if (!alt && keycode in RALLY_SUBMODE_KEYS) return true
+                else -> Unit
+            }
+        }
+        return false
+    }
+
+    companion object {
+        private val FORMATION_SUBMODE_KEYS: Set<Int> = setOf(
+            Input.Keys.A,
+            Input.Keys.P,
+            Input.Keys.R,
+            Input.Keys.TAB,
+            Input.Keys.NUM_1,
+            Input.Keys.NUM_2,
+            Input.Keys.NUM_3,
+            Input.Keys.M,
+            Input.Keys.N,
+        )
+
+        private val RALLY_SUBMODE_KEYS: Set<Int> = setOf(
+            Input.Keys.TAB,
+            Input.Keys.V,
+            Input.Keys.NUM_1,
+            Input.Keys.NUM_2,
+            Input.Keys.NUM_3,
+        )
     }
 }

@@ -36,25 +36,80 @@ internal class ClientBgmController(
     },
 ) : AutoCloseable {
 
+    private class GainRamp(initial: Float) {
+        var current: Float = initial
+            private set
+        var target: Float = initial
+            private set
+        private var start: Float = initial
+        private var elapsed: Float = 0f
+
+        fun setImmediate(value: Float) {
+            current = value
+            target = value
+            start = value
+            elapsed = 0f
+        }
+
+        fun setTarget(nextTarget: Float, durationSec: Float) {
+            if (durationSec <= 0f) {
+                setImmediate(nextTarget)
+                return
+            }
+            if (nextTarget != target) {
+                start = current
+                target = nextTarget
+                elapsed = 0f
+            }
+        }
+
+        fun step(dt: Float, durationSec: Float): Float {
+            if (current == target) return current
+            if (durationSec <= 0f) {
+                setImmediate(target)
+                return current
+            }
+            elapsed = (elapsed + dt).coerceAtMost(durationSec)
+            current = if (elapsed >= durationSec - 1e-6f) {
+                target
+            } else {
+                val t = (elapsed / durationSec).coerceIn(0f, 1f)
+                start + (target - start) * t
+            }
+            return current
+        }
+    }
+
     private class ActiveStream(
         val slot: BgmSlot,
         val track: ResolvedBgmTrack,
         val poolIndex: Int,
         val music: PlaybackMusic,
         val singleTrackPool: Boolean,
-        var envelope: Float,
-        var targetEnvelope: Float,
-    )
+        initialEnvelope: Float,
+        initialTargetEnvelope: Float,
+        durationSec: Float,
+        var activeCycle: Long,
+    ) {
+        val envelopeRamp = GainRamp(initialEnvelope).apply {
+            setTarget(initialTargetEnvelope, durationSec)
+        }
+        val envelope: Float get() = envelopeRamp.current
+        val targetEnvelope: Float get() = envelopeRamp.target
+    }
 
     private val lock = Any()
+    private var ownerThread: Thread = Thread.currentThread()
+    private var nextCycleToken: Long = 0L
+    private var deferredCompletionStream: ActiveStream? = null
+    private var deferredCompletionCycle: Long = -1L
     private var catalog: ResourceBgmComposer.Resolved = ResourceBgmComposer.EMPTY
     private var scene: BgmScene = BgmScene.SHELL
     private var masterGain: Float = UserSettings.DEFAULT_BGM_VOLUME
     private var hostPaused: Boolean = false
     private var disposed: Boolean = false
 
-    private var currentDuck: Float = 1.0f
-    private var targetDuck: Float = 1.0f
+    private val duckRamp = GainRamp(1.0f)
 
     private var primary: ActiveStream? = null
     private var outgoing: ActiveStream? = null
@@ -68,13 +123,14 @@ internal class ClientBgmController(
     val isSuspended: Boolean get() = synchronized(lock) { isSuspendedLocked() }
     val activeTrack: ResolvedBgmTrack? get() = synchronized(lock) { primary?.track }
     val activeSlot: BgmSlot? get() = synchronized(lock) { primary?.slot }
-    val currentDuckFactor: Float get() = synchronized(lock) { currentDuck }
+    val currentDuckFactor: Float get() = synchronized(lock) { duckRamp.current }
     val currentPrimaryVolume: Float get() = synchronized(lock) { primary?.music?.volume ?: 0f }
     val hasOpenStreams: Boolean get() = synchronized(lock) { primary != null || outgoing != null }
 
     fun applySettings(settings: UserSettings) {
         synchronized(lock) {
             if (disposed) return
+            ownerThread = Thread.currentThread()
             val nextGain = computeEffectiveBgmGain(settings)
             val wasSuspended = isSuspendedLocked()
             masterGain = nextGain
@@ -92,8 +148,15 @@ internal class ClientBgmController(
     fun applyCatalog(nextCatalog: ResourceBgmComposer.Resolved) {
         synchronized(lock) {
             if (disposed) return
+            ownerThread = Thread.currentThread()
             if (catalog == nextCatalog) return
             catalog = nextCatalog
+            outgoing?.let { out ->
+                if (nextCatalog.tracksFor(out.slot).none { it == out.track }) {
+                    closeStream(out)
+                    outgoing = null
+                }
+            }
             reconcileSceneTargetLocked(immediateIfEmpty = true)
         }
     }
@@ -101,6 +164,7 @@ internal class ClientBgmController(
     fun setScene(nextScene: BgmScene) {
         synchronized(lock) {
             if (disposed) return
+            ownerThread = Thread.currentThread()
             if (scene == nextScene && !pendingTrackStart) return
             scene = nextScene
             reconcileSceneTargetLocked(immediateIfEmpty = false)
@@ -118,6 +182,7 @@ internal class ClientBgmController(
     fun onHostResume() {
         synchronized(lock) {
             if (disposed || !hostPaused) return
+            ownerThread = Thread.currentThread()
             hostPaused = false
             if (!isSuspendedLocked()) {
                 resumeOrStartAfterUnsuspendLocked()
@@ -128,20 +193,29 @@ internal class ClientBgmController(
     fun update(deltaSeconds: Float) {
         synchronized(lock) {
             if (disposed) return
+            ownerThread = Thread.currentThread()
             val dt = if (deltaSeconds.isFinite() && deltaSeconds > 0f) deltaSeconds.coerceAtMost(0.25f) else 0f
             if (isSuspendedLocked()) return
+
+            val pendingStream = deferredCompletionStream
+            val pendingCycle = deferredCompletionCycle
+            deferredCompletionStream = null
+            deferredCompletionCycle = -1L
+            if (pendingStream != null) {
+                onCompletionCycleLocked(pendingStream, pendingCycle)
+            }
 
             if (pendingTrackStart && primary == null) {
                 reconcileSceneTargetLocked(immediateIfEmpty = false)
             }
 
-            if (currentDuck != targetDuck) {
-                currentDuck = stepLinear(currentDuck, targetDuck, dt, crossfadeSeconds)
+            if (duckRamp.current != duckRamp.target) {
+                duckRamp.step(dt, crossfadeSeconds)
             }
 
             primary?.let { stream ->
                 if (stream.envelope != stream.targetEnvelope) {
-                    stream.envelope = stepLinear(stream.envelope, stream.targetEnvelope, dt, crossfadeSeconds)
+                    stream.envelopeRamp.step(dt, crossfadeSeconds)
                 }
                 if (!stream.music.isPlaying && stream.targetEnvelope > 0f) {
                     handleTrackFinishedLocked(stream)
@@ -149,7 +223,7 @@ internal class ClientBgmController(
             }
 
             outgoing?.let { out ->
-                out.envelope = stepLinear(out.envelope, 0f, dt, crossfadeSeconds)
+                out.envelopeRamp.step(dt, crossfadeSeconds)
                 if (out.envelope <= 0.0001f) {
                     closeStream(out)
                     outgoing = null
@@ -165,6 +239,8 @@ internal class ClientBgmController(
             if (disposed) return
             disposed = true
             pendingTrackStart = false
+            deferredCompletionStream = null
+            deferredCompletionCycle = -1L
             primary?.let(::closeStream)
             primary = null
             outgoing?.let(::closeStream)
@@ -188,7 +264,7 @@ internal class ClientBgmController(
                 active.singleTrackPool == (matchTracks.size == 1) &&
                 matchTracks.any { it == active.track }
             ) {
-                targetDuck = settlementDuckFactor
+                duckRamp.setTarget(settlementDuckFactor, crossfadeSeconds)
                 pendingTrackStart = false
                 if (!isSuspendedLocked()) refreshStreamVolumesLocked()
                 return
@@ -206,7 +282,7 @@ internal class ClientBgmController(
                 return
             }
             // No active MATCH track (or match pack was unloaded) and no settlement track -> silent release
-            targetDuck = 1.0f
+            duckRamp.setTarget(1.0f, crossfadeSeconds)
             fadeOutPrimaryLocked(immediate = immediateIfEmpty)
             pendingTrackStart = false
             return
@@ -220,14 +296,14 @@ internal class ClientBgmController(
                 active.singleTrackPool == (desiredTracks.size == 1) &&
                 desiredTracks.any { it == active.track }
             ) {
-                targetDuck = 1.0f
+                duckRamp.setTarget(1.0f, crossfadeSeconds)
                 pendingTrackStart = false
                 if (!isSuspendedLocked()) refreshStreamVolumesLocked()
                 return
             }
         }
 
-        targetDuck = 1.0f
+        duckRamp.setTarget(1.0f, crossfadeSeconds)
         if (desiredSlot == null || desiredTracks.isEmpty()) {
             fadeOutPrimaryLocked(immediate = immediateIfEmpty)
             pendingTrackStart = false
@@ -307,35 +383,32 @@ internal class ClientBgmController(
             poolIndex = chosenIdx,
             music = music,
             singleTrackPool = singleTrackPool,
-            envelope = initialEnv,
-            targetEnvelope = 1f,
+            initialEnvelope = initialEnv,
+            initialTargetEnvelope = 1f,
+            durationSec = if (crossfade) crossfadeSeconds else 0f,
+            activeCycle = ++nextCycleToken,
         )
 
         if (!useNativeLoop) {
-            music.setOnCompletionListener {
-                synchronized(lock) {
-                    if (!disposed && !isSuspendedLocked() && primary === newStream) {
-                        handleTrackFinishedLocked(newStream)
-                    }
-                }
-            }
+            armCompletionListenerLocked(newStream)
         }
 
         // Demote previous primary to outgoing crossfade slot (baking active ducking into its fade envelope)
         primary?.let { prev ->
             outgoing?.let(::closeStream)
-            val prevDuck = if (prev.slot == BgmSlot.MATCH) currentDuck else 1.0f
-            prev.envelope = (prev.envelope * prevDuck).coerceIn(0f, 1f)
-            prev.targetEnvelope = 0f
-            if (crossfade && crossfadeSeconds > 0f && prev.envelope > 0.001f) {
+            val prevDuck = if (prev.slot == BgmSlot.MATCH) duckRamp.current else 1.0f
+            val bakedStart = (prev.envelope * prevDuck).coerceIn(0f, 1f)
+            prev.envelopeRamp.setImmediate(bakedStart)
+            prev.envelopeRamp.setTarget(0f, crossfadeSeconds)
+            if (crossfade && crossfadeSeconds > 0f && bakedStart > 0.001f) {
                 outgoing = prev
             } else {
                 closeStream(prev)
                 outgoing = null
             }
         }
-        currentDuck = initialDuck
-        targetDuck = nextTargetDuck
+        duckRamp.setImmediate(initialDuck)
+        duckRamp.setTarget(nextTargetDuck, crossfadeSeconds)
 
         primary = newStream
         pendingTrackStart = false
@@ -344,14 +417,49 @@ internal class ClientBgmController(
         refreshStreamVolumesLocked()
     }
 
+    private fun armCompletionListenerLocked(stream: ActiveStream) {
+        val expectedCycle = stream.activeCycle
+        stream.music.setOnCompletionListener {
+            val handleNow = synchronized(lock) {
+                if (disposed || isSuspendedLocked() || primary !== stream || stream.activeCycle != expectedCycle) {
+                    return@setOnCompletionListener
+                }
+                if (Thread.currentThread() === ownerThread) {
+                    true
+                } else {
+                    deferredCompletionStream = stream
+                    deferredCompletionCycle = expectedCycle
+                    false
+                }
+            }
+            if (handleNow) {
+                synchronized(lock) {
+                    onCompletionCycleLocked(stream, expectedCycle)
+                }
+            }
+        }
+    }
+
+    private fun onCompletionCycleLocked(stream: ActiveStream, expectedCycle: Long) {
+        if (disposed || isSuspendedLocked() || primary !== stream || stream.activeCycle != expectedCycle) return
+        if (stream.music.isPlaying) return
+        handleTrackFinishedLocked(stream)
+    }
+
     private fun handleTrackFinishedLocked(stream: ActiveStream) {
         if (disposed || isSuspendedLocked() || primary !== stream) return
+        if (deferredCompletionStream === stream) {
+            deferredCompletionStream = null
+            deferredCompletionCycle = -1L
+        }
         val pool = catalog.tracksFor(stream.slot)
         if (pool.isEmpty()) {
             fadeOutPrimaryLocked(immediate = true)
             return
         }
         if (stream.singleTrackPool && pool.size == 1) {
+            stream.activeCycle = ++nextCycleToken
+            armCompletionListenerLocked(stream)
             val targetSec = stream.track.loopStartSec.toFloat().coerceAtLeast(0f)
             stream.music.play()
             if (targetSec > 0f) {
@@ -366,29 +474,29 @@ internal class ClientBgmController(
             pool = pool,
             poolIndex = nextIdx,
             crossfade = false,
-            initialDuck = currentDuck,
-            nextTargetDuck = targetDuck,
+            initialDuck = duckRamp.current,
+            nextTargetDuck = duckRamp.target,
         )
     }
 
     private fun fadeOutPrimaryLocked(immediate: Boolean) {
-        val active = primary ?: return
-        primary = null
         if (immediate || crossfadeSeconds <= 0f || isSuspendedLocked()) {
-            closeStream(active)
+            primary?.let(::closeStream)
+            primary = null
             outgoing?.let(::closeStream)
             outgoing = null
-            currentDuck = 1.0f
-            targetDuck = 1.0f
+            duckRamp.setImmediate(1.0f)
             return
         }
+        val active = primary ?: return
+        primary = null
         outgoing?.let(::closeStream)
-        val activeDuck = if (active.slot == BgmSlot.MATCH) currentDuck else 1.0f
-        active.envelope = (active.envelope * activeDuck).coerceIn(0f, 1f)
-        active.targetEnvelope = 0f
+        val activeDuck = if (active.slot == BgmSlot.MATCH) duckRamp.current else 1.0f
+        val bakedStart = (active.envelope * activeDuck).coerceIn(0f, 1f)
+        active.envelopeRamp.setImmediate(bakedStart)
+        active.envelopeRamp.setTarget(0f, crossfadeSeconds)
         outgoing = active
-        currentDuck = 1.0f
-        targetDuck = 1.0f
+        duckRamp.setImmediate(1.0f)
     }
 
     private fun suspendAllStreamsLocked() {
@@ -418,11 +526,15 @@ internal class ClientBgmController(
 
     private fun computeStreamVolumeLocked(stream: ActiveStream): Float {
         if (isSuspendedLocked()) return 0f
-        val duck = if (stream === primary && stream.slot == BgmSlot.MATCH) currentDuck else 1.0f
+        val duck = if (stream === primary && stream.slot == BgmSlot.MATCH) duckRamp.current else 1.0f
         return (masterGain * stream.track.gain * stream.envelope * duck).coerceIn(0f, 1f)
     }
 
     private fun closeStream(stream: ActiveStream) {
+        if (deferredCompletionStream === stream) {
+            deferredCompletionStream = null
+            deferredCompletionCycle = -1L
+        }
         runCatching { stream.music.setOnCompletionListener(null) }
         runCatching { stream.music.stop() }
         runCatching { stream.music.close() }
@@ -434,16 +546,6 @@ internal class ClientBgmController(
         BgmScene.SETTLEMENT_VICTORY -> BgmSlot.SETTLEMENT_VICTORY
         BgmScene.SETTLEMENT_DEFEAT -> BgmSlot.SETTLEMENT_DEFEAT
         BgmScene.SETTLEMENT_NEUTRAL -> null
-    }
-
-    private fun stepLinear(current: Float, target: Float, dt: Float, duration: Float): Float {
-        if (duration <= 0f) return target
-        val maxDelta = dt / duration
-        return when {
-            current < target -> (current + maxDelta).coerceAtMost(target)
-            current > target -> (current - maxDelta).coerceAtLeast(target)
-            else -> target
-        }
     }
 
     companion object {

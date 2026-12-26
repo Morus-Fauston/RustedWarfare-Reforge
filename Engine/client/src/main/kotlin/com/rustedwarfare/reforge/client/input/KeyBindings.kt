@@ -329,6 +329,13 @@ internal class KeyBindings private constructor(
         return KeyBindAction.entries.any { action -> action.scope == scope && chordOf(action) == chord }
     }
 
+    /** Returns `true` when any camera pan binding currently uses [keycode]. */
+    fun isKeycodeUsedByCameraPan(keycode: Int): Boolean =
+        chordOf(KeyBindAction.CAMERA_UP).keycode == keycode ||
+            chordOf(KeyBindAction.CAMERA_DOWN).keycode == keycode ||
+            chordOf(KeyBindAction.CAMERA_LEFT).keycode == keycode ||
+            chordOf(KeyBindAction.CAMERA_RIGHT).keycode == keycode
+
     /** Finds a conflicting action strictly within [action.scope]; cross-scope collisions never conflict. */
     fun findSameScopeConflict(action: KeyBindAction, candidate: KeyChord): KeyBindAction? {
         if (candidate.isUnbound) return null

@@ -51,11 +51,18 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
             return handleAllAiSpectatorKeyDown(keycode, current, bindings, ctrl, shift, alt)
         }
 
-        if (input.formationInput.handleModeKeyDown(keycode)) {
+        val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt)
+        val hasCustomBindingOnKey = bindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrl, shift, alt) ||
+            bindings.isKeycodeUsedByCameraPan(keycode)
+        if (!hasCustomBindingOnKey && input.formationInput.handleModeKeyDown(keycode)) {
             return true
         }
-
-        val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt)
+        if (action != null && input.reconciledState().let { it is TargetSelectionState.FormationDeploy || it is TargetSelectionState.RallyWait } &&
+            bindings.isDefault(InGameHotkeyRegistry.actionToKeyBind(action)) &&
+            input.formationInput.handleModeKeyDown(keycode)
+        ) {
+            return true
+        }
         if (action == null) {
             if ((ctrl || shift || alt) &&
                 InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl = false, shift = false, alt = false) != null
@@ -63,7 +70,14 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 input.heldActionKeys.add(keycode)
                 return false
             }
-            InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->
+            InGameHotkeyRegistry.resolveControlGroupIndex(
+                keycode = keycode,
+                keyBindings = bindings,
+                ctrl = ctrl,
+                shift = shift,
+                alt = alt,
+                isReplaySession = current.isReplaySession,
+            )?.let { groupIdx ->
                 group(groupIdx)
                 return true
             }
@@ -231,14 +245,25 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
         shift: Boolean,
         alt: Boolean,
     ): Boolean {
-        if (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0) {
+        val activeScope = if (current.isReplaySession) KeyBindingScope.REPLAY else KeyBindingScope.IN_MATCH
+        val claimedByBinding = bindings.hasExactMatchInScope(activeScope, keycode, ctrl, shift, alt) ||
+            bindings.isChordBoundInScope(activeScope, KeyChord(keycode)) ||
+            bindings.isKeycodeUsedByCameraPan(keycode)
+        if (!claimedByBinding && (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0)) {
             if (current.setSpectatorPerspective(null)) {
                 input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
                 input.notifyChanged()
             }
             return true
         }
-        InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { slotNum ->
+        InGameHotkeyRegistry.resolveControlGroupIndex(
+            keycode = keycode,
+            keyBindings = bindings,
+            ctrl = ctrl,
+            shift = shift,
+            alt = alt,
+            isReplaySession = current.isReplaySession,
+        )?.let { slotNum ->
             if (current.setSpectatorPerspectiveBySlot(slotNum - 1)) {
                 input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
                 input.notifyChanged()

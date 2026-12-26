@@ -1,6 +1,8 @@
 package com.rustedwarfare.reforge.client.input
 import com.badlogic.gdx.Input
 import com.rustedwarfare.reforge.client.*
+import com.rustedwarfare.reforge.client.session.BlueprintPlanningModel
+import com.rustedwarfare.reforge.client.session.SandboxSession
 
 /**
  * Semantic in-game PC actions bound in the unified zero-conflict hotkey registry (`ENG-P018-007`,
@@ -115,15 +117,15 @@ internal object InGameHotkeyRegistry {
             }
         }
         // Preserve LibGDX DEL (67 == BACKSPACE) hardware delete alias when both DELETE_SELECTED and
-        // JUMP_RECENT_ALERT remain on their defaults so selecting a building/blueprint still responds to DEL.
-        if (!ctrl && !alt && keycode == Input.Keys.DEL &&
+        // JUMP_RECENT_ALERT remain on their unmodified factory defaults so unmodified 67 still deletes.
+        if (!ctrl && !shift && !alt && keycode == Input.Keys.DEL &&
             keyBindings.chordOf(KeyBindAction.DELETE_SELECTED) == KeyBindAction.DELETE_SELECTED.defaultChord &&
             keyBindings.chordOf(KeyBindAction.JUMP_RECENT_ALERT) == KeyBindAction.JUMP_RECENT_ALERT.defaultChord
         ) {
             return InGameHotkeyAction.DELETE_SELECTED
         }
-        // If another non-discrete IN_MATCH action (e.g., Alt+F minimap color or explicit Shift+Space)
-        // owns this exact chord, never fall through to an unmodified single-key action.
+        // If another non-discrete IN_MATCH action (e.g., Alt+F minimap color, explicit Shift+Space,
+        // or explicit Shift+Backspace) owns this exact chord, never fall through to a looser match.
         if (keyBindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrl, shift, alt)) {
             return null
         }
@@ -144,18 +146,70 @@ internal object InGameHotkeyRegistry {
                 return hotkeyAction
             }
         }
-        // Preserve ergonomic hardware aliases when the action still uses its default single-key chord.
+        // Preserve ergonomic hardware aliases ONLY when the target action still uses its default chord
+        // AND no IN_MATCH action owns the pressed chord or (for unmodified presses) that physical key.
         if (!ctrl && !alt && keycode == Input.Keys.DEL &&
-            keyBindings.chordOf(KeyBindAction.DELETE_SELECTED) == KeyBindAction.DELETE_SELECTED.defaultChord
+            keyBindings.chordOf(KeyBindAction.DELETE_SELECTED) == KeyBindAction.DELETE_SELECTED.defaultChord &&
+            (!keyBindings.isChordBoundInScope(KeyBindingScope.IN_MATCH, KeyChord(Input.Keys.DEL)) ||
+                (shift && keyBindings.chordOf(KeyBindAction.JUMP_RECENT_ALERT) == KeyBindAction.JUMP_RECENT_ALERT.defaultChord))
         ) {
             return InGameHotkeyAction.DELETE_SELECTED
         }
         if (!ctrl && !shift && !alt && keycode == Input.Keys.ENTER &&
-            keyBindings.chordOf(KeyBindAction.OPEN_MESSAGE_HISTORY) == KeyBindAction.OPEN_MESSAGE_HISTORY.defaultChord
+            keyBindings.chordOf(KeyBindAction.OPEN_MESSAGE_HISTORY) == KeyBindAction.OPEN_MESSAGE_HISTORY.defaultChord &&
+            !keyBindings.isChordBoundInScope(KeyBindingScope.IN_MATCH, KeyChord(Input.Keys.ENTER))
         ) {
             return InGameHotkeyAction.OPEN_MESSAGE_HISTORY
         }
         return null
+    }
+
+    /**
+     * Read-only predicate matching [SandboxSession.deleteSelected] eligibility (selected pending
+     * blueprint, selected under-construction own building, or selected completed own building with
+     * an available reclaim builder) so shared physical keycode `67` (`DEL == BACKSPACE`) can be
+     * centrally arbitrated before alert-jump consumes the event.
+     */
+    internal fun hasDeletableSelection(session: SandboxSession?): Boolean {
+        val s = session ?: return false
+        if (!s.isOpen || s.isAllAiSpectator) return false
+        if (s.selectedBlueprintId != null) return true
+        if (s.canCancelConstruction()) return true
+        val primaryId = s.selectedId ?: return false
+        val primary = s.unitsById[primaryId] ?: return false
+        if (!primary.alive || primary.ownerPlayerId != s.localPlayerId || primary.constructionProgress < 1f) return false
+        if (!s.isBuilding(primary.typeId)) return false
+        return BlueprintPlanningModel.findBestReclaimBuilderForBuilding(
+            observation = s.observation,
+            localPlayerId = s.localPlayerId,
+            selectedIds = s.selectedIds,
+            targetUnitId = primary.unitId,
+            targetPos = primary.position,
+            definitions = s.scenario.unitDefinitions,
+        ) != null
+    }
+
+    /**
+     * Centralized arbitration for LibGDX physical keycode `67` (`Input.Keys.DEL == Input.Keys.BACKSPACE`):
+     * when `DELETE_SELECTED` remains on its default `FORWARD_DEL` (so hardware `DEL` alias is active)
+     * and `JUMP_RECENT_ALERT` matches `67`, yields `67` to `DELETE_SELECTED` whenever [session] has a
+     * deletable selection, and dispatches `JUMP_RECENT_ALERT` only when nothing deletable is selected.
+     */
+    internal fun shouldYieldKey67AlertJumpToDelete(
+        keycode: Int,
+        keyBindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        session: SandboxSession?,
+    ): Boolean {
+        if (keycode != Input.Keys.DEL || ctrl || shift || alt) return false
+        if (keyBindings.chordOf(KeyBindAction.DELETE_SELECTED) != KeyBindAction.DELETE_SELECTED.defaultChord ||
+            keyBindings.chordOf(KeyBindAction.JUMP_RECENT_ALERT) != KeyBindAction.JUMP_RECENT_ALERT.defaultChord
+        ) {
+            return false
+        }
+        return hasDeletableSelection(session)
     }
 
     internal fun actionToKeyBind(action: InGameHotkeyAction): KeyBindAction = when (action) {
@@ -249,6 +303,26 @@ internal object InGameHotkeyRegistry {
     }
 
     /**
+     * Scope-aware control group resolution: suppresses hardcoded `1..0` group recall/save whenever
+     * an action in the active scope (including camera pan keys) owns [keycode] or the pressed chord.
+     */
+    fun resolveControlGroupIndex(
+        keycode: Int,
+        keyBindings: KeyBindings,
+        ctrl: Boolean = false,
+        shift: Boolean = false,
+        alt: Boolean = false,
+        isReplaySession: Boolean = false,
+    ): Int? {
+        val idx = controlGroupIndex(keycode) ?: return null
+        val activeScope = if (isReplaySession) KeyBindingScope.REPLAY else KeyBindingScope.IN_MATCH
+        if (keyBindings.hasExactMatchInScope(activeScope, keycode, ctrl, shift, alt)) return null
+        if (keyBindings.isChordBoundInScope(activeScope, KeyChord(keycode))) return null
+        if (keyBindings.isKeycodeUsedByCameraPan(keycode)) return null
+        return idx
+    }
+
+    /**
      * Computes per-frame UI-space camera pan delta `(uiDx, uiDy)` from held arrow keys and optional
      * desktop window-edge scroll.
      *
@@ -281,6 +355,12 @@ internal object InGameHotkeyRegistry {
                 (keyBindings.hasExactMatchInScope(KeyBindingScope.REPLAY, chord.keycode, ctrl, shift, alt) ||
                     keyBindings.isChordBoundInScope(KeyBindingScope.REPLAY, chord))
             ) {
+                return false
+            }
+            if (chord.matches(chord.keycode, ctrl, shift, alt, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
+                return true
+            }
+            if (keyBindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, chord.keycode, ctrl, shift, alt)) {
                 return false
             }
             return chord.matches(

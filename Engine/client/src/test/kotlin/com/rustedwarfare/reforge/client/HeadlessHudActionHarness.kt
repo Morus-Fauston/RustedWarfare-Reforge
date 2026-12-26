@@ -262,7 +262,8 @@ internal inline fun <T> withHeadlessGdx(block: () -> T): T {
     }
 }
 
-private object HeadlessStubApplication : Application {
+@PublishedApi
+internal object HeadlessStubApplication : Application {
     private var logger: ApplicationLogger? = null
     private var level: Int = Application.LOG_INFO
     override fun getApplicationListener(): ApplicationListener? = null
@@ -337,7 +338,8 @@ internal class HeadlessNoOpBatch : Batch {
     override fun dispose() = Unit
 }
 
-private object HeadlessStubGraphics : Graphics {
+@PublishedApi
+internal object HeadlessStubGraphics : Graphics {
     override fun isGL30Available(): Boolean = false
     override fun isGL31Available(): Boolean = false
     override fun isGL32Available(): Boolean = false

@@ -14,22 +14,32 @@ class OfflineStepClock {
 
     var rate = Rate.NORMAL
         private set
+    var halfRateSubsteps = false
+        private set
     var isPaused = false
         private set
     internal var discardedSteps = 0.0
         private set
     private var pending = 0.0
-    private var measuredWall = 0.0
-    private var measuredSteps = 0L
+    private var elapsedWallSec = 0.0
+    private var commitTimesSec = DoubleArray(INITIAL_RING_CAPACITY)
+    private var commitStepCounts = IntArray(INITIAL_RING_CAPACITY)
+    private var ringHead = 0
+    private var ringSize = 0
+    private var rollingWindowSteps = 0L
     private var measuredMultiplier: Double? = null
     val actualMultiplier: Double? get() = if (isPaused) 0.0 else measuredMultiplier
 
-    fun setRate(value: Rate) {
-        if (value != rate) {
-            if (value.multiplier < rate.multiplier) pending = 0.0
+    @JvmOverloads
+    fun setRate(value: Rate, halfRateSubsteps: Boolean = false) {
+        if (value != rate || halfRateSubsteps != this.halfRateSubsteps) {
+            if (value.multiplier < rate.multiplier || (halfRateSubsteps && !this.halfRateSubsteps)) {
+                pending = 0.0
+            }
             clearMeasurement()
         }
         rate = value
+        this.halfRateSubsteps = halfRateSubsteps
     }
 
     fun setPaused(value: Boolean) {
@@ -45,6 +55,7 @@ class OfflineStepClock {
 
     fun reset() {
         rate = Rate.NORMAL
+        halfRateSubsteps = false
         isPaused = false
         pending = 0.0
         discardedSteps = 0.0
@@ -52,20 +63,78 @@ class OfflineStepClock {
     }
 
     private fun clearMeasurement() {
-        measuredWall = 0.0
-        measuredSteps = 0L
+        elapsedWallSec = 0.0
+        ringHead = 0
+        ringSize = 0
+        rollingWindowSteps = 0L
         measuredMultiplier = null
+    }
+
+    private fun activeStepsAfterCutoff(cutoffWallSec: Double): Long {
+        if (ringSize == 0) return 0L
+        val threshold = cutoffWallSec + WINDOW_EPSILON_SEC
+        var expiredSteps = 0L
+        val cap = commitTimesSec.size
+        var idx = ringHead
+        var scanned = 0
+        while (scanned < ringSize) {
+            if (commitTimesSec[idx] <= threshold) {
+                expiredSteps += commitStepCounts[idx]
+                idx = (idx + 1) % cap
+                scanned++
+            } else {
+                break
+            }
+        }
+        return (rollingWindowSteps - expiredSteps).coerceAtLeast(0L)
+    }
+
+    private fun evictExpiredWindowEntries(cutoffWallSec: Double) {
+        val threshold = cutoffWallSec + WINDOW_EPSILON_SEC
+        val cap = commitTimesSec.size
+        while (ringSize > 0 && commitTimesSec[ringHead] <= threshold) {
+            rollingWindowSteps -= commitStepCounts[ringHead]
+            ringHead = (ringHead + 1) % cap
+            ringSize--
+        }
+        if (ringSize == 0) {
+            ringHead = 0
+            rollingWindowSteps = 0L
+        }
+    }
+
+    private fun appendWindowCommit(wallTimeSec: Double, steps: Int) {
+        if (steps <= 0) return
+        if (ringSize == commitTimesSec.size) {
+            val oldCap = commitTimesSec.size
+            val newCap = oldCap * 2
+            val nextTimes = DoubleArray(newCap)
+            val nextCounts = IntArray(newCap)
+            for (i in 0 until ringSize) {
+                val src = (ringHead + i) % oldCap
+                nextTimes[i] = commitTimesSec[src]
+                nextCounts[i] = commitStepCounts[src]
+            }
+            commitTimesSec = nextTimes
+            commitStepCounts = nextCounts
+            ringHead = 0
+        }
+        val tail = (ringHead + ringSize) % commitTimesSec.size
+        commitTimesSec[tail] = wallTimeSec
+        commitStepCounts[tail] = steps
+        ringSize++
+        rollingWindowSteps += steps
     }
 
     fun advance(realSeconds: Double, tick: () -> Unit): PacingFrame =
         advanceWithLastFlag(realSeconds) { tick() }
 
     /**
-     * Advances simulation steps with strict offline anti-overshoot pacing (`ENG-P041-005` / `ADR-031` Decision 5):
+     * Advances simulation steps with strict offline anti-overshoot pacing:
      * - Caps per-frame execution at `rate.multiplier + 1` substeps (never leaping to 12x after slow frames);
-     * - Enforces a hard `<= 1.05 * rate.multiplier` ceiling across every `0.5s` measurement window;
-     * - Discards expired slow-frame wall debt cleanly into [discardedSteps] while preserving sub-tick phase
-     *   and never skipping a simulation step index.
+     * - Enforces a hard `<= 1.05 * targetRate` ceiling across every continuous `(T - 0.5s, T]` sliding window;
+     * - Discards expired slow-frame wall debt cleanly into [discardedSteps] while preserving exact step-budget
+     *   conservation and never skipping a simulation step index.
      */
     fun advanceWithLastFlag(
         realSeconds: Double,
@@ -87,16 +156,20 @@ class OfflineStepClock {
         pending = scheduled.coerceAtMost(maxPending)
         discardedSteps = scheduled - pending
 
-        // Enforce <= 1.05x effective multiplier across each 0.5s measurement window.
-        val windowDuration = maxOf(MEASURE_WINDOW_SEC, measuredWall + realSeconds)
-        val windowMaxSteps = floor(windowDuration * 60.0 * baseSteps * MAX_RECOVERY_MULTIPLIER + 1e-9).toLong()
-        val windowRemaining = (windowMaxSteps - measuredSteps).coerceAtLeast(0L).toInt()
-        val frameCap = if (realSeconds > 0.0) {
-            val allowedByWindow = if (measuredSteps == 0L) maxOf(1, windowRemaining) else windowRemaining
-            minOf(maxSubsteps, allowedByWindow)
+        // Enforce <= 1.05x effective multiplier across every continuous (T - 0.5s, T] sliding window.
+        val nextWallSec = elapsedWallSec + realSeconds
+        val cutoffWallSec = nextWallSec - MEASURE_WINDOW_SEC
+        val activeInWindow = activeStepsAfterCutoff(cutoffWallSec)
+        val windowDuration = maxOf(MEASURE_WINDOW_SEC, realSeconds)
+        val windowMaxSteps = if (halfRateSubsteps) {
+            val maxReplaySteps = floor(windowDuration * 60.0 * (baseSteps * 0.5) * MAX_RECOVERY_MULTIPLIER + 1e-9).toLong()
+            maxReplaySteps * 2L
         } else {
-            maxSubsteps
+            floor(windowDuration * 60.0 * baseSteps * MAX_RECOVERY_MULTIPLIER + 1e-9).toLong()
         }
+        val windowRemaining = (windowMaxSteps - activeInWindow).coerceAtLeast(0L).toInt()
+        val allowedByWindow = if (activeInWindow == 0L) maxOf(1, windowRemaining) else windowRemaining
+        val frameCap = minOf(maxSubsteps, allowedByWindow)
 
         var completed = 0
         var stoppedByBudget = false
@@ -120,12 +193,11 @@ class OfflineStepClock {
             pending -= overdue
         }
 
-        measuredWall += realSeconds
-        measuredSteps += completed
-        if (measuredWall >= MEASURE_WINDOW_SEC - 1e-9) {
-            measuredMultiplier = measuredSteps / (60.0 * measuredWall)
-            measuredWall = 0.0
-            measuredSteps = 0L
+        evictExpiredWindowEntries(cutoffWallSec)
+        appendWindowCommit(nextWallSec, completed)
+        elapsedWallSec = nextWallSec
+        if (elapsedWallSec >= MEASURE_WINDOW_SEC - 1e-9) {
+            measuredMultiplier = rollingWindowSteps.toDouble() / (60.0 * windowDuration)
         }
         return OfflinePacingFrame(completed, pending)
     }
@@ -133,5 +205,7 @@ class OfflineStepClock {
     companion object {
         const val MEASURE_WINDOW_SEC: Double = 0.5
         const val MAX_RECOVERY_MULTIPLIER: Double = 1.05
+        private const val INITIAL_RING_CAPACITY: Int = 2048
+        private const val WINDOW_EPSILON_SEC: Double = 1e-11
     }
 }

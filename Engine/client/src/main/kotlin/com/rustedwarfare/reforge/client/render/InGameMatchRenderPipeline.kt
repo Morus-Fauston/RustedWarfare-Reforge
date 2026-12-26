@@ -72,12 +72,14 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         val settings = screen.userSettingsProvider()
         val alwaysShowHealthBars = altHeld || settings.healthBarDisplayMode == HealthBarDisplayMode.ALWAYS
         val simFrozen = paused || screen.stepClock.isPaused || screen.hudMenuOpen || screen.inMatchSettingsOpen
+        val cinemaMode = screen.cinemaModeEnabled
         val frameDt = Gdx.graphics.deltaTime
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
             TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
             val linePreviewItems = screen.mapInput.touchLinePlacementPreview?.items.orEmpty()
-            val singlePreviewForRender = if (linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
+            val singlePreviewForRender = if (cinemaMode || linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
+            val effectiveSelectedIds = if (cinemaMode) emptySet() else current.selectedIds
             val entStart: Long
             batch.shader = g.playerColorShader
             try {
@@ -88,105 +90,62 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
                 }
                 entStart = if (profilingMatchFrame) System.nanoTime() else 0L
-                g.drawEntities(batch, current.frame, singlePreviewForRender, current.selectedIds)
-                TacticalBattlefieldOverlay.drawConstructionGhosts(
-                    batch = batch,
-                    session = current,
-                    projection = g.projection,
-                    activePreview = singlePreviewForRender,
-                    spriteProvider = { g.unitBodyRegion(it) },
-                    stampPreview = screen.mapInput.blueprintStampPreview,
-                    rebuildMode = screen.mapInput.blueprintRebuildMode,
-                    ghostDrawer = g.createBuildingGhostDrawer(batch),
-                    linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
-                )
-                screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
-                    batch.end()
-                    g.drawGroundActionAreaFill(shapes, preview)
-                    batch.begin()
+                g.drawEntities(batch, current.frame, singlePreviewForRender, effectiveSelectedIds)
+                renderTacticalSpriteOverlays(cinemaModeEnabled = cinemaMode) {
+                    TacticalBattlefieldOverlay.drawConstructionGhosts(
+                        batch = batch,
+                        session = current,
+                        projection = g.projection,
+                        activePreview = singlePreviewForRender,
+                        spriteProvider = { g.unitBodyRegion(it) },
+                        stampPreview = screen.mapInput.blueprintStampPreview,
+                        rebuildMode = screen.mapInput.blueprintRebuildMode,
+                        ghostDrawer = g.createBuildingGhostDrawer(batch),
+                        linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
+                    )
+                    screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
+                        batch.end()
+                        g.drawGroundActionAreaFill(shapes, preview)
+                        batch.begin()
+                    }
+                    g.drawHealthBarFills(batch, current.frame, effectiveSelectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
+                    g.drawOrderRipples(batch, current.activeOrderRipples(), System.nanoTime())
                 }
-                g.drawHealthBarFills(batch, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
-                g.drawOrderRipples(batch, current.activeOrderRipples(), System.nanoTime())
                 batch.end()
             } finally {
                 batch.shader = null
             }
             Gdx.gl.glEnable(GL20.GL_BLEND)
             Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            shapes.begin(ShapeRenderer.ShapeType.Line)
-            g.drawOverlay(
-                shapes, current.frame, current.selectedIds, screen.mapInput.box,
-                singlePreviewForRender, screen.mapInput.groundActionPreview,
-                current.selectedId.takeUnless { screen.touchControls },
-                drawLegacyRallyAndPatrol = false,
-                alwaysShowHealthBars = alwaysShowHealthBars,
-            )
-            TacticalBattlefieldOverlay.drawTacticalWireframes(
+            renderTacticalAndDebugLinePass(
+                cinemaModeEnabled = cinemaMode,
                 shapes = shapes,
                 session = current,
                 projection = g.projection,
-                constructionPreview = singlePreviewForRender,
                 theme = screen.uiThemeProvider.currentTheme(),
+                effectiveDeveloperMode = screen.effectiveDeveloperMode,
+                debugLayerState = screen.debugLayerState,
+                singlePreviewForRender = singlePreviewForRender,
                 stampPreview = screen.mapInput.blueprintStampPreview,
                 rebuildMode = screen.mapInput.blueprintRebuildMode,
                 blueprintDragBox = screen.mapInput.blueprintDragBox,
                 blueprintDragBoxKind = screen.mapInput.blueprintDragBoxKind,
                 linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
+                formationDeployState = screen.mapInput.formationDeployState,
+                drawBaseOverlay = {
+                    g.drawOverlay(
+                        shapes, current.frame, effectiveSelectedIds, screen.mapInput.box,
+                        singlePreviewForRender, screen.mapInput.groundActionPreview,
+                        current.selectedId.takeUnless { screen.touchControls },
+                        drawLegacyRallyAndPatrol = false,
+                        alwaysShowHealthBars = alwaysShowHealthBars,
+                    )
+                },
+                drawSandboxPick = {
+                    screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
+                },
+                touchLongPressRing = if (screen.actorsInitialized && screen.touchControls) screen.mapInput.touchLongPressRing else null,
             )
-            com.rustedwarfare.reforge.client.overlay.FormationDeploymentOverlay.draw(
-                shapes = shapes,
-                projection = g.projection,
-                state = screen.mapInput.formationDeployState,
-                collisionShapeOf = { uid -> current.unitsById[uid]?.let { current.movementCollisionForView(it) } },
-            )
-            screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
-            if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {
-                CollisionBoxView.draw(
-                    shapes,
-                    current,
-                    g.projection,
-                    selectedIds = current.selectedIds,
-                    showBoxes = screen.debugLayerState.showBoxes,
-                    showRoutes = screen.debugLayerState.showRoutes,
-                    showDetails = screen.debugLayerState.showDetails,
-                    showGrid = screen.debugLayerState.showGrid,
-                )
-            }
-            current.moveArrivalMarker?.let { arrival ->
-                val projection = g.projection
-                val tx = projection.x(arrival.originalTarget.x)
-                val ty = projection.y(arrival.originalTarget.y)
-                val sx = projection.x(arrival.stoppedAt.x)
-                val sy = projection.y(arrival.stoppedAt.y)
-                shapes.color = Color.YELLOW
-                shapes.line(tx - 6f, ty - 6f, tx + 6f, ty + 6f)
-                shapes.line(tx - 6f, ty + 6f, tx + 6f, ty - 6f)
-                shapes.line(tx, ty, sx, sy)
-                shapes.color = Color.GREEN
-                shapes.circle(sx, sy, 7f)
-            }
-            if (screen.actorsInitialized && screen.touchControls) {
-                screen.mapInput.touchLongPressRing?.let { ring ->
-                    val themeColors = screen.uiThemeProvider.currentTheme().colors
-                    shapes.color = if (ring.isBoxCharge) themeColors.value else themeColors.amber
-                    val r = 16f + 10f * ring.progress
-                    val cx = ring.uiCenter.x.toFloat()
-                    val cy = ring.uiCenter.y.toFloat()
-                    val segments = 24
-                    val drawn = (segments * ring.progress).toInt().coerceAtLeast(1)
-                    var prevX = cx + r
-                    var prevY = cy
-                    for (i in 1..drawn) {
-                        val angle = (i.toDouble() / segments) * Math.PI * 2.0
-                        val nx = cx + (kotlin.math.cos(angle) * r).toFloat()
-                        val ny = cy + (kotlin.math.sin(angle) * r).toFloat()
-                        shapes.line(prevX, prevY, nx, ny)
-                        prevX = nx
-                        prevY = ny
-                    }
-                }
-            }
-            shapes.end()
             g.drawEngineeringFx(shapes, current.frame, deltaSec = frameDt, paused = simFrozen)
             g.drawFlameEffects(shapes, current.frame)
             val worldTexts = current.observation.worldTexts
@@ -417,6 +376,115 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     }
 
     companion object {
+        internal fun shouldRenderBattlefieldOverlays(cinemaModeEnabled: Boolean): Boolean =
+            !cinemaModeEnabled
+
+        internal inline fun renderTacticalSpriteOverlays(
+            cinemaModeEnabled: Boolean,
+            drawOverlays: () -> Unit,
+        ) {
+            if (shouldRenderBattlefieldOverlays(cinemaModeEnabled)) {
+                drawOverlays()
+            }
+        }
+
+        internal fun renderTacticalAndDebugLinePass(
+            cinemaModeEnabled: Boolean,
+            shapes: ShapeRenderer?,
+            session: com.rustedwarfare.reforge.client.session.SandboxSession,
+            projection: MapProjection,
+            theme: UiTheme,
+            effectiveDeveloperMode: Boolean,
+            debugLayerState: com.rustedwarfare.reforge.client.hud.HudDebugLayerState,
+            singlePreviewForRender: com.rustedwarfare.reforge.client.session.ConstructionPreview? = null,
+            stampPreview: com.rustedwarfare.reforge.client.session.BlueprintStampPreview? = null,
+            rebuildMode: Boolean = false,
+            blueprintDragBox: Pair<Position, Position>? = null,
+            blueprintDragBoxKind: com.rustedwarfare.reforge.client.input.BlueprintDragBoxKind? = null,
+            linePreviews: List<com.rustedwarfare.reforge.client.session.ConstructionPreview> = emptyList(),
+            formationDeployState: com.rustedwarfare.reforge.client.input.TargetSelectionState.FormationDeploy? = null,
+            drawBaseOverlay: () -> Unit = {},
+            drawSandboxPick: () -> Unit = {},
+            touchLongPressRing: com.rustedwarfare.reforge.client.input.TouchLongPressRingOverlay? = null,
+            onCollisionDebugPass: (() -> Unit)? = null,
+        ) {
+            if (!shouldRenderBattlefieldOverlays(cinemaModeEnabled)) return
+            if (shapes == null) {
+                drawBaseOverlay()
+                drawSandboxPick()
+                if (effectiveDeveloperMode && debugLayerState.enabled) {
+                    onCollisionDebugPass?.invoke()
+                }
+                return
+            }
+            shapes.begin(ShapeRenderer.ShapeType.Line)
+            drawBaseOverlay()
+            TacticalBattlefieldOverlay.drawTacticalWireframes(
+                shapes = shapes,
+                session = session,
+                projection = projection,
+                constructionPreview = singlePreviewForRender,
+                theme = theme,
+                stampPreview = stampPreview,
+                rebuildMode = rebuildMode,
+                blueprintDragBox = blueprintDragBox,
+                blueprintDragBoxKind = blueprintDragBoxKind,
+                linePreviews = linePreviews,
+            )
+            com.rustedwarfare.reforge.client.overlay.FormationDeploymentOverlay.draw(
+                shapes = shapes,
+                projection = projection,
+                state = formationDeployState,
+                collisionShapeOf = { uid -> session.unitsById[uid]?.let { session.movementCollisionForView(it) } },
+            )
+            drawSandboxPick()
+            if (effectiveDeveloperMode && debugLayerState.enabled) {
+                onCollisionDebugPass?.invoke()
+                CollisionBoxView.draw(
+                    shapes,
+                    session,
+                    projection,
+                    selectedIds = session.selectedIds,
+                    showBoxes = debugLayerState.showBoxes,
+                    showRoutes = debugLayerState.showRoutes,
+                    showDetails = debugLayerState.showDetails,
+                    showGrid = debugLayerState.showGrid,
+                )
+            }
+            session.moveArrivalMarker?.let { arrival ->
+                val tx = projection.x(arrival.originalTarget.x)
+                val ty = projection.y(arrival.originalTarget.y)
+                val sx = projection.x(arrival.stoppedAt.x)
+                val sy = projection.y(arrival.stoppedAt.y)
+                shapes.color = Color.YELLOW
+                shapes.line(tx - 6f, ty - 6f, tx + 6f, ty + 6f)
+                shapes.line(tx - 6f, ty + 6f, tx + 6f, ty - 6f)
+                shapes.line(tx, ty, sx, sy)
+                shapes.color = Color.GREEN
+                shapes.circle(sx, sy, 7f)
+            }
+            touchLongPressRing?.let { ring ->
+                val themeColors = theme.colors
+                shapes.color = if (ring.isBoxCharge) themeColors.value else themeColors.amber
+                val r = 16f + 10f * ring.progress
+                val cx = ring.uiCenter.x.toFloat()
+                val cy = ring.uiCenter.y.toFloat()
+                val segments = 24
+                val drawn = (segments * ring.progress).toInt().coerceAtLeast(1)
+                var prevX = cx + r
+                var prevY = cy
+                for (i in 1..drawn) {
+                    val angle = (i.toDouble() / segments) * Math.PI * 2.0
+                    val nx = cx + (kotlin.math.cos(angle) * r).toFloat()
+                    val ny = cy + (kotlin.math.sin(angle) * r).toFloat()
+                    shapes.line(prevX, prevY, nx, ny)
+                    prevX = nx
+                    prevY = ny
+                }
+            }
+            shapes.end()
+        }
+
         internal fun computePassableLandAnchors(
             map: MapDefinition,
             obs: PlayerObservation,

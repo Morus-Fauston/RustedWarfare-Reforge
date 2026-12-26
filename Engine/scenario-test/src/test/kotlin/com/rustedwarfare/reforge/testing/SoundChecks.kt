@@ -47,9 +47,19 @@ internal class SoundChecks(private val contract: JsonObject) {
                     "volume", "pitch", "pan", "step", "serial", "frame", "voice"))
                 val sound = resources.objectAt(row.text("resourceId"))
                 check(row.text("path") == sound.text("path") && row.text("sha256") == sound.text("sha256"))
-                // Core authorized pitch [0.93f, 1.07f] * client presentation jitter [0.95f, 1.05f] -> [0.8835f, 1.1235f]
+                // Exact IEEE-754 Float product bounds: core [1.0f - 0.07f, 1.0f + (0.14f - 0.07f)] * client [0.95f, 1.05f],
+                // or exact 1.0f for strategic warning sirens (alert-warning, nuke-launch).
+                val evId = row.text("eventId")
+                val pitchF = row.number("pitch").toFloat()
+                val minWeaponPitch = (1.0f - 0.07f) * 0.95f
+                val maxWeaponPitch = (1.0f + (0.14f - 0.07f)) * 1.05f
+                val pitchValid = if (evId == "reforge:events/alert-warning" || evId == "reforge:events/nuke-launch") {
+                    pitchF == 1.0f
+                } else {
+                    pitchF in minWeaponPitch..maxWeaponPitch
+                }
                 check(row.number("volume") > 0 && row.number("volume") <= .3f.toDouble() &&
-                    row.number("pitch") in 0.88f.toDouble()..1.13f.toDouble() && row.number("pan") == 0.0)
+                    pitchValid && row.number("pan") == 0.0)
                 check(listOf("step", "serial", "frame", "voice").all { row.integer(it) >= 0 })
                 if (row.integer("frame") > frame) { paths.clear(); frame = row.integer("frame") }
                 check(row.integer("frame") == frame && paths.add(row.text("path")))

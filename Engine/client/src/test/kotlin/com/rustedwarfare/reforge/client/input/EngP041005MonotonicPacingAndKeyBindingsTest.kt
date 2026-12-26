@@ -88,55 +88,113 @@ class EngP041005MonotonicPacingAndKeyBindingsTest {
     }
 
     @Test
-    fun `OfflineStepClock enforces 1_05x recovery ceiling at 4x and 8x with accurate discardedSteps and continuous step indices`() {
+    fun `OfflineStepClock enforces continuous 0_5s sliding window across 0_5x to 8x and advances real world stepIndex without gaps`() {
+        val fixtures = Path.of(
+            System.getProperty("p001.inputs.dir")
+                ?: Path.of(checkNotNull(System.getProperty("public.fixtures.dir")))
+                    .resolve("content-movement-knowledge/P001-移动沙盒输入").toString(),
+        )
+        val loaded = ControlledScenario.load(fixtures)
+
+        // 1) Cross-bucket counterexample (100ms + 30 * 16.5ms -> (0.095s, 0.595s] window) + erratic jitter across all 5 tiers (0.5x..8x)
+        data class TierCase(val label: String, val rate: OfflineRate, val halfSpeed: Boolean, val targetMultiplier: Double)
+        val tiers = listOf(
+            TierCase("0.5x", OfflineRate.NORMAL, true, 0.5),
+            TierCase("1x", OfflineRate.NORMAL, false, 1.0),
+            TierCase("2x", OfflineRate.DOUBLE, false, 2.0),
+            TierCase("4x", OfflineRate.QUADRUPLE, false, 4.0),
+            TierCase("8x", OfflineRate.OCTUPLE, false, 8.0),
+        )
+        val frameSequenceNanos = buildList {
+            add(100_000_000L)
+            repeat(30) { add(16_500_000L) }
+            repeat(15) {
+                add(80_000_000L)
+                add(14_000_000L)
+                add(16_500_000L)
+            }
+        }
+        for (tier in tiers) {
+            val clock = OfflineStepClock().apply { setRate(tier.rate, halfRateSubsteps = tier.halfSpeed) }
+            var halfPhase = false
+            var independentWallNs = 0L
+            var cumulativeScheduled = 0.0
+            var cumulativeAccounted = 0.0
+            val commitHistory = ArrayList<Pair<Long, Int>>(frameSequenceNanos.size)
+            val maxStepsPerHalfSec = kotlin.math.floor(0.5 * 60.0 * tier.targetMultiplier * OfflineStepClock.MAX_RECOVERY_MULTIPLIER + 1e-9).toInt()
+            for (dtNs in frameSequenceNanos) {
+                independentWallNs += dtNs
+                val dtSec = dtNs.toDouble() / 1_000_000_000.0
+                cumulativeScheduled += dtSec * 60.0 * tier.rate.multiplier
+                var effectiveStepsThisFrame = 0
+                val frame = clock.advance(dtSec) {
+                    if (tier.halfSpeed) {
+                        halfPhase = !halfPhase
+                        if (halfPhase) effectiveStepsThisFrame++
+                    } else {
+                        effectiveStepsThisFrame++
+                    }
+                }
+                cumulativeAccounted += frame.executedSteps + clock.discardedSteps
+                assertEquals(
+                    cumulativeScheduled,
+                    cumulativeAccounted + frame.pendingSteps,
+                    1e-7,
+                    "Step budget conservation failed for ${tier.label} at t=${independentWallNs}ns",
+                )
+                commitHistory += independentWallNs to effectiveStepsThisFrame
+                val windowSteps = commitHistory
+                    .filter { (tsNs, _) -> tsNs > independentWallNs - 500_000_000L }
+                    .sumOf { it.second }
+                assertTrue(
+                    windowSteps <= maxStepsPerHalfSec,
+                    "Continuous (T-0.5s, T] window at ${tier.label} t=${independentWallNs}ns executed $windowSteps > $maxStepsPerHalfSec steps",
+                )
+            }
+        }
+
+        // 2) Real simulation world stepIndex continuity (never a local counter!) across 4x & 8x slow-frame recovery
         for (rate in listOf(OfflineRate.QUADRUPLE, OfflineRate.OCTUPLE)) {
-            val clock = OfflineStepClock().apply { setRate(rate) }
-            val stepLog = mutableListOf<Long>()
-            var nextStep = 0L
-            var totalDiscarded = 0.0
+            SandboxSession(loaded, ClientEvidence.NONE, SandboxOptions(deploymentEnabled = true)).use { session ->
+                val clock = OfflineStepClock().apply { setRate(rate) }
+                val committedWorldSteps = mutableListOf<Long>()
+                var totalDiscarded = 0.0
 
-            // Phase 1: inject 8 consecutive slow frames (80ms each) simulating heavy offline battle lag.
-            repeat(8) {
-                val frame = clock.advance(0.080) {
-                    stepLog += nextStep++
+                repeat(8) {
+                    val frame = clock.advance(0.080) {
+                        session.tick(publishRenderFrame = true)
+                        committedWorldSteps += session.observation.stepIndex
+                    }
+                    assertTrue(frame.executedSteps <= rate.multiplier + 1)
+                    totalDiscarded += clock.discardedSteps
                 }
-                assertTrue(
-                    frame.executedSteps <= rate.multiplier + 1,
-                    "Slow frame executed ${frame.executedSteps} > ${rate.multiplier + 1} at $rate",
-                )
-                totalDiscarded += clock.discardedSteps
-            }
-            assertTrue(totalDiscarded > 0.0, "Overdue offline wall debt must be recorded in discardedSteps at $rate")
+                assertTrue(totalDiscarded > 0.0)
 
-            // Phase 2: recover to steady 60Hz light frames for 4 full 0.5s measurement windows (120 frames).
-            val maxAllowedMultiplier = rate.multiplier * OfflineStepClock.MAX_RECOVERY_MULTIPLIER
-            val observedWindows = mutableListOf<Double>()
-            var lastWindowVal: Double? = null
-            repeat(120) {
-                val frame = clock.advance(1.0 / 60.0) {
-                    stepLog += nextStep++
+                val maxAllowedMultiplier = rate.multiplier * OfflineStepClock.MAX_RECOVERY_MULTIPLIER
+                val observedWindows = mutableListOf<Double>()
+                repeat(120) {
+                    val frame = clock.advance(1.0 / 60.0) {
+                        session.tick(publishRenderFrame = true)
+                        committedWorldSteps += session.observation.stepIndex
+                    }
+                    assertTrue(frame.executedSteps <= rate.multiplier + 1)
+                    clock.actualMultiplier?.let(observedWindows::add)
                 }
-                assertTrue(
-                    frame.executedSteps <= rate.multiplier + 1,
-                    "Recovery frame executed ${frame.executedSteps} > ${rate.multiplier + 1} at $rate",
-                )
-                val curMeasured = clock.actualMultiplier
-                if (curMeasured != null && curMeasured != lastWindowVal) {
-                    observedWindows += curMeasured
-                    lastWindowVal = curMeasured
+                assertTrue(observedWindows.isNotEmpty())
+                for (measured in observedWindows) {
+                    assertTrue(
+                        measured <= maxAllowedMultiplier + 1e-6,
+                        "Recovery window multiplier $measured exceeded <= $maxAllowedMultiplier cap at $rate",
+                    )
                 }
-            }
-            assertTrue(observedWindows.isNotEmpty(), "Expected >= 1 completed 0.5s measurement window at $rate")
-            for (measured in observedWindows) {
-                assertTrue(
-                    measured <= maxAllowedMultiplier + 1e-6,
-                    "Recovery window multiplier $measured exceeded <= $maxAllowedMultiplier cap at $rate",
-                )
-            }
-            // Verify simulation step index continuity (strictly 0, 1, 2, ..., N-1 with zero skipped steps).
-            assertTrue(stepLog.size > 100)
-            for (idx in stepLog.indices) {
-                assertEquals(idx.toLong(), stepLog[idx], "Step index must remain strictly continuous without gaps")
+                assertTrue(committedWorldSteps.size > 100)
+                for (idx in committedWorldSteps.indices) {
+                    assertEquals(
+                        idx.toLong(),
+                        committedWorldSteps[idx],
+                        "Authoritative SimulationContext stepIndex must advance 0, 1, ..., N-1 without gaps",
+                    )
+                }
             }
         }
     }

@@ -148,10 +148,12 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
 
     @Test
     fun weaponPitchJitterStaysWithinFivePercentAndExemptsWarningsAndUiAudio() {
-        // 1. Exemption contract: global warning sirens stay strictly at 1.0f while weapon/explosion events receive jitter
+        // 1. Exact ID exemption contract: ONLY canonical alert-warning and nuke-launch stay fixed at 1.0f (zero contains over-exemption)
         assertTrue(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/alert-warning")))
         assertTrue(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/nuke-launch")))
-        assertTrue(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/nuclear_launch")))
+        assertFalse(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/nuclear_launch")))
+        assertFalse(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/custom-nuke-launch-gun")))
+        assertFalse(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/not-alert-warning-hit")))
         assertFalse(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/tank-fire")))
         assertFalse(SoundPlayback.isPitchJitterExempt(ResourceId.parse("reforge:events/unit-destroyed")))
 
@@ -211,14 +213,80 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
                     ticks++
                 }
                 playback.drawPitchMultiplier = { 1.05f }
-                assertEquals(1.0f, playback.resolveEffectivePitch(ResourceId.parse("reforge:events/alert-warning"), 1.0f), 1e-4f)
-                assertEquals(1.0f, playback.resolveEffectivePitch(ResourceId.parse("reforge:events/nuke-launch"), 1.0f), 1e-4f)
+                assertEquals(1.0f, playback.resolveEffectivePitch(ResourceId.parse("reforge:events/alert-warning"), 0.83f), 0f)
+                assertEquals(1.0f, playback.resolveEffectivePitch(ResourceId.parse("reforge:events/nuke-launch"), 0.76f), 0f)
                 assertEquals(1.05f, playback.resolveEffectivePitch(ResourceId.parse("reforge:events/tank-fire"), 1.0f), 1e-4f)
             }
         }
         assertTrue(playedPitches.size >= 2, "Expected at least 2 weapon sound plays in combat session")
         assertEquals((requestBasePitches[0] * 0.95f).coerceIn(0.5f, 2.0f), playedPitches[0], 1e-4f)
         assertEquals((requestBasePitches[1] * 1.05f).coerceIn(0.5f, 2.0f), playedPitches[1], 1e-4f)
+
+        // 2b. Real NuclearSandboxScene launch batch (core emits 0.8f +- 0.07f != 1.0f): SoundPlayback MUST play exact 1.0f!
+        val nukeEvent = ResourceId.parse("reforge:events/nuke-launch")
+        val nukeSoundId = ResourceId.parse("owned:sounds/nuke-launch")
+        val nukePrepared = PreparedResourceSound(
+            Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize().resolve("p041-009-nuke.wav"),
+            1, 22050, 10, 64, "b".repeat(64),
+        )
+        val nukeResolved = ResolvedResourceSounds(
+            listOf("owned:test"),
+            linkedMapOf(nukeSoundId to nukePrepared),
+            mapOf(nukeEvent to ResourceSoundEvent(nukeSoundId)),
+            emptyMap(),
+            emptyMap(),
+        )
+        val nukeScene = NuclearSandboxScene.scenario()
+        val nukeCore = kotlin.test.assertIs<com.rustedwarfare.reforge.core.sim.InitResult.Accepted>(
+            com.rustedwarfare.reforge.core.sim.SimulationContext.initialize(nukeScene),
+        ).context
+        val nukePlayedPitches = ArrayList<Float>()
+        val nukeRawAuthorizedPitches = ArrayList<Float>()
+        try {
+            val nukeListener = SoundListener(Position(200.0, 180.0), 400f)
+            SoundPlayback(
+                nukeCore.consumeSounds(nukeCore.world, "p1", nukeListener),
+                nukeResolved,
+                PlaybackSoundFactory {
+                    object : PlaybackSound {
+                        override fun play(volume: Float, pitch: Float): Long {
+                            nukePlayedPitches += pitch
+                            return nukePlayedPitches.size.toLong()
+                        }
+                        override fun stop() = Unit
+                        override fun close() = Unit
+                    }
+                },
+            ).use { nukePlayer ->
+                nukePlayer.minReplayCooldownFrames = 0L
+                nukePlayer.drawPitchMultiplier = { 1.05f }
+                var step = 0L
+                kotlin.test.assertIs<ActionResult.Accepted>(
+                    nukeCore.submit(com.rustedwarfare.reforge.core.sim.UnitAction("build", "p1", "silo", "buildNuke", nukeCore.world)),
+                )
+                repeat(3334) { nukeCore.advance(com.rustedwarfare.reforge.core.sim.Step(step++, 1.0, "sim-tick")) }
+                kotlin.test.assertIs<ActionResult.Accepted>(
+                    nukeCore.submit(
+                        com.rustedwarfare.reforge.core.sim.UnitAction(
+                            "launch", "p1", "silo", "launchNuke", nukeCore.world, target = Position(520.0, 180.0),
+                        ),
+                    ),
+                )
+                for (tick in 0 until 500) {
+                    nukePlayer.beginFrame()
+                    nukeCore.advance(com.rustedwarfare.reforge.core.sim.Step(step++, 1.0, "sim-tick"))
+                    val batch = nukeCore.consumeSounds(nukeCore.world, "p1", nukeListener)
+                    batch.sounds.filter { it.eventId == nukeEvent.value }.forEach { nukeRawAuthorizedPitches += it.pitch }
+                    nukePlayer.consume(batch)
+                    if (nukeRawAuthorizedPitches.any { it < 0.90f }) break
+                }
+            }
+        } finally {
+            nukeCore.close()
+        }
+        assertTrue(nukeRawAuthorizedPitches.any { it < 0.90f }, "Expected real nuke-launch ~0.80 +- 0.07 authorized batch, got $nukeRawAuthorizedPitches")
+        assertTrue(nukePlayedPitches.isNotEmpty(), "Expected SoundPlayback to play nuke-launch")
+        assertTrue(nukePlayedPitches.all { it == 1.0f }, "Strategic nuke-launch final playback pitch must be exact 1.0f, got $nukePlayedPitches")
 
         // 3. Default presentation-side pitch jitter stays strictly within [0.95f, 1.05f] with non-constant variance
         val samples = List(80) { SoundPlayback.defaultWeaponPitchJitter() }
@@ -458,6 +526,62 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
                 assertNotEquals(normalMinimapEnemy, cbMinimapEnemy)
             }
 
+            // 10-seat normal player perspective (`viewerPlayerId = "p1"`): before & after toggling colorblindPalette,
+            // including high-HP enemy health bar differentiation across distinct enemy factions!
+            val tenPlayers = (1..10).map { i ->
+                com.rustedwarfare.reforge.core.sim.Player(
+                    playerId = "p$i",
+                    control = if (i == 1) com.rustedwarfare.reforge.core.sim.PlayerControl.LOCAL else com.rustedwarfare.reforge.core.sim.PlayerControl.AI,
+                    teamId = "$i",
+                )
+            }
+            val tenSeatScene = sandboxScenario().copy(
+                players = tenPlayers,
+                economyContract = com.rustedwarfare.reforge.core.sim.EconomyContract(tenPlayers.associate { it.playerId to 4_000L }),
+            )
+            val tenSeatResources = SandboxRenderResources.from(tenSeatScene).withPlayerColorOverrides(
+                (1..10).associate { i -> "p$i" to MatchPlayerColors.PALETTE_RGB[i - 1] },
+            )
+            // Standard mode (colorblind OFF): all 10 seats map to PALETTE_RGB, and in normal p1 perspective all enemies p2..p10 share FOE_SELECTION_RGB on high-HP bars
+            MatchPlayerColors.colorblindModeEnabled = false
+            for (slot in 0 until 10) {
+                val pid = "p${slot + 1}"
+                assertEquals(MatchPlayerColors.PALETTE_RGB[slot], tenSeatResources.playerColorRgb(pid))
+                if (slot == 0) {
+                    assertEquals(MatchPlayerColors.PALETTE_RGB[0], tenSeatResources.healthBarHighColorRgb("p1", pid))
+                } else {
+                    assertEquals(MatchPlayerColors.FOE_SELECTION_RGB, tenSeatResources.healthBarHighColorRgb("p1", pid))
+                }
+            }
+            // Colorblind mode ON: all 10 seats map to 10 distinct COLORBLIND_PALETTE_RGB colors, AND in normal p1 player perspective
+            // high-HP enemy health bars (p2..p10) each display their distinct colorblind faction color while selection rings keep FOE_SELECTION_RGB!
+            MatchPlayerColors.colorblindModeEnabled = true
+            val enemyHighBarColors = LinkedHashSet<Int>()
+            for (slot in 0 until 10) {
+                val pid = "p${slot + 1}"
+                assertEquals(MatchPlayerColors.COLORBLIND_PALETTE_RGB[slot], tenSeatResources.playerColorRgb(pid))
+                assertEquals(
+                    MatchPlayerColors.COLORBLIND_PALETTE_RGB[slot],
+                    tenSeatResources.healthBarHighColorRgb("p1", pid),
+                    "High-HP health bar for $pid under normal p1 viewer must use seat colorblind color",
+                )
+                if (slot > 0) {
+                    enemyHighBarColors += tenSeatResources.healthBarHighColorRgb("p1", pid)
+                    assertEquals(
+                        MatchPlayerColors.FOE_SELECTION_RGB,
+                        tenSeatResources.selectionRingColorRgb("p1", pid),
+                        "Enemy selection ring must retain FOE red semantics",
+                    )
+                }
+            }
+            assertEquals(9, enemyHighBarColors.size, "All 9 enemy factions p2..p10 must have distinct high-HP health bar colors")
+            assertNotEquals(
+                tenSeatResources.healthBarHighColorRgb("p1", "p2"),
+                tenSeatResources.healthBarHighColorRgb("p1", "p3"),
+                "Two distinct enemy factions must never share fixed red high-HP bars in colorblind mode",
+            )
+            assertEquals(MatchPlayerColors.NEUTRAL_RGB, tenSeatResources.healthBarHighColorRgb("p1", "neutral"))
+
             settingsScreen.close()
         } finally {
             MatchPlayerColors.colorblindModeEnabled = prevCb
@@ -484,16 +608,20 @@ class EngP041006PolishAccessibilityAndFinalGuardsTest {
         val forbidden = "\u5bbe\u8bed"
         val offenders = ArrayList<String>()
         val stubOffenders = ArrayList<String>()
-        Files.walk(root.resolve("Engine")).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.forEach { file ->
-                val rel = root.relativize(file).toString().replace('\\', '/')
-                if ("/build/" in rel) return@forEach
-                val text = String(Files.readAllBytes(file), Charsets.UTF_8)
-                if ("/src/main/" in rel && text.contains(forbidden)) {
-                    offenders += rel
-                }
-                if ("/src/main/" in rel && text.contains("FRONTIER-STUB") && text.contains("ENG-P041")) {
-                    stubOffenders += rel
+        val moduleDirs = Files.list(root.resolve("Engine")).use { dirs ->
+            dirs.filter { Files.isDirectory(it.resolve("src/main")) }.toList()
+        }
+        for (modDir in moduleDirs) {
+            Files.walk(modDir.resolve("src/main")).use { stream ->
+                stream.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }.forEach { file ->
+                    val rel = root.relativize(file).toString().replace('\\', '/')
+                    val text = String(Files.readAllBytes(file), Charsets.UTF_8)
+                    if (text.contains(forbidden)) {
+                        offenders += rel
+                    }
+                    if (text.contains("FRONTIER-STUB") && text.contains("ENG-P041")) {
+                        stubOffenders += rel
+                    }
                 }
             }
         }

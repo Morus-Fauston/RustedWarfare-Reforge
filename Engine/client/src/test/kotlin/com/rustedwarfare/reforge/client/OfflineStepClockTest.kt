@@ -237,14 +237,20 @@ class OfflineStepClockTest {
         assertEquals(230.5, clock.discardedSteps, 1e-9)
         val dt = (1f / 50f).toDouble()
         var accounted = 0.0
-        repeat(30) {
+        repeat(30) { idx ->
+            val n = idx + 1
             val frame = clock.advance(dt) {}
             assertTrue(frame.executedSteps <= 9, "Offline anti-overshoot caps 8x frame at <= 9 substeps, got ${frame.executedSteps}")
             accounted += frame.executedSteps + clock.discardedSteps
+            assertEquals(
+                8.5 + n * dt * 480.0,
+                accounted + frame.pendingSteps,
+                1e-9,
+                "Exact step-budget conservation violated at frame $n",
+            )
         }
         val measured = checkNotNull(clock.actualMultiplier)
         assertTrue(measured <= 8.0 * OfflineStepClock.MAX_RECOVERY_MULTIPLIER + 1e-6, "Measured rate $measured exceeded 1.05x cap")
-        assertTrue(accounted > 0.0)
     }
 
     @Test fun predictionReservesPublicationTimeAndHonoursTheSimulationFloor() {
@@ -275,7 +281,6 @@ class OfflineStepClockTest {
         clock.setRate(OfflineRate.OCTUPLE)
         val cold = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
         assertEquals(17_000_000L - profiler.recentRenderNanos, cold)
-        var expectedDiscarded = 0.0
         repeat(120) { i ->
             profiler.beginMatchFrame()
             val budget = InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)
@@ -286,14 +291,17 @@ class OfflineStepClockTest {
             }) { elapsed += 18_000_000L }
             assertEquals(1, frame.executedSteps)
             assertEquals(8.5, frame.pendingSteps, 1e-9)
-            assertTrue(clock.discardedSteps >= 230.5 - 1e-9)
-            expectedDiscarded += clock.discardedSteps
+            assertEquals(if (i == 0) 230.5 else 239.0, clock.discardedSteps, 1e-9)
             profiler.addDiscardedSteps(clock.discardedSteps)
             profiler.addClientStageNanos(HotspotStage.RENDER_HUD, 5_000_000L)
             profiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, 3_000_000L)
             profiler.endMatchFrame(i.toLong(), 1, frame.pendingSteps, 8, clock.actualMultiplier, 0, 0, 0)
         }
-        assertEquals(expectedDiscarded, profiler.buildSummary().discardedSteps, 1e-6)
+        assertEquals(28671.5, profiler.buildSummary().discardedSteps, 1e-9)
+        assertTrue(
+            profiler.toSummaryJson().contains("\"discardedSteps\": 28671.5000"),
+            "Summary JSON must serialize exact 4-decimal discardedSteps 28671.5000",
+        )
         assertFalse(InGameSimulationDriver.canFitStep(2, 6_500_000L,
             InGameSimulationDriver.simulationBudget(profiler.recentRenderNanos)))
         assertTrue(InGameSimulationDriver.canFitStep(2, 6_500_000L, cold))

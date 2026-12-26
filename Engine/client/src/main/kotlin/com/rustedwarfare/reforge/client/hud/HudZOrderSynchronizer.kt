@@ -407,6 +407,7 @@ internal class HudZOrderSynchronizer(
                 stageHeight = sh,
                 safeInsets = safeInsets,
                 lang = lang,
+                keyBindings = userSettings.keyBindings,
             )
         }
         hudCinemaRestoreCorner?.update(
@@ -415,6 +416,7 @@ internal class HudZOrderSynchronizer(
             stageHeight = sh,
             safeInsets = safeInsets,
             lang = lang,
+            keyBindings = userSettings.keyBindings,
         )
         val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
         val bottomFeedClearance = updateMessageFeedLayout(
@@ -490,6 +492,7 @@ internal class HudZOrderSynchronizer(
                 stageHeight = stageHeight.coerceAtLeast(1f),
                 safeInsets = safeInsets,
                 lang = lang,
+                keyBindings = userSettings.keyBindings,
             )
         }
         hudActionPanel.syncModels(

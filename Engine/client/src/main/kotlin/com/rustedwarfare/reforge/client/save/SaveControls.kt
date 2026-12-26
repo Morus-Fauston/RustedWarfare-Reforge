@@ -212,6 +212,7 @@ internal class SaveControls(private val screen: BootstrapScreen) : InputAdapter(
             }
             return true
         }
+        if (game.session?.isReplaySession == true) return false
         val bindings = screen.effectiveSettingsStore.effective.keyBindings
         val ctrl = com.badlogic.gdx.Gdx.input != null &&
             (com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || com.badlogic.gdx.Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT))

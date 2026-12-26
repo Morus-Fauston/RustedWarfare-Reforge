@@ -21,6 +21,8 @@ import com.rustedwarfare.reforge.client.assets.UiTokens
 import com.rustedwarfare.reforge.client.hud.DrawnAction
 import com.rustedwarfare.reforge.client.hud.HudDrawPrimitives
 import com.rustedwarfare.reforge.client.hud.HudFormatters
+import com.rustedwarfare.reforge.client.input.KeyBindAction
+import com.rustedwarfare.reforge.client.input.KeyBindings
 import java.util.Locale
 
 /**
@@ -58,6 +60,7 @@ internal class HudReplayDirectorDrawer(
     private var hideMapText: Boolean = false
     private var statusNotice: String? = null
     private var scrollOffset: Int = 0
+    private var resolvedEmptyHint: String = ""
 
     private val panelRect = Rectangle()
     private val listRect = Rectangle()
@@ -173,6 +176,8 @@ internal class HudReplayDirectorDrawer(
 
     fun panelBoundsForTest(): Rectangle = Rectangle(panelRect)
 
+    internal fun resolvedEmptyHintForTest(): String = resolvedEmptyHint
+
     fun update(
         visible: Boolean,
         track: ReplayDirectorTrack,
@@ -184,6 +189,7 @@ internal class HudReplayDirectorDrawer(
         stageHeight: Float,
         safeInsets: DisplaySafeInsets,
         lang: UiLanguage,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ) {
         if (!visible) {
             visibleDrawer = false
@@ -229,8 +235,16 @@ internal class HudReplayDirectorDrawer(
         btnHideMapText.active = hideMapText
         btnHideMapText.setBounds(rx - 96f, headerY + 3f, 96f, btnH); rx -= 100f
 
-        btnCinema.label = UiStrings.get("director.cinemaMode", lang)
+        val cinemaChord = keyBindings.chordOf(KeyBindAction.REPLAY_TOGGLE_CINEMA_MODE)
+        btnCinema.label = if (cinemaChord.isUnbound) {
+            UiStrings.get("replay.bar.cinema", lang)
+        } else {
+            UiStrings.format("director.cinemaMode", "KEY" to cinemaChord.shortBadgeLabel(lang), language = lang)
+        }
         btnCinema.setBounds(rx - 86f, headerY + 3f, 86f, btnH); rx -= 90f
+
+        val addKfBadge = keyBindings.badgeOf(KeyBindAction.REPLAY_DIRECTOR_ADD_KEYFRAME, lang)
+        resolvedEmptyHint = UiStrings.format("director.emptyHint", "KEY" to addKfBadge, language = lang)
 
         btnFollow.label = UiStrings.get(if (followEnabled) "director.follow.on" else "director.follow.off", lang)
         btnFollow.active = followEnabled
@@ -322,8 +336,15 @@ internal class HudReplayDirectorDrawer(
         val sFont = smallFont()
         val mFont = monoFont()
         if (track.isEmpty) {
+            val hintText = resolvedEmptyHint.ifEmpty {
+                UiStrings.format(
+                    "director.emptyHint",
+                    "KEY" to KeyBindings.DEFAULT.badgeOf(KeyBindAction.REPLAY_DIRECTOR_ADD_KEYFRAME, language),
+                    language = language,
+                )
+            }
             drawPrimitives.drawTextCenter(
-                batch, sFont, UiStrings.get("director.emptyHint", language),
+                batch, sFont, hintText,
                 listRect.x + listRect.width * 0.5f, listRect.y + listRect.height * 0.5f, colors.dim, alpha,
             )
         } else {

@@ -163,11 +163,10 @@ class SoundPlayback internal constructor(
     }
 
     internal fun resolveEffectivePitch(event: ResourceId, basePitch: Float): Float {
-        val jitter = if (isPitchJitterExempt(event)) {
-            1.0f
-        } else {
-            drawPitchMultiplier().takeIf(Float::isFinite)?.coerceIn(PITCH_JITTER_MIN, PITCH_JITTER_MAX) ?: 1.0f
+        if (isPitchJitterExempt(event)) {
+            return 1.0f
         }
+        val jitter = drawPitchMultiplier().takeIf(Float::isFinite)?.coerceIn(PITCH_JITTER_MIN, PITCH_JITTER_MAX) ?: 1.0f
         return (basePitch * jitter).coerceIn(0.5f, 2.0f)
     }
 
@@ -218,23 +217,21 @@ class SoundPlayback internal constructor(
         const val PITCH_JITTER_MIN: Float = 0.95f
         const val PITCH_JITTER_MAX: Float = 1.05f
 
+        private val FIXED_UNIT_PITCH_EVENTS: Set<ResourceId> = setOf(
+            ResourceId.parse("reforge:events/alert-warning"),
+            ResourceId.parse("reforge:events/nuke-launch"),
+        )
+
         /** Pure client presentation random pitch multiplier in `[0.95f, 1.05f]`; never touches core simulation RNG. */
         internal fun defaultWeaponPitchJitter(): Float =
             PITCH_JITTER_MIN + Random.Default.nextFloat() * (PITCH_JITTER_MAX - PITCH_JITTER_MIN)
 
         /**
-         * Strategic global warning sirens (`alert-warning`, `nuke-launch`) stay strictly at `1.0f`
-         * pitch without jitter (`ENG-P041-006`).
+         * Canonical strategic global warning sirens (`reforge:events/alert-warning`,
+         * `reforge:events/nuke-launch`) lock final playback pitch strictly to `1.0f`.
          */
-        internal fun isPitchJitterExempt(event: ResourceId): Boolean {
-            val lower = event.value.lowercase()
-            return lower.contains("alert-warning") ||
-                lower.contains("alert_warning") ||
-                lower.contains("nuke-launch") ||
-                lower.contains("nuke_launch") ||
-                lower.contains("nuclear_launch") ||
-                lower.contains("nuclear-launch")
-        }
+        internal fun isPitchJitterExempt(event: ResourceId): Boolean =
+            event in FIXED_UNIT_PITCH_EVENTS
 
         fun listener(projection: MapProjection): SoundListener = projection.soundListener()
     }
