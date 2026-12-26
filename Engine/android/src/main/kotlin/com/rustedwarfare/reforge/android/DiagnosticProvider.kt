@@ -19,54 +19,42 @@ import java.util.UUID
 private val token = Regex("[a-f0-9]{32}")
 private const val MAX_ENCODED_DIAGNOSTIC_SEGMENT_LEN = 1024
 private val grantPrefixPattern = Regex("/([a-f0-9]{32})/([^/]{1,$MAX_ENCODED_DIAGNOSTIC_SEGMENT_LEN})")
-private val replaySharePattern = Regex("[A-Za-z0-9 _()+.-]{1,80}\\.rwrereplay")
+private const val REPLAY_SHARE_SUFFIX = ".rwrereplay"
 private const val CAM_SIDECAR_SUFFIX = ".cam.json"
 private const val MAX_CAM_SIDECAR_BYTES = 4L * 1024L * 1024L
+private const val MAX_SHARE_STEM_CHARS = 64
+private const val MAX_ACCEPTED_SHARE_STEM_CHARS = 80
+private val RESERVED_SHARE_WINDOWS_STEMS = setOf(
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+)
 
 private fun isUnencodedAsciiSegmentChar(ch: Char): Boolean =
     ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch in "_().-"
 
-private fun isAllowedCamStemChar(ch: Char): Boolean =
+private fun isAllowedShareStemChar(ch: Char): Boolean =
     isUnencodedAsciiSegmentChar(ch) || ch == ' ' || ch == '+' ||
         (ch.code >= 0x80 && !ch.isISOControl() && Character.isLetterOrDigit(ch))
 
-internal fun isReplayShareName(name: String): Boolean =
-    replaySharePattern.matches(name) && !name.contains("..") && !name.startsWith('.')
-
-internal fun isCamSidecarShareName(name: String): Boolean {
-    if (!name.endsWith(CAM_SIDECAR_SUFFIX) || name.length > 80 + CAM_SIDECAR_SUFFIX.length) return false
-    val stem = name.dropLast(CAM_SIDECAR_SUFFIX.length)
-    if (stem.isEmpty() || stem.length > 80) return false
+private fun isValidSharedStem(stem: String): Boolean {
+    if (stem.isEmpty() || stem.length > MAX_ACCEPTED_SHARE_STEM_CHARS) return false
     if (stem.startsWith('.') || stem.endsWith('.') || stem.startsWith(' ') || stem.endsWith(' ')) return false
     if (stem.contains("..")) return false
-    return stem.all(::isAllowedCamStemChar)
+    if (stem.uppercase(java.util.Locale.ROOT) in RESERVED_SHARE_WINDOWS_STEMS) return false
+    return stem.all(::isAllowedShareStemChar)
 }
 
-internal fun sanitizeReplayShareName(rawName: String): String {
-    val withoutSuffix = if (rawName.endsWith(".rwrereplay", ignoreCase = true)) {
-        rawName.dropLast(".rwrereplay".length)
-    } else {
-        rawName
-    }
-    val stem = withoutSuffix
-        .replace(Regex("[^A-Za-z0-9 _()+.-]+"), "_")
-        .replace(Regex("[.]{2,}"), "_")
-        .trim(' ', '.')
-        .take(64)
-        .ifBlank { "replay" }
-    return "$stem.rwrereplay"
-}
-
-internal fun sanitizeCamSidecarShareName(rawName: String): String {
-    val withoutSuffix = if (rawName.endsWith(CAM_SIDECAR_SUFFIX, ignoreCase = true)) {
-        rawName.dropLast(CAM_SIDECAR_SUFFIX.length)
+private fun sanitizeSharedStem(rawName: String, suffix: String): String {
+    val withoutSuffix = if (rawName.endsWith(suffix, ignoreCase = true)) {
+        rawName.dropLast(suffix.length)
     } else {
         rawName
     }
     val sb = StringBuilder(withoutSuffix.length)
     var lastUnderscore = false
     for (ch in withoutSuffix) {
-        if (isAllowedCamStemChar(ch)) {
+        if (isAllowedShareStemChar(ch)) {
             sb.append(ch)
             lastUnderscore = false
         } else if (!lastUnderscore) {
@@ -74,13 +62,33 @@ internal fun sanitizeCamSidecarShareName(rawName: String): String {
             lastUnderscore = true
         }
     }
-    val stem = sb.toString()
+    var stem = sb.toString()
         .replace(Regex("[.]{2,}"), "_")
         .trim(' ', '.')
-        .take(64)
-        .ifBlank { "director-camera" }
-    return "$stem$CAM_SIDECAR_SUFFIX"
+        .take(MAX_SHARE_STEM_CHARS)
+        .trim(' ', '.')
+        .ifBlank { "replay" }
+    if (stem.uppercase(java.util.Locale.ROOT) in RESERVED_SHARE_WINDOWS_STEMS) {
+        stem = "_$stem".take(MAX_SHARE_STEM_CHARS)
+    }
+    return stem
 }
+
+internal fun isReplayShareName(name: String): Boolean {
+    if (!name.endsWith(REPLAY_SHARE_SUFFIX) || name.length > MAX_ACCEPTED_SHARE_STEM_CHARS + REPLAY_SHARE_SUFFIX.length) return false
+    return isValidSharedStem(name.dropLast(REPLAY_SHARE_SUFFIX.length))
+}
+
+internal fun isCamSidecarShareName(name: String): Boolean {
+    if (!name.endsWith(CAM_SIDECAR_SUFFIX) || name.length > MAX_ACCEPTED_SHARE_STEM_CHARS + CAM_SIDECAR_SUFFIX.length) return false
+    return isValidSharedStem(name.dropLast(CAM_SIDECAR_SUFFIX.length))
+}
+
+internal fun sanitizeReplayShareName(rawName: String): String =
+    "${sanitizeSharedStem(rawName, REPLAY_SHARE_SUFFIX)}$REPLAY_SHARE_SUFFIX"
+
+internal fun sanitizeCamSidecarShareName(rawName: String): String =
+    "${sanitizeSharedStem(rawName, CAM_SIDECAR_SUFFIX)}$CAM_SIDECAR_SUFFIX"
 
 internal fun encodeDiagnosticPathSegment(name: String): String {
     val bytes = name.toByteArray(Charsets.UTF_8)

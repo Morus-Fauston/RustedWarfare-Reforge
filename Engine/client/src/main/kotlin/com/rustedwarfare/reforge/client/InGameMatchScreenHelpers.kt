@@ -241,8 +241,14 @@ internal fun InGameMatchScreen.toggleDirectorFollowInternal() {
 internal fun InGameMatchScreen.recordDirectorKeyframeInternal() {
     val active = session?.takeIf { it.isReplaySession } ?: return
     val proj = graphics?.projection ?: return
-    directorController.recordCurrentKeyframe(active, proj)
-    uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK)
+    val recorded = directorController.recordCurrentKeyframe(active, proj)
+    uiAudio.play(
+        if (recorded != null) {
+            com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK
+        } else {
+            com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_ERROR
+        },
+    )
     onHudDirty()
 }
 
@@ -292,6 +298,19 @@ internal fun InGameMatchScreen.exportDirectorCamInternal() {
     } else {
         uiAudio.play(com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_ERROR)
     }
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.resetProtectedDirectorSidecarInternal() {
+    if (!directorController.isSidecarOverwriteProtected) return
+    directorController.confirmResetProtectedSidecar()
+    uiAudio.play(
+        if (!directorController.isSidecarOverwriteProtected) {
+            com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_CLICK
+        } else {
+            com.rustedwarfare.reforge.client.audio.ClientUiSoundCue.UI_ERROR
+        },
+    )
     onHudDirty()
 }
 
@@ -353,6 +372,8 @@ internal fun InGameMatchScreen.createReplayActorsInternal(
         onExportCam = { exportDirectorCamInternal() },
         onJumpToKeyframe = { kf -> jumpDirectorKeyframeInternal(kf) },
         onCloseRequested = { toggleDirectorDrawerInternal() },
+        isSidecarOverwriteProtected = { directorController.isSidecarOverwriteProtected },
+        onResetProtectedSidecar = { resetProtectedDirectorSidecarInternal() },
     ).also(stage::addActor)
     hudCinemaRestoreCorner = HudCinemaRestoreCorner(
         skin = skin,

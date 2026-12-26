@@ -48,6 +48,8 @@ internal class HudReplayDirectorDrawer(
     private val onExportCam: () -> Unit,
     private val onJumpToKeyframe: (DirectorKeyframe) -> Unit,
     private val onCloseRequested: () -> Unit,
+    private val isSidecarOverwriteProtected: () -> Boolean = { false },
+    private val onResetProtectedSidecar: () -> Unit = {},
 ) : Group() {
     private val colors: UiThemeColors get() = themeProvider.currentTheme().colors
     private val drawPrimitives = HudDrawPrimitives()
@@ -125,6 +127,7 @@ internal class HudReplayDirectorDrawer(
     private val btnFollow = DrawerButton("director-follow-toggle", onToggleFollow)
     private val btnCinema = DrawerButton("director-cinema-toggle", onToggleCinema)
     private val btnHideMapText = DrawerButton("director-hide-maptext-toggle", onToggleHideMapText)
+    private val btnResetProtectedCam = DrawerButton("director-reset-protected-cam", onResetProtectedSidecar)
     private val btnExportCam = DrawerButton("director-export-cam", onExportCam)
     private val btnClose = DrawerButton("director-close", onCloseRequested)
 
@@ -162,7 +165,7 @@ internal class HudReplayDirectorDrawer(
         isVisible = false
         addActor(listHitActor)
         listOf(
-            btnFollow, btnCinema, btnHideMapText, btnExportCam, btnClose,
+            btnFollow, btnCinema, btnHideMapText, btnResetProtectedCam, btnExportCam, btnClose,
             btnAddKf, btnPrevKf, btnNextKf, btnModeSpline, btnModeCut, btnModeHold, btnDeleteKf,
         ).forEach(::addActor)
     }
@@ -230,6 +233,16 @@ internal class HudReplayDirectorDrawer(
         btnExportCam.label = UiStrings.get("director.exportCam", lang)
         btnExportCam.enabledState = !track.isEmpty
         btnExportCam.setBounds(rx - 72f, headerY + 3f, 72f, btnH); rx -= 76f
+
+        val overwriteProtected = isSidecarOverwriteProtected()
+        btnResetProtectedCam.isVisible = overwriteProtected
+        btnResetProtectedCam.enabledState = overwriteProtected
+        if (overwriteProtected) {
+            btnResetProtectedCam.label = UiStrings.get("director.resetProtectedCam", lang)
+            btnResetProtectedCam.setBounds(rx - 72f, headerY + 3f, 72f, btnH); rx -= 76f
+        } else {
+            btnResetProtectedCam.setBounds(0f, 0f, 0f, 0f)
+        }
 
         btnHideMapText.label = UiStrings.get(if (hideMapText) "director.hideMapText.on" else "director.hideMapText.off", lang)
         btnHideMapText.active = hideMapText
@@ -299,10 +312,22 @@ internal class HudReplayDirectorDrawer(
 
     fun drawnActions(): List<DrawnAction> {
         if (!visibleDrawer) return emptyList()
-        return listOf(
-            btnFollow, btnCinema, btnHideMapText, btnExportCam, btnClose,
-            btnAddKf, btnPrevKf, btnNextKf, btnModeSpline, btnModeCut, btnModeHold, btnDeleteKf,
-        ).map { DrawnAction(it.id, it, it.label, enabled = it.enabledState) }
+        val buttons = buildList {
+            add(btnFollow)
+            add(btnCinema)
+            add(btnHideMapText)
+            if (btnResetProtectedCam.isVisible) add(btnResetProtectedCam)
+            add(btnExportCam)
+            add(btnClose)
+            add(btnAddKf)
+            add(btnPrevKf)
+            add(btnNextKf)
+            add(btnModeSpline)
+            add(btnModeCut)
+            add(btnModeHold)
+            add(btnDeleteKf)
+        }
+        return buttons.map { DrawnAction(it.id, it, it.label, enabled = it.enabledState) }
     }
 
     override fun hit(x: Float, y: Float, touchable: Boolean): Actor? {

@@ -1,0 +1,475 @@
+package com.rustedwarfare.reforge.client.replay
+
+import com.badlogic.gdx.scenes.scene2d.ui.Skin
+import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.ReforgeVersion
+import com.rustedwarfare.reforge.client.assets.DisplaySafeInsets
+import com.rustedwarfare.reforge.client.assets.ManagedFileImport
+import com.rustedwarfare.reforge.client.assets.UiLanguage
+import com.rustedwarfare.reforge.client.diagnostics.LiveHotspotProfiler
+import com.rustedwarfare.reforge.client.render.MapArea
+import com.rustedwarfare.reforge.client.render.MapCamera
+import com.rustedwarfare.reforge.client.render.MapProjection
+import com.rustedwarfare.reforge.client.session.SandboxSession
+import com.rustedwarfare.reforge.core.content.BlockingGrid
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
+import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.sim.CombatContract
+import com.rustedwarfare.reforge.core.sim.CoordinateModel
+import com.rustedwarfare.reforge.core.sim.EconomyContract
+import com.rustedwarfare.reforge.core.sim.MaintenanceContract
+import com.rustedwarfare.reforge.core.sim.MoveAction
+import com.rustedwarfare.reforge.core.sim.MovementContract
+import com.rustedwarfare.reforge.core.sim.OfflineSandboxHost
+import com.rustedwarfare.reforge.core.sim.Player
+import com.rustedwarfare.reforge.core.sim.PlayerControl
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.Step
+import com.rustedwarfare.reforge.core.sim.TimeModel
+import com.rustedwarfare.reforge.core.sim.UnitSpawn
+import com.rustedwarfare.reforge.core.sim.replay.ReplayDriver
+import com.rustedwarfare.reforge.core.sim.replay.ReplayIdentity
+import com.rustedwarfare.reforge.core.sim.replay.ReplayRecorder
+import com.rustedwarfare.reforge.core.sim.replay.ReplayTape
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class EngP041012ArchiveShareSidecarAndSplineTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    private fun buildScene(seed: Int = 41012): Scenario {
+        val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
+        val map = MapDefinition(
+            widthTiles = 16,
+            heightTiles = 16,
+            tileWidth = 20,
+            tileHeight = 20,
+            tileSets = emptyList(),
+            groundGids = IntArray(256) { 1 },
+            blocking = BlockingGrid(16, 16, BooleanArray(256)),
+            waterBlockingOverride = BlockingGrid(16, 16, BooleanArray(256) { true }),
+            hoverBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+            overCliffBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+            overCliffWaterBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+            mapProperties = mapOf("disableAi" to "true"),
+        )
+        val players = listOf(Player("p1", PlayerControl.LOCAL, "1"), Player("p2", PlayerControl.AI, "2"))
+        val spawns = listOf(
+            UnitSpawn("u1", "p1", "c_tank", Position(60.0, 60.0), 0.0),
+            UnitSpawn("u2", "p2", "c_tank", Position(260.0, 260.0), 180.0),
+        )
+        return Scenario(
+            scenarioId = "p041-012-scene",
+            map = map,
+            unitDefinitions = pack.units,
+            players = players,
+            units = spawns,
+            coordinateModel = CoordinateModel("public.coordinate.v1", "2d", "x-right", "y-down", "top-left", "world-unit", "double", "ieee754-binary64"),
+            timeModel = TimeModel("public.time.v1", "sim-tick", "ieee754-binary64", "fixed-explicit-delta"),
+            movementContract = MovementContract(10.0, 10.0),
+            combatContract = CombatContract(seed, -1, mapOf("u1" to 1L, "u2" to 2L), 20L),
+            economyContract = EconomyContract(mapOf("p1" to 4_000L, "p2" to 4_000L)),
+            maintenanceContract = MaintenanceContract(
+                MaintenanceContract.requiredBuildingTypeIds(pack.units).associateWith {
+                    pack.units.getValue(it).construction?.price ?: pack.units.getValue(it).build?.price ?: 500L
+                },
+            ),
+        )
+    }
+
+    private fun recordTape(
+        scene: Scenario,
+        steps: Long = 30L,
+        seed: Long = 77L,
+        moveTargetAtStep10: Position? = null,
+    ): ReplayTape {
+        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, "a".repeat(64), "pack")
+        return OfflineSandboxHost(scene).use { host ->
+            val rec = ReplayRecorder(host, id, interval = 14_400, seed = seed)
+            for (s in 0L..steps) {
+                if (s == 10L && moveTargetAtStep10 != null) {
+                    host.context.submit(MoveAction("mv-10", "p1", "u1", moveTargetAtStep10, host.context.world))
+                }
+                host.advance(Step(s, 1.0, "sim-tick"), false)
+                rec.committed()
+            }
+            rec.snapshot()
+        }
+    }
+
+    @Test
+    fun evictionSummaryFailureKeeps21stPairAndSecondaryRollbackAndNonAtomicFallbackPreserveSurvivingBackups() {
+        val diagDir = tempDir.resolve("diag-b04")
+        val archive = ReplayArchive(diagDir, autoRetentionLimit = 20)
+        val scene = buildScene()
+        val tape = recordTape(scene, steps = 15L)
+
+        val storedList = ArrayList<Path>()
+        for (i in 1..20) {
+            val prof = LiveHotspotProfiler().apply { resetMatch("m-$i", 16, 16, null, null, null) }
+            val p = assertNotNull(archive.store(prof, tape))
+            Files.setLastModifiedTime(p, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L + i * 1_000L))
+            storedList.add(p)
+        }
+        val oldest = storedList.first()
+        val oldestSummary = archive.summary(oldest)
+        val oldestBytes = Files.readAllBytes(oldest)
+
+        // 1a) Simulate open-handle I/O failure on oldestSummary AFTER oldest main replay was staged for eviction
+        val oldestSummaryBytes = Files.readAllBytes(oldestSummary)
+        archive.transactionStepHookForTest = { step ->
+            if (step == "EVICT_STAGE_SUMMARY") {
+                throw IOException("Simulated open-handle lock on oldest paired summary")
+            }
+        }
+        val prof21 = LiveHotspotProfiler().apply { resetMatch("m-21", 16, 16, null, null, null) }
+        val stored21 = assertNotNull(archive.store(prof21, tape))
+        archive.transactionStepHookForTest = null
+        Files.setLastModifiedTime(stored21, java.nio.file.attribute.FileTime.fromMillis(1_700_000_100_000L))
+        assertNotNull(archive.lastEvictionFailureForTest, "Eviction failure should be recorded without aborting 21st match publication")
+        assertTrue(Files.isRegularFile(stored21), "21st replay main file must remain published")
+        assertTrue(Files.isRegularFile(archive.summary(stored21)), "21st replay paired summary must NOT be deleted by old eviction error")
+        assertTrue(Files.isRegularFile(oldest), "Oldest replay main file must be restored when its summary eviction fails")
+        assertContentEquals(oldestBytes, Files.readAllBytes(oldest))
+        assertContentEquals(oldestSummaryBytes, Files.readAllBytes(oldestSummary))
+
+        // 1b) Non-regular directory obstruction at oldestSummary also rolls back oldest main file without touching 22nd match
+        Files.delete(oldestSummary)
+        Files.createDirectories(oldestSummary)
+        val pinFile = oldestSummary.resolve("open-handle-pin")
+        Files.write(pinFile, oldestSummaryBytes)
+        val prof22 = LiveHotspotProfiler().apply { resetMatch("m-22", 16, 16, null, null, null) }
+        val stored22 = assertNotNull(archive.store(prof22, tape))
+        Files.setLastModifiedTime(stored22, java.nio.file.attribute.FileTime.fromMillis(1_700_000_101_000L))
+        assertNotNull(archive.lastEvictionFailureForTest)
+        assertTrue(Files.isRegularFile(stored22) && Files.isRegularFile(archive.summary(stored22)))
+        assertTrue(Files.isRegularFile(oldest))
+        assertContentEquals(oldestBytes, Files.readAllBytes(oldest))
+
+        Files.delete(pinFile)
+        Files.delete(oldestSummary)
+        Files.write(oldestSummary, oldestSummaryBytes)
+
+        // 2) Non-ATOMIC_MOVE filesystem simulation (`forceNonAtomicMoveForTest = true`):
+        //    both full lifecycle (store + rename + export overwrite rollback + delete) must preserve bytes cleanly!
+        archive.forceNonAtomicMoveForTest = true
+        val nonAtomicStored = archive.storeDirect(tape)
+        val nonAtomicRenamed = archive.rename(nonAtomicStored, "NonAtomicMatch")
+        assertTrue(Files.isRegularFile(nonAtomicRenamed))
+        val firstExport = archive.exportSingleReplay(nonAtomicRenamed)
+        val originalExportBytes = Files.readAllBytes(firstExport)
+        // Simulate failure during non-atomic overwrite after pre-existing target was backed up -> restores pre-existing target!
+        archive.transactionStepHookForTest = { step ->
+            if (step == "PUBLISH_COMMIT_TARGET") throw IOException("Injected non-atomic replace failure")
+        }
+        assertFailsWith<IOException> {
+            archive.exportSingleReplay(nonAtomicRenamed)
+        }
+        archive.transactionStepHookForTest = null
+        assertTrue(Files.isRegularFile(firstExport), "Pre-existing target must be restored on non-atomic publish failure")
+        assertContentEquals(originalExportBytes, Files.readAllBytes(firstExport))
+        assertTrue(archive.delete(nonAtomicRenamed))
+        archive.forceNonAtomicMoveForTest = false
+
+        // 3) Secondary rollback failure during rename: block returning stagedMain back to source, verify surviving backup + recovery manifest!
+        val renameDir = tempDir.resolve("diag-b04-rename")
+        val renameArchive = ReplayArchive(renameDir)
+        val victim = renameArchive.rename(renameArchive.storeDirect(tape), "PreciousRename")
+        val victimBytes = Files.readAllBytes(victim)
+        val track = ReplayDirectorTrack(
+            keyframes = listOf(DirectorKeyframe(0L, "main", 100.0, 100.0, 1.0)),
+        ).withReplayBinding(tape)
+        val victimCam = ReplayDirectorTrack.saveSidecar(victim, track)
+        val victimCamBytes = Files.readAllBytes(victimCam)
+        renameArchive.setLocked(victim, true)
+
+        renameArchive.transactionStepHookForTest = { step ->
+            if (step == "RENAME_COMMIT_CAM") {
+                Files.createDirectories(victim)
+                Files.write(victim.resolve("rollback-blocker"), byteArrayOf(1))
+                throw IOException("Injected commit cam failure")
+            }
+        }
+        assertFailsWith<IOException> {
+            renameArchive.rename(victim, "RenamedTarget")
+        }
+        renameArchive.transactionStepHookForTest = null
+        val renameSurvivors = Files.newDirectoryStream(renameArchive.root).use { s ->
+            s.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertTrue(
+            renameSurvivors.any { Files.readAllBytes(it).contentEquals(victimBytes) },
+            "Rename rollback secondary failure must preserve the last surviving backup copy of main replay bytes",
+        )
+        assertTrue(
+            renameSurvivors.any { it.fileName.toString().endsWith("-recovery.json") },
+            "Rename rollback secondary failure must emit a .txn-*-recovery.json manifest",
+        )
+        assertTrue(Files.isRegularFile(victimCam) && Files.readAllBytes(victimCam).contentEquals(victimCamBytes))
+
+        // 4) Secondary rollback failure during delete: block returning stagedMain back to source, verify surviving backup + lock state!
+        val deleteDir = tempDir.resolve("diag-b04-delete")
+        val deleteArchive = ReplayArchive(deleteDir)
+        val delVictim = deleteArchive.rename(deleteArchive.storeDirect(tape), "PreciousDelete")
+        val delVictimBytes = Files.readAllBytes(delVictim)
+        deleteArchive.setLocked(delVictim, true)
+        deleteArchive.transactionStepHookForTest = { step ->
+            if (step == "DELETE_COMMIT_LOCKS") {
+                Files.createDirectories(delVictim)
+                Files.write(delVictim.resolve("delete-rollback-blocker"), byteArrayOf(2))
+                throw IOException("Injected delete commit locks failure")
+            }
+        }
+        assertFailsWith<IOException> {
+            deleteArchive.delete(delVictim)
+        }
+        deleteArchive.transactionStepHookForTest = null
+        val deleteSurvivors = Files.newDirectoryStream(deleteArchive.root).use { s ->
+            s.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertTrue(
+            deleteSurvivors.any { Files.readAllBytes(it).contentEquals(delVictimBytes) },
+            "Delete rollback secondary failure must preserve surviving staged backup of main replay bytes",
+        )
+        assertTrue(
+            deleteSurvivors.any { it.fileName.toString().endsWith("-recovery.json") },
+            "Delete rollback secondary failure must emit a .txn-*-recovery.json manifest",
+        )
+        assertTrue(
+            deleteArchive.readRetentionMetadata().locked.contains("PreciousDelete.rwrereplay"),
+            "Lock table entry must remain preserved after failed delete",
+        )
+    }
+
+    @Test
+    fun sidecarFullDigestRejectsSameHeaderDifferentCommandsMissingFieldsCorruptOverwriteAndFullTrackOverflow() {
+        val diagDir = tempDir.resolve("diag-b12")
+        val archive = ReplayArchive(diagDir)
+        val scene = buildScene()
+        // Same map, same seed, same lastStep (30), but DIFFERENT recorded player commands at step 10!
+        val tapeA = recordTape(scene, steps = 30L, seed = 888L, moveTargetAtStep10 = Position(120.0, 120.0))
+        val tapeB = recordTape(scene, steps = 30L, seed = 888L, moveTargetAtStep10 = Position(220.0, 180.0))
+        assertNotEquals(tapeA.contentDigestSha256(), tapeB.contentDigestSha256(), "Distinct command streams must yield distinct SHA-256")
+
+        val fileA = archive.rename(archive.storeDirect(tapeA), "MatchA")
+        val fileB = archive.rename(archive.storeDirect(tapeB), "MatchB")
+        val camA = ReplayDirectorTrack(
+            keyframes = listOf(DirectorKeyframe(0L, "main", 100.0, 100.0, 1.0)),
+        ).withReplayBinding(tapeA)
+        val camBOrig = ReplayDirectorTrack(
+            keyframes = listOf(DirectorKeyframe(5L, "main", 180.0, 160.0, 1.3)),
+        ).withReplayBinding(tapeB)
+        ReplayDirectorTrack.saveSidecar(fileA, camA)
+        ReplayDirectorTrack.saveSidecar(fileB, camBOrig)
+        val camAJson = String(Files.readAllBytes(ReplayArchive.sidecarCamPath(fileA)), Charsets.UTF_8)
+
+        // 1) Importing Match A's sidecar onto Match B (same map/seed/lastStep, different command stream) MUST be rejected & preserve Match B's cam!
+        assertFailsWith<IllegalArgumentException>("Sidecar from different command stream must be rejected") {
+            archive.importCamSidecar(fileB, camAJson)
+        }
+        assertFailsWith<IllegalArgumentException>("ManagedFileImport must also reject different-command-stream sidecar") {
+            ManagedFileImport(tempDir.resolve("diag-b12").parent, null, { error("unused") }).receive(
+                BootstrapScreen.ExternalDocument("MatchB.cam.json", { camAJson.byteInputStream(Charsets.UTF_8) }),
+            )
+        }
+        assertEquals(camBOrig, ReplayDirectorTrack.loadSidecar(fileB), "Rejected cross-match sidecar must preserve original Match B sidecar")
+
+        // 2) Missing identity fields or wrong JSON types must be rejected (never coerced to null via takeIf)
+        val fpB = ReplayDirectorTrack.pairingFingerprint(tapeB)
+        for (badMissing in listOf(
+            """{"formatVersion":1,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","mapContentHash":"${tapeB.terrainHash}","keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","replayLastStep":30,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"mapContentHash":"${tapeB.terrainHash}","replayLastStep":30,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+        )) {
+            assertFailsWith<IllegalArgumentException>("Incomplete identity fields must be rejected: $badMissing") {
+                archive.importCamSidecar(fileB, badMissing)
+            }
+        }
+        for (badTyped in listOf(
+            """{"formatVersion":1,"replayFingerprint":12345,"mapContentHash":"${tapeB.terrainHash}","replayLastStep":30,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","mapContentHash":true,"replayLastStep":30,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","mapContentHash":"${tapeB.terrainHash}","replayLastStep":"30","keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","mapContentHash":"${tapeB.terrainHash}","replayLastStep":30,"keyframes":[{"stepIndex":1.5,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0}]}""",
+            """{"formatVersion":1,"replayFingerprint":"$fpB","mapContentHash":"${tapeB.terrainHash}","replayLastStep":30,"keyframes":[{"stepIndex":0,"worldId":"main","x":50.0,"y":50.0,"zoom":1.0,"transitionMode":99}]}""",
+        )) {
+            assertFailsWith<IllegalArgumentException>("Wrong JSON field type must be rejected: $badTyped") {
+                ReplayDirectorTrack.decodeJson(badTyped)
+            }
+        }
+        assertEquals(camBOrig, ReplayDirectorTrack.loadSidecar(fileB))
+
+        // 3) Corrupt existing sidecar on disk enters overwrite-protected mode:
+        //    - Pressing K writes to .cam.json.draft without touching original corrupt .cam.json;
+        //    - exportSidecar writes separate <stem>-recovered.cam.json;
+        //    - HudReplayDirectorDrawer surfaces 'director-reset-protected-cam' action;
+        //    - Explicit confirmResetProtectedSidecar replaces corrupt file with valid bound track and cleans .draft!
+        val corruptBytes = "{ corrupted json ---".toByteArray(Charsets.UTF_8)
+        val fileBCam = ReplayArchive.sidecarCamPath(fileB)
+        Files.write(fileBCam, corruptBytes)
+        val controller = ReplayDirectorController()
+        controller.bindForReplay(fileB, tapeB.header, setOf("main"))
+        assertTrue(controller.isSidecarOverwriteProtected)
+
+        val drawer = HudReplayDirectorDrawer(
+            skin = Skin(),
+            fontsProvider = { null },
+            fallbackFontProvider = { error("headless") },
+            onAddKeyframe = {},
+            onPrevKeyframe = {},
+            onNextKeyframe = {},
+            onSelectMode = {},
+            onDeleteKeyframe = {},
+            onToggleFollow = {},
+            onToggleCinema = {},
+            onToggleHideMapText = {},
+            onExportCam = {},
+            onJumpToKeyframe = {},
+            onCloseRequested = {},
+            isSidecarOverwriteProtected = { controller.isSidecarOverwriteProtected },
+            onResetProtectedSidecar = { controller.confirmResetProtectedSidecar() },
+        )
+        drawer.update(true, controller.track, 0L, false, false, 1000f, 80f, 720f, DisplaySafeInsets.ZERO, UiLanguage.ZH)
+        assertTrue(drawer.drawnActions().any { it.actionId == "director-reset-protected-cam" && it.enabled })
+
+        val projection = MapProjection(320.0, 320.0, MapArea(0.0, 0.0, 800.0, 600.0))
+        SandboxSession(scene, playback = ReplayDriver(tapeB, scene.map, scene.unitDefinitions)).use { session ->
+            session.tick()
+            assertNotNull(controller.recordCurrentKeyframe(session, projection))
+        }
+        assertContentEquals(
+            corruptBytes,
+            Files.readAllBytes(fileBCam),
+            "Pressing K after sidecar read failure must preserve original on-disk sidecar bytes",
+        )
+        assertTrue(Files.isRegularFile(ReplayDirectorController.draftSidecarPath(fileB)), "Draft sidecar should be written while protected")
+        val recoveredExport = assertNotNull(controller.exportSidecar(archive))
+        assertEquals("MatchB-recovered.cam.json", recoveredExport.fileName.toString())
+        assertContentEquals(corruptBytes, Files.readAllBytes(fileBCam))
+
+        // Explicit user reset persists the newly recorded bound track and removes the draft
+        controller.confirmResetProtectedSidecar()
+        assertFalse(controller.isSidecarOverwriteProtected)
+        assertFalse(Files.exists(ReplayDirectorController.draftSidecarPath(fileB)))
+        val persistedAfterReset = ReplayDirectorTrack.loadSidecar(fileB)
+        assertEquals(1, persistedAfterReset.keyframes.size)
+        persistedAfterReset.validateAgainstReplay(fileB)
+
+        // 4) 10,000-keyframe full track: pressing K at new step 10,000 intercepts safely without throwing,
+        //    while pressing K at existing step 5,000 still updates that keyframe in place!
+        val longTape = recordTape(scene, steps = 10_005L, seed = 999L)
+        val fullFrames = (0L until 10_000L).map { s -> DirectorKeyframe(s, "main", 100.0, 100.0, 1.0) }
+        val fullController = ReplayDirectorController()
+        fullController.installTrackForTest(ReplayDirectorTrack(keyframes = fullFrames))
+        SandboxSession(scene, playback = ReplayDriver(longTape, scene.map, scene.unitDefinitions, targetStep = 10_000L)).use { session ->
+            val rejectedNew = fullController.recordCurrentKeyframe(session, projection)
+            assertNull(rejectedNew, "Adding 10,001st keyframe on a full track must return null instead of throwing")
+            assertEquals(10_000, fullController.track.keyframes.size)
+            assertNotNull(fullController.statusNotice)
+        }
+        // At existing step 5,000, updating camera zoom/position in place on the 10,000-keyframe track must succeed!
+        SandboxSession(scene, playback = ReplayDriver(longTape, scene.map, scene.unitDefinitions, targetStep = 5_000L)).use { session ->
+            projection.restoreCamera(MapCamera(Position(210.0, 190.0), zoom = 1.75))
+            val updatedExisting = assertNotNull(
+                fullController.recordCurrentKeyframe(session, projection),
+                "Updating an existing step on a 10,000-keyframe track must succeed",
+            )
+            assertEquals(5_000L, updatedExisting.stepIndex)
+            assertEquals(10_000, fullController.track.keyframes.size)
+            assertEquals(1.75, assertNotNull(fullController.track.keyframeAt(5_000L)).zoom, 1e-6)
+        }
+    }
+
+    @Test
+    fun centripetalSplineEliminatesZoomAndCoordBoundaryClampCornersAndCachesCompiledPlanOnce() {
+        // 1) Exact R2 upper-bound counterexample: steps 0, 100, 200; x = 100, 100, 100 + 200*ln(2); zoom = 10, 20, 20
+        val upperTrack = ReplayDirectorTrack(
+            keyframes = listOf(
+                DirectorKeyframe(0L, "main", 100.0, 100.0, 10.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(100L, "main", 100.0, 100.0, 20.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(200L, "main", 100.0 + 200.0 * ln(2.0), 100.0, 20.0, DirectorTransitionMode.SPLINE),
+            ),
+        )
+        // 2) Near-ceiling overshoot counterexample: zoom = 10, 19.99, 19.99
+        val nearUpperTrack = ReplayDirectorTrack(
+            keyframes = listOf(
+                DirectorKeyframe(0L, "main", 100.0, 100.0, 10.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(100L, "main", 180.0, 120.0, 19.99, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(200L, "main", 320.0, 160.0, 19.99, DirectorTransitionMode.SPLINE),
+            ),
+        )
+        // 3) Symmetric lower-bound + unequal step interval counterexample: steps 0, 60, 200; zoom = 0.2, 0.05, 0.05
+        val lowerTrack = ReplayDirectorTrack(
+            keyframes = listOf(
+                DirectorKeyframe(0L, "main", 100.0, 100.0, 0.2, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(60L, "main", 160.0, 140.0, 0.05, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(200L, "main", 360.0, 280.0, 0.05, DirectorTransitionMode.SPLINE),
+            ),
+        )
+        // 4) Coordinate upper-bound counterexample: x reaches MAX_CAMERA_COORDINATE at interior knot
+        val maxCoord = ReplayDirectorTrack.MAX_CAMERA_COORDINATE
+        val coordBoundTrack = ReplayDirectorTrack(
+            keyframes = listOf(
+                DirectorKeyframe(0L, "main", maxCoord - 5_000.0, -maxCoord + 4_000.0, 1.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(80L, "main", maxCoord, -maxCoord, 2.0, DirectorTransitionMode.SPLINE),
+                DirectorKeyframe(200L, "main", maxCoord, -maxCoord, 2.5, DirectorTransitionMode.SPLINE),
+            ),
+        )
+
+        val eps = 1e-4
+        for ((trackCase, knotStep) in listOf(
+            upperTrack to 100.0,
+            nearUpperTrack to 100.0,
+            lowerTrack to 60.0,
+            coordBoundTrack to 80.0,
+        )) {
+            val left = assertNotNull(trackCase.evaluate(knotStep - eps))
+            val at = assertNotNull(trackCase.evaluate(knotStep))
+            val right = assertNotNull(trackCase.evaluate(knotStep + eps))
+            val vzL = (ln(at.zoom) - ln(left.zoom)) / eps
+            val vzR = (ln(right.zoom) - ln(at.zoom)) / eps
+            val vxL = (at.x - left.x) / eps
+            val vxR = (right.x - at.x) / eps
+            val vyL = (at.y - left.y) / eps
+            val vyR = (right.y - at.y) / eps
+            assertTrue(abs(vzL - vzR) < 1e-5, "d ln(zoom)/dstep corner at $knotStep: left=$vzL vs right=$vzR")
+            assertTrue(abs(vxL - vxR) < 1e-3, "dx/dstep corner at $knotStep: left=$vxL vs right=$vxR")
+            assertTrue(abs(vyL - vyR) < 1e-3, "dy/dstep corner at $knotStep: left=$vyL vs right=$vyR")
+            for (s in 0..200) {
+                val sample = assertNotNull(trackCase.evaluate(s.toDouble()))
+                assertTrue(sample.zoom in DirectorKeyframe.MIN_ZOOM..DirectorKeyframe.MAX_ZOOM)
+                assertTrue(sample.x in -maxCoord..maxCoord && sample.y in -maxCoord..maxCoord)
+            }
+        }
+
+        // 5) Precomputed plan cache (A03): 10,000-keyframe continuous spline builds plan ONCE across 2,000 evaluations!
+        val tenKFrames = (0 until ReplayDirectorTrack.MAX_KEYFRAMES).map { idx ->
+            val z = (0.5 + (idx % 100) * 0.15).coerceIn(DirectorKeyframe.MIN_ZOOM, DirectorKeyframe.MAX_ZOOM)
+            DirectorKeyframe(idx * 10L, "main", idx * 4.0, (idx % 200) * 3.0, z, DirectorTransitionMode.SPLINE)
+        }
+        val tenKTrack = ReplayDirectorTrack(keyframes = tenKFrames)
+        assertEquals(0, tenKTrack.splinePlanBuildCountForTest)
+        for (probeIdx in 1..2_000) {
+            val stepPos = (probeIdx * 49.37) % ((ReplayDirectorTrack.MAX_KEYFRAMES - 1) * 10.0)
+            val pose = assertNotNull(tenKTrack.evaluate(stepPos))
+            assertTrue(pose.x.isFinite() && pose.y.isFinite() && pose.zoom in DirectorKeyframe.MIN_ZOOM..DirectorKeyframe.MAX_ZOOM)
+        }
+        assertEquals(1, tenKTrack.splinePlanBuildCountForTest, "10,000-frame spline plan must be compiled once and reused across playback")
+    }
+}

@@ -151,7 +151,7 @@ class EngP041003DirectorAndCinemaModeTest {
         var track = ReplayDirectorTrack()
             .upsert(DirectorKeyframe(0L, "main", 200.0, 200.0, 1.0, DirectorTransitionMode.SPLINE))
             .upsert(DirectorKeyframe(120L, "main", 600.0, 350.0, 1.4, DirectorTransitionMode.CUT))
-            .withReplayBinding(tape.header)
+            .withReplayBinding(tape)
         val camFile = ReplayDirectorTrack.saveSidecar(renamed, track)
         assertTrue(Files.isRegularFile(camFile))
         assertEquals(track, ReplayDirectorTrack.loadSidecar(renamed))
@@ -324,7 +324,7 @@ class EngP041003DirectorAndCinemaModeTest {
         val replayFile = archive.rename(archive.storeDirect(tape), "KeepExistingCam")
         val originalTrack = ReplayDirectorTrack()
             .upsert(DirectorKeyframe(0L, "main", 250.0, 250.0, 1.0, DirectorTransitionMode.SPLINE))
-            .withReplayBinding(tape.header)
+            .withReplayBinding(tape)
         ReplayDirectorTrack.saveSidecar(replayFile, originalTrack)
         val emptyCamBytes = ReplayDirectorTrack.EMPTY.encodeJson().toByteArray(Charsets.UTF_8)
         assertFailsWith<IllegalArgumentException> {

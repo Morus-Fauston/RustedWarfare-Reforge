@@ -258,8 +258,39 @@ class ReplayTape internal constructor(
         }
     }
 
+    /**
+     * Computes the lowercase 64-hex SHA-256 digest of the complete encoded `.rwrereplay` byte stream
+     * (covering header, launch metadata, initial state, embedded map, full frame stream, and anchors).
+     */
+    fun contentDigestSha256(): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(encode())
+            .joinToString("") { "%02x".format(it) }
+
     companion object {
         const val FORMAT = 2
+
+        /**
+         * Streams [file] read-only (zero mutation) and returns its lowercase 64-hex SHA-256 content digest.
+         */
+        fun contentDigestSha256(file: Path): String {
+            require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "Replay file missing: $file" }
+            val totalSize = Files.size(file)
+            require(totalSize in 1L..MAX_REPLAY.toLong()) { "Replay file size out of range: $totalSize" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65_536)
+            var remaining = totalSize
+            Files.newInputStream(file).use { input ->
+                while (remaining > 0L) {
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    require(read > 0) { "Unexpected EOF while hashing replay file" }
+                    digest.update(buffer, 0, read)
+                    remaining -= read.toLong()
+                }
+                require(input.read() == -1) { "Replay file grew while hashing" }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
 
         private fun extractScenarioWorldIdsFromStream(r: CheckpointReader): Set<String> {
             r.string() // scenarioId

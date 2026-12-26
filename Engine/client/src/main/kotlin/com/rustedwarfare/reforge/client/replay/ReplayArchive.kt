@@ -75,6 +75,9 @@ internal class ReplayArchive(
     private val autoPattern = Regex("[0-9]{13}-[0-9a-f-]{36}[.]rwrereplay")
 
     internal var transactionStepHookForTest: ((String) -> Unit)? = null
+    internal var forceNonAtomicMoveForTest: Boolean = false
+    internal var lastEvictionFailureForTest: Throwable? = null
+        private set
 
     private fun invokeStepHook(step: String) {
         transactionStepHookForTest?.invoke(step)
@@ -211,22 +214,16 @@ internal class ReplayArchive(
         return key in meta.locked || key in meta.preserved
     }
 
-    private fun publishFile(target: Path, write: (Path) -> Unit): Path {
-        Files.createDirectories(target.parent)
-        val tmp = Files.createTempFile(target.parent, "pending-", ".tmp")
-        try {
-            write(tmp)
-            return moveAtomically(tmp, target)
-        } finally {
-            Files.deleteIfExists(tmp)
-        }
-    }
+    private fun publishFile(target: Path, write: (Path) -> Unit): Path =
+        ReplayArchiveTransactions.publishFileSafely(
+            target = target,
+            forceNonAtomic = forceNonAtomicMoveForTest,
+            stepHook = transactionStepHookForTest,
+            write = write,
+        )
 
-    private fun moveAtomically(source: Path, target: Path): Path = try {
-        Files.move(source, target, REPLACE_EXISTING, ATOMIC_MOVE)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(source, target, REPLACE_EXISTING)
-    }
+    private fun moveAtomically(source: Path, target: Path): Path =
+        ReplayArchiveTransactions.moveWithFallback(source, target, forceNonAtomic = forceNonAtomicMoveForTest)
 
     private fun requireManagedReplay(file: Path): Path {
         val normRoot = root.toAbsolutePath().normalize()
@@ -254,12 +251,14 @@ internal class ReplayArchive(
         } while (Files.exists(target, NOFOLLOW_LINKS) || Files.exists(ledger, NOFOLLOW_LINKS))
         val scrubbedSummary = profiler.buildSummary().copy(mapId = "local", visualIdentity = null, visualProfile = null)
         profiler.writeSummaryJson(ledger, scrubbedSummary)
-        return try {
-            publish(ledger, tape)
+        val published = try {
+            publishMainOnly(ledger, tape)
         } catch (failure: Exception) {
             runCatching { Files.deleteIfExists(ledger) }
             throw failure
         }
+        evictAutoPoolOverflow(protectedFile = published)
+        return published
     }
 
     internal fun storeDirect(tape: ReplayTape): Path {
@@ -274,17 +273,17 @@ internal class ReplayArchive(
         return target
     }
 
-    private fun publish(ledger: Path, tape: ReplayTape): Path {
+    private fun publishMainOnly(ledger: Path, tape: ReplayTape): Path {
         val key = ledger.fileName.toString().removeSuffix(SUMMARY_SUFFIX)
         val target = root.resolve("$key$REPLAY_SUFFIX")
         require(autoPattern.matches(target.fileName.toString()) && summary(target) == ledger)
         require(!Files.exists(target, NOFOLLOW_LINKS)) { "Refusing to overwrite existing replay '$target'" }
         publishFile(target) { Files.write(it, tape.encode()) }
-        evictAutoPoolOverflow(protectedFile = target)
         return target
     }
 
     private fun evictAutoPoolOverflow(protectedFile: Path) {
+        lastEvictionFailureForTest = null
         val meta = readRetentionMetadata()
         if (meta.corrupted) {
             // Freeze rolling eviction whenever lock/retention metadata is unreadable or corrupt.
@@ -296,8 +295,16 @@ internal class ReplayArchive(
             .drop(keepOthers)
             .forEach { old ->
                 val oldSum = summary(old)
-                Files.deleteIfExists(old)
-                Files.deleteIfExists(oldSum)
+                runCatching {
+                    ReplayArchiveTransactions.evictSingleAutoEntry(
+                        replayFile = old,
+                        summaryFile = oldSum,
+                        forceNonAtomic = forceNonAtomicMoveForTest,
+                        stepHook = transactionStepHookForTest,
+                    )
+                }.onFailure { err ->
+                    lastEvictionFailureForTest = err
+                }
             }
     }
 
@@ -550,29 +557,58 @@ internal class ReplayArchive(
                 moveAtomically(stagedNewLocks, locksFile)
             }
             locksCommitted = true
+            runCatching { Files.deleteIfExists(stagedOldLocks) }
+            runCatching { Files.deleteIfExists(stagedNewLocks) }
             return target
         } catch (failure: Exception) {
+            val unrecovered = LinkedHashMap<String, String>()
             if (locksBackedUp) {
-                runCatching { moveAtomically(stagedOldLocks, locksFile) }
-            } else if (locksCommitted) {
-                runCatching { Files.deleteIfExists(locksFile) }
+                runCatching {
+                    invokeStepHook("RENAME_ROLLBACK_LOCKS")
+                    moveAtomically(stagedOldLocks, locksFile)
+                }.onSuccess {
+                    runCatching { Files.deleteIfExists(stagedNewLocks) }
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[locksFile.toString()] = stagedOldLocks.toString()
+                }
+            } else {
+                if (locksCommitted) {
+                    runCatching { Files.deleteIfExists(locksFile) }
+                }
+                runCatching { Files.deleteIfExists(stagedNewLocks) }
             }
             if (sumLoc != null && sumLoc != oldSummary) {
-                runCatching { moveAtomically(sumLoc, oldSummary) }
+                runCatching {
+                    invokeStepHook("RENAME_ROLLBACK_SUMMARY")
+                    moveAtomically(sumLoc, oldSummary)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[oldSummary.toString()] = sumLoc.toString()
+                }
             }
             if (camLoc != null && camLoc != oldCam) {
-                runCatching { moveAtomically(camLoc, oldCam) }
+                runCatching {
+                    invokeStepHook("RENAME_ROLLBACK_CAM")
+                    moveAtomically(camLoc, oldCam)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[oldCam.toString()] = camLoc.toString()
+                }
             }
             if (mainLoc != source) {
-                runCatching { moveAtomically(mainLoc, source) }
+                runCatching {
+                    invokeStepHook("RENAME_ROLLBACK_MAIN")
+                    moveAtomically(mainLoc, source)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[source.toString()] = mainLoc.toString()
+                }
+            }
+            if (unrecovered.isNotEmpty()) {
+                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "rename", unrecovered)
             }
             throw failure
-        } finally {
-            runCatching { Files.deleteIfExists(stagedNewLocks) }
-            runCatching { Files.deleteIfExists(stagedOldLocks) }
-            runCatching { Files.deleteIfExists(stagedMain) }
-            runCatching { Files.deleteIfExists(stagedCam) }
-            runCatching { Files.deleteIfExists(stagedSum) }
         }
     }
 
@@ -645,15 +681,53 @@ internal class ReplayArchive(
                 locksCommitted = true
             }
         } catch (failure: Exception) {
+            val unrecovered = LinkedHashMap<String, String>()
             if (locksBackedUp) {
-                runCatching { moveAtomically(stagedOldLocks, locksFile) }
-            } else if (locksCommitted) {
-                runCatching { Files.deleteIfExists(locksFile) }
+                runCatching {
+                    invokeStepHook("DELETE_ROLLBACK_LOCKS")
+                    moveAtomically(stagedOldLocks, locksFile)
+                }.onSuccess {
+                    runCatching { Files.deleteIfExists(stagedNewLocks) }
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[locksFile.toString()] = stagedOldLocks.toString()
+                }
+            } else {
+                if (locksCommitted) {
+                    runCatching { Files.deleteIfExists(locksFile) }
+                }
+                runCatching { Files.deleteIfExists(stagedNewLocks) }
             }
-            if (sumStaged) runCatching { moveAtomically(stagedSum, sum) }
-            if (camStaged) runCatching { moveAtomically(stagedCam, cam) }
-            if (mainStaged) runCatching { moveAtomically(stagedMain, source) }
-            runCatching { Files.deleteIfExists(stagedNewLocks) }
+            if (sumStaged) {
+                runCatching {
+                    invokeStepHook("DELETE_ROLLBACK_SUMMARY")
+                    moveAtomically(stagedSum, sum)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[sum.toString()] = stagedSum.toString()
+                }
+            }
+            if (camStaged) {
+                runCatching {
+                    invokeStepHook("DELETE_ROLLBACK_CAM")
+                    moveAtomically(stagedCam, cam)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[cam.toString()] = stagedCam.toString()
+                }
+            }
+            if (mainStaged) {
+                runCatching {
+                    invokeStepHook("DELETE_ROLLBACK_MAIN")
+                    moveAtomically(stagedMain, source)
+                }.onFailure { err ->
+                    failure.addSuppressed(err)
+                    unrecovered[source.toString()] = stagedMain.toString()
+                }
+            }
+            if (unrecovered.isNotEmpty()) {
+                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "delete", unrecovered)
+            }
             throw failure
         }
 
@@ -715,8 +789,7 @@ internal class ReplayArchive(
         val parsed = ReplayDirectorTrack.decodeJson(rawJson)
         require(!parsed.isEmpty) { "Sidecar .cam.json contains no keyframes" }
         parsed.validateAgainstReplay(source)
-        val bound = parsed.withReplayBinding(ReplayTape.scanHeader(source))
-        return ReplayDirectorTrack.saveSidecar(source, bound)
+        return ReplayDirectorTrack.saveSidecar(source, parsed)
     }
 
     fun latest(): Path = history().firstOrNull { Files.isRegularFile(summary(it), NOFOLLOW_LINKS) }

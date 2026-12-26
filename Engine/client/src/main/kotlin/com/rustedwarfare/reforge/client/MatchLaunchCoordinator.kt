@@ -560,10 +560,16 @@ internal class MatchLaunchCoordinator(
         val replayTape = request.configuration.replay
         if (replayTape != null) {
             val validWorlds = loaded.scenario.effectiveSubWorlds().mapTo(LinkedHashSet()) { it.worldId }
+            val sourcePath = request.configuration.replaySourcePath
+            val contentDigest = sourcePath
+                ?.takeIf { java.nio.file.Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                ?.let { runCatching { com.rustedwarfare.reforge.core.sim.replay.ReplayTape.contentDigestSha256(it) }.getOrNull() }
+                ?: replayTape.contentDigestSha256()
             inGameScreen.directorController.bindForReplay(
-                replayFile = request.configuration.replaySourcePath,
+                replayFile = sourcePath,
                 replayHeader = replayTape.header,
                 validWorldIds = validWorlds,
+                replayContentDigest = contentDigest,
             )
         } else {
             inGameScreen.directorController.reset()

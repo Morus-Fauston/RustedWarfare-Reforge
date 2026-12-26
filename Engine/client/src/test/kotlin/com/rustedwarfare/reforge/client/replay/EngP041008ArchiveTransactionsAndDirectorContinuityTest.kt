@@ -305,7 +305,7 @@ class EngP041008ArchiveTransactionsAndDirectorContinuityTest {
         val mainStored = assertNotNull(archive.store(prof, tape))
         val mainRenamed = archive.rename(mainStored, "SharedStem")
         val validTrack = ReplayDirectorTrack(
-            replayFingerprint = ReplayDirectorTrack.pairingFingerprint(tape.header),
+            replayFingerprint = ReplayDirectorTrack.pairingFingerprint(tape),
             mapContentHash = tape.terrainHash,
             replayLastStep = tape.lastStep,
             keyframes = listOf(DirectorKeyframe(0L, "main", 100.0, 100.0, 1.0)),
@@ -424,7 +424,7 @@ class EngP041008ArchiveTransactionsAndDirectorContinuityTest {
 
         // 1) Reject out-of-range step (> 30), unknown worldId ("mars"), wrong mapContentHash, and empty track overwrite
         val goodTrack = ReplayDirectorTrack(
-            replayFingerprint = ReplayDirectorTrack.pairingFingerprint(tape.header),
+            replayFingerprint = ReplayDirectorTrack.pairingFingerprint(tape),
             mapContentHash = tape.terrainHash,
             replayLastStep = tape.lastStep,
             keyframes = listOf(
@@ -446,7 +446,9 @@ class EngP041008ArchiveTransactionsAndDirectorContinuityTest {
         }
         assertFailsWith<IllegalArgumentException>("Mismatched mapContentHash must be rejected") {
             val badHashTrack = ReplayDirectorTrack(
+                replayFingerprint = ReplayDirectorTrack.pairingFingerprint(tape),
                 mapContentHash = "f".repeat(64),
+                replayLastStep = tape.lastStep,
                 keyframes = listOf(DirectorKeyframe(0L, "surface", 100.0, 100.0, 1.0)),
             )
             archive.importCamSidecar(replayFile, badHashTrack.encodeJson())

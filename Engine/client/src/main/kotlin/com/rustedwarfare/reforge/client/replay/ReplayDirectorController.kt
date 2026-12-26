@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.client.render.MapProjection
 import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.replay.ReplayHeader
+import com.rustedwarfare.reforge.core.sim.replay.ReplayTape
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -19,8 +20,12 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  *   independent toggles that can be freely combined;
  * - Cinema Mode preserves map `Text Display` (`WorldText` + `ScreenText`) by default unless
  *   [cinemaHideMapText] is explicitly checked;
- * - Sidecar persistence enforces pre-write quota and surfaces unsaved state without ever hiding
- *   disk errors or exporting stale on-disk tracks.
+ * - Corrupt or identity-mismatched on-disk `.cam.json` files enter [isSidecarOverwriteProtected]
+ *   mode so subsequent keyframe edits save to a separate `.cam.json.draft` and export separately
+ *   without silently overwriting the original sidecar file unless [confirmResetProtectedSidecar]
+ *   is explicitly invoked;
+ * - Pre-checks [ReplayDirectorTrack.MAX_KEYFRAMES] before adding new steps so pressing `K` on a
+ *   `10,000`-keyframe full track surfaces a status notice instead of throwing to the UI router.
  */
 internal class ReplayDirectorController {
     var track: ReplayDirectorTrack = ReplayDirectorTrack.EMPTY
@@ -28,6 +33,7 @@ internal class ReplayDirectorController {
     var activeReplayFile: Path? = null
         private set
     private var boundHeader: ReplayHeader? = null
+    private var boundContentDigest: String? = null
     private var boundValidWorlds: Set<String>? = null
     var followEnabled: Boolean = false
         private set
@@ -41,6 +47,8 @@ internal class ReplayDirectorController {
         private set
     var hasUnsavedChanges: Boolean = false
         private set
+    var isSidecarOverwriteProtected: Boolean = false
+        private set
 
     internal var sidecarWriter: (Path, ReplayDirectorTrack) -> Path = ReplayDirectorTrack::saveSidecar
 
@@ -48,6 +56,7 @@ internal class ReplayDirectorController {
         track = ReplayDirectorTrack.EMPTY
         activeReplayFile = null
         boundHeader = null
+        boundContentDigest = null
         boundValidWorlds = null
         followEnabled = false
         drawerOpen = false
@@ -55,19 +64,26 @@ internal class ReplayDirectorController {
         cinemaHideMapText = false
         statusNotice = null
         hasUnsavedChanges = false
+        isSidecarOverwriteProtected = false
     }
 
     fun bindForReplay(replayFile: Path?, replayFingerprint: String?) {
         reset()
         activeReplayFile = replayFile
         if (replayFile != null && ReplayArchive.existingSidecarCamPath(replayFile) != null) {
-            val loaded = runCatching { ReplayDirectorTrack.loadSidecar(replayFile) }
+            val loaded = runCatching {
+                ReplayDirectorTrack.loadSidecar(replayFile).also {
+                    if (Files.isRegularFile(replayFile, NOFOLLOW_LINKS)) {
+                        it.validateAgainstReplay(replayFile)
+                    }
+                }
+            }
             if (loaded.isSuccess) {
                 track = loaded.getOrThrow()
             } else {
                 track = ReplayDirectorTrack(replayFingerprint = replayFingerprint)
-                hasUnsavedChanges = true
-                statusNotice = UiStrings.get("director.unsavedError")
+                isSidecarOverwriteProtected = true
+                statusNotice = UiStrings.get("director.corruptProtected")
             }
         } else {
             track = ReplayDirectorTrack(replayFingerprint = replayFingerprint)
@@ -75,28 +91,37 @@ internal class ReplayDirectorController {
         followEnabled = !track.isEmpty
     }
 
-    fun bindForReplay(replayFile: Path?, replayHeader: ReplayHeader, validWorldIds: Set<String>? = null) {
+    fun bindForReplay(
+        replayFile: Path?,
+        replayHeader: ReplayHeader,
+        validWorldIds: Set<String>? = null,
+        replayContentDigest: String? = null,
+    ) {
         reset()
         activeReplayFile = replayFile
         boundHeader = replayHeader
         boundValidWorlds = validWorldIds
+        val resolvedDigest = replayContentDigest
+            ?: replayFile?.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                ?.let { runCatching { ReplayTape.contentDigestSha256(it) }.getOrNull() }
+        boundContentDigest = resolvedDigest
         val defaultEmpty = ReplayDirectorTrack(
-            replayFingerprint = ReplayDirectorTrack.pairingFingerprint(replayHeader),
+            replayFingerprint = resolvedDigest?.let { ReplayDirectorTrack.pairingFingerprint(replayHeader, it) },
             mapContentHash = replayHeader.terrainHash,
             replayLastStep = replayHeader.lastStep,
         )
         if (replayFile != null && ReplayArchive.existingSidecarCamPath(replayFile) != null) {
             val loaded = runCatching {
                 ReplayDirectorTrack.loadSidecar(replayFile).also {
-                    it.validateAgainstReplay(replayFile, replayHeader, validWorldIds)
+                    it.validateAgainstReplay(replayFile, replayHeader, validWorldIds, resolvedDigest)
                 }
             }
             if (loaded.isSuccess) {
-                track = loaded.getOrThrow().withReplayBinding(replayHeader)
+                track = applyActiveBinding(loaded.getOrThrow())
             } else {
                 track = defaultEmpty
-                hasUnsavedChanges = true
-                statusNotice = UiStrings.get("director.unsavedError")
+                isSidecarOverwriteProtected = true
+                statusNotice = UiStrings.get("director.corruptProtected")
             }
         } else {
             track = defaultEmpty
@@ -104,15 +129,34 @@ internal class ReplayDirectorController {
         followEnabled = !track.isEmpty
     }
 
+    /**
+     * Explicit user confirmation to unlock overwrite protection after a sidecar read/pairing error,
+     * persisting the current in-memory track (or removing the damaged sidecar if empty).
+     */
+    fun confirmResetProtectedSidecar() {
+        if (!isSidecarOverwriteProtected) return
+        isSidecarOverwriteProtected = false
+        persistSidecarIfBound()
+        if (hasUnsavedChanges) {
+            isSidecarOverwriteProtected = true
+            statusNotice = UiStrings.get("director.unsavedError")
+            return
+        }
+        activeReplayFile?.let { file ->
+            runCatching { Files.deleteIfExists(draftSidecarPath(file)) }
+        }
+    }
+
     fun installTrackForTest(newTrack: ReplayDirectorTrack, enableFollow: Boolean = !newTrack.isEmpty) {
         track = newTrack
         followEnabled = enableFollow && !newTrack.isEmpty
         hasUnsavedChanges = false
+        isSidecarOverwriteProtected = false
     }
 
     fun toggleDrawer(): Boolean {
         drawerOpen = !drawerOpen
-        if (!hasUnsavedChanges) statusNotice = null
+        if (!hasUnsavedChanges && !isSidecarOverwriteProtected) statusNotice = null
         return drawerOpen
     }
 
@@ -126,7 +170,7 @@ internal class ReplayDirectorController {
             return false
         }
         followEnabled = !followEnabled
-        if (!hasUnsavedChanges) statusNotice = null
+        if (!hasUnsavedChanges && !isSidecarOverwriteProtected) statusNotice = null
         return followEnabled
     }
 
@@ -158,10 +202,19 @@ internal class ReplayDirectorController {
         cinemaHideMapText = hide
     }
 
-    fun recordCurrentKeyframe(session: SandboxSession, projection: MapProjection): DirectorKeyframe {
+    fun recordCurrentKeyframe(session: SandboxSession, projection: MapProjection): DirectorKeyframe? {
         val step = currentStepOf(session)
-        val cam = projection.camera
+        val maxAllowedStep = boundHeader?.lastStep ?: track.replayLastStep
+        if (maxAllowedStep != null && step > maxAllowedStep) {
+            statusNotice = UiStrings.get("director.unsavedError")
+            return null
+        }
         val existing = track.keyframeAt(step)
+        if (existing == null && track.keyframes.size >= ReplayDirectorTrack.MAX_KEYFRAMES) {
+            statusNotice = UiStrings.get("director.maxKeyframesReached")
+            return null
+        }
+        val cam = projection.camera
         val kf = DirectorKeyframe(
             stepIndex = step,
             worldId = session.activeWorldId,
@@ -171,7 +224,7 @@ internal class ReplayDirectorController {
             transitionMode = existing?.transitionMode ?: DirectorTransitionMode.SPLINE,
         )
         val updated = track.upsert(kf)
-        track = boundHeader?.let(updated::withReplayBinding) ?: updated
+        track = applyActiveBinding(updated)
         persistSidecarIfBound()
         return kf
     }
@@ -180,7 +233,7 @@ internal class ReplayDirectorController {
         val step = currentStepOf(session)
         val next = track.setModeAtStep(step, mode)
         if (next === track) return false
-        track = boundHeader?.let(next::withReplayBinding) ?: next
+        track = applyActiveBinding(next)
         persistSidecarIfBound()
         return true
     }
@@ -189,7 +242,7 @@ internal class ReplayDirectorController {
         val step = currentStepOf(session)
         val next = track.removeAtStep(step)
         if (next === track) return false
-        track = boundHeader?.let(next::withReplayBinding) ?: next
+        track = applyActiveBinding(next)
         if (track.isEmpty) followEnabled = false
         persistSidecarIfBound()
         return true
@@ -222,7 +275,7 @@ internal class ReplayDirectorController {
     fun exportSidecar(archive: ReplayArchive): Path? {
         if (track.isEmpty) return null
         val file = activeReplayFile
-        if (file != null) {
+        if (file != null && !isSidecarOverwriteProtected) {
             try {
                 sidecarWriter(file, track)
                 hasUnsavedChanges = false
@@ -239,23 +292,35 @@ internal class ReplayDirectorController {
             "Encoded .cam.json exceeds 4 MiB safety limit (${encoded.size} bytes)"
         }
         Files.createDirectories(archive.exportsDir)
-        val dest = archive.exportsDir.resolve("director-camera${ReplayArchive.CAM_SIDECAR_SUFFIX}")
-        val tmp = Files.createTempFile(archive.exportsDir, "cam-exp-", ".tmp")
-        try {
-            Files.write(tmp, encoded)
-            try {
-                Files.move(tmp, dest, REPLACE_EXISTING, ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, dest, REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(tmp)
+        val exportName = if (file != null) {
+            val stem = ReplayArchive.stripReplaySuffix(file.fileName.toString())
+            "$stem-recovered${ReplayArchive.CAM_SIDECAR_SUFFIX}"
+        } else {
+            "director-camera${ReplayArchive.CAM_SIDECAR_SUFFIX}"
         }
+        val dest = archive.exportsDir.resolve(exportName)
+        writeAtomicBytes(dest, encoded)
         return dest
     }
 
     fun setStatusNotice(text: String?) {
         statusNotice = text
+    }
+
+    private fun applyActiveBinding(candidate: ReplayDirectorTrack): ReplayDirectorTrack {
+        val header = boundHeader ?: return candidate
+        val digest = boundContentDigest
+        return if (digest != null) {
+            candidate.withReplayBinding(header, digest)
+        } else {
+            ReplayDirectorTrack(
+                formatVersion = candidate.formatVersion,
+                replayFingerprint = candidate.replayFingerprint,
+                keyframes = candidate.keyframes,
+                mapContentHash = header.terrainHash,
+                replayLastStep = header.lastStep,
+            )
+        }
     }
 
     private fun currentStepOf(session: SandboxSession): Long =
@@ -267,6 +332,22 @@ internal class ReplayDirectorController {
             statusNotice = null
             return
         }
+        if (isSidecarOverwriteProtected) {
+            hasUnsavedChanges = !track.isEmpty
+            statusNotice = UiStrings.get("director.corruptProtected")
+            val draft = draftSidecarPath(file)
+            runCatching {
+                if (track.isEmpty) {
+                    Files.deleteIfExists(draft)
+                } else {
+                    val encoded = track.encodeJson().toByteArray(Charsets.UTF_8)
+                    if (encoded.size in 1..ReplayDirectorTrack.MAX_SIDECAR_BYTES) {
+                        writeAtomicBytes(draft, encoded)
+                    }
+                }
+            }
+            return
+        }
         try {
             sidecarWriter(file, track)
             hasUnsavedChanges = false
@@ -274,6 +355,28 @@ internal class ReplayDirectorController {
         } catch (_: Exception) {
             hasUnsavedChanges = true
             statusNotice = UiStrings.get("director.unsavedError")
+        }
+    }
+
+    companion object {
+        fun draftSidecarPath(replayFile: Path): Path {
+            val cam = ReplayArchive.sidecarCamPath(replayFile)
+            return cam.resolveSibling(cam.fileName.toString() + ".draft")
+        }
+
+        private fun writeAtomicBytes(dest: Path, encoded: ByteArray) {
+            Files.createDirectories(dest.parent)
+            val tmp = Files.createTempFile(dest.parent, "cam-exp-", ".tmp")
+            try {
+                Files.write(tmp, encoded)
+                try {
+                    Files.move(tmp, dest, REPLACE_EXISTING, ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, dest, REPLACE_EXISTING)
+                }
+            } finally {
+                Files.deleteIfExists(tmp)
+            }
         }
     }
 }

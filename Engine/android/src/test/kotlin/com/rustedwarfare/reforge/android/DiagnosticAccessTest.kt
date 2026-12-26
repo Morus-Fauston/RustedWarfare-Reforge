@@ -1,5 +1,31 @@
 package com.rustedwarfare.reforge.android
 
+import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.ReforgeVersion
+import com.rustedwarfare.reforge.client.assets.ManagedFileImport
+import com.rustedwarfare.reforge.client.assets.ManagedKind
+import com.rustedwarfare.reforge.client.replay.DirectorKeyframe
+import com.rustedwarfare.reforge.client.replay.ReplayArchive
+import com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack
+import com.rustedwarfare.reforge.core.content.BlockingGrid
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
+import com.rustedwarfare.reforge.core.content.MapDefinition
+import com.rustedwarfare.reforge.core.sim.CombatContract
+import com.rustedwarfare.reforge.core.sim.CoordinateModel
+import com.rustedwarfare.reforge.core.sim.EconomyContract
+import com.rustedwarfare.reforge.core.sim.MaintenanceContract
+import com.rustedwarfare.reforge.core.sim.MovementContract
+import com.rustedwarfare.reforge.core.sim.OfflineSandboxHost
+import com.rustedwarfare.reforge.core.sim.Player
+import com.rustedwarfare.reforge.core.sim.PlayerControl
+import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.Step
+import com.rustedwarfare.reforge.core.sim.TimeModel
+import com.rustedwarfare.reforge.core.sim.UnitSpawn
+import com.rustedwarfare.reforge.core.sim.replay.ReplayIdentity
+import com.rustedwarfare.reforge.core.sim.replay.ReplayRecorder
 import java.nio.file.Files
 import kotlin.test.*
 
@@ -73,8 +99,9 @@ class DiagnosticAccessTest {
             val token = staged.parent.fileName.toString()
             val stagedName = staged.fileName.toString()
             assertTrue(isReplayShareName(stagedName))
+            assertEquals("战局 回放+01.rwrereplay", stagedName)
             assertEquals("MATCH_UPPER.rwrereplay", sanitizeReplayShareName("MATCH_UPPER.RWREREPLAY"))
-            val encoded = "/$token/" + stagedName.replace(" ", "%20").replace("+", "%2B")
+            val encoded = "/$token/" + encodeDiagnosticPathSegment(stagedName)
             assertEquals(staged, diagnosticFile(root, encoded, "r"))
             assertContentEquals(byteArrayOf(9, 8, 7, 6), Files.readAllBytes(staged))
             assertFails { diagnosticFile(root, encoded, "rw") }
@@ -152,6 +179,98 @@ class DiagnosticAccessTest {
                 }
             }
             assertEquals(5, camFolders)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun chineseReplayAndCamSidecarDualSharePreservesMatchingStemAndPairsInEmptyManagedLibrary() {
+        val root = Files.createTempDirectory("dual-cjk-share-")
+        try {
+            val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
+            val map = MapDefinition(
+                widthTiles = 16,
+                heightTiles = 16,
+                tileWidth = 20,
+                tileHeight = 20,
+                tileSets = emptyList(),
+                groundGids = IntArray(256) { 1 },
+                blocking = BlockingGrid(16, 16, BooleanArray(256)),
+                waterBlockingOverride = BlockingGrid(16, 16, BooleanArray(256) { true }),
+                hoverBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+                overCliffBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+                overCliffWaterBlockingOverride = BlockingGrid(16, 16, BooleanArray(256)),
+                mapProperties = mapOf("disableAi" to "true"),
+            )
+            val players = listOf(Player("p1", PlayerControl.AI, "1"), Player("p2", PlayerControl.AI, "2"))
+            val spawns = listOf(
+                UnitSpawn("u1", "p1", "c_tank", Position(60.0, 60.0), 0.0),
+                UnitSpawn("u2", "p2", "c_tank", Position(260.0, 260.0), 180.0),
+            )
+            val scene = Scenario(
+                scenarioId = "dual-cjk-share",
+                map = map,
+                unitDefinitions = pack.units,
+                players = players,
+                units = spawns,
+                coordinateModel = CoordinateModel("public.coordinate.v1", "2d", "x-right", "y-down", "top-left", "world-unit", "double", "ieee754-binary64"),
+                timeModel = TimeModel("public.time.v1", "sim-tick", "ieee754-binary64", "fixed-explicit-delta"),
+                movementContract = MovementContract(10.0, 10.0),
+                combatContract = CombatContract(41012, -1, mapOf("u1" to 1L, "u2" to 2L), 20L),
+                economyContract = EconomyContract(mapOf("p1" to 4_000L, "p2" to 4_000L)),
+                maintenanceContract = MaintenanceContract(
+                    MaintenanceContract.requiredBuildingTypeIds(pack.units).associateWith {
+                        pack.units.getValue(it).construction?.price ?: pack.units.getValue(it).build?.price ?: 500L
+                    },
+                ),
+            )
+            val tape = OfflineSandboxHost(scene).use { host ->
+                val rec = ReplayRecorder(host, ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, "a".repeat(64), "pack"), interval = 14_400)
+                for (s in 0L..10L) {
+                    host.advance(Step(s, 1.0, "sim-tick"), false)
+                    rec.committed()
+                }
+                rec.snapshot()
+            }
+            val senderDir = Files.createDirectory(root.resolve("sender"))
+            val providerRoot = Files.createDirectory(root.resolve("provider-diag"))
+            val origReplayBytes = tape.encode()
+            val senderReplay = Files.write(senderDir.resolve("决战.rwrereplay"), origReplayBytes)
+            val track = ReplayDirectorTrack(
+                keyframes = listOf(DirectorKeyframe(0L, "main", 120.0, 120.0, 1.2)),
+            ).withReplayBinding(tape)
+            val senderCam = ReplayDirectorTrack.saveSidecar(senderReplay, track)
+
+            // Share both files via DiagnosticProvider and resolve them via canonical read-only grants
+            val stagedReplay = stageReplayShare(providerRoot, senderReplay)
+            val stagedCam = stageCamSidecarShare(providerRoot, senderCam)
+            val resolvedReplay = diagnosticFile(
+                providerRoot,
+                "/${stagedReplay.parent.fileName}/${encodeDiagnosticPathSegment(stagedReplay.fileName.toString())}",
+                "r",
+            )
+            val resolvedCam = diagnosticFile(
+                providerRoot,
+                "/${stagedCam.parent.fileName}/${encodeDiagnosticPathSegment(stagedCam.fileName.toString())}",
+                "r",
+            )
+            assertEquals("决战.rwrereplay", resolvedReplay.fileName.toString())
+            assertEquals("决战.cam.json", resolvedCam.fileName.toString())
+
+            // Sequentially import both provider-delivered filenames into an empty receiver library
+            val receiverLib = Files.createDirectory(root.resolve("receiver-lib"))
+            val importer = ManagedFileImport(receiverLib, null, { error("unused") })
+            val importedReplay = importer.receive(
+                BootstrapScreen.ExternalDocument(resolvedReplay.fileName.toString(), { Files.newInputStream(resolvedReplay) }),
+            )
+            assertEquals(ManagedKind.REPLAY, importedReplay.kind)
+            val importedCam = importer.receive(
+                BootstrapScreen.ExternalDocument(resolvedCam.fileName.toString(), { Files.newInputStream(resolvedCam) }),
+            )
+            assertEquals(ManagedKind.REPLAY, importedCam.kind)
+            assertEquals(ReplayArchive.sidecarCamPath(importedReplay.file), importedCam.file)
+            assertContentEquals(origReplayBytes, Files.readAllBytes(importedReplay.file))
+            assertEquals(track, ReplayDirectorTrack.loadSidecar(importedReplay.file))
         } finally {
             root.toFile().deleteRecursively()
         }

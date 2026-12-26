@@ -13,6 +13,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -31,7 +33,7 @@ internal enum class DirectorTransitionMode(val wireName: String) {
     }
 
     companion object {
-        fun fromWire(raw: String?): DirectorTransitionMode = when (raw?.trim()?.lowercase()) {
+        fun fromWire(raw: String?): DirectorTransitionMode = when (raw?.trim()?.lowercase(Locale.ROOT)) {
             "spline", null, "" -> SPLINE
             "cut" -> CUT
             "hold" -> HOLD
@@ -71,7 +73,8 @@ internal data class DirectorCameraPose(
 
 /**
  * Zero-pollution `.cam.json` sidecar director track with step-time $C^1$-continuous Centripetal
- * Catmull-Rom ($\alpha = 0.5$) interpolation over `(x, y, ln(zoom))` and `spline | cut | hold`
+ * Catmull-Rom ($\alpha = 0.5$) interpolation over `(x, y, ln(zoom))` in precomputed Cubic Hermite
+ * form with Bernstein-Bezier convex-hull boundary-feasible shared tangents and `spline | cut | hold`
  * transitions. Never modifies or re-signs the companion `.rwrereplay` binary file.
  */
 internal class ReplayDirectorTrack(
@@ -81,7 +84,31 @@ internal class ReplayDirectorTrack(
     val mapContentHash: String? = null,
     val replayLastStep: Long? = null,
 ) {
+    private class CompiledSplineChain(
+        val steps: DoubleArray,
+        val knots: DoubleArray,
+        val knotSlopes: DoubleArray,
+        val xs: DoubleArray,
+        val ys: DoubleArray,
+        val zs: DoubleArray,
+        val mx: DoubleArray,
+        val my: DoubleArray,
+        val mz: DoubleArray,
+    )
+
+    private class EvaluationPlan(
+        val stepIndices: LongArray,
+        val segmentChains: Array<CompiledSplineChain?>,
+        val segmentLocalIndex: IntArray,
+    )
+
     val keyframes: List<DirectorKeyframe> = keyframes.sortedBy { it.stepIndex }
+    private val planBuildCounter = AtomicInteger(0)
+    internal val splinePlanBuildCountForTest: Int get() = planBuildCounter.get()
+    private val evaluationPlan: EvaluationPlan by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        planBuildCounter.incrementAndGet()
+        buildEvaluationPlan()
+    }
 
     init {
         require(formatVersion == CURRENT_FORMAT_VERSION) { "Unsupported .cam.json formatVersion: $formatVersion" }
@@ -132,34 +159,47 @@ internal class ReplayDirectorTrack(
         return upsert(existing.copy(transitionMode = mode))
     }
 
-    fun withReplayBinding(header: ReplayHeader): ReplayDirectorTrack = ReplayDirectorTrack(
+    fun withReplayBinding(header: ReplayHeader, replayContentSha256: String): ReplayDirectorTrack = ReplayDirectorTrack(
         formatVersion = formatVersion,
-        replayFingerprint = pairingFingerprint(header),
+        replayFingerprint = pairingFingerprint(header, replayContentSha256),
         keyframes = keyframes,
         mapContentHash = header.terrainHash,
         replayLastStep = header.lastStep,
     )
 
+    fun withReplayBinding(tape: ReplayTape): ReplayDirectorTrack =
+        withReplayBinding(tape.header, tape.contentDigestSha256())
+
+    fun withReplayBinding(
+        replayFile: Path,
+        header: ReplayHeader = ReplayTape.scanHeader(replayFile),
+    ): ReplayDirectorTrack = withReplayBinding(header, ReplayTape.contentDigestSha256(replayFile))
+
     fun validateAgainstReplay(
         replayFile: Path,
         header: ReplayHeader? = null,
         knownWorldIds: Set<String>? = null,
+        replayContentDigest: String? = null,
     ) {
+        require(!replayFingerprint.isNullOrBlank()) {
+            "Director sidecar is missing required replayFingerprint"
+        }
+        require(!mapContentHash.isNullOrBlank()) {
+            "Director sidecar is missing required mapContentHash"
+        }
+        val boundLastStep = requireNotNull(replayLastStep) {
+            "Director sidecar is missing required replayLastStep"
+        }
         val resolvedHeader = header ?: ReplayTape.scanHeader(replayFile)
-        if (!mapContentHash.isNullOrBlank()) {
-            require(mapContentHash == resolvedHeader.terrainHash) {
-                "Director sidecar mapContentHash mismatch"
-            }
+        val resolvedDigest = replayContentDigest ?: ReplayTape.contentDigestSha256(replayFile)
+        require(mapContentHash == resolvedHeader.terrainHash) {
+            "Director sidecar mapContentHash mismatch"
         }
-        if (replayLastStep != null) {
-            require(replayLastStep == resolvedHeader.lastStep) {
-                "Director sidecar replayLastStep ($replayLastStep) mismatches replay (${resolvedHeader.lastStep})"
-            }
+        require(boundLastStep == resolvedHeader.lastStep) {
+            "Director sidecar replayLastStep ($boundLastStep) mismatches replay (${resolvedHeader.lastStep})"
         }
-        if (!replayFingerprint.isNullOrBlank()) {
-            require(replayFingerprint == pairingFingerprint(resolvedHeader)) {
-                "Director sidecar replayFingerprint does not match target replay"
-            }
+        require(replayFingerprint == pairingFingerprint(resolvedHeader, resolvedDigest)) {
+            "Director sidecar replayFingerprint does not match target replay content"
         }
         for (kf in keyframes) {
             require(kf.stepIndex in 0L..resolvedHeader.lastStep) {
@@ -174,15 +214,75 @@ internal class ReplayDirectorTrack(
         }
     }
 
+    private fun isActiveSplineSegment(segIndex: Int): Boolean {
+        val k1 = keyframes[segIndex]
+        val k2 = keyframes[segIndex + 1]
+        return k1.transitionMode != DirectorTransitionMode.HOLD &&
+            k2.transitionMode != DirectorTransitionMode.CUT &&
+            k1.worldId == k2.worldId
+    }
+
+    private fun buildEvaluationPlan(): EvaluationPlan {
+        val n = keyframes.size
+        val stepIndices = LongArray(n) { keyframes[it].stepIndex }
+        val segCount = (n - 1).coerceAtLeast(0)
+        val segmentChains = arrayOfNulls<CompiledSplineChain>(segCount)
+        val segmentLocalIndex = IntArray(segCount)
+        var seg = 0
+        while (seg < segCount) {
+            if (!isActiveSplineSegment(seg)) {
+                seg++
+                continue
+            }
+            val chainStart = seg
+            var chainEnd = seg + 1
+            while (chainEnd < segCount &&
+                keyframes[chainEnd].transitionMode == DirectorTransitionMode.SPLINE &&
+                isActiveSplineSegment(chainEnd)
+            ) {
+                chainEnd++
+            }
+            // Active spline sub-chain spans keyframe indices [chainStart..chainEnd] inclusive.
+            val chainLen = chainEnd - chainStart + 1
+            if (chainLen >= 3) {
+                val steps = DoubleArray(chainLen)
+                val xs = DoubleArray(chainLen)
+                val ys = DoubleArray(chainLen)
+                val zs = DoubleArray(chainLen)
+                for (j in 0 until chainLen) {
+                    val kf = keyframes[chainStart + j]
+                    steps[j] = kf.stepIndex.toDouble()
+                    xs[j] = safeCoord(kf.x)
+                    ys[j] = safeCoord(kf.y)
+                    zs[j] = ln(kf.zoom).coerceIn(MIN_LOG_ZOOM, MAX_LOG_ZOOM)
+                }
+                val knots = DoubleArray(chainLen)
+                for (j in 0 until chainLen - 1) {
+                    knots[j + 1] = knots[j] + centripetalKnotDelta(xs[j], ys[j], zs[j], xs[j + 1], ys[j + 1], zs[j + 1])
+                }
+                val knotSlopes = computeMonotoneKnotSlopes(steps, knots)
+                val mx = computeBezierFeasibleSlopes(xs, knots, -MAX_CAMERA_COORDINATE, MAX_CAMERA_COORDINATE)
+                val my = computeBezierFeasibleSlopes(ys, knots, -MAX_CAMERA_COORDINATE, MAX_CAMERA_COORDINATE)
+                val mz = computeBezierFeasibleSlopes(zs, knots, MIN_LOG_ZOOM, MAX_LOG_ZOOM)
+                val compiled = CompiledSplineChain(steps, knots, knotSlopes, xs, ys, zs, mx, my, mz)
+                for (sIdx in chainStart until chainEnd) {
+                    segmentChains[sIdx] = compiled
+                    segmentLocalIndex[sIdx] = sIdx - chainStart
+                }
+            }
+            seg = chainEnd
+        }
+        return EvaluationPlan(stepIndices, segmentChains, segmentLocalIndex)
+    }
+
     /**
-     * Evaluates the camera pose at [stepPosition]:
+     * Evaluates the camera pose at [stepPosition] in `O(log N)` time with zero per-call array allocations:
      * - `hold`: keeps `k1`'s bounded `(worldId, x, y, zoom)` stationary until `k2.stepIndex`;
      * - `cut` or cross-`worldId` boundary (`k1.worldId != k2.worldId`): stays on `k1` prior to
      *   `k2.stepIndex` and hard-cuts immediately upon reaching `k2.stepIndex`;
-     * - `spline`: Centripetal Catmull-Rom ($\alpha = 0.5$) over `(x, y, ln(zoom))` reparameterized
-     *   by a monotone $C^1$ step-to-knot mapping $T(\text{step})$ across the entire contiguous
-     *   same-world spline chain so $(dx/d\text{step}, dy/d\text{step}, d\ln(\text{zoom})/d\text{step})$
-     *   are strictly continuous across unequal distances and unequal step durations.
+     * - `spline`: precomputed Centripetal Catmull-Rom ($\alpha = 0.5$) in Cubic Hermite form with
+     *   Bernstein-Bezier boundary-feasible shared tangents so $(dx/d\text{step}, dy/d\text{step}, d\ln(\text{zoom})/d\text{step})$
+     *   remain strictly $C^1$-continuous even when interior keyframes touch `MIN_ZOOM` / `MAX_ZOOM`.
      */
     fun evaluate(stepPosition: Double): DirectorCameraPose? {
         if (keyframes.isEmpty() || !stepPosition.isFinite()) return null
@@ -203,14 +303,17 @@ internal class ReplayDirectorTrack(
             )
         }
 
-        var i1 = 0
-        for (i in 0 until keyframes.lastIndex) {
-            if (stepPosition >= keyframes[i].stepIndex.toDouble() && stepPosition < keyframes[i + 1].stepIndex.toDouble()) {
-                i1 = i
-                break
-            }
+        val plan = evaluationPlan
+        val floorLong = stepPosition.toLong()
+        val rawIdx = plan.stepIndices.binarySearch(floorLong)
+        var i1 = if (rawIdx >= 0) rawIdx else (-rawIdx - 2).coerceAtLeast(0)
+        while (i1 + 1 < keyframes.size && keyframes[i1 + 1].stepIndex.toDouble() <= stepPosition) {
+            i1++
         }
-        val i2 = i1 + 1
+        while (i1 > 0 && keyframes[i1].stepIndex.toDouble() > stepPosition) {
+            i1--
+        }
+        val i2 = (i1 + 1).coerceAtMost(keyframes.lastIndex)
         val k1 = keyframes[i1]
         val k2 = keyframes[i2]
 
@@ -219,37 +322,15 @@ internal class ReplayDirectorTrack(
             return safePose(k1.worldId, k1.x, k1.y, k1.zoom, hardCut = hardCut)
         }
 
-        if (k1.transitionMode == DirectorTransitionMode.HOLD ||
-            k2.transitionMode == DirectorTransitionMode.CUT ||
-            k1.worldId != k2.worldId
-        ) {
+        if (!isActiveSplineSegment(i1)) {
             return safePose(k1.worldId, k1.x, k1.y, k1.zoom, hardCut = false)
-        }
-
-        // Expand maximal contiguous same-world spline sub-chain [chainStart..chainEnd] containing [i1, i2]
-        var chainStart = i1
-        while (chainStart > 0 && keyframes[chainStart].transitionMode == DirectorTransitionMode.SPLINE) {
-            val prev = keyframes[chainStart - 1]
-            if (prev.worldId == k1.worldId && prev.transitionMode != DirectorTransitionMode.HOLD) {
-                chainStart--
-            } else {
-                break
-            }
-        }
-        var chainEnd = i2
-        while (chainEnd < keyframes.lastIndex && keyframes[chainEnd].transitionMode == DirectorTransitionMode.SPLINE) {
-            val next = keyframes[chainEnd + 1]
-            if (next.worldId == k2.worldId && next.transitionMode != DirectorTransitionMode.CUT) {
-                chainEnd++
-            } else {
-                break
-            }
         }
 
         val span = (k2.stepIndex - k1.stepIndex).toDouble().coerceAtLeast(1.0)
         val s = ((stepPosition - k1.stepIndex.toDouble()) / span).coerceIn(0.0, 1.0)
-
-        if (chainEnd - chainStart == 1) {
+        val compiled = plan.segmentChains[i1]
+        if (compiled == null) {
+            // Isolated 2-keyframe spline segment: smoothstep over (x, y, ln(zoom)).
             val x1 = safeCoord(k1.x); val y1 = safeCoord(k1.y); val z1 = ln(k1.zoom)
             val x2 = safeCoord(k2.x); val y2 = safeCoord(k2.y); val z2 = ln(k2.zoom)
             val u = s * s * (3.0 - 2.0 * s)
@@ -259,64 +340,35 @@ internal class ReplayDirectorTrack(
             return safePose(k1.worldId, ix, iy, exp(iz), hardCut = false)
         }
 
-        val chainLen = chainEnd - chainStart + 1
-        val steps = DoubleArray(chainLen)
-        val xs = DoubleArray(chainLen)
-        val ys = DoubleArray(chainLen)
-        val zs = DoubleArray(chainLen)
-        for (j in 0 until chainLen) {
-            val kf = keyframes[chainStart + j]
-            steps[j] = kf.stepIndex.toDouble()
-            xs[j] = safeCoord(kf.x)
-            ys[j] = safeCoord(kf.y)
-            zs[j] = ln(kf.zoom)
-        }
-        val knots = DoubleArray(chainLen)
-        for (j in 0 until chainLen - 1) {
-            knots[j + 1] = knots[j] + centripetalKnotDelta(xs[j], ys[j], zs[j], xs[j + 1], ys[j + 1], zs[j + 1])
-        }
-        val knotSlopes = computeMonotoneKnotSlopes(steps, knots)
-        val localIdx = i1 - chainStart
+        val localIdx = plan.segmentLocalIndex[i1]
+        val t1 = compiled.knots[localIdx]
+        val t2 = compiled.knots[localIdx + 1]
         val t = evalCubicHermite(
-            y0 = knots[localIdx],
-            y1 = knots[localIdx + 1],
-            m0 = knotSlopes[localIdx],
-            m1 = knotSlopes[localIdx + 1],
+            y0 = t1,
+            y1 = t2,
+            m0 = compiled.knotSlopes[localIdx],
+            m1 = compiled.knotSlopes[localIdx + 1],
             h = span,
             s = s,
-        ).coerceIn(knots[localIdx], knots[localIdx + 1])
+        ).coerceIn(t1, t2)
+        val ht = (t2 - t1).coerceAtLeast(KNOT_EPSILON)
+        val u = ((t - t1) / ht).coerceIn(0.0, 1.0)
 
-        val p1x = xs[localIdx]; val p1y = ys[localIdx]; val p1z = zs[localIdx]
-        val p2x = xs[localIdx + 1]; val p2y = ys[localIdx + 1]; val p2z = zs[localIdx + 1]
-        val t1 = knots[localIdx]
-        val t2 = knots[localIdx + 1]
-
-        val p0x: Double; val p0y: Double; val p0z: Double; val t0: Double
-        if (localIdx > 0) {
-            p0x = xs[localIdx - 1]; p0y = ys[localIdx - 1]; p0z = zs[localIdx - 1]
-            t0 = knots[localIdx - 1]
-        } else {
-            p0x = safeCoord(2.0 * p1x - p2x)
-            p0y = safeCoord(2.0 * p1y - p2y)
-            p0z = (2.0 * p1z - p2z).coerceIn(MIN_LOG_ZOOM * 2.0, MAX_LOG_ZOOM * 2.0)
-            t0 = t1 - centripetalKnotDelta(p0x, p0y, p0z, p1x, p1y, p1z)
-        }
-
-        val p3x: Double; val p3y: Double; val p3z: Double; val t3: Double
-        if (localIdx + 2 < chainLen) {
-            p3x = xs[localIdx + 2]; p3y = ys[localIdx + 2]; p3z = zs[localIdx + 2]
-            t3 = knots[localIdx + 2]
-        } else {
-            p3x = safeCoord(2.0 * p2x - p1x)
-            p3y = safeCoord(2.0 * p2y - p1y)
-            p3z = (2.0 * p2z - p1z).coerceIn(MIN_LOG_ZOOM * 2.0, MAX_LOG_ZOOM * 2.0)
-            t3 = t2 + centripetalKnotDelta(p2x, p2y, p2z, p3x, p3y, p3z)
-        }
-
-        val cx = evalCatmullRom1D(p0x, p1x, p2x, p3x, t0, t1, t2, t3, t)
-        val cy = evalCatmullRom1D(p0y, p1y, p2y, p3y, t0, t1, t2, t3, t)
-        val cz = evalCatmullRom1D(p0z, p1z, p2z, p3z, t0, t1, t2, t3, t)
-            .coerceIn(MIN_LOG_ZOOM, MAX_LOG_ZOOM)
+        val cx = evalCubicHermite(
+            compiled.xs[localIdx], compiled.xs[localIdx + 1],
+            compiled.mx[localIdx], compiled.mx[localIdx + 1],
+            ht, u,
+        )
+        val cy = evalCubicHermite(
+            compiled.ys[localIdx], compiled.ys[localIdx + 1],
+            compiled.my[localIdx], compiled.my[localIdx + 1],
+            ht, u,
+        )
+        val cz = evalCubicHermite(
+            compiled.zs[localIdx], compiled.zs[localIdx + 1],
+            compiled.mz[localIdx], compiled.mz[localIdx + 1],
+            ht, u,
+        ).coerceIn(MIN_LOG_ZOOM, MAX_LOG_ZOOM)
         return safePose(k1.worldId, cx, cy, exp(cz), hardCut = false)
     }
 
@@ -374,15 +426,28 @@ internal class ReplayDirectorTrack(
         private const val KNOT_EPSILON: Double = 1e-4
         private val MIN_LOG_ZOOM: Double = ln(DirectorKeyframe.MIN_ZOOM)
         private val MAX_LOG_ZOOM: Double = ln(DirectorKeyframe.MAX_ZOOM)
+        private val HEX_64_PATTERN = Regex("[0-9a-f]{64}")
 
         val EMPTY: ReplayDirectorTrack = ReplayDirectorTrack()
 
-        fun pairingFingerprint(header: ReplayHeader): String {
-            val raw = "RWRE-CAM-PAIR-V1|${header.identity.mapId}|${header.terrainHash}|${header.seed}|${header.lastStep}"
+        fun pairingFingerprint(header: ReplayHeader, replayContentSha256: String): String {
+            val normalizedDigest = replayContentSha256.trim().lowercase(Locale.ROOT)
+            require(HEX_64_PATTERN.matches(normalizedDigest)) {
+                "Invalid replayContentSha256 digest"
+            }
+            val raw = "RWRE-CAM-PAIR-V2|${header.identity.mapId}|${header.terrainHash}|${header.seed}|${header.lastStep}|$normalizedDigest"
             return MessageDigest.getInstance("SHA-256")
                 .digest(raw.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
         }
+
+        fun pairingFingerprint(tape: ReplayTape): String =
+            pairingFingerprint(tape.header, tape.contentDigestSha256())
+
+        fun pairingFingerprint(
+            replayFile: Path,
+            header: ReplayHeader = ReplayTape.scanHeader(replayFile),
+        ): String = pairingFingerprint(header, ReplayTape.contentDigestSha256(replayFile))
 
         internal fun safeCoord(value: Double): Double =
             if (value.isNaN()) 0.0 else value.coerceIn(-MAX_CAMERA_COORDINATE, MAX_CAMERA_COORDINATE)
@@ -416,6 +481,48 @@ internal class ReplayDirectorTrack(
             return dist.pow(CENTRIPETAL_ALPHA).coerceAtLeast(KNOT_EPSILON)
         }
 
+        /**
+         * Computes nonuniform Catmull-Rom nodal derivatives $m_j = dp/dt|_{t_j}$ and projects each
+         * shared nodal tangent onto the Bernstein-Bezier convex-hull feasibility interval
+         * $[L_j, U_j]$ (`0 in [L_j, U_j]`) so every cubic segment stays strictly within `[lo, hi]`
+         * without post-hoc clamping corners.
+         */
+        private fun computeBezierFeasibleSlopes(
+            vals: DoubleArray,
+            knots: DoubleArray,
+            lo: Double,
+            hi: Double,
+        ): DoubleArray {
+            val n = vals.size
+            val m = DoubleArray(n)
+            m[0] = (vals[1] - vals[0]) / (knots[1] - knots[0]).coerceAtLeast(KNOT_EPSILON)
+            m[n - 1] = (vals[n - 1] - vals[n - 2]) / (knots[n - 1] - knots[n - 2]).coerceAtLeast(KNOT_EPSILON)
+            for (j in 1 until n - 1) {
+                val h0 = (knots[j] - knots[j - 1]).coerceAtLeast(KNOT_EPSILON)
+                val h1 = (knots[j + 1] - knots[j]).coerceAtLeast(KNOT_EPSILON)
+                val s0 = (vals[j] - vals[j - 1]) / h0
+                val s1 = (vals[j + 1] - vals[j]) / h1
+                m[j] = (h1 * s0 + h0 * s1) / (h0 + h1)
+            }
+            for (j in 0 until n) {
+                val p = vals[j]
+                var lowBound = Double.NEGATIVE_INFINITY
+                var highBound = Double.POSITIVE_INFINITY
+                if (j > 0) {
+                    val hm = (knots[j] - knots[j - 1]).coerceAtLeast(KNOT_EPSILON)
+                    lowBound = maxOf(lowBound, 3.0 * (p - hi) / hm)
+                    highBound = minOf(highBound, 3.0 * (p - lo) / hm)
+                }
+                if (j < n - 1) {
+                    val hp = (knots[j + 1] - knots[j]).coerceAtLeast(KNOT_EPSILON)
+                    lowBound = maxOf(lowBound, 3.0 * (lo - p) / hp)
+                    highBound = minOf(highBound, 3.0 * (hi - p) / hp)
+                }
+                m[j] = m[j].coerceIn(lowBound, highBound)
+            }
+            return m
+        }
+
         private fun computeMonotoneKnotSlopes(steps: DoubleArray, knots: DoubleArray): DoubleArray {
             val n = steps.size
             val secants = DoubleArray(n - 1) { i ->
@@ -438,7 +545,6 @@ internal class ReplayDirectorTrack(
                     slopes[i] = (w1 + w2) / (w1 / d0 + w2 / d1)
                 }
             }
-            // Fritsch-Carlson strict monotonicity circle limit (alpha^2 + beta^2 <= 9)
             for (i in 0 until n - 1) {
                 val d = secants[i]
                 if (d <= 0.0) {
@@ -475,46 +581,81 @@ internal class ReplayDirectorTrack(
             return h00 * y0 + h10 * (h * m0) + h01 * y1 + h11 * (h * m1)
         }
 
-        private fun evalCatmullRom1D(
-            p0: Double, p1: Double, p2: Double, p3: Double,
-            t0: Double, t1: Double, t2: Double, t3: Double,
-            t: Double,
-        ): Double {
-            val u01 = (t - t0) / (t1 - t0)
-            val u12 = (t - t1) / (t2 - t1)
-            val u23 = (t - t2) / (t3 - t2)
-            val a1 = (1.0 - u01) * p0 + u01 * p1
-            val a2 = (1.0 - u12) * p1 + u12 * p2
-            val a3 = (1.0 - u23) * p2 + u23 * p3
-            val v02 = (t - t0) / (t2 - t0)
-            val v13 = (t - t1) / (t3 - t1)
-            val b1 = (1.0 - v02) * a1 + v02 * a2
-            val b2 = (1.0 - v13) * a2 + v13 * a3
-            return (1.0 - u12) * b1 + u12 * b2
+        private fun requireStrictOptionalString(obj: JsonObject, field: String): String? {
+            val raw = obj.get(field) ?: return null
+            if (raw.isNull) return null
+            require(raw.isString) { "Field '$field' in .cam.json must be a string" }
+            val str = raw.asString()
+            require(str.isNotBlank()) { "Field '$field' in .cam.json cannot be blank" }
+            return str
+        }
+
+        private fun requireStrictLong(obj: JsonObject, field: String): Long {
+            val raw = obj.get(field) ?: throw IllegalArgumentException("Missing '$field' in .cam.json")
+            require(raw.isNumber) { "Field '$field' in .cam.json must be an integer number" }
+            val d = raw.asDouble()
+            val l = raw.asLong()
+            require(d.isFinite() && d == l.toDouble()) { "Field '$field' in .cam.json must be an exact integer" }
+            return l
+        }
+
+        private fun requireStrictOptionalLong(obj: JsonObject, field: String): Long? {
+            val raw = obj.get(field) ?: return null
+            if (raw.isNull) return null
+            require(raw.isNumber) { "Field '$field' in .cam.json must be an integer number" }
+            val d = raw.asDouble()
+            val l = raw.asLong()
+            require(d.isFinite() && d == l.toDouble() && l >= 0L) {
+                "Field '$field' in .cam.json must be a non-negative integer"
+            }
+            return l
+        }
+
+        private fun requireStrictDouble(obj: JsonObject, field: String): Double {
+            val raw = obj.get(field) ?: throw IllegalArgumentException("Missing '$field' in .cam.json")
+            require(raw.isNumber) { "Field '$field' in .cam.json must be a number" }
+            return raw.asDouble()
         }
 
         fun decodeJson(raw: String): ReplayDirectorTrack {
             require(raw.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_BYTES) {
                 "Sidecar .cam.json exceeds 4 MiB safety limit"
             }
-            val obj = JsonValue.readJSON(raw).asObject()
-            val ver = obj.getInt("formatVersion", -1)
+            val parsedRoot = try {
+                JsonValue.readJSON(raw)
+            } catch (failure: Exception) {
+                throw IllegalArgumentException("Malformed .cam.json syntax", failure)
+            }
+            require(parsedRoot.isObject) { "Root of .cam.json must be a JSON object" }
+            val obj = parsedRoot.asObject()
+            val ver = requireStrictLong(obj, "formatVersion").toInt()
             require(ver == CURRENT_FORMAT_VERSION) { "Unsupported .cam.json formatVersion: $ver" }
-            val fp = obj.get("replayFingerprint")?.takeIf { it.isString }?.asString()
-            val mapHash = obj.get("mapContentHash")?.takeIf { it.isString }?.asString()
-            val lastStep = obj.get("replayLastStep")?.takeIf { it.isNumber }?.asLong()
+            val fp = requireStrictOptionalString(obj, "replayFingerprint")
+            val mapHash = requireStrictOptionalString(obj, "mapContentHash")
+            val lastStep = requireStrictOptionalLong(obj, "replayLastStep")
             val arrVal = obj.get("keyframes") ?: throw IllegalArgumentException("Missing keyframes array")
+            require(arrVal.isArray) { "Field 'keyframes' in .cam.json must be an array" }
             val arr = arrVal.asArray()
             require(arr.size() <= MAX_KEYFRAMES) { "Too many director keyframes: ${arr.size()}" }
             val frames = ArrayList<DirectorKeyframe>(arr.size())
             for (item in arr) {
+                require(item.isObject) { "Each keyframe in .cam.json must be an object" }
                 val ko = item.asObject()
-                val step = ko.get("stepIndex")?.asLong() ?: throw IllegalArgumentException("Missing stepIndex")
-                val wid = ko.get("worldId")?.asString() ?: throw IllegalArgumentException("Missing worldId")
-                val x = ko.get("x")?.asDouble() ?: throw IllegalArgumentException("Missing x")
-                val y = ko.get("y")?.asDouble() ?: throw IllegalArgumentException("Missing y")
-                val zoom = ko.get("zoom")?.asDouble() ?: throw IllegalArgumentException("Missing zoom")
-                val mode = DirectorTransitionMode.fromWire(ko.get("transitionMode")?.takeIf { it.isString }?.asString())
+                val step = requireStrictLong(ko, "stepIndex")
+                val widVal = ko.get("worldId") ?: throw IllegalArgumentException("Missing worldId")
+                require(widVal.isString) { "Field 'worldId' must be a string" }
+                val wid = widVal.asString()
+                val x = requireStrictDouble(ko, "x")
+                val y = requireStrictDouble(ko, "y")
+                val zoom = requireStrictDouble(ko, "zoom")
+                val modeVal = ko.get("transitionMode")
+                val rawMode = if (modeVal == null || modeVal.isNull) {
+                    null
+                } else {
+                    require(modeVal.isString) { "Field 'transitionMode' must be a string" }
+                    modeVal.asString()
+                }
+                val mode = DirectorTransitionMode.fromWire(rawMode)
                 frames.add(DirectorKeyframe(step, wid, x, y, zoom, mode))
             }
             return ReplayDirectorTrack(ver, fp, frames, mapHash, lastStep)
@@ -546,20 +687,11 @@ internal class ReplayDirectorTrack(
             require(encodedBytes.size in 1..MAX_SIDECAR_BYTES) {
                 "Encoded .cam.json exceeds 4 MiB safety limit (${encodedBytes.size} bytes)"
             }
-            Files.createDirectories(camPath.parent)
-            val tmp = Files.createTempFile(camPath.parent, "cam-pending-", ".tmp")
-            try {
+            ReplayArchiveTransactions.publishFileSafely(camPath) { tmp ->
                 Files.write(tmp, encodedBytes)
-                try {
-                    Files.move(tmp, camPath, REPLACE_EXISTING, ATOMIC_MOVE)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(tmp, camPath, REPLACE_EXISTING)
-                }
-                if (existingOld != null && !runCatching { Files.isSameFile(existingOld, camPath) }.getOrDefault(false)) {
-                    Files.deleteIfExists(existingOld)
-                }
-            } finally {
-                Files.deleteIfExists(tmp)
+            }
+            if (existingOld != null && !runCatching { Files.isSameFile(existingOld, camPath) }.getOrDefault(false)) {
+                Files.deleteIfExists(existingOld)
             }
             return camPath
         }

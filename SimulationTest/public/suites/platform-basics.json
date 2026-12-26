@@ -61,6 +61,7 @@
       "com.rustedwarfare.reforge.client.replay.EngP041008ArchiveTransactionsAndDirectorContinuityTest",
       "com.rustedwarfare.reforge.client.replay.EngP041008PlaybackHotAnchorSoundRebindAndFailureIsolationTest",
       "com.rustedwarfare.reforge.client.replay.EngP041011HotAnchorDrainQuotaTest",
+      "com.rustedwarfare.reforge.client.replay.EngP041012ArchiveShareSidecarAndSplineTest",
       "com.rustedwarfare.reforge.client.hud.EngP041002TimelineChartAndReplaySeekTest",
       "com.rustedwarfare.reforge.client.hud.EngP041007ClientChartBreakpointAndMaskTest",
       "com.rustedwarfare.reforge.client.hud.EngP041010HudLayoutAndTimelinePolishTest",
