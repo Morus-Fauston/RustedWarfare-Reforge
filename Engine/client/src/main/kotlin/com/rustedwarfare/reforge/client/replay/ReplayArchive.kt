@@ -111,8 +111,9 @@ internal class ReplayArchive(
     }
 
     internal fun readRetentionMetadata(): RetentionMetadata {
+        val unresolvedRecovery = ReplayArchiveTransactions.hasUnresolvedRecoveryState(root, locksFile)
         if (!Files.exists(locksFile, NOFOLLOW_LINKS)) {
-            return RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = false)
+            return RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = unresolvedRecovery)
         }
         if (!Files.isRegularFile(locksFile, NOFOLLOW_LINKS)) {
             return RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = true)
@@ -143,7 +144,7 @@ internal class ReplayArchive(
                     preservedSet.add(v.asString())
                 }
             }
-            RetentionMetadata(lockedSet, preservedSet, corrupted = false)
+            RetentionMetadata(lockedSet, preservedSet, corrupted = unresolvedRecovery)
         }.getOrElse {
             RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = true)
         }
@@ -172,7 +173,12 @@ internal class ReplayArchive(
             Files.deleteIfExists(locksFile)
             return
         }
-        publishFile(locksFile) { tmp ->
+        ReplayArchiveTransactions.publishFileSafely(
+            target = locksFile,
+            forceNonAtomic = forceNonAtomicMoveForTest,
+            stepHook = transactionStepHookForTest,
+            pendingMarkerDir = root,
+        ) { tmp ->
             Files.write(tmp, bytes)
         }
     }
@@ -508,6 +514,7 @@ internal class ReplayArchive(
         var mainLoc: Path = source
         var camLoc: Path? = if (hadCam) oldCam else null
         var sumLoc: Path? = if (hadSummary) oldSummary else null
+        var pendingMarker: Path? = null
         var locksBackedUp = false
         var locksCommitted = false
 
@@ -516,6 +523,7 @@ internal class ReplayArchive(
                 Files.createDirectories(locksFile.parent)
                 Files.write(stagedNewLocks, nextLocksBytes)
             }
+            pendingMarker = ReplayArchiveTransactions.writePendingMarker(root, txnId, "rename", source.toString())
 
             invokeStepHook("RENAME_STAGE_MAIN")
             moveAtomically(source, stagedMain)
@@ -557,6 +565,7 @@ internal class ReplayArchive(
                 moveAtomically(stagedNewLocks, locksFile)
             }
             locksCommitted = true
+            ReplayArchiveTransactions.clearPendingMarker(pendingMarker)
             runCatching { Files.deleteIfExists(stagedOldLocks) }
             runCatching { Files.deleteIfExists(stagedNewLocks) }
             return target
@@ -606,7 +615,9 @@ internal class ReplayArchive(
                 }
             }
             if (unrecovered.isNotEmpty()) {
-                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "rename", unrecovered)
+                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "rename", unrecovered, failure)
+            } else {
+                ReplayArchiveTransactions.clearPendingMarker(pendingMarker)
             }
             throw failure
         }
@@ -642,6 +653,7 @@ internal class ReplayArchive(
         val stagedOldLocks = locksFile.resolveSibling(".txn-$txnId-del-oldlocks.tmp")
         val stagedNewLocks = locksFile.resolveSibling(".txn-$txnId-del-newlocks.tmp")
 
+        var pendingMarker: Path? = null
         var mainStaged = false
         var camStaged = false
         var sumStaged = false
@@ -653,6 +665,7 @@ internal class ReplayArchive(
                 Files.createDirectories(locksFile.parent)
                 Files.write(stagedNewLocks, nextLocksBytes)
             }
+            pendingMarker = ReplayArchiveTransactions.writePendingMarker(root, txnId, "delete", source.toString())
 
             invokeStepHook("DELETE_STAGE_MAIN")
             moveAtomically(source, stagedMain)
@@ -726,12 +739,15 @@ internal class ReplayArchive(
                 }
             }
             if (unrecovered.isNotEmpty()) {
-                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "delete", unrecovered)
+                ReplayArchiveTransactions.writeRecoveryManifest(root, txnId, "delete", unrecovered, failure)
+            } else {
+                ReplayArchiveTransactions.clearPendingMarker(pendingMarker)
             }
             throw failure
         }
 
-        // Commit point reached: purge staged files & empty slot directories
+        // Commit point reached: purge staged files, pending marker & empty slot directories
+        ReplayArchiveTransactions.clearPendingMarker(pendingMarker)
         runCatching { Files.deleteIfExists(stagedMain) }
         runCatching { Files.deleteIfExists(stagedCam) }
         runCatching { Files.deleteIfExists(stagedSum) }

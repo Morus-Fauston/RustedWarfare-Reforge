@@ -53,6 +53,9 @@ internal class HudScreenTextOverlay {
     private val colorScratch = Color()
     private val defaultColorScratch = Color()
     private val activeKeysScratch = HashSet<String>(32)
+    private val battlefieldObstaclePool = ArrayList<Rectangle>(16)
+    private var battlefieldObstaclePoolUsed = 0
+    private val battlefieldObstaclesStage = ArrayList<Rectangle>(16)
 
     private var currentObjectives: List<ObjectiveEntry> = emptyList()
     private var currentScreenTexts: List<ScreenTextObservation> = emptyList()
@@ -60,11 +63,30 @@ internal class HudScreenTextOverlay {
     val layoutRecomputeCountForTest: Long get() = layoutCache.recomputeCountForTest
     val lastPlacedRectsForTest: LinkedHashMap<String, Rectangle> = LinkedHashMap()
 
+    fun beginBattlefieldObstacleSync() {
+        battlefieldObstaclePoolUsed = 0
+        battlefieldObstaclesStage.clear()
+    }
+
+    fun addBattlefieldObstacleStage(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f || !x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite()) return
+        val rect = if (battlefieldObstaclePoolUsed < battlefieldObstaclePool.size) {
+            battlefieldObstaclePool[battlefieldObstaclePoolUsed]
+        } else {
+            Rectangle().also(battlefieldObstaclePool::add)
+        }
+        battlefieldObstaclePoolUsed++
+        rect.set(x, y, w, h)
+        battlefieldObstaclesStage.add(rect)
+    }
+
     fun reset() {
         currentObjectives = emptyList()
         currentScreenTexts = emptyList()
         layoutCache.clear()
         lastPlacedRectsForTest.clear()
+        battlefieldObstaclePoolUsed = 0
+        battlefieldObstaclesStage.clear()
     }
 
     fun sync(objectives: List<ObjectiveEntry>, screenTexts: List<ScreenTextObservation>) {
@@ -156,6 +178,7 @@ internal class HudScreenTextOverlay {
             activeBannerHeightOffset = activeBannerHeightOffset,
             fullWidthCinema = fullWidthCinema,
             topLeftMaxTopY = topLeftMaxTopY,
+            battlefieldObstacles = if (fullWidthCinema) emptyList() else battlefieldObstaclesStage,
         )
 
         val origColor = batch.packedColor
@@ -220,10 +243,127 @@ internal class HudScreenTextOverlay {
         private const val ACCENT_W: Float = 3f
         private const val STACK_GAP: Float = 5f
         private const val EDGE_MARGIN: Float = 14f
+        private const val UNIT_OBSTACLE_PAD: Float = 4f
+
+        private fun overlapsAnyObstacle(
+            x: Float,
+            y: Float,
+            w: Float,
+            h: Float,
+            obstacles: List<Rectangle>,
+            pad: Float,
+        ): Boolean {
+            for (i in obstacles.indices) {
+                val o = obstacles[i]
+                if (x < o.x + o.width + pad && x + w > o.x - pad &&
+                    y < o.y + o.height + pad && y + h > o.y - pad
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun overlapsAnyPlaced(
+            x: Float,
+            y: Float,
+            w: Float,
+            h: Float,
+            placed: List<PlacedSlot>,
+            gap: Float,
+        ): Boolean {
+            for (i in placed.indices) {
+                val r = placed[i].rect
+                if (x < r.x + r.width + gap && x + w > r.x - gap &&
+                    y < r.y + r.height + gap && y + h > r.y - gap
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun avoidBattlefieldObstacles(
+            nomX: Float,
+            nomY: Float,
+            w: Float,
+            h: Float,
+            leftEdge: Float,
+            rightEdge: Float,
+            bottomStart: Float,
+            topLimit: Float,
+            obstacles: List<Rectangle>,
+            placed: List<PlacedSlot>,
+        ): Rectangle {
+            val maxX = (rightEdge - w).coerceAtLeast(leftEdge)
+            val maxY = (topLimit - h).coerceAtLeast(bottomStart)
+            val clampedNomX = nomX.coerceIn(leftEdge, maxX)
+            val clampedNomY = nomY.coerceIn(bottomStart, maxY)
+            if (obstacles.isEmpty() || !overlapsAnyObstacle(clampedNomX, clampedNomY, w, h, obstacles, UNIT_OBSTACLE_PAD)) {
+                return Rectangle(clampedNomX, clampedNomY, w, h)
+            }
+            fun isClear(cx: Float, cy: Float): Boolean =
+                !overlapsAnyObstacle(cx, cy, w, h, obstacles, UNIT_OBSTACLE_PAD) &&
+                    !overlapsAnyPlaced(cx, cy, w, h, placed, STACK_GAP)
+
+            // 1. Prefer minimal horizontal shift within the exact same vertical clearance band.
+            var bestX = Float.NaN
+            var bestY = Float.NaN
+            var bestScore = Float.POSITIVE_INFINITY
+            fun considerSameBandX(rawCx: Float) {
+                val cx = rawCx.coerceIn(leftEdge, maxX)
+                if (!isClear(cx, clampedNomY)) return
+                val score = kotlin.math.abs(cx - clampedNomX)
+                if (score < bestScore) {
+                    bestScore = score
+                    bestX = cx
+                    bestY = clampedNomY
+                }
+            }
+            for (i in obstacles.indices) {
+                val o = obstacles[i]
+                considerSameBandX(o.x + o.width + UNIT_OBSTACLE_PAD + 1f)
+                considerSameBandX(o.x - UNIT_OBSTACLE_PAD - 1f - w)
+            }
+            if (bestX.isFinite()) return Rectangle(bestX, bestY, w, h)
+
+            // 2. Fallback: vertical or pairwise escape inside the unobstructed clearance band.
+            fun considerAny(rawCx: Float, rawCy: Float) {
+                val cx = rawCx.coerceIn(leftEdge, maxX)
+                val cy = rawCy.coerceIn(bottomStart, maxY)
+                if (!isClear(cx, cy)) return
+                val dx = cx - clampedNomX
+                val dy = cy - clampedNomY
+                val score = dx * dx + dy * dy
+                if (score < bestScore) {
+                    bestScore = score
+                    bestX = cx
+                    bestY = cy
+                }
+            }
+            for (i in obstacles.indices) {
+                val o = obstacles[i]
+                val yBelow = o.y - UNIT_OBSTACLE_PAD - 1f - h
+                val yAbove = o.y + o.height + UNIT_OBSTACLE_PAD + 1f
+                considerAny(clampedNomX, yBelow)
+                considerAny(clampedNomX, yAbove)
+                for (j in obstacles.indices) {
+                    val ox = obstacles[j]
+                    val xRight = ox.x + ox.width + UNIT_OBSTACLE_PAD + 1f
+                    val xLeft = ox.x - UNIT_OBSTACLE_PAD - 1f - w
+                    considerAny(xRight, yBelow)
+                    considerAny(xLeft, yBelow)
+                    considerAny(xRight, yAbove)
+                    considerAny(xLeft, yAbove)
+                }
+            }
+            return if (bestX.isFinite()) Rectangle(bestX, bestY, w, h) else Rectangle(clampedNomX, clampedNomY, w, h)
+        }
 
         /**
          * Pure-CPU deterministic layout placement across all 5 screen anchors, respecting
-         * [DisplaySafeInsets], top system/multi-world bars, active tactical banner, and right sidebar.
+         * [DisplaySafeInsets], top system/multi-world bars, active tactical banner, right sidebar,
+         * and optional selected-unit/health-bar battlefield obstacle rectangles in stage coordinates.
          */
         internal fun layoutItems(
             items: List<MeasuredItem>,
@@ -234,6 +374,7 @@ internal class HudScreenTextOverlay {
             activeBannerHeightOffset: Float,
             fullWidthCinema: Boolean = false,
             topLeftMaxTopY: Float? = null,
+            battlefieldObstacles: List<Rectangle> = emptyList(),
         ): List<PlacedSlot> {
             if (items.isEmpty()) return emptyList()
             val safeTop = safeInsets.top.coerceAtLeast(0f)
@@ -277,15 +418,27 @@ internal class HudScreenTextOverlay {
                 }
             }
 
-            // 2. TOP_CENTER: centered below active tactical banner.
+            // 2. TOP_CENTER: centered below active tactical banner, avoiding selected-unit/health-bar obstacles.
             byAnchor[ScreenTextAnchor.TOP_CENTER]?.let { list ->
                 var cursorY = topCenterStart
                 for (it in list) {
                     val w = it.width.coerceAtMost(usableW * 0.65f)
-                    val x = leftEdge + (usableW - w) * 0.5f
-                    val y = (cursorY - it.height).coerceAtLeast(bottomStart)
-                    out.add(PlacedSlot(it.key, Rectangle(x, y, w, it.height), false, null, it.accentRgb, it.layout, centerLines = true))
-                    cursorY = y - STACK_GAP
+                    val nomX = leftEdge + (usableW - w) * 0.5f
+                    val nomY = (cursorY - it.height).coerceAtLeast(bottomStart)
+                    val rect = avoidBattlefieldObstacles(
+                        nomX = nomX,
+                        nomY = nomY,
+                        w = w,
+                        h = it.height,
+                        leftEdge = leftEdge,
+                        rightEdge = rightEdge,
+                        bottomStart = bottomStart,
+                        topLimit = cursorY,
+                        obstacles = battlefieldObstacles,
+                        placed = out,
+                    )
+                    out.add(PlacedSlot(it.key, rect, false, null, it.accentRgb, it.layout, centerLines = true))
+                    cursorY = rect.y - STACK_GAP
                 }
             }
 
@@ -294,10 +447,22 @@ internal class HudScreenTextOverlay {
                 var cursorY = topStart
                 for (it in list) {
                     val w = it.width.coerceAtMost(usableW * 0.45f)
-                    val x = (rightEdge - w).coerceAtLeast(leftEdge)
-                    val y = (cursorY - it.height).coerceAtLeast(bottomStart)
-                    out.add(PlacedSlot(it.key, Rectangle(x, y, w, it.height), false, null, it.accentRgb, it.layout, centerLines = false))
-                    cursorY = y - STACK_GAP
+                    val nomX = (rightEdge - w).coerceAtLeast(leftEdge)
+                    val nomY = (cursorY - it.height).coerceAtLeast(bottomStart)
+                    val rect = avoidBattlefieldObstacles(
+                        nomX = nomX,
+                        nomY = nomY,
+                        w = w,
+                        h = it.height,
+                        leftEdge = leftEdge,
+                        rightEdge = rightEdge,
+                        bottomStart = bottomStart,
+                        topLimit = cursorY,
+                        obstacles = battlefieldObstacles,
+                        placed = out,
+                    )
+                    out.add(PlacedSlot(it.key, rect, false, null, it.accentRgb, it.layout, centerLines = false))
+                    cursorY = rect.y - STACK_GAP
                 }
             }
 
@@ -308,10 +473,22 @@ internal class HudScreenTextOverlay {
                 var cursorY = midY + totalH * 0.5f
                 for (it in list) {
                     val w = it.width.coerceAtMost(usableW * 0.72f)
-                    val x = leftEdge + (usableW - w) * 0.5f
-                    val y = (cursorY - it.height).coerceAtLeast(bottomStart)
-                    out.add(PlacedSlot(it.key, Rectangle(x, y, w, it.height), false, null, it.accentRgb, it.layout, centerLines = true))
-                    cursorY = y - STACK_GAP
+                    val nomX = leftEdge + (usableW - w) * 0.5f
+                    val nomY = (cursorY - it.height).coerceAtLeast(bottomStart)
+                    val rect = avoidBattlefieldObstacles(
+                        nomX = nomX,
+                        nomY = nomY,
+                        w = w,
+                        h = it.height,
+                        leftEdge = leftEdge,
+                        rightEdge = rightEdge,
+                        bottomStart = bottomStart,
+                        topLimit = topCenterStart,
+                        obstacles = battlefieldObstacles,
+                        placed = out,
+                    )
+                    out.add(PlacedSlot(it.key, rect, false, null, it.accentRgb, it.layout, centerLines = true))
+                    cursorY = rect.y - STACK_GAP
                 }
             }
 
@@ -320,9 +497,21 @@ internal class HudScreenTextOverlay {
                 var cursorY = bottomStart
                 for (it in list.asReversed()) {
                     val w = it.width.coerceAtMost(usableW * 0.65f)
-                    val x = leftEdge + (usableW - w) * 0.5f
-                    out.add(PlacedSlot(it.key, Rectangle(x, cursorY, w, it.height), false, null, it.accentRgb, it.layout, centerLines = true))
-                    cursorY += it.height + STACK_GAP
+                    val nomX = leftEdge + (usableW - w) * 0.5f
+                    val rect = avoidBattlefieldObstacles(
+                        nomX = nomX,
+                        nomY = cursorY,
+                        w = w,
+                        h = it.height,
+                        leftEdge = leftEdge,
+                        rightEdge = rightEdge,
+                        bottomStart = cursorY,
+                        topLimit = topCenterStart,
+                        obstacles = battlefieldObstacles,
+                        placed = out,
+                    )
+                    out.add(PlacedSlot(it.key, rect, false, null, it.accentRgb, it.layout, centerLines = true))
+                    cursorY = rect.y + rect.height + STACK_GAP
                 }
             }
 

@@ -188,7 +188,7 @@ class EngP041012ArchiveShareSidecarAndSplineTest {
         archive.forceNonAtomicMoveForTest = false
 
         // 3) Secondary rollback failure during rename: block returning stagedMain back to source, verify surviving backup + recovery manifest!
-        val renameDir = tempDir.resolve("diag-b04-rename")
+        val renameDir = tempDir.resolve("case-b04-rename/diagnostics")
         val renameArchive = ReplayArchive(renameDir)
         val victim = renameArchive.rename(renameArchive.storeDirect(tape), "PreciousRename")
         val victimBytes = Files.readAllBytes(victim)
@@ -224,7 +224,7 @@ class EngP041012ArchiveShareSidecarAndSplineTest {
         assertTrue(Files.isRegularFile(victimCam) && Files.readAllBytes(victimCam).contentEquals(victimCamBytes))
 
         // 4) Secondary rollback failure during delete: block returning stagedMain back to source, verify surviving backup + lock state!
-        val deleteDir = tempDir.resolve("diag-b04-delete")
+        val deleteDir = tempDir.resolve("case-b04-delete/diagnostics")
         val deleteArchive = ReplayArchive(deleteDir)
         val delVictim = deleteArchive.rename(deleteArchive.storeDirect(tape), "PreciousDelete")
         val delVictimBytes = Files.readAllBytes(delVictim)
@@ -471,5 +471,216 @@ class EngP041012ArchiveShareSidecarAndSplineTest {
             assertTrue(pose.x.isFinite() && pose.y.isFinite() && pose.zoom in DirectorKeyframe.MIN_ZOOM..DirectorKeyframe.MAX_ZOOM)
         }
         assertEquals(1, tenKTrack.splinePlanBuildCountForTest, "10,000-frame spline plan must be compiled once and reused across playback")
+    }
+
+    @Test
+    fun unresolvedRenameAndFallbackLockDoubleFailureFreezeAutoEvictionAcrossTwentyStores() {
+        val scene = buildScene()
+        val tape = recordTape(scene, steps = 15L, seed = 41404L)
+        val autoTargetStem = "1700000000000-12345678-1234-1234-1234-123456789abc"
+
+        // 1) Locked older replay renamed to an auto-pool filename; RENAME_COMMIT_LOCKS + RENAME_ROLLBACK_MAIN both fail!
+        val renameDir = tempDir.resolve("case-b04-r4-rename/diagnostics")
+        val renameArchive = ReplayArchive(renameDir)
+        val precious = renameArchive.rename(renameArchive.storeDirect(tape), "OldLockedMatch")
+        val preciousBytes = Files.readAllBytes(precious)
+        renameArchive.setLocked(precious, true)
+        renameArchive.transactionStepHookForTest = { step ->
+            if (step == "RENAME_COMMIT_LOCKS") {
+                throw IOException("Injected rename commit locks failure")
+            }
+            if (step == "RENAME_ROLLBACK_MAIN") {
+                throw IOException("Injected rename rollback main failure")
+            }
+        }
+        assertFailsWith<IOException> {
+            renameArchive.rename(precious, autoTargetStem)
+        }
+        renameArchive.transactionStepHookForTest = null
+
+        val survivingAtAutoName = renameArchive.root.resolve("$autoTargetStem.rwrereplay")
+        assertTrue(Files.isRegularFile(survivingAtAutoName), "Sole surviving main replay must remain at target auto name")
+        assertContentEquals(preciousBytes, Files.readAllBytes(survivingAtAutoName))
+        Files.setLastModifiedTime(survivingAtAutoName, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L))
+
+        // Reopen a fresh ReplayArchive instance: pending/recovery barrier must freeze auto-pool eviction across 21+ stores!
+        val reopenedRename = ReplayArchive(renameDir)
+        assertTrue(reopenedRename.isLockMetadataCorrupted, "Reopened archive must flag unresolved rename recovery state")
+        assertTrue(reopenedRename.isUserPreserved(survivingAtAutoName), "Frozen archive must preserve surviving renamed replay")
+        assertFailsWith<IllegalStateException> {
+            reopenedRename.setLocked(survivingAtAutoName, false)
+        }
+        repeat(21) { idx ->
+            val newer = reopenedRename.storeDirect(recordTape(scene, steps = 10L, seed = 50_000L + idx))
+            Files.setLastModifiedTime(newer, java.nio.file.attribute.FileTime.fromMillis(1_800_000_000_000L + idx * 1000L))
+        }
+        assertTrue(
+            Files.isRegularFile(survivingAtAutoName),
+            "Auto eviction must remain frozen across 21 new stores so surviving renamed replay is never deleted",
+        )
+        assertContentEquals(preciousBytes, Files.readAllBytes(survivingAtAutoName))
+
+        // 2) Fallback non-atomic publish of replay-locks.json fails after moving old lock table AND restore also fails!
+        val lockDir = tempDir.resolve("case-b04-r4-locks/diagnostics")
+        val lockArchive = ReplayArchive(lockDir)
+        val lockedAuto = lockArchive.storeDirect(tape)
+        val lockedAutoBytes = Files.readAllBytes(lockedAuto)
+        Files.setLastModifiedTime(lockedAuto, java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L))
+        lockArchive.setLocked(lockedAuto, true)
+        val second = lockArchive.storeDirect(recordTape(scene, steps = 12L, seed = 41405L))
+        lockArchive.forceNonAtomicMoveForTest = true
+        lockArchive.transactionStepHookForTest = { step ->
+            if (step == "PUBLISH_COMMIT_TARGET") {
+                throw IOException("Injected lock publish commit failure")
+            }
+            if (step == "PUBLISH_RESTORE_EXISTING") {
+                throw IOException("Injected lock restore failure")
+            }
+        }
+        assertFailsWith<IOException> {
+            lockArchive.setLocked(second, true)
+        }
+        lockArchive.transactionStepHookForTest = null
+        lockArchive.forceNonAtomicMoveForTest = false
+
+        val reopenedLocks = ReplayArchive(lockDir)
+        assertTrue(
+            reopenedLocks.isLockMetadataCorrupted,
+            "Dangling lock-table backup + pending marker must NOT be treated as a healthy empty lock table",
+        )
+        repeat(21) { idx ->
+            val newer = reopenedLocks.storeDirect(recordTape(scene, steps = 10L, seed = 60_000L + idx))
+            Files.setLastModifiedTime(newer, java.nio.file.attribute.FileTime.fromMillis(1_800_000_000_000L + idx * 1000L))
+        }
+        assertTrue(
+            Files.isRegularFile(lockedAuto),
+            "Locked auto replay must survive 21 new stores when lock-table publish suffered double failure",
+        )
+        assertContentEquals(lockedAutoBytes, Files.readAllBytes(lockedAuto))
+    }
+
+    @Test
+    fun sidecarEnforcesSaveResumedFirstSeekStepLowerBoundAndStrictLongFormatVersion() {
+        val scene = buildScene()
+        // Build a genuine save-resumed ReplayTape whose first playable anchor is step 600 (lastStep = 630)!
+        val resumedTape = com.rustedwarfare.reforge.core.sim.OfflineSandboxHost(scene).use { host ->
+            for (s in 0L..600L) {
+                host.advance(Step(s, 1.0, "sim-tick"), false)
+            }
+            val rec = ReplayRecorder(
+                host,
+                ReplayIdentity(com.rustedwarfare.reforge.client.ReforgeVersion.DISPLAY_VERSION, "b".repeat(64), "pack"),
+                interval = 14_400,
+            )
+            for (s in 601L..630L) {
+                host.advance(Step(s, 1.0, "sim-tick"), false)
+                rec.committed()
+            }
+            rec.snapshot()
+        }
+        assertEquals(600L, resumedTape.firstSeekStep, "Save-resumed tape must start playback at first anchor step 600")
+        assertEquals(630L, resumedTape.lastStep)
+
+        val diagDir = tempDir.resolve("case-b12-r4/diagnostics")
+        val archive = ReplayArchive(diagDir)
+        val replayFile = archive.rename(archive.storeDirect(resumedTape), "Resumed600")
+        val origReplayBytes = Files.readAllBytes(replayFile)
+        val validSidecar = ReplayDirectorTrack(
+            keyframes = listOf(
+                DirectorKeyframe(600L, "main", 120.0, 140.0, 1.2),
+                DirectorKeyframe(620L, "main", 180.0, 160.0, 1.5),
+            ),
+        ).withReplayBinding(resumedTape)
+        val sidecarFile = ReplayDirectorTrack.saveSidecar(replayFile, validSidecar)
+        val origSidecarBytes = Files.readAllBytes(sidecarFile)
+        val fp = ReplayDirectorTrack.pairingFingerprint(resumedTape)
+
+        // 1) Keyframes below firstSeekStep (0 and 599) must be rejected by ReplayArchive & ManagedFileImport without touching original files!
+        for (badStep in listOf(0L, 599L)) {
+            val badJson = """
+                {
+                  "formatVersion": 1,
+                  "replayFingerprint": "$fp",
+                  "mapContentHash": "${resumedTape.terrainHash}",
+                  "replayLastStep": 630,
+                  "keyframes": [
+                    {"stepIndex": $badStep, "worldId": "main", "x": 100.0, "y": 100.0, "zoom": 1.0, "transitionMode": "spline"}
+                  ]
+                }
+            """.trimIndent()
+            assertFailsWith<IllegalArgumentException>("Step $badStep < firstSeekStep 600 must be rejected by archive") {
+                archive.importCamSidecar(replayFile, badJson)
+            }
+            assertFailsWith<IllegalArgumentException>("Step $badStep < firstSeekStep 600 must be rejected by ManagedFileImport") {
+                ManagedFileImport(diagDir.parent, null, { error("unused") }).receive(
+                    BootstrapScreen.ExternalDocument("Resumed600.cam.json", { badJson.byteInputStream(Charsets.UTF_8) }),
+                )
+            }
+            assertContentEquals(origSidecarBytes, Files.readAllBytes(sidecarFile))
+            assertContentEquals(origReplayBytes, Files.readAllBytes(replayFile))
+        }
+
+        // 2) Format version 4294967297 (2^32 + 1) must NOT narrow to Int 1!
+        val wideVerJson = """
+            {
+              "formatVersion": 4294967297,
+              "replayFingerprint": "$fp",
+              "mapContentHash": "${resumedTape.terrainHash}",
+              "replayLastStep": 630,
+              "keyframes": [
+                {"stepIndex": 600, "worldId": "main", "x": 100.0, "y": 100.0, "zoom": 1.0, "transitionMode": "spline"}
+              ]
+            }
+        """.trimIndent()
+        assertFailsWith<IllegalArgumentException>("formatVersion 2^32+1 must be rejected without Int narrowing") {
+            ReplayDirectorTrack.decodeJson(wideVerJson)
+        }
+        assertFailsWith<IllegalArgumentException>("archive import must reject formatVersion 2^32+1") {
+            archive.importCamSidecar(replayFile, wideVerJson)
+        }
+        assertContentEquals(origSidecarBytes, Files.readAllBytes(sidecarFile))
+        assertContentEquals(origReplayBytes, Files.readAllBytes(replayFile))
+
+        // 3) Activating ReplayDirectorController on valid firstSeekStep=600 sidecar allows editing & deleting step 600,
+        //    while activating with an out-of-range step 0 sidecar on disk enters overwrite-protected mode!
+        val controller = ReplayDirectorController()
+        controller.bindForReplay(
+            replayFile = replayFile,
+            replayHeader = resumedTape.header,
+            validWorldIds = setOf("main"),
+            firstSeekStep = resumedTape.firstSeekStep,
+        )
+        assertFalse(controller.isSidecarOverwriteProtected)
+        assertEquals(2, controller.track.keyframes.size)
+        SandboxSession(scene, playback = ReplayDriver(resumedTape, scene.map, scene.unitDefinitions, targetStep = 600L)).use { session ->
+            assertTrue(controller.setTransitionModeAtCurrent(session, DirectorTransitionMode.HOLD))
+            assertEquals(DirectorTransitionMode.HOLD, assertNotNull(controller.track.keyframeAt(600L)).transitionMode)
+            assertTrue(controller.deleteKeyframeAtCurrent(session))
+            assertNull(controller.track.keyframeAt(600L))
+            assertEquals(1, controller.track.keyframes.size)
+        }
+
+        val badOnDiskJson = """
+            {
+              "formatVersion": 1,
+              "replayFingerprint": "$fp",
+              "mapContentHash": "${resumedTape.terrainHash}",
+              "replayLastStep": 630,
+              "keyframes": [
+                {"stepIndex": 0, "worldId": "main", "x": 100.0, "y": 100.0, "zoom": 1.0, "transitionMode": "spline"}
+              ]
+            }
+        """.trimIndent()
+        val badOnDiskBytes = badOnDiskJson.toByteArray(Charsets.UTF_8)
+        Files.write(sidecarFile, badOnDiskBytes)
+        val protectedController = ReplayDirectorController()
+        protectedController.bindForReplay(
+            replayFile = replayFile,
+            replayHeader = resumedTape.header,
+            validWorldIds = setOf("main"),
+            firstSeekStep = resumedTape.firstSeekStep,
+        )
+        assertTrue(protectedController.isSidecarOverwriteProtected, "On-disk step 0 sidecar for firstSeekStep=600 replay must enter protected mode")
+        assertContentEquals(badOnDiskBytes, Files.readAllBytes(sidecarFile))
     }
 }

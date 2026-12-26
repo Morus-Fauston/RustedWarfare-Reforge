@@ -570,6 +570,7 @@ internal class MatchLaunchCoordinator(
                 replayHeader = replayTape.header,
                 validWorldIds = validWorlds,
                 replayContentDigest = contentDigest,
+                firstSeekStep = replayTape.firstSeekStep,
             )
         } else {
             inGameScreen.directorController.reset()

@@ -360,6 +360,41 @@ internal object InGameHotkeyRegistry {
         )
     }
 
+    fun resolveActiveCameraPanChord(
+        keycode: Int,
+        keyBindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+        suppressReplayBoundKeys: Boolean,
+    ): KeyChord? {
+        // Pass 1: exact modifier match takes strict precedence so e.g. Shift+Right (CAMERA_LEFT)
+        // is resolved ahead of bare Right (CAMERA_RIGHT).
+        for (action in CAMERA_PAN_ACTIONS) {
+            val chord = keyBindings.chordOf(action)
+            if (chord.isUnbound || chord.keycode != keycode) continue
+            if (suppressReplayBoundKeys &&
+                (keyBindings.hasExactMatchInScope(KeyBindingScope.REPLAY, chord.keycode, ctrl, shift, alt) ||
+                    keyBindings.isChordBoundInScope(KeyBindingScope.REPLAY, chord))
+            ) {
+                continue
+            }
+            if (chord.matches(chord.keycode, ctrl, shift, alt, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
+                return chord
+            }
+        }
+        // Pass 2: optional Shift/Alt loose match when no exact binding claims this key combo.
+        for (action in CAMERA_PAN_ACTIONS) {
+            val chord = keyBindings.chordOf(action)
+            if (!chord.isUnbound && chord.keycode == keycode &&
+                matchesCameraPanChord(chord, keyBindings, ctrl, shift, alt, suppressReplayBoundKeys)
+            ) {
+                return chord
+            }
+        }
+        return null
+    }
+
     fun isKeyActiveForCameraPan(
         keycode: Int,
         keyBindings: KeyBindings,
@@ -367,17 +402,14 @@ internal object InGameHotkeyRegistry {
         shift: Boolean,
         alt: Boolean,
         suppressReplayBoundKeys: Boolean,
-    ): Boolean {
-        for (action in CAMERA_PAN_ACTIONS) {
-            val chord = keyBindings.chordOf(action)
-            if (!chord.isUnbound && chord.keycode == keycode &&
-                matchesCameraPanChord(chord, keyBindings, ctrl, shift, alt, suppressReplayBoundKeys)
-            ) {
-                return true
-            }
-        }
-        return false
-    }
+    ): Boolean = resolveActiveCameraPanChord(
+        keycode = keycode,
+        keyBindings = keyBindings,
+        ctrl = ctrl,
+        shift = shift,
+        alt = alt,
+        suppressReplayBoundKeys = suppressReplayBoundKeys,
+    ) != null
 
     /**
      * Computes per-frame UI-space camera pan delta `(uiDx, uiDy)` from held arrow keys and optional
@@ -400,6 +432,7 @@ internal object InGameHotkeyRegistry {
         keyBindings: KeyBindings = KeyBindings.DEFAULT,
         suppressReplayBoundKeys: Boolean = false,
         isPanKeySuppressed: (Int) -> Boolean = { false },
+        lockedPanChordForKey: (Int) -> KeyChord? = { null },
     ): Pair<Double, Double> {
         val dt = deltaSeconds.takeIf { it.isFinite() && it > 0f }?.coerceAtMost(0.1f)?.toDouble() ?: return 0.0 to 0.0
         val sens = panSensitivity.takeIf { it.isFinite() }?.coerceIn(UserSettings.MIN_SENSITIVITY, UserSettings.MAX_SENSITIVITY)?.toDouble() ?: 1.0
@@ -409,6 +442,18 @@ internal object InGameHotkeyRegistry {
         fun isPanHeld(action: KeyBindAction): Boolean {
             val chord = keyBindings.chordOf(action)
             if (chord.isUnbound || !isKeyPressed(chord.keycode) || isPanKeySuppressed(chord.keycode)) return false
+            val lockedChord = lockedPanChordForKey(chord.keycode)
+            if (lockedChord != null) {
+                if (chord != lockedChord) return false
+                return chord.matches(
+                    pressedKeycode = chord.keycode,
+                    ctrlPressed = ctrl,
+                    shiftPressed = shift,
+                    altPressed = alt,
+                    ignoreOptionalShift = false,
+                    ignoreOptionalAlt = false,
+                )
+            }
             return matchesCameraPanChord(chord, keyBindings, ctrl, shift, alt, suppressReplayBoundKeys)
         }
         var dirX = 0.0

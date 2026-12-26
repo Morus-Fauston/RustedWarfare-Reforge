@@ -376,6 +376,7 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 keyBindings = bindings,
                 suppressReplayBoundKeys = session.isReplaySession,
                 isPanKeySuppressed = router::isPanKeySuppressed,
+                lockedPanChordForKey = router::lockedPanChordForKey,
             )
 
         fun close() {
@@ -962,6 +963,32 @@ class EngP041009KeybindingDispatchAndCinemaGatingTest {
                 val (freshDx, _) = h.pollCameraPan()
                 h.releaseKey(Input.Keys.RIGHT)
                 assertTrue(freshDx < 0.0, "Fresh bare RIGHT press must pan camera right normally")
+
+                // 1b) Rebind CAMERA_LEFT to Shift+RIGHT while keeping CAMERA_RIGHT on bare RIGHT:
+                // Holding Shift+RIGHT pans LEFT (uiDx > 0); releasing ONLY Shift while keeping RIGHT held MUST produce
+                // strictly 0 horizontal displacement across 10 consecutive frames (zero reverse bounce to CAMERA_RIGHT),
+                // and releasing RIGHT then pressing bare RIGHT fresh pans RIGHT (uiDx < 0)!
+                h.bindings = (KeyBindings.DEFAULT.rebind(
+                    KeyBindAction.CAMERA_LEFT,
+                    KeyChord(Input.Keys.RIGHT, shift = true),
+                    swapOnConflict = true,
+                ) as KeyRebindResult.Applied).bindings
+                h.pressKey(Input.Keys.SHIFT_LEFT)
+                h.pressKey(Input.Keys.RIGHT)
+                val (comboPanDx, comboPanDy) = h.pollCameraPan()
+                assertTrue(comboPanDx > 0.0, "Holding Shift+RIGHT bound to CAMERA_LEFT must pan camera left (uiDx > 0, got $comboPanDx)")
+                assertEquals(0.0, comboPanDy, 1e-9)
+                h.releaseKey(Input.Keys.SHIFT_LEFT)
+                repeat(10) { frameIdx ->
+                    val (dx, dy) = h.pollCameraPan()
+                    assertEquals(0.0, dx, 1e-9, "Frame $frameIdx after releasing Shift from Shift+RIGHT pan combo must stay 0 (no fallback to bare RIGHT)")
+                    assertEquals(0.0, dy, 1e-9)
+                }
+                h.releaseKey(Input.Keys.RIGHT)
+                h.pressKey(Input.Keys.RIGHT)
+                val (bareRightDx, _) = h.pollCameraPan()
+                h.releaseKey(Input.Keys.RIGHT)
+                assertTrue(bareRightDx < 0.0, "Fresh bare RIGHT press after releasing pan combo must pan camera right (uiDx < 0, got $bareRightDx)")
 
                 // Consecutive unmodified ESCAPE presses without keyUp still pop modes cleanly
                 h.mapInput.beginAttackMove()

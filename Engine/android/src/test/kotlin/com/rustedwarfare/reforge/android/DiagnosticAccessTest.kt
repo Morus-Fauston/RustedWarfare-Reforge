@@ -271,6 +271,45 @@ class DiagnosticAccessTest {
             assertEquals(ReplayArchive.sidecarCamPath(importedReplay.file), importedCam.file)
             assertContentEquals(origReplayBytes, Files.readAllBytes(importedReplay.file))
             assertEquals(track, ReplayDirectorTrack.loadSidecar(importedReplay.file))
+
+            // Unified single 64-character stem cap across both sanitization AND validation/URI access (ASCII & CJK)
+            val ascii64 = "a".repeat(64)
+            val ascii65 = "a".repeat(65)
+            val ascii80 = "a".repeat(80)
+            val cjk64 = "战".repeat(64)
+            val cjk65 = "战".repeat(65)
+            val cjk80 = "战".repeat(80)
+
+            assertTrue(isReplayShareName("$ascii64.rwrereplay"))
+            assertTrue(isCamSidecarShareName("$ascii64.cam.json"))
+            assertTrue(isReplayShareName("$cjk64.rwrereplay"))
+            assertTrue(isCamSidecarShareName("$cjk64.cam.json"))
+
+            for (overStem in listOf(ascii65, ascii80, cjk65, cjk80)) {
+                assertFalse(isReplayShareName("$overStem.rwrereplay"), "Unsanitized ${overStem.length}-char replay stem must be rejected")
+                assertFalse(isCamSidecarShareName("$overStem.cam.json"), "Unsanitized ${overStem.length}-char cam stem must be rejected")
+                assertEquals(64, sanitizeReplayShareName("$overStem.rwrereplay").removeSuffix(".rwrereplay").length)
+                assertEquals(64, sanitizeCamSidecarShareName("$overStem.cam.json").removeSuffix(".cam.json").length)
+            }
+
+            // Provider URI lookup accepts exact 64-char ASCII & CJK files, and hard-rejects unsanitized 65/80-char files even if present!
+            val tokenDir = Files.createDirectory(providerRoot.resolve("0123456789abcdef0123456789abcdef"))
+            for (okStem in listOf(ascii64, cjk64)) {
+                val rFile = Files.write(tokenDir.resolve("$okStem.rwrereplay"), byteArrayOf(1, 2))
+                val cFile = Files.write(tokenDir.resolve("$okStem.cam.json"), "{}".toByteArray())
+                assertEquals(rFile, diagnosticFile(providerRoot, "/${tokenDir.fileName}/${encodeDiagnosticPathSegment(rFile.fileName.toString())}", "r"))
+                assertEquals(cFile, diagnosticFile(providerRoot, "/${tokenDir.fileName}/${encodeDiagnosticPathSegment(cFile.fileName.toString())}", "r"))
+            }
+            for (badStem in listOf(ascii65, ascii80, cjk65, cjk80)) {
+                val rFile = Files.write(tokenDir.resolve("$badStem.rwrereplay"), byteArrayOf(1, 2))
+                val cFile = Files.write(tokenDir.resolve("$badStem.cam.json"), "{}".toByteArray())
+                assertFailsWith<java.io.FileNotFoundException> {
+                    diagnosticFile(providerRoot, "/${tokenDir.fileName}/${encodeDiagnosticPathSegment(rFile.fileName.toString())}", "r")
+                }
+                assertFailsWith<java.io.FileNotFoundException> {
+                    diagnosticFile(providerRoot, "/${tokenDir.fileName}/${encodeDiagnosticPathSegment(cFile.fileName.toString())}", "r")
+                }
+            }
         } finally {
             root.toFile().deleteRecursively()
         }

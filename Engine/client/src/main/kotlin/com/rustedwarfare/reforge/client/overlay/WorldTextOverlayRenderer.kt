@@ -321,55 +321,107 @@ internal class WorldTextOverlayRenderer {
         val anchorGap = maxOf(10f, abs(offsetUi))
         val anchorMidY = (rawAnchorY - boxH * 0.5f).coerceIn(minY, maxY)
 
+        fun edgeDistanceToAnchor(cx: Float, cy: Float): Float {
+            val nearX = anchorX.coerceIn(cx, cx + boxW)
+            val nearY = rawAnchorY.coerceIn(cy, cy + boxH)
+            return hypot(anchorX - nearX, rawAnchorY - nearY)
+        }
+
+        // Evaluate directional candidates (UP -> DOWN -> LEFT -> RIGHT) with strict half-plane
+        // constraints so distant obstacles on the opposite side (e.g. bottom replay bar) can never
+        // hijack an UP slot, and pick anchor-proximate local candidates within each priority.
         var bestX = Float.NaN
         var bestY = Float.NaN
-        var bestDistSq = Float.POSITIVE_INFINITY
+        var bestEdgeDist = Float.POSITIVE_INFINITY
+        var bestCenterDistSq = Float.POSITIVE_INFINITY
 
-        fun considerZeroCollision(cxRaw: Float, cyRaw: Float) {
+        fun considerCandidate(cxRaw: Float, cyRaw: Float, dirMask: Int) {
             val cx = cxRaw.coerceIn(minX, maxX)
             val cy = cyRaw.coerceIn(minY, maxY)
+            when (dirMask) {
+                1 -> if (cy < rawAnchorY - 2f) return // UP
+                2 -> if (cy + boxH > rawAnchorY + 2f) return // DOWN
+                3 -> if (cx + boxW > anchorX + 2f) return // LEFT
+                4 -> if (cx < anchorX - 2f) return // RIGHT
+            }
             if (overlapsAny(cx, cy, boxW, boxH, allObstaclesScratch)) return
+            val edgeDist = edgeDistanceToAnchor(cx, cy)
             val dx = (cx + boxW * 0.5f) - anchorX
             val dy = (cy + boxH * 0.5f) - rawAnchorY
-            val d2 = dx * dx + dy * dy
-            if (d2 < bestDistSq) {
-                bestDistSq = d2
+            val centerD2 = dx * dx + dy * dy
+            if (edgeDist < bestEdgeDist - 0.5f || (abs(edgeDist - bestEdgeDist) <= 0.5f && centerD2 < bestCenterDistSq)) {
+                bestEdgeDist = edgeDist
+                bestCenterDistSq = centerD2
                 bestX = cx
                 bestY = cy
             }
         }
 
+        var chosenX = Float.NaN
+        var chosenY = Float.NaN
+        var chosenEdgeDist = Float.POSITIVE_INFINITY
+        fun commitDirectionChoice() {
+            if (!bestX.isFinite()) return
+            // Prefer earlier directional priority when already close to the anchor (<= 48px),
+            // or allow a much closer candidate from another direction to keep labels tightly paired.
+            if (!chosenX.isFinite() || (chosenEdgeDist > 48f && bestEdgeDist + 8f < chosenEdgeDist)) {
+                chosenX = bestX
+                chosenY = bestY
+                chosenEdgeDist = bestEdgeDist
+            }
+            bestX = Float.NaN
+            bestY = Float.NaN
+            bestEdgeDist = Float.POSITIVE_INFINITY
+            bestCenterDistSq = Float.POSITIVE_INFINITY
+        }
+
         // Priority 1: UP (上)
-        considerZeroCollision(nomX, rawAnchorY + anchorGap)
+        val upY = rawAnchorY + anchorGap
+        considerCandidate(nomX, upY, 1)
         for (i in nearbyObstaclesScratch.indices) {
             val o = nearbyObstaclesScratch[i]
-            considerZeroCollision(nomX, o.y + o.height + 1.5f)
+            considerCandidate(nomX, o.y + o.height + 1.5f, 1)
+            considerCandidate(o.x - 1.5f - boxW, upY, 1)
+            considerCandidate(o.x + o.width + 1.5f, upY, 1)
         }
-        if (bestX.isFinite()) return probeRectScratch.set(bestX, bestY, boxW, boxH)
+        commitDirectionChoice()
+        if (chosenX.isFinite() && chosenEdgeDist <= 48f) return probeRectScratch.set(chosenX, chosenY, boxW, boxH)
 
         // Priority 2: DOWN (下)
-        considerZeroCollision(nomX, rawAnchorY - anchorGap - boxH)
+        val downY = rawAnchorY - anchorGap - boxH
+        considerCandidate(nomX, downY, 2)
         for (i in nearbyObstaclesScratch.indices) {
             val o = nearbyObstaclesScratch[i]
-            considerZeroCollision(nomX, o.y - 1.5f - boxH)
+            considerCandidate(nomX, o.y - 1.5f - boxH, 2)
+            considerCandidate(o.x - 1.5f - boxW, downY, 2)
+            considerCandidate(o.x + o.width + 1.5f, downY, 2)
         }
-        if (bestX.isFinite()) return probeRectScratch.set(bestX, bestY, boxW, boxH)
+        commitDirectionChoice()
+        if (chosenX.isFinite() && chosenEdgeDist <= 48f) return probeRectScratch.set(chosenX, chosenY, boxW, boxH)
 
         // Priority 3: LEFT (左)
-        considerZeroCollision(anchorX - anchorGap - boxW, anchorMidY)
+        val leftX = anchorX - anchorGap - boxW
+        considerCandidate(leftX, anchorMidY, 3)
         for (i in nearbyObstaclesScratch.indices) {
             val o = nearbyObstaclesScratch[i]
-            considerZeroCollision(o.x - 1.5f - boxW, anchorMidY)
+            considerCandidate(o.x - 1.5f - boxW, anchorMidY, 3)
+            considerCandidate(leftX, o.y + o.height + 1.5f, 3)
+            considerCandidate(leftX, o.y - 1.5f - boxH, 3)
         }
-        if (bestX.isFinite()) return probeRectScratch.set(bestX, bestY, boxW, boxH)
+        commitDirectionChoice()
+        if (chosenX.isFinite() && chosenEdgeDist <= 48f) return probeRectScratch.set(chosenX, chosenY, boxW, boxH)
 
         // Priority 4: RIGHT (右)
-        considerZeroCollision(anchorX + anchorGap, anchorMidY)
+        val rightX = anchorX + anchorGap
+        considerCandidate(rightX, anchorMidY, 4)
         for (i in nearbyObstaclesScratch.indices) {
             val o = nearbyObstaclesScratch[i]
-            considerZeroCollision(o.x + o.width + 1.5f, anchorMidY)
+            considerCandidate(o.x + o.width + 1.5f, anchorMidY, 4)
+            considerCandidate(rightX, o.y + o.height + 1.5f, 4)
+            considerCandidate(rightX, o.y - 1.5f - boxH, 4)
         }
-        if (bestX.isFinite()) return probeRectScratch.set(bestX, bestY, boxW, boxH)
+        commitDirectionChoice()
+        if (chosenX.isFinite()) return probeRectScratch.set(chosenX, chosenY, boxW, boxH)
 
         // Priority 5: Multi-obstacle pairwise escape (e.g. below top banner AND left/right of selected unit)
         for (i in nearbyObstaclesScratch.indices) {
@@ -380,10 +432,10 @@ internal class WorldTextOverlayRenderer {
                 val ox = nearbyObstaclesScratch[j]
                 val xLeft = ox.x - 1.5f - boxW
                 val xRight = ox.x + ox.width + 1.5f
-                considerZeroCollision(xLeft, yBelow)
-                considerZeroCollision(xRight, yBelow)
-                considerZeroCollision(xLeft, yAbove)
-                considerZeroCollision(xRight, yAbove)
+                considerCandidate(xLeft, yBelow, 0)
+                considerCandidate(xRight, yBelow, 0)
+                considerCandidate(xLeft, yAbove, 0)
+                considerCandidate(xRight, yAbove, 0)
             }
         }
         if (bestX.isFinite()) return probeRectScratch.set(bestX, bestY, boxW, boxH)

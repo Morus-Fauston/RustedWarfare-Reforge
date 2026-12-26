@@ -272,7 +272,10 @@ class EngP041013R3VisualCaptureTest {
     @Test
     fun capturesR3VisualGateSameCameraLandmarkSafeZoneMultiRectAvoidanceUnscrolledGridAndRegressionSet() {
         val root = repoRoot()
-        val userCaptureDir = System.getenv("RTS_P041_013_CAPTURE_DIR")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
+        val userCaptureDir = (
+            System.getenv("RTS_P041_014_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("RTS_P041_013_CAPTURE_DIR")?.takeIf { it.isNotBlank() }
+            )?.let { Paths.get(it) }
         val captureDir = userCaptureDir ?: Files.createTempDirectory("p041-013-r3-visual-")
         val source = System.getenv("RTS_ORIGINAL_ASSETS")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
@@ -446,6 +449,20 @@ class EngP041013R3VisualCaptureTest {
                                         eastBounds.x + eastBounds.width <= sidebarLeftBf - 4f,
                                         "V03a guard: east landmark $eastBounds must stay strictly left of sidebarLeft=$sidebarLeftBf",
                                     )
+                                    val westText01a = rep.observation.worldTexts.firstOrNull { it.id.contains("west", ignoreCase = true) }
+                                    val westBounds01a = screen.inGameScreen.renderPipeline.worldTextOverlay.lastDrawnBoundsForTest.entries
+                                        .firstOrNull { it.key.contains("west", ignoreCase = true) }?.value
+                                    if (westText01a != null && westBounds01a != null) {
+                                        val ax = proj.x(westText01a.position.x)
+                                        val ay = proj.y(westText01a.position.y)
+                                        val nx = ax.coerceIn(westBounds01a.x, westBounds01a.x + westBounds01a.width)
+                                        val ny = ay.coerceIn(westBounds01a.y, westBounds01a.y + westBounds01a.height)
+                                        val edgeDist = kotlin.math.hypot(ax - nx, ay - ny)
+                                        assertTrue(
+                                            edgeDist <= 64f,
+                                            "A04 guard (01a): west landmark $westBounds01a drifted ${edgeDist}px from anchor ($ax,$ay)",
+                                        )
+                                    }
 
                                     screen.launchCoordinator.leaveMatch()
                                     selectCustomMapInLobby(tenSeatDualFrontFile)
@@ -479,6 +496,20 @@ class EngP041013R3VisualCaptureTest {
                                     screen.inGameScreen.onHudDirty()
                                     repeat(30) { screen.render() }
                                     shot("01b-replay-10seat-objective-clear-and-sole-05x-speed.png")
+                                    val westText01b = rep.observation.worldTexts.firstOrNull { it.id.contains("west", ignoreCase = true) }
+                                    val westBounds01b = screen.inGameScreen.renderPipeline.worldTextOverlay.lastDrawnBoundsForTest.entries
+                                        .firstOrNull { it.key.contains("west", ignoreCase = true) }?.value
+                                    if (westText01b != null && westBounds01b != null) {
+                                        val ax = proj.x(westText01b.position.x)
+                                        val ay = proj.y(westText01b.position.y)
+                                        val nx = ax.coerceIn(westBounds01b.x, westBounds01b.x + westBounds01b.width)
+                                        val ny = ay.coerceIn(westBounds01b.y, westBounds01b.y + westBounds01b.height)
+                                        val edgeDist = kotlin.math.hypot(ax - nx, ay - ny)
+                                        assertTrue(
+                                            edgeDist <= 64f,
+                                            "A04 guard (01b): west landmark $westBounds01b drifted ${edgeDist}px from anchor ($ax,$ay)",
+                                        )
+                                    }
 
                                     screen.launchCoordinator.leaveMatch()
                                     screen.launchCoordinator.replay(replaySurrenderPath)
@@ -546,11 +577,66 @@ class EngP041013R3VisualCaptureTest {
                                     screen.inGameScreen.onHudDirty()
                                     repeat(15) { screen.render() }
 
+                                    // Programmatic verification of V03b & V03c at both 1.0x and 1.15x (unscrolled AND scrolled):
+                                    // west landmark AND TOP_CENTER counter panel must have zero overlap with full selected builder + HP outer border!
+                                    fun assertWestLandmarkAndCounterClear(scaleLabel: String) {
+                                        val westBounds = assertNotNull(
+                                            screen.inGameScreen.renderPipeline.worldTextOverlay.lastDrawnBoundsForTest.entries
+                                                .firstOrNull { it.key.contains("west", ignoreCase = true) }?.value,
+                                            "West landmark must be drawn ($scaleLabel)",
+                                        )
+                                        val bNow = live.observation.units.first { it.unitId == builder.unitId }
+                                        val def = live.scenario.unitDefinitions.getValue(bNow.typeId)
+                                        val bx = proj.x(bNow.position.x)
+                                        val by = proj.y(bNow.position.y)
+                                        val rad = (def.displayRadius * proj.scale).toFloat()
+                                        val barW = (rad * 2f).coerceIn(18f, 68f)
+                                        val halfW = maxOf(rad + 5.5f, barW * 0.5f) + 1.5f
+                                        // Full health bar outer border sits at [bx - barW/2 - 1, bx + barW/2 + 1] x [by + rad + 2.5, by + rad + 9.5]
+                                        val hpOuterBox = com.badlogic.gdx.math.Rectangle(
+                                            bx - barW * 0.5f - 1.5f,
+                                            by + rad + 2.5f,
+                                            barW + 3f,
+                                            7.5f,
+                                        )
+                                        val unitBox = com.badlogic.gdx.math.Rectangle(bx - halfW, by - rad - 5.5f, halfW * 2f, rad * 2f + 16f)
+                                        assertFalse(
+                                            westBounds.overlaps(unitBox),
+                                            "V03b guard ($scaleLabel): west landmark $westBounds overlapped selected builder+HP $unitBox",
+                                        )
+                                        val counterStageRect = assertNotNull(
+                                            screen.inGameScreen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest.entries
+                                                .firstOrNull { it.key.startsWith("scr:") }?.value,
+                                            "TOP_CENTER counter panel must be drawn ($scaleLabel)",
+                                        )
+                                        val stagePerWorldX = screen.viewport.worldWidth / screen.battlefieldWidth
+                                        val stagePerWorldY = screen.viewport.worldHeight / screen.battlefieldHeight
+                                        val counterBfRect = com.badlogic.gdx.math.Rectangle(
+                                            counterStageRect.x / stagePerWorldX,
+                                            counterStageRect.y / stagePerWorldY,
+                                            counterStageRect.width / stagePerWorldX,
+                                            counterStageRect.height / stagePerWorldY,
+                                        )
+                                        assertFalse(
+                                            counterBfRect.overlaps(hpOuterBox),
+                                            "V03c guard ($scaleLabel): TOP_CENTER counter $counterBfRect overlapped builder full HP outer border $hpOuterBox",
+                                        )
+                                        assertFalse(
+                                            counterBfRect.overlaps(unitBox),
+                                            "V03c guard ($scaleLabel): TOP_CENTER counter $counterBfRect overlapped selected builder+HP box $unitBox",
+                                        )
+                                        assertFalse(
+                                            westBounds.overlaps(counterBfRect),
+                                            "V03c guard ($scaleLabel): west landmark $westBounds overlapped TOP_CENTER counter $counterBfRect",
+                                        )
+                                    }
+
                                     val pane720 = screen.inGameScreen.hudActionPanel.scrollActor as ScrollPane
                                     pane720.layout()
                                     pane720.scrollY = 0f
                                     pane720.updateVisualScroll()
                                     shot("03a-unscrolled-builder-grid-default-first-page-720p.png")
+                                    assertWestLandmarkAndCounterClear("1.0x-unscrolled")
 
                                     val scrollTurretToBottomRow = {
                                         val pane = screen.inGameScreen.hudActionPanel.scrollActor as ScrollPane
@@ -563,42 +649,23 @@ class EngP041013R3VisualCaptureTest {
                                     }
                                     scrollTurretToBottomRow()
                                     shot("03a-scrolled-banner-avoids-landmark-and-builder-turret-row-720p.png")
-
-                                    // Programmatic verification of V03b at 1.0x: west landmark overlaps NEITHER banner NOR selected builder+HP bar!
-                                    fun assertWestLandmarkClear(scaleLabel: String) {
-                                        val westBounds = assertNotNull(
-                                            screen.inGameScreen.renderPipeline.worldTextOverlay.lastDrawnBoundsForTest.entries
-                                                .firstOrNull { it.key.contains("west", ignoreCase = true) }?.value,
-                                            "West landmark must be drawn ($scaleLabel)",
-                                        )
-                                        val bNow = live.observation.units.first { it.unitId == builder.unitId }
-                                        val def = live.scenario.unitDefinitions.getValue(bNow.typeId)
-                                        val bx = proj.x(bNow.position.x)
-                                        val by = proj.y(bNow.position.y)
-                                        val rad = (def.displayRadius * proj.scale).toFloat()
-                                        val halfW = maxOf(rad + 5.5f, (rad * 2f).coerceIn(18f, 68f) * 0.5f)
-                                        val unitBox = com.badlogic.gdx.math.Rectangle(bx - halfW, by - rad - 5.5f, halfW * 2f, rad * 2f + 15f)
-                                        assertFalse(
-                                            westBounds.overlaps(unitBox),
-                                            "V03b guard ($scaleLabel): west landmark $westBounds overlapped selected builder+HP $unitBox",
-                                        )
-                                    }
-                                    assertWestLandmarkClear("1.0x")
+                                    assertWestLandmarkAndCounterClear("1.0x-scrolled")
 
                                     // Switch to genuine 1.15x UI scale: capture BOTH unscrolled default first page AND scrolled turret row!
                                     screen.setUserScaleMultiplier(1.15f)
                                     proj.restoreCamera(MapCamera(Position(300.0, 360.0), 1.75))
                                     screen.inGameScreen.onHudDirty()
-                                    screen.render()
+                                    repeat(3) { screen.render() }
                                     val pane115 = screen.inGameScreen.hudActionPanel.scrollActor as ScrollPane
                                     pane115.layout()
                                     pane115.scrollY = 0f
                                     pane115.updateVisualScroll()
                                     shot("03b-unscrolled-builder-grid-default-first-page-115x.png")
+                                    assertWestLandmarkAndCounterClear("1.15x-unscrolled")
 
                                     scrollTurretToBottomRow()
                                     shot("03b-scrolled-banner-avoids-landmark-and-builder-turret-row-115x.png")
-                                    assertWestLandmarkClear("1.15x")
+                                    assertWestLandmarkAndCounterClear("1.15x-scrolled")
 
                                     screen.setUserScaleMultiplier(1.0f)
                                     frames = 0

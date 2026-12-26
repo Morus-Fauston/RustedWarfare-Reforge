@@ -19,6 +19,60 @@ import java.util.UUID
  *   encounters a secondary I/O failure, never deleting the last surviving copy in `finally`.
  */
 internal object ReplayArchiveTransactions {
+    private const val TXN_PREFIX: String = ".txn-"
+    private const val PENDING_MARKER_SUFFIX: String = "-pending.json"
+    private const val RECOVERY_MANIFEST_SUFFIX: String = "-recovery.json"
+
+    fun writePendingMarker(
+        dir: Path?,
+        txnId: String,
+        operation: String,
+        subject: String,
+    ): Path? {
+        if (dir == null) return null
+        Files.createDirectories(dir)
+        val marker = dir.resolve("$TXN_PREFIX$txnId$PENDING_MARKER_SUFFIX")
+        val payload = JsonObject()
+            .add("formatVersion", 1)
+            .add("transactionId", txnId)
+            .add("operation", operation)
+            .add("subject", subject)
+            .toString(Stringify.PLAIN)
+            .toByteArray(Charsets.UTF_8)
+        Files.write(marker, payload)
+        return marker
+    }
+
+    fun clearPendingMarker(marker: Path?) {
+        if (marker == null) return
+        runCatching { Files.deleteIfExists(marker) }
+    }
+
+    fun hasUnresolvedRecoveryState(root: Path, locksFile: Path): Boolean {
+        if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return false
+        val locksMissing = !Files.exists(locksFile, NOFOLLOW_LINKS)
+        return runCatching {
+            Files.newDirectoryStream(root).use { entries ->
+                for (entry in entries) {
+                    val name = entry.fileName.toString()
+                    if (name.startsWith(TXN_PREFIX) &&
+                        (name.endsWith(PENDING_MARKER_SUFFIX) || name.endsWith(RECOVERY_MANIFEST_SUFFIX))
+                    ) {
+                        return@use true
+                    }
+                    if (locksMissing && (
+                            (name.startsWith(TXN_PREFIX) && name.endsWith("oldlocks.tmp")) ||
+                                (name.startsWith(".bak-") && name.endsWith(".tmp"))
+                            )
+                    ) {
+                        return@use true
+                    }
+                }
+                false
+            }
+        }.getOrDefault(true)
+    }
+
     fun moveWithFallback(
         source: Path,
         target: Path,
@@ -38,6 +92,7 @@ internal object ReplayArchiveTransactions {
         target: Path,
         forceNonAtomic: Boolean = false,
         stepHook: ((String) -> Unit)? = null,
+        pendingMarkerDir: Path? = null,
         write: (Path) -> Unit,
     ): Path {
         Files.createDirectories(target.parent)
@@ -45,10 +100,14 @@ internal object ReplayArchiveTransactions {
         val tmp = target.resolveSibling(".pending-$txnId.tmp")
         val hadExisting = Files.isRegularFile(target, NOFOLLOW_LINKS)
         val existingBackup = target.resolveSibling(".bak-$txnId.tmp")
+        var pendingMarker: Path? = null
         var backedUpExisting = false
         var published = false
         try {
             write(tmp)
+            if (pendingMarkerDir != null && hadExisting) {
+                pendingMarker = writePendingMarker(pendingMarkerDir, txnId, "publish", target.toString())
+            }
             val out = if (!forceNonAtomic) {
                 try {
                     stepHook?.invoke("PUBLISH_COMMIT_TARGET")
@@ -72,26 +131,33 @@ internal object ReplayArchiveTransactions {
                 Files.move(tmp, target, REPLACE_EXISTING)
             }
             published = true
+            clearPendingMarker(pendingMarker)
             if (backedUpExisting) {
                 runCatching { Files.deleteIfExists(existingBackup) }
             }
             return out
         } catch (failure: Exception) {
             if (!published) {
+                var unrecoveredLock = false
                 if (backedUpExisting && !Files.exists(target, NOFOLLOW_LINKS)) {
                     val restoreRes = runCatching {
                         stepHook?.invoke("PUBLISH_RESTORE_EXISTING")
                         moveWithFallback(existingBackup, target, forceNonAtomic = forceNonAtomic)
                     }
                     if (restoreRes.isFailure) {
+                        unrecoveredLock = true
                         failure.addSuppressed(restoreRes.exceptionOrNull()!!)
                         writeRecoveryManifest(
                             dir = target.parent,
                             txnId = txnId,
                             operation = "publish",
                             unrecovered = mapOf(target.toString() to existingBackup.toString()),
+                            failure = failure,
                         )
                     }
+                }
+                if (!unrecoveredLock) {
+                    clearPendingMarker(pendingMarker)
                 }
                 if (Files.exists(target, NOFOLLOW_LINKS) || !backedUpExisting) {
                     runCatching { Files.deleteIfExists(tmp) }
@@ -112,9 +178,13 @@ internal object ReplayArchiveTransactions {
         val stagedSum = summaryFile.resolveSibling(".txn-$txnId-evict-sum.tmp")
         val hadMain = Files.exists(replayFile, NOFOLLOW_LINKS)
         val hadSummary = Files.exists(summaryFile, NOFOLLOW_LINKS)
+        var pendingMarker: Path? = null
         var mainStaged = false
         var sumStaged = false
         try {
+            if (hadMain || hadSummary) {
+                pendingMarker = writePendingMarker(replayFile.parent, txnId, "evict", replayFile.toString())
+            }
             if (hadMain) {
                 if (!Files.isRegularFile(replayFile, NOFOLLOW_LINKS)) {
                     throw IOException("Refusing to evict non-regular replay path: $replayFile")
@@ -152,13 +222,16 @@ internal object ReplayArchiveTransactions {
                 }
             }
             if (unrecovered.isNotEmpty()) {
-                writeRecoveryManifest(replayFile.parent, txnId, "evict", unrecovered)
+                writeRecoveryManifest(replayFile.parent, txnId, "evict", unrecovered, failure)
+            } else {
+                clearPendingMarker(pendingMarker)
             }
             throw failure
         }
-        // Both main and summary successfully staged: safe to purge staged files.
+        // Both main and summary successfully staged: safe to purge staged files and pending marker.
         if (mainStaged) runCatching { Files.deleteIfExists(stagedMain) }
         if (sumStaged) runCatching { Files.deleteIfExists(stagedSum) }
+        clearPendingMarker(pendingMarker)
     }
 
     fun writeRecoveryManifest(
@@ -166,9 +239,10 @@ internal object ReplayArchiveTransactions {
         txnId: String,
         operation: String,
         unrecovered: Map<String, String>,
+        failure: Throwable? = null,
     ) {
         if (dir == null || unrecovered.isEmpty()) return
-        runCatching {
+        try {
             Files.createDirectories(dir)
             val backupsObj = JsonObject()
             for ((orig, backup) in unrecovered) {
@@ -179,8 +253,14 @@ internal object ReplayArchiveTransactions {
                 .add("transactionId", txnId)
                 .add("operation", operation)
                 .add("survivingBackups", backupsObj)
-            val manifestPath = dir.resolve(".txn-$txnId-recovery.json")
+            val manifestPath = dir.resolve("$TXN_PREFIX$txnId$RECOVERY_MANIFEST_SUFFIX")
             Files.write(manifestPath, root.toString(Stringify.FORMATTED).toByteArray(Charsets.UTF_8))
+        } catch (manifestErr: Exception) {
+            if (failure != null) {
+                failure.addSuppressed(manifestErr)
+            } else {
+                throw manifestErr
+            }
         }
     }
 }

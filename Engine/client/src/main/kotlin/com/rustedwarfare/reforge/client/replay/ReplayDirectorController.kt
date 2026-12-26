@@ -35,6 +35,7 @@ internal class ReplayDirectorController {
     private var boundHeader: ReplayHeader? = null
     private var boundContentDigest: String? = null
     private var boundValidWorlds: Set<String>? = null
+    private var boundFirstSeekStep: Long = 0L
     var followEnabled: Boolean = false
         private set
     var drawerOpen: Boolean = false
@@ -58,6 +59,7 @@ internal class ReplayDirectorController {
         boundHeader = null
         boundContentDigest = null
         boundValidWorlds = null
+        boundFirstSeekStep = 0L
         followEnabled = false
         drawerOpen = false
         cinemaModeEnabled = false
@@ -70,11 +72,15 @@ internal class ReplayDirectorController {
     fun bindForReplay(replayFile: Path?, replayFingerprint: String?) {
         reset()
         activeReplayFile = replayFile
+        val resolvedFirstSeekStep = replayFile?.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+            ?.let { runCatching { ReplayArchive.load(it).firstSeekStep }.getOrNull() }
+            ?: 0L
+        boundFirstSeekStep = resolvedFirstSeekStep
         if (replayFile != null && ReplayArchive.existingSidecarCamPath(replayFile) != null) {
             val loaded = runCatching {
                 ReplayDirectorTrack.loadSidecar(replayFile).also {
                     if (Files.isRegularFile(replayFile, NOFOLLOW_LINKS)) {
-                        it.validateAgainstReplay(replayFile)
+                        it.validateAgainstReplay(replayFile, firstSeekStep = resolvedFirstSeekStep)
                     }
                 }
             }
@@ -96,6 +102,7 @@ internal class ReplayDirectorController {
         replayHeader: ReplayHeader,
         validWorldIds: Set<String>? = null,
         replayContentDigest: String? = null,
+        firstSeekStep: Long? = null,
     ) {
         reset()
         activeReplayFile = replayFile
@@ -105,6 +112,11 @@ internal class ReplayDirectorController {
             ?: replayFile?.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }
                 ?.let { runCatching { ReplayTape.contentDigestSha256(it) }.getOrNull() }
         boundContentDigest = resolvedDigest
+        val resolvedFirstSeekStep = firstSeekStep
+            ?: replayFile?.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+                ?.let { runCatching { ReplayArchive.load(it).firstSeekStep }.getOrNull() }
+            ?: 0L
+        boundFirstSeekStep = resolvedFirstSeekStep
         val defaultEmpty = ReplayDirectorTrack(
             replayFingerprint = resolvedDigest?.let { ReplayDirectorTrack.pairingFingerprint(replayHeader, it) },
             mapContentHash = replayHeader.terrainHash,
@@ -113,7 +125,13 @@ internal class ReplayDirectorController {
         if (replayFile != null && ReplayArchive.existingSidecarCamPath(replayFile) != null) {
             val loaded = runCatching {
                 ReplayDirectorTrack.loadSidecar(replayFile).also {
-                    it.validateAgainstReplay(replayFile, replayHeader, validWorldIds, resolvedDigest)
+                    it.validateAgainstReplay(
+                        replayFile = replayFile,
+                        header = replayHeader,
+                        knownWorldIds = validWorldIds,
+                        replayContentDigest = resolvedDigest,
+                        firstSeekStep = resolvedFirstSeekStep,
+                    )
                 }
             }
             if (loaded.isSuccess) {
@@ -205,7 +223,7 @@ internal class ReplayDirectorController {
     fun recordCurrentKeyframe(session: SandboxSession, projection: MapProjection): DirectorKeyframe? {
         val step = currentStepOf(session)
         val maxAllowedStep = boundHeader?.lastStep ?: track.replayLastStep
-        if (maxAllowedStep != null && step > maxAllowedStep) {
+        if (step < boundFirstSeekStep || (maxAllowedStep != null && step > maxAllowedStep)) {
             statusNotice = UiStrings.get("director.unsavedError")
             return null
         }

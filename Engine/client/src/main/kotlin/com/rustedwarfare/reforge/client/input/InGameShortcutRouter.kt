@@ -99,6 +99,7 @@ internal class InGameShortcutRouter(
 ) {
     private val modifierSuppressedKeys = HashSet<Int>()
     private val panSuppressedKeys = HashSet<Int>()
+    private val activeModifierPanChords = HashMap<Int, KeyChord>()
     private var debugHoldKeycode: Int = KeyChord.UNBOUND_KEYCODE
     private var f3Held = false
     private var f3ComboUsed = false
@@ -112,9 +113,12 @@ internal class InGameShortcutRouter(
 
     fun isPanKeySuppressed(keycode: Int): Boolean = keycode in panSuppressedKeys
 
+    fun lockedPanChordForKey(keycode: Int): KeyChord? = activeModifierPanChords[keycode]
+
     fun resetKeyState() {
         modifierSuppressedKeys.clear()
         panSuppressedKeys.clear()
+        activeModifierPanChords.clear()
         debugHoldKeycode = KeyChord.UNBOUND_KEYCODE
         f3Held = false
         f3ComboUsed = false
@@ -240,16 +244,18 @@ internal class InGameShortcutRouter(
                 keycode != Input.Keys.ESCAPE && keycode != Input.Keys.BACK
             ) {
                 modifierSuppressedKeys.add(keycode)
-                if (!InGameHotkeyRegistry.isKeyActiveForCameraPan(
-                        keycode = keycode,
-                        keyBindings = bindings,
-                        ctrl = ctrlPressed,
-                        shift = shiftPressed,
-                        alt = altPressed,
-                        suppressReplayBoundKeys = isReplay,
-                    )
-                ) {
+                val activePanChord = InGameHotkeyRegistry.resolveActiveCameraPanChord(
+                    keycode = keycode,
+                    keyBindings = bindings,
+                    ctrl = ctrlPressed,
+                    shift = shiftPressed,
+                    alt = altPressed,
+                    suppressReplayBoundKeys = isReplay,
+                )
+                if (activePanChord == null) {
                     panSuppressedKeys.add(keycode)
+                } else if (activePanChord.ctrl || activePanChord.shift || activePanChord.alt) {
+                    activeModifierPanChords[keycode] = activePanChord
                 }
             }
             val canRouteMatchHotkeys = !host.commandConsoleOpen &&
@@ -520,6 +526,20 @@ internal class InGameShortcutRouter(
         override fun keyUp(keycode: Int): Boolean {
             modifierSuppressedKeys.remove(keycode)
             panSuppressedKeys.remove(keycode)
+            activeModifierPanChords.remove(keycode)
+            if (keycode in InGameHotkeyRegistry.reservedModifierKeys && activeModifierPanChords.isNotEmpty()) {
+                val ctrlNow = ctrlPressedProvider() && keycode != Input.Keys.CONTROL_LEFT && keycode != Input.Keys.CONTROL_RIGHT
+                val shiftNow = shiftPressedProvider() && keycode != Input.Keys.SHIFT_LEFT && keycode != Input.Keys.SHIFT_RIGHT
+                val altNow = altPressedProvider() && keycode != Input.Keys.ALT_LEFT && keycode != Input.Keys.ALT_RIGHT
+                val it = activeModifierPanChords.entries.iterator()
+                while (it.hasNext()) {
+                    val (primaryKey, lockedChord) = it.next()
+                    if (!lockedChord.matches(primaryKey, ctrlNow, shiftNow, altNow, ignoreOptionalShift = false, ignoreOptionalAlt = false)) {
+                        panSuppressedKeys.add(primaryKey)
+                        it.remove()
+                    }
+                }
+            }
             if (HudSandboxConsole.isConsoleOpenKey(keycode)) {
                 swallowNextSlashTyped = false
             }

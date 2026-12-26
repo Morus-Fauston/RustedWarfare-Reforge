@@ -128,6 +128,12 @@ internal class InGameHudOverlay(
     internal val spectatorScoreboardBottomY: Float?
         get() = spectatorChrome.scoreboardBottomY(snapshot)
 
+    internal val spectatorScoreboardRect: Rectangle
+        get() = spectatorChrome.scoreboardRect
+
+    internal val spectatorPerspectiveBarRect: Rectangle
+        get() = spectatorChrome.perspectiveBarRect
+
     internal var isSpectatorScoreboardCollapsed: Boolean
         get() = spectatorChrome.scoreboardCollapsed
         set(value) {

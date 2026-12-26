@@ -23,7 +23,6 @@ private const val REPLAY_SHARE_SUFFIX = ".rwrereplay"
 private const val CAM_SIDECAR_SUFFIX = ".cam.json"
 private const val MAX_CAM_SIDECAR_BYTES = 4L * 1024L * 1024L
 private const val MAX_SHARE_STEM_CHARS = 64
-private const val MAX_ACCEPTED_SHARE_STEM_CHARS = 80
 private val RESERVED_SHARE_WINDOWS_STEMS = setOf(
     "CON", "PRN", "AUX", "NUL",
     "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
@@ -38,7 +37,7 @@ private fun isAllowedShareStemChar(ch: Char): Boolean =
         (ch.code >= 0x80 && !ch.isISOControl() && Character.isLetterOrDigit(ch))
 
 private fun isValidSharedStem(stem: String): Boolean {
-    if (stem.isEmpty() || stem.length > MAX_ACCEPTED_SHARE_STEM_CHARS) return false
+    if (stem.isEmpty() || stem.length > MAX_SHARE_STEM_CHARS) return false
     if (stem.startsWith('.') || stem.endsWith('.') || stem.startsWith(' ') || stem.endsWith(' ')) return false
     if (stem.contains("..")) return false
     if (stem.uppercase(java.util.Locale.ROOT) in RESERVED_SHARE_WINDOWS_STEMS) return false
@@ -75,12 +74,12 @@ private fun sanitizeSharedStem(rawName: String, suffix: String): String {
 }
 
 internal fun isReplayShareName(name: String): Boolean {
-    if (!name.endsWith(REPLAY_SHARE_SUFFIX) || name.length > MAX_ACCEPTED_SHARE_STEM_CHARS + REPLAY_SHARE_SUFFIX.length) return false
+    if (!name.endsWith(REPLAY_SHARE_SUFFIX) || name.length > MAX_SHARE_STEM_CHARS + REPLAY_SHARE_SUFFIX.length) return false
     return isValidSharedStem(name.dropLast(REPLAY_SHARE_SUFFIX.length))
 }
 
 internal fun isCamSidecarShareName(name: String): Boolean {
-    if (!name.endsWith(CAM_SIDECAR_SUFFIX) || name.length > MAX_ACCEPTED_SHARE_STEM_CHARS + CAM_SIDECAR_SUFFIX.length) return false
+    if (!name.endsWith(CAM_SIDECAR_SUFFIX) || name.length > MAX_SHARE_STEM_CHARS + CAM_SIDECAR_SUFFIX.length) return false
     return isValidSharedStem(name.dropLast(CAM_SIDECAR_SUFFIX.length))
 }
 

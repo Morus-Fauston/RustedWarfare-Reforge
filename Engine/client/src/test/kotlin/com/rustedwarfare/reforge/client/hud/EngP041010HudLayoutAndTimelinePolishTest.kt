@@ -803,6 +803,113 @@ class EngP041010HudLayoutAndTimelinePolishTest {
                     "V03b failed at stageW=$stageW: landmark $placed overlapped selected builder & health bar $selectedBuilderBox",
                 )
             }
+
+            // 3) V03c: TOP_CENTER counter panel avoids full selected-builder health bar outer border at BOTH 720p (1.0x) & 1.15x UI scale!
+            val screenTextOverlay = HudScreenTextOverlay()
+            for ((stageW, stageH, bannerOffset, unitHealthRect) in listOf(
+                // 720p (1.0x stage = 1280x720)
+                listOf(1280f, 720f, 44f, com.badlogic.gdx.math.Rectangle(344f, 540f, 58f, 54f)),
+                // 1.15x UI scale (stage = 1113.04 x 626.09) where nominal TOP_CENTER bottom-left grazed health bar right tip
+                listOf(1113.04f, 626.09f, 44f, com.badlogic.gdx.math.Rectangle(296f, 428f, 54f, 52f)),
+            )) {
+                val sw = stageW as Float
+                val sh = stageH as Float
+                val bo = bannerOffset as Float
+                val uRect = unitHealthRect as com.badlogic.gdx.math.Rectangle
+                screenTextOverlay.reset()
+                screenTextOverlay.sync(
+                    objectives = listOf(
+                        ObjectiveEntry("obj_west", ObjectiveStatus.ACTIVE, "经西翼传送带进入地下掩体", RichTextParser.parseLenient("经西翼传送带进入地下掩体")),
+                    ),
+                    screenTexts = listOf(
+                        ScreenTextObservation(
+                            id = "dual_front_counter",
+                            anchor = ScreenTextAnchor.TOP_CENTER,
+                            text = "双界前线 · 跨图传送计数: 0",
+                            spans = RichTextParser.parseLenient("双界前线 · 跨图传送计数: 0"),
+                            colorRgb = 0x5CE0E8,
+                        ),
+                    ),
+                )
+                screenTextOverlay.beginBattlefieldObstacleSync()
+                screenTextOverlay.addBattlefieldObstacleStage(uRect.x, uRect.y, uRect.width, uRect.height)
+                batch.begin()
+                screenTextOverlay.draw(
+                    batch = batch,
+                    white = skin.getRegion("white"),
+                    bodyFont = font,
+                    boldFont = font,
+                    theme = UiTheme.DEFAULT,
+                    stageWidth = sw,
+                    stageHeight = sh,
+                    safeInsets = DisplaySafeInsets.ZERO,
+                    isMultiWorld = true,
+                    activeBannerHeightOffset = bo,
+                    parentAlpha = 1f,
+                )
+                batch.end()
+                val counterRect = assertNotNull(screenTextOverlay.lastPlacedRectsForTest["scr:dual_front_counter"])
+                val objRect = assertNotNull(screenTextOverlay.lastPlacedRectsForTest["obj:obj_west"])
+                assertFalse(
+                    counterRect.overlaps(uRect),
+                    "V03c failed at stage=${sw}x$sh: TOP_CENTER counter $counterRect overlapped selected unit/health bar $uRect",
+                )
+                assertFalse(
+                    counterRect.overlaps(objRect),
+                    "V03c failed at stage=${sw}x$sh: TOP_CENTER counter $counterRect overlapped TOP_LEFT objective $objRect",
+                )
+                val sidebarLeft = sw - UiTokens.SIDEBAR_WIDTH.coerceAtMost(sw * 0.34f)
+                assertTrue(
+                    counterRect.x >= 14f && counterRect.x + counterRect.width <= sidebarLeft - 14f,
+                    "V03c failed at stage=${sw}x$sh: TOP_CENTER counter $counterRect escaped battlefield clearance [14, ${sidebarLeft - 14f}]",
+                )
+            }
+
+            // 4) A04: Bottom replay bar 300px below anchor MUST NOT hijack Priority-1 UP placement; landmark stays closely paired to anchor!
+            val projA04 = MapProjection(2000.0, 2000.0, MapArea(0.0, 0.0, 1280.0, 720.0), fillViewport = true, overscrollFence = true)
+            projA04.updateViewportMetrics(1280.0, 720.0, rightInset = 240.0)
+            projA04.setCamera(Position(1000.0, 1000.0), 1.0)
+            val safeA04 = com.badlogic.gdx.math.Rectangle(6f, 6f, 1028f, 708f)
+            val topObjA04 = com.badlogic.gdx.math.Rectangle(14f, 520f, 220f, 34f)
+            val bottomReplayBarA04 = com.badlogic.gdx.math.Rectangle(0f, 0f, 1040f, 76f)
+            val westAnchorWorld = assertNotNull(projA04.toWorld(270.0, 500.0))
+            val westSignA04 = WorldTextObservation(
+                id = "sign_west_a04",
+                position = westAnchorWorld,
+                text = "西翼传送带 <-> 地下掩体",
+                spans = RichTextParser.parseLenient("西翼传送带 <-> 地下掩体"),
+                visibility = WorldTextVisibility.ALWAYS,
+                colorRgb = 0x5CE0E8,
+                scale = 1.0,
+                offsetY = 18.0,
+            )
+            batch.begin()
+            worldRenderer.draw(
+                batch = batch,
+                white = skin.getRegion("white"),
+                bodyFont = font,
+                boldFont = font,
+                projection = projA04,
+                theme = UiTheme.DEFAULT,
+                worldTexts = listOf(westSignA04),
+                battlefieldWidth = 1280f,
+                battlefieldHeight = 720f,
+                safeBattlefieldBounds = safeA04,
+                hudObstacleRects = listOf(topObjA04, bottomReplayBarA04),
+            )
+            batch.end()
+            val placedA04 = assertNotNull(worldRenderer.lastDrawnBoundsForTest["sign_west_a04"])
+            val anchorScreenX = projA04.x(westAnchorWorld.x)
+            val anchorScreenY = projA04.y(westAnchorWorld.y)
+            val nearX = anchorScreenX.coerceIn(placedA04.x, placedA04.x + placedA04.width)
+            val nearY = anchorScreenY.coerceIn(placedA04.y, placedA04.y + placedA04.height)
+            val edgeDist = kotlin.math.hypot(anchorScreenX - nearX, anchorScreenY - nearY)
+            assertTrue(
+                edgeDist <= 48f,
+                "A04 failed: landmark $placedA04 drifted ${edgeDist}px from anchor ($anchorScreenX,$anchorScreenY) instead of staying tightly paired",
+            )
+            assertFalse(placedA04.overlaps(topObjA04))
+            assertFalse(placedA04.overlaps(bottomReplayBarA04))
         } finally {
             skin.dispose()
             font.dispose()

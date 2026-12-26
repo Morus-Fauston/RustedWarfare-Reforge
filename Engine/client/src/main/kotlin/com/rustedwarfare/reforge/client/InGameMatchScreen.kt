@@ -481,6 +481,7 @@ internal class InGameMatchScreen(
             },
             onCameraPanned = { mapInput.refreshDragOverlayAfterCameraChange() },
             isPanKeySuppressed = shortcutRouter::isPanKeySuppressed,
+            lockedPanChordForKey = shortcutRouter::lockedPanChordForKey,
             onHudDirty = onHudDirty,
         )
     }

@@ -180,6 +180,7 @@ internal class ReplayDirectorTrack(
         header: ReplayHeader? = null,
         knownWorldIds: Set<String>? = null,
         replayContentDigest: String? = null,
+        firstSeekStep: Long? = null,
     ) {
         require(!replayFingerprint.isNullOrBlank()) {
             "Director sidecar is missing required replayFingerprint"
@@ -201,12 +202,21 @@ internal class ReplayDirectorTrack(
         require(replayFingerprint == pairingFingerprint(resolvedHeader, resolvedDigest)) {
             "Director sidecar replayFingerprint does not match target replay content"
         }
+        val loadedTape = if (knownWorldIds == null || firstSeekStep == null) {
+            ReplayArchive.load(replayFile)
+        } else {
+            null
+        }
+        val resolvedFirstSeekStep = firstSeekStep ?: loadedTape!!.firstSeekStep
+        require(resolvedFirstSeekStep in 0L..resolvedHeader.lastStep) {
+            "Invalid replay playable range $resolvedFirstSeekStep..${resolvedHeader.lastStep}"
+        }
         for (kf in keyframes) {
-            require(kf.stepIndex in 0L..resolvedHeader.lastStep) {
-                "Director keyframe step ${kf.stepIndex} exceeds replay lastStep ${resolvedHeader.lastStep}"
+            require(kf.stepIndex in resolvedFirstSeekStep..resolvedHeader.lastStep) {
+                "Director keyframe step ${kf.stepIndex} outside playable range $resolvedFirstSeekStep..${resolvedHeader.lastStep}"
             }
         }
-        val validWorlds = knownWorldIds ?: ReplayArchive.load(replayFile).inspectWorldIds()
+        val validWorlds = knownWorldIds ?: loadedTape!!.inspectWorldIds()
         for (kf in keyframes) {
             require(kf.worldId in validWorlds) {
                 "Director keyframe references unknown worldId '${kf.worldId}' (valid: $validWorlds)"
@@ -593,21 +603,22 @@ internal class ReplayDirectorTrack(
         private fun requireStrictLong(obj: JsonObject, field: String): Long {
             val raw = obj.get(field) ?: throw IllegalArgumentException("Missing '$field' in .cam.json")
             require(raw.isNumber) { "Field '$field' in .cam.json must be an integer number" }
+            val text = raw.toString().trim()
+            val parsedLong = text.toLongOrNull()
+            if (parsedLong != null) return parsedLong
             val d = raw.asDouble()
             val l = raw.asLong()
-            require(d.isFinite() && d == l.toDouble()) { "Field '$field' in .cam.json must be an exact integer" }
+            require(d.isFinite() && d == l.toDouble() && kotlin.math.abs(d) <= 9_007_199_254_740_992.0) {
+                "Field '$field' in .cam.json must be an exact integer"
+            }
             return l
         }
 
         private fun requireStrictOptionalLong(obj: JsonObject, field: String): Long? {
             val raw = obj.get(field) ?: return null
             if (raw.isNull) return null
-            require(raw.isNumber) { "Field '$field' in .cam.json must be an integer number" }
-            val d = raw.asDouble()
-            val l = raw.asLong()
-            require(d.isFinite() && d == l.toDouble() && l >= 0L) {
-                "Field '$field' in .cam.json must be a non-negative integer"
-            }
+            val l = requireStrictLong(obj, field)
+            require(l >= 0L) { "Field '$field' in .cam.json must be a non-negative integer" }
             return l
         }
 
@@ -628,8 +639,8 @@ internal class ReplayDirectorTrack(
             }
             require(parsedRoot.isObject) { "Root of .cam.json must be a JSON object" }
             val obj = parsedRoot.asObject()
-            val ver = requireStrictLong(obj, "formatVersion").toInt()
-            require(ver == CURRENT_FORMAT_VERSION) { "Unsupported .cam.json formatVersion: $ver" }
+            val verLong = requireStrictLong(obj, "formatVersion")
+            require(verLong == CURRENT_FORMAT_VERSION.toLong()) { "Unsupported .cam.json formatVersion: $verLong" }
             val fp = requireStrictOptionalString(obj, "replayFingerprint")
             val mapHash = requireStrictOptionalString(obj, "mapContentHash")
             val lastStep = requireStrictOptionalLong(obj, "replayLastStep")
@@ -658,7 +669,7 @@ internal class ReplayDirectorTrack(
                 val mode = DirectorTransitionMode.fromWire(rawMode)
                 frames.add(DirectorKeyframe(step, wid, x, y, zoom, mode))
             }
-            return ReplayDirectorTrack(ver, fp, frames, mapHash, lastStep)
+            return ReplayDirectorTrack(verLong.toInt(), fp, frames, mapHash, lastStep)
         }
 
         fun loadSidecar(replayFile: Path): ReplayDirectorTrack {
