@@ -43,6 +43,7 @@ internal class HudReplayControlBar(
     private val onJumpRelativeSeconds: (Int) -> Unit,
     private val onScrubEnded: (Long) -> Unit,
     private val onDebouncedSeekApplied: () -> Unit = {},
+    private val onDebouncedSeek: ((Long) -> Unit)? = null,
     private val onCyclePerspective: (reverse: Boolean) -> Unit,
     private val onToggleTimelineChart: (() -> Unit)? = null,
     private val isTimelineChartOpen: () -> Boolean = { false },
@@ -197,9 +198,18 @@ internal class HudReplayControlBar(
         super.act(delta)
         if (!visibleBar) return
         val session = activeSession ?: return
-        val result = session.pollReplayScrubDebounce(clockMillis())
-        if (result != null) {
-            onDebouncedSeekApplied()
+        val nowMs = clockMillis()
+        if (onDebouncedSeek != null) {
+            onDebouncedSeek.invoke(nowMs)
+            return
+        }
+        try {
+            val result = session.pollReplayScrubDebounce(nowMs)
+            if (result != null) {
+                onDebouncedSeekApplied()
+            }
+        } catch (_: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+            cancelActivePresses()
         }
     }
 

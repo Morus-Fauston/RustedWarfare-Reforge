@@ -174,6 +174,9 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 pendingSession.onReplaySeeked = {
                     screen.onHudDirty()
                 }
+                pendingSession.onSoundBaselineRebind = { baseline ->
+                    screen.sounds?.rebindBaseline(baseline)
+                }
                 screen.scriptedCamera = camera
                 screen.sounds = pendingSounds
                 screen.suspendedCamera = null

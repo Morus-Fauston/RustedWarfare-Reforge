@@ -32,7 +32,16 @@ class ReplayHeader internal constructor(
     val hasEmbeddedMap: Boolean = false,
 ) {
     val simulationSeconds: Double get() = (lastStep + 1L).coerceAtLeast(0L) / 60.0
+    val hasLaunch: Boolean get() = launch.isNotEmpty()
     fun <T> readLaunch(read: CheckpointReader.() -> T): T? = if (launch.isEmpty()) null else launch.unpack(read)
+    fun matches(map: MapDefinition): Boolean = replayMapHash(map) == terrainHash
+    fun matches(pkg: LoadedMapPackage): Boolean = replayMapPackageHash(pkg) == terrainHash
+    fun matches(scenario: Scenario): Boolean = replayScenarioMapHash(scenario) == terrainHash
+
+    companion object {
+        fun terrainHashOf(map: MapDefinition): String = replayMapHash(map)
+        fun terrainHashOf(pkg: LoadedMapPackage): String = replayMapPackageHash(pkg)
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -172,6 +181,50 @@ class ReplayTape internal constructor(
     fun commandSteps(kind: String) = frames.filter { it.kind == kind }.map { it.step }
     fun <T> readLaunch(read: CheckpointReader.() -> T): T? = if (launch.isEmpty()) null else launch.unpack(read)
 
+    /**
+     * Extracts the authoritative set of sub-world IDs declared by this replay without requiring
+     * external map files or full world simulation.
+     */
+    fun inspectWorldIds(): Set<String> = checkedReplay {
+        if (embedded.isNotEmpty() && EmbeddedTerrain.isStrippedMapPackage(embedded)) {
+            val pkg = embeddedMapPackage()
+            if (pkg != null && pkg.worlds.isNotEmpty()) {
+                return@checkedReplay pkg.worlds.mapTo(LinkedHashSet()) { it.id }
+            }
+        }
+        if (initial.isNotEmpty()) {
+            DataInputStream(initial.inputStream()).use { data ->
+                val reader = CheckpointReader(data)
+                reader.int().also { require(it > 0) }
+                return@checkedReplay extractScenarioWorldIdsFromStream(reader)
+            }
+        }
+        val firstAnchor = anchors.firstOrNull()
+        if (firstAnchor != null) {
+            val (_, payload) = SaveEnvelope.verify(
+                firstAnchor.save.inputStream(),
+                firstAnchor.save.size.toLong(),
+                "slot-1",
+                true,
+            )
+            DataInputStream(java.util.zip.GZIPInputStream(requireNotNull(payload).inputStream()).buffered()).use { data ->
+                val reader = CheckpointReader(data)
+                reader.int().also { require(it > 0) }
+                // Skip KinematicsExperimentConfig + trafficSeparationEnabled before writeScenario
+                reader.boolean()
+                reader.int()
+                reader.boolean()
+                reader.boolean()
+                reader.int()
+                reader.boolean()
+                reader.int()
+                reader.boolean()
+                return@checkedReplay extractScenarioWorldIdsFromStream(reader)
+            }
+        }
+        linkedSetOf(Scenario.DEFAULT_SUB_WORLD_ID)
+    }
+
     fun encode(): ByteArray {
         val body = packet {
             long(MAGIC)
@@ -207,6 +260,50 @@ class ReplayTape internal constructor(
 
     companion object {
         const val FORMAT = 2
+
+        private fun extractScenarioWorldIdsFromStream(r: CheckpointReader): Set<String> {
+            r.string() // scenarioId
+            r.string() // primary map digest
+            r.list { r.string() } // unitDefinitions keys
+            r.list {
+                r.string()
+                r.int()
+                if (r.boolean()) r.string()
+            }
+            r.list {
+                r.string(); r.string(); r.string()
+                r.double(); r.double()
+                r.double(); r.double()
+                r.list { r.double(); r.double() }
+                if (r.boolean()) r.string()
+                if (r.boolean()) r.boolean()
+                r.map { r.int() to r.string() }
+                repeat(5) { r.boolean() }
+                if (r.boolean()) r.string()
+            }
+            repeat(8) { r.string() } // CoordinateModel
+            repeat(4) { r.string() } // TimeModel
+            if (r.boolean()) { r.double(); r.double() } // MovementContract
+            if (r.boolean()) { r.int(); r.int(); r.boolean(); r.boolean() } // KnowledgeRules
+            if (r.boolean()) {
+                r.int(); r.int()
+                r.map { r.string() to r.long() }
+                r.long()
+            } // CombatContract
+            if (r.boolean()) { r.map { r.string() to r.long() } } // EconomyContract
+            if (r.boolean()) { r.map { r.string() to r.long() } } // MaintenanceContract
+            r.boolean() // nukesEnabled
+            if (r.boolean()) { r.int(); r.float() } // MatchRulesContract
+            val defaultWorldId = r.string().also { require(it.isNotBlank()) }
+            val subWorldIds = r.list {
+                val wid = r.string().also { require(it.isNotBlank()) }
+                r.boolean()
+                if (r.boolean()) r.string()
+                r.string()
+                wid
+            }
+            return if (subWorldIds.isEmpty()) linkedSetOf(defaultWorldId) else LinkedHashSet(subWorldIds)
+        }
 
         /**
          * Reads ONLY the leading metadata header (`MAGIC`, `FORMAT`, `ReplayIdentity`, `terrainHash`,

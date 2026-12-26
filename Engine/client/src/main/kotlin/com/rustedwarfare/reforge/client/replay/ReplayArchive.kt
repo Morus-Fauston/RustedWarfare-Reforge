@@ -20,6 +20,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -44,13 +45,14 @@ internal data class ReplayListEntry(
     val isLocked: Boolean,
     val hasCamSidecar: Boolean,
     val isUserPreserved: Boolean,
+    val mapDisplayName: String? = null,
 )
 
 /**
  * Tiered replay archive managing the auto-recorded rolling pool (default `20` matches) and the
  * user-preserved library (renamed, externally imported, manually locked, or accompanied by a
- * `<base>.cam.json` director sidecar — 100% exempt from rolling eviction) with atomic sidecar
- * synchronization (`ENG-P041-001` / `ADR-031 §8`).
+ * `<base>.cam.json` director sidecar — 100% exempt from rolling eviction) with same-volume
+ * transactional multi-file synchronization.
  */
 internal class ReplayArchive(
     private val diagnostics: Path,
@@ -61,10 +63,25 @@ internal class ReplayArchive(
         require(autoRetentionLimit > 0)
     }
 
+    internal data class RetentionMetadata(
+        val locked: LinkedHashSet<String>,
+        val preserved: LinkedHashSet<String>,
+        val corrupted: Boolean,
+    )
+
     internal val root: Path = diagnostics.resolveSibling("replays")
     internal val exportsDir: Path = diagnostics.resolveSibling("replay-exports")
     private val locksFile: Path = root.resolve("replay-locks.json")
     private val autoPattern = Regex("[0-9]{13}-[0-9a-f-]{36}[.]rwrereplay")
+
+    internal var transactionStepHookForTest: ((String) -> Unit)? = null
+
+    private fun invokeStepHook(step: String) {
+        transactionStepHookForTest?.invoke(step)
+    }
+
+    val isLockMetadataCorrupted: Boolean
+        get() = readRetentionMetadata().corrupted
 
     private fun history(): List<Path> {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return emptyList()
@@ -74,8 +91,14 @@ internal class ReplayArchive(
         }
     }
 
-    internal fun summary(file: Path): Path =
-        diagnostics.resolve(stripReplaySuffix(file.fileName.toString()) + SUMMARY_SUFFIX)
+    internal fun summary(file: Path): Path {
+        val stem = stripReplaySuffix(file.fileName.toString())
+        if (isImported(file)) {
+            val slotDir = file.toAbsolutePath().normalize().parent.fileName.toString()
+            return diagnostics.resolve(IMPORTED_SUMMARY_SLOTS_DIR).resolve(slotDir).resolve(stem + SUMMARY_SUFFIX)
+        }
+        return diagnostics.resolve(stem + SUMMARY_SUFFIX)
+    }
 
     private fun lockKey(file: Path): String {
         val normRoot = root.toAbsolutePath().normalize()
@@ -84,41 +107,85 @@ internal class ReplayArchive(
         return normRoot.relativize(normFile).toString().replace('\\', '/')
     }
 
-    private fun readLockedKeys(): MutableSet<String> {
-        if (!Files.isRegularFile(locksFile, NOFOLLOW_LINKS)) return LinkedHashSet()
+    internal fun readRetentionMetadata(): RetentionMetadata {
+        if (!Files.exists(locksFile, NOFOLLOW_LINKS)) {
+            return RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = false)
+        }
+        if (!Files.isRegularFile(locksFile, NOFOLLOW_LINKS)) {
+            return RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = true)
+        }
         return runCatching {
             val text = String(Files.readAllBytes(locksFile), Charsets.UTF_8)
-            val parsed = JsonValue.readJSON(text).asObject()
-            val arr = parsed.get("locked")?.asArray() ?: return@runCatching LinkedHashSet()
-            val out = LinkedHashSet<String>(arr.size())
-            for (v in arr) {
-                if (v.isString && v.asString().isNotBlank()) out.add(v.asString())
+            val rootVal = JsonValue.readJSON(text)
+            require(rootVal.isObject) { "Retention metadata root must be a JSON object" }
+            val parsed = rootVal.asObject()
+            val verVal = parsed.get("formatVersion")
+            require(verVal != null && verVal.isNumber && verVal.asInt() == 1) {
+                "Unsupported retention metadata formatVersion"
             }
-            out
-        }.getOrElse { LinkedHashSet() }
+            val lockedVal = parsed.get("locked")
+            require(lockedVal != null && lockedVal.isArray) { "Missing or invalid 'locked' array" }
+            val lockedArr = lockedVal.asArray()
+            val lockedSet = LinkedHashSet<String>(lockedArr.size())
+            for (v in lockedArr) {
+                require(v.isString && v.asString().isNotBlank()) { "Invalid entry in 'locked'" }
+                lockedSet.add(v.asString())
+            }
+            val preservedSet = LinkedHashSet<String>()
+            val preservedVal = parsed.get("preserved")
+            if (preservedVal != null) {
+                require(preservedVal.isArray) { "Invalid 'preserved' array" }
+                for (v in preservedVal.asArray()) {
+                    require(v.isString && v.asString().isNotBlank()) { "Invalid entry in 'preserved'" }
+                    preservedSet.add(v.asString())
+                }
+            }
+            RetentionMetadata(lockedSet, preservedSet, corrupted = false)
+        }.getOrElse {
+            RetentionMetadata(LinkedHashSet(), LinkedHashSet(), corrupted = true)
+        }
     }
 
-    private fun writeLockedKeys(keys: Set<String>) {
-        if (keys.isEmpty()) {
+    private fun requireHealthyRetentionMetadata(): RetentionMetadata {
+        val meta = readRetentionMetadata()
+        check(!meta.corrupted) { "Replay retention metadata is corrupted; refusing to overwrite lock state" }
+        return meta
+    }
+
+    private fun encodeRetentionMetadataBytes(locked: Set<String>, preserved: Set<String>): ByteArray? {
+        if (locked.isEmpty() && preserved.isEmpty()) return null
+        val lockedArr = JsonArray().apply { locked.sorted().forEach(::add) }
+        val obj = JsonObject().add("formatVersion", 1).add("locked", lockedArr)
+        if (preserved.isNotEmpty()) {
+            val presArr = JsonArray().apply { preserved.sorted().forEach(::add) }
+            obj.add("preserved", presArr)
+        }
+        return obj.toString(Stringify.PLAIN).toByteArray(Charsets.UTF_8)
+    }
+
+    private fun writeRetentionMetadata(locked: Set<String>, preserved: Set<String>) {
+        val bytes = encodeRetentionMetadataBytes(locked, preserved)
+        if (bytes == null) {
             Files.deleteIfExists(locksFile)
             return
         }
-        val arr = JsonArray()
-        for (k in keys.sorted()) arr.add(k)
-        val obj = JsonObject().add("formatVersion", 1).add("locked", arr)
         publishFile(locksFile) { tmp ->
-            Files.write(tmp, obj.toString(Stringify.PLAIN).toByteArray(Charsets.UTF_8))
+            Files.write(tmp, bytes)
         }
     }
 
-    fun isLocked(file: Path): Boolean = runCatching { lockKey(file) in readLockedKeys() }.getOrDefault(false)
+    fun isLocked(file: Path): Boolean {
+        val meta = readRetentionMetadata()
+        if (meta.corrupted) return false
+        return runCatching { lockKey(file) in meta.locked }.getOrDefault(false)
+    }
 
     fun setLocked(file: Path, locked: Boolean): Boolean {
         val checked = requireManagedReplay(file)
+        val meta = requireHealthyRetentionMetadata()
         val key = lockKey(checked)
-        val keys = readLockedKeys()
-        val changed = if (locked) keys.add(key) else keys.remove(key)
-        if (changed) writeLockedKeys(keys)
+        val changed = if (locked) meta.locked.add(key) else meta.locked.remove(key)
+        if (changed) writeRetentionMetadata(meta.locked, meta.preserved)
         return locked
     }
 
@@ -132,14 +199,16 @@ internal class ReplayArchive(
         !isImported(file) && autoPattern.matches(file.fileName.toString())
 
     fun hasCamSidecar(file: Path): Boolean =
-        Files.isRegularFile(sidecarCamPath(file), NOFOLLOW_LINKS)
+        existingSidecarCamPath(file) != null
 
-    fun isUserPreserved(file: Path, lockedKeys: Set<String>? = null): Boolean {
+    internal fun isUserPreserved(file: Path, metadata: RetentionMetadata? = null): Boolean {
         if (isImported(file)) return true
         if (!autoPattern.matches(file.fileName.toString())) return true
         if (hasCamSidecar(file)) return true
-        val keys = lockedKeys ?: readLockedKeys()
-        return runCatching { lockKey(file) in keys }.getOrDefault(false)
+        val meta = metadata ?: readRetentionMetadata()
+        if (meta.corrupted) return true
+        val key = runCatching { lockKey(file) }.getOrNull() ?: return false
+        return key in meta.locked || key in meta.preserved
     }
 
     private fun publishFile(target: Path, write: (Path) -> Unit): Path {
@@ -169,14 +238,37 @@ internal class ReplayArchive(
     }
 
     internal fun store(profiler: LiveHotspotProfiler, tape: ReplayTape?): Path? {
-        val ledger = profiler.writeManagedSummary(if (tape == null) diagnostics.resolve("unpaired") else diagnostics)
-        return if (tape == null) null else publish(ledger, tape)
+        if (tape == null) {
+            profiler.writeManagedSummary(diagnostics.resolve("unpaired"))
+            return null
+        }
+        Files.createDirectories(root)
+        Files.createDirectories(diagnostics)
+        var key: String
+        var target: Path
+        var ledger: Path
+        do {
+            key = "${System.currentTimeMillis()}-${UUID.randomUUID()}"
+            target = root.resolve("$key$REPLAY_SUFFIX")
+            ledger = diagnostics.resolve("$key$SUMMARY_SUFFIX")
+        } while (Files.exists(target, NOFOLLOW_LINKS) || Files.exists(ledger, NOFOLLOW_LINKS))
+        val scrubbedSummary = profiler.buildSummary().copy(mapId = "local", visualIdentity = null, visualProfile = null)
+        profiler.writeSummaryJson(ledger, scrubbedSummary)
+        return try {
+            publish(ledger, tape)
+        } catch (failure: Exception) {
+            runCatching { Files.deleteIfExists(ledger) }
+            throw failure
+        }
     }
 
     internal fun storeDirect(tape: ReplayTape): Path {
         Files.createDirectories(root)
-        val key = "${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"
-        val target = root.resolve("$key$REPLAY_SUFFIX")
+        var target: Path
+        do {
+            val key = "${System.currentTimeMillis()}-${UUID.randomUUID()}"
+            target = root.resolve("$key$REPLAY_SUFFIX")
+        } while (Files.exists(target, NOFOLLOW_LINKS))
         publishFile(target) { Files.write(it, tape.encode()) }
         evictAutoPoolOverflow(protectedFile = target)
         return target
@@ -186,18 +278,27 @@ internal class ReplayArchive(
         val key = ledger.fileName.toString().removeSuffix(SUMMARY_SUFFIX)
         val target = root.resolve("$key$REPLAY_SUFFIX")
         require(autoPattern.matches(target.fileName.toString()) && summary(target) == ledger)
+        require(!Files.exists(target, NOFOLLOW_LINKS)) { "Refusing to overwrite existing replay '$target'" }
         publishFile(target) { Files.write(it, tape.encode()) }
         evictAutoPoolOverflow(protectedFile = target)
         return target
     }
 
     private fun evictAutoPoolOverflow(protectedFile: Path) {
-        val lockedKeys = readLockedKeys()
+        val meta = readRetentionMetadata()
+        if (meta.corrupted) {
+            // Freeze rolling eviction whenever lock/retention metadata is unreadable or corrupt.
+            return
+        }
         val keepOthers = (autoRetentionLimit - 1).coerceAtLeast(0)
         history()
-            .filter { it != protectedFile && !isUserPreserved(it, lockedKeys) }
+            .filter { it != protectedFile && !isUserPreserved(it, meta) }
             .drop(keepOthers)
-            .forEach { old -> Files.deleteIfExists(old) }
+            .forEach { old ->
+                val oldSum = summary(old)
+                Files.deleteIfExists(old)
+                Files.deleteIfExists(oldSum)
+            }
     }
 
     fun allReplayFiles(): List<Path> {
@@ -220,15 +321,16 @@ internal class ReplayArchive(
 
     /**
      * Scans all replays in the archive using [ReplayTape.scanHeader] (millisecond prefix read;
-     * never decodes full frame streams or embedded keyframes). Corrupt or incompatible files are
-     * safely flagged without aborting list enumeration.
+     * never decodes full frame streams or embedded keyframes). Non-empty malformed `launch` blobs
+     * are flagged as [ReplayCompatibilityStatus.CORRUPTED] while legal empty `launch` entries stay
+     * compatible.
      */
     fun scanEntries(
         expectedEngineVersion: String,
         expectedContentHash: String?,
         mapAvailable: (ReplayHeader) -> Boolean,
     ): List<ReplayListEntry> {
-        val lockedKeys = readLockedKeys()
+        val meta = readRetentionMetadata()
         val files = allReplayFiles()
         val entries = ArrayList<ReplayListEntry>(files.size)
         for (file in files) {
@@ -236,9 +338,11 @@ internal class ReplayArchive(
             val size = runCatching { Files.size(file) }.getOrDefault(0L)
             val imported = isImported(file)
             val autoNamed = isAutoNamed(file)
-            val locked = runCatching { lockKey(file) in lockedKeys }.getOrDefault(false)
+            val key = runCatching { lockKey(file) }.getOrNull()
+            val locked = !meta.corrupted && key != null && key in meta.locked
+            val explicitlyRenamed = !meta.corrupted && key != null && key in meta.preserved
             val hasCam = hasCamSidecar(file)
-            val preserved = imported || !autoNamed || locked || hasCam
+            val preserved = imported || !autoNamed || locked || hasCam || explicitlyRenamed || meta.corrupted
             val stem = stripReplaySuffix(file.fileName.toString())
 
             val header = runCatching { ReplayTape.scanHeader(file) }.getOrNull()
@@ -257,21 +361,41 @@ internal class ReplayArchive(
                         isLocked = locked,
                         hasCamSidecar = hasCam,
                         isUserPreserved = preserved,
+                        mapDisplayName = null,
                     ),
                 )
                 continue
             }
-            val launchSummary = runCatching { header.readLaunch { readLaunchSummary() } }.getOrNull()
+
+            var launchCorrupt = false
+            val launchSummary: ReplayLaunchSummary? = if (!header.hasLaunch) {
+                null
+            } else {
+                val parsedResult = runCatching {
+                    val summary = header.readLaunch { readLaunchSummary() }
+                        ?: throw IllegalArgumentException("Unexpected empty launch summary")
+                    require(header.identity.mapId != "pack" && summary.mapId == header.identity.mapId) {
+                        "Replay launch mapId '${summary.mapId}' mismatches header '${header.identity.mapId}'"
+                    }
+                    require(summary.randomSeed == header.seed) { "Replay launch seed mismatch" }
+                    summary
+                }
+                if (parsedResult.isFailure) {
+                    launchCorrupt = true
+                    null
+                } else {
+                    parsedResult.getOrNull()
+                }
+            }
+
+            val mapTitle = launchSummary?.mapDisplayName?.takeIf { it.isNotBlank() } ?: header.identity.mapId
+            val displayName = if (autoNamed && !explicitlyRenamed) mapTitle else stem
             val status = when {
+                launchCorrupt -> ReplayCompatibilityStatus.CORRUPTED
                 header.identity.engineVersion != expectedEngineVersion -> ReplayCompatibilityStatus.ENGINE_VERSION_MISMATCH
                 expectedContentHash != null && header.identity.contentHash != expectedContentHash -> ReplayCompatibilityStatus.CONTENT_PACK_MISMATCH
                 !header.hasEmbeddedMap && !mapAvailable(header) -> ReplayCompatibilityStatus.MAP_MISSING
                 else -> ReplayCompatibilityStatus.COMPATIBLE
-            }
-            val displayName = if (autoNamed) {
-                launchSummary?.mapDisplayName?.takeIf { it.isNotBlank() } ?: header.identity.mapId
-            } else {
-                stem
             }
             entries.add(
                 ReplayListEntry(
@@ -287,6 +411,7 @@ internal class ReplayArchive(
                     isLocked = locked,
                     hasCamSidecar = hasCam,
                     isUserPreserved = preserved,
+                    mapDisplayName = mapTitle,
                 ),
             )
         }
@@ -294,78 +419,263 @@ internal class ReplayArchive(
     }
 
     /**
-     * Atomically renames `<old>.rwrereplay` and synchronously renames its companion `<old>.cam.json`
-     * sidecar and paired diagnostic hotspot summary (with rollback on partial failure), marking the
-     * renamed replay as user-preserved.
+     * Atomically renames `<old>.rwrereplay` together with any companion `<old>.cam.json`, paired
+     * slot-isolated hotspot summary, and retention metadata via same-volume staging and full
+     * rollback on partial failure, permanently recording user-preserved identity.
      */
     fun rename(file: Path, newDisplayName: String): Path {
         val source = requireManagedReplay(file)
+        val meta = requireHealthyRetentionMetadata()
         val stem = sanitizeReplayStem(newDisplayName)
-        val target = source.resolveSibling("$stem$REPLAY_SUFFIX")
-        if (target == source) return source
-        require(!Files.exists(target, NOFOLLOW_LINKS)) { "A replay named '$stem' already exists" }
+        val targetName = "$stem$REPLAY_SUFFIX"
+        val target = source.resolveSibling(targetName)
+        val sourceName = source.fileName.toString()
+        if (sourceName == targetName) {
+            val key = lockKey(source)
+            if (meta.preserved.add(key)) {
+                writeRetentionMetadata(meta.locked, meta.preserved)
+            }
+            return source
+        }
 
-        val oldCam = sidecarCamPath(source)
+        val existingOldCam = existingSidecarCamPath(source)
+        val oldCam = existingOldCam ?: sidecarCamPath(source)
         val newCam = sidecarCamPath(target)
-        val hadCam = Files.isRegularFile(oldCam, NOFOLLOW_LINKS)
-        if (hadCam) require(!Files.exists(newCam, NOFOLLOW_LINKS)) { "Target .cam.json sidecar already exists" }
+        val newCamName = newCam.fileName.toString()
+        val hadCam = existingOldCam != null
+
+        // Case-fold collision & orphan sidecar precheck in the parent archive directory
+        fun isSameExistingFile(a: Path, b: Path): Boolean =
+            a.fileName.toString() == b.fileName.toString() || runCatching { Files.isSameFile(a, b) }.getOrDefault(false)
+
+        if (Files.isDirectory(source.parent, NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(source.parent).use { siblings ->
+                for (sib in siblings) {
+                    val sibName = sib.fileName.toString()
+                    if (isSameExistingFile(sib, source) || (hadCam && isSameExistingFile(sib, oldCam))) continue
+                    require(!sibName.equals(targetName, ignoreCase = true)) {
+                        "A replay named '$stem' already exists"
+                    }
+                    require(!sibName.equals(newCamName, ignoreCase = true)) {
+                        "Target .cam.json sidecar already exists"
+                    }
+                }
+            }
+        }
 
         val oldSummary = summary(source)
         val newSummary = summary(target)
+        val newSummaryName = newSummary.fileName.toString()
         val hadSummary = Files.isRegularFile(oldSummary, NOFOLLOW_LINKS)
+        if (newSummary.parent != null && Files.isDirectory(newSummary.parent, NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(newSummary.parent).use { sumSibs ->
+                for (sib in sumSibs) {
+                    val sibName = sib.fileName.toString()
+                    if (hadSummary && newSummary.parent == oldSummary.parent && isSameExistingFile(sib, oldSummary)) continue
+                    require(!sibName.equals(newSummaryName, ignoreCase = true)) {
+                        "Target diagnostic summary already exists"
+                    }
+                }
+            }
+        }
 
         val oldKey = lockKey(source)
-        val movedMain = moveAtomically(source, target)
-        var movedCam = false
-        var movedSummary = false
-        try {
-            if (hadCam) {
-                moveAtomically(oldCam, newCam)
-                movedCam = true
-            }
-            if (hadSummary && oldSummary != newSummary) {
-                moveAtomically(oldSummary, newSummary)
-                movedSummary = true
-            }
-        } catch (failure: Exception) {
-            if (movedSummary) runCatching { moveAtomically(newSummary, oldSummary) }
-            if (movedCam) runCatching { moveAtomically(newCam, oldCam) }
-            runCatching { moveAtomically(movedMain, source) }
-            throw failure
+        val newKey = lockKey(target)
+        val nextLocked = LinkedHashSet(meta.locked).apply {
+            if (remove(oldKey)) add(newKey)
         }
+        val nextPreserved = LinkedHashSet(meta.preserved).apply {
+            remove(oldKey)
+            add(newKey)
+        }
+        val nextLocksBytes = encodeRetentionMetadataBytes(nextLocked, nextPreserved)
 
-        val keys = readLockedKeys()
-        if (keys.remove(oldKey)) {
-            keys.add(lockKey(movedMain))
-            writeLockedKeys(keys)
+        val txnId = UUID.randomUUID().toString()
+        val stagedMain = source.resolveSibling(".txn-$txnId-main.tmp")
+        val stagedCam = oldCam.resolveSibling(".txn-$txnId-cam.tmp")
+        val stagedSum = oldSummary.resolveSibling(".txn-$txnId-sum.tmp")
+        val hadLocksFile = Files.isRegularFile(locksFile, NOFOLLOW_LINKS)
+        val stagedOldLocks = locksFile.resolveSibling(".txn-$txnId-oldlocks.tmp")
+        val stagedNewLocks = locksFile.resolveSibling(".txn-$txnId-newlocks.tmp")
+
+        var mainLoc: Path = source
+        var camLoc: Path? = if (hadCam) oldCam else null
+        var sumLoc: Path? = if (hadSummary) oldSummary else null
+        var locksBackedUp = false
+        var locksCommitted = false
+
+        try {
+            if (nextLocksBytes != null) {
+                Files.createDirectories(locksFile.parent)
+                Files.write(stagedNewLocks, nextLocksBytes)
+            }
+
+            invokeStepHook("RENAME_STAGE_MAIN")
+            moveAtomically(source, stagedMain)
+            mainLoc = stagedMain
+
+            if (hadCam) {
+                invokeStepHook("RENAME_STAGE_CAM")
+                moveAtomically(oldCam, stagedCam)
+                camLoc = stagedCam
+            }
+            if (hadSummary) {
+                invokeStepHook("RENAME_STAGE_SUMMARY")
+                moveAtomically(oldSummary, stagedSum)
+                sumLoc = stagedSum
+            }
+
+            invokeStepHook("RENAME_COMMIT_MAIN")
+            moveAtomically(stagedMain, target)
+            mainLoc = target
+
+            if (hadCam) {
+                invokeStepHook("RENAME_COMMIT_CAM")
+                moveAtomically(stagedCam, newCam)
+                camLoc = newCam
+            }
+            if (hadSummary) {
+                Files.createDirectories(newSummary.parent)
+                invokeStepHook("RENAME_COMMIT_SUMMARY")
+                moveAtomically(stagedSum, newSummary)
+                sumLoc = newSummary
+            }
+
+            invokeStepHook("RENAME_COMMIT_LOCKS")
+            if (hadLocksFile) {
+                moveAtomically(locksFile, stagedOldLocks)
+                locksBackedUp = true
+            }
+            if (nextLocksBytes != null) {
+                moveAtomically(stagedNewLocks, locksFile)
+            }
+            locksCommitted = true
+            return target
+        } catch (failure: Exception) {
+            if (locksBackedUp) {
+                runCatching { moveAtomically(stagedOldLocks, locksFile) }
+            } else if (locksCommitted) {
+                runCatching { Files.deleteIfExists(locksFile) }
+            }
+            if (sumLoc != null && sumLoc != oldSummary) {
+                runCatching { moveAtomically(sumLoc, oldSummary) }
+            }
+            if (camLoc != null && camLoc != oldCam) {
+                runCatching { moveAtomically(camLoc, oldCam) }
+            }
+            if (mainLoc != source) {
+                runCatching { moveAtomically(mainLoc, source) }
+            }
+            throw failure
+        } finally {
+            runCatching { Files.deleteIfExists(stagedNewLocks) }
+            runCatching { Files.deleteIfExists(stagedOldLocks) }
+            runCatching { Files.deleteIfExists(stagedMain) }
+            runCatching { Files.deleteIfExists(stagedCam) }
+            runCatching { Files.deleteIfExists(stagedSum) }
         }
-        return movedMain
     }
 
     /**
-     * Atomically deletes `<name>.rwrereplay` along with any companion `<name>.cam.json` sidecar
-     * and paired hotspot summary, leaving zero orphan files or empty `import-*` folders.
+     * Atomically deletes `<name>.rwrereplay` along with any companion `<name>.cam.json` sidecar,
+     * slot-isolated hotspot summary, and retention metadata via same-volume staging so partial I/O
+     * failures restore all original bytes and lock state cleanly.
      */
     fun delete(file: Path): Boolean {
         val source = requireManagedReplay(file)
+        val meta = requireHealthyRetentionMetadata()
         val key = lockKey(source)
-        val cam = sidecarCamPath(source)
+        val existingCam = existingSidecarCamPath(source)
+        val cam = existingCam ?: sidecarCamPath(source)
         val sum = summary(source)
+        val hadCam = existingCam != null
+        val hadSummary = Files.isRegularFile(sum, NOFOLLOW_LINKS)
         val parent = source.parent
         val wasImported = isImported(source)
 
-        val deletedMain = Files.deleteIfExists(source)
-        Files.deleteIfExists(cam)
-        Files.deleteIfExists(sum)
+        val nextLocked = LinkedHashSet(meta.locked).apply { remove(key) }
+        val nextPreserved = LinkedHashSet(meta.preserved).apply { remove(key) }
+        val locksChanged = nextLocked.size != meta.locked.size || nextPreserved.size != meta.preserved.size
+        val nextLocksBytes = encodeRetentionMetadataBytes(nextLocked, nextPreserved)
 
-        val keys = readLockedKeys()
-        if (keys.remove(key)) writeLockedKeys(keys)
+        val txnId = UUID.randomUUID().toString()
+        val stagedMain = source.resolveSibling(".txn-$txnId-del-main.tmp")
+        val stagedCam = cam.resolveSibling(".txn-$txnId-del-cam.tmp")
+        val stagedSum = sum.resolveSibling(".txn-$txnId-del-sum.tmp")
+        val hadLocksFile = Files.isRegularFile(locksFile, NOFOLLOW_LINKS)
+        val stagedOldLocks = locksFile.resolveSibling(".txn-$txnId-del-oldlocks.tmp")
+        val stagedNewLocks = locksFile.resolveSibling(".txn-$txnId-del-newlocks.tmp")
 
-        if (wasImported && parent != null && Files.isDirectory(parent, NOFOLLOW_LINKS)) {
-            val isEmpty = Files.newDirectoryStream(parent).use { it.none() }
-            if (isEmpty) Files.deleteIfExists(parent)
+        var mainStaged = false
+        var camStaged = false
+        var sumStaged = false
+        var locksBackedUp = false
+        var locksCommitted = false
+
+        try {
+            if (locksChanged && nextLocksBytes != null) {
+                Files.createDirectories(locksFile.parent)
+                Files.write(stagedNewLocks, nextLocksBytes)
+            }
+
+            invokeStepHook("DELETE_STAGE_MAIN")
+            moveAtomically(source, stagedMain)
+            mainStaged = true
+
+            if (hadCam) {
+                invokeStepHook("DELETE_STAGE_CAM")
+                moveAtomically(cam, stagedCam)
+                camStaged = true
+            }
+            if (hadSummary) {
+                invokeStepHook("DELETE_STAGE_SUMMARY")
+                moveAtomically(sum, stagedSum)
+                sumStaged = true
+            }
+
+            invokeStepHook("DELETE_COMMIT_LOCKS")
+            if (locksChanged) {
+                if (hadLocksFile) {
+                    moveAtomically(locksFile, stagedOldLocks)
+                    locksBackedUp = true
+                }
+                if (nextLocksBytes != null) {
+                    moveAtomically(stagedNewLocks, locksFile)
+                }
+                locksCommitted = true
+            }
+        } catch (failure: Exception) {
+            if (locksBackedUp) {
+                runCatching { moveAtomically(stagedOldLocks, locksFile) }
+            } else if (locksCommitted) {
+                runCatching { Files.deleteIfExists(locksFile) }
+            }
+            if (sumStaged) runCatching { moveAtomically(stagedSum, sum) }
+            if (camStaged) runCatching { moveAtomically(stagedCam, cam) }
+            if (mainStaged) runCatching { moveAtomically(stagedMain, source) }
+            runCatching { Files.deleteIfExists(stagedNewLocks) }
+            throw failure
         }
-        return deletedMain
+
+        // Commit point reached: purge staged files & empty slot directories
+        runCatching { Files.deleteIfExists(stagedMain) }
+        runCatching { Files.deleteIfExists(stagedCam) }
+        runCatching { Files.deleteIfExists(stagedSum) }
+        runCatching { Files.deleteIfExists(stagedOldLocks) }
+        runCatching { Files.deleteIfExists(stagedNewLocks) }
+
+        if (wasImported) {
+            if (parent != null && Files.isDirectory(parent, NOFOLLOW_LINKS)) {
+                val isEmpty = Files.newDirectoryStream(parent).use { it.none() }
+                if (isEmpty) runCatching { Files.deleteIfExists(parent) }
+            }
+            val sumParent = sum.parent
+            if (sumParent != null && Files.isDirectory(sumParent, NOFOLLOW_LINKS)) {
+                val sumEmpty = Files.newDirectoryStream(sumParent).use { it.none() }
+                if (sumEmpty) runCatching { Files.deleteIfExists(sumParent) }
+            }
+        }
+        return true
     }
 
     /**
@@ -384,27 +694,29 @@ internal class ReplayArchive(
 
     /**
      * Exports the companion `<base>.cam.json` director sidecar independently without ever touching
-     * the companion `.rwrereplay` binary file (`ENG-P041-003`).
+     * the companion `.rwrereplay` binary file.
      */
     fun exportCamSidecar(replayFile: Path, targetDir: Path = exportsDir): Path? {
         val source = requireManagedReplay(replayFile)
-        val cam = sidecarCamPath(source)
-        if (!Files.isRegularFile(cam, NOFOLLOW_LINKS)) return null
+        val cam = existingSidecarCamPath(source) ?: return null
         Files.createDirectories(targetDir)
-        val destination = targetDir.resolve(cam.fileName.toString())
+        val destination = targetDir.resolve(sidecarCamPath(source).fileName.toString())
         return publishFile(destination) { tmp ->
             Files.copy(cam, tmp, REPLACE_EXISTING)
         }
     }
 
     /**
-     * Validates and atomically installs a `.cam.json` director sidecar paired with [replayFile],
-     * automatically exempting the paired replay from auto-pool eviction (`ENG-P041-003`).
+     * Validates non-emptiness, replay identity, step bounds, and sub-world set, then atomically
+     * installs a `.cam.json` director sidecar paired with [replayFile].
      */
     fun importCamSidecar(replayFile: Path, rawJson: String): Path {
         val source = requireManagedReplay(replayFile)
         val parsed = ReplayDirectorTrack.decodeJson(rawJson)
-        return ReplayDirectorTrack.saveSidecar(source, parsed)
+        require(!parsed.isEmpty) { "Sidecar .cam.json contains no keyframes" }
+        parsed.validateAgainstReplay(source)
+        val bound = parsed.withReplayBinding(ReplayTape.scanHeader(source))
+        return ReplayDirectorTrack.saveSidecar(source, bound)
     }
 
     fun latest(): Path = history().firstOrNull { Files.isRegularFile(summary(it), NOFOLLOW_LINKS) }
@@ -459,6 +771,7 @@ internal class ReplayArchive(
         const val REPLAY_SUFFIX: String = ".rwrereplay"
         const val CAM_SIDECAR_SUFFIX: String = ".cam.json"
         private const val SUMMARY_SUFFIX: String = "-hotspot-summary.json"
+        private const val IMPORTED_SUMMARY_SLOTS_DIR: String = "imported-slots"
         private val RESERVED_WINDOWS_NAMES = setOf(
             "CON", "PRN", "AUX", "NUL",
             "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
@@ -475,6 +788,32 @@ internal class ReplayArchive(
         fun sidecarCamPath(replayFile: Path): Path {
             val base = stripReplaySuffix(replayFile.fileName.toString())
             return replayFile.resolveSibling(base + CAM_SIDECAR_SUFFIX)
+        }
+
+        internal fun findCompanionCamSidecarInDirectory(parent: Path, expectedStem: String): Path? {
+            if (!Files.isDirectory(parent, NOFOLLOW_LINKS)) return null
+            val expectedLen = expectedStem.length + CAM_SIDECAR_SUFFIX.length
+            Files.newDirectoryStream(parent).use { entries ->
+                for (entry in entries) {
+                    val name = entry.fileName.toString()
+                    if (name.length == expectedLen &&
+                        name.startsWith(expectedStem) &&
+                        name.endsWith(CAM_SIDECAR_SUFFIX, ignoreCase = true) &&
+                        Files.isRegularFile(entry, NOFOLLOW_LINKS)
+                    ) {
+                        return entry
+                    }
+                }
+            }
+            return null
+        }
+
+        fun existingSidecarCamPath(replayFile: Path): Path? {
+            val canonical = sidecarCamPath(replayFile)
+            if (Files.isRegularFile(canonical, NOFOLLOW_LINKS)) return canonical
+            val parent = replayFile.parent ?: return null
+            val expectedStem = stripReplaySuffix(replayFile.fileName.toString())
+            return findCompanionCamSidecarInDirectory(parent, expectedStem)
         }
 
         fun sanitizeReplayStem(raw: String): String {

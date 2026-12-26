@@ -44,6 +44,7 @@ internal class ReplayManagerMenu(
     val autoPoolCount: Int,
     val autoPoolLimit: Int,
     val preservedCount: Int,
+    val lockMetadataCorrupted: Boolean = false,
 ) {
     var scrollIndex: Int = 0
     var confirmDeleteIndex: Int? = null
@@ -77,6 +78,10 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
     var menu: ReplayManagerMenu? = null
         private set
     val open: Boolean get() = menu != null
+
+    internal fun installMenuForHeadlessTest(testMenu: ReplayManagerMenu) {
+        menu = testMenu
+    }
 
     private var down: Pair<Int, ReplayMenuTarget?>? = null
     private var notice: () -> String = { "" }
@@ -123,14 +128,19 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
         val pack = (if (screen.packState.canStart) screen.packState.choice() else null) ?: fallbackPack
         val maps = listOf(screen.skirmishLobbyState.selectedMap, screen.freeSandboxLobbyState.selectedMap) +
             OutGameMapCatalog.entries(MapPickerFilter.ALL)
-        val entries = archive().scanEntries(
+        val arch = archive()
+        val entries = arch.scanEntries(
             expectedEngineVersion = ReforgeVersion.DISPLAY_VERSION,
             expectedContentHash = pack.content.fingerprint,
-            mapAvailable = { header -> isReplayMapAvailableLocally(header, maps) },
+            mapAvailable = { header -> isReplayMapAvailableLocally(header, maps, pack.content.units) },
         )
         val autoCount = entries.count { it.isAutoPool }
         val keptCount = entries.count { it.isUserPreserved }
-        return ReplayManagerMenu(entries, autoCount, ReplayArchive.DEFAULT_AUTO_RETENTION, keptCount)
+        val locksCorrupt = arch.isLockMetadataCorrupted
+        if (locksCorrupt) {
+            showNotice { UiStrings.get("replay.locksCorrupt") }
+        }
+        return ReplayManagerMenu(entries, autoCount, ReplayArchive.DEFAULT_AUTO_RETENTION, keptCount, locksCorrupt)
     }
 
     private fun showNotice(text: () -> String) {
@@ -179,8 +189,13 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
             }
             ReplayMenuAction.LOCK -> {
                 val entry = cur.entries.getOrNull(target.index) ?: return
-                runCatching { archive().setLocked(entry.file, !entry.isLocked) }
-                screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                val toggled = runCatching { archive().setLocked(entry.file, !entry.isLocked) }
+                if (toggled.isSuccess) {
+                    screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                } else {
+                    screen.uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                    showNotice { UiStrings.get("replay.locksCorrupt") }
+                }
                 refreshIfOpen()
             }
             ReplayMenuAction.RENAME -> {
@@ -205,9 +220,11 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
             }
             ReplayMenuAction.EXPORT -> {
                 val entry = cur.entries.getOrNull(target.index) ?: return
-                val exported = runCatching { archive().exportSingleReplay(entry.file) }.getOrNull()
-                if (exported != null) {
+                val shared = runCatching {
+                    val exported = archive().exportSingleReplay(entry.file)
                     screen.hostPort.shareReplay(exported)
+                }
+                if (shared.isSuccess) {
                     screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     showNotice {
                         UiStrings.get(if (screen.isAndroidPlatform) "replay.sharedSingle" else "replay.exportedSingle")
@@ -219,9 +236,12 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
             }
             ReplayMenuAction.EXPORT_CAM -> {
                 val entry = cur.entries.getOrNull(target.index) ?: return
-                val exported = runCatching { archive().exportCamSidecar(entry.file) }.getOrNull()
-                if (exported != null) {
-                    screen.hostPort.shareReplay(exported)
+                val shared = runCatching {
+                    val exported = archive().exportCamSidecar(entry.file)
+                        ?: throw IllegalStateException("Missing companion .cam.json")
+                    screen.hostPort.shareCamSidecar(exported)
+                }
+                if (shared.isSuccess) {
                     screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     showNotice {
                         UiStrings.get(if (screen.isAndroidPlatform) "replay.sharedSingle" else "director.exportedCam")
@@ -241,10 +261,14 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
                 val idx = cur.confirmDeleteIndex ?: return
                 val entry = cur.entries.getOrNull(idx)
                 cur.confirmDeleteIndex = null
-                if (entry != null) {
-                    runCatching { archive().delete(entry.file) }
+                val deleted = if (entry != null) runCatching { archive().delete(entry.file) } else Result.success(false)
+                if (deleted.isSuccess) {
+                    screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
+                } else {
+                    screen.uiAudio.play(ClientUiSoundCue.UI_ERROR)
+                    val errKey = if (archive().isLockMetadataCorrupted) "replay.locksCorrupt" else "replay.failed"
+                    showNotice { UiStrings.get(errKey) }
                 }
-                screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
                 refreshIfOpen()
             }
             ReplayMenuAction.SCROLL_UP -> {
@@ -450,13 +474,18 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
 
         // Header bar: Title + pool meta + Import button + Back button
         text(UiStrings.get("replay.managerTitle"), x + 18f, top - 27f, 200f, fonts?.sectionTitle ?: body, colors.boneHi)
-        val meta = UiStrings.format(
+        val baseMeta = UiStrings.format(
             "replay.managerMeta",
             "AUTO" to menu.autoPoolCount,
             "LIMIT" to menu.autoPoolLimit,
             "KEPT" to menu.preservedCount,
         )
-        text(meta, x + 150f, top - 27f, w - 380f, small, colors.dim)
+        val meta = if (menu.lockMetadataCorrupted) {
+            "$baseMeta · ${UiStrings.get("replay.locksCorrupt")}"
+        } else {
+            baseMeta
+        }
+        text(meta, x + 150f, top - 27f, w - 380f, small, if (menu.lockMetadataCorrupted) colors.rust else colors.dim)
         button(ReplayMenuTarget(ReplayMenuAction.IMPORT), UiStrings.get("replay.import"), x + w - 206f, top - 43f, 102f, 32f)
         button(ReplayMenuTarget(ReplayMenuAction.CLOSE), UiStrings.get("save.back"), x + w - 96f, top - 43f, 84f, 32f)
         fill(x + 10f, top - 52f, w - 20f, 1f, colors.line)
@@ -574,9 +603,14 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
 
         val subLeft = if (entry.launch != null) {
             val mode = UiStrings.get(if (entry.launch.isFreeSandbox) "save.free" else "save.skirmish")
-            "$mode · ${entry.launch.seatSummary}"
+            val mapTitle = entry.mapDisplayName?.takeIf { it.isNotBlank() && it != entry.displayName }
+            if (mapTitle != null) {
+                "$mapTitle · $mode · ${entry.launch.seatSummary}"
+            } else {
+                "$mode · ${entry.launch.seatSummary}"
+            }
         } else if (entry.header != null) {
-            entry.header.identity.mapId
+            entry.mapDisplayName ?: entry.header.identity.mapId
         } else {
             UiStrings.get("replay.badge.corrupt")
         }

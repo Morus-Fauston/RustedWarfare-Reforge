@@ -589,6 +589,7 @@ class BootstrapScreen(
 
     var shareDiagnostics: ((Path) -> Unit)? = null
     var shareReplay: ((Path) -> Unit)? = null
+    var shareCamSidecar: ((Path) -> Unit)? = null
     internal val benchmark = BenchmarkController(this)
 
     internal fun watchCurrentMatchReplay() {

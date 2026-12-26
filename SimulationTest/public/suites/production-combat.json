@@ -8,6 +8,7 @@
       "com.rustedwarfare.reforge.core.sim.CrossSeaBenchmarkTest",
       "com.rustedwarfare.reforge.core.sim.replay.ReplayContractTest",
       "com.rustedwarfare.reforge.core.sim.replay.EngP041001ReplayHeaderAndHotAnchorTest",
+      "com.rustedwarfare.reforge.core.sim.replay.EngP041008CoreHotAnchorCatchupAndWorldIdsTest",
       "com.rustedwarfare.reforge.core.sim.economy.EngP041002PostMatchTimelineAndSecrecyTest",
       "com.rustedwarfare.reforge.core.sim.economy.EngP041007SecrecyZoneMaskAndCheckpointValidationTest",
       "com.rustedwarfare.reforge.core.sim.primitives.EngP040001WorldPrimitivesAndNeutralTest",

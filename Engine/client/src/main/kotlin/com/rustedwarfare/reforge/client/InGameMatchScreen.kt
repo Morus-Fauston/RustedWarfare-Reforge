@@ -238,12 +238,13 @@ internal class InGameMatchScreen(
     }
 
     internal fun seekReplayTo(targetStep: Long) {
-        val current = session?.takeIf { it.isReplaySession } ?: return
-        current.seekReplayTo(targetStep); stepClock.discardCatchup(); onHudDirty()
+        seekReplayToInternal(targetStep)
     }
     internal fun jumpReplayRelativeSeconds(deltaSec: Int) {
-        val current = session?.takeIf { it.isReplaySession } ?: return
-        current.jumpReplayRelativeSeconds(deltaSec); stepClock.discardCatchup(); uiAudio.play(ClientUiSoundCue.UI_CLICK); onHudDirty()
+        jumpReplayRelativeSecondsInternal(deltaSec)
+    }
+    internal fun leaveMatchOnFatalReplayFailureInternal() {
+        host.requestLeaveMatch()
     }
 
     internal fun cycleReplayPerspective(reverse: Boolean) = cycleReplayPerspectiveInternal(reverse)
@@ -372,7 +373,7 @@ internal class InGameMatchScreen(
         if (!cur.isOpen) return
         val ctrl = cur.replayController
         if (ctrl != null && ctrl.ended) {
-            cur.seekReplayTo(ctrl.minSeekStep)
+            if (!seekReplayToInternal(ctrl.minSeekStep)) return
             stepClock.setPaused(false)
             uiAudio.play(ClientUiSoundCue.UI_CLICK)
             simDriver.recordSimulationControl("replay-restart", generation, cur)

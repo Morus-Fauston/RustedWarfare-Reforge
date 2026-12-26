@@ -30,6 +30,8 @@ class ReplayDriver private constructor(
     private val scriptEntry: String? = null,
     private val scriptSources: Map<String, String> = emptyMap(),
     hotAnchors: Collection<ReplayHotAnchor> = emptyList(),
+    collectHotAnchorInterval: Long = 0L,
+    collectHotAnchorCapacity: Int = 6,
 ) : AutoCloseable {
     constructor(
         tape: ReplayTape,
@@ -101,6 +103,9 @@ class ReplayDriver private constructor(
     val lastStep get() = tape.lastStep
     val ended get() = nextStep > tape.lastStep
     val restoredFromHotAnchorStep: Long?
+    val isFailed: Boolean get() = failed
+    private val catchupCapturedAnchors = ArrayDeque<ReplayHotAnchor>()
+    val capturedHotAnchors: List<ReplayHotAnchor> get() = catchupCapturedAnchors.toList()
     private var failed = false
     private var cursor = 0
     private val replayGroups = ArrayList<GroupMoveRequest>()
@@ -133,10 +138,29 @@ class ReplayDriver private constructor(
         try {
             host.context.isReplayWorld = true
             if (ended) applyInputs(tape.lastStep)
-            while (nextStep <= targetStep) {
-                advance(materializeObservation = nextStep == targetStep)
+            val existingHotSteps = if (collectHotAnchorInterval > 0L && hotAnchors.isNotEmpty()) {
+                hotAnchors.mapTo(HashSet()) { it.step }
+            } else {
+                emptySet()
+            }
+            catchUpStepsTo(targetStep) { committedStep ->
+                if (collectHotAnchorInterval > 0L &&
+                    collectHotAnchorCapacity > 0 &&
+                    committedStep >= 0L &&
+                    (committedStep + 1L) % collectHotAnchorInterval == 0L &&
+                    committedStep !in existingHotSteps
+                ) {
+                    val anchor = captureHotAnchor()
+                    if (anchor != null) {
+                        catchupCapturedAnchors.addLast(anchor)
+                        while (catchupCapturedAnchors.size > collectHotAnchorCapacity) {
+                            catchupCapturedAnchors.removeFirst()
+                        }
+                    }
+                }
             }
         } catch (failure: Throwable) {
+            catchupCapturedAnchors.clear()
             close()
             throw failure
         }
@@ -157,9 +181,16 @@ class ReplayDriver private constructor(
     /**
      * Opens a sibling [ReplayDriver] positioned at [targetStep] (inclusive), automatically picking
      * the closest preceding anchor from the union of persistent file anchors and [hotAnchors].
-     * Intermediate catch-up ticks run with `materializeObservation = false`.
+     * Intermediate catch-up ticks run with `materializeObservation = false` and optionally collect
+     * crossed hot anchors into a bounded staging queue.
      */
-    fun reopenAt(targetStep: Long, hotAnchors: Collection<ReplayHotAnchor> = emptyList()): ReplayDriver =
+    @JvmOverloads
+    fun reopenAt(
+        targetStep: Long,
+        hotAnchors: Collection<ReplayHotAnchor> = emptyList(),
+        collectHotAnchorInterval: Long = 0L,
+        collectHotAnchorCapacity: Int = 6,
+    ): ReplayDriver = try {
         ReplayDriver(
             tape = tape,
             map = map,
@@ -172,7 +203,14 @@ class ReplayDriver private constructor(
             scriptEntry = scriptEntry,
             scriptSources = scriptSources,
             hotAnchors = hotAnchors,
+            collectHotAnchorInterval = collectHotAnchorInterval,
+            collectHotAnchorCapacity = collectHotAnchorCapacity,
         )
+    } catch (failure: ReplayFailure) {
+        throw failure
+    } catch (failure: Exception) {
+        throw ReplayFailure(targetStep.coerceAtLeast(0L), failure)
+    }
 
     /**
      * Advances this driver forward in-place to [targetStep] (inclusive) with zero redundant
@@ -183,6 +221,10 @@ class ReplayDriver private constructor(
         require(targetStep in currentStep..tape.lastStep) {
             "Forward seek target $targetStep outside [$currentStep, ${tape.lastStep}]"
         }
+        catchUpStepsTo(targetStep, onCommittedStep)
+    }
+
+    private fun catchUpStepsTo(targetStep: Long, onCommittedStep: ((Long) -> Unit)? = null) {
         while (nextStep <= targetStep) {
             val isTarget = nextStep == targetStep
             advance(materializeObservation = isTarget)

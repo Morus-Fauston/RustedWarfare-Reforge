@@ -62,7 +62,7 @@ internal data class ReplayLaunchSummary(
 internal fun CheckpointReader.readLaunchSummary(): ReplayLaunchSummary {
     val mapId = string()
     val mapDisplayName = string()
-    int() // maxSpawns
+    val maxSpawns = int().also { require(it in 2..MatchSeatConfig.MAX_SEATS) }
     val winMode = SkirmishWinMode.valueOf(string())
     string() // winConditionFallbackNoticeKey
     SkirmishFogMode.valueOf(string())
@@ -83,12 +83,12 @@ internal fun CheckpointReader.readLaunchSummary(): ReplayLaunchSummary {
         int() // seatId
         val kind = MatchSeatKind.valueOf(string())
         if (kind == MatchSeatKind.AI) aiCount++
-        int() // colorIndex
+        int().also { require(it in 0 until MatchSeatConfig.MAX_PALETTE_COLORS) }
         int() // ordinalInKind
         if (boolean()) string() // customName
         SkirmishAiDifficulty.valueOf(string())
-        int() // teamIndex
-        int() // spawnPoint
+        int().also { require(it in 0 until MatchSeatConfig.MAX_TEAMS) }
+        int().also { require(it in 1..maxSpawns) }
         boolean() // sandboxDummyName
         SkirmishAiPersonality.valueOf(string())
     }

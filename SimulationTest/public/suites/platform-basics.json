@@ -58,6 +58,8 @@
       "com.rustedwarfare.reforge.client.LiveHotspotProfilerTest",
       "com.rustedwarfare.reforge.client.replay.ReplaySessionTest",
       "com.rustedwarfare.reforge.client.replay.EngP041001ReplayArchiveAndPlaybackTest",
+      "com.rustedwarfare.reforge.client.replay.EngP041008ArchiveTransactionsAndDirectorContinuityTest",
+      "com.rustedwarfare.reforge.client.replay.EngP041008PlaybackHotAnchorSoundRebindAndFailureIsolationTest",
       "com.rustedwarfare.reforge.client.hud.EngP041002TimelineChartAndReplaySeekTest",
       "com.rustedwarfare.reforge.client.hud.EngP041007ClientChartBreakpointAndMaskTest",
       "com.rustedwarfare.reforge.client.replay.EngP041003DirectorAndCinemaModeTest",

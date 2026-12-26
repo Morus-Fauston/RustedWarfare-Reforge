@@ -20,17 +20,29 @@ internal fun SandboxSession.selectReplaySpeed(speed: ReplaySpeed) {
 internal fun SandboxSession.seekReplayTo(targetStep: Long): ReplayPlaybackController.SeekResult? {
     val ctrl = replayController ?: return null
     if (!isOpen) return null
-    val result = ctrl.seekTo(targetStep)
-    rebindAfterReplaySeekInternal(result)
-    return result
+    val prevDriver = ctrl.driver
+    return try {
+        val result = ctrl.seekTo(targetStep)
+        rebindAfterReplaySeekInternal(result)
+        result
+    } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+        recoverAfterFailedReplaySeekInternal(prevDriver)
+        throw failure
+    }
 }
 
 internal fun SandboxSession.jumpReplayRelativeSeconds(deltaSec: Int): ReplayPlaybackController.SeekResult? {
     val ctrl = replayController ?: return null
     if (!isOpen) return null
-    val result = ctrl.jumpRelativeSeconds(deltaSec)
-    rebindAfterReplaySeekInternal(result)
-    return result
+    val prevDriver = ctrl.driver
+    return try {
+        val result = ctrl.jumpRelativeSeconds(deltaSec)
+        rebindAfterReplaySeekInternal(result)
+        result
+    } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+        recoverAfterFailedReplaySeekInternal(prevDriver)
+        throw failure
+    }
 }
 
 internal fun SandboxSession.pollReplayScrubDebounce(
@@ -38,17 +50,29 @@ internal fun SandboxSession.pollReplayScrubDebounce(
 ): ReplayPlaybackController.SeekResult? {
     val ctrl = replayController ?: return null
     if (!isOpen) return null
-    val result = ctrl.pollScrubDebounce(nowMs) ?: return null
-    rebindAfterReplaySeekInternal(result)
-    return result
+    val prevDriver = ctrl.driver
+    return try {
+        val result = ctrl.pollScrubDebounce(nowMs) ?: return null
+        rebindAfterReplaySeekInternal(result)
+        result
+    } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+        recoverAfterFailedReplaySeekInternal(prevDriver)
+        throw failure
+    }
 }
 
 internal fun SandboxSession.endReplayScrub(targetStep: Long): ReplayPlaybackController.SeekResult? {
     val ctrl = replayController ?: return null
     if (!isOpen) return null
-    val result = ctrl.endScrub(targetStep) ?: return null
-    rebindAfterReplaySeekInternal(result)
-    return result
+    val prevDriver = ctrl.driver
+    return try {
+        val result = ctrl.endScrub(targetStep) ?: return null
+        rebindAfterReplaySeekInternal(result)
+        result
+    } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+        recoverAfterFailedReplaySeekInternal(prevDriver)
+        throw failure
+    }
 }
 
 internal fun SandboxSession.observeMatchTimeline(): List<com.rustedwarfare.reforge.core.sim.MatchTimelineSample> {
@@ -71,6 +95,15 @@ internal fun SandboxSession.matchTimelineRevision(): Long {
     return commandContextInternal.matchTimelineRevision(commandContextInternal.world)
 }
 
+internal fun SandboxSession.consumeSilentSoundBaseline(): com.rustedwarfare.reforge.core.sim.AuthorizedSoundBatch =
+    consumeSounds(
+        com.rustedwarfare.reforge.core.sim.SoundListener(
+            com.rustedwarfare.reforge.core.sim.Position(0.0, 0.0),
+            halfWidth = 1f,
+            enabled = false,
+        ),
+    )
+
 internal fun SandboxSession.rebindAfterReplaySeekInternal(result: ReplayPlaybackController.SeekResult) {
     commandContextInternal.hotspotCollector = simHotspotCollector
     if (result.replacedDriver) rebindReplayAiControllers()
@@ -82,7 +115,27 @@ internal fun SandboxSession.rebindAfterReplaySeekInternal(result: ReplayPlayback
     cachedScoreboardSampleId = null
     cachedLocalIncomeSampleId = null
     refreshFrameAfterWorldSwitch()
+    onSoundBaselineRebind?.invoke(consumeSilentSoundBaseline())
     onReplaySeeked?.invoke(result)
+}
+
+internal fun SandboxSession.recoverAfterFailedReplaySeekInternal(previousDriver: com.rustedwarfare.reforge.core.sim.replay.ReplayDriver) {
+    val ctrl = replayController ?: return
+    if (ctrl.driver.isFailed) return
+    val replaced = ctrl.driver !== previousDriver
+    commandContextInternal.hotspotCollector = simHotspotCollector
+    if (replaced) rebindReplayAiControllers()
+    nextStep = ctrl.nextStep
+    hasUnpublishedStep = false
+    orderRipples.clear()
+    menuObservation = null
+    recentCohortMissionEvent = null
+    cachedScoreboardSampleId = null
+    cachedLocalIncomeSampleId = null
+    refreshFrameAfterWorldSwitch()
+    if (replaced) {
+        onSoundBaselineRebind?.invoke(consumeSilentSoundBaseline())
+    }
 }
 
 internal fun SandboxSession.rebindReplayAiControllers() {

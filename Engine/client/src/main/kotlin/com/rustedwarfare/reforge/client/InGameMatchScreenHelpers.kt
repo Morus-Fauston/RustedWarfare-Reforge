@@ -28,7 +28,11 @@ import com.rustedwarfare.reforge.client.session.OfflineRate
 import com.rustedwarfare.reforge.client.session.OfflineStepClock
 import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.client.session.endReplayScrub
+import com.rustedwarfare.reforge.client.session.jumpReplayRelativeSeconds
+import com.rustedwarfare.reforge.client.session.pollReplayScrubDebounce
+import com.rustedwarfare.reforge.client.session.seekReplayTo
 import com.rustedwarfare.reforge.core.sim.Position
+import com.rustedwarfare.reforge.core.sim.replay.ReplayFailure
 
 /**
  * Minimap dock synchronization and HUD sync slice extraction for [InGameMatchScreen],
@@ -126,13 +130,58 @@ internal fun InGameMatchScreen.cycleReplayPerspectiveInternal(reverse: Boolean) 
     }
 }
 
-internal fun InGameMatchScreen.endReplayScrubInternal(targetStep: Long) {
-    val current = session ?: return
-    if (!current.isReplaySession) return
-    if (current.endReplayScrub(targetStep) != null) {
-        stepClock.discardCatchup()
-        onHudDirty()
+internal fun InGameMatchScreen.executeGuardedReplaySeekInternal(
+    playClickCue: Boolean = false,
+    seekAction: (SandboxSession) -> com.rustedwarfare.reforge.client.replay.ReplayPlaybackController.SeekResult?,
+): Boolean {
+    val current = session?.takeIf { it.isReplaySession } ?: return false
+    return try {
+        val result = seekAction(current)
+        if (result != null) {
+            stepClock.discardCatchup()
+            if (playClickCue) uiAudio.play(ClientUiSoundCue.UI_CLICK)
+            onHudDirty()
+            true
+        } else {
+            false
+        }
+    } catch (failure: ReplayFailure) {
+        handleReplaySeekFailureInternal(current, failure)
+        false
     }
+}
+
+private fun InGameMatchScreen.handleReplaySeekFailureInternal(current: SandboxSession, failure: ReplayFailure) {
+    if (actorsInitialized) {
+        hudReplayBar.cancelActivePresses()
+        hudReplayChartOverlay.cancelActivePresses()
+    } else {
+        current.replayController?.cancelScrub()
+    }
+    stepClock.setPaused(true)
+    stepClock.discardCatchup()
+    com.badlogic.gdx.Gdx.app?.error("replay", failure.message ?: "Replay seek failed", failure)
+    val ctrl = current.replayController
+    if (ctrl == null || ctrl.driver.isFailed) {
+        leaveMatchOnFatalReplayFailureInternal()
+        return
+    }
+    hudEvents.pushWarning(com.rustedwarfare.reforge.client.assets.UiStrings.get("replay.seekFailed"))
+    uiAudio.play(ClientUiSoundCue.UI_ERROR)
+    onHudDirty()
+}
+
+internal fun InGameMatchScreen.seekReplayToInternal(targetStep: Long): Boolean =
+    executeGuardedReplaySeekInternal(playClickCue = false) { it.seekReplayTo(targetStep) }
+
+internal fun InGameMatchScreen.jumpReplayRelativeSecondsInternal(deltaSec: Int): Boolean =
+    executeGuardedReplaySeekInternal(playClickCue = true) { it.jumpReplayRelativeSeconds(deltaSec) }
+
+internal fun InGameMatchScreen.pollReplayScrubDebounceInternal(nowMs: Long): Boolean =
+    executeGuardedReplaySeekInternal(playClickCue = false) { it.pollReplayScrubDebounce(nowMs) }
+
+internal fun InGameMatchScreen.endReplayScrubInternal(targetStep: Long) {
+    executeGuardedReplaySeekInternal(playClickCue = false) { it.endReplayScrub(targetStep) }
 }
 
 internal fun InGameMatchScreen.onReplaySeekAppliedInternal() {
@@ -215,7 +264,7 @@ internal fun InGameMatchScreen.deleteDirectorKeyframeInternal() {
 
 internal fun InGameMatchScreen.jumpDirectorKeyframeInternal(kf: DirectorKeyframe) {
     val active = session?.takeIf { it.isReplaySession } ?: return
-    seekReplayTo(kf.stepIndex)
+    if (!seekReplayToInternal(kf.stepIndex)) return
     if (active.isMultiWorld && kf.worldId != active.activeWorldId && kf.worldId in active.subWorldIds) {
         lifecycleController.switchActiveWorld(kf.worldId, fromDirector = true)
     }
@@ -269,6 +318,7 @@ internal fun InGameMatchScreen.createReplayActorsInternal(
         onJumpRelativeSeconds = { sec -> jumpReplayRelativeSeconds(sec) },
         onScrubEnded = { step -> endReplayScrubInternal(step) },
         onDebouncedSeekApplied = { onReplaySeekAppliedInternal() },
+        onDebouncedSeek = { nowMs -> pollReplayScrubDebounceInternal(nowMs) },
         onCyclePerspective = { rev -> cycleReplayPerspective(rev) },
         onToggleTimelineChart = { toggleReplayChartInternal() },
         isTimelineChartOpen = { replayChartOpen },

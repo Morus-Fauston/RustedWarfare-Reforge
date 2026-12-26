@@ -44,6 +44,7 @@ class SandboxSession(
     internal val replayController: ReplayPlaybackController? = playback?.let { ReplayPlaybackController(it) }
     val isReplaySession: Boolean get() = replayController != null
     internal var onReplaySeeked: ((ReplayPlaybackController.SeekResult) -> Unit)? = null
+    internal var onSoundBaselineRebind: ((AuthorizedSoundBatch) -> Unit)? = null
 
     internal val scenario: Scenario = playback?.scenario ?: restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
@@ -152,6 +153,7 @@ class SandboxSession(
         activeSpectatorViewPlayerId = playerId
         menuObservation = null
         publishFrame()
+        onSoundBaselineRebind?.invoke(consumeSilentSoundBaseline())
         feedback = if (playerId == null) "Spectator: Full Map" else "Spectator: $playerId"
         return true
     }
@@ -898,6 +900,7 @@ class SandboxSession(
             multiWorldState.clear()
             onActiveWorldChanged = null
             onReplaySeeked = null
+            onSoundBaselineRebind = null
             selectionController.clearAll()
             latestFrame = null
             diagnosticTracker.reset()

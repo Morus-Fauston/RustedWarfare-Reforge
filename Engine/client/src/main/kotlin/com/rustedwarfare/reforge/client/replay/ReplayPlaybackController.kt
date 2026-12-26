@@ -170,7 +170,12 @@ internal class ReplayPlaybackController(
         if (!isScrubbing || !pendingScrubCommit) return null
         if (nowMs - lastScrubUpdateMs < scrubDebounceMs) return null
         pendingScrubCommit = false
-        return seekTo(scrubPreviewStep)
+        return try {
+            seekTo(scrubPreviewStep)
+        } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+            cancelScrub()
+            throw failure
+        }
     }
 
     fun endScrub(finalStep: Long = scrubPreviewStep): SeekResult? {
@@ -178,7 +183,12 @@ internal class ReplayPlaybackController(
         isScrubbing = false
         pendingScrubCommit = false
         scrubPreviewStep = target
-        return seekTo(target)
+        return try {
+            seekTo(target)
+        } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+            cancelScrub()
+            throw failure
+        }
     }
 
     fun cancelScrub() {
@@ -194,7 +204,12 @@ internal class ReplayPlaybackController(
             scrubPreviewStep = target
             pendingScrubCommit = false
         }
-        return seekTo(target)
+        return try {
+            seekTo(target)
+        } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+            cancelScrub()
+            throw failure
+        }
     }
 
     /**
@@ -214,12 +229,34 @@ internal class ReplayPlaybackController(
         val bestAnchorStep = listOfNotNull(bestHot?.step, bestFileStep).maxOrNull()
 
         if (cur >= 0L && clamped > cur && (bestAnchorStep == null || bestAnchorStep <= cur)) {
-            driver.fastForwardTo(clamped) { step ->
-                if ((step + 1L) % hotAnchorInterval == 0L) {
-                    maybeCaptureHotAnchor()
+            val lastHealthyStep = cur
+            try {
+                driver.fastForwardTo(clamped) { step ->
+                    if ((step + 1L) % hotAnchorInterval == 0L) {
+                        maybeCaptureHotAnchor()
+                    }
                 }
+                return SeekResult(driver, replacedDriver = false, usedHotAnchorStep = null, targetStep = clamped)
+            } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+                cancelScrub()
+                if (driver.isFailed) {
+                    val broken = driver
+                    val recovered = runCatching {
+                        broken.reopenAt(
+                            targetStep = lastHealthyStep,
+                            hotAnchors = hotAnchors.values,
+                            collectHotAnchorInterval = hotAnchorInterval,
+                            collectHotAnchorCapacity = hotAnchorCapacity,
+                        )
+                    }.getOrNull()
+                    if (recovered != null) {
+                        for (captured in recovered.capturedHotAnchors) insertHotAnchor(captured)
+                        driver = recovered
+                        runCatching { broken.close() }
+                    }
+                }
+                throw failure
             }
-            return SeekResult(driver, replacedDriver = false, usedHotAnchorStep = null, targetStep = clamped)
         }
 
         // Refresh LRU recency when a hot anchor will be consulted.
@@ -228,7 +265,20 @@ internal class ReplayPlaybackController(
         }
 
         val previous = driver
-        val nextDriver = previous.reopenAt(clamped, hotAnchors.values)
+        val nextDriver = try {
+            previous.reopenAt(
+                targetStep = clamped,
+                hotAnchors = hotAnchors.values,
+                collectHotAnchorInterval = hotAnchorInterval,
+                collectHotAnchorCapacity = hotAnchorCapacity,
+            )
+        } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
+            cancelScrub()
+            throw failure
+        }
+        for (captured in nextDriver.capturedHotAnchors) {
+            insertHotAnchor(captured)
+        }
         driver = nextDriver
         previous.close()
         maybeCaptureHotAnchor()

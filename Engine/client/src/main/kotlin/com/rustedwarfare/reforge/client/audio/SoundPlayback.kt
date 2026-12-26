@@ -57,7 +57,7 @@ class SoundPlayback internal constructor(
     constructor(initial: AuthorizedSoundBatch, resources: ResolvedResourceSounds, factory: PlaybackSoundFactory,
         evidence: ClientEvidence = ClientEvidence.NONE) :
         this(initial, resources, factory, evidence, { Random.Default.nextLong(it) })
-    private val world = initial.world
+    private var world = initial.world
     private var serial = initial.serial
     private var step = initial.stepIndex
     private val sounds = linkedMapOf<Path, PlaybackSound>()
@@ -82,6 +82,23 @@ class SoundPlayback internal constructor(
     }
 
     fun beginFrame() { if (!closed) { played.clear(); frame = Math.addExact(frame, 1L) } }
+
+    /**
+     * Explicitly rebinds authorized world identity, serial, and step cursor to [baseline] and
+     * clears per-path cooldown/concurrency state after a replay driver replacement or spectator
+     * listener switch, while keeping foreign world rejection intact for un-rebound batches.
+     */
+    internal fun rebindBaseline(baseline: AuthorizedSoundBatch) {
+        if (closed) return
+        world = baseline.world
+        serial = baseline.serial
+        step = baseline.stepIndex
+        played.clear()
+        lastPlayedFrameByPath.clear()
+        lastPlayedStepByPath.clear()
+        lastPlayedNanosByPath.clear()
+        activeEventVoiceFrames.clear()
+    }
 
     fun consume(batch: AuthorizedSoundBatch) {
         if (closed || batch.world !== world || batch.serial <= serial || batch.stepIndex <= step) return

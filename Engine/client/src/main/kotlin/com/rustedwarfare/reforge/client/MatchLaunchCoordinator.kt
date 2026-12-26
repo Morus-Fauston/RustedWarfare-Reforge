@@ -559,7 +559,12 @@ internal class MatchLaunchCoordinator(
         val activated = loaded.contentPack
         val replayTape = request.configuration.replay
         if (replayTape != null) {
-            inGameScreen.directorController.bindForReplay(request.configuration.replaySourcePath, replayTape.identity.contentHash)
+            val validWorlds = loaded.scenario.effectiveSubWorlds().mapTo(LinkedHashSet()) { it.worldId }
+            inGameScreen.directorController.bindForReplay(
+                replayFile = request.configuration.replaySourcePath,
+                replayHeader = replayTape.header,
+                validWorldIds = validWorlds,
+            )
         } else {
             inGameScreen.directorController.reset()
         }

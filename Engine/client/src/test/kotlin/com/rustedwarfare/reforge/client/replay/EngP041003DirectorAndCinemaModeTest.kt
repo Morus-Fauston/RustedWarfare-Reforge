@@ -135,7 +135,7 @@ class EngP041003DirectorAndCinemaModeTest {
         val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, sha256Text(loaded.id), "scene:cross-sea-3v3")
         val tape = OfflineSandboxHost(scene).use { host ->
             val rec = ReplayRecorder(host, id, interval = 14_400, seed = 11L)
-            for (s in 0L..10L) {
+            for (s in 0L..125L) {
                 host.advance(Step(s, 1.0, "sim-tick"), false)
                 rec.committed()
             }
@@ -148,9 +148,10 @@ class EngP041003DirectorAndCinemaModeTest {
         val initialSha = sha256(renamed)
 
         // Repeatedly upsert, update transition mode, save, and delete keyframes -> .rwrereplay SHA-256 NEVER changes!
-        var track = ReplayDirectorTrack(replayFingerprint = loaded.id)
+        var track = ReplayDirectorTrack()
             .upsert(DirectorKeyframe(0L, "main", 200.0, 200.0, 1.0, DirectorTransitionMode.SPLINE))
             .upsert(DirectorKeyframe(120L, "main", 600.0, 350.0, 1.4, DirectorTransitionMode.CUT))
+            .withReplayBinding(tape.header)
         val camFile = ReplayDirectorTrack.saveSidecar(renamed, track)
         assertTrue(Files.isRegularFile(camFile))
         assertEquals(track, ReplayDirectorTrack.loadSidecar(renamed))
@@ -321,8 +322,9 @@ class EngP041003DirectorAndCinemaModeTest {
         }
         val archive = ReplayArchive(tempDir.resolve("diag-empty-import"))
         val replayFile = archive.rename(archive.storeDirect(tape), "KeepExistingCam")
-        val originalTrack = ReplayDirectorTrack(replayFingerprint = loaded.id)
+        val originalTrack = ReplayDirectorTrack()
             .upsert(DirectorKeyframe(0L, "main", 250.0, 250.0, 1.0, DirectorTransitionMode.SPLINE))
+            .withReplayBinding(tape.header)
         ReplayDirectorTrack.saveSidecar(replayFile, originalTrack)
         val emptyCamBytes = ReplayDirectorTrack.EMPTY.encodeJson().toByteArray(Charsets.UTF_8)
         assertFailsWith<IllegalArgumentException> {

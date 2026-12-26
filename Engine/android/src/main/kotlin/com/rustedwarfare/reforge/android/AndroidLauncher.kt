@@ -324,6 +324,7 @@ class AndroidLauncher : AndroidApplication() {
                     try {
                         screen.shareDiagnostics = ::shareZip
                         screen.shareReplay = ::shareReplay
+                        screen.shareCamSidecar = ::shareCamSidecar
                         screen.chooseExternalFile = { runOnUiThread { chooseDocument() } }
                         screen.setPlatformDeviceFormFactor(detectPlatformFormFactor())
                         screen.create()

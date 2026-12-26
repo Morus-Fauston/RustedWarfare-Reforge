@@ -91,4 +91,69 @@ class DiagnosticAccessTest {
             root.toFile().deleteRecursively()
         }
     }
+
+    @Test fun singleFileCamSidecarShareSupportsChineseNameReadOnlyMimeAndRejectsTraversal() {
+        val root = Files.createTempDirectory("cam-share-")
+        try {
+            val replays = Files.createDirectory(root.resolve("replays"))
+            val payload = """{"formatVersion":1,"keyframes":[{"stepIndex":0,"worldId":"main","x":100.0,"y":200.0,"zoom":1.0,"transitionMode":"spline"}]}"""
+                .toByteArray(Charsets.UTF_8)
+            val source = Files.write(replays.resolve("双界决战 导播轨+01.CAM.JSON"), payload)
+            val staged = stageCamSidecarShare(root, source)
+            val token = staged.parent.fileName.toString()
+            val stagedName = staged.fileName.toString()
+            assertEquals("双界决战 导播轨+01.cam.json", stagedName)
+            assertTrue(isCamSidecarShareName(stagedName))
+            assertEquals("application/json", diagnosticMimeType(stagedName))
+            assertEquals("application/octet-stream", diagnosticMimeType("match.rwrereplay"))
+
+            val encodedSegment = encodeDiagnosticPathSegment(stagedName)
+            val encodedPath = "/$token/$encodedSegment"
+            // Receiver read-only resolution succeeds and reads exact bytes
+            val resolved = diagnosticFile(root, encodedPath, "r")
+            assertEquals(staged, resolved)
+            assertContentEquals(payload, Files.readAllBytes(resolved))
+
+            // 64-character CJK stem (585-char percent-encoded segment > 320) stages and resolves cleanly
+            val longCjkSource = Files.write(replays.resolve("双".repeat(64) + ".cam.json"), payload)
+            val longStaged = stageCamSidecarShare(root, longCjkSource)
+            val longToken = longStaged.parent.fileName.toString()
+            val longEncodedSeg = encodeDiagnosticPathSegment(longStaged.fileName.toString())
+            assertTrue(longEncodedSeg.length > 500)
+            assertEquals(longStaged, diagnosticFile(root, "/$longToken/$longEncodedSeg", "r"))
+
+            // Reject write modes, wrong tokens, path traversal, overlong UTF-8, lowercase hex, unencoded space/+ or wrong suffix
+            for (badMode in listOf("w", "rw", "wa", "rwt")) {
+                assertFails { diagnosticFile(root, encodedPath, badMode) }
+            }
+            for (badPath in listOf(
+                "/${"f".repeat(32)}/$encodedSegment",
+                "/badtoken/$encodedSegment",
+                "/$token/../$encodedSegment",
+                "/$token/%2E%2E%2F$encodedSegment",
+                "/$token/%C0%AF$encodedSegment",
+                "/$token/$stagedName",
+                encodedPath.replace("%20", "+"),
+                encodedPath.replace("%2B", "%2b"),
+                encodedPath.replace(".cam.json", "%2Ecam.json"),
+            )) {
+                assertFails("Expected rejection for $badPath") { diagnosticFile(root, badPath, "r") }
+            }
+            assertFails { stageCamSidecarShare(root, Files.write(replays.resolve("empty.cam.json"), byteArrayOf())) }
+            assertFails { stageCamSidecarShare(root, Files.write(replays.resolve("wrong.json"), payload)) }
+
+            // Rolling retention keeps latest 5 cam shares without evicting an existing replay share
+            val replayShare = stageReplayShare(root, Files.write(replays.resolve("keep.rwrereplay"), byteArrayOf(1, 2, 3)))
+            repeat(6) { stageCamSidecarShare(root, source) }
+            assertTrue(Files.isRegularFile(replayShare), "Cam sidecar staging must not evict staged .rwrereplay grants")
+            val camFolders = Files.newDirectoryStream(root).use { entries ->
+                entries.count { dir ->
+                    dir != replays && dir != replayShare.parent && Files.isDirectory(dir)
+                }
+            }
+            assertEquals(5, camFolders)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 }

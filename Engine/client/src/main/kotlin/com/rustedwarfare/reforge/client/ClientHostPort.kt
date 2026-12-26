@@ -27,6 +27,7 @@ internal interface ClientHostPort {
     val isAndroidPlatform: Boolean get() = false
     fun shareDiagnostics(path: Path) = Unit
     fun shareReplay(path: Path) = Unit
+    fun shareCamSidecar(path: Path) = shareReplay(path)
     fun chooseExternalFile() = Unit
     val development: Boolean
     val evidence: ClientEvidence
