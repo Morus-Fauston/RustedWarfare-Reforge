@@ -279,7 +279,13 @@ internal fun ProjectileProfile.isTerminalExpiryPayload(): Boolean =
 
 /** Shield expenditure and damage deflection are separate native projectile properties. */
 data class ProjectileDamageModifiers(val shieldDamage: Double = 1.0, val shieldDeflection: Double = 1.0,
-    val building: Double = 1.0)
+    val building: Double = 1.0, val piercing: Double = 0.0,
+    val effects: ImpactEffects? = null, val depth: Int = 0)
+
+data class SplitShot(val name: String, val count: Int)
+data class ImpactEffects(val ownerType: String, val name: String, val tags: Set<String>,
+    val hit: List<SplitShot>, val explode: List<SplitShot>, val expiry: List<SplitShot>,
+    val teleport: Boolean, val reveal: Boolean)
 
 /** A verticalSpeed of -1 uses the current custom projectile speed. */
 data class CustomBallisticProfile(val delayMoveHeight: Float, val apex: Float, val verticalSpeed: Float = -1f)

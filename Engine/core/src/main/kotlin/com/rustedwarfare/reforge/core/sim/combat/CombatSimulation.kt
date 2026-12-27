@@ -491,6 +491,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 deflectionHealth = weapon.projectile.deflectionHealth,
                 nonDeflectable = weapon.projectile.nonDeflectable,
                 missile = missile,
+                damageModifiers = weapon.projectile.damageModifiers,
                 sourceWeaponName = definition?.name,
                 appearance = missileAppearance,
                 sourceOwnerId = unit.ownerPlayerId,
@@ -600,7 +601,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val projectile = MutableProjectile(
             id,
             unit.unitId,
-            if (ground == null) target.unitId else null,
+            if (ground == null || weapon.projectile.damageModifiers.effects != null) target.unitId else null,
             position,
             state.turretHeading,
             weapon.projectile.life,
@@ -757,8 +758,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) =
         settlement.processDeath(target, killerPlayerId)
 
-    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null): Double =
-        settlement.applyPrimitiveDamage(target, amount, sourceOwnerId)
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null, piercing: Double = 0.0): Double =
+        settlement.applyPrimitiveDamage(target, amount, sourceOwnerId, piercing)
 
     fun projectileObservation(projectile: MutableProjectile): ProjectileObservation =
         settlement.projectileObservation(projectile)

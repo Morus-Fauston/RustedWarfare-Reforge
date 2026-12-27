@@ -365,12 +365,15 @@ internal class ActionCatalogue(
 
         val out = ArrayList<ProductionActionView>(unitTypeIds.size)
         val forbidden = view.forbiddenBuildTypes
-        for (type in unitTypeIds) {
+        for (type in unitTypeIds.sortedBy { factory.buildGates[it]?.pos ?: 0.0 }) {
+            val gate = factory.buildGates[type]
+            if (gate?.visible == false) continue
             if (type in forbidden) continue
             val base = checkNotNull(production[type])
             val effRate = base.rate * speedMul
             val durSec = 1.0 / effRate / 60.0
-            val affordable = affordable(view, base.price)
+            val price = gate?.credits ?: base.price
+            val affordable = gate?.locked == null && gate?.funded != false && affordable(view, price)
             var queuedCount = 0
             if (multiQueues != null) {
                 for (qIdx in multiQueues.indices) {
@@ -388,16 +391,17 @@ internal class ActionCatalogue(
             }
             val headProgress = if (headItem != null && headItem.typeId == type) headItem.progress else null
             out += base.copy(
+                price = price, gate = gate,
                 rate = effRate,
                 durationSeconds = durSec,
                 count = queuedCount,
                 progress = headProgress,
                 affordable = affordable,
             ).withLazyTooltip {
-                "${base.title} (\$${base.price})\n" +
+                "${base.title} (\$${price})\n" +
                     String.format(Locale.ROOT, "%.1fs\nHP %d\nSpeed %.2f\n", durSec,
                         base.maximumHealth?.toInt() ?: 0, base.moveSpeed) +
-                    (if (affordable) "Left: produce" else "Insufficient funds") + "\nRight: cancel one"
+                    (gate?.locked ?: if (affordable) "Left: produce" else "Insufficient funds") + "\nRight: cancel one"
             }
         }
         return immutable(out)
@@ -448,7 +452,16 @@ internal class ActionCatalogue(
         val buildings = if (ownPrimary == null || slotPage) emptyList()
         else immutable(definitions.getValue(ownPrimary.typeId).builder?.buildingTypeIds.orEmpty()
             .filter { (nukesEnabled || definitions.getValue(it).nuclearSilo == null) && it !in view.forbiddenBuildTypes }
-            .map { checkNotNull(construction[it]) })
+            .filter { ownPrimary.buildGates[it]?.visible != false }
+            .sortedBy { ownPrimary.buildGates[it]?.pos ?: 0.0 }
+            .map { id ->
+                val base = checkNotNull(construction[id])
+                val gate = ownPrimary.buildGates[id] ?: return@map base
+                val price = gate.credits ?: base.price
+                base.copy(price = price, gate = gate).withLazyTooltip {
+                    gate.locked ?: base.tooltip.replace("\$${base.price}", "\$${price}")
+                }
+            })
         val nativeMaintenance = ownPrimary != null && ownPrimary.constructionProgress >= 1f && ownPrimary.carriedBy == null &&
             definitions.getValue(ownPrimary.typeId).let { definition ->
                 definition.maintenance != null && definition.authoredMaintenance?.let { it.canRepairUnits || it.canRepairBuildings } != false

@@ -773,12 +773,23 @@ internal fun StateWriter.writeProjectileDamageModifiers(value: ProjectileDamageM
     stream.double(value.shieldDamage)
     stream.double(value.shieldDeflection)
     stream.double(value.building)
+    stream.double(value.piercing)
+    stream.int(value.depth)
+    optional(value.effects) { effect ->
+        stream.string(effect.ownerType)
+        stream.string(effect.name)
+    }
 }
 
 internal fun StateReader.readProjectileDamageModifiers(): ProjectileDamageModifiers = ProjectileDamageModifiers(
     shieldDamage = stream.double(),
     shieldDeflection = stream.double(),
     building = stream.double(),
+    piercing = stream.double().also { require(it.isFinite() && it >= 0) },
+    depth = stream.int().also { require(it in 0..4) },
+    effects = optional {
+        checkNotNull(definitions.getValue(stream.string()).projectileTable.getValue(stream.string()).damageModifiers.effects)
+    },
 )
 
 internal fun StateWriter.writeBeamSegment(value: BeamSegment) {

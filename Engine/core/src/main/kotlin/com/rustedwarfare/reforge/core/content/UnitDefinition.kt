@@ -78,12 +78,18 @@ class UnitDefinition(
     val arm1ImagePath: Path? = null,
     val arm2ImagePath: Path? = null,
     val arms: List<ArmAttachment> = emptyList(),
+    projectileTable: Map<String, ProjectileProfile> = emptyMap(),
+    placementRules: List<PlacementRuleDefinition> = emptyList(),
+    buildOptions: Map<String, BuildOption> = emptyMap(),
     val modActions: ModActionSet? = null,
     customSchema: CustomUnitSchema = CustomUnitSchema(),
     val imageOffsetY: Double = 0.0,
 ) {
     // Action hosts seed mutable tags at registration. All tag readers then see removals
     // through the same sparse overlay, including proximity and team-count filters.
+    val projectileTable: Map<String, ProjectileProfile> = Collections.unmodifiableMap(LinkedHashMap(projectileTable))
+    val placementRules: List<PlacementRuleDefinition> = Collections.unmodifiableList(ArrayList(placementRules))
+    val buildOptions: Map<String, BuildOption> = Collections.unmodifiableMap(LinkedHashMap(buildOptions))
     internal val initialActionTags = if (modActions == null) emptySet() else customSchema.tags
     val customSchema = if (initialActionTags.isEmpty()) customSchema else
         CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory)

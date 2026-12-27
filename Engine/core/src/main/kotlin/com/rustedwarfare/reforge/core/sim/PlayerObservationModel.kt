@@ -27,6 +27,8 @@ data class CoreConstructionPreview(
     val position: Position,
     val state: ConstructionPreviewState,
     val cells: List<Pair<Int, Int>>,
+    val message: String? = null,
+    val messageZh: String? = null,
 )
 
 /**
@@ -747,11 +749,13 @@ class PlayerObservation internal constructor(
                 blocked = true
             }
         }
+        val denial = PlacementRuleEvaluator.preview(this, unitDefinitions, definition, position)
         return CoreConstructionPreview(
+            message = denial?.message, messageZh = denial?.messageZh,
             typeId = typeId,
             position = position,
             state = when {
-                blocked -> ConstructionPreviewState.BLOCKED
+                blocked || denial != null -> ConstructionPreviewState.BLOCKED
                 unknown -> ConstructionPreviewState.UNEXPLORED
                 else -> ConstructionPreviewState.CLEAR
             },

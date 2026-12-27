@@ -409,8 +409,9 @@ internal object HudActionProjection {
                     hotkeyLabel = null,
                     queueBadgeCount = 0,
                     progress = null,
-                    state = if (active) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
-                    enabled = true,
+                    state = if (build.gate?.locked != null) HudActionKeyState.DISABLED
+                        else if (active) HudActionKeyState.ACTIVE_MODE else HudActionKeyState.READY,
+                    enabled = build.gate?.locked == null,
                     cancelEnabled = false,
                     isTargetAction = true,
                     attachmentContext = null,
@@ -661,5 +662,7 @@ internal object HudActionProjection {
         lineModeActive = lineModeActive,
         formationDeployState = formationDeployState,
         rallyWaitState = rallyWaitState,
-    )
+    )?.let { card ->
+        constructionPreview?.message?.let { card.copy(statusText = it, statusIsWarning = true) } ?: card
+    }
 }

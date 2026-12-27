@@ -681,7 +681,7 @@ internal class PlayerObservationProjector(
                         moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, factoryExitPhasing = false, pathPoints = emptyList(),
                         attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
                         constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
-                        attachmentOverview = null, factoryRally = null,
+                        attachmentOverview = null, factoryRally = null, buildGates = emptyMap(), sitePaidCredits = null,
                         attachment = it.attachment?.takeIf { relation -> relation.parentUnitId in visibleIds },
                         submarine = it.submarine?.copy(surfaceIntent = null, verticalSpeed = null),
                         amphibiousJet = it.amphibiousJet?.copy(flyingIntent = null, verticalSpeed = null, canDive = null),

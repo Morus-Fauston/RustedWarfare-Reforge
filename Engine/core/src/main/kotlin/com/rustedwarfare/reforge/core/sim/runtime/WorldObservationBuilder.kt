@@ -55,7 +55,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         playerId: String,
         baseline: PublicationWindow.Baseline,
         reclaimedOwners: Map<String, String>,
-    ): PlayerObservation = aiDirectObserver.observeAiSeatDirectly(
+    ): PlayerObservation = if (input.unitDefinitions.values.any { it.buildOptions.isNotEmpty() || it.placementRules.isNotEmpty() } ||
+        context.currentStepState.attachedUnitIds.any { id ->
+        context.units[id]?.attachment?.slot?.policy != null
+    }) observePlayer(world, playerId, context.currentStepState.activeSubWorldId) else aiDirectObserver.observeAiSeatDirectly(
         world = world,
         input = input,
         playerId = playerId,
@@ -701,6 +704,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             if (unit.definition.production != null) checkNotNull(ledger).actionQueue(unit.unitId)
             else unit.customActionState.queue
 
+        val placementTags = currentScenario.unitDefinitions.values.asSequence().flatMap { it.placementRules.asSequence() }
+            .flatMap { it.tags.asSequence() }.toSet()
         val unitObs = ordered.filter { !it.reclaimed }.sortedBy { it.unitId }.map { unit ->
             val unitState = swMap?.get(unit.worldId)?.state ?: capturedState
             val unitMap = if (swMap != null) currentScenario.mapForWorld(unit.worldId) else currentScenario.map
@@ -720,6 +725,11 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 health = unit.health,
                 maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
                 customDisplayName = stats?.displayName,
+                sitePaidCredits = unitState.buildingWork.payments[unit.unitId]?.credits,
+                buildGates = ModBuildOrders.gates(unitState, currentScenario, unit),
+                placementTags = if (placementTags.isEmpty()) null else unitState.slots.overlay(unit)?.tags?.let {
+                    java.util.Collections.unmodifiableSet(it.intersect(placementTags))
+                },
                 shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
                     else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
@@ -728,7 +738,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
                 attachment = unit.attachment?.let {
-                    AttachedUnitObservation(it.parentId, it.slot.number, checkNotNull(unit.definition.attachmentModule).empty)
+                    val empty = unit.definition.attachmentModule?.empty == true
+                    AttachedUnitObservation(it.parentId, it.slot.number, empty, it.slot.policy?.bottom == true,
+                        it.slot.policy?.attackable ?: !empty)
                 },
                 attachmentOverview = attachments,
                 factoryRally = unit.factoryRally.takeIf { unit.definition.production?.rallyEnabled == true && unit.alive },

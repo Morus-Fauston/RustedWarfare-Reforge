@@ -48,9 +48,9 @@ internal object CombatTargetQuery {
 
     /** Common target category envelope for manual intent and gameplay candidate selection. */
     fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition): Boolean {
-        if (target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
-        if (actor.definition.attachmentLayout != null) return !isUnderwater(target)
-        if (actor.attachment != null) return actor.definition.combat?.namedWeapons?.ordered?.any {
+        if (target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
+        if (actor.definition.attachmentLayout?.generic == false) return !isUnderwater(target)
+        if (actor.attachment != null && actor.attachment?.slot?.policy == null) return actor.definition.combat?.namedWeapons?.ordered?.any {
             it.canShoot && weaponAllows(target, it)
         } == true
         if (actor.definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.MECH_ENGINEER)
@@ -104,7 +104,7 @@ internal object CombatTargetQuery {
     }
 
     fun isEnemy(actor: MutableUnit, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == actor.ownerPlayerId) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(actor.ownerPlayerId)) {
@@ -116,7 +116,7 @@ internal object CombatTargetQuery {
     }
 
     fun isEnemy(owner: String, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == owner) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
@@ -128,7 +128,7 @@ internal object CombatTargetQuery {
     }
 
     private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
             return !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)

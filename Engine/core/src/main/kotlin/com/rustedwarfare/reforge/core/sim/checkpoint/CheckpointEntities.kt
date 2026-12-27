@@ -61,6 +61,9 @@ internal fun StateReader.readProjectileProfile() =
     checkNotNull(definitions.getValue(stream.string()).combat).projectileChain().elementAt(stream.int())
 
 internal fun StateWriter.writeEntities(state: StepState) {
+    stream.map(state.buildingWork.payments) { id, paid ->
+        string(id); string(paid.owner); string(paid.workerId); string(paid.workerType); long(paid.credits)
+    }
     stream.list(state.units.values) { writeMutableUnit(it) }
     stream.list(state.projectiles) { projectile(it) }
     stream.map(state.activeBeamsBySource) { source, beams ->
@@ -75,6 +78,9 @@ internal fun StateWriter.writeEntities(state: StepState) {
 }
 
 internal fun StateReader.readEntities(state: StepState) {
+    state.buildingWork = state.buildingWork.withPayments(stream.map {
+        string() to SitePayment(string(), string(), string(), long().also { require(it >= 0L) })
+    })
     val ordered = stream.list { readMutableUnit() }
     state.units = ordered.associateByTo(linkedMapOf()) { it.unitId }
     require(ordered.size == state.units.size)

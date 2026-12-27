@@ -45,7 +45,10 @@ internal data class SiteCancellationChange(val ledger: ProductionLedger?, val up
 internal data class BuildingPreparation(val ready: Boolean, val events: List<Event> = emptyList())
 
 /** Immutable building-work state; complete worker activity lives on the candidate unit. */
-internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>) {
+internal data class SitePayment(val owner: String, val workerId: String, val workerType: String, val credits: Long)
+internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>,
+                            val payments: Map<String, SitePayment> = emptyMap()) {
+    fun withPayments(value: Map<String, SitePayment>) = BuildingWork(clock, nonces, value)
     companion object {
         private fun nativeBay(worker: MutableUnit) = worker.definition.maintenance ==
             com.rustedwarfare.reforge.core.content.MaintenanceProfile.NATIVE_REPAIR_BAY
@@ -114,7 +117,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         }
     }
 
-    fun advanceClock(delta: Double) = BuildingWork((clock.toFloat() + delta.toFloat() * 16.666666f).toInt(), nonces)
+    fun advanceClock(delta: Double) = BuildingWork((clock.toFloat() + delta.toFloat() * 16.666666f).toInt(), nonces, payments)
 
     /** Retains only [authorizedOwners] building nonces with a deterministic clock for fog-safe forks. */
     internal fun scrubForPerspective(authorizedOwners: Set<String>): BuildingWork {
@@ -124,7 +127,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 retained[owner] = Collections.unmodifiableSet(LinkedHashSet(used))
             }
         }
-        return BuildingWork(clock = clock, nonces = Collections.unmodifiableMap(retained))
+        return BuildingWork(clock = clock, nonces = Collections.unmodifiableMap(retained),
+            payments = payments.filterValues { it.owner in authorizedOwners })
     }
 
     /** Native post-parent update: selecting a task does not execute repair in this call. */
@@ -158,7 +162,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     }
 
     private fun recordBirth(owner: String, nonce: String) = BuildingWork(clock, Collections.unmodifiableMap(
-        nonces + (owner to Collections.unmodifiableSet(LinkedHashSet(nonces[owner].orEmpty() + nonce)))))
+        nonces + (owner to Collections.unmodifiableSet(LinkedHashSet(nonces[owner].orEmpty() + nonce)))), payments)
 
     private fun visible(target: MutableUnit, input: Scenario, view: VisionSnapshot?, units: Map<String, MutableUnit>? = null): Boolean {
         val dormant = if (units != null) {
@@ -558,7 +562,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         var registered = upgrades
         var created: MutableUnit? = null
         val target = reused ?: run {
-            val charged = ledger.charge(worker.ownerPlayerId, checkNotNull(definition.siteConstruction).price)
+            val paidCredits = worker.definition.buildOptions[definition.id]?.creditPrice() ?: checkNotNull(definition.siteConstruction).price
+            val charged = ledger.charge(worker.ownerPlayerId, paidCredits)
             if (charged == null) {
                 worker.constructionRetryTime = clock
                 if (worker.constructionElapsed >= 1000f) {
@@ -574,6 +579,10 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             paid = birth.ledger
             registered = birth.upgrades
             next = recordBirth(worker.ownerPlayerId, nonce)
+            if (worker.definition.buildOptions[definition.id]?.price != null) {
+                val receipt = SitePayment(worker.ownerPlayerId, worker.unitId, worker.typeId, paidCredits)
+                next = next.withPayments(payments + (unit.unitId to receipt))
+            }
             created = unit
             unit
         }
@@ -648,7 +657,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     fun siteCancellationRefund(target: MutableUnit, input: Scenario): Long {
         if (!target.alive || target.reclaimed || target.carriedBy != null || target.attachment != null) return 0L
         if (target.definition.building == null || isReady(target)) return 0L
-        return target.definition.siteConstruction?.price
+        return payments[target.unitId]?.credits ?: target.definition.siteConstruction?.price
             ?: target.definition.construction?.price
             ?: target.definition.build?.price
             ?: input.maintenanceContract?.basePrices?.get(target.typeId)

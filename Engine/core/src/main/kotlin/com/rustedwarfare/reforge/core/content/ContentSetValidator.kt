@@ -288,6 +288,8 @@ internal object ContentSetValidator {
                     field = field, objectRef = target, reason = reason)
                 collect(ContentReadException(error))
             }
+            for (target in unit.buildOptions.keys) if (target !in units)
+                bad(target, "name", "Unknown build option")
             unit.modActions?.actions?.values?.forEach { action ->
                 for (spawn in action.spawns) if (spawn.type !in units) bad(spawn.type, "spawnUnits", "Unknown spawn type")
                 action.convert?.let { form ->

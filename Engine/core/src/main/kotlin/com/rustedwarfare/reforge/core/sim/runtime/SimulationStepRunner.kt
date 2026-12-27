@@ -788,7 +788,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
                     context.spatialIndex.relocate(child)
                 }
             }
@@ -821,7 +821,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
                     context.spatialIndex.relocate(child)
                 }
             }
@@ -831,6 +831,7 @@ internal class SimulationStepRunner(
         if (activePz != null) preDisplacePosScratch.clear()
         val unitPlanNanos = loopTimers?.get(0) ?: 0L
         val unitAvoidNanos = loopTimers?.get(1) ?: 0L
+        UnitAttachments.commissionSites(context.currentStepState, currentScenario)
         context.combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)
         for (parent in context.orderedUnits()) {
             val pending = parent.spiderBlink ?: continue
@@ -846,6 +847,13 @@ internal class SimulationStepRunner(
         }
         UnitAttachments.settleLifecycle(context.currentStepState, currentScenario)
         context.currentStepState.modBus?.settle(context, currentScenario, step)
+        val work = context.buildingWork
+        if (work.payments.isNotEmpty()) {
+            val open = work.payments.filterKeys { key ->
+                context.units[key]?.let { it.alive && !it.reclaimed && it.constructionProgress < 1f } == true
+            }
+            if (open.size != work.payments.size) context.buildingWork = work.withPayments(open)
+        }
         context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
         if (evaluateGlobalMatchRules) {
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)

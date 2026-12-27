@@ -194,9 +194,13 @@ data class UnitObservation(
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     val customDisplayName: String? = null,
+    val buildGates: Map<String, BuildGate> = emptyMap(),
+    val placementTags: Set<String>? = null,
+    val sitePaidCredits: Long? = null,
 )
 
-data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean)
+data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean,
+    val drawOnBottom: Boolean = false, val attackable: Boolean = !empty)
 data class AttachmentSlotObservation(val number: Int, val unitId: String, val typeId: String, val progress: Float)
 data class AttachmentOverview(val selectedSlot: Int?, val slots: List<AttachmentSlotObservation>)
 

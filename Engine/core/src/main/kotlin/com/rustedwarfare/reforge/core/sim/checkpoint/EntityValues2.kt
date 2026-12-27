@@ -144,11 +144,13 @@ internal fun StateReader.readBomberApproach(): BomberApproach = BomberApproach(
 internal fun StateWriter.writeAttachmentBinding(value: AttachmentBinding) {
     stream.string(value.parentId)
     writeAttachmentSlotDefinition(value.slot)
+    stream.double(value.parentHeading)
 }
 
 internal fun StateReader.readAttachmentBinding(): AttachmentBinding = AttachmentBinding(
     parentId = stream.string(),
     slot = readAttachmentSlotDefinition(),
+    parentHeading = stream.double().also { require(it.isFinite()) },
 )
 
 internal fun StateWriter.writeAttachmentOrder(value: AttachmentOrder) {
@@ -421,6 +423,18 @@ internal fun StateWriter.writeAttachmentSlotDefinition(value: AttachmentSlotDefi
     stream.double(value.y)
     stream.double(value.idleHeading)
     stream.string(value.initialTypeId)
+    optional(value.policy) { p ->
+        stream.boolean(p.keep)
+        stream.boolean(p.attackable)
+        stream.boolean(p.redirect)
+        stream.boolean(p.shieldOnly)
+        stream.boolean(p.lock)
+        stream.boolean(p.rotate)
+        stream.boolean(p.reset)
+        stream.boolean(p.prioritize)
+        stream.boolean(p.transported)
+        stream.boolean(p.bottom)
+    }
 }
 
 internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinition = AttachmentSlotDefinition(
@@ -429,6 +443,9 @@ internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinitio
     y = stream.double(),
     idleHeading = stream.double(),
     initialTypeId = stream.string(),
+    policy = optional { with(stream) {
+        MountPolicy(boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean())
+    } },
 )
 
 internal fun StateWriter.writeInstall(value: AttachmentOrder.Install) {

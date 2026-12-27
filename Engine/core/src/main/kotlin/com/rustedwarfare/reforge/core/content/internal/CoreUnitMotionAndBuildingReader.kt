@@ -211,18 +211,22 @@ internal object CoreUnitMotionAndBuildingReader {
         movementType: MovementType,
         weaponSections: List<String>,
         combat: CombatProfile?,
+        options: Map<String, BuildOption> = emptyMap(),
     ): ParsedProductionAndBuilder {
         val sections = reader.sections
+        val factory = isBuilding && !reader.optionalBoolean("core", "isBuilder", false) && "nanoRange" !in sections["core"].orEmpty()
+        val extraProduction = options.values.filter { factory && !it.nano }.map { it.id }
+        val extraConstruction = options.keys - extraProduction.toSet()
         val producedIds = sections["core"]?.get("productionUnits")
             ?.split(',')
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
-            .orEmpty()
+            .orEmpty() + extraProduction
         val constructIds = (sections["core"]?.get("constructionTypes") ?: sections["canBuild_chassis"]?.get("constructionTypes"))
             ?.split(',')
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
-            .orEmpty()
+            .orEmpty() + extraConstruction
         val production = if (producedIds.isNotEmpty()) {
             val defaultExit = if (isBuilding) {
                 if (movementType == MovementType.WATER) FactoryExitProfile.NATIVE_SEA else FactoryExitProfile.NATIVE_LAND
@@ -243,7 +247,9 @@ internal object CoreUnitMotionAndBuildingReader {
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
             ?.toSet()
-            .orEmpty()
+            .orEmpty() + options.values.filter { it.nano }.map { it.id } +
+            if ("constructionTypes" in sections["canBuild_chassis"].orEmpty() &&
+                reader.optionalBoolean("canBuild_chassis", "forceNano", false)) constructIds else emptyList()
         for (nanoId in nanoConstructIds) {
             if (nanoId !in constructIds) {
                 reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", "nanoConstructionTypes", nanoId, "Forced nano target must also appear in constructionTypes")
@@ -276,15 +282,24 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val attachmentSections = sections.keys.filter { it.startsWith("attachment_") }
         if (attachmentSections.isEmpty()) return null
-        val slots = attachmentSections.map { sec ->
+        val generic = ContentPackReadSession.current()?.nativeMod == true ||
+            "image_slotUi" !in sections["graphics"].orEmpty() || attachmentSections.any { sec ->
+                sections.getValue(sec).keys.any { it in setOf("keepAliveWhenParentDies", "canBeAttackedAndDamaged",
+                    "rotateWithParent", "resetRotationWhenNotAttacking", "prioritizeParentsMainTarget",
+                    "addTransportedUnits", "isDrawLayerOnBottom") }
+            }
+        val slots = attachmentSections.mapIndexed { index, sec ->
             val rawNum = if (sections[sec]?.containsKey("slotNumber") == true) {
                 reader.integer(sec, "slotNumber", positive = true)
-            } else {
+            } else if (generic) index + 1 else {
                 sec.removePrefix("attachment_slot").removePrefix("attachment_").toIntOrNull()
                     ?: reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "slotNumber", sec, "Expected numeric attachment slot identifier")
             }
             if (rawNum <= 0) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "slotNumber", rawNum.toString(), "Expected positive slot number")
-            val initialTypeId = reader.required(sec, "onCreateSpawnUnitOf")
+            val policy = if (generic) ModCombatReader.policy(reader, sec) else null
+            if (policy?.transported == true && sections.getValue(sec).containsKey("onCreateSpawnUnitOf"))
+                reader.invalid(ContentErrorCode.IDENTITY_CONFLICT, sec, "onCreateSpawnUnitOf", reason = "Cargo slot already occupied")
+            val initialTypeId = if (policy?.transported == true) "cargo" else reader.required(sec, "onCreateSpawnUnitOf")
             if (!ContentPatterns.UNIT_ID_REGEX.matches(initialTypeId)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "onCreateSpawnUnitOf", initialTypeId, "Expected a valid attachment unit ID")
             }
@@ -293,7 +308,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 x = reader.number(sec, "x", 0.0, signed = true),
                 y = reader.number(sec, "y", 0.0, signed = true),
                 idleHeading = reader.number(sec, "idleDir", 0.0, signed = true),
-                initialTypeId = initialTypeId,
+                initialTypeId = initialTypeId, policy = policy,
             )
         }.sortedBy { it.number }
         val slotNumbers = slots.map { it.number }.toSet()
@@ -315,7 +330,8 @@ internal object CoreUnitMotionAndBuildingReader {
                 y = reader.number(sec, "attachmentY", signed = true),
             )
         }
-        val slotUiImage = reader.resolveImage("graphics", "image_slotUi")
+        val slotUiImage = if (generic) reader.resolveImage("graphics", "image") ?: reader.resolveImage("core", "image", false)!!
+            else reader.resolveImage("graphics", "image_slotUi")
             ?: reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image_slotUi", reason = "Attachment layout requires graphics.image_slotUi")
         return AttachmentLayout(slots, slotUiImage, offsetActions)
     }

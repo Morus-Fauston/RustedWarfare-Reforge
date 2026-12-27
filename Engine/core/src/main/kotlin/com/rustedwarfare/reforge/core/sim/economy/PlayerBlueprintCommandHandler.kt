@@ -170,6 +170,12 @@ internal class PlayerBlueprintCommandHandler(
             }
             val snapped = ConstructionPlacement.snap(req.target, def.building.anchor)
             val rootDef = defs[chain.first()]
+            val denial = ModBuildOrders.blueprint(context, currentScenario, ownerPlayerId, def, snapped)
+                ?: rootDef?.takeIf { it !== def }?.let { ModBuildOrders.blueprint(context, currentScenario, ownerPlayerId, it, snapped) }
+            if (denial != null) {
+                if (firstError == null) firstError = denial
+                continue
+            }
             val invalid = ConstructionBlueprintPool.isKnownPlacementInvalid(map, snapped, def, knowledge, authorizedBuildings) ||
                 (rootDef != null && rootDef !== def &&
                     ConstructionBlueprintPool.isKnownPlacementInvalid(map, snapped, rootDef, knowledge, authorizedBuildings))
@@ -272,7 +278,9 @@ internal class PlayerBlueprintCommandHandler(
             for (ci in bp.upgradeChainFromRoot.lastIndex downTo 0) {
                 val candidateType = bp.upgradeChainFromRoot[ci]
                 val candidateDef = defs[candidateType] ?: continue
-                if (builder.definition.canConstruct(candidateDef)) {
+                if (builder.definition.canConstruct(candidateDef) &&
+                    ModBuildOrders.denied(stepState, currentScenario, builder, candidateType) == null &&
+                    PlacementRuleEvaluator.check(context, currentScenario, ownerPlayerId, candidateDef, bp.position) == null) {
                     bestForm = candidateType
                     break
                 }
@@ -380,6 +388,9 @@ internal class PlayerBlueprintCommandHandler(
             if (targetChain.any { stepState.dynamicRules.isBuildForbidden(ownerPlayerId, it) }) continue
             val snapped = ConstructionPlacement.snap(rec.position, def.building.anchor)
             val rootDef = defs[targetChain.first()]
+            if (ModBuildOrders.blueprint(context, currentScenario, ownerPlayerId, def, snapped) != null ||
+                rootDef != null && rootDef !== def &&
+                ModBuildOrders.blueprint(context, currentScenario, ownerPlayerId, rootDef, snapped) != null) continue
             val invalid = ConstructionBlueprintPool.isKnownPlacementInvalid(map, snapped, def, knowledge, authorizedBuildings) ||
                 (rootDef != null && rootDef !== def &&
                     ConstructionBlueprintPool.isKnownPlacementInvalid(map, snapped, rootDef, knowledge, authorizedBuildings))

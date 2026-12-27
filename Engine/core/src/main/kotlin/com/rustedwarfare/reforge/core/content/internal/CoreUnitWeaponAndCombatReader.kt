@@ -28,7 +28,7 @@ internal object CoreUnitWeaponAndCombatReader {
             if (!isPayloadStage && profile.steering != null && !profile.supportsExpirySteering()) {
                 reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, section, "turnSpeed", reason = "Projectile steering requires an ordinary direct projectile")
             }
-            if (isPayloadStage || next == null || next.equals("NONE", ignoreCase = true)) profile else {
+            if (profile.damageModifiers.effects != null || isPayloadStage || next == null || next.equals("NONE", ignoreCase = true)) profile else {
                 val target = "projectile_$next"
                 val resolved = rawProjectiles[target]
                 if (target == section || resolved == null ||
@@ -153,6 +153,8 @@ internal object CoreUnitWeaponAndCombatReader {
                 shieldDamage = shieldMul,
                 shieldDeflection = shieldDeflMul,
                 building = buildingMul,
+                piercing = ModCombatReader.aliased(reader, section, "armourIgnoreAmount", 0.0),
+                effects = ModCombatReader.impact(reader, section, hasPayloadSpawnChain),
             ),
             beam = beam,
             flame = reader.optionalBoolean(section, "flameWeapon", false),

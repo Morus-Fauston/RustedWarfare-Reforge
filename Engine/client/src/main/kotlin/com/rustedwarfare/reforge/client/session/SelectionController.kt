@@ -582,7 +582,7 @@ internal class SelectionController(
         minWorldRadius: Double = 0.0,
     ): String? = host.observation.units.asSequence()
         .filter { unit ->
-            unit.alive && host.scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
+            unit.alive && unit.canPickMount(selectionOnly) && host.scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
                 ?.let { !selectionOnly && !it.empty } != false && eligible(unit)
         }
         .map { unit ->
@@ -616,3 +616,6 @@ internal class SelectionController(
         host.updateFeedback(selectedId?.let { "Selected $it" } ?: "No selection", rejected = false)
     }
 }
+
+internal fun UnitObservation.canPickMount(selectionOnly: Boolean) =
+    attachment?.let { !selectionOnly && it.attackable && !it.empty } ?: true

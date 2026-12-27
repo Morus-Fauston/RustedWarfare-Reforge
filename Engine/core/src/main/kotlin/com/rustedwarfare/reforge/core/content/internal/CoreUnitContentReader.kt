@@ -11,6 +11,7 @@ import java.nio.file.Path
  */
 internal object CoreUnitContentReader {
     private val coreFields = setOf(
+        "armour", "armor", "armourMinDamageToKeep", "armorMinDamageToKeep",
         "autoTriggerCooldownTime", "autoTriggerCheckRate",
         "name", "overrideAndReplace", "class", "displayLocaleKey",
         "displayText", "displayText_zh", "displayDescription", "displayDescription_zh",
@@ -86,6 +87,7 @@ internal object CoreUnitContentReader {
         "shieldDamage", "shieldDamageMultiplier", "shieldDefection", "shieldDefectionMultiplier", "shieldDeflectionMultiplier",
         "buildingDamage", "buildingDamageMultiplier",
         "deflectionPower", "flameWeapon", "turnSpeed", "turnSpeedWhenNear",
+        "tags", "spawnProjectilesOnHit", "spawnProjectilesOnExplode", "armourIgnoreAmount", "armorIgnoreAmount",
         "spawnProjectilesOnEndOfLife", "spawnUnit", "teleportSource", "shouldRevealFog",
         "wobbleAmplitude", "wobbleFrequency",
         "largeHitEffect", "lightColor", "lightSize",
@@ -126,6 +128,8 @@ internal object CoreUnitContentReader {
     )
 
     private val attachmentFields = setOf(
+        "keepAliveWhenParentDies", "canBeAttackedAndDamaged", "rotateWithParent", "resetRotationWhenNotAttacking",
+        "prioritizeParentsMainTarget", "addTransportedUnits", "isDrawLayerOnBottom",
         "slotNumber", "x", "y", "idleDir", "idleDirReversing", "onCreateSpawnUnitOf",
         "lockRotation", "redirectDamageToParent", "redirectDamageToParent_shieldOnly",
     )
@@ -157,7 +161,9 @@ internal object CoreUnitContentReader {
         "action_1" to actionFields + ModActionContentReader.fields,
         "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields,
         "attachment_1" to attachmentFields,
-        "canBuild_chassis" to canBuildChassisFields,
+        "placementRule_1" to CanBuildSectionReader.placementFields,
+        "canBuild_1" to CanBuildSectionReader.fields,
+        "canBuild_chassis" to canBuildChassisFields + CanBuildSectionReader.fields,
         "defenseEnergy" to defenseEnergyFields,
         "leg_1" to legFields,
         "arm_1" to armFields,
@@ -165,6 +171,8 @@ internal object CoreUnitContentReader {
     )
 
     private val numericFields = setOf(
+        "armour", "armor", "armourMinDamageToKeep", "armorMinDamageToKeep", "armourIgnoreAmount", "armorIgnoreAmount",
+        "pos", "tech", "searchOffsetX", "searchOffsetY", "searchDistance", "minCount", "maxCount",
         "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
         "radius", "displayRadius", "fogOfWarSightRange", "buildingSelectionOffset",
         "buildingToFootprintOffsetX", "buildingToFootprintOffsetY", "softCollisionOnAll",
@@ -212,6 +220,8 @@ internal object CoreUnitContentReader {
     ) + MovementCollisionContent.dimensions + MovementCollisionContent.softContactNumericFields + AiHintContent.numericFields
 
     private val booleanFields = setOf(
+        "keepAliveWhenParentDies", "canBeAttackedAndDamaged", "rotateWithParent", "resetRotationWhenNotAttacking",
+        "prioritizeParentsMainTarget", "addTransportedUnits", "isDrawLayerOnBottom", "excludeIncompleteBuildings", "blocksPlacement",
         "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero", "shieldDirectional", "directionalShield",
         "energyNeedsToRechargeToFull", "dieOnZeroEnergy", "canRepairBuildings", "canRepairUnits",
         "autoRepair", "canReclaimResources", "isBuilder", "initialWeaponFlagZero",
@@ -342,6 +352,7 @@ internal object CoreUnitContentReader {
         val buildRate = if (sections["core"]?.containsKey("buildSpeed") == true) reader.parseBuildRate("core", "buildSpeed") else null
         val constructionProfile = if (price != null && buildRate != null && isBuilding) ConstructionProfile(price, buildRate) else null
 
+        val buildOptions = CanBuildSectionReader.read(reader, schema)
         val projectiles = CoreUnitWeaponAndCombatReader.readProjectiles(reader)
         val weaponSections = sections.keys.filter { it.startsWith("turret_") }
         val turretImage = reader.resolveImage("graphics", "image_turret", optional = true)
@@ -375,7 +386,7 @@ internal object CoreUnitContentReader {
 
         val aiHints = AiHintContent.read(path, loaded, price ?: 0L)
         val deathSound = reader.resolveSound("core", "death_sound", "death_sound_event", "death_sound_vol")
-        val prodBuilder = CoreUnitMotionAndBuildingReader.readProductionAndBuilder(reader, isBuilding, movementType, weaponSections, combat)
+        val prodBuilder = CoreUnitMotionAndBuildingReader.readProductionAndBuilder(reader, isBuilding, movementType, weaponSections, combat, buildOptions)
         val attachmentLayout = CoreUnitMotionAndBuildingReader.readAttachmentLayout(reader)
         val attachmentModule = CoreUnitMotionAndBuildingReader.readAttachmentModule(reader, isAttachmentModule, hasAttachmentInstallActions, weaponSections)
         val upgrades = CoreUnitMotionAndBuildingReader.readUpgrades(reader, isBuilding, constructionProfile)
@@ -403,6 +414,11 @@ internal object CoreUnitContentReader {
         val transportSettings = TransportContent.read(path, loaded)
         val transport = explicitTransportProfile ?: if (transportSettings != null) TransportProfile.AUTHORED else null
 
+        val authoredLandFactory = isBuilding && constructionProfile != null && prodBuilder.builder == null &&
+            prodBuilder.production?.exitProfile == FactoryExitProfile.NATIVE_LAND && buildOptions.isNotEmpty() &&
+            (sections["core"]?.get("class") ?: "CustomUnitMetadata") == "CustomUnitMetadata"
+        if (transport == null && attachmentLayout?.slots?.any { it.policy?.transported == true } == true)
+            reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", "transport", reason = "Cargo mount requires a carrier")
         val authoredWaterCombat = !isNautilusTransport && movementType == MovementType.WATER && combat != null && !parsedMovement.wantsSubmersible
         val authoredAirCombat = movementType == MovementType.AIR && combat != null && rotor == null &&
             parsedMovement.amphibiousJet == null && parsedMovement.afterburn == null && attackMovement != AttackMovementProfile.BOMBER
@@ -412,7 +428,7 @@ internal object CoreUnitContentReader {
 
         return UnitDefinition(
             id = id,
-            className = sections["core"]?.get("class") ?: "CustomUnitMetadata",
+            className = if (authoredLandFactory) "AuthoredBuilding" else sections["core"]?.get("class") ?: "CustomUnitMetadata",
             radius = radius,
             displayRadius = displayRadius,
             totalFrames = totalFrames,
@@ -422,8 +438,12 @@ internal object CoreUnitContentReader {
             retainedUnconsumed = emptySet(),
             fogOfWarSightRange = sight,
             combat = combat,
-            durability = if (omitDurability) null else DurabilityProfile(maxHp, deadImage),
-            building = building,
+            durability = if (omitDurability) null else DurabilityProfile(maxHp, deadImage, armor = ModCombatReader.armour(reader)),
+            placementRules = CanBuildSectionReader.rules(reader),
+            buildOptions = buildOptions,
+            projectileTable = projectiles.mapKeys { it.key.removePrefix("projectile_") },
+            building = if (authoredLandFactory && building?.foundationMovementType == null)
+                checkNotNull(building).copy(foundationMovementType = MovementType.LAND) else building,
             production = prodBuilder.production,
             build = buildProfile,
             builder = prodBuilder.builder,

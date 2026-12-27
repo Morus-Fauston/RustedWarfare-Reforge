@@ -375,7 +375,7 @@ internal class BlueprintWorkScheduler(private val context: SimulationContext) {
             for (ci in chain.lastIndex downTo 0) {
                 val tId = chain[ci]
                 val tDef = defs[tId] ?: continue
-                if (builderDef.canConstruct(tDef)) {
+                if (builderDef.canConstruct(tDef) && ModBuildOrders.denied(context.currentStepState, input, cand.unit, tId) == null) {
                     bestTier = ci
                     bestTypeId = tId
                     break

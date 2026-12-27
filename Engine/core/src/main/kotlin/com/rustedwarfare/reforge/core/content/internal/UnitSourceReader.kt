@@ -149,6 +149,9 @@ internal class UnitSourceReader(
         schema.dynamicActions && section.startsWith("hiddenAction_") && "hiddenAction_1" in fields -> "hiddenAction_1"
         schema.dynamicLegs && section.startsWith("leg_") -> "leg_1"
         schema.dynamicLegs && section.startsWith("arm_") -> "arm_1"
+        schema.dynamicAttachments && section.startsWith("placementRule_") && validName(section.substringAfter('_')) -> "placementRule_1"
+        schema.dynamicAttachments && section.startsWith("canBuild_") && section != "canBuild_chassis" &&
+            validName(section.substringAfter('_')) -> "canBuild_1"
         schema.dynamicAttachments && section.startsWith("attachment_") -> "attachment_1"
         else -> section
     }
@@ -701,6 +704,8 @@ internal class UnitSourceReader(
     }
 
     private fun isCorrectStructuredScalarType(section: String, key: String, value: JsonValue): Boolean = when {
+        section.startsWith("canBuild_") && key == "price" -> value.isNumber || value.isString
+        section.startsWith("canBuild_") && key == "isVisible" -> value.isBoolean || value.isString
         schema.dynamicActions && (section.startsWith("action_") || section.startsWith("hiddenAction_")) &&
             key in ModActionContentReader.fields && key in setOf("autoTrigger", "requireConditional", "alsoTriggerActionCondition",
                 "resetUnitStats", "clearAllWaypoints", "clearActiveWaypoint", "deleteSelf", "convertTo_keepCurrentTags",

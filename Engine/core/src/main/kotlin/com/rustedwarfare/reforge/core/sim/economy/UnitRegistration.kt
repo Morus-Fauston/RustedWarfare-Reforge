@@ -19,7 +19,7 @@ internal data class ConstructionRegistration(val unit: MutableUnit, val ledger: 
 internal object UnitRegistration {
     fun initial(state: StepState, input: Scenario, spawn: UnitSpawn): MutableUnit {
         val definition = input.unitDefinitions.getValue(spawn.typeId)
-        val chassis = definition.attachmentLayout != null && !spawn.exhibitionPedestal
+        val chassis = definition.attachmentLayout?.generic == false && !spawn.exhibitionPedestal
         val resolvedHeight = when {
             chassis -> if (spawn.exhibitionKeepAlive || spawn.initialAttachmentOverrides.isNotEmpty()) spawn.height
                 else UnitAttachments.OPENING_HEIGHT
@@ -84,10 +84,12 @@ internal object UnitRegistration {
         val identity = nextIdentity(state)
         // The public handle stays stable through conversion without encoding the chassis or slot.
         val token = UUID.nameUUIDFromBytes("reforge:attachment:${input.combatContract?.worldSeed}:${identity.objectId}".encodeToByteArray())
+        val raw = UnitAttachments.position(parent, slot)
+        val point = if (slot.policy == null) raw else UnitAttachments.bounded(raw, input.unitDefinitions.getValue(initialTypeIdOverride), input.map)
         val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, parent.ownerPlayerId,
-            initialTypeIdOverride, UnitAttachments.position(parent, slot), UnitAttachments.heading(parent, slot), parent.height)
+            initialTypeIdOverride, point, UnitAttachments.heading(parent, slot), parent.height)
         return register(state, input, spawn, identity.objectId, identity.updateKey, identity = identity) { child ->
-            child.attachment = AttachmentBinding(parent.unitId, slot)
+            child.attachment = AttachmentBinding(parent.unitId, slot, if (slot.policy == null) 0.0 else parent.heading)
             state.attachedUnitIds.add(child.unitId)
         }
     }
@@ -726,7 +728,8 @@ internal object UnitRegistration {
             definition.movement.flight?.startingHeightOffset ?: 0.0), identity.objectId, identity.updateKey,
             constructionProgress = 0f)
         registerUnit(state, input, unit, identity, paidLedger)
-        if (unit.definition.attachmentLayout != null && !unit.exhibitionPedestal) {
+        // Generic mounts come online only when the site finishes. Cancelling a foundation cannot yield units.
+        if (unit.definition.attachmentLayout?.generic == false && !unit.exhibitionPedestal) {
             UnitAttachments.initialize(state, input, unit)
         }
         return ConstructionRegistration(unit, checkNotNull(state.productionLedger), state.ordinaryUpgrades)
@@ -799,7 +802,8 @@ internal object UnitRegistration {
         val baseLedger = if (isSystemNeutral) paidLedger else unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,
                 FactoryProductionSpec(unit.ownerPlayerId, producer.unitTypeIds.associateWith {
-                    checkNotNull(input.unitDefinitions.getValue(it).build)
+                    val base = checkNotNull(input.unitDefinitions.getValue(it).build)
+                    unit.definition.buildOptions[it]?.creditPrice()?.let { price -> base.copy(price = price) } ?: base
                 }, unit.definition.upgrades?.actions.orEmpty()))
         } ?: paidLedger
         val ledger = if (!isSystemNeutral && baseLedger != null && state.ordinaryUpgrades != null &&

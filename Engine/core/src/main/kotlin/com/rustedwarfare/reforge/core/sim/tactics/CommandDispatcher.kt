@@ -206,9 +206,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
         if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
-            unit.definition.movement.type == MovementType.NONE
-        ) {
+        if (action.requiresMobileActor() && unit.definition.movement.type == MovementType.NONE) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         val mapWidth = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
@@ -539,6 +537,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             context.materializeRetainedSnapshotsBeforeInPlaceMutation()
         }
         val stepState = context.currentStepState
+        ModBuildOrders.check(context, currentScenario, unit, action)?.let { return reject(action, it.code, it.message) }
         val constructionQueueFull = constructionAppend(action) == true && unit.taskQueue.size == 29
         if (constructionAppend(action) == false) {
             // A safe, authorized ordinary construction/maintenance order clears first, even when its later capability check rejects it.
@@ -555,9 +554,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
         }
-        if ((action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction || action is HoldPositionAction) &&
-            unit.definition.movement.type == MovementType.NONE
-        ) {
+        if (action.requiresMobileActor() && unit.definition.movement.type == MovementType.NONE) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
         if (action is BuildAction && stepState.dynamicRules.isBuildForbidden(actor.playerId, action.buildingTypeId)) {
@@ -589,7 +586,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group, cohortBatchToken)
         }
         val result = when (rawResult) {
-            is ActionResult.Accepted -> rawResult
+            is ActionResult.Accepted -> rawResult.also { ModBuildOrders.settle(stepState, currentScenario, unit, action) }
             is ActionResult.Rejected -> return rawResult
         }
         if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction ||
@@ -675,7 +672,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 return reject(action, "mod-action-unavailable", "Action unavailable")
             return ActionResult.Accepted(action.actionId)
         }
-        val error = if (unit.definition.attachmentLayout != null) {
+        val error = if (unit.definition.attachmentLayout?.generic == false) {
             UnitAttachments.request(stepState, unit, action, currentScenario.map) { col, row ->
                 context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)
             }
@@ -801,7 +798,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         stepState.pendingFlowStart.remove(unit.unitId)
         change.boardedUnitId?.let { id ->
             cancelBoardedMove(id)
-            context.units[id]?.let(context.spatialIndex::relocate)
+            UnitAttachments.boarded(stepState, id, checkNotNull(context.currentScenario).map)
         }
         return ActionResult.Accepted(action.actionId, listOfNotNull(change.event))
     }

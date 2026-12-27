@@ -135,7 +135,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         unit.snapshotDispatchWindow()
         if ((unit.definition.builder != null || unit.definition.maintenance != null) && BuildingWork.isReady(unit)) {
             val planT0 = if (loopTimers != null && constructionActivity) System.nanoTime() else 0L
-            context.matchRules.updateConstruction(unit, currentScenario, step)
+            ModBuildOrders.advance(context, currentScenario, unit, step)
             if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
         }
         if (unit.definition.maintenance != null || unit.definition.authoredMaintenance != null || unit.definition.builder != null) {
@@ -250,13 +250,14 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         if (!unit.alive) return
         val parent = context.units[attachment.parentId]?.takeIf { it.alive && it.carriedBy == null && !it.reclaimed } ?: return
         if (parent.deathPending && attachment.slot.number in parent.attachmentOffsets) return
-        UnitAttachments.synchronize(parent, unit, attachment.slot)
+        UnitAttachments.synchronize(parent, unit, attachment.slot, currentScenario.map)
         context.spatialIndex.relocate(unit)
         if (BuildingWork.isReady(unit)) {
             context.combat.updatePointDefense(unit, step.delta)
             context.combat.updateProjectileInterception(unit, currentScenario)
         }
-        UnitAttachments.advance(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
+        if (attachment.slot.policy == null)
+            UnitAttachments.advance(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
         if (BuildingWork.isReady(unit)) {
             AttachmentBlink.finishSlot(context.currentStepState, step, parent, unit)
             if (unit.definition.attachmentModule?.interception != null) {
@@ -264,7 +265,8 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             context.matchRules.advanceIncome(unit, step.delta.toFloat())
             UnitAttachments.advanceAutomatic(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
-            val preferredTarget = context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
+            val preferredTarget = if (attachment.slot.policy?.prioritize == false) null else
+                context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
             context.combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
             context.combat.advanceWeaponCooldown(unit, step.delta)
             context.combat.regenerateHealth(unit, step.delta.toFloat())
@@ -300,7 +302,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         loading?.event?.let { context.pendingEvents += it }
         loading?.boardedUnitId?.let { id ->
             context.commands.cancelBoardedMove(id)
-            context.units[id]?.let(context.spatialIndex::relocate)
+            UnitAttachments.boarded(context.currentStepState, id, currentScenario.map)
         }
         val target = loading?.approach ?: return
         unit.requestMovement(target)
@@ -459,6 +461,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             if (!freezeVerticalPose) {
                 context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight)
             }
+            if (unit.definition.attachmentLayout?.generic == true) UnitAttachments.bindCargo(context.currentStepState, unit, currentScenario.map)
             if (passengersBeforeUnload != null) {
                 relocateUnloadedPassengers(passengersBeforeUnload, unit.transportState?.passengerIds.orEmpty())
             }

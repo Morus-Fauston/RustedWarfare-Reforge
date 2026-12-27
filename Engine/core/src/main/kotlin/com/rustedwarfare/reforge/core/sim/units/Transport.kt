@@ -41,7 +41,7 @@ internal object Transport {
                         (definition.className == "CustomUnitMetadata" &&
                             definition.rotor == null && definition.amphibiousJet == null)) &&
                     definition.movement.flight?.isValid() == true) &&
-                definition.attachmentModule == null && definition.attachmentLayout == null
+                definition.attachmentModule == null && definition.attachmentLayout?.generic != false
         if (definition.transportSettings != null) return false
         if (definition.transport == TransportProfile.NAUTILUS_SUBMERGED) return NautilusRules.supports(definition)
         return when (definition.transport) {
@@ -455,7 +455,7 @@ internal object Transport {
         if (nautilus && carrier.definition.movement.type != MovementType.HOVER)
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
-            carrier.carriedBy != null || passenger.carriedBy != null || carrier === passenger ||
+            carrier.carriedBy != null || passenger.carriedBy != null || passenger.attachment != null || carrier === passenger ||
             carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
             passenger.definition.building != null ||
             (if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement

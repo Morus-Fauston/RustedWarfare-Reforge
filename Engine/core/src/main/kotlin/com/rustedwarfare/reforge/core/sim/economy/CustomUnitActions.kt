@@ -116,7 +116,7 @@ internal object CustomUnitActions {
             }
             for (id in unit.attachmentIds.values) {
                 val child = state.units.getValue(id)
-                UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot)
+                UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot, authoritativeCollisionMap)
                 state.spatialIndex.relocate(child)
             }
             state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)

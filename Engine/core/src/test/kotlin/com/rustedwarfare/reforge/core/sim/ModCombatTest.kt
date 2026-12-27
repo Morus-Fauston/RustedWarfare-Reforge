@@ -1,0 +1,239 @@
+package com.rustedwarfare.reforge.core.sim
+
+import com.rustedwarfare.reforge.core.content.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.units.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.core.sim.replay.*
+import java.io.*
+import kotlin.test.*
+
+class ModCombatTest {
+    private val base = CombatTestContent.scenario()
+    private val stock = base.unitDefinitions.getValue("c_tank")
+    private fun body(id: String, armour: ArmorProfile? = null, layout: AttachmentLayout? = null,
+                     shots: Map<String, ProjectileProfile> = emptyMap()) =
+        UnitDefinition(id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            durability = DurabilityProfile(210.0, null, armor = armour), mass = stock.mass,
+            attachmentLayout = layout, projectileTable = shots)
+
+    @Test fun effectiveArmourAndMinimum() {
+        val input = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id, ArmorProfile(10.0, 2.0))))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+        try {
+            val unit = ctx.currentStepState.units.getValue("a")
+            assertEquals(2.0, ctx.combat.applyPrimitiveDamage(unit, 8.0))
+            assertEquals(1.0, ctx.combat.applyPrimitiveDamage(unit, 1.0))
+            ctx.currentStepState.slots.edit(unit).patch("armor", StatPatch(armour = 7.0))
+            assertEquals(5.0, ctx.combat.applyPrimitiveDamage(unit, 12.0))
+            assertEquals(9.0, ctx.combat.applyPrimitiveDamage(unit, 12.0, piercing = 4.0))
+        } finally { ctx.close() }
+    }
+
+    @Test fun attachedChildrenDetachOrDieAndRedirectOnlyAsDeclared() {
+        val slots = listOf(AttachmentSlotDefinition(1, 10.0, 0.0, 0.0, "child",
+            policy = MountPolicy(keep = true, attackable = true, redirect = true, bottom = true)),
+            AttachmentSlotDefinition(2, -10.0, 0.0, 0.0, "child", policy = MountPolicy()))
+        val host = body(stock.id, layout = AttachmentLayout(slots, stock.imagePath))
+        val input = base.copy(unitDefinitions = mapOf(host.id to host, "child" to body("child")))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+        try {
+            val state = ctx.currentStepState
+            val parent = state.units.getValue("a")
+            val keep = state.units.getValue(parent.attachmentIds.getValue(1))
+            val die = state.units.getValue(parent.attachmentIds.getValue(2))
+            keep.heading = 30.0
+            parent.heading += 35.0
+            UnitAttachments.synchronize(parent,keep,slots[0])
+            assertEquals(65.0,keep.heading)
+            ctx.combat.applyPrimitiveDamage(keep, 10.0)
+            assertEquals(200.0, parent.health)
+            assertEquals(210.0, keep.health)
+            ctx.combat.applyPrimitiveDamage(die, 10.0)
+            assertEquals(210.0, die.health)
+            ctx.combat.applyPrimitiveDamage(parent, 200.0)
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            assertNull(ctx.currentStepState.units.getValue(keep.unitId).attachment)
+            assertTrue(ctx.currentStepState.units.getValue(keep.unitId).alive)
+            assertFalse(ctx.currentStepState.units[die.unitId]?.alive == true)
+        } finally { ctx.close() }
+    }
+
+    @Test fun splitOnHitExplosionAndExpiryBoundedAndRevealed() {
+        val effects = ImpactEffects(stock.id,"main",setOf("shard"),listOf(SplitShot("sub",2)),
+            listOf(SplitShot("sub",1)),listOf(SplitShot("sub",4)),true,true)
+        val mods = ProjectileDamageModifiers(effects = effects)
+        val sub = ProjectileProfile(1.0, 4.0, 5.0, instant = true, damageModifiers = mods)
+        val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id, shots = mapOf("sub" to sub))))
+        for (hit in listOf(true,false)) {
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val source = state.units.getValue("a")
+                val target = state.units.getValue("b")
+                ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",source.position,0.0,
+                    if (hit) 10.0 else 1.0,Position(0.0,0.0),0f,1.0,1.0,instant = hit,damageModifiers = mods))
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(if (hit) 3 else 4,state.projectiles.size)
+                assertTrue(state.projectiles.all { it.damageModifiers.depth == 1 && "shard" in it.damageModifiers.effects!!.tags })
+                if (hit) {
+                    assertEquals(target.position,source.position)
+                    assertTrue(state.temporaryVision.any { it.owner == "p1" && it.position == target.position })
+                } else assertTrue(state.temporaryVision.isEmpty())
+                repeat(4) { ctx.combat.updateProjectiles(1.0,state.nextObjectId) }
+                assertTrue(state.projectiles.isEmpty())
+            } finally { ctx.close() }
+        }
+    }
+
+    @Test fun cargoCouplesAndReleasesOnUnload() {
+        val slot = AttachmentSlotDefinition(1,2.0,0.0,0.0,"cargo",MountPolicy(transported = true,keep = true))
+        val parent = UnitDefinition("ship",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement.copy(type = MovementType.HOVER),emptySet(),
+            durability = DurabilityProfile(210.0,null), mass = stock.mass, attachmentLayout = AttachmentLayout(listOf(slot),stock.imagePath),
+            transport = TransportProfile.AUTHORED, transportSettings = TransportSettings(2,MovementType.LAND,TransportUnloadTerrain.EITHER,2))
+        val scene = base.copy(unitDefinitions = mapOf("ship" to parent,stock.id to stock),
+            units = listOf(base.units[0].copy(typeId = "ship"),base.units[1].copy(ownerPlayerId = "p1",position = Position(126.0,210.0))))
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val recorder = ReplayRecorder(host, ReplayIdentity("test", "a".repeat(64), "map:test.map"), interval = 3, seed = 1L)
+            val reference = (0..6).map { i ->
+                if (i == 0) {
+                    assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load","p1","a","b",LoadDirection.UP,ctx.world)))
+                    assertEquals("a",ctx.units.getValue("b").attachment?.parentId)
+                }
+                if (i == 1) {
+                    assertEquals("b",ctx.units.getValue("a").attachmentIds[1])
+                    assertIs<ActionResult.Accepted>(ctx.submit(UnloadAction("unload","p1","a",true,ctx.world)))
+                }
+                host.advance(Step(i.toLong(),1.0,"sim-tick"))
+                recorder.committed()
+                bytes(ctx)
+            }
+            assertNull(ctx.units.getValue("b").attachment)
+            assertNull(ctx.units.getValue("b").carriedBy)
+            assertTrue(ctx.units.getValue("a").attachmentIds.isEmpty())
+            val restored = CheckpointReader(DataInputStream(reference[0].inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+            try {
+                assertEquals("b",restored.units.getValue("a").attachmentIds[1])
+                assertIs<ActionResult.Accepted>(restored.submit(UnloadAction("unload","p1","a",true,restored.world)))
+                for (i in 1..6) {
+                    restored.advance(Step(i.toLong(),1.0,"sim-tick"))
+                    assertContentEquals(reference[i],bytes(restored),"cargo save $i")
+                }
+            } finally { restored.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape,scene.map,scene.unitDefinitions,-1L).use { driver ->
+                for (i in reference.indices) {
+                    driver.advance()
+                    assertContentEquals(reference[i],bytes(driver.host.context),"cargo replay $i")
+                }
+            }
+        }
+    }
+
+    private fun bytes(ctx: SimulationContext): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        CheckpointWriter(DataOutputStream(buffer)).writeWorld(ctx)
+        return buffer.toByteArray()
+    }
+
+    @Test fun mountedBattleThroughParentDeathIsBitExactAndRollsBack() {
+        val slots = listOf(AttachmentSlotDefinition(1,4.0,0.0,0.0,"child",MountPolicy(keep = true,prioritize = true,attackable = true,redirect = true)),
+            AttachmentSlotDefinition(2,-4.0,0.0,0.0,"child",MountPolicy(lock = true)))
+        val parent = body(stock.id,layout = AttachmentLayout(slots,stock.imagePath))
+        val weapon = stock.combat!!
+        val enemy = UnitDefinition("enemy",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),mass = stock.mass,
+            combat = weapon.copy(projectile = weapon.projectile.copy(directDamage = 500.0, speed = 5.0)))
+        val scene = base.copy(unitDefinitions = mapOf(stock.id to parent,"child" to body("child"),"enemy" to enemy),
+            players = base.players.map { it.copy(control = PlayerControl.LOCAL) },
+            units = listOf(base.units[0],base.units[1].copy(typeId = "enemy",position = Position(180.0,210.0))))
+        OfflineSandboxHost(scene).use { host ->
+            val ids = host.context.units.getValue("a").attachmentIds
+            val recorder = ReplayRecorder(host, ReplayIdentity("test", "a".repeat(64), "map:test.map"), interval = 5, seed = 1L)
+            assertIs<ActionResult.Accepted>(host.context.submit(AttackAction("hit","p2","b",ids.getValue(1),host.context.world)))
+            val reference = (0..44).map {
+                host.advance(Step(it.toLong(), 1.0, "sim-tick"))
+                recorder.committed()
+                bytes(host.context)
+            }
+            assertFalse(host.context.units.getValue("a").alive)
+            assertNull(host.context.units.getValue(ids.getValue(1)).attachment)
+            assertFalse(host.context.units.getValue(ids.getValue(2)).alive)
+            val restored = CheckpointReader(DataInputStream(reference[1].inputStream())).readWorld(scene.map, scene.unitDefinitions)
+            try {
+                val ctx = restored.context
+                assertTrue(ctx.units.getValue("a").alive)
+                assertEquals("b",ctx.units.getValue(ids.getValue(1)).primaryCombatTargetId)
+                assertEquals(ids.getValue(1),ctx.units.getValue("b").primaryCombatTargetId)
+                assertFails { ctx.advanceWithInjectedFailureForTest(Step(2,1.0,"sim-tick")) }
+                assertEquals(ids,ctx.units.getValue("a").attachmentIds)
+                assertEquals("a",ctx.units.getValue(ids.getValue(1)).attachment?.parentId)
+                for (i in 2..reference.lastIndex) {
+                    ctx.advance(Step(i.toLong(),1.0,"sim-tick"))
+                    assertContentEquals(reference[i], bytes(ctx), "save tick $i")
+                }
+            } finally { restored.context.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape, scene.map, scene.unitDefinitions, -1L).use { driver ->
+                for (i in reference.indices) {
+                    driver.advance()
+                    assertContentEquals(reference[i], bytes(driver.host.context), "replay tick $i")
+                }
+            }
+        }
+    }
+
+    @Test fun groundSplitsKeepSnapshotAndActuallyApplyChildAreaDamage() {
+        val shape = GroundProjectileProfile(18f,40f,0f,0f,0f,resolveAtSnapshot = true)
+        val effects = ImpactEffects(stock.id,"main",emptySet(),emptyList(),listOf(SplitShot("sub",1)),emptyList(),false,false)
+        val sub = ProjectileProfile(0.0,6.0,1.0,ground = shape)
+        val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id,shots = mapOf("sub" to sub))))
+        for (ground in listOf(true,false)) {
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val target = state.units.getValue("b")
+                val at = target.position
+                ctx.combat.beginStepOwnerBounds(state.units.values)
+                ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a",if (ground) null else "b",
+                    at,0.0,10.0,Position(0.0,0.0),0f,1.0,0.0,instant = !ground,
+                    ground = if (ground) GroundShot(at.x.toFloat(),at.y.toFloat(),0f,shape.copy(areaDamage = 1f)) else null,
+                    damageModifiers = ProjectileDamageModifiers(effects = effects)))
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(shape,state.projectiles.single().ground?.profile)
+                val before = checkNotNull(target.health)
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(before - 18.0,target.health)
+                assertTrue(state.projectiles.isEmpty())
+            } finally { ctx.combat.endStepOwnerBounds(); ctx.close() }
+        }
+    }
+
+    @Test fun mountedTreeFitsMapAtBirthDuringRotationAndAfterBlink() {
+        fun layout(id: String) = AttachmentLayout(listOf(
+            AttachmentSlotDefinition(1,-45.0,-45.0,0.0,id,MountPolicy(lock = true))),stock.imagePath)
+        val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id,layout = layout("child")),
+            "child" to body("child",layout = layout("leaf")), "leaf" to body("leaf")),
+            units = listOf(base.units[0].copy(position = Position(30.0,30.0),heading = 0.0),base.units[1]))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            fun valid() {
+                assertEquals(4,ctx.currentStepState.attachedUnitIds.size)
+                for (id in ctx.currentStepState.attachedUnitIds)
+                    assertTrue(UnitAttachments.containsChild(ctx.units,ctx.units.getValue(id),scene.map))
+            }
+            valid()
+            for (i in 0..5) {
+                val parent = ctx.units.getValue("a")
+                parent.heading = i * 60.0
+                if (i == 3) com.rustedwarfare.reforge.core.sim.economy.CustomUnitActions.BlinkEffect.executeTeleport(
+                    ctx.currentStepState,parent,Position(20.0,210.0),scene.map)
+                ctx.advance(Step(i.toLong(),1.0,"sim-tick"))
+                valid()
+            }
+        } finally { ctx.close() }
+    }
+}

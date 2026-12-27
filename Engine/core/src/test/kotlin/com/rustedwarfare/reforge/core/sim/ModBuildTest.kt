@@ -1,0 +1,163 @@
+package com.rustedwarfare.reforge.core.sim
+
+import com.rustedwarfare.reforge.core.content.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import java.io.*
+import com.rustedwarfare.reforge.core.knowledge.*
+import java.nio.file.*
+import kotlin.test.*
+
+class ModBuildTest {
+    private val resource = CustomResourceDefinition("fuel", "Fuel", "F", 0xffffff, true, true, false,
+        1.0, "", "-", null, 0.0, 100.0, 8.0)
+    private val schema = CustomUnitSchema(mapOf("fuel" to resource), mapOf("ore" to resource.copy(name = "ore")),
+        tags = setOf("power"))
+    private fun option(id: String) = BuildOption(id, 1.0, 1, false, mapOf("credits" to 30.0, "ore" to 2.0, "fuel" to 3.0),
+        LogicBoolean.compile("if self.hp > 10", schema), LogicBoolean.compile("if self.hp < 30", schema), "Low HP")
+    private fun rule(tag: String, group: String?, team: String = "own", min: Int = 1, max: Int = 1) =
+        PlacementRuleDefinition(group, team, setOf(tag), 0.0, 0.0, 112.0, min, max, true, true, "Need $tag")
+    private val at = Position(190.0, 210.0)
+
+    private fun scenario(placement: List<PlacementRuleDefinition>, factory: Boolean = false, mounted: Boolean = false): Scenario {
+        val root = System.getProperty("public.fixtures.dir")?.let(Path::of) ?: Path.of("../../SimulationTest/public/inputs")
+        val pack = assertIs<ContentResult.Success<LoadedContentSet>>(
+            ContentLoader.loadContentPacks(listOf(root.resolve("author-production/ini/package")))).value
+        val defs = pack.units.toMutableMap()
+        val base = defs.getValue("spfactory")
+        defs[base.id] = UnitDefinition(base.id, base.className, base.radius, base.displayRadius, base.totalFrames,
+            base.imagePath, base.imageScale, base.movement, emptySet(), durability = base.durability, building = base.building,
+            production = base.production, construction = base.construction, mass = base.mass,
+            attachmentLayout = if (mounted) AttachmentLayout(listOf(
+                AttachmentSlotDefinition(1,2.0,0.0,0.0,"c_tank",MountPolicy(keep = true)),
+                AttachmentSlotDefinition(2,-2.0,0.0,0.0,"c_tank",MountPolicy())),base.imagePath) else null,
+            customSchema = schema, buildOptions = mapOf("c_tank" to option("c_tank")), placementRules = placement)
+        val b = defs.getValue("builder")
+        defs[b.id] = UnitDefinition(b.id, b.className, b.radius, b.displayRadius, b.totalFrames, b.imagePath, b.imageScale,
+            b.movement, emptySet(), durability = b.durability, build = b.build, mass = b.mass, customSchema = schema,
+            builder = BuilderProfile(listOf(base.id), 100f, 0f, 1f, .2f), buildOptions = mapOf(base.id to option(base.id)))
+        val scene = CombatTestContent.scenario()
+        return scene.copy(unitDefinitions = defs,
+            units = listOf(UnitSpawn("w", "p1", if (factory) base.id else b.id, Position(110.0, 210.0), 90.0)),
+            combatContract = CombatContract(12345, -1, mapOf("w" to 8L), 9L),
+            economyContract = EconomyContract(mapOf("p1" to 3000L, "p2" to 0L)))
+    }
+
+    private fun run(input: Scenario, body: (SimulationContext) -> Unit) {
+        val init = SimulationContext.initialize(input)
+        val ctx = assertIs<InitResult.Accepted>(init, init.toString()).context
+        try { body(ctx) } finally { ctx.close() }
+    }
+
+    @Test fun groupedRulesAreSharedAcrossBlueprintPreviewAndOrder() {
+        val rules = listOf(rule("solar","power"), rule("power","power"), rule("storage",null))
+        val input = scenario(rules)
+        run(input) { ctx ->
+            val seat = ctx.observePlayer(ctx.world, "p1")
+            val preview = assertNotNull(seat.previewConstruction("spfactory", at, input.unitDefinitions))
+            assertEquals(ConstructionPreviewState.BLOCKED, preview.state)
+            assertEquals("Need storage", preview.message)
+            val order = BuildAction("place", "p1", "w", "spfactory", at, "a".repeat(32), ctx.world)
+            val bp = PlaceBlueprintAction("plan", "p1", listOf(BlueprintPlacementRequest("spfactory", at)), ctx.world)
+            for (action in listOf(order, bp))
+                assertEquals(preview.message, assertIs<ActionResult.Rejected>(ctx.submit(action)).error.message)
+        }
+        run(scenario(listOf(rule("power", null, max = 0, min = 0)))) { ctx ->
+            val order = BuildAction("place", "p1", "w", "spfactory", at, "a".repeat(32), ctx.world)
+            assertEquals("Need power", assertIs<ActionResult.Rejected>(ctx.submit(order)).error.message)
+        }
+    }
+
+    @Test fun productionAndConstructionEnforceLockedAndHiddenEvenIfForged() {
+        for (factory in listOf(false, true)) run(scenario(emptyList(), factory)) { ctx ->
+            val w = ctx.units.getValue("w")
+            fun issue(id: String) = ctx.submit(if (factory) ProduceAction(id,"p1","w","c_tank","b".repeat(32),ctx.world)
+                else BuildAction(id,"p1","w","spfactory",at,"b".repeat(32),ctx.world))
+            w.health = 20.0
+            assertEquals("Low HP", assertIs<ActionResult.Rejected>(issue("locked")).error.message)
+            w.health = 5.0
+            assertEquals("build-hidden", assertIs<ActionResult.Rejected>(issue("hidden")).error.code)
+            w.health = 40.0
+            assertIs<ActionResult.Accepted>(issue("ok"))
+            if (factory) {
+                assertEquals(2970L, ctx.observePlayer(ctx.world, "p1").balance)
+                assertEquals(6.0, ctx.currentStepState.global("p1","ore"))
+                assertIs<ActionResult.Accepted>(ctx.submit(CancelProductionAction("cancel","p1","w","c_tank",ctx.world)))
+                assertEquals(8.0, ctx.currentStepState.global("p1","ore"))
+                assertEquals(8.0, ctx.currentStepState.slots.overlay(w)?.resources?.get("fuel"))
+                assertEquals(3000L, ctx.observePlayer(ctx.world,"p1").balance)
+            }
+        }
+    }
+
+    @Test fun paymentSurvivesSaveAndCancellation() {
+        val input = scenario(listOf(rule("power", null)),mounted = true)
+        run(input) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("place","p1","w","spfactory",at,"a".repeat(32),ctx.world)))
+            var n = 0L
+            while (ctx.units.size == 1 && n < 200) ctx.advance(Step(n++,1.0,"sim-tick"))
+            assertEquals(2970L,ctx.observePlayer(ctx.world,"p1").balance)
+            assertEquals(6.0,ctx.currentStepState.global("p1","ore"))
+            val buffer = ByteArrayOutputStream()
+            CheckpointWriter(DataOutputStream(buffer)).writeWorld(ctx)
+            val copy = CheckpointReader(DataInputStream(buffer.toByteArray().inputStream())).readWorld(input.map,input.unitDefinitions).context
+            try {
+                val site = copy.units.values.single { it.typeId == "spfactory" }
+                assertIs<ActionResult.Accepted>(copy.submit(CancelConstructionAction("cancel","p1",site.unitId,copy.world)))
+                copy.advance(Step(n,1.0,"sim-tick"))
+                assertTrue(copy.units.values.none { it.typeId == "c_tank" })
+                assertEquals(3000L,copy.observePlayer(copy.world,"p1").balance)
+                assertEquals(8.0,copy.currentStepState.global("p1","ore"))
+            } finally { copy.close() }
+            val site = ctx.units.values.single { it.typeId == "spfactory" }
+            assertTrue(site.attachmentIds.isEmpty())
+            while (ctx.units.getValue(site.unitId).constructionProgress < 1f && n < 1500)
+                ctx.advance(Step(n++,1.0,"sim-tick"))
+            assertEquals(2,ctx.units.getValue(site.unitId).attachmentIds.size)
+        }
+    }
+
+    @Test fun unknownHostileBuildingDoesNotAffectPreviewOrOrder() {
+        val input = scenario(listOf(rule("power",null,"enemy",0,0))).copy(
+            automaticVision = KnowledgeRules(TerrainRetention.MEMORY,PathInformationSource.PLAYER_KNOWLEDGE,false))
+        val distant = Position(510.0,210.0)
+        val withEnemy = input.copy(units = input.units + UnitSpawn("enemy","p2","spfactory",Position(430.0,210.0),0.0),
+            combatContract = CombatContract(12345,-1,mapOf("w" to 8L,"enemy" to 9L),11L))
+        val previews = listOf(input,withEnemy).map { scene ->
+            var result: CoreConstructionPreview? = null
+            run(scene) { ctx ->
+                val seat = ctx.observePlayer(ctx.world,"p1")
+                assertTrue(seat.units.none { it.ownerPlayerId == "p2" })
+                result = assertNotNull(seat.previewConstruction("spfactory",distant,scene.unitDefinitions))
+                assertNull(result?.message)
+                assertIs<ActionResult.Accepted>(ctx.submit(PlaceBlueprintAction("plan","p1",
+                    listOf(BlueprintPlacementRequest("spfactory",distant)),ctx.world)))
+            }
+            result
+        }
+        assertEquals(previews[0],previews[1])
+        run(withEnemy.copy(automaticVision = null)) { ctx ->
+            val seat = ctx.observePlayer(ctx.world,"p1")
+            assertEquals("Need power",seat.previewConstruction("spfactory",distant,withEnemy.unitDefinitions)?.message)
+        }
+    }
+
+    @Test fun guardCompletionCreatesTheMountTreeOnce() {
+        run(scenario(emptyList(), mounted = true)) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("site","p1","w","spfactory",at,"c".repeat(32),ctx.world)))
+            var n = 0L
+            fun tick() { ctx.advance(Step(n++,1.0,"sim-tick")) }
+            while (ctx.units.size == 1 && n < 200) tick()
+            val id = ctx.units.values.single { it.typeId == "spfactory" }.unitId
+            assertTrue(ctx.units.getValue(id).attachmentIds.isEmpty())
+            assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("assist","p1","w",targetUnitId = id,world = ctx.world)))
+            while (ctx.units.getValue(id).constructionProgress < 1f && n < 2000) tick()
+            assertEquals(1f,ctx.units.getValue(id).constructionProgress)
+            val children = ctx.units.getValue(id).attachmentIds
+            assertEquals(2,children.size)
+            repeat(5) { tick() }
+            assertEquals(children,ctx.units.getValue(id).attachmentIds)
+            assertEquals(children.values.toSet(),ctx.currentStepState.attachedUnitIds)
+        }
+    }
+}
