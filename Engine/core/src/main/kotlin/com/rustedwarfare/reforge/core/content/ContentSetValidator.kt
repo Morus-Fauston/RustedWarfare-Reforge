@@ -276,7 +276,7 @@ internal object ContentSetValidator {
             collect(ContentReadException(ContentError(code, path.toString(), section, field, ref, reason)))
         }
         try {
-            globalResources(units.values)
+            globalResources(units.conversionFieldView().values)
         } catch (conflict: IllegalArgumentException) {
             reject(ContentErrorCode.IDENTITY_CONFLICT, provenance.values.first().entryPath,
                 field = "global_resource", reason = conflict.message.orEmpty())
@@ -287,6 +287,12 @@ internal object ContentSetValidator {
                 val error = ContentError(ContentErrorCode.BAD_REFERENCE, source.entryPath.toString(),
                     field = field, objectRef = target, reason = reason)
                 collect(ContentReadException(error))
+            }
+            unit.modActions?.actions?.values?.forEach { action ->
+                for (spawn in action.spawns) if (spawn.type !in units) bad(spawn.type, "spawnUnits", "Unknown spawn type")
+                action.convert?.let { form ->
+                    if (form !in units) bad(form, "convertTo", "Unknown destination type")
+                }
             }
             if (unit.attachmentLayout != null && !ModularSpiderRules.supportsChassis(unit)) {
                 report(

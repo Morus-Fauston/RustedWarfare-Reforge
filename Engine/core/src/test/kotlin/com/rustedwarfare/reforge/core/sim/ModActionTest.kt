@@ -1,0 +1,341 @@
+package com.rustedwarfare.reforge.core.sim
+
+import com.rustedwarfare.reforge.core.content.*
+import com.rustedwarfare.reforge.core.content.internal.ModActionContentReader
+import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.core.sim.replay.*
+import java.io.*
+import kotlin.test.*
+
+class ModActionTest {
+    private val fuel = CustomResourceDefinition("fuel", "Fuel", "F", 0xffffff, true, true, false,
+        1.0, "", "-", null, 0.0, 100.0, 8.0)
+    private val schema = CustomUnitSchema(mapOf("fuel" to fuel), mapOf("ore" to fuel.copy(name = "ore")),
+        mapOf("n" to LogicType.NUMBER, "x" to LogicType.NUMBER, "buddy" to LogicType.UNIT), setOf("base"))
+    private fun scene(vararg actions: Pair<String, Map<String, String>>): Scenario {
+        val base = CombatTestContent.scenario()
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val probe = UnitDefinition(stock.id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            durability = stock.durability, mass = stock.mass, customSchema = schema,
+            modActions = ModActionContentReader.compile(schema, mapOf(*actions)))
+        return base.copy(unitDefinitions = mapOf(stock.id to probe))
+    }
+
+    private fun run(input: Scenario, body: (SimulationContext) -> Unit) {
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
+        try { body(ctx) } finally { ctx.close() }
+    }
+
+    private fun SimulationContext.data(id: String = "a") =
+        assertNotNull(currentStepState.slots.overlay(currentStepState.units.getValue(id)))
+
+    private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
+    private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
+
+    @Test fun staggerAndRecheckOnExpiry() {
+        for (rate in listOf(1, 4, 8)) run(scene("action_go" to mapOf(
+            "autoTrigger" to "if self.hp > 0", "autoTriggerCheckRate" to if (rate == 1) "everyFrame" else "every${rate}Frames",
+            "addActionCooldownTime" to "3", "setUnitMemory" to "n=memory.n+1"))) { ctx ->
+            var first = -1
+            for (i in 0..20) {
+                ctx.tick(i)
+                if (first < 0 && ctx.n() > 0) first = i
+                assertEquals(if (first < 0) 0.0 else 1.0 + (i - first) / 3, ctx.n())
+            }
+            assertTrue(first in 0 until rate)
+        }
+    }
+
+    @Test fun boundedRecursiveActionsAndTypedMessageWaves() {
+        run(scene("action_start" to mapOf("autoTriggerOnEvent" to "created", "alsoTriggerAction" to "start",
+            "setUnitMemory" to "n=memory.n+1"))) { ctx ->
+            ctx.tick(0)
+            assertEquals(10.0, ctx.n())
+        }
+        val send = mapOf("sendMessageTo" to "self", "sendMessageWithTags" to "ping",
+            "sendMessageWithData" to "x=memory.x+1")
+        run(scene("action_start" to send + ("autoTriggerOnEvent" to "completeAndActive"),
+            "hiddenAction_recv" to send + mapOf("autoTriggerOnEvent" to "newMessage(withTag='ping')",
+                "setUnitMemory" to "n=memory.x,buddy=eventSource"))) { ctx ->
+            ctx.tick(0)
+            assertTrue(ctx.n() in 1.0..100.0)
+            assertEquals("a", (ctx.data().memory["buddy"] as UnitMemory.Target).value?.id)
+        }
+    }
+
+    @Test fun paymentOverridesAndQueuedActions() {
+        run(scene("hiddenAction_paid" to mapOf("autoTriggerOnEvent" to "created", "price" to "fuel=6,ore=2",
+            "temporarilyAddTags" to "hot", "addGlobalTeamTags" to "rich", "setUnitStats" to "maxHp=80, moveSpeed=2",
+            "alsoQueueAction" to "finish"),
+            "action_finish" to mapOf("requireConditional" to "if self.tags(includes='hot') and self.globalTeamTags(includes='rich')", "addResources" to "ore=1",
+                "temporarilyRemoveTags" to "hot", "resetUnitStats" to "true"),
+            "action_notice" to mapOf("autoTriggerOnEvent" to "queueItemAdded, queuedUpdate", "setUnitMemory" to "n=memory.n+1"))) { ctx ->
+            ctx.tick(0)
+            assertEquals(80.0, ctx.data().stats.maxHp)
+            assertEquals(2.0, ctx.data().resources["fuel"])
+            assertEquals(6.0, ctx.currentStepState.global("p1", "ore"))
+            ctx.tick(1)
+            assertEquals(7.0, ctx.currentStepState.global("p1", "ore"))
+            assertNull(ctx.data().stats.maxHp)
+            assertFalse("hot" in ctx.data().tags)
+            assertEquals(2.0, ctx.n())
+        }
+    }
+
+    @Test fun manualQueueCanBeCancelledAndDoesNotFireAfterCancellation() {
+        run(scene("action_later" to mapOf("buildSpeed" to "0.1", "deleteSelf" to "true"),
+            "action_notice" to mapOf("autoTriggerOnEvent" to "queueItemCancelled", "setUnitMemory" to "n=5"))) { ctx ->
+            val cmd = UnitAction("add", "p1", "a", "later", ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(cmd))
+            assertIs<ActionResult.Accepted>(ctx.submit(cmd.copy(actionId = "cancel", cancelQueued = true)))
+            for (i in 0..12) ctx.tick(i)
+            assertEquals(5.0, ctx.n())
+        }
+    }
+
+    @Test fun freshReplayAndRestoredWorldMatchEveryTickWithOutstandingOrders() {
+        val scene = scene("action_start" to mapOf("autoTriggerOnEvent" to "created", "alsoQueueAction" to "job",
+            "addGlobalTeamTags" to "ready", "spawnUnits" to "c_tank(spawnChance=0)"),
+            "hiddenAction_job" to mapOf("buildSpeed" to "0.2", "setUnitMemory" to "x=memory.x+3"),
+            "action_periodic" to mapOf("autoTrigger" to "true", "addActionCooldownTime" to "4",
+                "setUnitMemory" to "n=memory.n+1"))
+        fun bytes(ctx: SimulationContext): ByteArray {
+            val buffer = ByteArrayOutputStream()
+            CheckpointWriter(DataOutputStream(buffer)).writeWorld(ctx)
+            return buffer.toByteArray()
+        }
+        OfflineSandboxHost(scene).use { host ->
+            val recorder = ReplayRecorder(host, ReplayIdentity("test", "a".repeat(64), "map:test.map"), interval = 5, seed = 1L)
+            val reference = (0..12).map {
+                host.advance(Step(it.toLong(), 1.0, "sim-tick"))
+                recorder.committed()
+                bytes(host.context)
+            }
+            assertEquals(UnitMemory.Number(3.0), host.context.data().memory["x"])
+            val restored = CheckpointReader(DataInputStream(reference[1].inputStream())).readWorld(scene.map, scene.unitDefinitions)
+            try {
+                assertTrue("ready" in restored.context.currentStepState.modBus!!.teamTags.getValue("p1"))
+                for (i in 2..12) {
+                    restored.context.tick(i)
+                    assertContentEquals(reference[i], bytes(restored.context), "save tick $i")
+                }
+            } finally { restored.context.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape, scene.map, scene.unitDefinitions, -1L).use { driver ->
+                for (i in reference.indices) {
+                    driver.advance()
+                    assertContentEquals(reference[i], bytes(driver.host.context), "replay tick $i")
+                }
+            }
+        }
+    }
+
+    @Test fun fatalProjectileBindsBothSourcesAndReleasesDeadSlot() {
+        val base = scene("action_damage" to mapOf("autoTriggerOnEvent" to "tookDamage",
+            "requireConditional" to "if eventSource != null", "addResources" to "ore=1"),
+            "action_destroy" to mapOf("autoTriggerOnEvent" to "destroyed", "addResources" to "ore=3"),
+            "action_kill" to mapOf("autoTriggerOnEvent" to "killedAnyUnit", "requireConditional" to "if eventSource.hp == 0",
+                "setUnitMemory" to "n=eventSource.maxHp"))
+        run(base.copy(units = base.units.map { if (it.unitId == "b") it.copy(position = Position(180.0, 210.0)) else it })) { ctx ->
+            val before = ctx.currentStepState.units.getValue("b")
+            val max = checkNotNull(before.health)
+            before.health = 1.0
+            for (step in 0..99) {
+                ctx.tick(step)
+                if (ctx.n() > 0) break
+            }
+            assertEquals(max, ctx.n())
+            assertEquals(12.0, ctx.currentStepState.global("p2", "ore"))
+            assertNull(ctx.currentStepState.slots.overlay(ctx.currentStepState.units.getValue("b")))
+        }
+    }
+
+    @Test fun spawnBurstsAndInjectedPointOrders() {
+        val scene = scene("action_go" to mapOf("autoTriggerOnEvent" to "created", "autoTriggerOnEventRecursionLimit" to "0",
+            "spawnUnits" to "c_tank*2(offsetX=60,offsetRandomY=10,alwayStartDirAtZero=true,offsetDir=45)",
+            "produceUnits" to "c_tank(offsetX=-70)", "addWaypoint_type" to "move", "addWaypoint_position_offsetFromSelf" to "0,80"))
+        run(scene) { ctx ->
+            ctx.tick(0)
+            val units = ctx.currentStepState.units
+            assertEquals(8, units.size)
+            assertEquals(4, units.values.count { it.heading == 45.0 })
+            assertEquals(Position(110.0, 290.0), units.getValue("a").taskQueue.head?.target)
+            for (step in 1..40) ctx.tick(step)
+            assertTrue(ctx.currentStepState.units.getValue("a").position.y > 210.0)
+            assertEquals(8, ctx.currentStepState.units.size)
+        }
+    }
+
+    @Test fun teleportCrossUnitMessageAndDeleteSelf() {
+        run(scene("action_blink" to mapOf("autoTriggerOnEvent" to "teleported",
+            "sendMessageTo" to "nearestUnit(withinRange=800,relation=enemy)", "sendMessageWithData" to "x=3"),
+            "action_receiver" to mapOf("autoTriggerOnEvent" to "newMessage", "requireConditional" to "if memory.x == 3",
+                "deleteSelf" to "true"), "action_end" to mapOf("autoTriggerOnEvent" to "destroyed", "addResources" to "ore=4"))) { ctx ->
+            val state = ctx.currentStepState
+            com.rustedwarfare.reforge.core.sim.economy.CustomUnitActions.BlinkEffect.executeTeleport(
+                state, state.units.getValue("a"), Position(300.0, 210.0))
+            ctx.tick(0)
+            assertFalse(ctx.currentStepState.units.getValue("b").alive)
+            assertEquals(12.0, ctx.currentStepState.global("p2", "ore"))
+        }
+    }
+
+    @Test fun noBusOnUnmodifiedUnits() = run(CombatTestContent.scenario()) { ctx ->
+        for (i in 0..10) {
+            ctx.tick(i)
+            assertNull(ctx.currentStepState.modBus)
+        }
+    }
+
+    @Test fun failedCandidateDoesNotConsumeBirthMessageOrAdvanceRandomStream() {
+        run(scene("action_start" to mapOf("autoTriggerOnEvent" to "created", "spawnUnits" to "c_tank(spawnChance=0)",
+            "addGlobalTeamTags" to "bought", "price" to "fuel=7", "setUnitMemory" to "n=memory.n+1"))) { ctx ->
+            assertFails { ctx.advanceWithInjectedFailureForTest(Step(0L, 1.0, "sim-tick")) }
+            assertEquals(0L, ctx.currentStepState.modBus!!.randomState)
+            assertTrue(ctx.currentStepState.modBus!!.teamTags.isEmpty())
+            assertEquals(8.0, ctx.data().resources["fuel"])
+            ctx.tick(0)
+            assertEquals(1.0, ctx.n())
+            assertEquals(1.0, ctx.data().resources["fuel"])
+        }
+    }
+
+    @Test fun touchIsAnEdgeAndLinksKeepTheirOwnRecursionLimit() {
+        val base = scene("action_watch" to mapOf("autoTriggerOnEvent" to "created", "addWaypoint_type" to "attack",
+            "addWaypoint_target_fromReference" to "nearestUnit(withinRange=200,relation=enemy)"),
+            "action_touch" to mapOf("autoTriggerOnEvent" to "touchTargetSuccess", "setUnitMemory" to "n=memory.n+1"))
+        val d = base.unitDefinitions.getValue("c_tank").radius * 2
+        run(base.copy(units = base.units.map { if (it.unitId == "b") it.copy(position = Position(110.0 + d, 210.0)) else it })) { ctx ->
+            for (i in 0..4) ctx.tick(i)
+            assertEquals(1.0, ctx.n())
+        }
+    }
+
+    @Test fun builtInPackDoesNotAllocateActionTables() {
+        val definitions = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value.units
+        assertEquals(115, definitions.size)
+        for (def in definitions.values) assertNull(def.modActions, def.id)
+    }
+
+    @Test fun conversionKeepsMemoryAndSelectedModifiers() {
+        val base = scene("action_convert" to mapOf("autoTriggerOnEvent" to "created", "convertTo" to "next",
+            "setUnitMemory" to "n=3", "temporarilyAddTags" to "boost", "convertTo_keepCurrentTags" to "false",
+            "setUnitStats" to "maxhp=90, shootDamageMultiplier=3", "convertTo_keepCurrentFields" to "maxhp"))
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val target = UnitDefinition("next", stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            durability = stock.durability, mass = stock.mass, customSchema = schema)
+        run(base.copy(unitDefinitions = base.unitDefinitions + ("next" to target))) { ctx ->
+            ctx.tick(0)
+            assertEquals("next", ctx.currentStepState.units.getValue("a").typeId)
+            assertEquals(3.0, ctx.n())
+            assertTrue(ctx.data().tags.isEmpty())
+            assertEquals(1.0, ctx.data().stats.damage)
+            assertEquals(90.0, ctx.data().stats.maxHp)
+        }
+    }
+
+    @Test fun repeatLimitsAreLocalToEachActivation() {
+        run(scene("action_first" to mapOf("autoTriggerOnEvent" to "created", "alsoTriggerAction" to "count",
+            "alsoQueueAction" to "count", "alsoTriggerActionRepeat" to "10001"), "action_count" to mapOf("setUnitMemory" to "n+=1"))) { ctx ->
+            ctx.tick(0)
+            assertEquals(UnitMemory.Number(10000.0), ctx.data("b").memory["n"])
+            assertEquals(10000.0, ctx.n())
+            ctx.tick(1)
+            assertEquals(UnitMemory.Number(10001.0), ctx.data("b").memory["n"])
+        }
+    }
+
+    @Test fun dynamicLifeAndShieldCanExceedTheOriginalDefinition() {
+        run(scene("action_first" to mapOf("autoTriggerOnEvent" to "created",
+            "setUnitStats" to "maxhp=500,hp=500,maxshield=400,shield=400"))) { ctx ->
+            for (i in 0..2) {
+                ctx.tick(i)
+                assertEquals(500.0, ctx.currentStepState.units.getValue("a").health)
+                assertEquals(400f, ctx.currentStepState.units.getValue("a").shield)
+            }
+            restored(ctx) { assertEquals(500.0, it.currentStepState.units.getValue("a").health) }
+            val unit = ctx.currentStepState.units.getValue("a")
+            unit.health = 501.0
+            assertFailsWith<IllegalArgumentException> { ctx.currentStepState.validate(checkNotNull(ctx.rootScenario)) }
+            assertEquals(501.0, unit.health)
+        }
+    }
+
+    private fun restored(ctx: SimulationContext, block: (SimulationContext) -> Unit) {
+        val bytes = ByteArrayOutputStream()
+        CheckpointWriter(DataOutputStream(bytes)).writeWorld(ctx)
+        val input = checkNotNull(ctx.rootScenario)
+        val copy = CheckpointReader(DataInputStream(bytes.toByteArray().inputStream())).readWorld(input.map, input.unitDefinitions)
+        try { block(copy.context) } finally { copy.context.close() }
+    }
+
+    @Test fun convertedListenersAndIntermediateSchemasAreIsolated() {
+        val base = scene("action_first" to mapOf("autoTriggerOnEvent" to "created", "convertTo" to "mid"),
+            "action_stale" to mapOf("autoTriggerOnEvent" to "created", "setUnitMemory" to "n=1"))
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val schemaMid = CustomUnitSchema(memory = mapOf("mid" to LogicType.NUMBER))
+        fun form(id: String, schema: CustomUnitSchema, effects: ModActionSet?) =
+            UnitDefinition(id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+                stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat, customSchema = schema,
+                modActions = effects)
+        val mid = form("mid", schemaMid, ModActionContentReader.compile(schemaMid, mapOf("action_next" to
+            mapOf("autoTrigger" to "true", "setUnitMemory" to "mid=7", "convertTo" to "end"))))
+        val end = form("end", CustomUnitSchema(), null)
+        val wrong = form("end", CustomUnitSchema(memory = mapOf("mid" to LogicType.BOOLEAN)), null)
+        assertIs<InitResult.Rejected>(SimulationContext.initialize(base.copy(
+            unitDefinitions = base.unitDefinitions + mapOf("mid" to mid, "end" to wrong))))
+        run(base.copy(unitDefinitions = base.unitDefinitions + mapOf("mid" to mid, "end" to end))) { ctx ->
+            ctx.tick(0)
+            ctx.tick(1)
+            assertEquals("end", ctx.currentStepState.units.getValue("a").typeId)
+            restored(ctx) { assertEquals(UnitMemory.Number(7.0), it.data().memory["mid"]) }
+        }
+    }
+
+    @Test fun neutralBalanceSurvivesSave() {
+        val base = scene("action_begin" to mapOf("autoTriggerOnEvent" to "created", "addResources" to "ore=1",
+            "spawnUnits" to "c_tank(neutralTeam=true,offsetX=40)", "autoTriggerOnEventRecursionLimit" to "1"))
+        run(base) { ctx ->
+            ctx.tick(0)
+            restored(ctx) { assertEquals(2.0, it.currentStepState.global("neutral_passive", "ore")) }
+        }
+    }
+
+    @Test fun removingAuthoredTagAffectsBothDirectAndGroupQueries() {
+        run(scene("action_start" to mapOf("autoTriggerOnEvent" to "created", "temporarilyRemoveTags" to "base",
+            "alsoTriggerAction" to "test"), "action_test" to mapOf(
+            "requireConditional" to "if not self.tags(includes='base') and numberOfUnitsInTeam(withTag='base') == 0",
+            "setUnitMemory" to "n=1", "temporarilyAddTags" to "base", "alsoTriggerAction" to "again"),
+            "action_again" to mapOf("requireConditional" to "if numberOfUnitsInTeam(withTag='base') == 1",
+                "setUnitMemory" to "n+=1"))) { ctx ->
+            ctx.tick(0)
+            assertEquals(2.0, ctx.n())
+        }
+    }
+
+    @Test fun restoredShieldAndRegenerationUseTheEffectiveLimitUntilReset() {
+        val base = scene("action_lower" to mapOf("autoTriggerOnEvent" to "created", "setUnitStats" to
+            "maxHp=25.1,hp=25,maxShield=400,shield=399", "alsoQueueAction" to "reset"),
+            "action_reset" to mapOf("buildSpeed" to "0.25", "resetUnitStats" to "true"))
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val body = UnitDefinition(stock.id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            shield = ShieldProfile(100f, 1f), selfRegenRate = 1f, customSchema = schema, modActions = stock.modActions)
+        run(base.copy(unitDefinitions = mapOf(body.id to body))) { ctx ->
+            for (i in 0..3) {
+                ctx.tick(i)
+                val unit = ctx.currentStepState.units.getValue("a")
+                assertEquals(if (i == 0) 25.0 else 25.1, unit.health)
+                assertEquals(if (i == 0) 399f else 400f, unit.shield)
+            }
+            ctx.tick(4)
+            assertEquals(100f, ctx.currentStepState.units.getValue("a").shield)
+            assertNull(ctx.data().stats.maxHp)
+            ctx.tick(5)
+            assertEquals((25.1f + 1f).toDouble(), ctx.currentStepState.units.getValue("a").health)
+        }
+    }
+}

@@ -43,6 +43,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeMultiWorldTransfersAndLocks(state)
             writeAllSubWorlds(context, input)
             writeCustomState(state, input)
+            writeModBus(state.modBus)
             writeDynamicWorldAndScriptState(context, state)
             writeAudio(context.soundAuthority)
             writePublication(state)
@@ -131,7 +132,13 @@ internal fun CheckpointReader.readWorldInternal(
         require(state.hasAdvanced)
         val savedActiveWorldId = readMultiWorldTransfersAndLocks(state)
         readAllSubWorlds(context, input, savedActiveWorldId)
-        readCustomState(state, input)
+        val systemOwners = listOf("neutral_passive", "neutral_hostile").filter { owner ->
+            input.players.none { it.playerId == owner }
+        }.map { Player(it, PlayerControl.NONE) }
+        readCustomState(state, input.copy(unitDefinitions = input.unitDefinitions.conversionFieldView(),
+            players = input.players + systemOwners))
+        state.modBus = readModBus()
+        state.validate(input)
         readDynamicWorldAndScriptState(context, state, input)
         readAudio(context.soundAuthority)
         readPublication(context)
@@ -142,4 +149,49 @@ internal fun CheckpointReader.readWorldInternal(
         context.close()
         throw failure
     }
+}
+
+// The host saves only at committed boundaries. Message payloads and death references are
+// drained before publication. Between ticks only registration and manual queue notices remain.
+private fun StateWriter.writeModBus(value: ModEventActionBus?) = optional(value) { bus ->
+    stream.long(bus.randomState)
+    stream.map(bus.teamTags) { owner, tags -> string(owner); list(tags) { string(it) } }
+    stream.map(bus.actors) { key, actor ->
+        string(key.first)
+        string(key.second)
+        boolean(actor.ready)
+        optional(actor.touching) { string(it) }
+        map(actor.cooldown) { name, duration -> string(name); double(duration) }
+        list(actor.queue) { order ->
+            string(order.name)
+            double(order.time)
+            optional(order.point) { writePosition(it) }
+        }
+    }
+    stream.list(bus.pending) { signal ->
+        require(signal.tags.isEmpty() && signal.data.isEmpty())
+        string(signal.world)
+        string(signal.id)
+        string(signal.kind)
+        optional(signal.source) { string(it) }
+    }
+}
+
+private fun StateReader.readModBus() = optional {
+    val bus = ModEventActionBus()
+    bus.randomState = stream.long()
+    bus.teamTags.putAll(stream.map { string() to list { string() }.toSortedSet() })
+    bus.actors.putAll(stream.map {
+        val key = string() to string()
+        val actor = ModActor(boolean(), optional { stream.string() })
+        actor.cooldown.putAll(map { string() to double().also { require(it.isFinite() && it > 0) } })
+        actor.queue.addAll(list {
+            ModOrder(string(), double().also { require(it.isFinite() && it >= 0) }, optional { readPosition() })
+        })
+        require(actor.queue.size <= ModEventActionBus.MAX_DISPATCH)
+        key to actor
+    })
+    bus.pending.addAll(stream.list { ModSignal(string(), string(), string(), optional { stream.string() }) })
+    require(bus.pending.size <= ModEventActionBus.MAX_DISPATCH)
+    bus
 }

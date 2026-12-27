@@ -11,6 +11,7 @@ import java.nio.file.Path
  */
 internal object CoreUnitContentReader {
     private val coreFields = setOf(
+        "autoTriggerCooldownTime", "autoTriggerCheckRate",
         "name", "overrideAndReplace", "class", "displayLocaleKey",
         "displayText", "displayText_zh", "displayDescription", "displayDescription_zh",
         "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
@@ -153,8 +154,8 @@ internal object CoreUnitContentReader {
         "projectile_1" to projectileFields,
         "movement" to movementFields,
         "ai" to aiSectionFields,
-        "action_1" to actionFields,
-        "hiddenAction_1" to hiddenActionFields,
+        "action_1" to actionFields + ModActionContentReader.fields,
+        "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields,
         "attachment_1" to attachmentFields,
         "canBuild_chassis" to canBuildChassisFields,
         "defenseEnergy" to defenseEnergyFields,
@@ -247,6 +248,7 @@ internal object CoreUnitContentReader {
         dynamicAttachments = true,
         timeFields = setOf("buildSpeed", "shootDelay", "delay"),
         timeFieldLocations = setOf(
+            "core" to "autoTriggerCooldownTime",
             "action_1" to "buildSpeed",
             "action_1" to "addActionCooldownTime",
             "action_1" to "addAllActionCooldownsTime",
@@ -281,6 +283,7 @@ internal object CoreUnitContentReader {
         val reader = CoreUnitSectionReader(path, loaded, validatePath)
         val sections = reader.sections
         val schema = CustomResourceReader.read(path, loaded)
+        val modActions = ModActionContentReader.read(reader, loaded.values, schema)
         if (ContentPackReadSession.current()?.nativeMod == true) CustomResourceReader.validateActionInputs(reader, schema)
 
         val id = reader.required("core", "name")
@@ -462,6 +465,7 @@ internal object CoreUnitContentReader {
             attackMovement = attackMovement,
             authoredAirCombat = authoredAirCombat,
             isPickableStartingUnit = reader.optionalBoolean("core", "isPickableStartingUnit", false),
+            modActions = modActions,
             customSchema = schema,
             startFalling = reader.optionalBoolean("core", "startFalling",
                 reader.optionalBoolean("core", "startFallingWhenStartingUnit", false)),

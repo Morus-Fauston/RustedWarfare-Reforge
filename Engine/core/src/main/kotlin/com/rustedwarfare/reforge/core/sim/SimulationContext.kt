@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.ai.AiController
 import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
+import com.rustedwarfare.reforge.core.content.conversionFieldView
+import com.rustedwarfare.reforge.core.content.conversionSchemas
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -702,6 +704,12 @@ class SimulationContext internal constructor(
 
     private fun initializeInternal(nextScenario: Scenario): InitResult {
         if (!closed) return InitResult.Rejected(SimulationError("already-open", "Close the current world before initializing"))
+        try {
+            val fields = nextScenario.unitDefinitions.conversionFieldView()
+            if (fields !== nextScenario.unitDefinitions) conversionSchemas(fields.values)
+        } catch (bad: IllegalArgumentException) {
+            return InitResult.Rejected(SimulationError("incompatible-action-fields", bad.message.orEmpty()))
+        }
         val error = ScenarioValidation.validate(nextScenario)
         if (error != null) return InitResult.Rejected(error)
         val initialBuildings = if (nextScenario.isMultiWorld) null else try {

@@ -230,7 +230,7 @@ internal class CombatProjectileSettlement(
             if (projectile.ground != null) applyAreaDamage(projectile)
             val killerOwner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId
             val appliedDamage = if (projectile.ground == null) {
-                applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner)
+                applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner, projectile.sourceUnitId)
             } else null
             if (projectile.splash != null) applyOrdinarySplash(projectile)
             if (projectile.hitSound != null) {
@@ -309,7 +309,7 @@ internal class CombatProjectileSettlement(
                 0f,
                 100f,
                 60f,
-                60f * (1f - remaining / 75f),
+                60f * (1f - remaining / 75f), shot.sourceUnitId,
             )
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(shot))
             combat.retireProjectile(shot)
@@ -373,7 +373,7 @@ internal class CombatProjectileSettlement(
                 if (distance > area.radius) continue
                 area.recordHit(target)
                 val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
-                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId)
+                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId, sourceId = projectile.sourceUnitId)
             }
         } finally {
             if (reuseScratch) {
@@ -539,7 +539,7 @@ internal class CombatProjectileSettlement(
                 val distance = GroundMath.sqrt(squared)
                 if (distance > profile.radius) continue
                 val falloff = minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
-                applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner)
+                applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner, sourceId = projectile.sourceUnitId)
             }
         } finally {
             if (reuseScratch) {
@@ -555,10 +555,10 @@ internal class CombatProjectileSettlement(
         val center = if (profile.resolveAtSnapshot) Position(ground.x.toDouble(), ground.y.toDouble()) else projectile.position
         val height = if (profile.resolveAtSnapshot) ground.height else projectile.height.toFloat()
         val owner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId ?: return
-        applyGroundArea(owner, center, height, profile.areaDamage, profile.areaRadius, profile.areaRadius)
+        applyGroundArea(owner, center, height, profile.areaDamage, profile.areaRadius, profile.areaRadius, projectile.sourceUnitId)
     }
 
-    private fun applyGroundArea(owner: String, center: Position, height: Float, damage: Float, radius: Float, currentRadius: Float) {
+    private fun applyGroundArea(owner: String, center: Position, height: Float, damage: Float, radius: Float, currentRadius: Float, sourceId: String? = null) {
         val players = checkNotNull(runtime.currentScenario).players
         val teams = combat.teamsByPlayer(players)
         val team = teams[owner]
@@ -597,7 +597,7 @@ internal class CombatProjectileSettlement(
                 val distance = GroundMath.sqrt(distanceSquared)
                 if (distance > currentRadius) continue
                 val falloff = minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
-                applyDamage(target, (damage * falloff).toDouble(), killerPlayerId = owner)
+                applyDamage(target, (damage * falloff).toDouble(), killerPlayerId = owner, sourceId = sourceId)
             }
         } finally {
             if (reuseScratch) {
@@ -613,6 +613,7 @@ internal class CombatProjectileSettlement(
         damage: Double,
         modifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
         killerPlayerId: String? = null,
+        sourceId: String? = null,
     ): Double {
         if (!target.alive || target.deathPending || target.health == null || target.exhibitionPedestal) return 0.0
         val currentMap = runtime.currentScenario?.map
@@ -642,6 +643,11 @@ internal class CombatProjectileSettlement(
             rawAfter
         }
         target.health = after
+        runtime.currentStepState.modBus?.let { bus ->
+            val source = sourceId?.let(runtime.currentStepState.units::get)
+            bus.emit(target, "tookDamage", source)
+            if (!target.alive && source != null) bus.emit(source, "killedAnyUnit", target)
+        }
         if (after < before) target.sandboxPreservesPositiveAttachmentHealth = false
         runtime.currentStepState.pendingEvents += Event("unit-damaged", target.unitId)
         if (killerPlayerId != null && com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(target.ownerPlayerId)) {
@@ -669,7 +675,7 @@ internal class CombatProjectileSettlement(
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) {
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
-        stepState.slots.release(target)
+        if (stepState.modBus?.deferRelease(target) != true) stepState.slots.release(target)
         val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
         if (scriptBus != null) {
             scriptBus.forgetUnitHealth(target.objectId)

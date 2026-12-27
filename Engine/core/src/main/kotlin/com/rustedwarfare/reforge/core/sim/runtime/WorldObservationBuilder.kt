@@ -720,7 +720,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 health = unit.health,
                 maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
                 customDisplayName = stats?.displayName,
-                shield = unit.definition.shield?.let { ShieldObservation(unit.shield, stats?.maxShield?.toFloat() ?: it.maximum, unit.shieldDisplayDamage) },
+                shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
+                    else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
                 unitActions = attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)

@@ -687,6 +687,17 @@ internal object UnitRegistration {
         state.pendingEvents += Event("scout-bot-spawned", id)
     }
 
+    fun spawnModUnit(state: StepState, input: Scenario, owner: String, type: String, position: Position, heading: Double) {
+        val identity = nextIdentity(state)
+        val def = input.unitDefinitions.getValue(type)
+        val spawn = UnitSpawn("mod/${identity.serial}/${identity.objectId}", owner, type, position,
+            ScreenPlane.normalize(heading), def.movement.flight?.startingHeightOffset ?: def.fixedUnderwaterTarget?.height ?: 0.0)
+        val child = create(input, spawn, identity.objectId, identity.updateKey)
+        if (!UnitAttachments.containsChild(state.units, child, input.map)) return
+        registerUnit(state, input, child, identity)
+        if (def.attachmentLayout != null) UnitAttachments.initialize(state, input, child)
+    }
+
     fun sandbox(state: StepState, input: Scenario, command: SandboxCommand.Spawn,
                 id: String): MutableUnit {
         val definition = input.unitDefinitions.getValue(command.typeId)
@@ -805,6 +816,7 @@ internal object UnitRegistration {
         )
         state.units[unit.unitId] = unit
         state.slots.bind(unit, input.players)
+        if (unit.definition.modActions != null) state.enrollModUnit(unit)
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
         state.buildingTerrain = terrain

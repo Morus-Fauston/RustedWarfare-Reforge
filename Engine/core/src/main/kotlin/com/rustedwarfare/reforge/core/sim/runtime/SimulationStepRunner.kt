@@ -845,6 +845,7 @@ internal class SimulationStepRunner(
             }
         }
         UnitAttachments.settleLifecycle(context.currentStepState, currentScenario)
+        context.currentStepState.modBus?.settle(context, currentScenario, step)
         context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
         if (evaluateGlobalMatchRules) {
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)

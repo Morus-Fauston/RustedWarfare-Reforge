@@ -626,6 +626,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             unit.constructionElapsed = 0f
             unit.constructionWorking = false
         }
+        stepState.modBus?.accepted(unit, action)
         stepState.landingOccupancy.update(unit)
         val publishedResult = if (constructionQueueFull)
             ActionResult.Accepted(result.actionId, result.events + Event("construction-queue-full", unit.unitId), result.queuedForStep)
@@ -669,6 +670,11 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         if (!action.cancelQueued && action.target != null && !PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map))
             return reject(action, "target-outside-playable-zone", "Target is outside the playable zone")
+        unit.definition.modActions?.actions?.get(action.actionName)?.let { spec ->
+            if (stepState.modBus?.request(stepState, currentScenario, unit, spec, action) != true)
+                return reject(action, "mod-action-unavailable", "Action unavailable")
+            return ActionResult.Accepted(action.actionId)
+        }
         val error = if (unit.definition.attachmentLayout != null) {
             UnitAttachments.request(stepState, unit, action, currentScenario.map) { col, row ->
                 context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)

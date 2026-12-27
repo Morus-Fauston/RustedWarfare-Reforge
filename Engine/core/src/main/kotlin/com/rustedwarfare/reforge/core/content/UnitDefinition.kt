@@ -78,9 +78,16 @@ class UnitDefinition(
     val arm1ImagePath: Path? = null,
     val arm2ImagePath: Path? = null,
     val arms: List<ArmAttachment> = emptyList(),
-    val customSchema: CustomUnitSchema = CustomUnitSchema(),
+    val modActions: ModActionSet? = null,
+    customSchema: CustomUnitSchema = CustomUnitSchema(),
     val imageOffsetY: Double = 0.0,
 ) {
+    // Action hosts seed mutable tags at registration. All tag readers then see removals
+    // through the same sparse overlay, including proximity and team-count filters.
+    internal val initialActionTags = if (modActions == null) emptySet() else customSchema.tags
+    val customSchema = if (initialActionTags.isEmpty()) customSchema else
+        CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory)
+
     val transportSlotsNeeded: Int get() = transportSlots
     val passiveIncomePerSecond: Double
         get() = income?.let { if (it.period > 0f) it.credits * 60.0 / it.period else 0.0 } ?: 0.0

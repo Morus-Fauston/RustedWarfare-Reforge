@@ -216,7 +216,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     fun regenerateHealth(unit: MutableUnit, delta: Float) {
-        val maximum = unit.definition.maximumHealth
+        val instanceLimit = runtime.currentStepState.slots.overlay(unit)?.stats?.maxHp
+        val maximum = instanceLimit ?: unit.definition.maximumHealth
         val regeneration = if (unit.immortalTarget && maximum != null) {
             maxOf(unit.definition.selfRegenRate, (maximum * 0.02).toFloat())
         } else {
@@ -228,7 +229,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         if (health >= checkedMax) return
         val restored = health.toFloat() + regeneration * delta
         require(restored.isFinite()) { "HP regeneration must remain finite" }
-        unit.health = minOf(checkedMax.toFloat(), restored).toDouble()
+        unit.health = if (instanceLimit != null) minOf(instanceLimit, restored.toDouble())
+            else minOf(checkedMax.toFloat(), restored).toDouble()
     }
 
     fun updateWeapon(
@@ -467,7 +469,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val contract = checkNotNull(runtime.currentScenario?.combatContract)
         val actorId = checkNotNull(unit.objectId)
         WeaponEnergy.consume(unit, definition?.energyUsage ?: weapon.energyUsage)
-        state.cooldown = effectiveDelay
+        val stats = runtime.currentStepState.slots.overlay(unit)?.stats
+        state.cooldown = effectiveDelay * (stats?.fireRate ?: 1.0)
         definition?.let { NamedWeaponRuntime.fired(unit, it, slotIndex) }
         val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
         val capturedOffset = if (bomber) Position(0.0, 0.0) else state.offset
@@ -484,7 +487,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 capturedOffset,
                 0f,
                 weapon.projectile.speed,
-                weapon.projectile.directDamage,
+                weapon.projectile.directDamage * (stats?.damage ?: 1.0),
                 deflectionHealth = weapon.projectile.deflectionHealth,
                 nonDeflectable = weapon.projectile.nonDeflectable,
                 missile = missile,
@@ -528,7 +531,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 Position(0.0, 0.0),
                 beamPhase,
                 weapon.projectile.speed,
-                weapon.projectile.directDamage,
+                weapon.projectile.directDamage * (stats?.damage ?: 1.0),
                 unit.height,
                 instant = true,
                 sourceWeaponName = definition?.name,
@@ -604,7 +607,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             capturedOffset,
             scatter,
             speed,
-            weapon.projectile.directDamage,
+            weapon.projectile.directDamage * (stats?.damage ?: 1.0),
             if (ground == null) unit.height else unit.height.toFloat().toDouble(),
             deflectionHealth = weapon.projectile.deflectionHealth,
             instant = weapon.projectile.instant,

@@ -117,12 +117,16 @@ class ModArchiveTest {
             val template = root.resolve("all-units.template")
             Files.write(file, unit.replace("mass: 250\n", "").toByteArray())
             Files.write(template, "[core]\nmass: 250\n[action_alpha]\nsetUnitStats: hp=5".toByteArray())
+            assertNotNull(audit().content)
+            Files.write(template, "[core]\nmass: 250\n[action_alpha]\nsetUnitStatsUnknown: hp=5".toByteArray())
             val denied = audit()
             assertNull(denied.content)
             assertTrue(denied.issues.any { it.file == "all-units.template" && it.severity == PackSeverity.ERROR })
             Files.write(template, "[core]\nmass: 250".toByteArray())
             assertNotNull(audit().content)
-            for (bad in listOf("[action_alpha]\nsetUnitStats: hp=5", "[broken", "damageX: 5", "@copyFromSection: absent")) {
+            Files.write(file, (unit + "[action_alpha]\nsetUnitStats: hp=5").toByteArray())
+            assertNotNull(audit().content)
+            for (bad in listOf("[action_alpha]\nsetUnitStatsUnknown: hp=5", "[action_alpha]\nsetUnitStats: bogus=5", "[broken", "damageX: 5", "@copyFromSection: absent")) {
                 Files.write(file, (unit + bad).toByteArray())
                 assertNull(audit().content)
                 assertTrue(audit().issues.any { it.severity == PackSeverity.ERROR })

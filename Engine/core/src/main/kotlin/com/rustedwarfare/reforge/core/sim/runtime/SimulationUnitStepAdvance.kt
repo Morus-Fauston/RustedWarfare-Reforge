@@ -101,7 +101,14 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 return
             }
         }
+        val limits = if (context.currentStepState.modBus != null) context.currentStepState.slots.overlay(unit)?.stats else null
+        val shieldBefore = unit.shield
         UnitShield.advance(unit, step.delta.toFloat())
+        limits?.maxShield?.let { cap ->
+            val regen = unit.definition.shield?.regeneration ?: 0f
+            unit.shield = (shieldBefore + regen * step.delta.toFloat()).coerceAtMost(cap.toFloat())
+        }
+        limits?.maxHp?.let { unit.health = unit.health?.coerceAtMost(it) }
         val hBeforeBunker = unit.height
         Bunker.advanceHeight(unit, step.delta)
         if (unit.height != hBeforeBunker) context.spatialIndex.relocate(unit)

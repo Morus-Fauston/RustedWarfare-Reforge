@@ -701,6 +701,10 @@ internal class UnitSourceReader(
     }
 
     private fun isCorrectStructuredScalarType(section: String, key: String, value: JsonValue): Boolean = when {
+        schema.dynamicActions && (section.startsWith("action_") || section.startsWith("hiddenAction_")) &&
+            key in ModActionContentReader.fields && key in setOf("autoTrigger", "requireConditional", "alsoTriggerActionCondition",
+                "resetUnitStats", "clearAllWaypoints", "clearActiveWaypoint", "deleteSelf", "convertTo_keepCurrentTags",
+                "addWaypoint_prepend", "addWaypoint_position_fromAction") -> value.isBoolean || value.isString
         key in schema.timeFields || (sectionKind(section) to key) in schema.timeFieldLocations ->
             value.isNumber || (value.isString && (value.asString().endsWith('s') || value.asString().contains("\${")))
         section.startsWith("ability_") -> when (key) {

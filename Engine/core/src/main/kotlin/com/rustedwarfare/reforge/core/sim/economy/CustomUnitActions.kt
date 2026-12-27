@@ -120,6 +120,7 @@ internal object CustomUnitActions {
                 state.spatialIndex.relocate(child)
             }
             state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)
+            state.modBus?.emit(unit, "teleported")
             state.pendingEvents += Event("teleported", unit.unitId)
         }
     }
@@ -386,8 +387,8 @@ internal object CustomUnitActions {
         return true
     }
 
-    private fun convert(unit: MutableUnit, target: UnitDefinition) {
-        check(supports(unit.definition) && supports(target))
+    internal fun convert(unit: MutableUnit, target: UnitDefinition) {
+        check(unit.definition.modActions != null || supports(unit.definition) && supports(target))
         val old = unit.definition
         val wasSubmergedForm = old.effectiveVerticalPose?.let { it.targetHeight < UnitLocomotion.SUBMERGED_DEPTH } == true ||
             SubmarineMotion.isSubmersible(old)
