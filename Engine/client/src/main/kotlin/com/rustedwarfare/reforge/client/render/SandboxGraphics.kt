@@ -59,7 +59,7 @@ internal class SandboxGraphics private constructor(
         if (fullBattlefield) MapArea(0.0, 0.0, 960.0, 640.0) else MapArea(16.0, 64.0, 704.0, 512.0),
         fillViewport = fullBattlefield,
     )
-    private val atlases = BattlefieldAtlasStore()
+    internal val atlases = BattlefieldAtlasStore()
     private val defaultTerrainRenderer = TerrainCacheRenderer(resources, projection, atlases) { missing ->
         ensureDynamicTileGidsLoaded(resources, atlases, missing)
     }
@@ -121,6 +121,7 @@ internal class SandboxGraphics private constructor(
         }
         val nextW = targetRes.widthTiles.toDouble() * targetRes.tileWidth
         val nextH = targetRes.heightTiles.toDouble() * targetRes.tileHeight
+        if (activeSubWorldId != targetWorldId) modRenderer?.reset()
         projection.reconfigureWorldBounds(nextW, nextH, nextCamera)
         if (targetWorldId == resources.defaultWorldId) {
             activeSubWorldId = targetWorldId
@@ -189,6 +190,8 @@ internal class SandboxGraphics private constructor(
     val minimapLastScanCellVisits: Int get() = minimapRenderer.lastScanCellVisits
 
     private var cachedFrameContext: BattlefieldFrameContext? = null
+    internal val modRenderer = if (resources.units.values.any { it.visuals != null })
+        UnitDecalBatchRenderer(atlases,projection,resources) else null
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
     private val specialVisuals = UnitSpecialVisualRenderer(projection)
@@ -206,11 +209,11 @@ internal class SandboxGraphics private constructor(
         return BattlefieldFrameContext(frame, bounds).also { cachedFrameContext = it }
     }
 
-    fun unitIcon(typeId: String): TextureRegion? = atlases.compositeUnitIcons[typeId]
+    fun unitIcon(typeId: String): TextureRegion? = atlases.apply { ensure(typeId) }.compositeUnitIcons[typeId]
         ?: resources.units[typeId]?.iconWeaponName?.let { atlases.namedTurrets[typeId to it] }
         ?: atlases.units[typeId]
 
-    internal fun unitBodyRegion(typeId: String): TextureRegion? = atlases.units[typeId]
+    internal fun unitBodyRegion(typeId: String): TextureRegion? = atlases.apply { ensure(typeId) }.units[typeId]
 
     companion object {
         internal val DESKTOP_MINIMAP_AREA = MapArea(752.0, 464.0, 184.0, 160.0)
@@ -277,7 +280,7 @@ internal class SandboxGraphics private constructor(
             try {
                 val activeGids = collectActiveGids(resources, ground)
                 BattlefieldAtlasLoader.loadAll(resources, root, activeGids, uiTheme, graphics.specialVisuals, graphics.atlases)
-                graphics.playerColorShader = MatchPlayerColors.createPlayerColorShader()
+                graphics.playerColorShader = graphics.modRenderer?.shader() ?: MatchPlayerColors.createPlayerColorShader()
                 graphics.fogGhostShader = FogEffectShader.compileFogGhostShader()
                 return graphics
             } catch (failure: Exception) {
@@ -404,6 +407,11 @@ internal class SandboxGraphics private constructor(
     ) {
         val ctx = frameContext(frame)
         batch.color = Color.WHITE
+        if (atlases.loadMissing != null) {
+            for (unit in frame.observation.units) atlases.ensure(unit.typeId,batch)
+            for (ghost in ctx.observation.fogBuildingGhosts) atlases.ensure(ghost.typeId,batch)
+            if (construction != null) atlases.ensure(construction.typeId,batch)
+        }
         drawFogBuildingGhosts(batch, ctx)
         val trails = afterburnTrails.project(frame.observation, resources, ctx.unitsById)
         for (ti in 0 until trails.size) {
@@ -439,7 +447,7 @@ internal class SandboxGraphics private constructor(
                 batch.setColor(projected.tintR, projected.tintG, projected.tintB, projected.unitAlpha)
             }
             val mechLegs = projected.mechLegs
-            if (mechLegs.isNotEmpty()) {
+            if (mechLegs.isNotEmpty() && definition.visuals?.limbs.isNullOrEmpty()) {
                 val shaft = atlases.legs.getValue(unit.typeId)
                 val foot = atlases.feet.getValue(unit.typeId)
                 val span = shaft.v2 - shaft.v
@@ -498,13 +506,19 @@ internal class SandboxGraphics private constructor(
                     batch.draw(back, projected.backX - bw / 2f, projected.backY - bh / 2f, bw / 2f, bh / 2f, bw, bh, 1f, 1f, projected.backRotation)
                 }
             }
-            val corpse = if (!unit.alive) atlases.corpses[unit.typeId] else null
-            val region = corpse ?: atlases.units.getValue(unit.typeId)
-            val slot = if (corpse != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
-            val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
-            val w = (size.width * projection.scale).toFloat()
-            val h = (size.height * projection.scale).toFloat()
-            batch.draw(region, projected.bodyX - w / 2f, projected.bodyY - h / 2f, w / 2f, h / 2f, w, h, 1f, 1f, projected.bodyRotation)
+            val baseColor = batch.packedColor
+            val animated = modRenderer?.drawUnit(batch,projected) == true
+            if (animated) {
+                batch.packedColor = baseColor
+            } else {
+                val corpse = if (!unit.alive) atlases.corpses[unit.typeId] else null
+                val region = corpse ?: atlases.units.getValue(unit.typeId)
+                val slot = if (corpse != null) UnitImageSlot.DEAD else UnitImageSlot.BODY
+                val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
+                val w = (size.width * projection.scale).toFloat()
+                val h = (size.height * projection.scale).toFloat()
+                batch.draw(region, projected.bodyX - w / 2f, projected.bodyY - h / 2f, w / 2f, h / 2f, w, h, 1f, 1f, projected.bodyRotation)
+            }
             val wingsAndDoors = projected.wingsAndDoors
             for (wi in 0 until wingsAndDoors.size) {
                 val part = wingsAndDoors[wi]
@@ -515,7 +529,7 @@ internal class SandboxGraphics private constructor(
                 batch.draw(wing, part.x - ww / 2f, part.y - wh / 2f, ww / 2f, wh / 2f, ww, wh, 1f, 1f, part.rotation)
             }
             val hoverArms = projected.hoverArms
-            for (ai in 0 until hoverArms.size) {
+            if (!animated) for (ai in 0 until hoverArms.size) {
                 val arm = hoverArms[ai]
                 val regionArm = atlases.wings[unit.typeId to arm.slot] ?: continue
                 val armSize = definition.drawSize(arm.slot, regionArm.regionWidth, regionArm.regionHeight)
@@ -531,6 +545,7 @@ internal class SandboxGraphics private constructor(
                     batch.draw(rotor, rotorPose.x - rw / 2f, rotorPose.y - rh / 2f, rw / 2f, rh / 2f, rw, rh, 1f, 1f, rotorPose.rotation)
                 }
             }
+            if (animated) return
             val turretsList = projected.turrets
             for (ti in 0 until turretsList.size) {
                 val drawing = turretsList[ti]
@@ -546,11 +561,15 @@ internal class SandboxGraphics private constructor(
             batchOverlayScratch.clear()
             for (i in layerUnits.indices) {
                 val p = layerUnits[i]
+                if (p.isAttachment && p.unit.attachment?.drawOnBottom == true) {
+                    if (!attachmentsOnly) drawUnitBodyParts(p)
+                    continue
+                }
                 if (p.isAttachment == attachmentsOnly && !p.unit.alive) drawUnitBodyParts(p)
             }
             for (i in layerUnits.indices) {
                 val p = layerUnits[i]
-                if (p.isAttachment != attachmentsOnly || !p.unit.alive) continue
+                if (p.isAttachment != attachmentsOnly || !p.unit.alive || p.unit.attachment?.drawOnBottom == true) continue
                 drawUnitBodyParts(p)
                 if (!attachmentsOnly && p.slotOverlay != null) batchOverlayScratch.add(p)
             }
@@ -571,6 +590,8 @@ internal class SandboxGraphics private constructor(
         val previous = batch.shader
         if (previous !== playerColorShader) batch.shader = playerColorShader
         try {
+            modRenderer?.begin(frame)
+            modRenderer?.particles(batch,frame,true)
             for (layer in 0 until UnitSceneProjector.LAYER_COUNT) {
                 val layerUnits = scene.unitsByLayer[layer]
                 if (layerUnits.isEmpty()) continue
@@ -622,6 +643,7 @@ internal class SandboxGraphics private constructor(
                     }
                 }
             }
+            modRenderer?.particles(batch,frame,false)
         } finally {
             batchOverlayScratch.clear()
             if (previous !== playerColorShader) batch.shader = previous

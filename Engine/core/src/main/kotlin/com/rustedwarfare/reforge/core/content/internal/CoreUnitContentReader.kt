@@ -90,7 +90,7 @@ internal object CoreUnitContentReader {
         "tags", "spawnProjectilesOnHit", "spawnProjectilesOnExplode", "armourIgnoreAmount", "armorIgnoreAmount",
         "spawnProjectilesOnEndOfLife", "spawnUnit", "teleportSource", "shouldRevealFog",
         "wobbleAmplitude", "wobbleFrequency",
-        "largeHitEffect", "lightColor", "lightSize",
+        "trailEffect", "explodeEffect", "effectOnCreate", "largeHitEffect", "lightColor", "lightSize",
         "hit_sound", "hit_sound_vol", "hit_sound_event",
     )
 
@@ -150,7 +150,16 @@ internal object CoreUnitContentReader {
 
     private val afterburnFields = setOf("normalForm", "boostedForm")
 
+    private val limbFields = setOf("image", "image_end", "image_leg", "image_foot", "attach_x", "attach_y",
+        "drawDirOffset", "drawUnderUnits", "drawOverBody", "hidden", "total_frames", "imageScale", "alpha", "teamColors")
     private val fields = mapOf(
+        "animation_1" to setOf("onActions", "pingPong", "blendIn", "blendOut", "start", "end", "speed"),
+        "decal_1" to setOf("image", "imageStack", "total_frames", "layer", "order", "isVisible", "onlyWhileAlive",
+            "onlyOnNonPreview", "basePositionFromLegEnd", "basePositionFromTurret", "teamColors", "xOffsetRelative",
+            "yOffsetRelative", "xOffsetAbsolute", "yOffsetAbsolute", "dirOffset", "imageScale", "alpha", "frame"),
+        "effect_1" to setOf("image", "total_frames", "totalFrames", "life", "scaleFrom", "scaleTo", "alpha", "color",
+            "fadeInTime", "fadeOut", "xOffsetRelative", "yOffsetRelative", "xSpeedRelative", "ySpeedRelative",
+            "hSpeed", "dirOffset", "attachedToUnit", "drawUnderUnits", "alsoEmitEffects"),
         "core" to coreFields,
         "graphics" to graphicsFields,
         "attack" to attackFields,
@@ -158,15 +167,15 @@ internal object CoreUnitContentReader {
         "projectile_1" to projectileFields,
         "movement" to movementFields,
         "ai" to aiSectionFields,
-        "action_1" to actionFields + ModActionContentReader.fields,
-        "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields,
+        "action_1" to actionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys,
+        "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys,
         "attachment_1" to attachmentFields,
         "placementRule_1" to CanBuildSectionReader.placementFields,
         "canBuild_1" to CanBuildSectionReader.fields,
         "canBuild_chassis" to canBuildChassisFields + CanBuildSectionReader.fields,
         "defenseEnergy" to defenseEnergyFields,
-        "leg_1" to legFields,
-        "arm_1" to armFields,
+        "leg_1" to legFields + limbFields,
+        "arm_1" to armFields + limbFields,
         "afterburn" to afterburnFields,
     )
 
@@ -293,6 +302,7 @@ internal object CoreUnitContentReader {
         val reader = CoreUnitSectionReader(path, loaded, validatePath)
         val sections = reader.sections
         val schema = CustomResourceReader.read(path, loaded)
+        val visuals = AnimationDecalEffectReader(reader, schema).read()
         val modActions = ModActionContentReader.read(reader, loaded.values, schema)
         if (ContentPackReadSession.current()?.nativeMod == true) CustomResourceReader.validateActionInputs(reader, schema)
 
@@ -392,7 +402,14 @@ internal object CoreUnitContentReader {
         val upgrades = CoreUnitMotionAndBuildingReader.readUpgrades(reader, isBuilding, constructionProfile)
         val customActions = CoreUnitMotionAndBuildingReader.readCustomActions(reader, isBuilding, constructionProfile, isAttachmentModule, blink)
         val pointDefense = CoreUnitWeaponAndCombatReader.readPointDefense(reader, weaponSections, energy, isAttachmentModule)
-        val mech = CoreUnitMotionAndBuildingReader.readMech(reader)
+        // Never drop an existing simulation gait when visual tracks are added.
+        val legs = sections.keys.filter { it.startsWith("leg_") }
+        val visualLegs = visuals?.limbs?.any { it.id.startsWith("leg") } == true
+        val gait = MechKind.entries.any { it.legCount == legs.size } &&
+            listOf("image_leg","image_foot").all { key ->
+                key in sections["core"].orEmpty() || legs.any { key in sections.getValue(it) }
+            }
+        val mech = if (visualLegs && !gait) null else CoreUnitMotionAndBuildingReader.readMech(reader)
         val rotor = reader.resolveImage("graphics", "image_rotor", optional = true)?.let {
             RotorDefinition(it, reader.number("graphics", "rotorSpinRate", 12.0, signed = true))
         }
@@ -486,6 +503,7 @@ internal object CoreUnitContentReader {
             authoredAirCombat = authoredAirCombat,
             isPickableStartingUnit = reader.optionalBoolean("core", "isPickableStartingUnit", false),
             modActions = modActions,
+            visuals = visuals,
             customSchema = schema,
             startFalling = reader.optionalBoolean("core", "startFalling",
                 reader.optionalBoolean("core", "startFallingWhenStartingUnit", false)),

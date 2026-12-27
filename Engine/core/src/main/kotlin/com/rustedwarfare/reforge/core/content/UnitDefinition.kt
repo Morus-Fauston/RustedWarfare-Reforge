@@ -81,6 +81,7 @@ class UnitDefinition(
     projectileTable: Map<String, ProjectileProfile> = emptyMap(),
     placementRules: List<PlacementRuleDefinition> = emptyList(),
     buildOptions: Map<String, BuildOption> = emptyMap(),
+    val visuals: UnitVisuals? = null,
     val modActions: ModActionSet? = null,
     customSchema: CustomUnitSchema = CustomUnitSchema(),
     val imageOffsetY: Double = 0.0,
@@ -90,6 +91,18 @@ class UnitDefinition(
     val projectileTable: Map<String, ProjectileProfile> = Collections.unmodifiableMap(LinkedHashMap(projectileTable))
     val placementRules: List<PlacementRuleDefinition> = Collections.unmodifiableList(ArrayList(placementRules))
     val buildOptions: Map<String, BuildOption> = Collections.unmodifiableMap(LinkedHashMap(buildOptions))
+    fun linkedAppearanceTypes(): Set<String> = buildSet {
+        addAll(production?.unitTypeIds.orEmpty())
+        addAll(builder?.buildingTypeIds.orEmpty())
+        upgrades?.actions?.forEach { add(it.targetTypeId) }
+        customActions?.actions?.forEach { it.targetTypeId?.let(::add) }
+        attachmentLayout?.slots?.forEach { add(it.initialTypeId) }
+        modActions?.actions?.values?.forEach { action ->
+            action.convert?.let(::add)
+            action.spawns.forEach { add(it.type) }
+        }
+    }
+
     internal val initialActionTags = if (modActions == null) emptySet() else customSchema.tags
     val customSchema = if (initialActionTags.isEmpty()) customSchema else
         CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory)

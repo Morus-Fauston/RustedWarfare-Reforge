@@ -1,0 +1,212 @@
+package com.rustedwarfare.reforge.core.content.internal
+
+import com.rustedwarfare.reforge.core.content.*
+
+internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionReader, private val schema: CustomUnitSchema) {
+    companion object {
+        val actionKeys = setOf("playAnimation", "alsoPlayAnimation", "spawnEffects", "alsoPlayEffect")
+        val track = Regex("""(arm\w+|leg\w+|body|turret\w+)_([0-9.]+s?)""")
+        private val presets = setOf("small", "large", "smoke", "explosion", "smallExplosion", "largeExplosion",
+            "resourcePoolSmoke", "shockwave", "light", "spark", "fire", "true", "flame", "normal", "big",
+            "smallExplosion2", "largeExplosion2", "dust", "lavaPebble", "explosionLarge", "explosionSmall")
+    }
+
+    private val rows = reader.loaded.values
+    private val effects = linkedMapOf<String, VisualEffect>()
+    private val hooks = linkedMapOf<String, List<String>>()
+    private val actions = linkedMapOf<String, String>()
+    private val parts = mutableMapOf("body" to reader.integer("graphics","total_frames",1,positive = true))
+    private fun sections(prefix: String) = rows.keys.filter { it.startsWith(prefix + "_") }
+    private fun bad(s: String, key: String, reason: String): Nothing =
+        reader.invalid(ContentErrorCode.BAD_REFERENCE, s, key, rows[s]?.get(key), reason)
+
+    private inner class Row(val s: String) {
+        val name = s.substringAfter('_')
+        val row = rows.getValue(s)
+        fun number(key: String, default: Float = 0f, signed: Boolean = true): Float =
+            reader.number(s,key,default.toDouble(),signed = signed).toFloat().also {
+                if (!it.isFinite() || kotlin.math.abs(it) > 1e6f) bad(s,key,"Invalid visual value")
+            }
+        fun alpha() = number("alpha",1f).also { if (it !in 0f..1f) bad(s,"alpha","Invalid opacity") }
+        fun flag(key: String, default: Boolean = false) = reader.optionalBoolean(s,key,default)
+        fun time(key: String, default: Float = 0f): Float {
+            val raw = row[key] ?: return default
+            val value = raw.removeSuffix("s").toFloatOrNull() ?: bad(s,key,"Invalid visual time")
+            val ticks = if (raw.endsWith('s')) value * 60f else value
+            if (ticks !in 0f..1e6f) bad(s,key,"Invalid visual time")
+            return ticks
+        }
+        fun image(key: String, value: String = reader.required(s,key)): SpriteStrip {
+            val original = row.put(key,value)
+            val path = try { reader.resolveImage(s,key)!! } finally {
+                if (original != null) row[key] = original else row.remove(key)
+            }
+            val count = reader.integer(s, if ("totalFrames" in row) "totalFrames" else "total_frames",1,positive = true)
+            val size = readPngMetadataInSession(path,reader.validatePath,allowIndexed = true,allowGrayAlpha = true)
+            if (size.width % count != 0) bad(s,key,"Invalid sprite frame width")
+            return SpriteStrip(path,count)
+        }
+        fun limb(first: Row?): VisualLimb {
+            fun inherited(key: String): SpriteStrip? = when {
+                key in row -> image(key)
+                first == null || key != "image_leg" && key != "image_foot" -> null
+                key in rows["core"].orEmpty() -> Row("core").image(key)
+                key in first.row -> first.image(key)
+                else -> null
+            }
+            val shaft = inherited("image_leg")
+            val end = inherited("image_end") ?: inherited("image") ?: inherited("image_foot") ?: shaft
+                ?: bad(s,"image_end","Missing limb image")
+            val id = s.substringBefore('_') + name
+            parts[id] = end.frames
+            return VisualLimb(id,end,shaft?.takeUnless { it === end },
+                number("x"),number("y"),number("attach_x"),number("attach_y"),number("drawDirOffset"),
+                number("imageScale",1f,false),if (flag("hidden")) 0f else alpha(),
+                flag("drawUnderUnits",s.startsWith("leg_")) && !flag("drawOverBody"),flag("teamColors",true))
+        }
+        fun decal(): VisualDecal {
+            val layer = row["layer"] ?: "afterBody"
+            val z = DecalLayer.entries.firstOrNull { it.name.replace("_","").equals(layer,true) }
+                ?: bad(s,"layer","Unknown decal layer")
+            val anchor = row["basePositionFromTurret"]?.let { "turret" + it.removePrefix("turret_") }
+                ?: row["basePositionFromLegEnd"]?.replace("_","") ?: "body"
+            if (anchor !in parts) bad(s,if (anchor.startsWith("turret")) "basePositionFromTurret"
+                else "basePositionFromLegEnd","Missing anchor")
+            val images = buildList {
+                if ("image" in row) add(image("image"))
+                row["imageStack"]?.split(',')?.forEach { entry ->
+                    val count = if ('*' in entry) entry.substringAfter('*').trim().toIntOrNull() ?: 0 else 1
+                    if (count !in 1..64 || size + count > 64) bad(s,"imageStack","Invalid stack size")
+                    val strip = image("imageStack",entry.substringBefore('*').trim())
+                    repeat(count) { add(strip) }
+                }
+            }
+            if (images.isEmpty()) bad(s,"image","Empty decal")
+            val frame = row["frame"]?.let { reader.integer(s,"frame") }
+            if (frame != null && images.any { frame !in 0 until it.frames }) bad(s,"frame","Invalid frame")
+            val condition = row["isVisible"]?.let {
+                try { LogicBoolean.compile(it,schema) } catch (error: IllegalArgumentException) {
+                    bad(s,"isVisible",error.message ?: "Expected boolean")
+                }
+            }
+            return VisualDecal(images,z,number("order"),condition,flag("onlyWhileAlive"),flag("onlyOnNonPreview"),anchor,
+                number("xOffsetRelative"),number("yOffsetRelative"),number("xOffsetAbsolute"),number("yOffsetAbsolute"),
+                number("dirOffset"),number("imageScale",1f,false),alpha(),flag("teamColors"),frame)
+        }
+
+        fun refs(key: String): List<String> = buildList {
+            for (raw in row[key]?.split(',').orEmpty()) {
+                val item = raw.trim()
+                if (item.equals("none",true) || item == "false") continue
+                val count = if ('*' in item) item.substringAfter('*').toIntOrNull() ?: 0 else 1
+                if (count !in 1..64 || size + count > 64) bad(s,key,"Invalid emission count")
+                val token = item.substringBefore('*')
+                val id = token.removePrefix("CUSTOM:").removePrefix("CUSTOM|")
+                if ("effect_$id" !in rows) {
+                    if (token != id || id !in presets) bad(s,key,"Unknown effect $id")
+                    effects.putIfAbsent(id, if (id.contains("smoke",true)) VisualEffect(rgb = 0xbbc6ca) else VisualEffect())
+                }
+                repeat(count) { add(id) }
+            }
+        }
+
+        fun effect(): VisualEffect {
+            val color = (row["color"] ?: "ffffff").removePrefix("#").removePrefix("0x")
+            val rgb = color.toLongOrNull(16)?.takeIf { color.length == 6 || color.length == 8 }
+                ?: bad(s,"color","Expected RGB or ARGB")
+            val life = time("life",30f)
+            if (life <= 0f) bad(s,"life","Expected positive duration")
+            return VisualEffect(row["image"]?.let { image("image") },life,number("scaleFrom",1f,false),
+                number("scaleTo",1f,false),alpha() * (if (color.length == 8) (rgb shr 24) / 255f else 1f),
+                rgb.toInt() and 0xffffff,time("fadeInTime"),flag("fadeOut",true),number("xOffsetRelative"),
+                number("yOffsetRelative"),number("xSpeedRelative"),number("ySpeedRelative"),number("hSpeed"),
+                number("dirOffset"),flag("attachedToUnit"),flag("drawUnderUnits"),refs("alsoEmitEffects"))
+        }
+
+        fun clip(): VisualClip {
+            val states = row["onActions"]?.split(',')?.map { it.trim().lowercase() }?.toSet().orEmpty()
+            val tracks = linkedMapOf<Pair<String,String>,MutableList<KeyPoint>>()
+            fun append(key: String, part: String, channel: String, t: Float, v: Float) {
+                val frames = parts[part] ?: bad(s,key,"Unknown part $part")
+                if (channel !in listOf("x","y","dir","frame","scale","alpha") || !v.isFinite() || t !in 0f..1e6f ||
+                    channel == "frame" && (v % 1f != 0f || v < 0f || v >= frames) ||
+                    channel == "scale" && v < 0f || channel == "alpha" && v !in 0f..1f) bad(s,key,"Invalid channel or value")
+                val points = tracks.getOrPut(part to channel) { mutableListOf() }
+                if (points.any { it.time == t }) bad(s,key,"Duplicate keyframe")
+                points.add(KeyPoint(t,v))
+            }
+            for ((key,value) in row) {
+                val match = track.matchEntire(key) ?: continue
+                val (part,raw) = match.destructured
+                val t = raw.removeSuffix("s").toFloatOrNull()?.times(if (raw.endsWith('s')) 60f else 1f)
+                    ?: bad(s,key,"Invalid time")
+                if (!value.startsWith('{') || !value.endsWith('}')) bad(s,key,"Expected keyframe object")
+                for (entry in value.drop(1).dropLast(1).split(',')) {
+                    val v = entry.substringAfter(':').trim().toFloatOrNull() ?: bad(s,key,"Invalid value")
+                    append(key,part,entry.substringBefore(':').trim(),t,v)
+                }
+            }
+            if ("end" in row) {
+                append("start","body","frame",0f,number("start"))
+                val end = number("end")
+                append("end","body","frame",time("speed",1f) * kotlin.math.abs(end-number("start")),end)
+            }
+            if (tracks.isEmpty()) bad(s,"onActions","Empty animation")
+            val channels = tracks.map { (k,v) -> AnimationTrack(k.first,k.second,v.sortedBy { it.time }) }
+            return VisualClip(name,states,channels,channels.maxOf { it.keys.last().time }.coerceAtLeast(1f),
+                flag("pingPong"),time("blendIn"),time("blendOut"))
+        }
+
+        fun action(clips: List<VisualClip>) {
+            for (key in actionKeys) {
+                val value = row[key] ?: continue
+                if (key.endsWith("Animation")) {
+                    if (clips.none { it.name == value }) bad(s,key,"Unknown animation")
+                    actions[name] = value
+                } else hooks["mod-action:$name"] = refs(key)
+                row.remove(key)
+                row.putIfAbsent("requireConditional","true")
+            }
+        }
+    }
+
+    fun read(): UnitVisuals? {
+        val arms = sections("arm") + sections("leg")
+        val native = ContentPackReadSession.current()?.nativeMod == true
+        val custom = sections("animation").isNotEmpty() || sections("decal").isNotEmpty() || sections("effect").isNotEmpty()
+        val actionRows = sections("action") + sections("hiddenAction")
+        if (!native && !custom && actionRows.none { rows.getValue(it).keys.any(actionKeys::contains) }) return null
+        val projectiles = mutableMapOf<String,String>()
+        for (s in sections("turret")) {
+            val row = Row(s)
+            parts["turret" + row.name] = 1
+            projectiles[row.name] = row.row["projectile"] ?: "1"
+            if ("shoot_flame" in row.row) hooks["fire:" + row.name] = row.refs("shoot_flame")
+        }
+        for (s in sections("projectile")) {
+            val row = Row(s)
+            for (key in listOf("trailEffect","explodeEffect","effectOnCreate"))
+                if (key in row.row) hooks["$key:" + row.name] = row.refs(key)
+        }
+        if (rows["core"]?.containsKey("effectOnDeath") == true) hooks["death"] = Row("core").refs("effectOnDeath")
+        for (s in sections("effect")) effects[s.substringAfter('_')] = Row(s).effect()
+        val legs = sections("leg")
+        val first = legs.minByOrNull { it.substringAfter('_').toIntOrNull() ?: Int.MAX_VALUE }?.let(::Row)
+        val extended = arms.any { "total_frames" in rows.getValue(it) || "image" in rows.getValue(it) } ||
+            legs.any { "image_end" in rows.getValue(it) }
+        val limbs = if (extended || sections("animation").isNotEmpty() || sections("decal").isNotEmpty())
+            arms.map { Row(it).limb(if (it.startsWith("leg_")) first else null) } else emptyList()
+        val supported = setOf("idle","move","moving","attack","shoot","fire") +
+            actionRows.map { it.substringAfter('_').lowercase() }
+        val clips = sections("animation").map { section ->
+            Row(section).clip().also { clip ->
+                for (state in clip.states) if (state !in supported) bad(section,"onActions","Unknown animation action $state")
+            }
+        }
+        for (s in actionRows) Row(s).action(clips)
+        val layers = sections("decal").map { Row(it).decal() }.sortedWith(compareBy({ it.layer },{ it.order }))
+        if (layers.size > 64) bad(sections("decal")[64],"layer","At most 64 conditional decals")
+        if (limbs.isEmpty() && clips.isEmpty() && layers.isEmpty() && effects.isEmpty() && hooks.isEmpty()) return null
+        return UnitVisuals(limbs,clips,layers,effects.toMap(),actions.toMap(),hooks.toMap(),projectiles.toMap())
+    }
+}

@@ -193,11 +193,17 @@ data class UnitObservation(
     val factoryExitPhasing: Boolean = false,
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
-    val customDisplayName: String? = null,
+    val visualOverrides: UnitVisualObservation? = null,
     val buildGates: Map<String, BuildGate> = emptyMap(),
     val placementTags: Set<String>? = null,
     val sitePaidCredits: Long? = null,
-)
+) {
+    val customDisplayName: String? get() = visualOverrides?.displayName
+    val visibleDecals: Long get() = visualOverrides?.visibleDecals ?: 0L
+}
+
+/** Reuse the optional name slot so vanilla units pay no per-observation mask allocation. */
+data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long)
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean,
     val drawOnBottom: Boolean = false, val attackable: Boolean = !empty)

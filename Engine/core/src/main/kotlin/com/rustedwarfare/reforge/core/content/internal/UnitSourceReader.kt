@@ -147,6 +147,8 @@ internal class UnitSourceReader(
         schema.dynamicWeapons && section.startsWith("projectile_") -> "projectile_1"
         schema.dynamicActions && section.startsWith("action_") -> "action_1"
         schema.dynamicActions && section.startsWith("hiddenAction_") && "hiddenAction_1" in fields -> "hiddenAction_1"
+        schema.dynamicLegs && section.substringBefore('_') in visualSections && validName(section.substringAfter('_', "")) ->
+            section.substringBefore('_') + "_1"
         schema.dynamicLegs && section.startsWith("leg_") -> "leg_1"
         schema.dynamicLegs && section.startsWith("arm_") -> "arm_1"
         schema.dynamicAttachments && section.startsWith("placementRule_") && validName(section.substringAfter('_')) -> "placementRule_1"
@@ -165,8 +167,12 @@ internal class UnitSourceReader(
     private fun validName(name: String): Boolean = name.isNotBlank() && name == name.trim() &&
         name.none { it.isISOControl() || it in ",[]" }
 
+    private val visualSections = setOf("animation", "decal", "effect")
+
     private fun accepts(section: String, key: String): Boolean =
         key in allowedFields(section).orEmpty() || CustomResourceReader.symbol(key) ||
+            schema.dynamicLegs && (section.startsWith("animation_") || section.startsWith("template_")) &&
+            AnimationDecalEffectReader.track.matches(key) ||
             section == "core" && schema.dynamicActions && key.startsWith("@memory ")
 
     private fun allowedFields(section: String): Set<String>? =

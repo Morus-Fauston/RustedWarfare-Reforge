@@ -55,7 +55,9 @@ internal data class UnitAppearance(val displayRadius: Double, val imagePath: Pat
     val projectileImages: Map<String, Path> = emptyMap(),
     val arms: List<ArmAttachmentAppearance> = emptyList(),
     val imageOffsetY: Double = 0.0,
-    val hoverBodyUsesUnitHeading: Boolean = false) {
+    val hoverBodyUsesUnitHeading: Boolean = false,
+    val visuals: com.rustedwarfare.reforge.core.content.UnitVisuals? = null,
+    val preload: Boolean = true) {
 
     data class ArmAttachmentAppearance(
         val x: Double,
@@ -354,7 +356,13 @@ class SandboxRenderResources private constructor(
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
         fun from(scenario: Scenario): SandboxRenderResources {
-            val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (_, unit) ->
+            val initial = if (scenario.unitDefinitions.size <= 128) null else buildSet<String> {
+                for (spawn in scenario.units) {
+                    add(spawn.typeId)
+                    addAll(scenario.unitDefinitions[spawn.typeId]?.linkedAppearanceTypes().orEmpty())
+                }
+            }
+            val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (id, unit) ->
                 val images = unit.imageBindings().visualImages()
                 val mounts = unit.combat?.namedWeapons?.ordered.orEmpty()
                 val drawingOrder = if (unit.attachmentModule != null) mounts.sortedBy { it.attachedTo != null } else mounts
@@ -425,6 +433,7 @@ class SandboxRenderResources private constructor(
                         unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.SIX_LEGGED -> ImageLogicalSize(10, 68)
                         else -> null
                     },
+                    visuals = unit.visuals, preload = initial == null || id in initial,
                     imageOffsetY = unit.imageOffsetY,
                     hoverBodyUsesUnitHeading = unit.movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER && run {
                         val firstWeapon = unit.combat?.namedWeapons?.ordered?.firstOrNull()
