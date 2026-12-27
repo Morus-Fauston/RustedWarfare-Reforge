@@ -449,34 +449,43 @@ class EngP025005SpectatorIdentityAndDevModeTest {
                 fallbackFontProvider = { font },
                 onRulesUpdated = {},
             )
-            modal.open()
-            val rowControls = listOf(
-                modal.incomeSegmented,
-                modal.sharedVisionSegmented,
-                modal.spawnAssignmentSegmented,
-                modal.startingUnitsSegmented,
-                modal.noNukesSegmented,
-                modal.developerModeSegmented,
-            )
-            for ((stageW, stageH) in listOf(960f to 640f, 1920f to 1080f)) {
-                modal.updateModalBounds(stageW, stageH)
-                for (i in rowControls.indices) {
-                    val c = rowControls[i]
-                    assertTrue(c.width >= 220f && c.height >= 24f, "Row $i collapsed at ${stageW}x${stageH}: ${c.width}x${c.height}")
-                    assertTrue(c.y >= modal.confirmButton.y + modal.confirmButton.height + 6f, "Row $i overlaps footer at ${stageW}x${stageH}")
-                    assertTrue(c.y + c.height <= modal.closeTopButton.y - 6f, "Row $i overlaps header at ${stageW}x${stageH}")
-                    if (i > 0) {
-                        val prev = rowControls[i - 1]
-                        assertTrue(
-                            prev.y >= c.y + c.height + 2f,
-                            "Row $i overlaps row ${i - 1} at ${stageW}x${stageH}: prev.y=${prev.y}, curTop=${c.y + c.height}",
-                        )
+            fun assertSettingsLayout(expectDropdown: Boolean) {
+                modal.open()
+                val opening = modal.drawnActions().single { it.actionId == "more-settings-units" }.actor
+                assertTrue(opening.isVisible)
+                assertTrue(opening === if (expectDropdown) modal.startingDropdown else modal.startingUnitsSegmented)
+                assertTrue(modal.startingDropdown.isVisible != modal.startingUnitsSegmented.isVisible)
+                val rowControls = listOf(
+                    modal.incomeSegmented,
+                    modal.sharedVisionSegmented,
+                    modal.spawnAssignmentSegmented,
+                    opening,
+                    modal.noNukesSegmented,
+                    modal.developerModeSegmented,
+                )
+                for ((stageW, stageH) in listOf(960f to 640f, 1920f to 1080f)) {
+                    modal.updateModalBounds(stageW, stageH)
+                    for (i in rowControls.indices) {
+                        val c = rowControls[i]
+                        assertTrue(c.width >= 220f && c.height >= 24f, "Row $i collapsed at ${stageW}x${stageH}: ${c.width}x${c.height}")
+                        assertTrue(c.y >= modal.confirmButton.y + modal.confirmButton.height + 6f, "Row $i overlaps footer at ${stageW}x${stageH}")
+                        assertTrue(c.y + c.height <= modal.closeTopButton.y - 6f, "Row $i overlaps header at ${stageW}x${stageH}")
+                        if (i > 0) {
+                            val prev = rowControls[i - 1]
+                            assertTrue(
+                                prev.y >= c.y + c.height + 2f,
+                                "Row $i overlaps row ${i - 1} at ${stageW}x${stageH}: prev.y=${prev.y}, curTop=${c.y + c.height}",
+                            )
+                        }
                     }
                 }
+                val actions = modal.drawnActions()
+                assertTrue(actions.any { it.actionId == "more-settings-dev-mode" }, "More settings modal must expose more-settings-dev-mode action")
+                modal.dismiss()
             }
-            val actions = modal.drawnActions()
-            assertTrue(actions.any { it.actionId == "more-settings-dev-mode" }, "More settings modal must expose more-settings-dev-mode action")
-            modal.dismiss()
+            assertSettingsLayout(expectDropdown = true)
+            skirmishState.customStartingOptions = emptyMap()
+            assertSettingsLayout(expectDropdown = false)
         } finally {
             font.dispose()
             skin.dispose()
