@@ -3,8 +3,8 @@ package com.rustedwarfare.reforge.core.content.internal
 internal fun ByteArray.hasJpegSignature() = size >= 2 && this[0] == (-1).toByte() && this[1] == (-40).toByte()
 
 /** Scan bounded segments and entropy boundaries, without allocating a pixel surface. */
-internal fun jpegHeader(bytes: ByteArray): DecodedPngMetadata {
-    require(bytes.size <= 16 * 1024 * 1024 && bytes.hasJpegSignature()) { "JPEG signature or size" }
+internal fun jpegHeader(bytes: ByteArray, native: Boolean = false): DecodedPngMetadata {
+    require(bytes.size <= (if (native) NATIVE_IMAGE_LIMIT else 16 * 1024 * 1024) && bytes.hasJpegSignature()) { "JPEG signature or size" }
     var pos = 2
     fun byte(): Int {
         require(pos < bytes.size) { "Truncated JPEG" }
@@ -47,7 +47,7 @@ internal fun jpegHeader(bytes: ByteArray): DecodedPngMetadata {
                 val width = word()
                 val channels = byte()
                 require(channels in setOf(1, 3) && length == 8 + 3 * channels)
-                require(width > 0 && height > 0 && width.toLong() * height * 4 <= 16L * 1024 * 1024)
+                require(width > 0 && height > 0 && (if (native) width <= 8192 && height <= 8192 else width.toLong() * height * 4 <= 16L * 1024 * 1024))
                 repeat(channels) {
                     require(ids.add(byte())) { "Duplicate JPEG component" }
                     val sampling = byte()

@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.navigation.*
 
+import com.rustedwarfare.reforge.core.content.NativeSoundCandidate
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -24,7 +25,13 @@ data class SoundListener(val center: Position, val halfWidth: Float, val zoom: F
 data class AuthorizedSound(val eventId: String, val volume: Float, val pitch: Float)
 
 class AuthorizedSoundBatch internal constructor(val world: WorldHandle, val stepIndex: Long, val serial: Long,
-    sounds: List<AuthorizedSound>) {
+    sounds: List<AuthorizedSound>,
+    private val local: Map<String, List<NativeSoundCandidate>> = emptyMap()) {
+    fun candidates(event: String): List<NativeSoundCandidate> = local[event].orEmpty()
+    fun withLocalSamples(catalog: Map<String, List<NativeSoundCandidate>>): AuthorizedSoundBatch =
+        if (catalog.isEmpty() || sounds.none { it.eventId in catalog }) this
+        else AuthorizedSoundBatch(world, stepIndex, serial, sounds, catalog.filterKeys { id -> sounds.any { it.eventId == id } })
+
     val sounds: List<AuthorizedSound> = immutable(sounds)
 }
 

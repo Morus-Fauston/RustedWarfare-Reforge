@@ -6,11 +6,29 @@ import com.rustedwarfare.reforge.client.assets.*
 
 /** Uses the current platform's actual audio backend; successful requests are not hearing evidence. */
 object GdxPlaybackSoundFactory : PlaybackSoundFactory {
-    override fun load(sound: PreparedResourceSound): PlaybackSound {
+    internal fun bySignature(file: FileHandle): FileHandle {
+        val signature = ByteArray(4)
+        java.io.DataInputStream(file.read()).use { it.readFully(signature) }
+        val format = when (String(signature, Charsets.US_ASCII)) {
+            "RIFF" -> "wav"
+            "OggS" -> "ogg"
+            else -> return file
+        }
+        if (file.extension().equals(format, true)) return file
+        return object : FileHandle(file.file()) { override fun extension(): String = format }
+    }
+
+    override fun load(sound: PreparedResourceSound): PlaybackSound = open(sound, false)
+
+    override fun loadNative(sound: PreparedResourceSound): PlaybackSound = open(sound, true)
+
+    private fun open(sound: PreparedResourceSound, native: Boolean): PlaybackSound {
         val backend = checkNotNull(Gdx.audio) { "Audio backend is unavailable" }
         val normalized = sound.path.toAbsolutePath().normalize()
         val handle = Gdx.files?.absolute(normalized.toString()) ?: FileHandle(normalized.toFile())
-        val loaded = backend.newSound(handle)
+        // Desktop chooses a decoder by extension. Android requires its own platform handle.
+        val desktop = native && Gdx.app?.type == com.badlogic.gdx.Application.ApplicationType.Desktop
+        val loaded = backend.newSound(if (desktop) bySignature(handle) else handle)
         return object : PlaybackSound {
             override fun play(volume: Float, pitch: Float): Long = loaded.play(volume, pitch, 0f)
             override fun stop() = loaded.stop()

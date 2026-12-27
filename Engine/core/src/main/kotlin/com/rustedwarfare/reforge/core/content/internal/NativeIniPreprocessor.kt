@@ -1,0 +1,168 @@
+package com.rustedwarfare.reforge.core.content.internal
+
+import com.rustedwarfare.reforge.core.content.*
+import java.nio.file.Path
+
+/** Native INI lexical rules. Inheritance and expression resolution stay in UnitSourceReader. */
+internal class NativeIniPreprocessor(private val session: ContentPackReadSession) {
+    private val prose = Regex("""[\u3400-\u9fff\s，。！？、]+""")
+    private val numbered = Regex("""(canBuild|action|builtFrom)_(\d+)_(.+)""")
+    private val lang = Regex("""(text|description|displayName|displayNameShort|displayText|displayDescription|isLocked(?:Alt2?)?Message|cannotPlaceMessage)_([a-zA-Z]{2,3}(?:_[a-zA-Z]{2})?)""")
+    private val namespaces = mutableSetOf<Pair<Path, String>>()
+    private val positions = mutableMapOf<Triple<Path, String, String>, Int>()
+
+    /** Only decides whether the file has a standalone entry. A copyFrom consumer
+     * always goes through the complete parser, including errors in the template. */
+    fun explicitlyAbstract(path: Path, text: String): Boolean {
+        if ("\"\"\"" in text) return read(path, text).sections["core"]?.get("dont_load").equals("true", true)
+        var core = false
+        var abstract = false
+        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
+            val line = raw.trim()
+            if (line.startsWith('[')) core = line.endsWith(']') && line.drop(1).dropLast(1).trim() == "core"
+            if (core && line.startsWith("dont_load")) {
+                val separator = line.indexOfAny(charArrayOf(':', '='))
+                if (separator > 0 && line.take(separator).trim() == "dont_load")
+                    abstract = line.substring(separator + 1).trim().equals("true", true)
+            }
+        }
+        return abstract
+    }
+
+    private val documents = mutableMapOf<Path, UnitSourceReader.Input>()
+
+    fun read(path: Path, text: String): UnitSourceReader.Input = documents.getOrPut(path) { parse(path, text) }
+
+    private fun parse(path: Path, text: String): UnitSourceReader.Input {
+        val sections = linkedMapOf<String, MutableMap<String, String>>()
+        val comments = mutableSetOf<String>()
+        var section = ""
+        fun warn(key: String, line: Int, reason: String) = session.degrade(path, section, key, line, reason)
+        fun bad(line: Int): Nothing = reject(ContentErrorCode.MALFORMED_SYNTAX, path, section, reason = "Invalid INI at line $line")
+        val lines = text.removePrefix("\uFEFF").lineSequence().iterator()
+        var index = 0
+        while (lines.hasNext()) {
+            val line = lines.next().trim()
+            index++
+            if (line.isBlank() || line.startsWith('#') || line.startsWith("//") || line.startsWith("---")) continue
+            if (line.startsWith('[')) {
+                if (!line.endsWith(']') || line.count { it == '[' || it == ']' } != 2) bad(index)
+                section = line.drop(1).dropLast(1).trim()
+                if (section.isBlank()) bad(index)
+                if (sections.putIfAbsent(section, linkedMapOf()) != null) warn("-", index, "Repeated section merged")
+                continue
+            }
+            val pos = line.indexOfAny(charArrayOf(':', '='))
+            if (section.startsWith("comment_")) {
+                comments += section
+                warn(if (pos > 0) line.take(pos).trim() else "-", index, "Editor comment")
+                continue
+            }
+            if (pos < 0 && section.isNotEmpty() && prose.matches(line)) {
+                val notes = lines.asSequence().map { it.trim() }.filter { it.isNotEmpty() }
+                var count = 0
+                for (note in notes) {
+                    if (!prose.matches(note)) bad(index)
+                    count++
+                }
+                if (count == 0) bad(index)
+                warn("-", index, "Unkeyed trailing prose outside INI assignments")
+                break
+            }
+            if (pos <= 0 || section.isEmpty()) bad(index)
+            val raw = line.take(pos).trim()
+            var value = line.substring(pos + 1).trim()
+            val start = index
+            if (value.startsWith("\"\"\"")) {
+                val block = StringBuilder(value.substring(3))
+                while (!block.endsWith("\"\"\"")) {
+                    if (!lines.hasNext()) bad(start)
+                    block.append('\n').append(lines.next().trimEnd())
+                    index++
+                }
+                value = block.dropLast(3).toString().trim()
+            }
+            val match = if (section == "core") numbered.matchEntire(raw) else null
+            val group = when {
+                raw.startsWith("@global ") -> "@globals"
+                match != null -> match.groupValues[1] + "_" + match.groupValues[2]
+                else -> section
+            }
+            if (group == "@globals") namespaces += path to section
+            val key = when {
+                group == "@globals" -> "@define " + raw.substringAfter(' ').trim()
+                match != null -> match.groupValues[3]
+                raw == "copyFrom" && group != "core" -> "@copyFromSection"
+                else -> raw
+            }
+            if (key.isEmpty() || key == "@copyFrom_skipThisSection" && value !in setOf("true", "false")) bad(start)
+            if (sections.getOrPut(group) { linkedMapOf() }.put(key, value) != null) warn(raw, start, "Repeated field replaced")
+            positions[Triple(path, group, key)] = start
+        }
+        for ((name, row) in sections) {
+            if (name.startsWith("comment_") && name !in comments)
+                session.degrade(path, name, "-", 1, "Editor comment")
+            for ((key, value) in row.toMap()) {
+                val locale = lang.matchEntire(key)?.groupValues ?: continue
+                if (locale[2] == "en") row[locale[1]] = value
+            }
+        }
+        sections.keys.removeIf { it.startsWith("comment_") }
+        val rawParents = sections["core"]?.remove("copyFrom")
+        if (rawParents?.endsWith(',') == true)
+            session.degrade(path, "core", "copyFrom", positions[Triple(path, "core", "copyFrom")] ?: 1,
+                "Trailing separator in parent list")
+        val parents = rawParents?.removeSuffix(",")?.split(',')?.map(String::trim).orEmpty()
+        return UnitSourceReader.Input(sections, parents)
+    }
+
+    fun filter(path: Path, data: UnitSourceReader.EffectiveSections, known: (String) -> Boolean,
+        accepts: (String, String) -> Boolean, optional: (String, String, String) -> Boolean) {
+        val rows = data.values
+        val templates = rows.values.flatMap { it["@copyFromSection"].orEmpty().split(',').map(String::trim) }.toSet()
+        for ((section, row) in rows.toMap()) {
+            if (section == "@globals" || section.startsWith("template_") || section.startsWith("builtFrom_")) continue
+            if (!known(section)) {
+                if (section in templates || row.keys.all { it.startsWith("@define ") } && row.isNotEmpty() ||
+                    row.isEmpty() && (path to section in namespaces || namespaces.any { it.second == section })) continue
+                reject(ContentErrorCode.UNSUPPORTED_FIELD, path, section, reason = "Unsupported unit section")
+            }
+            for ((key, value) in row.toMap()) {
+                if (CustomResourceReader.symbol(key) || key == "@copyFromSection") {
+                    row.remove(key)
+                    continue
+                }
+                if (key == "@copyFrom_skipThisSection" || section == "core" && key == "dont_load") continue
+                if (accepts(section, key) && !hint(section, key)) continue
+                val source = data.origins[section to key]?.path ?: path
+                if (!optional(section, key, value) && !cosmetic(section, key))
+                    reject(ContentErrorCode.UNSUPPORTED_FIELD, source, section, key, reason = "Unsupported unit field")
+                session.degrade(source, section, key, positions[Triple(source, section, key)] ?: 1, "Optional presentation or AI metadata")
+                row.remove(key)
+            }
+        }
+    }
+
+    private fun hint(section: String, key: String) = section == "ai" || key.startsWith("ai_") ||
+        key.startsWith("recommendedInEachBase") || key == "useAsBuilder"
+
+    private fun cosmetic(section: String, key: String): Boolean {
+        if (key.startsWith('@') || key in typedHints || key.startsWith("damage", true)) return false
+        if (section == "graphics" || section.substringBefore('_') in visual) return true
+        return hint(section, key) || key in metadata || lang.matches(key) ||
+            key.startsWith("showOnMinimap") || key.startsWith("descriptionAdd") ||
+            key in audioHints
+    }
+
+    private val audioHints = setOf("hitSound", "alsoPlaySound", "playSoundAtUnit", "playSoundToPlayer",
+        "playSoundGlobally", "playSoundToPlayerOnQueue", "playSoundAtUnitOnQueue", "playSoundOnQueue")
+    private val typedHints = setOf("showInEditor", "showQueueBar", "showTransportBar", "icon_zoomed_out_neverShow",
+        "disableLowHpFire", "disableLowHpSmoke", "teamColorsOnTurret", "animation_idle_pingPong", "animation_moving_pingPong",
+        "atmospheric", "alwayStartDirAtZero", "priority", "dirOffsetRandom", "hOffset")
+    private val visual = setOf("animation", "effect", "arm", "leg", "decal")
+    private val metadata = setOf("pos", "iconImage", "iconExtraImage", "iconExtraIsVisible", "alwaysSinglePress",
+        "unitShownInUI", "isGuiBlinking", "extraLagHidingInUI", "textAddUnitName", "availableInDemo", "experimental",
+        "uiTargetRadius", "shieldDeflectionDisplayRate", "showActionsWithMixedSelectionIfOtherUnitsHaveTag",
+        "shieldDisplayOnlyDeflection", "shieldRenderRadius", "editorDescription", "displayLocaleKey", "displayType",
+        "showQuickWarLogToPlayer", "showMessageToPlayer", "showMessageToAllPlayers")
+}

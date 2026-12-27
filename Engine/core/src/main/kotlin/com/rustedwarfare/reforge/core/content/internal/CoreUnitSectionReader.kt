@@ -119,7 +119,8 @@ internal class CoreUnitSectionReader(
     ): FireSoundProfile? {
         val token = sections[s]?.get(eventKey) ?: sections[s]?.get(soundKey) ?: return null
         if (token.equals("NONE", ignoreCase = true)) return null
-        if (WorldSoundEvents.isClientOnlySound(token)) {
+        val native = ContentPackReadSession.current()?.takeIf { it.nativeMod }
+        if (native == null && WorldSoundEvents.isClientOnlySound(token)) {
             invalid(ContentErrorCode.UNSUPPORTED_FEATURE, s, eventKey, token, "Client-only UI/alert sound cannot be used in world simulation")
         }
         val vol = sections[s]?.get(volKey)?.let { raw ->
@@ -140,6 +141,17 @@ internal class CoreUnitSectionReader(
             if (hi < lo) invalid(ContentErrorCode.MALFORMED_SYNTAX, s, pitchMaxKey ?: pitchMinKey!!, "$hi", "pitchMax must be >= pitchMin")
             SoundPitchRange(lo, hi)
         } else null
+        if (native != null && (',' in token || ':' in token && !token.startsWith("reforge:") ||
+                token.endsWith(".ogg", true) || token.endsWith(".wav", true))) {
+            val source = loaded.origins[s to soundKey]?.path ?: path
+            try {
+                return native.sounds.resolve(source, s, soundKey, token, vol, pitchRange)
+            } catch (bad: IllegalArgumentException) {
+                invalid(ContentErrorCode.BAD_REFERENCE, s, soundKey, token, bad.message ?: "Invalid sound reference")
+            } catch (bad: IOException) {
+                invalid(ContentErrorCode.BAD_REFERENCE, s, soundKey, token, bad.message ?: "Missing sound file")
+            }
+        }
         return WorldSoundEvents.resolve(token, vol, pitchRange)
             ?: invalid(ContentErrorCode.BAD_REFERENCE, s, eventKey, token, "Unknown world sound event '$token'")
     }

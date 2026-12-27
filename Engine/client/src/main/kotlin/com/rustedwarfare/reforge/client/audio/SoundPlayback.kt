@@ -14,7 +14,10 @@ interface PlaybackSound : AutoCloseable {
     fun stop()
 }
 
-fun interface PlaybackSoundFactory { fun load(sound: PreparedResourceSound): PlaybackSound }
+fun interface PlaybackSoundFactory {
+    fun load(sound: PreparedResourceSound): PlaybackSound
+    fun loadNative(sound: PreparedResourceSound): PlaybackSound = load(sound)
+}
 
 internal fun MapProjection.soundListener(): SoundListener {
     if (!overscrollFenceEnabled) {
@@ -37,7 +40,7 @@ internal fun MapProjection.soundListener(): SoundListener {
 class SoundPlayback internal constructor(
     initial: AuthorizedSoundBatch,
     private val resources: ResolvedResourceSounds,
-    factory: PlaybackSoundFactory,
+    private val factory: PlaybackSoundFactory,
     private val evidence: ClientEvidence,
     private val drawTicket: (Long) -> Long,
 ) : AutoCloseable {
@@ -104,10 +107,21 @@ class SoundPlayback internal constructor(
         if (closed || batch.world !== world || batch.serial <= serial || batch.stepIndex <= step) return
         serial = batch.serial; step = batch.stepIndex
         for (request in batch.sounds) {
-            val event = ResourceId.parse(request.eventId)
-            val table = resources.events[event] ?: continue
-            val resource = checkNotNull(resources.choose(event, drawTicket(table.totalWeight))).sound
-            val prepared = resources.sounds.getValue(resource)
+            val choices = batch.candidates(request.eventId)
+            val candidate = if (choices.isEmpty()) null else choices[drawTicket(choices.size.toLong()).toInt()]
+            val event = ResourceId.parse(candidate?.event ?: request.eventId)
+            val file = candidate?.file
+            val resource: ResourceId
+            val prepared: PreparedResourceSound
+            if (file == null) {
+                val table = resources.events[event] ?: continue
+                resource = checkNotNull(resources.choose(event, drawTicket(table.totalWeight))).sound
+                prepared = resources.sounds.getValue(resource)
+            } else {
+                resource = ResourceId.parse("native:samples/" + file.identity.sha256)
+                prepared = PreparedResourceSound(file.identity.path, file.channels, file.rate, file.frames,
+                    file.identity.bytes.toInt(), file.identity.sha256)
+            }
             // Admission is already complete. Aliases share the accepted fixed file and backend object.
             if (!played.add(prepared.path)) continue
             val nowNs = nowNanosProvider()
@@ -142,7 +156,11 @@ class SoundPlayback internal constructor(
             try {
                 val gain = volumeMultiplierProvider().takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
                 val effectivePitch = resolveEffectivePitch(event, request.pitch)
-                val voice = sounds.getValue(prepared.path).play((request.volume * gain).coerceIn(0f, 1f), effectivePitch)
+                val sample = sounds.getOrPut(prepared.path) {
+                    check(file != null && file.identity.verifyStable() is com.rustedwarfare.reforge.core.content.ContentResult.Success)
+                    factory.loadNative(prepared)
+                }
+                val voice = sample.play((request.volume * (candidate?.volume ?: 1f) * gain).coerceIn(0f, 1f), effectivePitch)
                 check(voice >= 0) { "Audio backend rejected the playback request" }
                 lastPlayedFrameByPath[prepared.path] = frame
                 lastPlayedStepByPath[prepared.path] = batch.stepIndex

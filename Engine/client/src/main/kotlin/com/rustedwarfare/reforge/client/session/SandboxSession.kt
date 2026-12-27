@@ -647,13 +647,28 @@ class SandboxSession(
     fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? =
         if (isAllAiSpectator) null else orderDispatcher.command(position, append, cohortEscort)
 
+    private val nativeSounds by lazy {
+        buildMap {
+            fun bind(profile: com.rustedwarfare.reforge.core.content.FireSoundProfile?) {
+                if (profile != null && profile.nativeChoices.isNotEmpty()) put(profile.eventId, profile.nativeChoices)
+            }
+            for (unit in scenario.unitDefinitions.values) {
+                bind(unit.deathSound)
+                bind(unit.combat?.fireSound)
+                bind(unit.combat?.projectile?.hitSound)
+                unit.combat?.namedWeapons?.ordered?.forEach { bind(it.fireSound) }
+                unit.projectileTable.values.forEach { bind(it.hitSound) }
+            }
+        }
+    }
+
     fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch {
         val audienceId = when {
             activeSpectatorViewPlayerId != null -> activeSpectatorViewPlayerId!!
             !isAllAiSpectator -> localPlayerId
             else -> spectatorParticipantIds.firstOrNull() ?: scenario.players.first().playerId
         }
-        return context.consumeSounds(context.world, audienceId, listener)
+        return context.consumeSounds(context.world, audienceId, listener).withLocalSamples(nativeSounds)
     }
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =

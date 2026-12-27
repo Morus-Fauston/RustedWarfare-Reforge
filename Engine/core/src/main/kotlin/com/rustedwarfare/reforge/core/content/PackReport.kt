@@ -31,7 +31,8 @@ class PackReport internal constructor(
     val names: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(titles))
     val compatibility = when {
         content == null -> PackCompatibility.BLOCKED_ERROR
-        content.packages.any { it.degradation.isNotEmpty() } -> PackCompatibility.PLAYABLE_DEGRADED
+        content.packages.any { it.degradation.isNotEmpty() } || diagnostics.any { it.severity == PackSeverity.WARNING &&
+            content.packages.any { pack -> pack.id == it.packId && pack.modInfo != null } } -> PackCompatibility.PLAYABLE_DEGRADED
         else -> PackCompatibility.PERFECT
     }
     val selectedOrder: List<String> = Collections.unmodifiableList(ArrayList(selected))

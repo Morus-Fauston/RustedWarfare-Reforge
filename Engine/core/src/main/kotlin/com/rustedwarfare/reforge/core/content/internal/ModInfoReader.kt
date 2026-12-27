@@ -10,6 +10,7 @@ import org.hjson.JsonObject
 
 /** Adapt native manifests to the same declaration and validation path as authored packs. */
 internal class ModInfoReader(private val session: ContentPackReadSession) {
+    val reachability = NativeReachabilityIsolator(session)
     private val root = session.root
     private val manifest = root.resolve("mod-info.txt")
     private val exclusive = "whenUsingUnitsFromThisMod_playExclusively"
@@ -27,9 +28,9 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
     private fun invalid(section: String, key: String?, reason: String): Nothing =
         reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, section, key, reason = reason)
 
+    private val sections = mutableSetOf<String>()
     private fun parse(text: String) {
         var section = ""
-        val sections = mutableSetOf<String>()
         text.removePrefix("\uFEFF").lineSequence().forEachIndexed { index, raw ->
             val line = raw.trim()
             if (line.isBlank() || line.startsWith('#')) return@forEachIndexed
@@ -47,6 +48,20 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
         if ("mod" !in sections) invalid("mod", null, "Missing mod section")
     }
 
+    fun finish(units: MutableMap<String, UnitDefinition>, files: MutableMap<String, Path>,
+        record: (ContentSourceIdentity) -> Unit) {
+        reachability.finish(units, files)
+        session.sounds.identities.forEach(record)
+        session.capturedTextIdentities().sortedBy { root.relativize(it.path).joinToString("/") }.forEach(record)
+    }
+
+    fun orderDiagnostics() {
+        val issues = session.inspection?.issues ?: return
+        val ordered = issues.sortedWith(compareBy({ it.file }, { it.line }))
+        issues.clear()
+        issues.addAll(ordered)
+    }
+
     private fun flag(section: String, key: String, default: Boolean): Boolean =
         when (values[section to key]) {
             null -> default
@@ -56,14 +71,20 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
         }
 
     private fun folder(section: String, extension: String, fallback: String? = null): List<Path> {
-        val dir = values[section to "sourceFolder"] ?: fallback ?: return emptyList()
+        fun absent(): List<Path> {
+            if (section in sections) session.degrade(manifest, section, "sourceFolder", 1, "No matching $extension files in declared folder")
+            return emptyList()
+        }
+        val dir = values[section to "sourceFolder"] ?: fallback ?: return absent()
+        if (dir.isBlank() || Regex("""(?i)(addExtraMapsForPath|includeMaps|whenUsingUnitsFromThisMod_playExclusively)\s*:""").containsMatchIn(dir))
+            return absent()
         val folder = dir.removePrefix("/").removeSuffix("/")
         if (folder.split('/').any { it.isBlank() || it == "." || it == ".." || ':' in it || '\\' in it }) {
             invalid(section, "sourceFolder", "Expected package-relative directory")
         }
         val prefix = "$folder/"
         val entries = files.filterKeys { it.startsWith(prefix) && it.endsWith(extension, true) }.values.toList()
-        if (entries.isEmpty()) invalid(section, "sourceFolder", "No matching $extension files in declared folder")
+        if (entries.isEmpty()) return absent()
         return Collections.unmodifiableList(entries)
     }
 
@@ -83,25 +104,14 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
             }
         }
         session.nativeMod = true
-        val units = JsonArray()
+        val paths = mutableListOf<Path>()
         for ((name, path) in files) {
-            when (name.substringAfterLast('.').lowercase()) {
-                "png", "jpg", "jpeg" -> {
-                    try {
-                        capture(session.readPng(path, allowRgb = true).identity)
-                    } catch (failure: IllegalArgumentException) {
-                        reject(ContentErrorCode.MALFORMED_SYNTAX, path, "graphics", "image", reason = "Invalid image: ${failure.message}")
-                    }
-                    continue
-                }
-                "ini" -> Unit
-                else -> continue
-            }
+            if (!name.endsWith(".ini", true)) continue
             val source = session.readUtf8(path)
             capture(source.identity)
-            if (!template(source.text)) units.add(JsonObject().add("file", name))
+            paths.add(path)
         }
-        if (units.isEmpty) reject(ContentErrorCode.BAD_REFERENCE, root, field = "pack", reason = "No unit declarations")
+
         val packageName = values["mod" to "title"] ?: if (text == null) root.fileName.toString()
             else files.keys.filter { it.endsWith(".ini", true) }.joinToString("\u0000")
         val title = values["mod" to "title"] ?: packageName.substringBefore('\u0000')
@@ -128,16 +138,10 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
         val tracks = folder("music", ".ogg")
         info = ModInfo(values["mod" to "description"], thumbnail, values["mod" to "minVersion"],
             maps, tracks, flag("music", exclusive, false))
+        val units = JsonArray()
+        for (file in reachability.prepare(paths, maps))
+            units.add(JsonObject().add("file", root.relativize(file).joinToString("/")))
+        if (units.isEmpty) reject(ContentErrorCode.BAD_REFERENCE, root, field = "pack", reason = "No unit declarations")
         return JsonObject().add("format", "rw-reforge.content-pack.v2").add("id", id).add("name", title).add("units", units)
-    }
-
-    private fun template(text: String): Boolean {
-        var core = false
-        for (raw in text.removePrefix("\uFEFF").lineSequence()) {
-            val line = raw.trim()
-            if (line.startsWith('[')) core = line == "[core]"
-            if (core && line.substringBefore(':').trim() == "dont_load") return line.substringAfter(':').trim() == "true"
-        }
-        return false
     }
 }

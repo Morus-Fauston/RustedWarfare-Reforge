@@ -286,6 +286,9 @@ internal object CoreUnitContentReader {
         allowIniCollisionShape = true,
     )
 
+    fun preview(path: Path, session: ContentPackReadSession) =
+        UnitSourceReader(schema, preRead = session).preview(path, session)
+
     fun readWithSources(path: Path, validatePath: (Path) -> Unit = {}): LoadedUnitContent =
         UnitSourceReader(schema, preRead = validatePath).load(
             path,
@@ -307,7 +310,7 @@ internal object CoreUnitContentReader {
         if (ContentPackReadSession.current()?.nativeMod == true) CustomResourceReader.validateActionInputs(reader, schema)
 
         val id = reader.required("core", "name")
-        if (!ContentPatterns.UNIT_ID_REGEX.matches(id)) {
+        if (!ContentPatterns.unitId(id)) {
             reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "name", id, "Expected a valid unit identity")
         }
         val overrides = sections["core"]?.get("overrideAndReplace")

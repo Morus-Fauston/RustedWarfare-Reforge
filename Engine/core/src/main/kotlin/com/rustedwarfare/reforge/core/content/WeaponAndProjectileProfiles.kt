@@ -199,12 +199,16 @@ data class SoundPitchRange(val min: Float = 1f, val max: Float = 1f) {
     }
 }
 
-/** Open data-driven world sound event reference; never an audio filename or client UI sound. */
+data class NativeSoundFile(val identity: ContentSourceIdentity, val channels: Int, val rate: Int, val frames: Int)
+data class NativeSoundCandidate(val file: NativeSoundFile?, val event: String?, val volume: Float)
+
+/** Only eventId travels through the simulation and replay. Samples stay in local content. */
 data class FireSoundProfile(
     val eventId: String,
     val volume: Float,
     val pitch: Float = 1f,
     val pitchRange: SoundPitchRange = SoundPitchRange(pitch, pitch),
+    val nativeChoices: List<NativeSoundCandidate> = emptyList(),
 ) {
     init {
         require(eventId.isNotBlank()) { "Sound eventId must not be blank" }

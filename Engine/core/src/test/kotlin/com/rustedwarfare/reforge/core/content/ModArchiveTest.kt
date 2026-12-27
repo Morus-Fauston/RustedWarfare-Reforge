@@ -201,7 +201,8 @@ class ModArchiveTest {
             assertNotNull(audit("ROOT:units\\base.template", "ROOT:\\icon.png").content)
             Files.copy(sprite, dir.resolve("icon.png"))
             Files.copy(root.resolve("base.template"), dir.resolve("base.template"))
-            for (invalid in listOf("ROOT:../", "ROOT://", "ROOT:C:/", "ROOT:\\\\", "ROOT:\\..\\", "CORE:")) {
+            assertNotNull(audit("ROOT://base.template", "ROOT://icon.png").content)
+            for (invalid in listOf("ROOT:../", "ROOT://../", "ROOT:///", "ROOT:C:/", "ROOT:\\\\", "ROOT:\\..\\", "CORE:")) {
                 assertNull(audit(invalid + "base.template", "ROOT:icon.png").content)
                 assertNull(audit("ROOT:/base.template", invalid + "icon.png").content)
             }
@@ -225,6 +226,10 @@ class ModArchiveTest {
             Files.write(png, base + "|1|10|2|i1\u0002n1w12h10sprite\u000e".toByteArray())
             assertNotNull(audit().content)
             Files.write(png, base + "bad".toByteArray())
+            assertNotNull(audit().content)
+            Files.writeString(manifest.parent.resolve("scout.ini"), Files.readString(manifest.parent.resolve("scout.ini")).replace("hull.jpg", "icon.png"))
+            assertEquals(PackCompatibility.PLAYABLE_DEGRADED, audit().compatibility)
+            Files.write(png, base.copyOf(base.size - 1))
             assertNull(audit().content)
         } finally {
             dir.toFile().deleteRecursively()

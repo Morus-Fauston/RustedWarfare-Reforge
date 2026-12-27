@@ -300,7 +300,7 @@ internal object CoreUnitMotionAndBuildingReader {
             if (policy?.transported == true && sections.getValue(sec).containsKey("onCreateSpawnUnitOf"))
                 reader.invalid(ContentErrorCode.IDENTITY_CONFLICT, sec, "onCreateSpawnUnitOf", reason = "Cargo slot already occupied")
             val initialTypeId = if (policy?.transported == true) "cargo" else reader.required(sec, "onCreateSpawnUnitOf")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(initialTypeId)) {
+            if (!ContentPatterns.unitId(initialTypeId)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "onCreateSpawnUnitOf", initialTypeId, "Expected a valid attachment unit ID")
             }
             AttachmentSlotDefinition(
@@ -354,7 +354,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 if (!sec.startsWith("action_") || vals["setBuilt"] != "0") return@mapNotNull null
                 val target = vals["convertTo"]?.takeIf { it.isNotBlank() }
                     ?: reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, sec, "convertTo", reason = "Attachment install action requires convertTo")
-                if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+                if (!ContentPatterns.unitId(target)) {
                     reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid attachment target ID")
                 }
                 val cost = vals["price"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -366,7 +366,7 @@ internal object CoreUnitMotionAndBuildingReader {
         val selfBuildRate = reader.number("core", "selfBuildRate", 0.0).toFloat()
         val cancel = sections["action_cancel"]?.let { vals ->
             val target = reader.required("action_cancel", "convertTo")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "action_cancel", "convertTo", target, "Expected a valid cancel target ID")
             }
             val refund = vals["refundCredits"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -376,7 +376,7 @@ internal object CoreUnitMotionAndBuildingReader {
         }
         val reclaim = sections["action_reclaim"]?.let { vals ->
             val target = reader.required("action_reclaim", "convertTo")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "action_reclaim", "convertTo", target, "Expected a valid reclaim target ID")
             }
             val refund = vals["refundCredits"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -388,7 +388,7 @@ internal object CoreUnitMotionAndBuildingReader {
             if (!sec.startsWith("action_") || sec == "action_cancel" || sec == "action_reclaim") return@mapNotNull null
             if (vals["setBuilt"] == "0") return@mapNotNull null
             val target = vals["convertTo"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid module upgrade target ID")
             }
             val cost = vals["price"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -408,7 +408,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 }
                 autoTrigger == "if self.completed" && !vals["convertTo"].isNullOrBlank() -> {
                     val target = vals.getValue("convertTo").trim()
-                    if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+                    if (!ContentPatterns.unitId(target)) {
                         reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid completion target ID")
                     }
                     AttachmentAutomaticAction.ConvertWhenBuilt(target)
@@ -475,7 +475,7 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val upgradeActions = sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
             val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
+            if (!ContentPatterns.unitId(targetId)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", targetId, "Expected a valid upgrade target identity")
             }
             val key = sec.removePrefix("action_")
@@ -539,7 +539,7 @@ internal object CoreUnitMotionAndBuildingReader {
                     isActiveExpr == "if self.isOverwater"
                 when {
                     convertTo != null -> {
-                        if (!ContentPatterns.UNIT_ID_REGEX.matches(convertTo)) {
+                        if (!ContentPatterns.unitId(convertTo)) {
                             reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", convertTo, "Expected a valid conversion target identity")
                         }
                         if (actionPrice != 0L) {

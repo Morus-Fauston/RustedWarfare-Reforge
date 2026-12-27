@@ -78,7 +78,9 @@ internal object ModActionContentReader {
         var field = row.keys.firstOrNull().orEmpty()
         fun get(key: String): String? = row[key]?.also { field = key }
         fun flag(key: String, default: Boolean = false) = get(key)?.lowercase()?.toBooleanStrict() ?: default
-        fun items(key: String) = get(key)?.let(::split).orEmpty()
+        fun items(key: String) = get(key)?.let {
+            split(it, key == "spawnUnits" || key == "produceUnits")
+        }.orEmpty()
         fun tags(key: String) = items(key).map { it.lowercase() }.toSet()
         fun node(raw: String, type: LogicType? = null): LogicNode {
             val text = raw.removePrefix("unitref ").trim()
@@ -219,7 +221,7 @@ internal object ModActionContentReader {
         return raw.substringBefore('(').trim() to options
     }
 
-    private fun split(raw: String): List<String> {
+    private fun split(raw: String, unitList: Boolean = false): List<String> {
         val parts = mutableListOf<String>()
         var depth = 0
         var quote: Char? = null
@@ -228,7 +230,7 @@ internal object ModActionContentReader {
             if (quote != null) {
                 if (ch == quote) quote = null
             } else when (ch) {
-                '\'', '"' -> quote = ch
+                '\'', '"' -> if (!unitList || depth > 0) quote = ch
                 '(' -> depth++
                 ')' -> require(--depth >= 0)
                 ',' -> if (depth == 0) {

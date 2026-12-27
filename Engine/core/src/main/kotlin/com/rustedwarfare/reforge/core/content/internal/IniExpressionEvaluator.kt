@@ -80,11 +80,20 @@ internal object IniExpressionEvaluator {
                     return evaluated
                 }
 
-                fun local(name: String): String =
-                    if (target[section]?.containsKey("@define $name") == true) "@define $name" else name
+                fun binding(name: String): Pair<String, String> {
+                    val native = ContentPackReadSession.current()?.nativeMod == true
+                    if ('.' in name) {
+                        val source = name.substringBefore('.')
+                        return (if (native && source == "section") section else source) to name.substringAfter('.')
+                    }
+                    val symbol = "@define $name"
+                    if (target[section]?.containsKey(symbol) == true) return section to symbol
+                    if (native && target["@globals"]?.containsKey(symbol) == true) return "@globals" to symbol
+                    return section to name
+                }
                 if (inner.matches(Regex("[a-zA-Z_][a-zA-Z_0-9]*(?:[.][a-zA-Z_][a-zA-Z_0-9]*)?"))) {
-                    val field = if ('.' in inner) inner.substringAfter('.') else local(inner)
-                    val ref = resolveField(inner.substringBefore('.', section), field, depth + 1)
+                    val (source, field) = binding(inner)
+                    val ref = resolveField(source, field, depth + 1)
                     if (sb.length + ref.length > 65536) fail(section, key, inner, "Expanded value too long")
                     sb.append(ref)
                     idx = end + 1
@@ -94,12 +103,8 @@ internal object IniExpressionEvaluator {
                     expr = inner,
                     onError = { msg -> fail(section, key, inner, msg) },
                     onResolveRef = { refToken ->
-                        val parts = refToken.split('.')
-                        val (refSection, refKey) = when (parts.size) {
-                            1 -> section to local(parts[0])
-                            2 -> parts[0] to parts[1]
-                            else -> fail(section, key, refToken, "Invalid property reference '$refToken'")
-                        }
+                        if (refToken.count { it == '.' } > 1) fail(section, key, refToken, "Invalid property reference '$refToken'")
+                        val (refSection, refKey) = binding(refToken)
                         if (target[refSection]?.containsKey(refKey) != true) {
                             fail(section, key, refToken, "Unknown property reference '$refToken'", ContentErrorCode.BAD_REFERENCE)
                         }
@@ -121,6 +126,9 @@ internal object IniExpressionEvaluator {
 
         val fieldKeys = target.entries.flatMap { (sec, map) -> map.keys.map { sec to it } }
         for ((sec, key) in fieldKeys) {
+            if (ContentPackReadSession.current()?.nativeMod == true && (sec.startsWith("template_") ||
+                    sec == "@globals" || key.startsWith("@define ") || key.startsWith("descriptionAdd") ||
+                    key == "textAddUnitName")) continue
             val raw = target[sec]?.get(key) ?: continue
             if (raw.contains("\${") && (sec to key) !in resolved) {
                 resolving.clear()
@@ -261,6 +269,18 @@ internal object IniExpressionEvaluator {
                     pos++
                 }
                 val token = expr.substring(start, pos)
+                skipWhitespace()
+                if (ContentPackReadSession.current()?.nativeMod == true && pos < expr.length && expr[pos] == '(') {
+                    val value = parsePrimary()
+                    if (!value.isFinite()) onError("Non-finite function argument")
+                    return when (token) {
+                        "int" -> value.toInt().toDouble()
+                        "sin" -> StrictMath.sin(StrictMath.toRadians(value))
+                        "cos" -> StrictMath.cos(StrictMath.toRadians(value))
+                        "sqrt" -> StrictMath.sqrt(value)
+                        else -> onError("Unknown function $token")
+                    }
+                }
                 return onResolveRef(token)
             }
             onError("Unexpected character '${expr[pos]}' in expression '$expr'")

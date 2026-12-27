@@ -457,10 +457,16 @@ internal object BattlefieldAtlasLoader {
 
         fun norm(path: Path): Path = path.toAbsolutePath().normalize()
 
-        fun resolvePacked(key: Pair<Path, Int>): TextureRegion {
+        val decoder = SpriteDecoder()
+        fun rawRegion(key: Pair<Path, Int>): TextureRegion {
             standaloneFallback[key]?.let { return it }
             val regionName = requireNotNull(packedKeys[key]) { "Missing packed region for $key" }
             return requireNotNull(current?.findRegion(regionName)) { "Missing TextureAtlas region $regionName" }
+        }
+
+        fun resolvePacked(key: Pair<Path, Int>): TextureRegion {
+            val region = rawRegion(key)
+            return decoder.sizes[key]?.logical(region) ?: region
         }
 
         fun ensurePackedKey(path: Path, totalFrames: Int = 1, computeShadow: Boolean = false): Pair<Path, Int> {
@@ -468,7 +474,7 @@ internal object BattlefieldAtlasLoader {
             val key = np to totalFrames
             if (key in packedKeys || key in standaloneFallback) {
                 if (computeShadow && np !in shadowAlphaByPath) {
-                    val pm = Pixmap(Gdx.files.absolute(np.toString()))
+                    val pm = decoder.load(np, totalFrames)
                     try {
                         store.shadowPixmapDecodeCount++
                         shadowAlphaByPath[np] = computeShadowAlpha(pm)
@@ -479,7 +485,7 @@ internal object BattlefieldAtlasLoader {
                 return key
             }
             store.decoded.add(np)
-            val pm = Pixmap(Gdx.files.absolute(np.toString()))
+            val pm = decoder.load(np, totalFrames)
             try {
                 require(pm.width % totalFrames == 0) { "Invalid unit image frames: $path" }
                 if (computeShadow && np !in shadowAlphaByPath) {
@@ -507,10 +513,11 @@ internal object BattlefieldAtlasLoader {
         fun loadRepeatBeam(path: Path): TextureRegion {
             val np = norm(path)
             return repeatBeamByPath.getOrPut(np) {
-                val tex = loadTexture(store, np)
+                val pixels = decoder.load(np)
+                val tex = try { Texture(pixels).also { store.ownedTextures += it } } finally { pixels.dispose() }
                 tex.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat)
                 store.standaloneEntityTextureCount++
-                TextureRegion(tex)
+                decoder.sizes.getValue(np to 1).logical(TextureRegion(tex))
             }
         }
 
@@ -523,10 +530,11 @@ internal object BattlefieldAtlasLoader {
                     val key = ensurePackedKey(strip.path, strip.frames)
                     pendingRegionBindings.add {
                         store.strips.getOrPut(strip) {
-                            val region = resolvePacked(key)
+                            val region = rawRegion(key)
                             val width = region.regionWidth / strip.frames
                             Array(strip.frames) { index ->
-                                if (strip.frames == 1) region else TextureRegion(region,index * width,0,width,region.regionHeight)
+                                val cell = if (strip.frames == 1) region else TextureRegion(region,index * width,0,width,region.regionHeight)
+                                decoder.sizes.getValue(key).logical(cell)
                             }
                         }
                     }
@@ -691,11 +699,12 @@ internal object BattlefieldAtlasLoader {
         store: BattlefieldAtlasStore,
         only: String? = null,
     ) {
+        val decoder = SpriteDecoder()
         val rawCache = mutableMapOf<Pair<Path, Int>, CompositeUnitIconBuilder.RgbaBuffer?>()
         val loader: (Path, Int) -> CompositeUnitIconBuilder.RgbaBuffer? = { path, totalFrames ->
             val normPath = path.toAbsolutePath().normalize()
             rawCache.getOrPut(normPath to totalFrames) {
-                val pm = Pixmap(Gdx.files.absolute(normPath.toString()))
+                val pm = decoder.load(normPath, totalFrames)
                 try {
                     val frames = totalFrames.coerceAtLeast(1)
                     val frameW = if (pm.width % frames == 0) pm.width / frames else pm.width

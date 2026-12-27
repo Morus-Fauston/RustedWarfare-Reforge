@@ -65,6 +65,8 @@ internal class UnitSourceReader(
     private val textFields = schema.textFields
     private val abilityFields = setOf("type", "maximum", "regeneration", "startAtZero", "directional")
 
+    fun preview(path: Path, session: ContentPackReadSession) = loadSections(path, { session.readUtf8(it).text })
+
     fun load(
         path: Path,
         retainedFields: Set<String> = emptySet(),
@@ -95,7 +97,13 @@ internal class UnitSourceReader(
         }
         val scan = readSession?.inspection
         val before = scan?.errors?.size ?: 0
-        val loaded = loadSections(path, ::text)
+        val loaded = readSession?.effective?.get(path) ?: loadSections(path, ::text)
+        if (readSession?.nativeMod == true) {
+            fun known(section: String) = allowedFields(section) != null && !section.startsWith("ability_")
+            readSession.nativeIni.filter(path, loaded, ::known, ::accepts, ::optionalDisplayField)
+            loaded.values.keys.removeIf { !known(it) && !it.startsWith("builtFrom_") || it.startsWith("template_") }
+            loaded.values["core"]?.remove("dont_load")
+        }
         scan?.errors?.getOrNull(before)?.let {
             inspectInvalid?.invoke(loaded, scan)
             throw ContentReadException(it)
@@ -267,6 +275,7 @@ internal class UnitSourceReader(
 
     private fun readDocument(path: Path, text: (Path) -> String, massTemplate: Boolean): Input {
         preRead(path)
+        if (readSession?.nativeMod == true) return readSession.nativeIni.read(path, text(path))
         val sections = linkedMapOf<String, MutableMap<String, String>>()
         val extension = path.fileName.toString().substringAfterLast('.', "")
         if (!massTemplate && !schema.weaponlessIni && (extension.equals("json", true) || extension.equals("hjson", true))) {
@@ -389,6 +398,8 @@ internal class UnitSourceReader(
                     referenceFailure(name, "Unsupported parent path", ContentErrorCode.UNSUPPORTED_FEATURE)
                 val parent = rooted ?: try { source.parent.resolve(name).toAbsolutePath().normalize() }
                     catch (failure: InvalidPathException) { referenceFailure(name, "Invalid parent path") }
+                if (readSession?.nativeMod == true && !parent.startsWith(readSession.root))
+                    referenceFailure(name, "Parent outside package")
                 val actual = try { parent.toRealPath() }
                     catch (failure: IOException) { referenceFailure(name, "Cannot resolve parent $parent: ${failure.message}") }
                     catch (failure: SecurityException) { referenceFailure(name, "Parent access denied: $parent") }
@@ -404,6 +415,7 @@ internal class UnitSourceReader(
                             "; inheritance=${(chain + listOf(parent)).joinToString(" -> ")}; consumer=$path"
                         throw ContentReadException(error.copy(reason = error.reason + context))
                     }
+                if (readSession?.nativeMod == true) readSession.nativeParents.add(parent)
                 val parentChain = chain + listOf(parent)
                 if (movementTemplate == null) movementTemplate = document.movementTemplate?.let {
                     it to Origin(parent, null, "unitType", parentChain)
@@ -514,12 +526,12 @@ internal class UnitSourceReader(
         origins.keys.removeIf { it.first in unusedInline }
         val skippedEmpty = mutableSetOf<String>()
         for ((section, values) in target) {
-            values.remove("@copyFromSection")
+            if (readSession?.nativeMod != true) values.remove("@copyFromSection")
             val skipped = values.remove("@copyFrom_skipThisSection") == "true"
             if (skipped && values.isEmpty()) {
                 skippedEmpty += section
             } else {
-                for (key in values.keys) if (!accepts(section, key)) {
+                for (key in values.keys) if (readSession?.nativeMod != true && !accepts(section, key)) {
                     val origin = origins.getValue(section to key)
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, origin.path, origin.section, origin.field, reason = "Field is unsupported in consuming section $section")
                 }
@@ -529,8 +541,8 @@ internal class UnitSourceReader(
             target.keys.removeAll(skippedEmpty)
             origins.keys.removeIf { it.first in skippedEmpty }
         }
-        IniExpressionEvaluator.expandAll(path, target, origins)
-        for (values in target.values) values.keys.removeIf(CustomResourceReader::symbol)
+        if (readSession?.nativeMod != true) IniExpressionEvaluator.expandAll(path, target, origins)
+        if (readSession?.nativeMod != true) for (values in target.values) values.keys.removeIf(CustomResourceReader::symbol)
         return EffectiveSections(target, origins, root.structured, originalIni)
     }
 

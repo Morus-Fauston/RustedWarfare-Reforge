@@ -19,11 +19,17 @@ import java.nio.file.Path
  */
 internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
     var nativeMod = false
+    val sounds by lazy { NativeSounds(this) }
+    val nativeParents = mutableSetOf<Path>()
+    val nativeIni by lazy { NativeIniPreprocessor(this) }
+    val externalBuilds = mutableListOf<ReverseBuild>()
+    val effective = mutableMapOf<Path, UnitSourceReader.EffectiveSections>()
+    fun capturedTextIdentities() = utf8Cache.values.map { it.identity }
     var packId = ""
     val degraded = linkedSetOf<PackIssue>()
     fun degrade(path: Path, section: String, key: String, line: Int, reason: String) {
         val issue = PackIssue(PackSeverity.WARNING, null, packId, root.relativize(path).joinToString("/"),
-            section, key, line, null, null, null, reason, "Remove optional decoration for full compatibility.")
+            section, key, line, null, null, null, reason, if (nativeMod) "Check this declaration and the compatibility note." else "Remove optional decoration for full compatibility.")
         degraded += issue
         inspection?.issues?.add(issue)
     }
@@ -94,7 +100,11 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
 
     fun resolveNativeRoot(source: Path, name: String, section: String, key: String): Path? {
         if (!nativeMod || !name.startsWith("ROOT:")) return null
-        val relative = name.removePrefix("ROOT:").replace('\\', '/').removePrefix("/")
+        val canonical = if (name.startsWith("ROOT://") && !name.startsWith("ROOT:///")) {
+            degrade(source, section, key, 1, "Normalized repeated package-root separator")
+            "ROOT:/" + name.removePrefix("ROOT://")
+        } else name
+        val relative = canonical.removePrefix("ROOT:").replace('\\', '/').removePrefix("/")
         val target = try {
             val parts = relative.split('/')
             require(parts.size <= 24)
@@ -121,13 +131,15 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
             cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb || nativeMod)
             return cached
         }
-        val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(16 * 1024 * 1024 + 1) }
-        require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
+        val limit = if (nativeMod) NATIVE_IMAGE_LIMIT else 16 * 1024 * 1024
+        val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(limit + 1) }
+        require(bytes.size <= limit) { "PNG read bound" }
         val identity = contentSourceIdentity(normalized, bytes)
         val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = nativeMod)
         val extension = normalized.fileName.toString().substringAfterLast('.').lowercase()
         // Native mods may use a PNG suffix for a JPEG. The runtime decodes by signature.
-        require(nativeMod && extension == "png" || (decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) {
+        if (decoded.trailer > 0) degrade(normalized, "graphics", "image", 1, "Ignored ${decoded.trailer} bytes after PNG IEND")
+        require(nativeMod || (decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) {
             "Image type mismatch"
         }
         pngDecodeCount++

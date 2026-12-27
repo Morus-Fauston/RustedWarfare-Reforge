@@ -7,6 +7,12 @@ data class PngImageDimensions(val width: Int, val height: Int)
 
 /** Reuses the content PNG and JPEG validators on the exact bytes already captured by a caller. */
 object PngImages {
+    fun isGif(bytes: ByteArray): Boolean = com.rustedwarfare.reforge.core.content.internal.GifContent.matches(bytes)
+
+    fun decodeGif(bytes: ByteArray, draw: (Int, Int, Int) -> Unit) {
+        com.rustedwarfare.reforge.core.content.internal.GifContent(bytes).firstFrame(draw)
+    }
+
     /** Only for a sprite already admitted and bound by a native content pack. */
     fun inspectNativeSprite(bytes: ByteArray): PngImageDimensions =
         readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = true)

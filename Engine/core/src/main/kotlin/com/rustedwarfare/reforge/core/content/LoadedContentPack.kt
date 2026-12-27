@@ -17,6 +17,7 @@ class LoadedContentPack internal constructor(
     val singleSelectionButton: SingleSelectionButton? = null,
     val modInfo: ModInfo? = null,
     degraded: Collection<PackIssue> = emptyList(),
+    internal val reverseBuilds: List<com.rustedwarfare.reforge.core.content.internal.ReverseBuild> = emptyList(),
 ) {
     val degradation: List<PackIssue> = Collections.unmodifiableList(ArrayList(degraded))
     val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))

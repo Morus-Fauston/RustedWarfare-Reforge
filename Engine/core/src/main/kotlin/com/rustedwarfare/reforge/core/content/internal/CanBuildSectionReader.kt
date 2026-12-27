@@ -24,7 +24,7 @@ internal object CanBuildSectionReader {
             row["cannotPlaceMessage"] ?: row["cannotPlaceMessage_zh"] ?: "Placement rule not met", row["cannotPlaceMessage_zh"])
     }
 
-    fun read(reader: CoreUnitSectionReader, schema: CustomUnitSchema): Map<String, BuildOption> {
+    fun read(reader: CoreUnitSectionReader, schema: CustomUnitSchema, native: Boolean = false): Map<String, BuildOption> {
         val options = linkedMapOf<String, BuildOption>()
         for ((section, row) in reader.sections) {
             if (!section.startsWith("canBuild_")) continue
@@ -54,7 +54,7 @@ internal object CanBuildSectionReader {
             }
             for (entry in reader.required(section, "name").split(',')) {
                 val id = entry.trim()
-                if (id in options || !ContentPatterns.UNIT_ID_REGEX.matches(id)) bad("name", "Bad or duplicate build target $id")
+                if (id in options || !ContentPatterns.unitId(id, native || ContentPackReadSession.current()?.nativeMod == true)) bad("name", "Bad or duplicate build target $id")
                 options[id] = BuildOption(id, reader.number(section, "pos", 0.0, signed = true),
                     row["tech"]?.let { reader.integer(section, "tech", positive = true) },
                     reader.optionalBoolean(section, "forceNano", false), price, expression("isVisible"), expression("isLocked"),

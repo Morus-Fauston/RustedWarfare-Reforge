@@ -100,7 +100,19 @@ class NativeModImportTest {
             controller.update(3f)
             assertFalse(controller.hasOpenStreams)
         }
-        for ((name, bad) in listOf("other.jpeg" to byteArrayOf(1, 2), "extra.ini" to byteArrayOf(-1), "islands/bay.tmx" to byteArrayOf(-1))) {
+        val sampled = unit.replace("mass:", "displayText: Base\ndisplayText_en: Harbor\ndisplayText_zh: 港湾\ndisplayDescription: Fallback\ndeath_sound: ROOT:tunes/shore.ogg:0.4\nmass:")
+        val optional = receive("optional.rwmod", archive(files + mapOf("other.jpeg" to byteArrayOf(1, 2),
+            "leader.ini" to sampled.toByteArray())))
+        val admitted = com.rustedwarfare.reforge.core.content.ContentLoader.diagnoseContentPacks(listOf(optional.file.parent))
+        val clip = assertNotNull(admitted.content, admitted.issues.toString()).units.getValue("fleetLeader")
+            .deathSound!!.nativeChoices.single()
+        assertEquals("shore.ogg", clip.file?.identity?.path?.fileName.toString())
+        assertEquals(.4f, clip.volume)
+        val actions = com.rustedwarfare.reforge.client.session.ActionCatalogue(assertNotNull(admitted.content).units)
+        assertEquals("Harbor", actions.localizedTitle("fleetLeader", UiLanguage.EN))
+        assertEquals("港湾", actions.localizedTitle("fleetLeader", UiLanguage.ZH))
+        assertEquals("Fallback", actions.localizedDescription("fleetLeader", UiLanguage.ZH))
+        for ((name, bad) in listOf("leader.jpg/" to byteArrayOf(1, 2), "extra.ini" to byteArrayOf(-1), "islands/bay.tmx" to byteArrayOf(-1))) {
             assertFails { receive("bad.rwmod", archive(files + (name to bad))) }
         }
         assertTrue(Files.newDirectoryStream(temp, ".incoming-*").use { !it.iterator().hasNext() })

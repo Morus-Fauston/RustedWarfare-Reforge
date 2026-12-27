@@ -14,6 +14,7 @@
       "com.rustedwarfare.reforge.core.content.ModCombatContentTest",
       "com.rustedwarfare.reforge.core.content.ModActionContentTest",
       "com.rustedwarfare.reforge.core.content.CustomResourceTest",
+      "com.rustedwarfare.reforge.core.content.NativeCompatibilityTest",
       "com.rustedwarfare.reforge.core.content.ModArchiveTest",
       "com.rustedwarfare.reforge.core.content.ContentPackLoadTest",
       "com.rustedwarfare.reforge.core.content.ContentPackCompositionTest",

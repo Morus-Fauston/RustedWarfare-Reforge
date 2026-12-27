@@ -225,10 +225,7 @@ internal object ContentPackReader {
                 inspection.record(failure.error)
             }
         }
-        val entries = metadata.get("units")
-            ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
-        if (!entries.isArray || (format != null && !isV2Pack && entries.asArray().isEmpty))
-            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
+        val entries = unitEntries(metadata, manifest, format != null, isV2Pack)
         val files = mutableSetOf<Path>()
         val units = linkedMapOf<String, UnitDefinition>()
         val unitFiles = linkedMapOf<String, Path>()
@@ -237,6 +234,7 @@ internal object ContentPackReader {
         if (format == null) throw ContentReadException(checkNotNull(inspection).errors.first())
         for ((index, entry) in entries.asArray().withIndex()) {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
+            var candidate: Path? = null
             try {
                 val field = "units[$index]"
                 val spec = objectFields(entry, setOf("type", "file"), manifest, field, inspection)
@@ -253,6 +251,7 @@ internal object ContentPackReader {
                 if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
                     reason = "Duplicate package entry")
                 if (reader == null) continue
+                candidate = input
                 val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
                 val definition = loaded.definition
                 for (source in loaded.sources) session.requireOrdinary(source.path)
@@ -267,6 +266,7 @@ internal object ContentPackReader {
                 }
                 validateUnitImages(definition, session, ::recordIdentity)
             } catch (failure: ContentReadException) {
+                if (candidate != null && native?.reachability?.isolate(candidate, failure.error) == true) continue
                 if (inspection == null) throw failure
                 if (failure.error !in inspection.errors) inspection.record(failure.error)
             } catch (failure: java.io.IOException) {
@@ -276,6 +276,7 @@ internal object ContentPackReader {
                     field = "units[$index].file", reason = failure.message ?: "Cannot read unit"))
             }
         }
+        native?.finish(units, unitFiles, ::recordIdentity)
         // Record independent declaration failures even if opening/button parsing later aborts the pack.
         try { globalResources(units.values) } catch (bad: IllegalArgumentException) {
             reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "units", reason = bad.message.orEmpty())
@@ -305,7 +306,8 @@ internal object ContentPackReader {
             readSingleSelectionButton(declaration, manifest, units, ::string)
         }
         val loaded = LoadedContentPack(root, if (implicit) root else manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
-            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded)
+            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded, session.externalBuilds.toList())
+        native?.orderDiagnostics()
         onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
         if (verifyFinalStability) {
             when (val stable = loaded.verifyStable()) {
@@ -314,6 +316,14 @@ internal object ContentPackReader {
             }
         }
         return loaded
+    }
+
+    private fun unitEntries(metadata: JsonObject, manifest: Path, known: Boolean, isV2Pack: Boolean): JsonValue {
+        val entries = metadata.get("units")
+            ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
+        if (!entries.isArray || (known && !isV2Pack && entries.asArray().isEmpty))
+            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
+        return entries
     }
 
     private fun validateUnitImages(
