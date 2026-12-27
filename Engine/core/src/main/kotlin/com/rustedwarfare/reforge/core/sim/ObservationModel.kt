@@ -207,7 +207,8 @@ data class UnitObservation(
 data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long)
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean,
-    val drawOnBottom: Boolean = false, val attackable: Boolean = !empty)
+    val drawOnBottom: Boolean = false, val attackable: Boolean = !empty,
+    val selectable: Boolean = false, val lockLegs: Boolean = false, val drawOnTop: Boolean = false)
 data class AttachmentSlotObservation(val number: Int, val unitId: String, val typeId: String, val progress: Float)
 data class AttachmentOverview(val selectedSlot: Int?, val slots: List<AttachmentSlotObservation>)
 

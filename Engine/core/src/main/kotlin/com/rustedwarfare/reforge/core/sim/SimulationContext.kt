@@ -35,6 +35,19 @@ class SimulationContext internal constructor(
         override val knowledgeRules: KnowledgeRules? get() = this@SimulationContext.knowledgeRules
         override val steeringFaultHook: ((MutableUnit) -> Unit)? get() = this@SimulationContext.steeringFaultHook
         override val currentRecordingStepIndex: Long get() = this@SimulationContext.currentRecordingStepIndex
+        override fun shootActions(unit: MutableUnit, target: MutableUnit, names: List<String>) {
+            val input = checkNotNull(currentScenario)
+            val bus = currentStepState.modBus ?: return
+            val actor = bus.actors[unit.worldId to unit.unitId] ?: return
+            val actions = unit.definition.modActions?.actions ?: return
+            val exec = ModActionExecutor(currentStepState, input, bus, this@SimulationContext)
+            exec.source = target
+            val original = unit.definition
+            for (name in names) {
+                if (!unit.alive || unit.definition !== original) break
+                exec.execute(unit, actor, actions.getValue(name), target.position)
+            }
+        }
         override fun allocateObjectId(): Long = this@SimulationContext.allocateObjectId()
         override fun orderedUnits(): Collection<MutableUnit> = this@SimulationContext.orderedUnits()
         override fun forEachSubWorld(block: () -> Unit) = this@SimulationContext.subWorldCoordinator.forEachSubWorld(block)

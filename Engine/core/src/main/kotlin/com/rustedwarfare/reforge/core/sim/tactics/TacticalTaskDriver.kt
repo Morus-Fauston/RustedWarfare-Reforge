@@ -264,7 +264,8 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         }
         val compositeRange = unit.definition.mech?.kind == MechKind.FOUR_LEGGED
         val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
-        if (!bomber && ScreenPlane.distanceSquared(unit.position, target.position) < weapon.attackRange * weapon.attackRange &&
+        val reach = UnitCombat.reach(unit, target, weapon.attackRange)
+        if (!bomber && ScreenPlane.distanceSquared(unit.position, target.position) < reach * reach &&
             (!compositeRange || NamedWeaponRuntime.inRange(unit, target, input.players, input.map))
         ) {
             context.currentStepState.movePlanning.cancel(unit.unitId)
@@ -276,9 +277,9 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         val minTile = minOf(map.tileWidth, map.tileHeight).toDouble()
         val targetRange = when {
             bomber -> 0.0
-            target.definition.building != null -> weapon.attackRange
-            weapon.attackRange > minTile && isDestinationDisconnected(unit, map, destination) ->
-                maxOf(0.0, weapon.attackRange - 8.0)
+            target.definition.building != null -> reach
+            reach > minTile && isDestinationDisconnected(unit, map, destination) ->
+                maxOf(0.0, reach - 8.0)
             else -> 0.0
         }
         val routeEnd = unit.moveTarget

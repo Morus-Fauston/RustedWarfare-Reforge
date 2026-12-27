@@ -781,6 +781,7 @@ internal fun StateWriter.writeProjectileDamageModifiers(value: ProjectileDamageM
         stream.string(effect.ownerType)
         stream.string(effect.name)
     }
+    optional(value.parentAnchor) { writePosition(it) }
 }
 
 internal fun StateReader.readProjectileDamageModifiers(): ProjectileDamageModifiers = ProjectileDamageModifiers(
@@ -792,6 +793,7 @@ internal fun StateReader.readProjectileDamageModifiers(): ProjectileDamageModifi
     effects = optional {
         checkNotNull(definitions.getValue(stream.string()).projectileTable.getValue(stream.string()).damageModifiers.effects)
     },
+    parentAnchor = optional { readPosition() },
 )
 
 internal fun StateWriter.writeBeamSegment(value: BeamSegment) {

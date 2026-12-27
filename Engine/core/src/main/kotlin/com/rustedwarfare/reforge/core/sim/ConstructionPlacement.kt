@@ -78,7 +78,7 @@ object ConstructionPlacement {
 
 /** The same count predicate operates on seat observations and on the authorized command view. */
 internal object PlacementRuleEvaluator {
-    private data class Seen(val owner: String, val position: Position, val complete: Boolean, val tags: Set<String>)
+    private data class Seen(val owner: String, val position: Position, val complete: Boolean, val tags: Set<String>, val building: Boolean)
 
     private fun UnitDefinition.tags(extra: Set<String>?) =
         if (extra == null) customSchema.tags + initialActionTags else customSchema.tags + extra
@@ -89,10 +89,11 @@ internal object PlacementRuleEvaluator {
         for (u in seat.units) {
             if (!u.alive || u.carriedBy != null) continue
             known[u.unitId] = Seen(u.ownerPlayerId, u.position, u.constructionProgress >= 1f,
-                defs[u.typeId]?.tags(u.placementTags).orEmpty())
+                defs[u.typeId]?.tags(u.placementTags).orEmpty(), defs[u.typeId]?.building != null)
         }
         remember(known, seat.fogBuildingGhosts, defs)
-        return failure(target, at, seat.playerId, seat.alliedPlayerIds, known.values)
+        return failure(target, at, seat.playerId, seat.alliedPlayerIds, known.values,
+            seat.mapWidthTiles, seat.mapHeightTiles, seat.tileWidth, seat.tileHeight)
     }
 
     fun check(context: SimulationContext, input: Scenario, owner: String, target: UnitDefinition, at: Position): SimulationError? {
@@ -103,26 +104,34 @@ internal object PlacementRuleEvaluator {
             if (!u.alive || u.reclaimed || u.carriedBy != null ||
                 !context.matchRules.isVisibleTo(owner, u.position, u.nativeTransportPlacement)) continue
             known[u.unitId] = Seen(u.ownerPlayerId, u.position, u.constructionProgress >= 1f,
-                u.definition.tags(state.slots.overlay(u)?.tags))
+                u.definition.tags(state.slots.overlay(u)?.tags), u.definition.building != null)
         }
         remember(known, state.fogBuildingGhosts.forViewer(owner).filter {
             !context.matchRules.isVisibleTo(owner, it.position) && PlayableZoneRuntime.isPositionPlayable(it.position, input.map)
         }, input.unitDefinitions)
-        return failure(target, at, owner, state.dynamicRules.alliedPlayerIdsFor(input, owner), known.values)
+        return failure(target, at, owner, state.dynamicRules.alliedPlayerIdsFor(input, owner), known.values,
+            input.map.widthTiles, input.map.heightTiles, input.map.tileWidth, input.map.tileHeight)
             ?.let { SimulationError("placement-rule", it.message) }
     }
 
     private fun remember(known: MutableMap<String, Seen>, ghosts: List<FogBuildingGhost>, defs: Map<String, UnitDefinition>) {
         for (ghost in ghosts) if (ghost.buildingUnitId !in known) {
-            known[ghost.buildingUnitId] = Seen(ghost.ownerPlayerId, ghost.position, true, defs[ghost.typeId]?.tags(null).orEmpty())
+            known[ghost.buildingUnitId] = Seen(ghost.ownerPlayerId, ghost.position, true, defs[ghost.typeId]?.tags(null).orEmpty(), true)
         }
     }
 
-    private fun failure(target: UnitDefinition, at: Position, owner: String, allies: Set<String>, units: Collection<Seen>): PlacementRuleDefinition? {
+    private fun failure(target: UnitDefinition, at: Position, owner: String, allies: Set<String>, units: Collection<Seen>,
+                        width: Int, height: Int, tw: Int, th: Int): PlacementRuleDefinition? {
+        val building = target.building
+        val cells = if (building != null && target.placementRules.any { it.eachTile } && width > 0 && height > 0)
+            ConstructionPlacement.footprint(width, height, tw, th, at, building.placementFootprint, building.anchor).cells
+                .map { (x, y) -> Position((x + .5) * tw, (y + .5) * th) }
+        else listOf(at)
         val groups = target.placementRules.withIndex().filter { it.value.blocks }
             .groupBy { it.value.group ?: it.index }
         for (group in groups.values) {
-            if (group.none { (_, rule) ->
+            if (cells.isEmpty() || cells.any { cell -> group.none { (_, rule) ->
+                    val point = if (rule.eachTile) cell else at
                     units.count { u ->
                         val own = u.owner == owner
                         val ally = own || u.owner in allies
@@ -137,12 +146,12 @@ internal object PlacementRuleEvaluator {
                             "any" -> true
                             else -> false
                         }
-                        val dx = u.position.x - at.x - rule.x
-                        val dy = u.position.y - at.y - rule.y
-                        matches && (!rule.complete || u.complete) && (rule.tags.isEmpty() || rule.tags.any { it in u.tags }) &&
+                        val dx = u.position.x - point.x - rule.x
+                        val dy = u.position.y - point.y - rule.y
+                        matches && (!rule.buildings || u.building) && (!rule.complete || u.complete) && (rule.tags.isEmpty() || rule.tags.any { it in u.tags }) &&
                             dx * dx + dy * dy <= rule.distance * rule.distance
                     } in rule.min..rule.max
-                }) return group.first().value
+                } }) return group.first().value
         }
         return null
     }

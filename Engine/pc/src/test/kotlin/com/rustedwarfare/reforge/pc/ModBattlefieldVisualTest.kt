@@ -69,13 +69,53 @@ class ModBattlefieldVisualTest {
             val failure = AtomicReference<Throwable>()
             Lwjgl3Application(object : ApplicationAdapter() {
                 override fun create() {
-                    try { exercise(scenario,output) }
+                    try {
+                        showcase(scenario,output)
+                        exercise(scenario,output)
+                    }
                     catch (error: Throwable) { failure.set(error) }
                     finally { Gdx.app.exit() }
                 }
             },config)
             failure.get()?.let { throw it }
         } finally { tmp.toFile().deleteRecursively() }
+    }
+
+    private fun showcase(base: Scenario, output: Path) {
+        val scenario = base.copy(units = listOf(
+            UnitSpawn("alpha","p1","titan",Position(84.0,120.0),90.0),
+            UnitSpawn("beta","p2","shield",Position(380.0,120.0),270.0),
+            UnitSpawn("sample","p1","sample",Position(200.0,246.0),90.0)),
+            combatContract = CombatContract(90901,-1,mapOf("alpha" to 1L,"beta" to 2L,"sample" to 3L),4L))
+        val batch = SpriteBatch(4096)
+        try {
+            batch.projectionMatrix = com.badlogic.gdx.math.Matrix4().setToOrtho2D(0f,0f,960f,640f)
+            SandboxGraphics.load(SandboxRenderResources.from(scenario),repoRoot(),fullBattlefield = true).use { graphics ->
+                SandboxSession(scenario).use { live ->
+                    live.select(Position(84.0,120.0))
+                    check(live.move(Position(204.0,120.0)) is ActionResult.Accepted)
+                    var fired = false
+                    for (index in 0..95) {
+                        live.tick()
+                        val frame = live.frame
+                        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
+                        batch.begin()
+                        graphics.drawTerrain(batch,frame)
+                        graphics.drawEntities(batch,frame)
+                        batch.end()
+                        fired = frame.observation.events.any { it.kind == "projectile-fired" && it.unitId == "alpha" }
+                        val name = when {
+                            fired -> "attack"
+                            index == 3 || index == 10 -> "move-$index"
+                            else -> continue
+                        }
+                        savePng(output.resolve("titan-$name.png"),1440,960)
+                        if (fired) break
+                    }
+                    check(fired) { live.frame.observation.units.joinToString { "${it.unitId} ${it.position} ${it.moveTarget} ${it.speed}" } }
+                }
+            }
+        } finally { batch.dispose() }
     }
 
     private fun exercise(scenario: Scenario, output: Path) {

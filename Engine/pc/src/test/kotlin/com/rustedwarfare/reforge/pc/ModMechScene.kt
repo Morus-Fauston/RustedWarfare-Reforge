@@ -214,9 +214,22 @@ internal object ModMechScene {
         arm1_14: {dir:18, x:9, frame:1}
         arm2_14: {dir:18, y:-5, x:-9}
         leg1_0: {x:-10, dir:-20}
-        leg1_14: {x:8, dir:12}
+        leg1_.2s: {x:8, dir:12}
         leg2_14: {x:-10, dir:18}
         body_14: {dir:-6, y:3, frame:1}
+        effect_.15s: {name:CUSTOM|nova, x:-62, y:28}
+        [effect_nova]
+        stripIndex: shockwave
+        animateFrameStart: 0
+        animateFrameEnd: 15
+        animateFrameSpeed: 1
+        animateFramePingPong: true
+        life: 18
+        lifeRandom: 3
+        xSpeedRelativeRandom: 1
+        scaleFrom: 2
+        scaleTo: 3
+        color: #68ffee
         [animation_kick]
         onActions: attack
         blendIn: 2
@@ -292,6 +305,30 @@ internal object ModMechScene {
         Files.writeString(root.resolve("mod-info.txt"),"[mod]\ntitle: Sentinels")
         Files.writeString(root.resolve("one.ini"),mech)
         Files.writeString(root.resolve("two.ini"),mech.replace("sentinel","shield").replace("900","460"))
+        val giant = BufferedImage(3200,1360,BufferedImage.TYPE_INT_ARGB)
+        val canvas = giant.createGraphics()
+        canvas.drawImage(ImageIO.read(root.resolve("pod.png").toFile()),0,0,3200,1360,null)
+        canvas.dispose()
+        check(ImageIO.write(giant,"png",root.resolve("giant.png").toFile()))
+        val titan = mech.substringBefore("[attack]").replace("sentinel","titan")
+            .substringBefore("effectOnDeath") + """
+                [graphics]
+                image: giant.png
+                total_frames: 2
+                scaleImagesTo: 100
+                imageScale: 0.8
+                animation_moving_start: 0
+                animation_moving_end: 1
+                animation_moving_speed: 7
+                animation_attack_start: 1
+                animation_attack_end: 1
+                animation_attack_speed: 8
+            """.trimIndent() + "\n[attack]\n" + mech.substringAfter("[attack]").substringBefore("[arm_1]")
+                .replace("shoot_flame: CUSTOM:flash","").replace("trailEffect: CUSTOM:ion","")
+                .replace("explodeEffect: CUSTOM:blast","")
+        Files.writeString(root.resolve("titan.ini"),titan)
+        Files.writeString(root.resolve("sample.ini"),
+            "[core]\nname: sample\nmaxHp: 900\nmass: 30\nradius: 30\n[graphics]\nimage: pod.png\ntotal_frames: 2")
         val heavy = BufferedImage(640,640,BufferedImage.TYPE_INT_RGB)
         val jpeg = root.resolve("heavy.jpeg")
         check(ImageIO.write(heavy,"jpeg",jpeg.toFile()))

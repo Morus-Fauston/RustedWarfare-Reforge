@@ -640,7 +640,8 @@ class SandboxSession(
 
     private fun controllable(unit: UnitObservation): Boolean =
         !isAllAiSpectator && !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
-            unit.alive && unit.attachment == null && unit.ownerPlayerId == localPlayerId &&
+            unit.alive && unit.canPickMount(true) && !scenario.unitDefinitions.getValue(unit.typeId).movement.unselectable &&
+            unit.ownerPlayerId == localPlayerId &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
 
     fun commandTargetAt(position: Position): String? = selectionController.unitAt(position)

@@ -116,4 +116,57 @@ class ModVisualTest {
             assertIs<ContentResult.Failure>(load(text.replace(from,to)),from)
         }
     }
+
+    @Test fun fitSpriteGridFrameAndTimedEmissions() = pack { root ->
+        val text = """
+            [core]
+            name: probe
+            maxHp: 200
+            radius: 9
+            mass: 42
+            [graphics]
+            total_frames: 2
+            image: unit.png
+            imageScale: 0.5
+            scaleImagesTo: 40
+            animation_moving_start: 0
+            animation_moving_end: 1
+            animation_moving_speed: 4
+            animation_moving_pingPong: true
+            [arm_1]
+            image_end: unit.png
+            [animation_pose]
+            onActions: idle
+            KeyframeTimeScale: 2
+            arm1_0: {x:-1}
+            arm1_.2s: {x:9}
+            effect_3: {name:CUSTOM:pulse,x:3,y:2}
+            [decal_beacon]
+            image: unit.png
+            imageScaleX: 2
+            imageScaleY: 0.5
+            frame_width: 4
+            frame_height: 4
+            frame: 3
+            [effect_pulse]
+            life: 28
+            stripIndex: 1
+            frameIndex: 1
+            animateFrameStart: 1
+            animateFrameEnd: 4
+            animateFrameSpeed: 0.5
+            animateFramePingPong: true
+            lifeRandom: 2
+            ySpeedRelativeRandom: 1
+        """.trimIndent()
+        Files.writeString(root.resolve("probe.ini"),text)
+        val result = ContentLoader.loadContentPack(root)
+        val unit = assertIs<ContentResult.Success<LoadedContentPack>>(result,result.toString()).value.units.getValue("probe")
+        assertEquals(5.0,unit.imageScale)
+        assertEquals(9.0,unit.radius)
+        val rig = assertNotNull(unit.visuals)
+        assertEquals(4,rig.decals.single().images.single().frames)
+        assertEquals(2,rig.animations.size)
+        assertEquals(24f,rig.animations.single { it.name=="pose" }.duration)
+    }
 }

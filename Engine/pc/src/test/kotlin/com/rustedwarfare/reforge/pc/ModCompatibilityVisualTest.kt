@@ -28,7 +28,7 @@ class ModCompatibilityVisualTest {
     private fun mod(root: Path, name: String, broken: Boolean, resources: Boolean = false): Path {
         val dir = Files.createDirectory(root.resolve(name))
         Files.write(dir.resolve("mod-info.txt"), "[mod]\ntitle: $name".toByteArray())
-        val extra = if (broken) "unknownDamage: 3" else "showEnergyBar: false"
+        val extra = if (broken) "[attack]\nunknownDamage: 3" else "showEnergyBar: false"
         val unit = """
             [core]
             name: ${name.lowercase()}
@@ -114,15 +114,79 @@ class ModCompatibilityVisualTest {
     @Test
     fun relayMissionFromMountedArchive() = capture(resources = false, mission = true)
 
-    private fun capture(resources: Boolean, mission: Boolean = false) {
-        val names = if (mission) listOf("06-relay.png", "07-foundry.png")
+    @Test
+    fun moduleMenuAndGrid() = capture(false, mission = true, modules = true)
+
+    private fun withModule(input: Path, output: Path): Path {
+        val additions = """
+            [attachment_console]
+            onCreateSpawnUnitOf: console
+            x: 48
+            y: 0
+            showAllActionsFrom: true
+            setDrawLayerOnTop: true
+            [decal_grid]
+            image: grid.png
+            imageScaleX: 2
+            imageScaleY: 0.7
+            frame_width: 20
+            frame_height: 20
+            frame: 3
+            layer: onTop
+        """.trimIndent()
+        val console = """
+            [core]
+            name: console
+            maxHp: 500
+            mass: 600
+            radius: 12
+            [graphics]
+            image: beacon.png
+            scaleImagesTo: 24
+            [action_overdrive]
+            text: Boost
+            addResources: ammo=1
+        """.trimIndent()
+        val grid = java.awt.image.BufferedImage(40,40,java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val ink = grid.createGraphics()
+        ink.color = java.awt.Color.MAGENTA
+        ink.fillRect(0,0,40,20)
+        ink.fillRect(0,20,20,20)
+        ink.color = java.awt.Color(8,30,52)
+        ink.fillRoundRect(21,21,18,18,5,5)
+        ink.color = java.awt.Color(68,239,235)
+        repeat(3) { ink.fillRect(24 + it*5,25,3,10) }
+        ink.dispose()
+        java.util.zip.ZipOutputStream(Files.newOutputStream(output)).use { target ->
+            fun entry(name: String, data: ByteArray) {
+                target.putNextEntry(java.util.zip.ZipEntry(name))
+                target.write(data)
+                target.closeEntry()
+            }
+            java.util.zip.ZipFile(input.toFile()).use { source ->
+                for (item in source.entries().asSequence()) {
+                    val bytes = source.getInputStream(item).use { it.readBytes() }
+                    val name = item.name.trimEnd('/')
+                    entry(name, if (name == "dock.ini") bytes + ("\n" + additions).toByteArray() else bytes)
+                }
+            }
+            entry("console.ini",console.toByteArray())
+            val buffer = java.io.ByteArrayOutputStream()
+            check(javax.imageio.ImageIO.write(grid,"png",buffer))
+            entry("grid.png",buffer.toByteArray())
+        }
+        return output
+    }
+
+    private fun capture(resources: Boolean, mission: Boolean = false, modules: Boolean = false) {
+        val names = if (modules) listOf("08-grid.png","09-module.png") else if (mission) listOf("06-relay.png", "07-foundry.png")
             else if (resources) listOf("04-resources.png", "05-scaled.png") else compatibilityNames
         val root = repoRoot()
         val captureDir = System.getenv("RTS_MOD_CAPTURE_DIR")?.let { Paths.get(it) }
             ?: root.resolve("Engine/pc/build/mod-visual")
         val source = System.getenv("RTS_ORIGINAL_ASSETS")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
-        val rejected = if (mission) System.getenv("RTS_REJECTED_MOD_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        val rejected = if (mission && !modules) System.getenv("RTS_REJECTED_MOD_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
             ?.takeIf { Files.isDirectory(it) }?.let { dir ->
                 Files.list(dir).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".rwmod", true) }
@@ -221,7 +285,8 @@ class ModCompatibilityVisualTest {
                                             screen.settingsScreen.selectCategory(SettingsCategory.CONTENT_PACKS)
                                         }
                                         1 -> {
-                                            val file = rejected.getOrNull(importIndex) ?: bundle
+                                            val file = if (modules) withModule(bundle,fixture.root.resolve("modules.rwmod"))
+                                                else rejected.getOrNull(importIndex) ?: bundle
                                             screen.receiveExternalFile { desktopDocument(file) }
                                             deadline = System.nanoTime() + 180_000_000_000L
                                         }
@@ -285,7 +350,10 @@ class ModCompatibilityVisualTest {
                                                     projection.setCamera(center, 1.8)
                                                 }
                                                 6 -> {
-                                                    if (active.observation.stepIndex < 66) return
+                                                    if (active.observation.stepIndex < 66) {
+                                                        Thread.sleep(4)
+                                                        return
+                                                    }
                                                     check(active.observation.customResources.any { it.name == "ore" })
                                                     val hud = screen.inGameScreen.hudOverlay
                                                     val objective = hud.screenTextOverlay.lastPlacedRectsForTest.values.single()
@@ -299,6 +367,12 @@ class ModCompatibilityVisualTest {
                                                 7 -> {
                                                     check(dock.unitId in active.selectedIds)
                                                     savePng(captureDir.resolve(names[1]), width, height)
+                                                    if (modules) {
+                                                        val actions = active.actionMenu.unitActions
+                                                        val boost = actions.single { it.name.startsWith("mount/") }
+                                                        check(boost.available && boost.title == "Boost") { actions.toString() }
+                                                        check(active.unitAction(boost.name) is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted)
+                                                    }
                                                     println("visuals=${screen.currentVisualSelectionForTest} gates=${dock.buildGates}")
                                                     Gdx.app.exit()
                                                 }

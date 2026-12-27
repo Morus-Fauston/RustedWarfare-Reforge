@@ -5,7 +5,16 @@ import com.rustedwarfare.reforge.core.content.*
 internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionReader, private val schema: CustomUnitSchema) {
     companion object {
         val actionKeys = setOf("playAnimation", "alsoPlayAnimation", "spawnEffects", "alsoPlayEffect")
-        val track = Regex("""(arm\w+|leg\w+|body|turret\w+)_([0-9.]+s?)""")
+        val graphics = setOf("scaleImagesTo", "scaleTurretImagesTo") + listOf("idle","moving","attack").flatMap { mode ->
+            listOf("start","end","speed","pingPong").map { "animation_${mode}_$it" }
+        }
+        val jitter = setOf("dirOffsetRandom","lifeRandom","xOffsetRelativeRandom","yOffsetRelativeRandom",
+            "xSpeedRelativeRandom","ySpeedRelativeRandom","hSpeedRandom","hOffsetRandom","animateFrameSpeedRandom",
+            "xSpeedAbsoluteRandom","ySpeedAbsoluteRandom","xOffsetAbsoluteRandom","yOffsetAbsoluteRandom",
+            "scaleFromRandom","scaleToRandom","scaleRandom","frameIndexRandom","animateFrameStartRandomAdd","dirSpeedRandom")
+        val effectsFields = jitter + setOf("stripIndex","frameIndex","animateFrameStart","animateFrameEnd",
+            "animateFrameSpeed","animateFramePingPong","animateFrameLooping","frame_width","frame_height")
+        val track = Regex("""(effect|arm\w+|leg\w+|body|turret\w+)_([0-9.]+s?)""")
         private val presets = setOf("small", "large", "smoke", "explosion", "smallExplosion", "largeExplosion",
             "resourcePoolSmoke", "shockwave", "light", "spark", "fire", "true", "flame", "normal", "big",
             "smallExplosion2", "largeExplosion2", "dust", "lavaPebble", "explosionLarge", "explosionSmall")
@@ -43,6 +52,14 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             }
             val count = reader.integer(s, if ("totalFrames" in row) "totalFrames" else "total_frames",1,positive = true)
             val size = readPngMetadataInSession(path,reader.validatePath,allowIndexed = true,allowGrayAlpha = true)
+            if ("frame_width" in row || "frame_height" in row) {
+                val width = reader.integer(s,"frame_width",size.width,positive = true)
+                val height = reader.integer(s,"frame_height",size.height,positive = true)
+                val frames = (size.width / width).toLong() * (size.height / height)
+                if (size.width % width != 0 || size.height % height != 0 || frames !in 1..16384)
+                    bad(s,key,"Invalid sprite grid")
+                return SpriteStrip(path,frames.toInt(),size.width / width)
+            }
             if (size.width % count != 0) bad(s,key,"Invalid sprite frame width")
             return SpriteStrip(path,count)
         }
@@ -91,11 +108,12 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             }
             return VisualDecal(images,z,number("order"),condition,flag("onlyWhileAlive"),flag("onlyOnNonPreview"),anchor,
                 number("xOffsetRelative"),number("yOffsetRelative"),number("xOffsetAbsolute"),number("yOffsetAbsolute"),
-                number("dirOffset"),number("imageScale",1f,false),alpha(),flag("teamColors"),frame)
+                number("dirOffset"),number("imageScale",1f,false),alpha(),flag("teamColors"),frame,
+                number("imageScaleX",1f,false),number("imageScaleY",1f,false))
         }
 
-        fun refs(key: String): List<String> = buildList {
-            for (raw in row[key]?.split(',').orEmpty()) {
+        fun refs(key: String, value: String? = row[key]): List<String> = buildList {
+            for (raw in value?.split(',').orEmpty()) {
                 val item = raw.trim()
                 if (item.equals("none",true) || item == "false") continue
                 val count = if ('*' in item) item.substringAfter('*').toIntOrNull() ?: 0 else 1
@@ -110,21 +128,36 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             }
         }
 
+        private fun sequence(strip: SpriteStrip?): EffectFrames? {
+            if (row.keys.none { it in effectsFields }) return null
+            val base = reader.integer(s,"frameIndex",0)
+            val start = reader.integer(s,"animateFrameStart",base)
+            val end = reader.integer(s,"animateFrameEnd",if ("animateFrameStart" in row) (strip?.frames ?: 32)-1 else start)
+            if (start < 0 || end < start || end >= (strip?.frames ?: 256)) bad(s,"animateFrameEnd","Invalid effect sequence")
+            return EffectFrames(row["stripIndex"],start,end,number("animateFrameSpeed",1f,false),
+                flag("animateFramePingPong"),flag("animateFrameLooping"),
+                row.keys.filter { it in jitter }.associateWith { number(it,0f,false) })
+        }
+
         fun effect(): VisualEffect {
             val color = (row["color"] ?: "ffffff").removePrefix("#").removePrefix("0x")
             val rgb = color.toLongOrNull(16)?.takeIf { color.length == 6 || color.length == 8 }
                 ?: bad(s,"color","Expected RGB or ARGB")
             val life = time("life",30f)
             if (life <= 0f) bad(s,"life","Expected positive duration")
-            return VisualEffect(row["image"]?.let { image("image") },life,number("scaleFrom",1f,false),
+            val strip = row["image"]?.let { image("image") }
+            return VisualEffect(strip,life,number("scaleFrom",1f,false),
                 number("scaleTo",1f,false),alpha() * (if (color.length == 8) (rgb shr 24) / 255f else 1f),
                 rgb.toInt() and 0xffffff,time("fadeInTime"),flag("fadeOut",true),number("xOffsetRelative"),
                 number("yOffsetRelative"),number("xSpeedRelative"),number("ySpeedRelative"),number("hSpeed"),
-                number("dirOffset"),flag("attachedToUnit"),flag("drawUnderUnits"),refs("alsoEmitEffects"))
+                number("dirOffset"),flag("attachedToUnit"),flag("drawUnderUnits"),refs("alsoEmitEffects"),sequence(strip))
         }
 
         fun clip(): VisualClip {
             val states = row["onActions"]?.split(',')?.map { it.trim().lowercase() }?.toSet().orEmpty()
+            val cues = mutableListOf<EffectCue>()
+            val multiplier = number("KeyframeTimeScale",1f,false)
+            if (multiplier <= 0f) bad(s,"KeyframeTimeScale","Expected positive time scale")
             val tracks = linkedMapOf<Pair<String,String>,MutableList<KeyPoint>>()
             fun append(key: String, part: String, channel: String, t: Float, v: Float) {
                 val frames = parts[part] ?: bad(s,key,"Unknown part $part")
@@ -132,8 +165,8 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                     channel == "frame" && (v % 1f != 0f || v < 0f || v >= frames) ||
                     channel == "scale" && v < 0f || channel == "alpha" && v !in 0f..1f) bad(s,key,"Invalid channel or value")
                 val points = tracks.getOrPut(part to channel) { mutableListOf() }
-                if (points.any { it.time == t }) bad(s,key,"Duplicate keyframe")
-                points.add(KeyPoint(t,v))
+                if (points.any { it.time == t * multiplier }) bad(s,key,"Duplicate keyframe")
+                points.add(KeyPoint(t * multiplier,v))
             }
             for ((key,value) in row) {
                 val match = track.matchEntire(key) ?: continue
@@ -141,6 +174,17 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 val t = raw.removeSuffix("s").toFloatOrNull()?.times(if (raw.endsWith('s')) 60f else 1f)
                     ?: bad(s,key,"Invalid time")
                 if (!value.startsWith('{') || !value.endsWith('}')) bad(s,key,"Expected keyframe object")
+                if (part == "effect") {
+                    val params = value.drop(1).dropLast(1).split(',').associate {
+                        it.substringBefore(':').trim() to it.substringAfter(':').trim()
+                    }
+                    fun offset(axis: String) = params[axis]?.let { it.toFloatOrNull()?.takeIf(Float::isFinite)
+                        ?: bad(s,key,"Invalid emission offset") } ?: 0f
+                    val names = refs(key,params["name"] ?: bad(s,key,"Missing effect"))
+                    if (t * multiplier !in 0f..1e6f) bad(s,key,"Invalid emission time")
+                    cues.add(EffectCue(t * multiplier,names,offset("x"),offset("y")))
+                    continue
+                }
                 for (entry in value.drop(1).dropLast(1).split(',')) {
                     val v = entry.substringAfter(':').trim().toFloatOrNull() ?: bad(s,key,"Invalid value")
                     append(key,part,entry.substringBefore(':').trim(),t,v)
@@ -151,10 +195,24 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 val end = number("end")
                 append("end","body","frame",time("speed",1f) * kotlin.math.abs(end-number("start")),end)
             }
-            if (tracks.isEmpty()) bad(s,"onActions","Empty animation")
+            if (tracks.isEmpty() && cues.isEmpty()) bad(s,"onActions","Empty animation")
             val channels = tracks.map { (k,v) -> AnimationTrack(k.first,k.second,v.sortedBy { it.time }) }
-            return VisualClip(name,states,channels,channels.maxOf { it.keys.last().time }.coerceAtLeast(1f),
-                flag("pingPong"),time("blendIn"),time("blendOut"))
+            return VisualClip(name,states,channels,maxOf(channels.maxOfOrNull { it.keys.last().time } ?: 0f,
+                cues.maxOfOrNull { it.time } ?: 0f,1f), flag("pingPong"),time("blendIn"),time("blendOut"),cues.sortedBy { it.time })
+        }
+
+        fun ranges(): List<VisualClip> = listOf("idle", "moving", "attack").mapNotNull { state ->
+            val key = "animation_${state}_"
+            if (row.keys.none { it.startsWith(key) }) return@mapNotNull null
+            val start = reader.integer(s,key+"start",0)
+            val end = reader.integer(s,key+"end",start)
+            val duration = time(key+"speed",1f)
+            val count = parts.getValue("body")
+            if (duration <= 0f || end !in start until count || end - start >= 16384)
+                bad(s,key+"end","Invalid animation range")
+            val keys = (start..end).map { KeyPoint((it-start)*duration,it.toFloat()) }
+            VisualClip(key,setOf(state),listOf(AnimationTrack("body","frame",keys)),
+                (end-start+1)*duration,flag(key+"pingPong"),0f,0f)
         }
 
         fun action(clips: List<VisualClip>) {
@@ -173,7 +231,8 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
     fun read(): UnitVisuals? {
         val arms = sections("arm") + sections("leg")
         val native = ContentPackReadSession.current()?.nativeMod == true
-        val custom = sections("animation").isNotEmpty() || sections("decal").isNotEmpty() || sections("effect").isNotEmpty()
+        val ranges = if ("graphics" in rows) Row("graphics").ranges() else emptyList()
+        val custom = ranges.isNotEmpty() || sections("animation").isNotEmpty() || sections("decal").isNotEmpty() || sections("effect").isNotEmpty()
         val actionRows = sections("action") + sections("hiddenAction")
         if (!native && !custom && actionRows.none { rows.getValue(it).keys.any(actionKeys::contains) }) return null
         val projectiles = mutableMapOf<String,String>()
@@ -185,6 +244,10 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
         }
         for (s in sections("projectile")) {
             val row = Row(s)
+            for (key in row.row.keys) if (key.startsWith("mutator") && key.endsWith("_changedExplodeEffect")) {
+                val name = row.row.getValue(key).removePrefix("CUSTOM:").removePrefix("CUSTOM|")
+                if ("effect_$name" !in rows) effects.putIfAbsent(name, VisualEffect(rgb = 0xb8ffff))
+            }
             for (key in listOf("trailEffect","explodeEffect","effectOnCreate"))
                 if (key in row.row) hooks["$key:" + row.name] = row.refs(key)
         }
@@ -202,7 +265,7 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             Row(section).clip().also { clip ->
                 for (state in clip.states) if (state !in supported) bad(section,"onActions","Unknown animation action $state")
             }
-        }
+        } + ranges
         for (s in actionRows) Row(s).action(clips)
         val layers = sections("decal").map { Row(it).decal() }.sortedWith(compareBy({ it.layer },{ it.order }))
         if (layers.size > 64) bad(sections("decal")[64],"layer","At most 64 conditional decals")

@@ -20,7 +20,9 @@ internal object ModCombatReader {
         val row = reader.sections.getValue(section)
         val native = ContentPackReadSession.current()?.nativeMod == true
         val expiry = row["spawnProjectilesOnEndOfLife"]
-        if (payload || row.keys.none { it in setOf("tags", "spawnProjectilesOnHit", "spawnProjectilesOnExplode",
+        val extended = row.keys.any { it in OrdnanceReader.projectile || OrdnanceReader.mutator.matches(it) }
+        if (payload && extended) reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, section, "spawnUnit", reason = "Payload cannot carry impact modifiers")
+        if (payload || !extended && row.keys.none { it in setOf("tags", "spawnProjectilesOnHit", "spawnProjectilesOnExplode",
                 "teleportSource", "shouldRevealFog") } && (expiry == null || !native && '*' !in expiry && ',' !in expiry)) return null
         fun children(key: String): List<SplitShot> {
             val value = row[key]?.takeUnless { it.equals("NONE", true) } ?: return emptyList()
@@ -37,7 +39,8 @@ internal object ModCombatReader {
         return ImpactEffects(reader.required("core", "name"), section.removePrefix("projectile_"),
             row["tags"]?.split(',')?.map { it.trim().lowercase() }?.toSet().orEmpty(),
             children("spawnProjectilesOnHit"), children("spawnProjectilesOnExplode"), children("spawnProjectilesOnEndOfLife"),
-            reader.optionalBoolean(section, "teleportSource", false), reader.optionalBoolean(section, "shouldRevealFog", false))
+            reader.optionalBoolean(section, "teleportSource", false), reader.optionalBoolean(section, "shouldRevealFog", false),
+            OrdnanceReader.flight(reader, section, children("spawnProjectilesOnCreate")))
     }
 
     fun policy(reader: CoreUnitSectionReader, section: String): MountPolicy {
@@ -46,6 +49,12 @@ internal object ModCombatReader {
         return MountPolicy(flag("keepAliveWhenParentDies"), flag("canBeAttackedAndDamaged"),
             flag("redirectDamageToParent") || shield, shield, flag("lockRotation"), flag("rotateWithParent", true),
             flag("resetRotationWhenNotAttacking"), flag("prioritizeParentsMainTarget"), flag("addTransportedUnits"),
-            flag("isDrawLayerOnBottom"))
+            flag("setDrawLayerOnBottom", flag("isDrawLayerOnBottom")), flag("setDrawLayerOnTop"),
+            flag("lockLegMovement"), flag("deattachIfWantingToMove"), flag("createIncompleteIfParentIs"),
+            reader.sections.getValue(section)["showAllActionsFrom"]?.also {
+                OrdnanceReader.condition(reader, section, "showAllActionsFrom")
+            }, flag("alwaysAllowedToAttackParentsMainTarget"), flag("onlyAttackParentsMainTarget"),
+            flag("onParentTeamChangeKeepCurrentTeam"), flag("isUnselectable", true), flag("isUnselectableAsTarget"),
+            flag("canAttack", true))
     }
 }

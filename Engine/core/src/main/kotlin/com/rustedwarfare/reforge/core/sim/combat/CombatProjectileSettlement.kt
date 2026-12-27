@@ -22,6 +22,22 @@ internal class CombatProjectileSettlement(
     private val runtime: StepRuntimeAccess,
     private val combat: CombatSimulation,
 ) {
+    private val extended = ProjectileMutatorAndPushSettlement(runtime, combat)
+
+    fun onCreate(shot: MutableProjectile) {
+        val effect = shot.damageModifiers.effects ?: return
+        val state = runtime.currentStepState
+        val flight = effect.flight
+        if (flight.nuclear) shot.nukeTagged = true
+        if (flight.follow) shot.damageModifiers = shot.damageModifiers.copy(parentAnchor = state.units[shot.sourceUnitId]?.position)
+        if (shot.damageModifiers.depth >= 4 || flight.create.isEmpty()) return
+        val table = runtime.currentScenario?.unitDefinitions?.get(effect.ownerType)?.projectileTable ?: return
+        for (group in flight.create) repeat(group.count) {
+            if (state.projectiles.size >= 4096) return
+            split(shot, table.getValue(group.name), shot.position, false)
+        }
+    }
+
     private var splitBudget = 0
     private val areaTargetScratch = ArrayList<MutableUnit>(32)
     private var areaTargetScratchInUse: Boolean = false
@@ -148,6 +164,11 @@ internal class CombatProjectileSettlement(
             updateInterceptor(projectile, course, trackedTargets?.get(course.targetId), delta)
             return
         }
+        val flight = projectile.damageModifiers.effects?.flight
+        if (flight != null) {
+            if (flight.follow) extended.follow(projectile)
+            if (flight.search || projectile.retargetOnDeath) extended.search(projectile, flight, delta)
+        }
         if (projectile.beam) {
             val sourceUnit = runtime.currentStepState.units[projectile.sourceUnitId]?.takeIf { it.alive && !it.reclaimed && it.carriedBy == null }
             val targetUnit = runtime.currentStepState.projectileTarget(projectile)
@@ -169,9 +190,10 @@ internal class CombatProjectileSettlement(
                 projectile.height = source.height
             }
             targetUnit?.let { target ->
-                val radius = target.definition.radius.toFloat() * .4f
-                val x = GroundMath.sin((360f * projectile.scatter + projectile.age) % 360f) * radius
-                val y = GroundMath.sin((360f * projectile.scatter + projectile.age * 1.5f) % 360f) * radius
+                val radius = target.definition.radius.toFloat() * (flight?.sweepRadius ?: .4f) + (flight?.sweepOffset ?: 0f)
+                val phase = projectile.age * (flight?.sweepSpeed ?: 1f)
+                val x = GroundMath.sin((360f * projectile.scatter + phase) % 360f) * radius
+                val y = GroundMath.sin((360f * projectile.scatter + phase * 1.5f) % 360f) * radius
                 projectile.offset = Position(x.toDouble(), y.toDouble())
                 projectile.beamSegment = BeamSegment(
                     Position(target.position.x + x, target.position.y + y),
@@ -194,7 +216,7 @@ internal class CombatProjectileSettlement(
             return
         }
         if (projectile.missile != null && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetMissile(projectile)
-        if (projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
+        if (flight == null && projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
         val target = runtime.currentStepState.projectileTarget(projectile)
         val nuclearTarget = projectile.nuclearTarget
         if (target == null && projectile.ground == null && nuclearTarget == null) {
@@ -231,12 +253,14 @@ internal class CombatProjectileSettlement(
                 return
             }
             if (projectile.damageModifiers.effects != null) impact(projectile, true, target)
-            if (projectile.ground != null) applyAreaDamage(projectile)
+            if (flight == null && projectile.ground != null) applyAreaDamage(projectile)
             val killerOwner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId
             val appliedDamage = if (projectile.ground == null) {
-                applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner, projectile.sourceUnitId)
+                val amount = extended.modify(projectile, checkNotNull(target), projectile.damage, false, projectile.position)
+                applyDamage(target, amount, projectile.damageModifiers, killerOwner, projectile.sourceUnitId)
             } else null
-            if (projectile.splash != null) applyOrdinarySplash(projectile)
+            if (flight != null) resolveSplash(projectile, target)
+            else if (projectile.splash != null) applyOrdinarySplash(projectile)
             if (projectile.hitSound != null) {
                 combat.emitWorldSound(projectile.hitSound, projectile.position)
             } else if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
@@ -249,7 +273,13 @@ internal class CombatProjectileSettlement(
                 if (projectile.remainingLife == 0.0) spawnExpiryPayload(projectile)
             }
         } else if (projectile.remainingLife == 0.0) {
-            runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(projectile))
+            val detonate = flight?.detonate == true && !projectile.intercepted
+            if (detonate) {
+                impact(projectile, true, null, true)
+                resolveSplash(projectile, null, expiry = true)
+            }
+            runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation(
+                if (detonate) "impact" else "expired", projectileObservation(projectile))
             combat.retireProjectile(projectile)
             spawnExpiryPayload(projectile)
         } else if (projectile.intercepted) {
@@ -265,13 +295,30 @@ internal class CombatProjectileSettlement(
         split(parent, profile, parent.position, true)
     }
 
-    private fun impact(parent: MutableProjectile, hit: Boolean, target: MutableUnit?) {
+    private fun resolveSplash(shot: MutableProjectile, target: MutableUnit?, expiry: Boolean = false) {
+        val ground = shot.ground
+        val shape = ground?.profile
+        val damage = shape?.areaDamage ?: shot.splash?.damage ?: return
+        val radius = shape?.areaRadius ?: checkNotNull(shot.splash).radius
+        val center = when {
+            !expiry && shape?.resolveAtSnapshot == true -> Position(ground.x.toDouble(), ground.y.toDouble())
+            target != null && shot.instant -> target.position
+            else -> shot.position
+        }
+        val owner = shot.sourceOwnerId ?: runtime.currentStepState.units[shot.sourceUnitId]?.ownerPlayerId
+        extended.splash(shot, center, if (shot.instant && target != null) target.height else shot.height, damage, radius) { unit, amount ->
+            applyDamage(unit, extended.modify(shot, unit, amount, true, center), shot.damageModifiers, owner, shot.sourceUnitId)
+        }
+    }
+
+    private fun impact(parent: MutableProjectile, hit: Boolean, target: MutableUnit?, expiry: Boolean = false) {
         val effects = parent.damageModifiers.effects ?: return
         if (parent.intercepted) return
         val state = runtime.currentStepState
         val source = state.units[parent.sourceUnitId] ?: return
         val input = runtime.currentScenario ?: return
         val pos = when {
+            expiry -> parent.position
             parent.ground?.profile?.resolveAtSnapshot == true -> checkNotNull(parent.ground).let { Position(it.x.toDouble(), it.y.toDouble()) }
             parent.instant && target != null && parent.ground == null -> target.position
             else -> parent.position
@@ -284,7 +331,7 @@ internal class CombatProjectileSettlement(
         }
         if (parent.damageModifiers.depth >= 4) return
         val table = input.unitDefinitions.getValue(effects.ownerType).projectileTable
-        for (batch in if (hit) effects.hit + effects.explode else effects.expiry) {
+        for (batch in if (expiry) effects.explode else if (hit) effects.hit + effects.explode else effects.expiry) {
             val profile = table.getValue(batch.name)
             repeat(batch.count) {
                 if (splitBudget-- <= 0) return
@@ -730,8 +777,8 @@ internal class CombatProjectileSettlement(
         return before - after
     }
 
-    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null, piercing: Double = 0.0): Double =
-        applyDamage(target, amount, ProjectileDamageModifiers(piercing = piercing), killerPlayerId = sourceOwnerId)
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null, piercing: Double = 0.0, sourceId: String? = null): Double =
+        applyDamage(target, amount, ProjectileDamageModifiers(piercing = piercing), killerPlayerId = sourceOwnerId, sourceId = sourceId)
 
     private fun damageAfterShield(target: MutableUnit, applied: Double, modifiers: ProjectileDamageModifiers): Double =
         UnitShield.damage(target, applied, modifiers) { runtime.currentStepState.pendingEvents += Event("shield-damaged", target.unitId) }

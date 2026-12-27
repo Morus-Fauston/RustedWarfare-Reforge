@@ -219,7 +219,8 @@ internal object NamedWeaponRuntime {
                 state.idleHold = maxOf(state.idleHold, 70f)
                 if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
             }
-            val residual = OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
+            val residual = if (definition.firing?.fixed == true) OrdinaryWeapon.fixedAim(unit, target, frame.delta, state)
+            else OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
                 pivotSlot(unit, assembly, slot, state)
             }
             state.aimReady = kotlin.math.abs(residual) < definition.aimMaxAngle
@@ -245,6 +246,8 @@ internal object NamedWeaponRuntime {
             val definition = slot.definition
             val state = states[i]
             val target = frame.target(i, state) ?: continue
+            if (!CombatTargetQuery.allowed(definition, target, frame.slots)) continue
+            if (definition.firing?.passive == false && frame.manual !== target) continue
             if (!state.aimReady || !qualifies(unit, target, definition, frame.players, frame.map, slotIndex = i)) continue
             if (!WeaponEnergy.canFire(unit, definition.energyUsage)) continue
             val weapon = slot.profile
@@ -260,6 +263,7 @@ internal object NamedWeaponRuntime {
             val delay = effectiveDelay(definition, state)
             if (!definition.warmupNoReset) state.warmup = 0.0
             fire(target, state, weapon, delay, definition, i)
+            if (!unit.alive || unit.definition.combat !== combatProfile && definition.firing != null) return
         }
         if (!active) {
             val currentStates = checkNotNull(unit.namedWeaponSlots)
@@ -350,7 +354,7 @@ internal object NamedWeaponRuntime {
         players: List<Player>,
         map: MapDefinition,
     ): MutableUnit? {
-        if (primary != null && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
+        if (primary != null && CombatTargetQuery.allowed(weapon, primary, frame.slots) && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
         val combat = unit.definition.combat
         if (combat?.multiTargeting != true || (combat.namedWeapons?.ordered?.size ?: 0) <= 1) return null
         val candidates = frame.fallbackCandidates()
@@ -358,7 +362,7 @@ internal object NamedWeaponRuntime {
         if (prevId != null) {
             for (i in 0 until candidates.size) {
                 val candidate = candidates[i]
-                if (candidate.unitId == prevId && qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) {
+                if (candidate.unitId == prevId && CombatTargetQuery.allowed(weapon, candidate, frame.slots) && qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) {
                     return candidate
                 }
             }
@@ -370,7 +374,7 @@ internal object NamedWeaponRuntime {
         var chosen: MutableUnit? = null
         for (i in 0 until candidates.size) {
             val candidate = candidates[i]
-            if (!qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) continue
+            if (!CombatTargetQuery.allowed(weapon, candidate, frame.slots) || !qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) continue
             val distance = ScreenPlane.distanceSquared(unit.position, candidate.position)
             if (distance < best && distance > minimum) {
                 chosen = candidate

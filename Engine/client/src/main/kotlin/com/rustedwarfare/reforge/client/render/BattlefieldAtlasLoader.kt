@@ -52,6 +52,7 @@ internal class BattlefieldAtlasStore(
     }
 
     lateinit var spark: TextureRegion
+    var bursts: Array<Array<TextureRegion>> = emptyArray()
     lateinit var white: TextureRegion
     var unitAtlas: TextureAtlas? = null
     var iconAtlas: TextureAtlas? = null
@@ -78,6 +79,7 @@ internal class BattlefieldAtlasStore(
         extraAtlases.clear()
         bodies.clear()
         strips.clear()
+        bursts = emptyArray()
         decoded.clear()
         loadMissing = null
         unitAtlas = null
@@ -145,6 +147,28 @@ internal object BattlefieldAtlasLoader {
     ) {
         store.white = sharedWhite
         loadTilesIntoStore(resources, root, activeGids, store)
+    }
+
+    // Generated on the atlas page with a transparent gutter around each frame.
+    private fun packBursts(packer: PixmapPacker) {
+        val pixels = Pixmap(32*18,4*18,Pixmap.Format.RGBA8888)
+        try {
+            for (kind in 0..3) for (frame in 0..31) for (y in 0..15) for (x in 0..15) {
+                val dx = x - 7.5f
+                val dy = y - 7.5f
+                val radius = kotlin.math.hypot(dx,dy)
+                val progress = frame/31f
+                val size = 2f + 5f*progress
+                val alpha = when (kind) {
+                    0 -> 1f - radius/size
+                    1 -> 1f - kotlin.math.abs(radius-size)*.72f
+                    2 -> 1f - radius/(size + com.badlogic.gdx.math.MathUtils.sinDeg(72f*(x+y+frame)))
+                    else -> 1f - minOf(kotlin.math.abs(dx),kotlin.math.abs(dy)) - radius/(size*1.5f)
+                }.coerceIn(0f,1f)
+                pixels.drawPixel(frame*18+x+1,kind*18+y+1,0xffffff00.toInt() or (alpha*255).toInt())
+            }
+            packer.pack("bursts",pixels)
+        } finally { pixels.dispose() }
     }
 
     private fun loadTilesIntoStore(
@@ -527,14 +551,24 @@ internal object BattlefieldAtlasLoader {
                 if (only == null && !definition.preload) continue
                 fun bind(strip: SpriteStrip) {
                     if (strip in store.strips) return
-                    val key = ensurePackedKey(strip.path, strip.frames)
+                    val key = ensurePackedKey(strip.path, strip.columns)
                     pendingRegionBindings.add {
                         store.strips.getOrPut(strip) {
                             val region = rawRegion(key)
-                            val width = region.regionWidth / strip.frames
+                            val width = region.regionWidth / strip.columns
+                            val rows = strip.frames / strip.columns
+                            val size = decoder.sizes.getValue(key)
                             Array(strip.frames) { index ->
-                                val cell = if (strip.frames == 1) region else TextureRegion(region,index * width,0,width,region.regionHeight)
-                                decoder.sizes.getValue(key).logical(cell)
+                                val row = index / strip.columns
+                                val y = row * region.regionHeight / rows
+                                val height = (row + 1) * region.regionHeight / rows - y
+                                val cell = if (strip.frames == 1) region else TextureRegion(region,
+                                    index % strip.columns * width,y,width,height.coerceAtLeast(1))
+                                if (rows == 1 || size.factor == 1) size.logical(cell)
+                                else object : TextureRegion(cell) {
+                                    override fun getRegionWidth() = size.logicalFrame.width
+                                    override fun getRegionHeight() = size.logicalFrame.height / rows
+                                }
                             }
                         }
                     }
@@ -644,6 +678,8 @@ internal object BattlefieldAtlasLoader {
             }
 
             if (only == null && resources.units.values.any { it.visuals != null }) {
+                if (resources.units.values.any { rig -> rig.visuals?.effects?.values?.any {
+                        it.image == null && it.sequence != null } == true }) packBursts(packer)
                 val spark = Pixmap(16,16,Pixmap.Format.RGBA8888)
                 try {
                     for (x in 0..15) for (y in 0..15) {
@@ -666,6 +702,11 @@ internal object BattlefieldAtlasLoader {
                 val atlas = packer.generateTextureAtlas(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest, false)
                 current = atlas
                 atlas.findRegion("spark")?.let { store.spark = it }
+                atlas.findRegion("bursts")?.let { image ->
+                    store.bursts = Array(4) { row -> Array(32) { frame ->
+                        TextureRegion(image,frame*18+1,row*18+1,16,16)
+                    } }
+                }
                 if (only == null) store.unitAtlas = atlas else store.extraAtlases.add(atlas)
                 if (only == null) store.white = TextureRegion(requireNotNull(atlas.findRegion("solid")), 2, 2, 1, 1)
                 store.unitAtlasPageCount += atlas.textures.size

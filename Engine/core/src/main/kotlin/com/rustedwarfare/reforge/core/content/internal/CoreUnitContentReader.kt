@@ -158,24 +158,29 @@ internal object CoreUnitContentReader {
     private val limbFields = setOf("image", "image_end", "image_leg", "image_foot", "attach_x", "attach_y",
         "drawDirOffset", "drawUnderUnits", "drawOverBody", "hidden", "total_frames", "imageScale", "alpha", "teamColors")
     private val fields = mapOf(
-        "animation_1" to setOf("onActions", "pingPong", "blendIn", "blendOut", "start", "end", "speed"),
-        "decal_1" to setOf("image", "imageStack", "total_frames", "layer", "order", "isVisible", "onlyWhileAlive",
+        "animation_1" to setOf("KeyframeTimeScale", "onActions", "pingPong", "blendIn", "blendOut", "start", "end", "speed"),
+        "decal_1" to setOf("imageScaleX", "imageScaleY", "frame_width", "frame_height", "image", "imageStack", "total_frames", "layer", "order", "isVisible", "onlyWhileAlive",
             "onlyOnNonPreview", "basePositionFromLegEnd", "basePositionFromTurret", "teamColors", "xOffsetRelative",
             "yOffsetRelative", "xOffsetAbsolute", "yOffsetAbsolute", "dirOffset", "imageScale", "alpha", "frame"),
-        "effect_1" to setOf("image", "total_frames", "totalFrames", "life", "scaleFrom", "scaleTo", "alpha", "color",
+        "effect_1" to AnimationDecalEffectReader.effectsFields + setOf("image", "total_frames", "totalFrames", "life", "scaleFrom", "scaleTo", "alpha", "color",
             "fadeInTime", "fadeOut", "xOffsetRelative", "yOffsetRelative", "xSpeedRelative", "ySpeedRelative",
             "hSpeed", "dirOffset", "attachedToUnit", "drawUnderUnits", "alsoEmitEffects"),
-        "core" to coreFields,
-        "graphics" to graphicsFields,
-        "attack" to attackFields,
-        "turret_1" to turretFields,
-        "projectile_1" to projectileFields,
-        "movement" to movementFields,
+        "core" to coreFields + setOf("transportUnitsEachUnitAlwaysUsesSingleSlot", "transportUnitsKillOnDeath",
+            "transportUnitsAddUnloadOption", "transportUnitsBlockAirAndWaterUnits", "transportUnitsUnloadDelayBetweenEachUnit",
+            "isUnselectableAsTarget"),
+        "graphics" to graphicsFields + AnimationDecalEffectReader.graphics,
+        "attack" to attackFields + OrdnanceReader.attack + "setMainTurretAs",
+        "turret_1" to turretFields + OrdnanceReader.weapon,
+        "projectile_1" to projectileFields + OrdnanceReader.projectile,
+        "movement" to movementFields + setOf("joinsGroupFormations", "ignoreMoveOrders"),
         "ai" to aiSectionFields,
-        "action_1" to actionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys,
-        "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys,
-        "attachment_1" to attachmentFields,
-        "placementRule_1" to CanBuildSectionReader.placementFields,
+        "action_1" to actionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys + "addUnitsIntoTransport",
+        "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys + "addUnitsIntoTransport",
+        "attachment_1" to attachmentFields + setOf("isUnselectable", "isUnselectableAsTarget", "canAttack",
+            "setDrawLayerOnTop", "setDrawLayerOnBottom", "lockLegMovement", "deattachIfWantingToMove",
+            "createIncompleteIfParentIs", "showAllActionsFrom", "alwaysAllowedToAttackParentsMainTarget",
+            "onlyAttackParentsMainTarget", "onParentTeamChangeKeepCurrentTeam"),
+        "placementRule_1" to CanBuildSectionReader.placementFields + setOf("checkEachTile", "excludeNonBuildings"),
         "canBuild_1" to CanBuildSectionReader.fields,
         "canBuild_chassis" to canBuildChassisFields + CanBuildSectionReader.fields,
         "defenseEnergy" to defenseEnergyFields,
@@ -310,8 +315,11 @@ internal object CoreUnitContentReader {
         val reader = CoreUnitSectionReader(path, loaded, validatePath)
         val sections = reader.sections
         val schema = CustomResourceReader.read(path, loaded)
+        reader.symbols = schema
         val visuals = AnimationDecalEffectReader(reader, schema).read()
+        val cargo = TransportContent.cargo(reader)
         val modActions = ModActionContentReader.read(reader, loaded.values, schema)
+        reader.triggers = modActions?.actions?.keys.orEmpty()
         if (ContentPackReadSession.current()?.nativeMod == true) CustomResourceReader.validateActionInputs(reader, schema)
 
         val id = reader.required("core", "name")
@@ -332,7 +340,13 @@ internal object CoreUnitContentReader {
             sections["core"]?.containsKey("image") == true -> reader.resolveImage("core", "image", optional = false)!!
             else -> reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image", reason = "Required unit image is missing")
         }
-        val imageScale = reader.number("graphics", "imageScale", 1.0, positive = true)
+        fun fit(key: String, path: Path?, frames: Int = 1): Double {
+            if (path == null || key !in sections["graphics"].orEmpty()) return 1.0
+            val width = readPngMetadataInSession(path, reader.validatePath, allowIndexed = true, allowGrayAlpha = true).width
+            return reader.number("graphics", key, positive = true) * frames / width
+        }
+        val imageScale = reader.number("graphics", "imageScale", 1.0, positive = true) *
+            fit("scaleImagesTo", bodyImage, totalFrames)
         val imageOffsetY = reader.number("graphics", "imageOffsetY", 0.0, signed = true)
         val sight = reader.integer("core", "fogOfWarSightRange", 15)
         val maxHp = reader.number("core", "maxHp", positive = true)
@@ -377,7 +391,7 @@ internal object CoreUnitContentReader {
             ?: reader.resolveImage("core", "image_turret", optional = true)
         val deadImage = reader.resolveImage("graphics", "image_wreak", optional = true)
             ?: reader.resolveImage("core", "image_dead", optional = true)
-        val turretScale = reader.number("graphics", "turretImageScale", 1.0, positive = true)
+        val turretScale = reader.number("graphics", "turretImageScale", 1.0, positive = true) * fit("scaleTurretImagesTo", turretImage)
         val combat = CoreUnitWeaponAndCombatReader.readCombatProfile(
             reader = reader,
             weaponSections = weaponSections,
@@ -436,7 +450,7 @@ internal object CoreUnitContentReader {
             AttackMovementProfile.entries.singleOrNull { it.name.equals(rawMode, ignoreCase = true) }
                 ?: reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "attack", "attackMovement", rawMode, "Unknown attackMovement '$rawMode'")
         }
-        val transportSettings = TransportContent.read(path, loaded)
+        val transportSettings = TransportContent.native(reader, cargo) ?: TransportContent.read(path, loaded)
         val transport = explicitTransportProfile ?: if (transportSettings != null) TransportProfile.AUTHORED else null
 
         val authoredLandFactory = isBuilding && constructionProfile != null && prodBuilder.builder == null &&
@@ -459,12 +473,16 @@ internal object CoreUnitContentReader {
             totalFrames = totalFrames,
             imagePath = bodyImage,
             imageScale = imageScale,
-            movement = parsedMovement.movement,
+            movement = parsedMovement.movement.copy(
+                joinsGroup = reader.optionalBoolean("movement", "joinsGroupFormations", true),
+                ignoreMoves = reader.optionalBoolean("movement", "ignoreMoveOrders", false),
+                unselectable = isUnselectable && ContentPackReadSession.current()?.nativeMod == true,
+                untargetable = reader.optionalBoolean("core", "isUnselectableAsTarget", false)),
             retainedUnconsumed = emptySet(),
             fogOfWarSightRange = sight,
             combat = combat,
             durability = if (omitDurability) null else DurabilityProfile(maxHp, deadImage, armor = ModCombatReader.armour(reader)),
-            placementRules = CanBuildSectionReader.rules(reader),
+            placementRules = OrdnanceReader.placement(reader),
             buildOptions = buildOptions,
             projectileTable = projectiles.mapKeys { it.key.removePrefix("projectile_") },
             building = if (authoredLandFactory && building?.foundationMovementType == null)

@@ -748,14 +748,15 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
                     else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
-                unitActions = unitState.modMenu(unit, currentScenario, attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
+                unitActions = UnitAttachments.menu(unitState, currentScenario, unit, unitState.modMenu(unit, currentScenario, attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
-                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime)),
+                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime))),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
                 attachment = unit.attachment?.let {
                     val empty = unit.definition.attachmentModule?.empty == true
                     AttachedUnitObservation(it.parentId, it.slot.number, empty, it.slot.policy?.bottom == true,
-                        it.slot.policy?.attackable ?: !empty)
+                        (it.slot.policy?.attackable ?: !empty) && it.slot.policy?.untargetable != true,
+                        it.slot.policy?.unselectable == false, it.slot.policy?.lockLegs == true, it.slot.policy?.top == true)
                 },
                 attachmentOverview = attachments,
                 factoryRally = unit.factoryRally.takeIf { unit.definition.production?.rallyEnabled == true && unit.alive },

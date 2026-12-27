@@ -130,6 +130,12 @@ internal object OrdinaryWeapon {
             kotlin.math.abs(weapon.turretSize) < 1e150 && kotlin.math.abs(weapon.barrelX) < 1e150 &&
             kotlin.math.abs(weapon.oddShotOffset) < 1e150 && kotlin.math.abs(weapon.recoil.offset) < 1e150
 
+    fun fixedAim(unit: MutableUnit, target: MutableUnit, delta: Double, state: MutableCombat): Double {
+        val residual = AcceleratedSteering.turn(unit, target.position, delta)
+        state.turretHeading = unit.heading
+        return residual
+    }
+
     fun aim(unit: MutableUnit, target: MutableUnit, delta: Double, state: MutableCombat = checkNotNull(unit.combat),
             weapon: CombatProfile = checkNotNull(unit.definition.combat),
             pivotForAim: (() -> Position)? = null): Double {

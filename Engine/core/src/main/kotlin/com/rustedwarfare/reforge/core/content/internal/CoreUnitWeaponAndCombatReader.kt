@@ -196,7 +196,11 @@ internal object CoreUnitWeaponAndCombatReader {
         val defaultRange = reader.number("attack", "maxAttackRange", 140.0, positive = true)
         val defaultDelay = reader.parseTimeTicks("attack", "shootDelay", 60.0)
 
-        val mounts = weaponSections.mapIndexed { index, w ->
+        val main = sections["attack"]?.get("setMainTurretAs")
+        if (main != null && "turret_$main" !in weaponSections)
+            reader.invalid(ContentErrorCode.BAD_REFERENCE, "attack", "setMainTurretAs", main, "Unknown main turret")
+        val ordered = if (main == null) weaponSections else weaponSections.sortedBy { it != "turret_$main" }
+        val mounts = ordered.mapIndexed { index, w ->
             readNamedWeapon(
                 reader = reader,
                 w = w,
@@ -393,6 +397,7 @@ internal object CoreUnitWeaponAndCombatReader {
             interception = interception,
             condition = condition,
             landCondition = landCondition,
+            firing = OrdnanceReader.firing(reader, w),
             chargeEffectImagePath = reader.resolveImage(w, "chargeEffectImage", optional = true),
         )
     }

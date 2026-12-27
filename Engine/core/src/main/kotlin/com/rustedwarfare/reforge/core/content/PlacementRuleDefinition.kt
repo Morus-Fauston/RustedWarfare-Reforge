@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.content
 data class PlacementRuleDefinition(
     val group: String?, val team: String, val tags: Set<String>, val x: Double, val y: Double, val distance: Double,
     val min: Int, val max: Int, val complete: Boolean, val blocks: Boolean, val message: String, val messageZh: String? = null,
+    val eachTile: Boolean = false, val buildings: Boolean = false,
 )
 
 class BuildOption internal constructor(

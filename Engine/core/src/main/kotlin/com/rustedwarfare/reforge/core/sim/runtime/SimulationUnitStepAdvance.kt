@@ -41,6 +41,14 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         allowed
     }
 
+    private fun heldByShot(unit: MutableUnit, step: Long): Boolean {
+        val overlay = context.currentStepState.slots.overlay(unit) ?: return false
+        val hold = overlay.patches["weapon:hold"] ?: return false
+        if (step < hold.untilStep) return true
+        overlay.patch("weapon:hold", null)
+        return false
+    }
+
     internal fun resetTransientPoseRefs() {
         activePoseUnit = null
         activePoseScenario = null
@@ -185,7 +193,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 unit.definition.movement.type == MovementType.AIR || unit.definition.movement.hover != null ||
                 unit.definition.groundHeight != null || unit.definition.amphibiousJet != null ||
                 unit.transportState != null)
-        val holdShowcasePose = unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
+        val holdShowcasePose = heldByShot(unit, step.stepIndex) || unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
         if (fourLegged && !holdShowcasePose) {
             val avoidT0 = if (trackAvoid) System.nanoTime() else 0L
             context.movementPlanning.updateUnit(
@@ -212,7 +220,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             context.combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
             context.commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
-        } else if (!fourLegged && !holdShowcasePose) {
+        } else if (!fourLegged && !holdShowcasePose && !heldByShot(unit, step.stepIndex)) {
             val airIntermediateTarget = PlayableZoneRuntime.advanceAirCorridorWaypoint(unit, currentScenario.map)
             if (airIntermediateTarget != null) {
                 val savedNavTarget = unit.moveTarget
@@ -277,7 +285,8 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             context.matchRules.advanceIncome(unit, step.delta.toFloat())
             UnitAttachments.advanceAutomatic(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
-            val preferredTarget = if (attachment.slot.policy?.prioritize == false) null else
+            val policy = attachment.slot.policy
+            val preferredTarget = if (policy != null && !policy.prioritize && !policy.only && !policy.always) null else
                 context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
             context.combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
             context.combat.advanceWeaponCooldown(unit, step.delta)

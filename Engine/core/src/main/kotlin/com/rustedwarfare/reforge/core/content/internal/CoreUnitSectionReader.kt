@@ -13,6 +13,8 @@ internal class CoreUnitSectionReader(
     val loaded: UnitSourceReader.EffectiveSections,
     val validatePath: (Path) -> Unit,
 ) {
+    lateinit var symbols: CustomUnitSchema
+    var triggers: Set<String> = emptySet()
     val sections: Map<String, Map<String, String>> = loaded.values
 
     fun invalid(code: ContentErrorCode, s: String, key: String, ref: String? = null, reason: String): Nothing {
@@ -44,7 +46,13 @@ internal class CoreUnitSectionReader(
         return value
     }
 
-    fun optionalBoolean(s: String, key: String, default: Boolean): Boolean = when (val value = sections[s]?.get(key)) {
+    fun optionalBoolean(s: String, key: String, default: Boolean): Boolean = when (val value = sections[s]?.get(key)?.let {
+        if (ContentPackReadSession.current()?.nativeMod == true) when (it.lowercase()) {
+            "1", "true" -> "true"
+            "0", "false" -> "false"
+            else -> it
+        } else it
+    }) {
         null -> default
         "true" -> true
         "false" -> false

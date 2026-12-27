@@ -67,12 +67,14 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         player.sampled = step
         val pulse = animationPulse(unit.unitId,frame.observation.events,rig.data.animations,rig.actions)
         val clips = rig.data.animations
+        if (enabled && player.until >= 0f && time >= player.until) player.emit(rig.data,pool,unit,time)
         if (pulse != null) player.select(pulse,time,true)
         else if (time >= player.until) {
             val moving = kotlin.math.abs(unit.speed) > 0.001 || unit.moveTarget != null
             player.select(clips.firstOrNull { if (moving) "move" in it.states || "moving" in it.states
                 else "idle" in it.states },time)
         }
+        if (enabled) player.emit(rig.data,pool,unit,time)
     }
 
     fun reset() {
@@ -116,7 +118,11 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
                 weapon.fire?.let { pool.burst(weapon.rig,it,time,x,y,dir,event.sourceUnitId) }
                 weapon.born?.let { pool.burst(weapon.rig,it,time,x,y,dir,event.sourceUnitId) }
             } else if (event.kind == "impact") {
-                weapon.hit?.let { pool.burst(weapon.rig,it,time,x,y,dir,event.targetUnitId) }
+                val changed = event.appearance.name.takeIf { it.startsWith("effect:") }
+                if (changed != null) {
+                    val name = changed.removePrefix("effect:").removePrefix("CUSTOM:").removePrefix("CUSTOM|")
+                    weapon.rig.effects[name]?.let { pool.spawn(it,time,x,y,dir,event.targetUnitId) }
+                } else weapon.hit?.let { pool.burst(weapon.rig,it,time,x,y,dir,event.targetUnitId) }
             }
         }
         for (i in obs.projectiles.indices) {
@@ -155,6 +161,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
     private val layer = Pose()
     private var player: KeyframeAnimationPlayer? = null
     private var owner = 0
+    private var lockLegs = false
     private fun channel(id: String, key: String, default: Float = 0f) = player?.value(id,key,time) ?: default
     private fun Pose.animate(id: String, base: Pose, dx: Float = 0f, dy: Float = 0f) {
         offset(base,dx+channel(id,"x"),dy+channel(id,"y"))
@@ -178,7 +185,8 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
     private fun image(strip: SpriteStrip, frame: Int) = store.strips.getValue(strip)[frame % strip.frames]
     private fun limb(limb: VisualLimb) {
         part.set(body.x,body.y,body.dir+limb.dir,body.scale*limb.scale,body.opacity*limb.alpha)
-        part.animate(limb.id,body,limb.x,limb.y)
+        if (lockLegs && limb.id.startsWith("leg")) part.offset(body,limb.x,limb.y)
+        else part.animate(limb.id,body,limb.x,limb.y)
     }
     private fun limbs(batch: SpriteBatch, rig: Rig, under: Boolean) {
         for (i in rig.data.limbs.indices) {
@@ -221,8 +229,11 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
             layer.offset(anchor,decal.x,decal.y)
             layer.x += decal.dx * map.scale.toFloat()
             layer.y -= decal.dy * map.scale.toFloat()
-            for (k in decal.images.indices)
-                draw(batch,layer,image(decal.images[k],decal.frame ?: anchor.frame),decal.teamColors)
+            for (k in decal.images.indices) {
+                val cell = image(decal.images[k],decal.frame ?: anchor.frame)
+                if (decal.scaleX > 0f && decal.scaleY > 0f) draw(batch,layer,cell,decal.teamColors,
+                    cell.regionWidth*layer.scale*decal.scaleX,cell.regionHeight*layer.scale*decal.scaleY)
+            }
         }
     }
 
@@ -232,6 +243,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         val key = p.unit.typeId
         player = players[p.unit.unitId]
         owner = p.ownerRgb
+        lockLegs = p.unit.attachment?.lockLegs == true
         body.set(p.bodyX,p.bodyY,p.bodyRotation,(p.definition.imageScale*map.scale).toFloat(),p.unitAlpha)
         body.animate("body",body)
         decals(batch,p,rig,DecalLayer.SHADOW)

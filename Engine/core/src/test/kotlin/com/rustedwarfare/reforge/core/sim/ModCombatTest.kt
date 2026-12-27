@@ -12,11 +12,11 @@ class ModCombatTest {
     private val base = CombatTestContent.scenario()
     private val stock = base.unitDefinitions.getValue("c_tank")
     private fun body(id: String, armour: ArmorProfile? = null, layout: AttachmentLayout? = null,
-                     shots: Map<String, ProjectileProfile> = emptyMap()) =
+                     shots: Map<String, ProjectileProfile> = emptyMap(), actions: ModActionSet? = null) =
         UnitDefinition(id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
             stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
             durability = DurabilityProfile(210.0, null, armor = armour), mass = stock.mass,
-            attachmentLayout = layout, projectileTable = shots)
+            attachmentLayout = layout, projectileTable = shots, modActions = actions)
 
     @Test fun effectiveArmourAndMinimum() {
         val input = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id, ArmorProfile(10.0, 2.0))))
@@ -234,6 +234,277 @@ class ModCombatTest {
                 ctx.advance(Step(i.toLong(),1.0,"sim-tick"))
                 valid()
             }
+        } finally { ctx.close() }
+    }
+
+    private fun modifier(flight: FlightRules) = ProjectileDamageModifiers(effects =
+        ImpactEffects(stock.id,"main",emptySet(), emptyList(),emptyList(),emptyList(),false,false,flight))
+
+    @Test fun tagModifiersAffectVictimAndPushOnlyThroughClearGround() {
+        val mutation = ProjectileMutatorDefinition(setOf("plate"),emptySet(),2.0,3.0,
+            mapOf("ammo" to 4.0),mapOf("ammo" to -1.0),"spark")
+        val mods = modifier(FlightRules(mutators=listOf(mutation), edge=true, full=true, velocity=3.0, force=12.0))
+        val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id)))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val state = ctx.currentStepState
+            val source = state.units.getValue("a")
+            val target = state.units.getValue("b")
+            val start = target.position
+            state.slots.edit(target).tags += "plate"
+            ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",source.position,
+                0.0,10.0,Position(0.0,0.0),0f,1.0,5.0,instant=true,damageModifiers=mods,
+                splash=OrdinarySplashProfile(7f,30f),sourceOwnerId="p1"))
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertEquals(179.0,target.health)
+            assertEquals(3.0,state.slots.overlay(target)?.progress?.ammo)
+            assertNotEquals(start,target.position)
+            assertTrue(state.pendingProjectileEvents.any { it.projectile.appearance.name.contains("spark") })
+        } finally { ctx.close() }
+    }
+
+    @Test fun damageResourceRetainsShooterTags() {
+        val mutation = ProjectileMutatorDefinition(setOf("plate"),emptySet(),1.0,1.0,
+            mapOf("hp" to -5.0),emptyMap(),null)
+        val mods = modifier(FlightRules(mutators=listOf(mutation)))
+        val guard = ModActionSet(emptyMap(),ModRules(attackers=setOf("gun")))
+        val scene = base.copy(unitDefinitions=mapOf(stock.id to body(stock.id,actions=guard)))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val state = ctx.currentStepState
+            val source = state.units.getValue("a")
+            val target = state.units.getValue("b")
+            state.slots.edit(source).tags += "gun"
+            state.slots.edit(target).tags += "plate"
+            ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",source.position,
+                0.0,10.0,Position(0.0,0.0),0f,1.0,5.0,instant=true,damageModifiers=mods,sourceOwnerId="p1"))
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertEquals(200.0,target.health)
+        } finally { ctx.close() }
+    }
+
+    @Test fun expiryHitsAcrossLayersFromEdgeAndCreationStopsAtDepthLimit() {
+        for (layer in listOf(0.0,12.0,-8.0)) {
+            val rules = FlightRules(create=listOf(SplitShot("main",1)),detonate=true,edge=true,full=true,
+                airLand=true,underwater=true,nuclear=true)
+            val mods = modifier(rules)
+            val profile = ProjectileProfile(0.0,10.0,1.0,damageModifiers=mods)
+            val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id,shots=mapOf("main" to profile))))
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val target = state.units.getValue("b")
+                target.height = layer
+                state.spatialIndex.relocate(target)
+                val anchor = Position(target.position.x - 22,target.position.y)
+                ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",anchor,
+                    0.0,1.0,Position(0.0,0.0),0f,0.0,0.0,damageModifiers=mods,
+                    splash=OrdinarySplashProfile(7f,20f),sourceOwnerId="p1"))
+                assertEquals(5,state.projectiles.size)
+                assertTrue(state.projectiles.all { it.nukeTagged })
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(203.0,target.health)
+                assertEquals(4,state.projectiles.size)
+            } finally { ctx.close() }
+        }
+    }
+
+    private fun battery(multi: Boolean, manual: Boolean = false, melee: Boolean = false, suicide: Boolean = false, secondary: Boolean = false): Scenario {
+        val schema = stock.customSchema
+        val profile = stock.combat!!
+        val shot = profile.projectile.copy(directDamage=1.0, speed=3.0, life=50.0)
+        val mutation = ProjectileMutatorDefinition(emptySet(),setOf("stone"),2.0,1.0,
+            mapOf("ammo" to 1.0),emptyMap(),null)
+        val mods = modifier(FlightRules(mutators=listOf(mutation),velocity=2.0,follow=true,search=true,
+            create=listOf(SplitShot("bit",1)),full=true,edge=true,airLand=true,underwater=true,detonate=true))
+        val special = shot.copy(directDamage=8.0,damageModifiers=mods,splash=OrdinarySplashProfile(4f,18f))
+        val trigger = com.rustedwarfare.reforge.core.content.internal.ModActionContentReader.compile(schema,
+            mapOf("hiddenAction_ping" to mapOf("addResources" to "ammo=2")))
+        val firing = FireRules(true,melee,30.0,1.5,!manual,suicide,true,true,emptySet(),setOf("safe"),
+            "main",LogicBoolean.compile("self.hp > 10",schema), listOf("ping"),4.0,1)
+        val turret = NamedWeaponDefinition("gun","base",shot,TurretMount(),30.0,1.0,15.0,1.0,null,1.0,
+            firing=firing,canAttackFlyingUnits= !multi)
+        val catalog = if (multi) listOf(turret, turret.copy(name="second",canShoot=secondary,firing=if (secondary) null else firing)) else listOf(turret)
+        val gun = UnitDefinition(stock.id,stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),combat=profile.copy(
+                projectile=shot,shootDelay=30.0,namedWeapons=WeaponCatalog(catalog)),mass=200.0,modActions=trigger,
+            projectileTable=mapOf("base" to shot,"main" to special,"bit" to shot.copy(life=1.0)))
+        val inert = UnitDefinition("dummy",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability=DurabilityProfile(210.0,null),mass=100.0)
+        return base.copy(unitDefinitions=mapOf(stock.id to gun,"dummy" to inert),
+            units=listOf(base.units.first().copy(heading=90.0),base.units[1].copy(typeId="dummy",position=Position(174.0,210.0))))
+    }
+
+    @Test fun alternateFireHitsAndCommitsExactlyOnceAcrossRestores() {
+        for (multi in listOf(false,true)) {
+            val scene = battery(multi)
+            OfflineSandboxHost(scene).use { host ->
+                val ctx = host.context
+                val recorder = ReplayRecorder(host, ReplayIdentity("test", "b".repeat(64), "map:fire.map"), interval=5, seed=1L)
+                val reference = (0..26).map { tick ->
+                    host.advance(Step(tick.toLong(),1.0,"sim-tick"))
+                    recorder.committed()
+                    if (tick == 0) {
+                        val shot = ctx.currentStepState.projectiles.single { it.damage == 8.0 }
+                        assertNotEquals(Position(0.0,0.0),shot.offset)
+                        val source = ctx.units.getValue("a")
+                        assertEquals(2.0,ctx.currentStepState.slots.overlay(source)?.progress?.ammo)
+                        assertTrue(ctx.currentStepState.slots.overlay(source)!!.patches.values.any { it.untilStep == 4L })
+                        assertNull(source.primaryCombatTargetId)
+                    }
+                    bytes(ctx)
+                }
+                val victim = ctx.units.getValue("b")
+                assertEquals(190.0,victim.health)
+                assertEquals(1.0,ctx.currentStepState.slots.overlay(victim)?.progress?.ammo)
+                val restored = CheckpointReader(DataInputStream(reference[1].inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+                try {
+                    assertContentEquals(reference[1],bytes(restored))
+                    for (i in 2..reference.lastIndex) {
+                        restored.advance(Step(i.toLong(),1.0,"sim-tick"))
+                        assertContentEquals(reference[i],bytes(restored),"save $i")
+                    }
+                } finally { restored.close() }
+                ReplayDriver(ReplayTape.decode(recorder.snapshot().encode()),scene.map,scene.unitDefinitions,-1L).use { driver ->
+                    for (i in reference.indices) {
+                        driver.advance()
+                        assertContentEquals(reference[i],bytes(driver.host.context),"replay $i")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun meleePassiveAndTagLimitsAndSuicide() {
+        for (i in 0..3) {
+            val scene = battery(false,manual=i==0,melee=i==1,suicide=i==3)
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val source = ctx.units.getValue("a")
+                val target = ctx.units.getValue("b")
+                if (i==2) ctx.currentStepState.slots.edit(target).tags += "safe"
+                ctx.combat.updateWeapon(source,1.0)
+                if (i==3) assertFalse(source.alive)
+                else assertTrue(ctx.currentStepState.projectiles.isEmpty(), "mode $i")
+            } finally { ctx.close() }
+        }
+    }
+
+    @Test fun exclusiveSlotNeverSubstitutesNearbyEnemyAndMayKeepOriginalTeam() {
+        for (multi in listOf(true,false)) {
+            val fixture = battery(multi)
+            val layout = AttachmentLayout(listOf(
+                AttachmentSlotDefinition(1,2.0,0.0,0.0,stock.id,MountPolicy(keepTeam=true,only=true)),
+                AttachmentSlotDefinition(2,-2.0,0.0,0.0,stock.id,MountPolicy())),stock.imagePath)
+            val scene = fixture.copy(unitDefinitions=fixture.unitDefinitions + ("parent" to body("parent",layout=layout)),
+                units=listOf(fixture.units[0].copy(typeId="parent"),fixture.units[1]))
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val parent = ctx.units.getValue("a")
+                val child = state.units.getValue(parent.attachmentIds.getValue(1))
+                val other = state.units.getValue(parent.attachmentIds.getValue(2))
+                ctx.combat.updateWeapon(child,1.0,parent)
+                assertNull(child.primaryCombatTargetId)
+                assertTrue(state.projectiles.isEmpty())
+                com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.applyOwnerChangeInState(
+                    state,state,parent,"p2",scene.players,scene,true)
+                UnitAttachments.settleTeams(state,scene)
+                assertEquals("p1",child.ownerPlayerId)
+                assertEquals("p2",other.ownerPlayerId)
+                ctx.advance(Step(0,1.0,"sim-tick"))
+                assertEquals("p1",ctx.units.getValue(child.unitId).ownerPlayerId)
+            } finally { ctx.close() }
+        }
+    }
+
+    @Test fun deathTriggersMidflightReacquisitionWithinRadius() {
+        for (radius in listOf(5.0,150.0)) {
+            val scene = battery(false).let { scene ->
+                scene.copy(units=scene.units + scene.units.last().copy(unitId="c",position=Position(206.0,210.0)),
+                    combatContract=CombatContract(91,-1,mapOf("a" to 1L,"b" to 2L,"c" to 3L),4L))
+            }
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val shot = MutableProjectile(state.nextObjectId++,"a","b",state.units.getValue("a").position,
+                    90.0,30.0,Position(0.0,0.0),0f,1.0,3.0,retargetOnDeath=true,
+                    damageModifiers=modifier(FlightRules(deathRange=radius)),sourceOwnerId="p1")
+                ctx.combat.registerProjectile(shot)
+                ctx.combat.applyPrimitiveDamage(state.units.getValue("b"),400.0)
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(radius>5.0,shot.targetUnitId=="c")
+            } finally { ctx.close() }
+        }
+    }
+
+    @Test fun carrierFiresAndOrdersOnePassengerToAttack() {
+        val initial = battery(false)
+        val gun = initial.unitDefinitions.getValue(stock.id)
+        val ship = UnitDefinition("ship",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement.copy(type=MovementType.HOVER),emptySet(),
+            combat=gun.combat, mass=stock.mass, projectileTable=gun.projectileTable, modActions=gun.modActions,
+            transport=TransportProfile.AUTHORED,transportSettings=TransportSettings(2,MovementType.LAND,TransportUnloadTerrain.EITHER,2))
+        val scene = initial.copy(unitDefinitions=initial.unitDefinitions + ("ship" to ship),
+            units=listOf(initial.units[0].copy(typeId="ship"),initial.units[1],
+                initial.units[0].copy(unitId="c",position=Position(126.0,210.0))),
+            combatContract=CombatContract(91,-1,mapOf("a" to 1L,"b" to 2L,"c" to 3L),4L))
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load","p1","a","c",LoadDirection.UP,ctx.world)))
+            val source = ctx.units.getValue("a")
+            ctx.combat.updateWeapon(source,1.0)
+            assertTrue(source.transportState!!.passengerIds.isEmpty())
+            val rider = ctx.units.getValue("c")
+            assertNull(rider.carriedBy)
+            assertEquals("b",rider.attackCommand?.targetUnitId)
+        } finally { ctx.close() }
+    }
+
+    @Test fun projectileCannotBorrowTagsFromOtherBarrels() {
+        val scene = battery(true,secondary=true)
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val state = ctx.currentStepState
+            state.slots.edit(state.units.getValue("b")).tags += "safe"
+            val shot = MutableProjectile(state.nextObjectId++,"a","gone",state.units.getValue("a").position,
+                90.0,30.0,Position(0.0,0.0),0f,1.0,3.0,retargetOnDeath=true,sourceWeaponName="gun",
+                damageModifiers=modifier(FlightRules(search=true)),sourceOwnerId="p1")
+            ctx.combat.registerProjectile(shot)
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertNotEquals("b",shot.targetUnitId)
+        } finally { ctx.close() }
+    }
+
+    @Test fun diagonalImpulseCannotCutAcrossBlockedSideTile() {
+        val scene = battery(false).let { it.copy(map=it.map.withDynamicObstacles(setOf(10 to 9))) }
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val state = ctx.currentStepState
+            val victim = state.units.getValue("b")
+            victim.position = Position(190.0,190.0)
+            state.spatialIndex.relocate(victim)
+            ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",victim.position,
+                122.0,10.0,Position(0.0,0.0),0f,1.0,5.0,instant=true,
+                damageModifiers=modifier(FlightRules(velocity=22.0)),sourceOwnerId="p1"))
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertTrue(victim.position.x > 190 && victim.position.x < 200, victim.position.toString())
+        } finally { ctx.close() }
+    }
+
+    @Test fun impulseCannotCrossWall() {
+        val scene = battery(false).let { it.copy(map=it.map.withDynamicObstacles(setOf(10 to 10))) }
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val state = ctx.currentStepState
+            val source = state.units.getValue("a")
+            val victim = state.units.getValue("b")
+            ctx.combat.registerProjectile(MutableProjectile(state.nextObjectId++,"a","b",source.position,
+                90.0,10.0,Position(0.0,0.0),0f,1.0,5.0,instant=true,
+                damageModifiers=modifier(FlightRules(velocity=115.0)),sourceOwnerId="p1"))
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertTrue(victim.position.x > 174 && victim.position.x < 200, victim.position.toString())
         } finally { ctx.close() }
     }
 }

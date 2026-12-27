@@ -19,17 +19,24 @@ class ModBuildTest {
         PlacementRuleDefinition(group, team, setOf(tag), 0.0, 0.0, 112.0, min, max, true, true, "Need $tag")
     private val at = Position(190.0, 210.0)
 
-    private fun scenario(placement: List<PlacementRuleDefinition>, factory: Boolean = false, mounted: Boolean = false): Scenario {
+    private fun scenario(placement: List<PlacementRuleDefinition>, factory: Boolean = false, mounted: Boolean = false, incomplete: Boolean = false): Scenario {
         val root = System.getProperty("public.fixtures.dir")?.let(Path::of) ?: Path.of("../../SimulationTest/public/inputs")
         val pack = assertIs<ContentResult.Success<LoadedContentSet>>(
             ContentLoader.loadContentPacks(listOf(root.resolve("author-production/ini/package")))).value
         val defs = pack.units.toMutableMap()
         val base = defs.getValue("spfactory")
+        if (incomplete) {
+            val tank = defs.getValue("c_tank")
+            defs["holder"] = UnitDefinition("holder",tank.className,tank.radius,tank.displayRadius,tank.totalFrames,
+                tank.imagePath,tank.imageScale,tank.movement,emptySet(),durability=DurabilityProfile(100.0,null),mass=tank.mass,
+                attachmentLayout=AttachmentLayout(listOf(
+                    AttachmentSlotDefinition(1,0.0,0.0,0.0,"c_tank",MountPolicy())),tank.imagePath))
+        }
         defs[base.id] = UnitDefinition(base.id, base.className, base.radius, base.displayRadius, base.totalFrames,
             base.imagePath, base.imageScale, base.movement, emptySet(), durability = base.durability, building = base.building,
             production = base.production, construction = base.construction, mass = base.mass,
             attachmentLayout = if (mounted) AttachmentLayout(listOf(
-                AttachmentSlotDefinition(1,2.0,0.0,0.0,"c_tank",MountPolicy(keep = true)),
+                AttachmentSlotDefinition(1,2.0,0.0,0.0,if (incomplete) "holder" else "c_tank",MountPolicy(keep = true,incomplete = incomplete)),
                 AttachmentSlotDefinition(2,-2.0,0.0,0.0,"c_tank",MountPolicy())),base.imagePath) else null,
             customSchema = schema, buildOptions = mapOf("c_tank" to option("c_tank")), placementRules = placement)
         val b = defs.getValue("builder")
@@ -143,21 +150,43 @@ class ModBuildTest {
     }
 
     @Test fun guardCompletionCreatesTheMountTreeOnce() {
-        run(scenario(emptyList(), mounted = true)) { ctx ->
+        for (early in listOf(true,false)) run(scenario(emptyList(), mounted = true, incomplete = early)) { ctx ->
             assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("site","p1","w","spfactory",at,"c".repeat(32),ctx.world)))
             var n = 0L
             fun tick() { ctx.advance(Step(n++,1.0,"sim-tick")) }
             while (ctx.units.size == 1 && n < 200) tick()
             val id = ctx.units.values.single { it.typeId == "spfactory" }.unitId
-            assertTrue(ctx.units.getValue(id).attachmentIds.isEmpty())
+            val site = ctx.units.getValue(id)
+            val initial = site.attachmentIds[1]
+            assertTrue(site.constructionProgress < 1f)
+            if (early) assertEquals(site.constructionProgress,ctx.units.getValue(checkNotNull(initial)).constructionProgress)
+            else assertTrue(site.attachmentIds.isEmpty())
             assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("assist","p1","w",targetUnitId = id,world = ctx.world)))
             while (ctx.units.getValue(id).constructionProgress < 1f && n < 2000) tick()
             assertEquals(1f,ctx.units.getValue(id).constructionProgress)
             val children = ctx.units.getValue(id).attachmentIds
             assertEquals(2,children.size)
+            if (early) assertEquals(initial,children[1])
+            assertEquals(1f,ctx.units.getValue(children.getValue(1)).constructionProgress)
             repeat(5) { tick() }
             assertEquals(children,ctx.units.getValue(id).attachmentIds)
-            assertEquals(children.values.toSet(),ctx.currentStepState.attachedUnitIds)
+            val descendants = ctx.units.getValue(children.getValue(1)).attachmentIds.values
+            assertEquals(if (early) 1 else 0,descendants.size)
+            assertEquals(children.values.toSet() + descendants,ctx.currentStepState.attachedUnitIds)
+        }
+    }
+
+    @Test fun everyOccupiedTileNeedsPowerAndMobilesAreOptional() {
+        for (tiles in listOf(true,false)) for (buildings in listOf(true,false)) {
+            val gate = rule("power",null).copy(distance=90.0, eachTile=tiles, buildings=buildings)
+            val input = scenario(listOf(gate))
+            run(input) { ctx ->
+                val factory = input.unitDefinitions.getValue("spfactory")
+                val seat = ctx.observePlayer(ctx.world, "p1")
+                val expected = tiles || buildings
+                assertEquals(expected, PlacementRuleEvaluator.preview(seat,input.unitDefinitions,factory,at) != null)
+                assertEquals(expected, PlacementRuleEvaluator.check(ctx,input,"p1",factory,at) != null)
+            }
         }
     }
 }

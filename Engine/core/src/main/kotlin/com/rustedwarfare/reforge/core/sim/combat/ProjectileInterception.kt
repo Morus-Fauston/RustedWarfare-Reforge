@@ -66,7 +66,10 @@ internal object ProjectileInterception {
         val landSq = profile.landingRange * profile.landingRange
         for (i in projectiles.size - 1 downTo 0) {
             val shot = projectiles[i]
-            val ground = shot.nuclearTarget ?: continue
+            val ground = shot.nuclearTarget ?: if (shot.nukeTagged) {
+                shot.ground?.let { Position(it.x.toDouble(), it.y.toDouble()) } ?: units[shot.targetUnitId]?.position
+            } else null
+            if (ground == null || !shot.alive) continue
             if (!isInFlight(shot) || shot.height.toFloat() <= profile.minimumHeight) continue
             if (isReserved(projectiles, shot.objectId)) continue
             val sourceOwner = shot.sourceOwnerId ?: units[shot.sourceUnitId]?.ownerPlayerId

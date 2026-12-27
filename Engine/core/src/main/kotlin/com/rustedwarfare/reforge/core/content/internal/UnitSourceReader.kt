@@ -178,7 +178,9 @@ internal class UnitSourceReader(
     private val visualSections = setOf("animation", "decal", "effect")
 
     private fun accepts(section: String, key: String): Boolean =
-        key in allowedFields(section).orEmpty() || CustomResourceReader.symbol(key) ||
+        schema.dynamicWeapons && (section.startsWith("projectile_") || section.startsWith("template_")) &&
+            OrdnanceReader.mutator.matches(key) ||
+            key in allowedFields(section).orEmpty() || CustomResourceReader.symbol(key) ||
             schema.dynamicLegs && (section.startsWith("animation_") || section.startsWith("template_")) &&
             AnimationDecalEffectReader.track.matches(key) ||
             section == "core" && schema.dynamicActions && key.startsWith("@memory ")

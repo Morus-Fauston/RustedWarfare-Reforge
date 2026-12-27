@@ -89,6 +89,9 @@ class UnitDefinition(
     // Action hosts seed mutable tags at registration. All tag readers then see removals
     // through the same sparse overlay, including proximity and team-count filters.
     val projectileTable: Map<String, ProjectileProfile> = Collections.unmodifiableMap(LinkedHashMap(projectileTable))
+    internal val mountActions = attachmentLayout?.slots?.mapNotNull { slot ->
+        slot.policy?.show?.let { slot.number to LogicBoolean.compile(it, customSchema) }
+    }?.toMap().orEmpty()
     val placementRules: List<PlacementRuleDefinition> = Collections.unmodifiableList(ArrayList(placementRules))
     val buildOptions: Map<String, BuildOption> = Collections.unmodifiableMap(LinkedHashMap(buildOptions))
     fun linkedAppearanceTypes(): Set<String> = buildSet {
@@ -375,7 +378,11 @@ enum class TransportProfile { NATIVE_HOVERCRAFT, NATIVE_DROPSHIP, NAUTILUS_SUBME
 enum class TransportUnloadTerrain { LAND, LIQUID, EITHER, NEVER }
 
 data class TransportSettings(val capacity: Int, val passengerMovement: MovementType,
-    val unloadTerrain: TransportUnloadTerrain, val unloadTicks: Int) {
+    val unloadTerrain: TransportUnloadTerrain, val unloadTicks: Int,
+    val native: Boolean = false, val option: Boolean = true, val single: Boolean = false,
+    val kill: Boolean = true, val blockAirWater: Boolean = true, val movements: Set<MovementType> = emptySet(),
+    val tags: Set<String> = emptySet(), val cargo: Map<String, List<SplitShot>> = emptyMap(),
+) {
     internal fun isValid() = capacity in 1..1000 && passengerMovement != MovementType.NONE && unloadTicks in 1..36000
 }
 
@@ -479,6 +486,8 @@ data class MovementProfile(
     val hardCoreScale: Double? = null,
     val strictExteriorWall: Boolean = false,
     val hardCoreShape: HardCoreShapeMode? = null,
+    val joinsGroup: Boolean = true, val ignoreMoves: Boolean = false,
+    val unselectable: Boolean = false, val untargetable: Boolean = false,
 ) {
     /** Four-stage linear throttle & remaining-arc braking (SPEC §4.2.1): enabled for explicit flags and non-in-place turners. */
     val effectiveLinearThrottle: Boolean

@@ -48,7 +48,19 @@ internal object CombatTargetQuery {
         }
 
     /** Common target category envelope for manual intent and gameplay candidate selection. */
+    fun allowed(weapon: NamedWeaponDefinition, target: MutableUnit, slots: UnitSlots?): Boolean {
+        val rules = weapon.firing ?: return true
+        fun has(tag: String) = slots?.hasTag(target, tag) ?: (tag in target.definition.customSchema.tags ||
+            tag in target.definition.initialActionTags)
+        return (rules.include.isEmpty() || rules.include.any { has(it) }) && rules.exclude.none { has(it) }
+    }
+
     fun tagsAllow(actor: MutableUnit, target: MutableUnit, slots: UnitSlots?): Boolean {
+        val policy = target.attachment?.slot?.policy
+        if (policy?.untargetable == true || target.definition.movement.untargetable || actor.attachment?.slot?.policy?.canAttack == false) return false
+        val weapons = actor.definition.combat?.namedWeapons?.ordered
+        if (weapons != null && weapons.any { it.firing != null } &&
+            weapons.none { it.canShoot && allowed(it, target, slots) }) return false
         val tags = target.definition.rules?.attackers
         return tags.isNullOrEmpty() || tags.any {
             slots?.hasTag(actor, it) ?: (it in actor.definition.customSchema.tags || it in actor.definition.initialActionTags)

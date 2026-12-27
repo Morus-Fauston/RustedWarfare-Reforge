@@ -10,7 +10,10 @@ data class MountPolicy(
     val keep: Boolean = false, val attackable: Boolean = false, val redirect: Boolean = false,
     val shieldOnly: Boolean = false, val lock: Boolean = false, val rotate: Boolean = true,
     val reset: Boolean = false, val prioritize: Boolean = false, val transported: Boolean = false,
-    val bottom: Boolean = false,
+    val bottom: Boolean = false, val top: Boolean = false, val lockLegs: Boolean = false,
+    val detach: Boolean = false, val incomplete: Boolean = false, val show: String? = null,
+    val always: Boolean = false, val only: Boolean = false, val keepTeam: Boolean = false,
+    val unselectable: Boolean = true, val untargetable: Boolean = false, val canAttack: Boolean = true,
 )
 
 data class AttachmentOffsetAction(val slot: Int, val x: Double, val y: Double)
@@ -190,7 +193,7 @@ internal object ModularSpiderRules {
         val unit = units[id] ?: return false
         if (unit.maximumHealth == null || unit.attachmentModule != null || unit.building != null) return false
         return unit.attachmentLayout?.slots.orEmpty().all {
-            it.policy?.transported == true || validMount(it.initialTypeId, units, ancestors + id, budget)
+            it.policy?.transported == true || it.initialTypeId.equals("NONE", true) || validMount(it.initialTypeId, units, ancestors + id, budget)
         }
     }
 
@@ -201,7 +204,7 @@ internal object ModularSpiderRules {
         val budget = intArrayOf(256)
         val spawn = unit.attachmentLayout?.slots?.firstOrNull { slot ->
             if (slot.policy == null) !available(slot.initialTypeId, empty = true)
-            else !slot.policy.transported && !validMount(slot.initialTypeId, units, setOf(unit.id), budget)
+            else !slot.policy.transported && !slot.initialTypeId.equals("NONE", true) && !validMount(slot.initialTypeId, units, setOf(unit.id), budget)
         }
         if (spawn != null) return Reference("attachment_slot${spawn.number}", "onCreateSpawnUnitOf", spawn.initialTypeId)
         if (unit.attachmentLayout != null && unit.maintenance == MaintenanceProfile.MODULAR_SPIDER) {

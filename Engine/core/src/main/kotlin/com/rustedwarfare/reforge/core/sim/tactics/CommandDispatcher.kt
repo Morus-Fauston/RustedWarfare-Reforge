@@ -41,7 +41,8 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val members = context.orderedUnits().filter {
             it.unitId in requested && it.ownerPlayerId == actor &&
                 ScheduledCommandCapacityValidator.isUnitCommandActive(it) &&
-                it.carriedBy == null && it.attachment == null && it.definition.movement.type != MovementType.NONE
+                it.carriedBy == null && it.attachment == null && it.definition.movement.type != MovementType.NONE &&
+                it.definition.movement.joinsGroup && !it.definition.movement.ignoreMoves
         }
         if (members.size < 2) return null
         val mapForGroup = input.map
@@ -206,7 +207,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             return reject(action, "unit-dormant-zone", "Unit is dormant inside a locked playable zone")
         }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
-        if (unit.attachment != null) return reject(action, "attached-unit", "Use the chassis to control its slot")
+        action.movementDenial(unit)?.let { return reject(action, it.code, it.message) }
         if (action.requiresMobileActor() && unit.definition.movement.type == MovementType.NONE) {
             return reject(action, "immobile-unit", "Unit cannot move")
         }
@@ -319,6 +320,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         if (action is AttackAction) validateAttack(action, unit)?.let {
             return reject(action, it.code, it.message)
         }
+        action.movementDenial(unit)?.let { return reject(action, it.code, it.message) }
         BuildingWork.validateEnvelope(action)?.let { return reject(action, it.code, it.message) }
         val scheduledStep = action.atStep
         if (scheduledStep != null) {
@@ -531,6 +533,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             return reject(action, "unit-dormant-zone", "Unit is dormant inside a locked playable zone")
         }
         if (unit.carriedBy != null) return reject(action, "unit-unavailable", "Unit is not available")
+        action.movementDenial(unit)?.let { return reject(action, it.code, it.message) }
         BuildingWork.validateEnvelope(action)?.let { return reject(action, it.code, it.message) }
         // Preserve snapshot isolation for any retained lazy Observation from the prior commit boundary
         // or between-step observe() calls before mutating StepState in place during an immediate action.
@@ -587,7 +590,10 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 movementHandoff.applyTacticalOrMoveAction(action, unit, currentScenario, stepState, group, cohortBatchToken)
         }
         val result = when (rawResult) {
-            is ActionResult.Accepted -> rawResult.also { ModBuildOrders.settle(stepState, currentScenario, unit, action) }
+            is ActionResult.Accepted -> rawResult.also {
+                if (unit.attachment != null && action.movesBody()) UnitAttachments.detachMoving(stepState, unit)
+                ModBuildOrders.settle(stepState, currentScenario, unit, action)
+            }
             is ActionResult.Rejected -> return rawResult
         }
         if (action is MoveAction || action is AttackMoveAction || action is PatrolAction || action is RallyWaitAction || action is GuardAction ||
@@ -668,6 +674,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         if (!action.cancelQueued && action.target != null && !PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map))
             return reject(action, "target-outside-playable-zone", "Target is outside the playable zone")
+        if (action.actionName.startsWith("mount/")) return UnitAttachments.forward(stepState, currentScenario, unit, action) { child, request ->
+            applyUnitAction(request, child, currentScenario, stepState, executionStep)
+        } ?: reject(action, "mount-unavailable", "Module action unavailable")
         stepState.actionSet(unit, currentScenario)?.actions?.get(action.actionName)?.let { spec ->
             if (stepState.modBus?.request(stepState, currentScenario, unit, spec, action) != true)
                 return reject(action, "mod-action-unavailable", "Action unavailable")
@@ -902,14 +911,6 @@ internal class CommandDispatcher(private val context: SimulationContext) {
 
     internal fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) =
         movementHandoff.clearQueuedTaskGroupsForUnit(unit, stepState)
-
-    private fun constructionAppend(action: Action): Boolean? = when (action) {
-        is BuildAction -> action.append
-        is RepairUnitAction -> action.append
-        is ReclaimUnitAction -> action.append
-        is ResumeConstructionAction -> action.append
-        else -> null
-    }
 
     fun reject(action: Action, code: String, message: String): ActionResult.Rejected {
         val result = ActionResult.Rejected(action.actionId, SimulationError(code, message))

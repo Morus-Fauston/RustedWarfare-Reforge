@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.economy.UnitRegistration
 
 /** Immutable per-carrier value: candidate forks never share a mutable passenger container. */
 internal data class TransportState(val passengerIds: List<String> = emptyList(),
@@ -35,7 +36,7 @@ internal object Transport {
     fun supports(definition: UnitDefinition): Boolean {
         if (definition.transport == TransportProfile.AUTHORED)
             return definition.transportSettings?.isValid() == true && definition.maximumHealth != null &&
-                (definition.movement.type in setOf(MovementType.HOVER, MovementType.NONE) ||
+                (definition.transportSettings.native || definition.movement.type in setOf(MovementType.HOVER, MovementType.NONE) ||
                     definition.movement.type == MovementType.AIR &&
                     (RoleCompositionRules.usesRoles(definition) ||
                         (definition.className == "CustomUnitMetadata" &&
@@ -64,6 +65,49 @@ internal object Transport {
         definition.mech == null && definition.rotor == null && definition.fixedUnderwaterTarget == null &&
         definition.submarine == null && definition.amphibiousJet == null && definition.shield == null &&
         !definition.authoredWaterCombat && definition.directHitTargetKind == DirectHitTargetKind.ORDINARY
+    }
+
+    private fun space(carrier: MutableUnit, passenger: MutableUnit) =
+        if (carrier.definition.transportSettings?.single == true) 1 else passenger.definition.transportSlots
+
+    private fun eligible(settings: TransportSettings, def: UnitDefinition): Boolean {
+        val type = def.movement.type
+        if (type == MovementType.NONE || settings.blockAirWater && (type == MovementType.AIR || type == MovementType.WATER)) return false
+        if (settings.movements.isNotEmpty() && type !in settings.movements) return false
+        return settings.tags.isEmpty() || settings.tags.any { it in def.customSchema.tags || it in def.initialActionTags }
+    }
+
+    fun loadRequestedCargo(state: StepState, input: Scenario) {
+        val events = state.pendingEvents
+        var budget = 4096
+        for (index in 0 until events.size) {
+            val event = events[index]
+            if (!event.kind.startsWith("mod-action:")) continue
+            val carrier = state.units[event.unitId] ?: continue
+            val settings = carrier.definition.transportSettings ?: continue
+            if (!carrier.alive || settings.cargo.isEmpty()) continue
+            val groups = settings.cargo[event.kind.removePrefix("mod-action:")] ?: continue
+            for (group in groups) {
+                val def = input.unitDefinitions.getValue(group.name)
+                if (!eligible(settings, def)) continue
+                for (i in 0 until group.count) {
+                    val hold = carrier.transportState ?: break
+                    val used = hold.passengerIds.sumOf { space(carrier, state.units.getValue(it)).toLong() }
+                    val needed = if (settings.single) 1 else def.transportSlots
+                    if (used + needed > settings.capacity) break
+                    if (budget-- <= 0) return
+                    val slot = AttachmentSlotDefinition(1, 0.0, 0.0, 0.0, def.id, MountPolicy())
+                    val child = UnitRegistration.attached(state, input, carrier, slot)
+                    child.attachment = null
+                    state.attachedUnitIds.remove(child.unitId)
+                    child.carriedBy = carrier.unitId
+                    carrier.transportState = hold.copy(passengerIds = immutable(hold.passengerIds + child.unitId))
+                    UnitAttachments.initialize(state, input, child)
+                    UnitAttachments.boarded(state, child.unitId, input.map)
+                    events += Event("unit-loaded", child.unitId)
+                }
+            }
+        }
     }
 
     private fun capacity(unit: MutableUnit): Int =
@@ -110,7 +154,7 @@ internal object Transport {
                     val passenger = units.getValue(id)
                     require(seen.add(id) && passenger.carriedBy == carrier.unitId && passenger.transportState == null &&
                         passenger.ownerPlayerId == carrier.ownerPlayerId && passenger.definition.transportSlots >= 0)
-                    slots += passenger.definition.transportSlots
+                    slots += space(carrier, passenger)
                 }
                 require(carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED || slots <= capacity(carrier).toLong())
             }
@@ -185,8 +229,13 @@ internal object Transport {
             passenger.position = position
             passenger.nativeTransportPlacement = !MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight, position, passenger.definition.radius)
-            passenger.health = -1.0
-            passenger.deathPending = true
+            if (unit.definition.transportSettings?.kill != false) {
+                passenger.health = -1.0
+                passenger.deathPending = true
+            } else {
+                passenger.position = UnitAttachments.bounded(position, passenger.definition, map)
+                passenger.nativeTransportPlacement = false
+            }
         }
         unit.transportState = state.copy(passengerIds = emptyList(), unloading = false)
     }
@@ -194,6 +243,8 @@ internal object Transport {
     fun requestUnload(carrier: MutableUnit, unloading: Boolean, map: MapDefinition): SimulationError? {
         val state = carrier.transportState ?: return SimulationError("not-carrier", "Unit has no transport capability")
         if (unloading) {
+            if (carrier.definition.transportSettings?.option == false)
+                return SimulationError("cannot-unload", "Manual unloading is disabled")
             if (carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && carrier.definition.movement.type != MovementType.HOVER)
                 return SimulationError("cannot-unload", "This form retains its produced units")
             if (state.unloading || state.passengerIds.isEmpty() || !mayUnload(carrier, liquid(carrier, map)))
@@ -315,6 +366,30 @@ internal object Transport {
 
     private fun liquid(unit: MutableUnit, map: MapDefinition) = map.isLiquid(
         (unit.position.x.toFloat() / map.tileWidth).toInt(), (unit.position.y.toFloat() / map.tileHeight).toInt())
+
+    fun launch(state: StepState, unit: MutableUnit, target: MutableUnit, map: MapDefinition, limit: Int) {
+        repeat(minOf(limit, unit.transportState?.passengerIds?.size ?: 0)) {
+            val cargo = unit.transportState ?: return
+            val passenger = cargo.passengerIds.lastOrNull()?.let(state.units::get) ?: return
+            val at = landingPoint(unit, passenger, map, it % 2 == 0) { point ->
+                containsPosition(passenger, map, point) &&
+                    UnitAttachments.containsAdjustedSlots(state.units, passenger, map, point, unit.heading)
+            } ?: return
+            unit.transportState = cargo.copy(passengerIds = immutable(cargo.passengerIds.dropLast(1)), unloading = false)
+            passenger.carriedBy = null
+            UnitAttachments.bindCargo(state, unit, map)
+            passenger.position = at
+            passenger.heading = unit.heading
+            passenger.cancelRoute()
+            passenger.clearWeaponTargets()
+            passenger.transportExit = TransportExitObservation(unit.unitId, 45f)
+            UnitAttachments.synchronizeAdjustedChildren(state.units, passenger)
+            state.spatialIndex.relocate(passenger)
+            if (passenger.definition.combat != null)
+                passenger.attackCommand = ManualAttackCommand(target.unitId, "launch:${unit.unitId}:${passenger.unitId}", null)
+            state.pendingEvents += Event("unit-unloaded", passenger.unitId)
+        }
+    }
 
     private fun landingPoint(carrier: MutableUnit, passenger: MutableUnit, map: MapDefinition, negativeSide: Boolean,
                              acceptsPosition: (Position) -> Boolean): Position? {
@@ -451,30 +526,32 @@ internal object Transport {
         val state = carrier.transportState
             ?: return SimulationError("not-carrier", "Target has no transport capability")
         val nautilus = carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED
-        val requiredMovement = carrier.definition.transportSettings?.passengerMovement
+        val settings = carrier.definition.transportSettings
+        val requiredMovement = settings?.passengerMovement
         if (nautilus && carrier.definition.movement.type != MovementType.HOVER)
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
             carrier.carriedBy != null || passenger.carriedBy != null || passenger.attachment != null || carrier === passenger ||
             carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
             passenger.definition.building != null ||
-            (if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement
+            (if (settings?.native == true) !eligible(settings, passenger.definition)
+                else if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement
                 else if (nautilus) passenger.definition.movement.type !in setOf(MovementType.WATER, MovementType.HOVER, MovementType.OVER_CLIFF_WATER)
                 else passenger.definition.movement.type in setOf(MovementType.AIR, MovementType.WATER, MovementType.NONE)))
             return SimulationError("invalid-passenger", "Unit cannot board this carrier")
         if (!checkRuntimeState) return null
         if (state.unloading) return SimulationError("transport-unloading", "Carrier is unloading")
-        if (state.passengerIds.sumOf { units.getValue(it).definition.transportSlots.toLong() } +
-                passenger.definition.transportSlots.toLong() > capacity(carrier).toLong())
+        if (state.passengerIds.sumOf { space(carrier, units.getValue(it)).toLong() } +
+                space(carrier, passenger).toLong() > capacity(carrier).toLong())
             return SimulationError("transport-full", "Carrier has no capacity for this passenger")
         return null
     }
 
     fun observe(carrier: MutableUnit, units: Map<String, MutableUnit>): TransportObservation? = carrier.transportState?.let {
         TransportObservation(immutable(it.passengerIds), it.passengerIds.size,
-            it.passengerIds.sumOf { id -> units.getValue(id).definition.transportSlots.toLong() }.toInt(),
+            it.passengerIds.sumOf { id -> space(carrier, units.getValue(id)).toLong() }.toInt(),
             capacity(carrier), it.unloading, it.unloadRemaining,
-            mayUnload(carrier, it.liquid) &&
+            carrier.definition.transportSettings?.option != false && mayUnload(carrier, it.liquid) &&
                 carrier.alive && carrier.constructionProgress >= 1f && !it.unloading && it.passengerIds.isNotEmpty(),
             immutable(it.passengerIds.map { id -> units.getValue(id).typeId }))
     }

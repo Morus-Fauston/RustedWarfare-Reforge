@@ -12,6 +12,33 @@ internal class KeyframeAnimationPlayer {
     var until = -1f
     var sampled = -1L
     var observed = -1L
+    private var emitted = -1f
+
+    fun emit(rig: UnitVisuals, pool: BoundedModEffectPool, unit: com.rustedwarfare.reforge.core.sim.UnitObservation, now: Float) {
+        crossed(now) { cue ->
+            val dir = unit.heading.toFloat()
+            val cos = com.badlogic.gdx.math.MathUtils.cosDeg(dir-90f)
+            val sin = com.badlogic.gdx.math.MathUtils.sinDeg(dir-90f)
+            pool.burst(rig,cue.names,now,unit.position.x.toFloat()+cos*cue.y-sin*cue.x,
+                (unit.position.y-unit.height).toFloat()+sin*cue.y+cos*cue.x,dir,unit.unitId)
+        }
+    }
+
+    internal inline fun crossed(now: Float, emitCue: (EffectCue) -> Unit) {
+        val clip = selected ?: return
+        if (clip.cues.isEmpty()) return
+        val period = clip.duration * (if (clip.pingPong) 2 else 1)
+        val once = until >= start
+        val elapsed = if (once && now >= until) period else (now-start).coerceAtLeast(0f)
+        if (elapsed <= emitted) return
+        for (i in clip.cues.indices) {
+            val cue = clip.cues[i]
+            val cycle = if (once) 0f else kotlin.math.floor((elapsed - cue.time) / period)
+            if (elapsed < cue.time || cycle * period + cue.time <= emitted) continue
+            emitCue(cue)
+        }
+        emitted = elapsed
+    }
 
     fun select(next: VisualClip?, now: Float, restart: Boolean = false) {
         if (!restart && next === selected) return
@@ -24,9 +51,10 @@ internal class KeyframeAnimationPlayer {
                 point.setValue(value(part,point.key,now))
         }
         blend = max(previous?.blendOut ?: 0f,next?.blendIn ?: 0f)
+        emitted = -1f
         start = now
         selected = next
-        if (restart && next != null) until = now + next.duration * (if (next.pingPong) 2 else 1)
+        until = if (restart && next != null) now + next.duration * (if (next.pingPong) 2 else 1) else -1f
     }
 
     private fun default(channel: String) = if (channel == "scale" || channel == "alpha") 1f else 0f
@@ -45,7 +73,8 @@ internal class KeyframeAnimationPlayer {
                 for (k in track.keys.indices) {
                     val point = track.keys[k]
                     if (time < point.time) {
-                        target += (point.value-target) * ((time-from)/(point.time-from))
+                        if (channel != "frame" || !clip.name.startsWith("animation_"))
+                            target += (point.value-target) * ((time-from)/(point.time-from))
                         break
                     }
                     target = point.value

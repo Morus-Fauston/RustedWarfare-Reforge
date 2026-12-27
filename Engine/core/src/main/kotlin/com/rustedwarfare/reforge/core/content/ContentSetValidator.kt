@@ -295,6 +295,10 @@ internal object ContentSetValidator {
                 if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
                     bad(name, field, "Unknown turret")
             }
+            unit.transportSettings?.cargo?.values?.forEach { loads ->
+                for (load in loads) if (units[load.name]?.let { it.building == null && it.transport == null } != true)
+                    bad(load.name, "addUnitsIntoTransport", "Unknown or invalid cargo")
+            }
             unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }
             unit.rules?.deathSpawns?.forEach { if (it.type !in units) bad(it.type, "unitsSpawnedOnDeath", "Unknown spawn type") }
             unit.modActions?.actions?.values?.forEach { action ->
