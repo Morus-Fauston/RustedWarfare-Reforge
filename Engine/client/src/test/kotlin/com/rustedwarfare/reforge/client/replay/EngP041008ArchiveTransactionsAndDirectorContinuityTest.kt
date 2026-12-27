@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.client.outgame.*
 import com.rustedwarfare.reforge.client.render.MapArea
 import com.rustedwarfare.reforge.client.render.MapProjection
 import com.rustedwarfare.reforge.client.save.writeLaunch
+import com.rustedwarfare.reforge.client.save.readLaunchSummary
 import com.rustedwarfare.reforge.client.session.*
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
@@ -169,6 +170,10 @@ class EngP041008ArchiveTransactionsAndDirectorContinuityTest {
                 MatchSeatConfig(2, MatchSeatKind.AI, 1, 1, null, SkirmishAiDifficulty.NORMAL, 1, 2, false, SkirmishAiPersonality.BALANCED),
             ),
         )
+        val (_, chosen) = recordMinimalTape(map = mapA, mapId = "tmx:arena.tmx", seed = 88L) {
+            writeLaunch(baseConfig.copy(moreRules = baseConfig.moreRules.copy(startingUnitId = "fleetLeader")))
+        }
+        assertEquals("fleetLeader", ReplayTape.scanHeader(chosen.encode()).readLaunch { readLaunchSummary() }?.startingUnitId)
         val (_, wrongLaunchMapId) = recordMinimalTape(map = mapA, mapId = "tmx:arena.tmx", seed = 88L) {
             writeLaunch(baseConfig.copy(mapId = "custom:mismatched"))
         }

@@ -238,7 +238,9 @@ internal class UnitSourceReader(
             return readNative(path, text(path))
         } else {
             var section: String? = null
-            text(path).lineSequence().forEachIndexed { index, raw ->
+            val comments = mutableMapOf<String, Int>()
+            val ignored = mutableSetOf<Pair<String, String>>()
+            text(path).removePrefix("\uFEFF").lineSequence().forEachIndexed { index, raw ->
                 val line = raw.trim()
                 if (line.isEmpty() || line.startsWith('#')) return@forEachIndexed
                 if (line.startsWith('[')) {
@@ -247,6 +249,14 @@ internal class UnitSourceReader(
                     }
                     val rawName = line.substring(1, line.length - 1)
                     val next = if (schema.trimSectionName) rawName.trim() else rawName
+                    if (readSession != null && next.startsWith("comment_") && next.length > 8) {
+                        if (comments.put(next, index + 1) != null)
+                            reject(ContentErrorCode.MALFORMED_SYNTAX, path, next, reason = "Duplicate section at line ${index + 1}")
+                        section = next
+                        return@forEachIndexed
+                    }
+                    if (massTemplate && readSession?.nativeMod == true && next != "core" && !next.startsWith("template_"))
+                        reject(ContentErrorCode.UNSUPPORTED_FIELD, path, next, reason = "Unsupported directory default at line ${index + 1}")
                     if (!massTemplate && schema.weaponlessIni && next in setOf("attack", "turret_1", "projectile_1"))
                         reject(ContentErrorCode.WEAPON_SECTION_PRESENT, path, next, reason = "Weapon sections are forbidden")
                     if (!massTemplate && (next.startsWith("ability_") || allowedFields(next) == null)) reject(ContentErrorCode.UNSUPPORTED_FIELD, path, next, reason = "Unsupported unit section")
@@ -264,6 +274,20 @@ internal class UnitSourceReader(
                             reject(ContentErrorCode.MALFORMED_SYNTAX, path, section, reason = "Invalid field at line ${index + 1}")
                         }
                         val key = line.substring(0, colon).trim()
+                        if (readSession != null && (current in comments ||
+                                current == "graphics" && key in setOf("showEnergyBar", "showHealthBar") ||
+                                current == "core" && key == "editorDescription")) {
+                            if (!ignored.add(current to key))
+                                reject(ContentErrorCode.MALFORMED_SYNTAX, path, current, key, reason = "Duplicate field at line ${index + 1}")
+                            readSession.degrade(path, current, key, index + 1,
+                                if (current in comments) "Editor comment" else "Optional display metadata")
+                            return@forEachIndexed
+                        }
+                        if (massTemplate && readSession?.nativeMod == true &&
+                            key !in setOf("mass", "@copyFromSection", "@copyFrom_skipThisSection") &&
+                            !(current == "core" && key in setOf("dont_load", "copyFrom")))
+                            reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key,
+                                reason = "Only mass defaults are supported in directory templates")
                         if (!massTemplate && schema.weaponlessIni && key == "overrideAndReplace")
                             reject(ContentErrorCode.IDENTITY_CONFLICT, path, current, key, reason = "Global replacement is forbidden")
                         if (!massTemplate && !schema.allowIniCollisionShape && key in MovementCollisionContent.fields && (current == "movement" || current.startsWith("template_")))
@@ -285,6 +309,9 @@ internal class UnitSourceReader(
                     }
                 }
             }
+            val populated = ignored.mapTo(hashSetOf()) { it.first }
+            for ((name, line) in comments) if (name !in populated)
+                readSession?.degrade(path, name, "-", line, "Empty editor comment")
         }
         val controls = sections["core"]?.keys.orEmpty().intersect(setOf("copyFrom", "dont_load"))
         val parents = sections["core"]?.remove("copyFrom")?.split(',')?.map(String::trim).orEmpty()
@@ -384,7 +411,7 @@ internal class UnitSourceReader(
         val declaredOrigins = origins.toMutableMap()
         val templateFields = mutableSetOf<Pair<String, String>>()
         val core = target["core"]
-        if (originalIni && (core?.containsKey("mass") != true || core.containsKey("@copyFromSection"))) {
+        if (originalIni && (readSession?.nativeMod == true || core?.containsKey("mass") != true || core.containsKey("@copyFromSection"))) {
             directoryTemplate(path)?.let { template ->
                 val inherited = loadSections(template, text, massTemplate = true)
                 for ((section, entries) in inherited.values) {

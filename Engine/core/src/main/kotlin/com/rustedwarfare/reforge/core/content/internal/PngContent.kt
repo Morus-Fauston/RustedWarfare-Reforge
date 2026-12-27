@@ -11,7 +11,7 @@ import java.util.zip.InflaterInputStream
 
 internal data class PngMetadata(val width: Int, val height: Int)
 
-internal data class DecodedPngMetadata(val width: Int, val height: Int, val colorType: Int) {
+internal data class DecodedPngMetadata(val width: Int, val height: Int, val colorType: Int, val jpegChannels: Int = 0) {
     fun toMetadata(): PngMetadata = PngMetadata(width, height)
 
     fun requireColorSupport(allowIndexed: Boolean, allowGrayAlpha: Boolean, allowRgb: Boolean) {
@@ -54,7 +54,8 @@ internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, al
     readDecodedPngMetadata(bytes, allowIndexed, allowGrayAlpha, allowRgb).toMetadata()
 
 internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
-    allowRgb: Boolean = false): DecodedPngMetadata {
+    allowRgb: Boolean = false, headerOnly: Boolean = false): DecodedPngMetadata {
+    if (bytes.hasJpegSignature()) return jpegHeader(bytes)
     require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
     return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
         require(input.readLong() == -8552249625308161526L) { "PNG signature" }
@@ -93,8 +94,10 @@ internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = fa
             if (ended) break
         }
         val row = width.toLong() * (when (colorType) { 3 -> 1L; 4 -> 2L; 2 -> 3L; else -> 4L }) + 1L
-        val expected = Math.multiplyExact(row, height.toLong())
+        require(row <= 16L * 1024 * 1024) { "PNG row size" }
+        val expected = row * height
         require(ended && compressed.size() > 0 && expected <= 16L * 1024 * 1024) { "PNG size or end" }
+        if (headerOnly) return DecodedPngMetadata(width, height, colorType)
         InflaterInputStream(ByteArrayInputStream(compressed.toByteArray())).use { pixels ->
             if (colorType == 3) {
                 var previous = ByteArray(width)

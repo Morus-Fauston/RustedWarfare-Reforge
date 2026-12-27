@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.content
 
 import java.util.Collections
 
+enum class PackCompatibility { PERFECT, PLAYABLE_DEGRADED, BLOCKED_ERROR }
+
 enum class PackSeverity { ERROR, WARNING, UNSUPPORTED, SKIPPED_DOWNSTREAM }
 
 data class PackIssue(
@@ -24,7 +26,14 @@ class PackReport internal constructor(
     selected: List<String>,
     val content: LoadedContentSet?,
     diagnostics: Collection<PackIssue>,
+    titles: Map<String, String> = emptyMap(),
 ) {
+    val names: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(titles))
+    val compatibility = when {
+        content == null -> PackCompatibility.BLOCKED_ERROR
+        content.packages.any { it.degradation.isNotEmpty() } -> PackCompatibility.PLAYABLE_DEGRADED
+        else -> PackCompatibility.PERFECT
+    }
     val selectedOrder: List<String> = Collections.unmodifiableList(ArrayList(selected))
     val effectiveOrder: List<String> = Collections.unmodifiableList(content?.packages.orEmpty().map { it.id })
     val winningSourcePackId: Map<String, String> =

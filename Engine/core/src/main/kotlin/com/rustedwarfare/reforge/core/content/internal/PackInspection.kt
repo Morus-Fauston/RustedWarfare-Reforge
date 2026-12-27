@@ -8,6 +8,7 @@ import java.nio.file.Paths
 internal class PackInspection(val input: Path) {
     var manifest = input
     var declaredId: String? = null
+    var title: String? = null
     val id get() = declaredId ?: input.fileName?.toString().orEmpty()
     var dependencies: List<String> = emptyList()
     val orphanTargets = linkedMapOf<String, String>()
@@ -30,7 +31,7 @@ internal class PackInspection(val input: Path) {
 
     fun record(error: ContentError, peer: String? = null) {
         errors += error
-        val status = if (error.code.name.startsWith("UNSUPPORTED_")) PackSeverity.UNSUPPORTED else PackSeverity.ERROR
+        val status = if (manifest.fileName?.toString() != "mod-info.txt" && error.code.name.startsWith("UNSUPPORTED_")) PackSeverity.UNSUPPORTED else PackSeverity.ERROR
         val hint = when {
             error.field == "dependencies" -> "Enable the required packages and remove any dependency cycle."
             error.field?.startsWith("replacements") == true || (error.field == "name" && peer != null) -> "Depend on the current owner and explicitly replace the same unit ID."

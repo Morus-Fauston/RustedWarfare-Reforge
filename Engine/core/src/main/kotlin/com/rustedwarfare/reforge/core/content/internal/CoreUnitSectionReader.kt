@@ -104,7 +104,7 @@ internal class CoreUnitSectionReader(
         } catch (failure: IOException) {
             invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, failure.message ?: "Cannot read image")
         } catch (failure: IllegalArgumentException) {
-            invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Invalid PNG: ${failure.message}")
+            invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Invalid image: ${failure.message}")
         }
     }
 

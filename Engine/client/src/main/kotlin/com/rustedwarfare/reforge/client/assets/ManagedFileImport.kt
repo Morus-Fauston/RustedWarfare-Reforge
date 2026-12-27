@@ -127,12 +127,16 @@ internal class ManagedFileImport(
     }
 
     private fun pack(source: ExternalDocument, root: Path, work: Path, payload: Path): ManagedFile {
-        val archive = work.resolve("source.zip")
-        copy(source.open(), archive, 128)
         val isZip = source.name.endsWith(".zip", ignoreCase = true)
+        val archive = work.resolve(if (isZip) "source.zip" else "source.rwmod")
+        copy(source.open(), archive, if (isZip) 128 else 512)
         val allowedManifests = if (isZip) ManagedArchive.PACK_MANIFEST_NAMES + ManagedArchive.MAP_MANIFEST_NAMES
         else ManagedArchive.PACK_MANIFEST_NAMES
-        val manifest = ManagedArchive.extract(archive, payload, manifestNames = allowedManifests)
+        val entry = ManagedArchive.extract(archive, payload, manifestNames = allowedManifests)
+        val manifest = if (!isZip && Files.isDirectory(entry, NOFOLLOW_LINKS)) {
+            val title = source.name.substringBeforeLast('.')
+            Files.write(entry.resolve("mod-info.txt"), "[mod]\ntitle: $title\n".toByteArray(), CREATE_NEW)
+        } else entry
         if (isZip && manifest.fileName.toString() == "map.json") {
             removeTree(payload)
             Files.createDirectory(payload)
@@ -145,6 +149,8 @@ internal class ManagedFileImport(
             if (id == DefaultBaseContentPack.ID || id in contentIds) throw DuplicatePack()
             return ManagedFile(ManagedKind.CONTENT, manifest, id)
         }
+        if (manifest.fileName.toString() == "mod-info.txt" && loaded is ContentResult.Failure)
+            throw IllegalArgumentException(loaded.error.describe())
         val id = inspectResource(manifest).metadata.id.value
         if (id in resourceIds) throw DuplicatePack()
         return ManagedFile(ManagedKind.RESOURCE, manifest, id)

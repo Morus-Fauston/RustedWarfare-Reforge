@@ -188,6 +188,7 @@ internal data class MoreMatchRules(
     val startingUnits: SkirmishStartingUnits = SkirmishStartingUnits.MAP_DEFAULT,
     val noNukes: Boolean = false,
     val developerMode: Boolean = false,
+    val startingUnitId: String? = null,
 ) {
     val hasNonDefault: Boolean
         get() = this != DEFAULT
@@ -504,6 +505,7 @@ internal class SkirmishLobbyState(
     initialMap: MapPickerEntry = OutGameMapCatalog.defaultEntry(),
     val freeSandboxMode: Boolean = false,
 ) {
+    var customStartingOptions: Map<String, com.rustedwarfare.reforge.core.content.UnitDefinition>? = null
     var selectedMap: MapPickerEntry = initialMap
         private set
 

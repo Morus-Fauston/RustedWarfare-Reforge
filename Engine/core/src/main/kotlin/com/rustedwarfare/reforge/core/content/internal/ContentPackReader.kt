@@ -17,7 +17,7 @@ import org.hjson.ParseException
 
 /** Explicit entry discovery around the shared unit coordinator; no second unit parser. */
 internal object ContentPackReader {
-    private val manifestNames = listOf("pack.json", "pack.hjson")
+    private val manifestNames = listOf("pack.json", "pack.hjson", "mod-info.txt")
     private val supportedPackFormats = setOf("rw-reforge.content-pack.v1", "rw-reforge.content-pack.v2")
     private val supportedUnitExtensions = setOf("ini", "json", "hjson")
 
@@ -74,24 +74,30 @@ internal object ContentPackReader {
         "tank" to CombatContentReader::readDeclaredWithSources,
     )
 
+    private fun discoverManifest(path: Path): Pair<Path, Boolean> {
+        val directory = Files.isDirectory(path, NOFOLLOW_LINKS)
+        val manifest = if (directory) {
+            val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
+            if (found.size > 1) reject(ContentErrorCode.IDENTITY_CONFLICT,
+                path, field = "pack", reason = "Expected exactly one package manifest; found ${found.size}")
+            found.singleOrNull() ?: path.resolve("mod-info.txt")
+        } else path
+        if (manifest.fileName?.toString() !in manifestNames)
+            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json, pack.hjson or mod-info.txt")
+        return manifest to (directory && Files.notExists(manifest, NOFOLLOW_LINKS))
+    }
+
     fun read(
         path: Path,
         verifyFinalStability: Boolean = true,
         inspection: PackInspection? = null,
         onSessionStats: ((pngDecodes: Int, realPathCalls: Int) -> Unit)? = null,
     ): LoadedContentPack {
-        val manifest = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
-            val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
-            if (found.size != 1) reject(if (found.isEmpty()) ContentErrorCode.BAD_REFERENCE else ContentErrorCode.IDENTITY_CONFLICT,
-                path, field = "pack", reason = "Expected exactly one of pack.json or pack.hjson; found ${found.size}")
-            found.single()
-        } else path
-        if (manifest.fileName?.toString() !in manifestNames)
-            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json or pack.hjson")
+        val (manifest, implicit) = discoverManifest(path)
         val root = manifest.parent
         inspection?.manifest = manifest
         val session = ContentPackReadSession(root, inspection)
-        session.requireOrdinary(manifest)
+        if (!implicit) session.requireOrdinary(manifest)
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
         fun recordIdentity(identity: ContentSourceIdentity) {
             val previous = sources.putIfAbsent(identity.path, identity)
@@ -101,16 +107,15 @@ internal object ContentPackReader {
         fun capture(file: Path, bytes: ByteArray) {
             recordIdentity(contentSourceIdentity(file, bytes))
         }
-        val manifestCached = session.readUtf8(manifest)
-        recordIdentity(manifestCached.identity)
-        val text = manifestCached.text
-        val parsed = try {
+        val text = if (implicit) "" else session.readUtf8(manifest).also { recordIdentity(it.identity) }.text
+        val native = if (manifest.fileName.toString() == "mod-info.txt") ModInfoReader(session) else null
+        val parsed = native?.read(text.takeUnless { implicit }, ::recordIdentity) ?: try {
             if (manifest.fileName.toString().endsWith(".hjson")) JsonValue.readHjson(text) else JsonValue.readJSON(text)
         } catch (failure: ParseException) {
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest,
                 reason = "Invalid package metadata at ${failure.line}:${failure.column}: ${failure.message}")
         }
-        inspection?.locateFields(manifest, parsed)
+        if (native == null) inspection?.locateFields(manifest, parsed)
         if (inspection != null && parsed.isObject) {
             inspection.declaredId = parsed.asObject().singleOrNull { it.name == "id" }?.value
                 ?.takeIf { it.isString }?.asString()?.takeIf(ContentPatterns.PACKAGE_ID_REGEX::matches)
@@ -143,7 +148,9 @@ internal object ContentPackReader {
                     reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "id", reason = "Expected a stable lowercase package ID")
             }
         }
+        session.packId = id.orEmpty()
         val name = inspect { string(metadata.get("name"), "name") }
+        inspection?.title = name
         fun packageReferenceId(value: JsonValue?, field: String): String {
             val result = string(value, field)
             if (!ContentPatterns.PACKAGE_ID_REGEX.matches(result))
@@ -241,7 +248,7 @@ internal object ContentPackReader {
                 }
                 val reference = string(spec.get("file"), "$field.file")
                 val input = packagePath(reference, "$field.file")
-                if (input.fileName.toString().substringAfterLast('.') !in supportedUnitExtensions)
+                if (input.fileName.toString().substringAfterLast('.').lowercase() !in supportedUnitExtensions)
                     reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
                 if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
                     reason = "Duplicate package entry")
@@ -294,8 +301,8 @@ internal object ContentPackReader {
         val button = metadata.get("singleSelectionButton")?.let { declaration ->
             readSingleSelectionButton(declaration, manifest, units, ::string)
         }
-        val loaded = LoadedContentPack(root, manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
-            unitFiles, unitFieldOrigins, opening, button)
+        val loaded = LoadedContentPack(root, if (implicit) root else manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
+            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded)
         onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
         if (verifyFinalStability) {
             when (val stable = loaded.verifyStable()) {
@@ -346,7 +353,7 @@ internal object ContentPackReader {
             } catch (failure: ContentReadException) {
                 throw failure
             } catch (failure: Exception) {
-                reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
+                reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package image: ${failure.message}")
             }
             recordIdentity(cachedPng.identity)
             if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)

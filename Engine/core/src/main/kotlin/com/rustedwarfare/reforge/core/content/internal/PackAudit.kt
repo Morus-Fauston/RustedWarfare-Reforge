@@ -81,7 +81,8 @@ internal class PackAudit(paths: List<Path>) {
     }
 
     private fun report(content: LoadedContentSet?) =
-        PackReport(scans.map { it.id }, content, scans.flatMap { it.issues })
+        PackReport(scans.map { it.id }, content, scans.flatMap { it.issues },
+            scans.associate { it.id to (it.title ?: it.id) })
 
     private fun reaches(start: String, target: String, index: Map<String, List<PackInspection>>): Boolean {
         val pending = ArrayDeque<String>()

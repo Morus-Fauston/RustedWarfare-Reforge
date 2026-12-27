@@ -384,7 +384,9 @@ internal object TmxSkirmishScenarioBuilder {
         } else {
             map
         }
-        if (config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
+        val selectedType = config.moreRules.startingUnitId
+        require(selectedType == null || definitions[selectedType]?.isPickableStartingUnit == true) { "Unknown starting unit" }
+        if (selectedType == null && config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
             for (declared in orderedDeclared) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
                 if (ownerId != "neutral" && ownerId !in activeSeatsByPlayerId) continue
@@ -448,7 +450,7 @@ internal object TmxSkirmishScenarioBuilder {
             for (rs in resolvedSeats) {
                 val anchor = declaredAnchorsByPlayer[rs.playerId]
                     ?: fallbackAnchorForSeat(map, rs.spawnNumber - 1, maxOf(poolSize, resolvedSeats.size).coerceAtLeast(2))
-                spawnFallbackBase(map, definitions, rs.playerId, anchor, occupiedBuildingCells, spawns, includeBuilder = false) {
+                spawnFallbackBase(map, definitions, rs.playerId, anchor, occupiedBuildingCells, spawns, includeBuilder = false, selectedType = selectedType) {
                     "map-u${nextIndex++}"
                 }
             }
@@ -609,12 +611,13 @@ internal object TmxSkirmishScenarioBuilder {
         occupied: MutableSet<Pair<Int, Int>>,
         out: MutableList<UnitSpawn>,
         includeBuilder: Boolean = true,
+        selectedType: String? = null,
         nextId: () -> String,
     ) {
-        val primaryType = definitions["commandCenter"]?.id ?: definitions.values.firstOrNull { it.building != null }?.id ?: definitions.keys.firstOrNull() ?: return
+        val primaryType = selectedType ?: definitions["commandCenter"]?.id ?: definitions.values.firstOrNull { it.building != null }?.id ?: definitions.keys.firstOrNull() ?: return
         val primaryDef = definitions.getValue(primaryType)
         val basePos = findValidSpawnPosition(map, primaryDef, anchor, occupied, maxRadiusTiles = maxOf(map.widthTiles, map.heightTiles))
-            ?: return
+            ?: if (selectedType == null) return else error("Cannot place starting unit $selectedType for $ownerId")
         primaryDef.building?.let { building ->
             val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, basePos, building.footprint, building.anchor)
             if (geom.withinMap) occupied.addAll(geom.cells)

@@ -71,6 +71,8 @@ class UnitDefinition(
     val displayTextZh: String? = null,
     val displayDescription: String? = null,
     val displayDescriptionZh: String? = null,
+    val isPickableStartingUnit: Boolean = false,
+    val startFalling: Boolean = false,
     val isBio: Boolean = false,
     val showRangeUIGuide: Boolean = false,
     val arm1ImagePath: Path? = null,

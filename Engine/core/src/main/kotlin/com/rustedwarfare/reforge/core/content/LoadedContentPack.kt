@@ -15,7 +15,10 @@ class LoadedContentPack internal constructor(
     unitFieldOrigins: Map<String, Map<Pair<String, String>, Origin>> = emptyMap(),
     val opening: ContentPackOpening? = null,
     val singleSelectionButton: SingleSelectionButton? = null,
+    val modInfo: ModInfo? = null,
+    degraded: Collection<PackIssue> = emptyList(),
 ) {
+    val degradation: List<PackIssue> = Collections.unmodifiableList(ArrayList(degraded))
     val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(ArrayList(sources))
     val dependencies: List<String> = Collections.unmodifiableList(ArrayList(dependencies))
@@ -42,6 +45,11 @@ class LoadedContentPack internal constructor(
     private fun inaccessible(path: Path, reason: String?) = ContentResult.Failure(
         ContentError(ContentErrorCode.BAD_REFERENCE, path.toString(), reason = reason ?: "Cannot verify package source"))
 }
+
+class ModInfo internal constructor(
+    val description: String?, val thumbnail: Path?, val minVersion: String?,
+    val maps: List<Path>, val tracks: List<Path>, val exclusiveMusic: Boolean,
+)
 
 data class ContentReplacement(val targetPackId: String, val targetContentId: String)
 

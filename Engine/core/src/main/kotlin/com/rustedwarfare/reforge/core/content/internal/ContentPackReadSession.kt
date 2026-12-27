@@ -18,6 +18,16 @@ import java.nio.file.Path
  *   [LoadedContentSet.verifyStable] TOCTOU pass over all captured sources.
  */
 internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
+    var nativeMod = false
+    var packId = ""
+    val degraded = linkedSetOf<PackIssue>()
+    fun degrade(path: Path, section: String, key: String, line: Int, reason: String) {
+        val issue = PackIssue(PackSeverity.WARNING, null, packId, root.relativize(path).joinToString("/"),
+            section, key, line, null, null, null, reason, "Remove optional decoration for full compatibility.")
+        degraded += issue
+        inspection?.issues?.add(issue)
+    }
+
     data class CachedPng(
         val identity: ContentSourceIdentity,
         val decoded: DecodedPngMetadata,
@@ -90,17 +100,19 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
     ): CachedPng {
         val normalized = requireOrdinary(file)
         pngCache[normalized]?.let { cached ->
-            cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+            cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb || nativeMod)
             return cached
         }
         val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(16 * 1024 * 1024 + 1) }
         require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
         val identity = contentSourceIdentity(normalized, bytes)
-        val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true)
+        val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = nativeMod)
+        val extension = normalized.fileName.toString().substringAfterLast('.').lowercase()
+        require((decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) { "Image type mismatch" }
         pngDecodeCount++
         val cached = CachedPng(identity, decoded)
         pngCache[normalized] = cached
-        decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+        decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb || nativeMod)
         return cached
     }
 

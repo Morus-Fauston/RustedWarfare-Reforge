@@ -89,6 +89,7 @@ class BootstrapScreen(
 
     internal val displayInput = BootstrapDisplayAndInputController(this)
     internal val bgmController = ClientBgmController(musicFactory = GdxPlaybackMusicFactory)
+    private var lastMusicContent: com.rustedwarfare.reforge.core.content.LoadedContentSet? = null
     private var lastBgmCatalogSignature: Pair<List<String>, Map<String, String>>? = null
 
     internal val platformDeviceFormFactor: DeviceFormFactor get() = displayInput.platformDeviceFormFactor
@@ -392,9 +393,12 @@ class BootstrapScreen(
         }
         pathMap.putAll(extraPaths)
         val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
-        if (!force && sig == lastBgmCatalogSignature) return
+        val content = packState.composition
+        if (!force && sig == lastBgmCatalogSignature && content === lastMusicContent) return
+        lastMusicContent = content
         lastBgmCatalogSignature = sig
-        bgmController.applyCatalog(ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap))
+        val base = ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap)
+        bgmController.applyCatalog(ResourceBgmComposer.withContent(base, content))
     }
 
     internal fun syncBgmFrame(deltaSeconds: Float) {
@@ -897,7 +901,7 @@ class BootstrapScreen(
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },
-            { packState.close() },
+            { packState.close(); OutGameMapCatalog.mountContent(null) },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
             { bgmController.close() },
