@@ -110,18 +110,22 @@ object ManagedArchive {
                             unread -= n
                             inflater?.setInput(input, 0, n)
                         }
-                        val count = inflater?.inflate(output) ?: n
+                        val count = try {
+                            inflater?.inflate(output) ?: n
+                        } catch (bad: java.util.zip.DataFormatException) {
+                            throw IllegalArgumentException("Invalid compressed data in ${record.name}", bad)
+                        }
                         require(count > 0 || inflater != null && (inflater.finished() || inflater.needsInput()))
                         left -= count
                         budget -= count
-                        require(left >= 0 && budget >= 0)
+                        require(left >= 0 && budget >= 0) { "Expanded size exceeds declaration for ${record.name}" }
                         if (count > 0) requireNotNull(target).write(if (inflater == null) input else output, 0, count)
                         if (inflater?.finished() == true) {
                             require(unread == 0L && inflater.remaining == 0)
                             break
                         }
                     }
-                    require(left == 0L)
+                    require(left == 0L) { "Incomplete data in ${record.name}" }
                 } finally {
                     inflater?.end()
                 }
@@ -136,7 +140,7 @@ object ManagedArchive {
 
     private data class Record(
         val name: String, val flags: Int, val method: Int, val crc: Long,
-        val compressed: Long, val size: Long, val offset: Long, var dataOffset: Long = 0,
+        var compressed: Long, val size: Long, val offset: Long, var dataOffset: Long = 0,
     )
 
     private fun RandomAccessFile.readAt(offset: Long, count: Int): ByteBuffer {
@@ -183,6 +187,22 @@ object ManagedArchive {
         require(pos == start + end && entries.first().offset == 0L)
         for ((index, record) in entries.withIndex()) {
             val local = file.readAt(record.offset, 30)
+            val next = entries.getOrNull(index + 1)?.offset ?: central
+            if (mod && local.array().all { it == 0.toByte() }) {
+                // Recover only an unambiguous contiguous extent. Names and the quota come from the central directory.
+                val descriptor = when {
+                    record.flags and 8 == 0 -> 0L
+                    next >= 16 && file.readAt(next - 16, 4).int == 0x08074b50 -> 16L
+                    else -> 12L
+                }
+                record.dataOffset = next - descriptor - record.compressed
+                val headerSize = record.dataOffset - record.offset
+                require(headerSize in 30L..(30L + 768 + 65535) &&
+                    file.readAt(record.offset, headerSize.toInt()).array().all { it == 0.toByte() }) {
+                    "Ambiguous erased header for ${record.name}"
+                }
+                continue
+            }
             require(local.getInt(0) == 0x04034b50 && local.u16(6) == record.flags)
             require(local.u16(8) == record.method || (mod && local.u16(8) == 0))
             if (mod) {
@@ -190,8 +210,10 @@ object ManagedArchive {
                 val localName = Charsets.UTF_8.newDecoder().decode(file.readAt(record.offset + 30, local.u16(26))).toString()
                 require(localName == record.name || (record.size > 0 && localName == record.name + "/"))
             }
-            val next = entries.getOrNull(index + 1)?.offset ?: central
             record.dataOffset = record.offset + 30 + local.u16(26) + local.u16(28)
+            if (mod && record.name.endsWith('/') && record.size == 0L && record.method == 0 &&
+                record.compressed == 2L && record.dataOffset == next && record.flags and 8 == 0
+            ) record.compressed = 0L
             val dataEnd = record.dataOffset + record.compressed
             if (record.flags and 8 == 0) {
                 require(next == dataEnd)

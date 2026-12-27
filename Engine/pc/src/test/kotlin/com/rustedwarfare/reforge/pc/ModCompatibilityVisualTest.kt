@@ -111,13 +111,24 @@ class ModCompatibilityVisualTest {
     @Test
     fun scaledEconomyAndScoreboard() = capture(true)
 
-    private fun capture(resources: Boolean) {
-        val names = if (resources) listOf("04-resources.png", "05-scaled.png") else compatibilityNames
+    @Test
+    fun relayMissionFromMountedArchive() = capture(resources = false, mission = true)
+
+    private fun capture(resources: Boolean, mission: Boolean = false) {
+        val names = if (mission) listOf("06-relay.png", "07-foundry.png")
+            else if (resources) listOf("04-resources.png", "05-scaled.png") else compatibilityNames
         val root = repoRoot()
         val captureDir = System.getenv("RTS_MOD_CAPTURE_DIR")?.let { Paths.get(it) }
             ?: root.resolve("Engine/pc/build/mod-visual")
         val source = System.getenv("RTS_ORIGINAL_ASSETS")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
+        val rejected = if (mission) System.getenv("RTS_REJECTED_MOD_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+            ?.takeIf { Files.isDirectory(it) }?.let { dir ->
+                Files.list(dir).use { stream ->
+                    stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".rwmod", true) }
+                        .sorted().iterator().asSequence().toList()
+                }
+            }.orEmpty() else emptyList()
         val savedLang = UiStrings.currentLanguage
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
@@ -157,8 +168,8 @@ class ModCompatibilityVisualTest {
                     diagnosticsDirectory = fixture.root.resolve("diagnostics"),
                 )
 
-                val width = if (resources) 960 else 1280
-                val height = 720
+                val width = if (mission) 1440 else if (resources) 960 else 1280
+                val height = if (mission) 960 else 720
                 val cfg = Lwjgl3ApplicationConfiguration().apply {
                     setTitle("Mod compatibility")
                     setWindowedMode(width, height)
@@ -171,6 +182,8 @@ class ModCompatibilityVisualTest {
                     object : ApplicationAdapter() {
                         private var step = 0
                         private var settleFrames = 0
+                        private var importIndex = 0
+                        private var deadline = 0L
 
                         override fun create() {
                             try {
@@ -200,6 +213,102 @@ class ModCompatibilityVisualTest {
                                 }
                                 val lobby = screen.skirmishLobbyScreen
                                 val modal = lobby.moreSettingsModal
+                                if (mission) {
+                                    val bundle = root.resolve("SimulationTest/public/inputs/mod-mission/relay.rwmod")
+                                    when (step) {
+                                        0 -> {
+                                            screen.appShell.push(OutGameRoute.SETTINGS)
+                                            screen.settingsScreen.selectCategory(SettingsCategory.CONTENT_PACKS)
+                                        }
+                                        1 -> {
+                                            val file = rejected.getOrNull(importIndex) ?: bundle
+                                            screen.receiveExternalFile { desktopDocument(file) }
+                                            deadline = System.nanoTime() + 180_000_000_000L
+                                        }
+                                        2 -> {
+                                            val status = screen.imports.status
+                                            if (status == "wait") {
+                                                check(System.nanoTime() < deadline) { "Import timeout at index $importIndex" }
+                                                Thread.sleep(8)
+                                                settleFrames = 0
+                                                return
+                                            }
+                                            if (importIndex < rejected.size) {
+                                                check(status == "failed") { "Unexpected import status $status at index $importIndex" }
+                                                check(store.effective.knownContentPackPaths.keys.none { it.startsWith("mod:") })
+                                                check(screen.inGameScreen.session == null)
+                                                importIndex++
+                                                savePng(captureDir.resolve("rejected-$importIndex.png"), width, height)
+                                                println("rejected index=$importIndex status=$status active=none")
+                                                step = 1
+                                                settleFrames = 0
+                                                return
+                                            }
+                                            check(status == "CONTENT") { "Import status $status" }
+                                            val id = store.effective.knownContentPackPaths.keys.single { it.startsWith("mod:") }
+                                            screen.packSettings.setSettingsContentPackEnabled(id, true)
+                                        }
+                                        3 -> {
+                                            if (screen.imports.status != null) {
+                                                Thread.sleep(8)
+                                                return
+                                            }
+                                            checkNotNull(screen.packState.composition) { screen.packState.lastReport?.issues.toString() }
+                                            screen.appShell.handleBackKey(requireMainMenuExitConfirm = false)
+                                            screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
+                                            screen.appShell.popToOrPush(OutGameRoute.SKIRMISH_LOBBY)
+                                            val relay = OutGameMapCatalog.entries(originalDirectory = null, userMapsDirectory = null)
+                                                .single { it.id.startsWith("modmap:") && it.id.endsWith("relay.tmx") }
+                                            screen.markLobbyExplicitMapChosenForTest(relay)
+                                            lobby.syncControlsFromState()
+                                        }
+                                        4 -> {
+                                            val state = lobby.lobbyState
+                                            while (state.seats.size > 2) check(state.removeOrKickSeat(state.seats.lastIndex))
+                                            state.assignSeatAiDifficulty(1, SkirmishAiDifficulty.IDLE)
+                                            state.applyFreeForAllTeams()
+                                            screen.launchCoordinator.launchFromSkirmishLobby(state.buildLaunchConfig(31L))
+                                        }
+                                        else -> {
+                                            val active = screen.inGameScreen.session
+                                            if (active?.isOpen != true) {
+                                                check(screen.launchCoordinator.loadError == null) { screen.launchCoordinator.loadError.toString() }
+                                                Thread.sleep(8)
+                                                return
+                                            }
+                                            val projection = checkNotNull(screen.inGameScreen.graphics).projection
+                                            val center = com.rustedwarfare.reforge.core.sim.Position(480.0, 320.0)
+                                            val dock = active.observation.units.first { it.typeId == "dock" && it.ownerPlayerId == active.localPlayerId }
+                                            when (step) {
+                                                5 -> {
+                                                    check(active.observation.units.count { it.typeId == "lance" } >= 5)
+                                                    projection.setCamera(center, 1.8)
+                                                }
+                                                6 -> {
+                                                    if (active.observation.stepIndex < 66) return
+                                                    check(active.observation.customResources.any { it.name == "ore" })
+                                                    val hud = screen.inGameScreen.hudOverlay
+                                                    val objective = hud.screenTextOverlay.lastPlacedRectsForTest.values.single()
+                                                    check(objective.y + objective.height <= hud.layout.systemBarRect.y - 32f)
+                                                    check(active.observation.worldTexts.single().spans.single().text == "RELAY  01")
+                                                    savePng(captureDir.resolve(names[0]), width, height)
+                                                    active.select(dock.position)
+                                                    check(dock.unitId in active.selectedIds && "lance" in dock.buildGates)
+                                                    projection.setCamera(com.rustedwarfare.reforge.core.sim.Position(350.0, 320.0), 1.4)
+                                                }
+                                                7 -> {
+                                                    check(dock.unitId in active.selectedIds)
+                                                    savePng(captureDir.resolve(names[1]), width, height)
+                                                    println("visuals=${screen.currentVisualSelectionForTest} gates=${dock.buildGates}")
+                                                    Gdx.app.exit()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    step++
+                                    settleFrames = 0
+                                    return
+                                }
                                 when (step) {
                                     0 -> {
                                         screen.appShell.push(OutGameRoute.SETTINGS)

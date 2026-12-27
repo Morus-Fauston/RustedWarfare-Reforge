@@ -190,6 +190,7 @@
       "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.MatchSaveRepositoryTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.EngP039006MultiWorldSaveAndReplayContinuityTest",
+      "com.rustedwarfare.reforge.core.sim.checkpoint.ModMissionTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.EngP041010CrossProcessFullFeatureContinuityTest",
       "com.rustedwarfare.reforge.core.sim.checkpoint.EngP041011TransferZoneAndOpeningStepContinuityTest",
       "com.rustedwarfare.reforge.core.ai.AiCohortCommandTest",

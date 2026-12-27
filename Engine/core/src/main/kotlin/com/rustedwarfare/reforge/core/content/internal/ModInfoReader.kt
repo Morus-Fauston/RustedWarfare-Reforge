@@ -14,10 +14,11 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
     private val manifest = root.resolve("mod-info.txt")
     private val exclusive = "whenUsingUnitsFromThisMod_playExclusively"
     private val allowed = mapOf(
-        "mod" to setOf("title", "description", "thumbnail", "minVersion"),
+        "mod" to setOf("title", "description", "thumbnail", "minVersion", "tags"),
         "music" to setOf("sourceFolder", exclusive),
-        "maps" to setOf("sourceFolder", "includeMaps"),
+        "maps" to setOf("sourceFolder", "includeMaps", "addExtraMapsForPath"),
     )
+    private var tagsLine: Int? = null
     private val values = mutableMapOf<Pair<String, String>, String>()
     private val files = sortedMapOf<String, Path>()
     var info: ModInfo? = null
@@ -37,6 +38,7 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
                 if (section !in allowed || !sections.add(section)) invalid(section, null, "Invalid section at line ${index + 1}")
             } else {
                 val key = line.substringBefore(':').trim()
+                if (section == "mod" && key == "tags") tagsLine = index + 1
                 val value = line.substringAfter(':', "").trim()
                 if (key !in allowed[section].orEmpty() || ':' !in line || values.put(section to key, value) != null)
                     invalid(section, key, "Unknown, duplicate or invalid field at line ${index + 1}")
@@ -55,7 +57,11 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
 
     private fun folder(section: String, extension: String, fallback: String? = null): List<Path> {
         val dir = values[section to "sourceFolder"] ?: fallback ?: return emptyList()
-        val prefix = dir.removeSuffix("/") + "/"
+        val folder = dir.removePrefix("/").removeSuffix("/")
+        if (folder.split('/').any { it.isBlank() || it == "." || it == ".." || ':' in it || '\\' in it }) {
+            invalid(section, "sourceFolder", "Expected package-relative directory")
+        }
+        val prefix = "$folder/"
         val entries = files.filterKeys { it.startsWith(prefix) && it.endsWith(extension, true) }.values.toList()
         if (entries.isEmpty()) invalid(section, "sourceFolder", "No matching $extension files in declared folder")
         return Collections.unmodifiableList(entries)
@@ -100,6 +106,8 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
             else files.keys.filter { it.endsWith(".ini", true) }.joinToString("\u0000")
         val title = values["mod" to "title"] ?: packageName.substringBefore('\u0000')
         val id = "mod:m" + contentSourceIdentity(manifest, packageName.lowercase().toByteArray()).sha256.take(24)
+        session.packId = id
+        tagsLine?.let { session.degrade(manifest, "mod", "tags", it, "Optional catalog tags are not indexed") }
         val thumbnail = values["mod" to "thumbnail"]?.let { name ->
             val image = files[name] ?: invalid("mod", "thumbnail", "Missing thumbnail")
             try {
@@ -109,8 +117,9 @@ internal class ModInfoReader(private val session: ContentPackReadSession) {
             }
             image
         }
-        val maps = if (flag("maps", "includeMaps", true))
-            folder("maps", ".tmx", if ("maps" to "includeMaps" in values) "maps" else null) else emptyList()
+        val includePath = flag("maps", "addExtraMapsForPath", true)
+        val maps = if (flag("maps", "includeMaps", true) && includePath)
+            folder("maps", ".tmx", if ("maps" to "includeMaps" in values || "maps" to "addExtraMapsForPath" in values) "maps" else null) else emptyList()
         for (map in maps) {
             val first = session.readUtf8(map).text.removePrefix("\uFEFF").trimStart()
             if (!first.startsWith('<')) reject(ContentErrorCode.MALFORMED_SYNTAX, map, "maps", "sourceFolder",

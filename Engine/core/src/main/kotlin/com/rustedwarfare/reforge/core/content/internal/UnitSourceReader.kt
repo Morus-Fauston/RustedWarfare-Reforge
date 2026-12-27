@@ -242,6 +242,29 @@ internal class UnitSourceReader(
         }
     }
 
+    // Native display-only switches. Never discard a binding, reference or unrecognized value as decoration.
+    private fun optionalDisplayField(section: String, key: String, value: String): Boolean {
+        val toggle = value == "true" || value == "false"
+        return when {
+            section == "core" -> key == "showInEditor" && toggle
+            section == "graphics" -> key in setOf("showQueueBar", "showTransportBar", "icon_zoomed_out_neverShow",
+                "disableLowHpFire", "disableLowHpSmoke", "teamColorsOnTurret", "animation_idle_pingPong",
+                "animation_moving_pingPong") && toggle
+            section.startsWith("effect_") && section.length > 7 -> when (key) {
+                "atmospheric", "alwayStartDirAtZero" -> toggle
+                "priority" -> value in setOf("verylow", "low", "high", "veryhigh", "critical")
+                "dirOffsetRandom", "hOffset" -> value.toFloatOrNull()?.isFinite() == true
+                else -> false
+            }
+            section.startsWith("decal_") && section.length > 6 -> when (key) {
+                "alwayStartDirAtZero" -> toggle
+                "hOffset" -> value.toFloatOrNull()?.isFinite() == true
+                else -> false
+            }
+            else -> false
+        }
+    }
+
     private fun readDocument(path: Path, text: (Path) -> String, massTemplate: Boolean): Input {
         preRead(path)
         val sections = linkedMapOf<String, MutableMap<String, String>>()
@@ -289,7 +312,8 @@ internal class UnitSourceReader(
                         val key = line.substring(0, colon).trim()
                         if (readSession != null && (current in comments ||
                                 current == "graphics" && key in setOf("showEnergyBar", "showHealthBar") ||
-                                current == "core" && key == "editorDescription")) {
+                                current == "core" && key == "editorDescription" ||
+                                readSession.nativeMod && optionalDisplayField(current, key, line.substring(colon + 1).trim()))) {
                             if (!ignored.add(current to key))
                                 reject(ContentErrorCode.MALFORMED_SYNTAX, path, current, key, reason = "Duplicate field at line ${index + 1}")
                             readSession.degrade(path, current, key, index + 1,
@@ -360,9 +384,10 @@ internal class UnitSourceReader(
             val inheritedItems = mutableSetOf<String>()
             val parentExclusions = excluded + input.removedWeapons + input.removedAbilities
             for (name in input.parents.asReversed()) {
-                if (name.isBlank() || name.contains("..") || name.startsWith("ROOT:") || name.startsWith("CORE:"))
+                val rooted = readSession?.resolveNativeRoot(source, name, "core", "copyFrom")
+                if (rooted == null && (name.isBlank() || name.contains("..") || name.startsWith("ROOT:") || name.startsWith("CORE:")))
                     referenceFailure(name, "Unsupported parent path", ContentErrorCode.UNSUPPORTED_FEATURE)
-                val parent = try { source.parent.resolve(name).toAbsolutePath().normalize() }
+                val parent = rooted ?: try { source.parent.resolve(name).toAbsolutePath().normalize() }
                     catch (failure: InvalidPathException) { referenceFailure(name, "Invalid parent path") }
                 val actual = try { parent.toRealPath() }
                     catch (failure: IOException) { referenceFailure(name, "Cannot resolve parent $parent: ${failure.message}") }

@@ -92,7 +92,9 @@ internal class LegacyObjects(private val path: Path) {
                 "point", "" -> MapObjectKind.WAYPOINT
                 else -> MapObjectKind.REGION
             }
-            val obj = MapObjectDefinition(uid, name, objectKind, shape = shape)
+            // Only the trigger publishes the label. Suppress the static fallback to the generated target name.
+            val props = if (objectKind == MapObjectKind.TEXT) mapOf("text" to MapObjectPropValue.StringValue("")) else emptyMap()
+            val obj = MapObjectDefinition(uid, name, objectKind, shape = shape, props = props)
             objects += obj
             nodes += LegacyNode(uid, id, kind, p, obj)
         }

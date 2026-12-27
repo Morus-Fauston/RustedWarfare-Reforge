@@ -94,7 +94,8 @@ internal class CoreUnitSectionReader(
         }
         val originPath = loaded.origins[s to key]?.path ?: path
         return try {
-            val resolved = resolveReference(originPath, raw, s, key)
+            val resolved = ContentPackReadSession.current()?.resolveNativeRoot(originPath, raw, s, key)
+                ?: resolveReference(originPath, raw, s, key)
             readPngMetadataInSession(resolved, validatePath, allowIndexed = true, allowGrayAlpha = true)
             resolved
         } catch (failure: ContentReadException) {

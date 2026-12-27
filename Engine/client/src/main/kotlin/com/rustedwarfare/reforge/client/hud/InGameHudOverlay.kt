@@ -796,7 +796,7 @@ internal class InGameHudOverlay(
             screenTextOverlay.draw(
                 batch, white, bodyFont(), bold, themeProvider.currentTheme(),
                 stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, bannerOffset, parentAlpha,
-                topLeftMaxTopY = topLeftClearanceY,
+                topLeftMaxTopY = if (snap.resources.isEmpty()) topLeftClearanceY else minOf(economyBottom, topLeftClearanceY ?: economyBottom),
             )
         }
 

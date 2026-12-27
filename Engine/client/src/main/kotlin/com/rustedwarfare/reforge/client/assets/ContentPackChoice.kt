@@ -68,7 +68,7 @@ internal fun contentPackVisuals(visuals: PreparedVisualAssets, choice: ContentPa
     val prior = visuals.resolvedImages ?: return rebound.withContentBinding(choice)
     val base = prior.layers.last()
     val contentOnly = PreparedVisualAssets(VisualAssetSelection(), "content-image-base", sourceIdentity, images, emptyMap(), ::verifyContent)
-    val additions = ResourceImagePreparation.baseLayer(contentOnly, BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER))
+    val additions = ResourceImagePreparation.contentLayer(contentOnly, BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER), choice)
     val sources = linkedMapOf<Path, ContentSourceIdentity>()
     for (source in base.sources + choice.content.sources) {
         val previous = sources.putIfAbsent(source.path, source)

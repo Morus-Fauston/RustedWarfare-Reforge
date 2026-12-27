@@ -53,6 +53,13 @@ internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, al
     allowRgb: Boolean = false): PngMetadata =
     readDecodedPngMetadata(bytes, allowIndexed, allowGrayAlpha, allowRgb).toMetadata()
 
+private fun DataInputStream.hasSpriteTrailer(): Boolean {
+    if (available() !in 18..96) return false
+    val data = ByteArray(available())
+    readFully(data)
+    return Regex("""\|\d+\|\d+\|\d+\|i\d+[\x01-\x1f]n\d+w\d+h\d+sprite[\x01-\x1f]""").matches(String(data, Charsets.US_ASCII))
+}
+
 internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
     allowRgb: Boolean = false, headerOnly: Boolean = false): DecodedPngMetadata {
     if (bytes.hasJpegSignature()) return jpegHeader(bytes)
@@ -74,9 +81,10 @@ internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = fa
                 DataInputStream(ByteArrayInputStream(data)).use { h ->
                     width = h.readInt(); height = h.readInt()
                     val depth = h.readUnsignedByte(); colorType = h.readUnsignedByte()
-                    require(width > 0 && height > 0 && depth == 8 &&
+                    require(width > 0 && height > 0 && (depth == 8 || headerOnly && colorType == 3 && depth in listOf(1, 2, 4)) &&
                         (colorType == 6 || allowIndexed && colorType == 3 || allowGrayAlpha && colorType == 4 || allowRgb && colorType == 2) &&
-                        h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0) { "Expected noninterlaced RGBA8" }
+                        h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0 &&
+                        h.readUnsignedByte() <= (if (headerOnly) 1 else 0)) { "Unsupported PNG header" }
                 }
             } else require(name != "IHDR") { "Duplicate PNG header" }
             when (name) {
@@ -89,7 +97,8 @@ internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = fa
                     require(colorType != 3 || paletteEntries > 0) { "PNG missing palette" }
                     compressed.write(data)
                 }
-                "IEND" -> { require(length == 0 && input.available() == 0); ended = true }
+                "IEND" -> { require(length == 0 && (input.available() == 0 || headerOnly && input.hasSpriteTrailer())) { "PNG trailer" }
+                    ended = true }
             }
             if (ended) break
         }

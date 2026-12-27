@@ -92,6 +92,24 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
         return normalized
     }
 
+    fun resolveNativeRoot(source: Path, name: String, section: String, key: String): Path? {
+        if (!nativeMod || !name.startsWith("ROOT:")) return null
+        val relative = name.removePrefix("ROOT:").replace('\\', '/').removePrefix("/")
+        val target = try {
+            val parts = relative.split('/')
+            require(parts.size <= 24)
+            parts.forEach(ManagedArchive::checkName)
+            root.resolve(relative)
+        } catch (_: IllegalArgumentException) {
+            reject(ContentErrorCode.BAD_REFERENCE, source, section, key, name, "Invalid package-relative path")
+        }
+        return try {
+            requireOrdinary(target)
+        } catch (_: java.io.IOException) {
+            reject(ContentErrorCode.BAD_REFERENCE, source, section, key, name, "Missing package-relative file")
+        }
+    }
+
     fun readPng(
         file: Path,
         allowIndexed: Boolean = true,
@@ -108,7 +126,10 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
         val identity = contentSourceIdentity(normalized, bytes)
         val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = nativeMod)
         val extension = normalized.fileName.toString().substringAfterLast('.').lowercase()
-        require((decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) { "Image type mismatch" }
+        // Native mods may use a PNG suffix for a JPEG. The runtime decodes by signature.
+        require(nativeMod && extension == "png" || (decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) {
+            "Image type mismatch"
+        }
         pngDecodeCount++
         val cached = CachedPng(identity, decoded)
         pngCache[normalized] = cached

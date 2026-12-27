@@ -32,6 +32,28 @@ class ManagedFileImportTest {
             ExternalDocument(name, { bytes.inputStream() }, image?.let { { it.inputStream() } }),
         )
 
+    @Test fun nativeSpriteTrailerOnBoundImageSurvivesClientComposition() {
+        val sprite = png + "|1|10|2|i1\u0002n1w12h10sprite\u000e".toByteArray()
+        val files = mapOf(
+            "mod-info.txt" to "[mod]\ntitle: Foxtrot".toByteArray(),
+            "fox.ini" to "[core]\nname: fox\nmaxHp: 180\nradius: 8\nmass: 250\n[graphics]\nimage: fox.png".toByteArray(),
+            "fox.png" to sprite,
+        )
+        assertFails { com.rustedwarfare.reforge.core.content.PngImages.inspect(sprite) }
+        assertFails { receive("invalid.rwmod", archive(files + ("fox.png" to png + "bad".toByteArray()))) }
+        val entry = receive("fox.rwmod", archive(files))
+        val report = com.rustedwarfare.reforge.core.content.ContentLoader.diagnoseContentPacks(listOf(entry.file))
+        val choice = ContentPackChoice(assertNotNull(report.content), "fox")
+        val empty = PreparedVisualAssets(VisualAssetSelection(), "test", "test", emptyMap(), emptyMap())
+        val prepared = BundledVisualPipeline.composeBaseLayer(empty, choice)
+        assertEquals(entry.file.parent.resolve("fox.png"), prepared.baseImages.images.values.single().path)
+        prepared.base.verifyForPublication()
+        val resolved = empty.withResourceImages(ResourceImageComposer.compose(prepared.builtinImages, emptyList()))
+        val rebound = ContentPackChoice.visuals(resolved, choice)
+        assertTrue(rebound.isBoundTo(choice))
+        rebound.verifyForPublication()
+    }
+
     @Test fun importsBothPackKindsAndNeverMutatesTheLastGoodCopy() {
         val content = fixtures.resolve("authored-roles/package")
         val good = archive(Files.walk(content).use { files ->

@@ -136,4 +136,143 @@ class ModArchiveTest {
             root.toFile().deleteRecursively()
         }
     }
+
+    @Test fun zeroedLocalHeaderStillNeedsIntactPayloadAndExactBounds() {
+        val root = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val bytes = archive(root, "mod-info.txt", 0)
+            val end = central(bytes)
+            val compressed = bytes.getInt(end + 20)
+            val payload = 30 + bytes.getShort(26) + bytes.getShort(28)
+            java.util.Arrays.fill(bytes.array(), 0, payload, 0.toByte())
+            assertEquals("[mod]\ntitle: Fleet", Files.readString(extract(root, bytes)))
+            java.util.Arrays.fill(bytes.array(), payload, payload + compressed, 0.toByte())
+            assertFails { extract(root, bytes) }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun editorAndDecorationHintsAreTypedAndDiagnosedOnlyInTheirOwnSections() {
+        val dir = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val manifest = extract(dir, archive(dir, "mod-info.txt", 1))
+            val path = manifest.parent.resolve("scout.ini")
+            val source = Files.readString(path).replace("name:", "showInEditor: false\nname:") +
+                "\nshowQueueBar: false\n[effect_flash]\nlife: 12\npriority: high\natmospheric: true\ndirOffsetRandom: 90"
+            fun report(data: String): PackReport {
+                Files.writeString(path, data)
+                return ContentLoader.diagnoseContentPacks(listOf(manifest))
+            }
+            val amber = report(source)
+            assertEquals(PackCompatibility.PLAYABLE_DEGRADED, amber.compatibility, amber.issues.toString())
+            assertEquals(setOf("showInEditor", "showQueueBar", "priority", "atmospheric", "dirOffsetRandom"),
+                amber.issues.map { it.field }.toSet())
+            for (bad in listOf("showInEditor: 1", "showQueueBar: later", "priority: unknown", "atmospheric: 0",
+                "dirOffsetRandom: NaN", "dirOffsetRandom: 1e999")) {
+                val change = source.replace(Regex(bad.substringBefore(':') + ": .*"), bad)
+                assertNull(report(change).content, bad)
+            }
+            assertNull(report(source + "\n[projectile_main]\ndirectDamage: 10\npriority: high").content)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun nativeRootResolvesTemplatesAndSpritesWithoutLeavingTheManagedTree() {
+        val dir = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val root = Files.createDirectory(dir.resolve("root"))
+            val sub = Files.createDirectory(root.resolve("units"))
+            val sprite = root.resolve("icon.png")
+            val image = java.awt.image.BufferedImage(12, 10, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            check(javax.imageio.ImageIO.write(image, "png", sprite.toFile()))
+            Files.writeString(root.resolve("base.template"), "[core]\nmass: 90\nmaxHp: 80\nradius: 6")
+            val unit = sub.resolve("unit.ini")
+            fun audit(parent: String, body: String) = run {
+                Files.writeString(unit, "[core]\nname: lance\ncopyFrom: $parent\n[graphics]\nimage: $body")
+                ContentLoader.diagnoseContentPacks(listOf(root))
+            }
+            val report = audit("ROOT:base.template", "ROOT:/icon.png")
+            val pack = assertNotNull(report.content, report.issues.toString()).packages.single()
+            assertEquals(sprite, pack.units.getValue("lance").imagePath)
+            assertEquals(6.0, pack.units.getValue("lance").radius)
+            Files.copy(root.resolve("base.template"), sub.resolve("base.template"))
+            assertNotNull(audit("ROOT:units\\base.template", "ROOT:\\icon.png").content)
+            Files.copy(sprite, dir.resolve("icon.png"))
+            Files.copy(root.resolve("base.template"), dir.resolve("base.template"))
+            for (invalid in listOf("ROOT:../", "ROOT://", "ROOT:C:/", "ROOT:\\\\", "ROOT:\\..\\", "CORE:")) {
+                assertNull(audit(invalid + "base.template", "ROOT:icon.png").content)
+                assertNull(audit("ROOT:/base.template", invalid + "icon.png").content)
+            }
+            assertNull(audit("ROOT:units/unit.ini", "ROOT:icon.png").content)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun nativeImagesUseTheValidatedEncodingAndBoundedSpriteMetadata() {
+        val dir = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val manifest = extract(dir, archive(dir, "mod-info.txt", 1))
+            val png = manifest.parent.resolve("icon.png")
+            Files.copy(manifest.parent.resolve("hull.jpg"), png)
+            fun audit() = ContentLoader.diagnoseContentPacks(listOf(manifest))
+            assertNotNull(audit().content)
+            val image = java.awt.image.BufferedImage(12, 10, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            check(javax.imageio.ImageIO.write(image, "png", png.toFile()))
+            val base = Files.readAllBytes(png)
+            Files.write(png, base + "|1|10|2|i1\u0002n1w12h10sprite\u000e".toByteArray())
+            assertNotNull(audit().content)
+            Files.write(png, base + "bad".toByteArray())
+            assertNull(audit().content)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun emptyStoredFolderCanDeclareAnAbsentDeflateMarkerOnlyAtNextHeader() {
+        val dir = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val stream = java.io.ByteArrayOutputStream()
+            ZipOutputStream(stream).use { zip ->
+                zip.putNextEntry(ZipEntry("folder/").apply { method = ZipEntry.STORED; size = 0; crc = 0 })
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("mod-info.txt"))
+                zip.write("[mod]\ntitle: Fleet".toByteArray())
+                zip.closeEntry()
+            }
+            val bytes = ByteBuffer.wrap(stream.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+            bytes.putInt(central(bytes) + 20, 2)
+            assertTrue(Files.isDirectory(extract(dir, bytes).parent.resolve("folder")))
+            bytes.putInt(central(bytes) + 20, 3)
+            assertFails { extract(dir, bytes) }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun metadataMusicAndAdditionalMapsStayInsidePackage() {
+        val root = Files.createTempDirectory("archive").toRealPath()
+        try {
+            val manifest = extract(root, archive(root, "mod-info.txt", 1))
+            val dir = manifest.parent
+            Files.write(Files.createDirectory(dir.resolve("audio")).resolve("one.ogg"), byteArrayOf(1))
+            Files.writeString(Files.createDirectory(dir.resolve("maps")).resolve("one.tmx"), "<map/>")
+            val info = "[mod]\ntitle: Fleet\ntags: science\n[music]\nsourceFolder: /audio/\n[maps]\nsourceFolder: maps/\naddExtraMapsForPath: true"
+            Files.writeString(manifest, info)
+            val report = ContentLoader.diagnoseContentPacks(listOf(dir))
+            assertEquals(PackCompatibility.PLAYABLE_DEGRADED, report.compatibility, report.issues.toString())
+            val metadata = assertNotNull(assertNotNull(report.content).packages.single().modInfo)
+            assertEquals(1, metadata.maps.size)
+            assertEquals(1, metadata.tracks.size)
+            Files.writeString(manifest, info.replace("sourceFolder: maps/\n", ""))
+            val inferred = ContentLoader.diagnoseContentPacks(listOf(dir))
+            assertEquals(metadata.maps, assertNotNull(inferred.content).packages.single().modInfo?.maps)
+            Files.writeString(manifest, info.replace("/audio/", "/../audio/"))
+            assertNull(ContentLoader.diagnoseContentPacks(listOf(dir)).content)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 }
