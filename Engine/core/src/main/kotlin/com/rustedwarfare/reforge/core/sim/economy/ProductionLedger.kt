@@ -196,8 +196,8 @@ internal class ProductionLedger(
     private fun work(factoryId: String): List<PendingFactoryWork> = queues[factoryId].orEmpty()
     /** Classification projections never determine advancement order. */
     fun queue(factoryId: String): List<PendingProduction> = immutable(work(factoryId).filterIsInstance<PendingProduction>())
-    fun queuedUnitCount(owner: String): Int = queues.entries.sumOf { (factoryId, items) ->
-        if (factories.getValue(factoryId).ownerPlayerId == owner) items.count { it is PendingProduction } else 0
+    fun queuedUnitCount(owner: String, counted: (String) -> Boolean = { true }): Int = queues.entries.sumOf { (factoryId, items) ->
+        if (factories.getValue(factoryId).ownerPlayerId == owner) items.count { it is PendingProduction && counted(it.typeId) } else 0
     }
     fun upgradeQueue(factoryId: String): List<PendingUpgrade> = immutable(work(factoryId).filterIsInstance<PendingUpgrade>())
     fun upgradeAtHead(factoryId: String): Boolean = work(factoryId).firstOrNull() is PendingUpgrade
@@ -362,6 +362,13 @@ internal class ProductionLedger(
         val balance = checkNotNull(integerBalances).getValue(owner)
         if (balance < credits) return null
         return withUpdatedIntegerBalance(owner, Math.subtractExact(balance, credits))
+    }
+
+    fun setModCredits(owner: String, amount: Double): ProductionLedger {
+        require(amount.isFinite())
+        if (owner !in balances) return this
+        val next = amount.coerceIn(0.0, if (incomeEnabled) INCOME_LIMIT else MAX_EXACT_DOUBLE_INTEGER.toDouble())
+        return if (preciseBalances != null) withUpdatedPreciseBalance(owner, next) else withUpdatedIntegerBalance(owner, next.toLong())
     }
 
     fun refund(owner: String, credits: Long): ProductionLedger {

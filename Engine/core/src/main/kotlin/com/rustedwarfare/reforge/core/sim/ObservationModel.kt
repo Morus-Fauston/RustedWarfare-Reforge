@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim
+import com.rustedwarfare.reforge.core.content.MovementType
 
 import com.rustedwarfare.reforge.core.navigation.*
 import java.util.Collections
@@ -212,7 +213,9 @@ data class AttachmentOverview(val selectedSlot: Int?, val slots: List<Attachment
 
 data class EnergyObservation(val current: Float, val maximum: Float, val recharging: Boolean)
 data class UnitActionObservation(val name: String, val queueIndex: Int?, val progress: Float?,
-    val cooldownRemaining: Int, val available: Boolean)
+    val cooldownRemaining: Int, val available: Boolean,
+    val lockMessage: String? = null, val groundTargeted: Boolean = false, val terrain: MovementType? = null,
+    val modAction: Boolean = false, val cancellable: Boolean = false, val title: String? = null)
 data class QueuedUnitActionObservation(val name: String, val progress: Float, val target: Position?)
 data class UnitActionsObservation(val actions: List<UnitActionObservation>, val automaticCooldown: Float,
     val stockpile: Int? = null, val queue: List<QueuedUnitActionObservation> = emptyList(),

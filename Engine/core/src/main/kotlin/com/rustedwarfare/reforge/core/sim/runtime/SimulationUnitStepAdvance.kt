@@ -78,6 +78,18 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             unit.factoryExitPhasing = false
             return
         }
+        unit.headTask?.let { task ->
+            task.remainingModTime?.let { left ->
+                if (left > step.delta) unit.taskQueue = unit.taskQueue.replaceHead(task.copy(remainingModTime = left - step.delta))
+                else {
+                    unit.taskQueue = unit.taskQueue.pop()
+                    unit.attackCommand = null
+                    unit.cancelRoute(clearRequested = true)
+                    context.currentStepState.movePlanning.cancel(unit.unitId)
+                    context.currentStepState.pendingFlowStart.remove(unit.unitId)
+                }
+            }
+        }
         val mvTypeForPhasing = UnitLocomotion.movement(unit).type
         if (unit.factoryExitPhasing && (buildingChangedForPhasing || unit.reclaimed ||
                 unit.definition.building != null ||

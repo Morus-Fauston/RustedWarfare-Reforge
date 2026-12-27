@@ -37,6 +37,13 @@ class ModBuildMenuTest {
         val seat = try { ctx.observePlayer(ctx.world,"p1") } finally { ctx.close() }
         val menu = ActionCatalogue(defs)
         val selected = menu.menu(seat,setOf(w.unitId),w.unitId,true,false,mapOf(w.unitId to w))
+        val actionsForProbe = UnitActionsObservation(listOf(
+            UnitActionObservation("strike",null,null,0,true,groundTargeted=true,modAction=true,title="Strike"),
+            UnitActionObservation("locked",null,null,0,false,lockMessage="Requires backup",modAction=true)),0f)
+        val actor = w.copy(unitActions=actionsForProbe)
+        val custom = menu.menu(seat,setOf(w.unitId),w.unitId,true,false,mapOf(w.unitId to actor)).unitActions
+        assertTrue(custom.single { it.name == "strike" }.groundTargeted)
+        assertEquals("Requires backup",custom.single { it.name == "locked" }.tooltip)
         val global = BlueprintPlanningModel.globalBuildCatalog(listOf(w),emptySet(),"p1",defs) { it }
         for (items in listOf(selected.construction,global)) {
             assertEquals(ids.slice(1..2),items.take(2).map { it.typeId })

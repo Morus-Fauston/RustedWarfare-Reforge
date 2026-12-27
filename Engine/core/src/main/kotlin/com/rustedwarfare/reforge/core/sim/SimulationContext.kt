@@ -721,7 +721,7 @@ class SimulationContext internal constructor(
             ProductionLedger.initial(
                 economy.initialBalances,
                 emptyMap(),
-                incomeEnabled = nextScenario.unitDefinitions.values.any { it.income != null },
+                incomeEnabled = nextScenario.unitDefinitions.values.any { it.income != null || it.modActions != null },
                 maintenanceEnabled = nextScenario.maintenanceContract != null ||
                     nextScenario.unitDefinitions.values.any { it.maintenance != null },
             )

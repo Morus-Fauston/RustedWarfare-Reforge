@@ -42,6 +42,7 @@
       "com.rustedwarfare.reforge.core.sim.ProductionIdentityTest",
       "com.rustedwarfare.reforge.core.sim.ModCombatTest",
       "com.rustedwarfare.reforge.core.sim.ModActionTest",
+      "com.rustedwarfare.reforge.core.sim.ModLifeTest",
       "com.rustedwarfare.reforge.core.sim.ProductionLedgerTest",
       "com.rustedwarfare.reforge.core.sim.ProductionTransactionTest",
       "com.rustedwarfare.reforge.core.sim.S4ProjectileCandidateTest",

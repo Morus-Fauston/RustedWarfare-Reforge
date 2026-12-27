@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.content
 
 internal sealed class LogicNode(val type: LogicType) {
     class Constant(type: LogicType, val value: Any?) : LogicNode(type)
+    class Call(type: LogicType, val key: String, val args: List<LogicNode>, val receiver: LogicNode?) : LogicNode(type)
     class Operation(type: LogicType, val op: String, val left: LogicNode, val right: LogicNode? = null) : LogicNode(type)
     class Property(type: LogicType, val receiver: LogicNode?, val key: String, val member: String = "",
         val args: Map<String, String> = emptyMap()) : LogicNode(type)

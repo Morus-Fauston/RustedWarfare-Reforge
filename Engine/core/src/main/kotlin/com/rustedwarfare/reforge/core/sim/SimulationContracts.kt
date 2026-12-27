@@ -399,6 +399,7 @@ data class UnitTask(
     internal val rallyTimeoutSteps: Long? = null,
     internal val formationTargetHeading: Double? = null,
     internal val rallyApproachLinkId: String? = null,
+    internal val remainingModTime: Double? = null,
 ) {
     /**
      * Returns the snapped placement center for a queued [UnitTaskKind.BUILD] order so client

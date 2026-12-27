@@ -65,6 +65,16 @@ internal fun StateWriter.writeEntities(state: StepState) {
         string(id); string(paid.owner); string(paid.workerId); string(paid.workerType); long(paid.credits)
     }
     stream.list(state.units.values) { writeMutableUnit(it) }
+    stream.map(state.slots.attached().filterValues { it.progress != ModProgress() }) { id, overlay ->
+        string(id)
+        val progress = overlay.progress
+        int(progress.flags)
+        double(progress.ammo)
+        double(progress.age)
+        double(progress.memoryTime)
+        double(progress.generationTime)
+        optional(progress.previousForm) { string(it) }
+    }
     stream.list(state.projectiles) { projectile(it) }
     stream.map(state.activeBeamsBySource) { source, beams ->
         string(source)
@@ -84,6 +94,12 @@ internal fun StateReader.readEntities(state: StepState) {
     val ordered = stream.list { readMutableUnit() }
     state.units = ordered.associateByTo(linkedMapOf()) { it.unitId }
     require(ordered.size == state.units.size)
+    state.slots.stageProgress(stream.map {
+        val id = string()
+        require(state.units.getValue(id).alive && !state.units.getValue(id).reclaimed)
+        fun clock() = double().also { require(it.isFinite() && it >= 0.0) }
+        id to ModProgress(int(), clock(), clock(), clock(), clock(), optional { string().also { require(it in definitions) } })
+    })
     state.projectiles = stream.list { projectile() }.toMutableList()
     state.activeBeamsBySource = stream.map {
         string() to map { string() to projectile() }.toMap(OrderedIdTable())

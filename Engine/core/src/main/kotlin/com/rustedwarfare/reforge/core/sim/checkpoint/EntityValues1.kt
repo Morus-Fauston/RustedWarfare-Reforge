@@ -302,6 +302,7 @@ internal fun StateWriter.writeUnitTask(value: UnitTask) {
     optional(value.rallyTimeoutSteps) { item -> stream.long(item) }
     optional(value.formationTargetHeading) { item -> stream.double(item) }
     optional(value.rallyApproachLinkId) { item -> stream.string(item) }
+    optional(value.remainingModTime) { item -> stream.double(item) }
 }
 
 internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
@@ -327,6 +328,7 @@ internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
     rallyTimeoutSteps = optional { stream.long() },
     formationTargetHeading = optional { stream.double() },
     rallyApproachLinkId = optional { stream.string() },
+    remainingModTime = optional { stream.double().also { require(it.isFinite() && it >= 0) } },
 )
 
 internal fun StateWriter.writeTemporaryVision(value: TemporaryVision) {

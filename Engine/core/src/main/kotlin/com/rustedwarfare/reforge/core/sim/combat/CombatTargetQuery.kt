@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -47,7 +48,15 @@ internal object CombatTargetQuery {
         }
 
     /** Common target category envelope for manual intent and gameplay candidate selection. */
-    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition): Boolean {
+    fun tagsAllow(actor: MutableUnit, target: MutableUnit, slots: UnitSlots?): Boolean {
+        val tags = target.definition.rules?.attackers
+        return tags.isNullOrEmpty() || tags.any {
+            slots?.hasTag(actor, it) ?: (it in actor.definition.customSchema.tags || it in actor.definition.initialActionTags)
+        }
+    }
+
+    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition, slots: UnitSlots? = null): Boolean {
+        if (!tagsAllow(actor, target, slots)) return false
         if (target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
         if (actor.definition.attachmentLayout?.generic == false) return !isUnderwater(target)
         if (actor.attachment != null && actor.attachment?.slot?.policy == null) return actor.definition.combat?.namedWeapons?.ordered?.any {
@@ -160,9 +169,10 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot? = null,
+        slots: UnitSlots? = null,
     ): Boolean = isEnemy(actor, target, players) &&
         isVisibleInVision(target, map, vision) &&
-        canAttackAirCategory(actor, target, map)
+        canAttackAirCategory(actor, target, map, slots)
 
     fun filterWeaponCandidates(
         actor: MutableUnit,
@@ -221,6 +231,7 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot? = null,
+        slots: UnitSlots? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
@@ -238,7 +249,7 @@ internal object CombatTargetQuery {
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) return@forEachInAllLayersCenterBoxUnordered
             if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
-            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map, slots)) return@forEachInAllLayersCenterBoxUnordered
             val armed = candidate.definition.combat != null
             val curChosen = chosen
             val better = if (curChosen == null) {
@@ -299,6 +310,7 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot?,
+        slots: UnitSlots? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
@@ -318,7 +330,7 @@ internal object CombatTargetQuery {
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
             if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
             if (!isEnemy(actorOwner, actorTeam, candidate, players)) return@forEachInAllLayersCenterBoxUnordered
-            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map, slots)) return@forEachInAllLayersCenterBoxUnordered
             if (vision != null) {
                 val cPos = candidate.position
                 if (!MapBounds.contains(mapWorldWidth, mapWorldHeight, cPos, 0.0) ||

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.primitives
+import com.rustedwarfare.reforge.core.content.rules
 
 import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.Player
@@ -145,6 +146,7 @@ object NeutralSeats {
         clearMovementTasks: Boolean,
     ) {
         val canonicalOwner = normalizeOwnerId(newOwnerId)
+        if (unit.definition.rules?.stay == true && !isAnyNeutral(canonicalOwner)) return
         val oldOwner = unit.ownerPlayerId
         val newTeam = resolveTeamId(canonicalOwner, players)
         unit.ownerPlayerId = canonicalOwner

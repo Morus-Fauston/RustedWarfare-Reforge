@@ -97,7 +97,9 @@ class UnitDefinition(
         upgrades?.actions?.forEach { add(it.targetTypeId) }
         customActions?.actions?.forEach { it.targetTypeId?.let(::add) }
         attachmentLayout?.slots?.forEach { add(it.initialTypeId) }
+        modActions?.rules?.deathSpawns?.forEach { add(it.type) }
         modActions?.actions?.values?.forEach { action ->
+            action.temporary?.let(::add)
             action.convert?.let(::add)
             action.spawns.forEach { add(it.type) }
         }

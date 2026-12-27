@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
@@ -626,16 +627,19 @@ internal object UnitRegistration {
     fun sandboxBatchId(ownerPlayerId: String, generation: Long, sequence: Long, index: Int): String =
         "sandbox-batch:$ownerPlayerId:$generation:$sequence:$index"
 
+    internal fun countsForLimit(unit: MutableUnit) =
+        unit.alive && !unit.reclaimed && unit.definition.building == null && unit.definition.rules?.noCap != true
+
     fun scout(state: StepState, input: Scenario, source: MutableUnit, impact: MutableProjectile) {
         check(impact.sourceUnitId == source.unitId)
         val owner = source.ownerPlayerId
-        val pending = state.productionLedger?.queuedUnitCount(owner) ?: 0
+        val pending = state.productionLedger?.queuedUnitCount(owner) { input.unitDefinitions[it]?.rules?.noCap != true } ?: 0
         var counted = pending
         var total = pending
         for (unit in state.units.values) {
             if (unit.ownerPlayerId != owner || !unit.alive || unit.reclaimed) continue
             total++
-            if (unit.definition.building == null) counted++
+            if (countsForLimit(unit)) counted++
         }
         if (counted > ScoutBotRules.OFFLINE_UNIT_CAP + 300 || total > ScoutBotRules.OFFLINE_UNIT_CAP + 25000) return
         val identity = nextIdentity(state)
@@ -798,6 +802,12 @@ internal object UnitRegistration {
                              paidLedger: ProductionLedger? = state.productionLedger) {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
         unit.worldId = state.activeSubWorldId
+        val rules = unit.definition.rules
+        if (unit.attachment == null && rules != null && (rules.neutral || rules.stay)) {
+            unit.ownerPlayerId = if (rules.bug || rules.aggressive) "neutral_hostile" else "neutral_passive"
+            unit.ownerTeamId = null
+            unit.clearOriginsForFork(clearProduction = true, clearScout = true)
+        }
         val isSystemNeutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId)
         val baseLedger = if (isSystemNeutral) paidLedger else unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,

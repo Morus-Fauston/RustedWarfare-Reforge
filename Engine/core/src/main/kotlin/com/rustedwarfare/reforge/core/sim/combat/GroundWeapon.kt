@@ -20,6 +20,11 @@ internal object GroundWeapon {
     /** Ordered binary32 flight of the finite, non-ballistic ground profile. */
     fun move(projectile: MutableProjectile, delta: Double): Boolean {
         val shot = checkNotNull(projectile.ground)
+        if (projectile.instant) {
+            projectile.position = Position(shot.x.toDouble(), shot.y.toDouble())
+            projectile.height = shot.height.toDouble()
+            return true
+        }
         val profile = shot.profile
         val dt = delta.toFloat()
         val life = projectile.remainingLife.toFloat()

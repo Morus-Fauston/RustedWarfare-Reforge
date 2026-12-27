@@ -77,66 +77,146 @@ internal class LogicBooleanParser(
     }
 
     private fun property(receiver: LogicNode?, key: String): LogicNode {
-        if (key == "resource" || key == "global_resource" || key == "memory") {
+        if (key in functions) return function(receiver, key)
+        if (key == "game") {
+            require(receiver == null && take(".") && take("nukesenabled"))
+            return property(null, "nukesenabled")
+        }
+        if (key == "resource" && peek() == "." || key == "global_resource" || key == "memory") {
             require(take("."))
             val name = next()
             val type = when (key) {
                 "memory" -> requireNotNull(schema.memory[name]) { "Unknown memory field $name" }
-                "resource" -> NUMBER.also { require(name in schema.local) { "Unknown local resource $name" } }
+                "resource" -> NUMBER.also { require(known(name)) { "Unknown local resource $name" } }
                 else -> NUMBER.also { require(name in globals) { "Unknown global resource $name" } }
             }
             return LogicNode.Property(type, receiver, key, name)
         }
-        val args = arguments()
+        val args = arguments(key)
         val allowed = when (key) {
-            "nearestunit" -> setOf("withinrange", "withtag", "relation")
-            "numberofunitsinteam" -> setOf("withtag", "withinrange", "lessthan", "greaterthan", "equalto")
-            "customtimer" -> setOf("lessthan", "greaterthan", "equalto")
-            "tags" -> setOf("includes")
+            "nearestunit" -> setOf("withinrange", "withtag", "relation", "withouttag")
+            in searches -> setOf("withtag", "withinrange", "incompletebuildings", "factoryqueue", "aggressiveteam") + comparisons
+            "hasresources" -> args.keys
+            "hasflag" -> setOf("id")
+            "resource" -> comparisons + "type"
+            "tags", "hastags" -> setOf("includes")
             "transporting" -> setOf("slot")
-            "energy" -> setOf("empty")
+            "numberofattachedunits" -> comparisons + setOf("slot", "withtag")
+            "hasactivewaypoint", "isoverpassabletile" -> setOf("type")
+            "queuesize", "transportingcount" -> comparisons + "withtag"
+            in quantities -> comparisons
             else -> emptySet()
         }
         require(args.keys.all { it in allowed }) { "Invalid arguments to $key" }
-        for ((name, value) in args) when (name) {
-            "slot" -> require((value.toIntOrNull() ?: -1) >= 0)
-            "relation" -> require(value.lowercase() in relations)
-            "includes", "withtag" -> require(value.isNotBlank())
-            "empty" -> require(value == "true" || value == "false")
-            else -> require(value.toDoubleOrNull()?.let { it.isFinite() && it >= 0.0 } == true)
+        for ((name, value) in args) when {
+            key == "hasresources" -> require(known(name) && value.toDouble().isFinite())
+            name == "id" -> require(value.toInt() in 0..31)
+            name == "slot" -> require(value.toInt() >= 0)
+            name == "relation" -> require(value.lowercase() in relations)
+            name in setOf("includes", "withtag", "withouttag", "type") -> require(value.isNotBlank())
+            name in setOf("empty", "full", "incompletebuildings", "factoryqueue", "aggressiveteam") ->
+                require(value.lowercase().toBooleanStrictOrNull() != null)
+            else -> require(value.toDouble().isFinite() && (name != "withinrange" || value.toDouble() >= 0.0))
         }
-        if (key == "tags") require("includes" in args)
-        if (key == "nearestunit") require("withinrange" in args)
+        when (key) {
+            "resource" -> require(known(requireNotNull(args["type"]))) { "Unknown resource ${args["type"]}" }
+            "tags", "hastags" -> require("includes" in args)
+            "hasflag" -> require("id" in args)
+            "hasresources" -> require(args.isNotEmpty())
+            "nearestunit" -> require("withinrange" in args)
+            "isoverpassabletile" -> args["type"]?.let { MovementType.valueOf(it.uppercase()) }
+        }
         val type = when (key) {
-            "self", "parent", "transporting", "attacking", "customtarget1", "customtarget2", "nearestunit" -> UNIT
-            "isinwater", "isoverwater", "overwater", "isflying", "flying", "ismoving", "hastakendamage", "tags", "completed" -> BOOLEAN
-            "hp", "maxhp", "shield", "ammo", "height" -> NUMBER
-            "energy" -> if ("empty" in args) BOOLEAN else NUMBER
-            "customtimer", "numberofunitsinteam" -> if (args.keys.any { it in comparisons }) BOOLEAN else NUMBER
+            "self", "parent", "transporting", "attacking", "customtarget1", "customtarget2", "nearestunit",
+            "eventsource", "thisactiontarget", "activewaypointtarget" -> UNIT
+            "isinwater", "isoverwater", "overwater", "isflying", "flying", "ismoving", "hastakendamage", "tags", "completed",
+            "hasflag", "hasresources", "isenergyfull", "isenergyempty", "hastags", "hasunitinteam", "iscontrolledbyai",
+            "nukesenabled", "hasparent", "hasactivewaypoint", "isattacking", "isoverliquid", "isoverpassabletile" -> BOOLEAN
+            in quantities, in searches -> if (args.keys.any { it in comparisons }) BOOLEAN else NUMBER
             else -> throw IllegalArgumentException("Unknown unit field $key")
         }
         return LogicNode.Property(type, receiver, key, args = args)
     }
 
-    private fun arguments(): Map<String, String> {
+    private fun known(name: String) = name in schema.local || name in globals || name in standardResources
+
+    private fun arguments(function: String): Map<String, String> {
         if (!take("(") || take(")")) return emptyMap()
         val result = linkedMapOf<String, String>()
         do {
-            val key = next().lowercase()
-            require(take("="))
-            require(result.put(key, unquote(next())) == null) { "Repeated argument $key" }
+            val raw = next()
+            val name: String
+            val value: String
+            if (take("=")) {
+                name = if (function == "hasresources") raw else raw.lowercase()
+                value = (if (take("-")) "-" else "") + unquote(next())
+            } else {
+                name = when (function) {
+                    "hasflag" -> "id"
+                    "tags", "hastags" -> "includes"
+                    "hasresources" -> "credits"
+                    "transporting" -> "slot"
+                    "resource", "hasactivewaypoint", "isoverpassabletile" -> "type"
+                    else -> throw IllegalArgumentException("Missing argument name")
+                }
+                value = unquote(raw)
+            }
+            require(result.put(name, value) == null) { "Repeated argument $name" }
         } while (take(","))
         require(take(")"))
         return result
     }
 
+    private fun function(receiver: LogicNode?, name: String): LogicNode {
+        require(take("("))
+        val args = mutableListOf<LogicNode>()
+        val memory = name == "readunitmemory"
+        do {
+            if (memory && take(listOf("name", "type", "default").getOrNull(args.size) ?: "")) require(take("="))
+            args.add(expression(0))
+        } while (take(","))
+        require(take(")"))
+        fun signature(vararg types: LogicType) = require(args.map { it.type } == types.toList())
+        val type = when (name) {
+            "select" -> {
+                require(args.size == 3 && args[0].type == BOOLEAN && args[1].type == args[2].type)
+                args[1].type
+            }
+            "str" -> STRING.also { require(args.size == 1) }
+            "substring" -> STRING.also { signature(STRING, NUMBER, NUMBER) }
+            "distancebetween" -> NUMBER.also { signature(UNIT, UNIT) }
+            "int" -> NUMBER.also { signature(NUMBER) }
+            "readunitmemory" -> {
+                require(args.size in 2..3)
+                require((args[0] as? LogicNode.Constant)?.value is String)
+                val type = when (((args[1] as? LogicNode.Constant)?.value as? String)?.lowercase()) {
+                    "bool", "boolean" -> BOOLEAN
+                    "number", "double", "float" -> NUMBER
+                    "string" -> STRING
+                    "unit" -> UNIT
+                    else -> throw IllegalArgumentException("Bad memory type")
+                }
+                require(args.size == 2 || args.last().type == type)
+                type
+            }
+            else -> NUMBER.also { signature(NUMBER, NUMBER) }
+        }
+        return LogicNode.Call(type, name, args, receiver)
+    }
+
     private fun unquote(raw: String) = if (raw[0] == '\'' || raw[0] == '"') raw.substring(1, raw.lastIndex) else raw
 
     private companion object {
-        val lexeme = Regex("""[A-Za-z_][A-Za-z_0-9]*|(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|'[^']*'|"[^"]*"|==|!=|>=|<=|&&|\|\||[().,+*/%=<>!-]""")
+        val lexeme = Regex("""[\p{L}_][\p{L}_0-9]*|(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|'[^']*'|"[^"]*"|==|!=|>=|<=|&&|\|\||[().,+*/%=<>!-]""")
         val precedence = mapOf("or" to 1, "||" to 1, "and" to 2, "&&" to 2, "==" to 3, "!=" to 3,
             "<" to 3, ">" to 3, "<=" to 3, ">=" to 3, "+" to 4, "-" to 4, "*" to 5, "/" to 5, "%" to 5)
-        val comparisons = setOf("lessthan", "greaterthan", "equalto")
+        val comparisons = setOf("lessthan", "greaterthan", "equalto", "full", "empty")
+        val searches = setOf("numberofunitsinteam", "numberofunitsinenemyteam", "numberofunitsinallteams",
+            "numberofunitsinneutralteam", "hasunitinteam")
+        val quantities = setOf("resource", "height", "hp", "shield", "energy", "ammo", "maxhp", "maxenergy", "maxshield",
+            "timealive", "customtimer", "transportingcount", "queuesize", "ammoincludingqueued", "numberofattachedunits",
+            "credits", "teamid", "x", "y", "dir")
+        val functions = setOf("select", "str", "int", "substring", "distancebetween", "readunitmemory", "rnd", "min", "max")
         val relations = setOf("own", "ally", "allied", "allynotown", "enemy", "any", "neutral", "notown")
     }
 }

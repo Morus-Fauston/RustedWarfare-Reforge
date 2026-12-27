@@ -602,6 +602,12 @@ internal class ActionCatalogue(
     ): CustomUnitActionView? {
         val button = singleSelectionButtons[actionUnit.typeId]?.takeIf { it.action == action.name }
         val single = ownSingle?.unitId == actionUnit.unitId
+        if (action.modAction) {
+            val label = action.title ?: action.name
+            return CustomUnitActionView(action.name, label, action.queueIndex != null, action.cooldownRemaining,
+                action.available, action.cancellable && action.queueIndex != null, action.progress,
+                groundTargeted = action.groundTargeted).withLazyTooltip { action.lockMessage ?: label }
+        }
         val unitDefinition = definitions.getValue(actionUnit.typeId)
         actionUnit.attachmentOverview?.let {
             unitDefinition.attachmentLayout?.offsetActions?.get(action.name)?.let { offset ->

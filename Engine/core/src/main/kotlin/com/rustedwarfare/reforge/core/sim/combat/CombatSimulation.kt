@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
 import com.rustedwarfare.reforge.core.content.AfterburnProfile
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.CombatProfile
@@ -173,7 +174,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val input = checkNotNull(runtime.currentScenario)
         val target = runtime.currentStepState.primaryTarget(unit)?.takeIf {
             CombatTargetQuery.isEnemy(unit, it, input.players) &&
-                CombatTargetQuery.canAttackAirCategory(unit, it, input.map) &&
+                CombatTargetQuery.canAttackAirCategory(unit, it, input.map, runtime.currentStepState.slots) &&
                 runtime.isVisibleTo(unit.ownerPlayerId, it.position, it.nativeTransportPlacement)
         }
         val range = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f)
@@ -197,7 +198,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             spatialIndex = runtime.currentStepState.spatialIndex,
             players = input.players,
             map = input.map,
-            vision = vision,
+            vision = vision, slots = runtime.currentStepState.slots,
         )
     }
 
@@ -270,7 +271,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
         val vision = runtime.visionFor(unit.ownerPlayerId)
         fun eligible(target: MutableUnit) =
-            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision)
+            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, runtime.currentStepState.slots)
         fun inRange(target: MutableUnit) = ScreenPlane.distanceSquared(unit.position, target.position) <
             weapon.attackRange * weapon.attackRange
         val manual = unit.attackCommand
@@ -294,7 +295,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             manualTarget
                 ?: preferredTarget?.takeIf { eligible(it) && inRange(it) }
                 ?: runtime.currentStepState.primaryTarget(unit)?.takeIf { eligible(it) && inRange(it) }
-                ?: CombatTargetQuery.nearestEnemyInSpatialIndex(unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision)
+                ?: CombatTargetQuery.nearestEnemyInSpatialIndex(unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision, runtime.currentStepState.slots)
         }
         if (target == null) {
             if (!patrol) state.targetId = null
@@ -332,6 +333,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
             if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
+            if (!CombatTargetQuery.tagsAllow(unit, candidate, runtime.currentStepState.slots)) return@forEachInAllLayersCenterBoxUnordered
             if (!CombatTargetQuery.isEnemy(actorOwner, candidate, input.players)) return@forEachInAllLayersCenterBoxUnordered
             if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
             if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
@@ -366,7 +368,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         scratch.clear()
         try {
             fun globalEligible(target: MutableUnit) =
-                CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision) &&
+                CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, runtime.currentStepState.slots) &&
                     ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
             val manual = unit.attackCommand?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf(::globalEligible) }
                 ?: preferredTarget?.takeIf(::globalEligible)
@@ -388,7 +390,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             } else {
                 (manual ?: runtime.currentStepState.primaryTarget(unit)?.takeIf(::globalEligible)
                     ?: if (skipSpatialScan) null else CombatTargetQuery.nearestEnemyInSpatialIndex(
-                        unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision,
+                        unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision, runtime.currentStepState.slots,
                     )).also {
                     unit.sharedWeaponTargetId = it?.unitId
                 }
@@ -638,6 +640,37 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         OrdinaryWeapon.refreshOffset(contract.worldSeed, runtime.currentStepState.combatFrame, actorId, unit, target, state)
         state.oddShot = !state.oddShot
         runtime.currentStepState.pendingEvents += Event("projectile-fired", unit.unitId)
+    }
+
+    fun fireAtPoint(unit: MutableUnit, turret: String, override: String?, point: Position) {
+        val base = unit.definition.combat ?: return
+        val assembly = base.weaponAssembly
+        val slot = assembly.byName[turret]
+        val weapon = slot?.profile ?: base
+        val projectile = override?.let(unit.definition.projectileTable::getValue) ?: weapon.projectile
+        val state = runtime.currentStepState
+        val muzzle = if (slot != null && unit.namedWeaponSlots != null)
+            NamedWeaponRuntime.muzzleSlot(unit, assembly, slot, unit.requireNamedWeaponSlot(turret)) else unit.position
+        val factor = state.slots.overlay(unit)?.stats?.damage ?: 1.0
+        val shape = projectile.ground ?: GroundProjectileProfile(projectile.splash?.damage ?: projectile.directDamage.toFloat(),
+            projectile.splash?.radius ?: 1f, 0f, 0f, 0f, resolveAtSnapshot = true)
+        val seed = runtime.currentScenario?.combatContract?.worldSeed ?: 0
+        fun scatter() = if (shape.spread == 0f) 0.0 else (checkNotNull(state.modBus).sample(seed) * 2.0 - 1.0) * shape.spread
+        val snapshot = GroundShot((point.x + scatter()).toFloat(), (point.y + scatter()).toFloat(), 0f,
+            shape.copy(areaDamage = (shape.areaDamage * factor).toFloat()))
+        val shot = MutableProjectile(runtime.allocateObjectId(), unit.unitId, null, muzzle,
+            ScreenPlane.normalize(ScreenPlane.desired(muzzle, point)), projectile.life, Position(0.0, 0.0), 0f,
+            projectile.speed, projectile.directDamage * factor, unit.height,
+            deflectionHealth = projectile.deflectionHealth, instant = projectile.instant,
+            nonDeflectable = projectile.nonDeflectable, ground = snapshot, verticalSpeed = shape.initialVerticalSpeed,
+            sourceWeaponName = slot?.definition?.name, acceleration = projectile.acceleration,
+            damageModifiers = projectile.damageModifiers, sourceOwnerId = unit.ownerPlayerId, endOfLife = projectile.endOfLife,
+            appearance = ProjectileAppearance.fromDescriptor(projectile.appearance, ProjectileAppearance.STANDARD),
+            hitSound = projectile.hitSound)
+        registerProjectile(shot)
+        state.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(shot))
+        state.pendingEvents += Event("projectile-fired", unit.unitId)
+        emitWorldSound(weapon.fireSound, muzzle)
     }
 
     fun launchScoutPayload(

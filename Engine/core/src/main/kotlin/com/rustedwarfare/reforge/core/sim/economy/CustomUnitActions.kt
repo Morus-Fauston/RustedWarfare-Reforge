@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.sim.economy
 import com.rustedwarfare.reforge.core.navigation.*
 
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.BlinkWork
 import com.rustedwarfare.reforge.core.content.CustomActionDefinition
 import com.rustedwarfare.reforge.core.content.AutomaticActionCondition
@@ -388,7 +389,7 @@ internal object CustomUnitActions {
     }
 
     internal fun convert(unit: MutableUnit, target: UnitDefinition) {
-        check(unit.definition.modActions != null || supports(unit.definition) && supports(target))
+        check(unit.definition.modActions != null || target.modActions != null || supports(unit.definition) && supports(target))
         val old = unit.definition
         val wasSubmergedForm = old.effectiveVerticalPose?.let { it.targetHeight < UnitLocomotion.SUBMERGED_DEPTH } == true ||
             SubmarineMotion.isSubmersible(old)
@@ -401,7 +402,9 @@ internal object CustomUnitActions {
         require(health.isFinite() && energy.isFinite() && shield.isFinite()) { "Converted resources must remain finite" }
         unit.typeId = target.id
         unit.definition = target
-        unit.health = health
+        unit.health = if (health == 0.0 && old.rules?.immortal == true) {
+            if (target.rules?.immortal == true) Double.MIN_VALUE else 1.0
+        } else health
         unit.energy = energy
         unit.shield = shield
         unit.pointDefense = target.pointDefense?.let { nextPd ->

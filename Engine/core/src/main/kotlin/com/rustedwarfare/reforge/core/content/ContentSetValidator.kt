@@ -290,7 +290,19 @@ internal object ContentSetValidator {
             }
             for (target in unit.buildOptions.keys) if (target !in units)
                 bad(target, "name", "Unknown build option")
+            fun turret(name: String, field: String) {
+                val combat = unit.combat
+                if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
+                    bad(name, field, "Unknown turret")
+            }
+            unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }
+            unit.rules?.deathSpawns?.forEach { if (it.type !in units) bad(it.type, "unitsSpawnedOnDeath", "Unknown spawn type") }
             unit.modActions?.actions?.values?.forEach { action ->
+                action.temporary?.let { if (it !in units) bad(it, "whenBuilding_temporarilyConvertTo", "Unknown form") }
+                action.fire?.let { fire ->
+                    turret(fire.turret, "fireTurretXAtGround")
+                    fire.projectile?.let { if (it !in unit.projectileTable) bad(it, "fireTurretXAtGround_withProjectile", "Unknown projectile") }
+                }
                 for (spawn in action.spawns) if (spawn.type !in units) bad(spawn.type, "spawnUnits", "Unknown spawn type")
                 action.convert?.let { form ->
                     if (form !in units) bad(form, "convertTo", "Unknown destination type")

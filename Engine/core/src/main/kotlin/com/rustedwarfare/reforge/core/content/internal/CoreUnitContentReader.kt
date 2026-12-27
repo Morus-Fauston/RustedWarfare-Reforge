@@ -12,7 +12,12 @@ import java.nio.file.Path
 internal object CoreUnitContentReader {
     private val coreFields = setOf(
         "armour", "armor", "armourMinDamageToKeep", "armorMinDamageToKeep",
-        "autoTriggerCooldownTime", "autoTriggerCheckRate",
+        "autoTriggerCooldownTime", "autoTriggerCheckRate", "autoTriggerCooldownTime_allowDangerousHighCPU",
+        "generation_free", "generation_active", "updateUnitMemory", "updateUnitMemoryRate",
+        "canNotBeDamaged", "disableDeathOnZeroHp", "disableAllUnitCollisions", "ignoreInUnitCapCalculation",
+        "isUnrepairableUnit", "canNotBeGivenOrdersByPlayer", "canOnlyBeAttackedByUnitsWithTags",
+        "createNeutral", "stayNeutral", "isBug", "explodeOnDeath", "unitsSpawnedOnDeath", "fireTurretXAtSelfOnDeath",
+        "unitsSpawnedOnDeath_setToTeamOfLastAttacker", "createOnAggressiveTeam",
         "name", "overrideAndReplace", "class", "displayLocaleKey",
         "displayText", "displayText_zh", "displayDescription", "displayDescription_zh",
         "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
@@ -395,7 +400,7 @@ internal object CoreUnitContentReader {
         val isRepairBayAbility = CoreUnitWeaponAndCombatReader.readIsRepairBayAbility(reader)
         val nuclearSiloKind = CoreUnitWeaponAndCombatReader.readNuclearSiloKind(reader)
         val energy = CoreUnitWeaponAndCombatReader.readEnergyProfile(reader)
-        val income = CoreUnitWeaponAndCombatReader.readIncomeProfile(reader)
+        val income = if (modActions?.rules?.generation.isNullOrEmpty()) CoreUnitWeaponAndCombatReader.readIncomeProfile(reader) else null
 
         val aiHints = AiHintContent.read(path, loaded, price ?: 0L)
         val deathSound = reader.resolveSound("core", "death_sound", "death_sound_event", "death_sound_vol")

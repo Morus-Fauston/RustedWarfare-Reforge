@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.tactics
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.TransportProfile
@@ -340,6 +341,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         fun denied(code: String, message: String) = CommandActor.Denied(SimulationError(code, message))
         fun unavailable() = denied("unit-unavailable", "Unit is not available")
         val input = checkNotNull(context.currentScenario)
+        if (action !is SelectAction && context.units[action.unitId]?.definition?.rules?.noOrders == true) return unavailable()
         val prefix = when {
             action.unitId.startsWith(SimulationContext.PRODUCED_UNIT_PREFIX) && MatchRuleEngine.productionNamespaceEnabled(input) ->
                 SimulationContext.PRODUCED_UNIT_PREFIX
@@ -361,7 +363,6 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 } ?: return unavailable()
                 return CommandActor.Available(unit)
             }
-            if (owner != actor.playerId) return unavailable()
             if (!actor.control.isCommandCapable) return denied("actor-not-controlled", "Player has no local control")
             val unit = context.units[action.unitId]?.takeIf { it.ownerPlayerId == actor.playerId } ?: return unavailable()
             return CommandActor.Available(unit)
@@ -434,7 +435,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         val enemy = target != null && target.ownerPlayerId != attacker.ownerPlayerId &&
             (team == null || CombatTargetQuery.teamId(target, input.players) != team)
-        return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map)) {
+        return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map, context.currentStepState.slots)) {
             SimulationError("invalid-attack-target", "Attack target is not available")
         } else null
     }
@@ -667,7 +668,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         if (!action.cancelQueued && action.target != null && !PlayableZoneRuntime.isPositionPlayable(action.target, currentScenario.map))
             return reject(action, "target-outside-playable-zone", "Target is outside the playable zone")
-        unit.definition.modActions?.actions?.get(action.actionName)?.let { spec ->
+        stepState.actionSet(unit, currentScenario)?.actions?.get(action.actionName)?.let { spec ->
             if (stepState.modBus?.request(stepState, currentScenario, unit, spec, action) != true)
                 return reject(action, "mod-action-unavailable", "Action unavailable")
             return ActionResult.Accepted(action.actionId)

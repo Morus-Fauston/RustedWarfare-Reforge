@@ -47,11 +47,17 @@ internal data class StatPatch(
     )
 }
 
+internal data class ModProgress(
+    var flags: Int = 0, var ammo: Double = 0.0, var age: Double = 0.0, var memoryTime: Double = 0.0, var generationTime: Double = 0.0,
+    var previousForm: String? = null,
+)
+
 internal class UnitInstanceOverlay(val originalType: String) {
     val patches = sortedMapOf<String, StatPatch>()
     val tags = sortedSetOf<String>()
     val memory = sortedMapOf<String, UnitMemory>()
     val resources = sortedMapOf<String, Double>()
+    var progress = ModProgress()
     var timerStart = 0.0
     var customTarget1: UnitReference? = null
     var customTarget2: UnitReference? = null
@@ -75,6 +81,7 @@ internal class UnitInstanceOverlay(val originalType: String) {
         it.tags.addAll(tags)
         it.memory.putAll(memory)
         it.resources.putAll(resources)
+        it.progress = progress.copy()
         it.timerStart = timerStart
         it.customTarget1 = customTarget1
         it.customTarget2 = customTarget2

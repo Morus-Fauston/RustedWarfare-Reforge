@@ -17,59 +17,130 @@ internal class ModActionExecutor(
     private var remaining = 0
     private var births = 4096
 
-    private fun bind(unit: MutableUnit, node: LogicNode): LogicNode = when (node) {
-        is LogicNode.Property -> if (node.key == "eventsource") LogicNode.Constant(LogicType.UNIT, source)
-        else if (node.key == "tags") {
-            val who = if (node.receiver == null) unit else eval(unit, node.receiver) as? MutableUnit
-            val tag = node.args.getValue("includes").lowercase()
-            val has = when {
-                who == null -> false
-                tag.startsWith("@team/") -> tag.removePrefix("@team/") in bus.teamTags[who.ownerPlayerId].orEmpty()
-                else -> slots.hasTag(who, tag)
-            }
-            LogicNode.Constant(LogicType.BOOLEAN, has)
-        } else if (node.receiver == null) node else LogicNode.Property(node.type, bind(unit, node.receiver), node.key, node.member, node.args)
-        is LogicNode.Operation -> LogicNode.Operation(node.type, node.op, bind(unit, node.left), node.right?.let { bind(unit, it) })
-        else -> node
+    private fun eval(unit: MutableUnit, node: LogicNode?) = node?.let {
+        LogicBooleanEvaluator(state, input, unit, source, bus.takeIf { context != null }).evaluate(it)
     }
 
-    private fun eval(unit: MutableUnit, node: LogicNode?) = node?.let { LogicBooleanEvaluator(state, input, unit).evaluate(bind(unit, it)) }
+    fun lock(unit: MutableUnit, action: ModAction) = action.locks.firstOrNull { eval(unit, it.condition) == true }
 
+    fun visible(unit: MutableUnit, action: ModAction) = !action.hidden && eval(unit, action.visible) != false
     fun triggered(unit: MutableUnit, action: ModAction) = eval(unit, action.trigger) == true
     fun available(unit: MutableUnit, action: ModAction) =
-        eval(unit, action.visible) != false && eval(unit, action.active) != false && eval(unit, action.locked) != true &&
+        eval(unit, action.visible) != false && eval(unit, action.active) != false && lock(unit, action) == null &&
             affordable(unit, action.price)
-
-    private fun balance(unit: MutableUnit, key: String): Double {
-        val owner = unit.ownerPlayerId
-        val ledger = state.productionLedger
-        return when {
-            key == "credits" -> ledger?.preciseBalances?.get(owner) ?: ledger?.integerBalances?.get(owner)?.toDouble() ?: 0.0
-            key in unit.definition.customSchema.local -> slots.overlay(unit)?.resources?.get(key) ?: 0.0
-            else -> state.global(owner, key)
-        }
-    }
 
     private fun affordable(unit: MutableUnit, price: Map<String, Double>) = price.all { (key, cost) ->
         val floor = unit.definition.customSchema.local[key]?.minimum ?: state.customResources[key]?.minimum ?: 0.0
-        balance(unit, key) - cost >= maxOf(0.0, floor)
+        state.balance(unit, key) - cost >= maxOf(0.0, floor)
     }
 
-    private fun settle(unit: MutableUnit, amounts: Map<String, Double>, sign: Double) {
-        for ((key, amount) in amounts) {
-            val owner = unit.ownerPlayerId
-            val delta = amount * sign
-            val value = balance(unit, key) + delta
-            when {
-                key == "credits" -> {
-                    val ledger = state.productionLedger ?: continue
-                    if (owner !in ledger.balances) continue
-                    state.productionLedger = if (delta > 0) ledger.refund(owner, delta.toLong())
-                    else ledger.charge(owner, minOf(balance(unit, key).toLong(), -delta.toLong()))
+    private fun set(unit: MutableUnit, key: String, value: Double) {
+        require(value.isFinite())
+        when (key) {
+            "credits" -> state.productionLedger = state.productionLedger?.setModCredits(unit.ownerPlayerId, value)
+            "hp" -> if (unit.alive && unit.health != null) {
+                unit.health = value.coerceIn(0.0, checkNotNull(slots.maxHp(unit)))
+                if (!unit.alive) {
+                    if (unit.definition.rules?.immortal == true) unit.health = Double.MIN_VALUE
+                    else checkNotNull(context).combat.processDeath(unit)
                 }
-                key in unit.definition.customSchema.local -> slots.setLocal(unit, key, value)
-                else -> state.setGlobal(owner, key, value)
             }
+            "energy" -> unit.energy = value.toFloat().coerceIn(0f, unit.definition.energyCapacity)
+            "shield" -> unit.shield = value.toFloat().coerceIn(0f,
+                slots.overlay(unit)?.stats?.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
+            "ammo" -> if (unit.usesOrdnance()) unit.ordnance = unit.ordnance.copy(ammo = value.toInt().coerceAtLeast(0))
+                else slots.edit(unit).progress.ammo = value.coerceAtLeast(0.0)
+            "setFlag", "unsetFlag" -> {
+                val progress = slots.edit(unit).progress
+                val bit = 1 shl value.toInt()
+                progress.flags = if (key == "setFlag") progress.flags or bit else progress.flags and bit.inv()
+            }
+            else -> when (key) {
+                in unit.definition.customSchema.local -> slots.setLocal(unit, key, value)
+                in state.customResources -> state.setGlobal(unit.ownerPlayerId, key, value)
+            }
+        }
+    }
+
+    private fun apply(unit: MutableUnit, changes: List<ModAssignment>, replace: Boolean = false, scale: Double = 1.0) {
+        for (item in changes) {
+            val key = item.key
+            val amount = eval(unit, item.value) as Double
+            val next = if (key == "setFlag" || key == "unsetFlag" || replace) amount else state.balance(unit, key) + amount * scale
+            set(unit, key, next)
+        }
+    }
+
+    fun update(unit: MutableUnit, delta: Double) {
+        val rules = unit.definition.rules ?: return
+        val data = slots.edit(unit)
+        val progress = data.progress
+        progress.age += delta
+        if (rules.memory.isNotEmpty()) {
+            progress.memoryTime += delta
+            if (progress.memoryTime >= rules.rate) {
+                progress.memoryTime = if (rules.rate == 0.0) 0.0 else progress.memoryTime % rules.rate
+                for (item in rules.memory) data.setMemory(unit.definition, item.key, value(unit, item, data))
+            }
+        }
+        if (rules.generation.isNotEmpty()) {
+            progress.generationTime += delta
+            if (progress.generationTime >= rules.delay) {
+                val count = StrictMath.floor(progress.generationTime / rules.delay)
+                progress.generationTime %= rules.delay
+                if (eval(unit, rules.active) != false && (rules.free || rules.generation.all {
+                    val amount = (it.value as LogicNode.Constant).value as Double
+                    amount >= 0.0 || state.balance(unit, it.key) >= -amount * count
+                })) apply(unit, rules.generation, scale = count)
+            }
+        }
+    }
+
+    private fun take(unit: MutableUnit, actor: ModActor, spec: ModTake, depth: Int) {
+        val definition = unit.definition
+        val query = LogicBooleanEvaluator(state, input, unit)
+        val ref = eval(unit, spec.reference) as? MutableUnit
+        val same = eval(unit, spec.sameTarget) as? MutableUnit
+        val parent = unit.attachment?.parentId ?: unit.carriedBy
+        val selected = state.units.values.asSequence().filter { other ->
+            if (other === unit || !other.alive || other.reclaimed) return@filter false
+            val direct = other === ref || spec.parent && parent == other.unitId ||
+                spec.passengers && other.carriedBy == unit.unitId
+            if (!direct && (spec.radius == null || !query.matches(unit.ownerPlayerId, other.ownerPlayerId, spec.team) ||
+                    !query.visible(other) || StrictMath.hypot(unit.position.x - other.position.x,
+                    unit.position.y - other.position.y) > spec.radius)) return@filter false
+            if (spec.tags.isNotEmpty() && spec.tags.none { slots.hasTag(other, it) }) return@filter false
+            if (spec.sameTarget != null && slots.overlay(other)?.customTarget1?.resolve(slots) !== same) return@filter false
+            if (spec.exclude.isNotEmpty() && affordable(other, spec.exclude)) return@filter false
+            if (spec.items.keys.any { it in definition.customSchema.local && it !in other.definition.customSchema.local })
+                return@filter false
+            !spec.all || affordable(other, spec.items)
+        }.sortedBy { it.unitId }.take(spec.limit).toList()
+        val data = slots.edit(unit)
+        val first = selected.firstOrNull()?.let(slots::reference)
+        if (spec.first) data.customTarget1 = first
+        if (spec.second) data.customTarget2 = first
+        val set = checkNotNull(definition.modActions)
+        val prior = source
+        for (other in selected) {
+            if (!unit.alive || unit.definition !== definition || remaining <= 0) break
+            if (!other.alive) continue
+            if (!spec.search) for ((key, request) in spec.items) {
+                val current = state.balance(other, key)
+                val amount = if (spec.partial) minOf(current.coerceAtLeast(0.0), request) else request
+                if (!spec.keep) set(other, key, current - amount)
+                if (!spec.discard) set(unit, key, state.balance(unit, key) + amount)
+            }
+            source = other
+            for (id in spec.each) {
+                if (!unit.alive || unit.definition !== definition || remaining <= 0) break
+                execute(unit, actor, set.actions.getValue(id), other.position, depth + 1)
+            }
+        }
+        source = prior
+        for (id in if (selected.isEmpty()) spec.none else spec.any) {
+            if (!unit.alive || unit.definition !== definition || remaining <= 0) break
+            execute(unit, actor, set.actions.getValue(id), depth = depth + 1)
         }
     }
 
@@ -97,10 +168,18 @@ internal class ModActionExecutor(
         if (depth == 0) remaining = 10000 else if (remaining-- <= 0) return
         val living = unit.alive
         if (action.name in actor.cooldown || eval(unit, action.condition) == false || eval(unit, action.active) == false ||
-            eval(unit, action.locked) == true || !affordable(unit, action.price)) return
+            lock(unit, action) != null || !affordable(unit, action.price)) return
         if (action.cooldown > 0) actor.cooldown[action.name] = action.cooldown
-        settle(unit, action.price, -1.0)
-        settle(unit, action.resources, 1.0)
+        val form = unit.definition
+        val fire = action.fire
+        val destination = fire?.let { target(unit, it, point) ?: return }
+        for ((key, cost) in action.price) set(unit, key, state.balance(unit, key) - cost)
+        apply(unit, action.resources)
+        apply(unit, action.set, replace = true)
+        apply(unit, action.addLogic)
+        if (eval(unit, action.timer) == true) slots.edit(unit).timerStart = state.simulationTime
+        action.take?.let { take(unit, actor, it, depth) }
+        if (unit.definition !== form || unit.alive != living) return
         val data = slots.edit(unit)
         if (action.reset) data.patch("action", null)
         for (item in action.stats) stat(unit, data, item)
@@ -118,9 +197,14 @@ internal class ModActionExecutor(
         if (receiver != null && receiver.alive) bus.emit(receiver, "newMessage", unit, action.tags,
             action.payload.associate { it.key to value(unit, it, data) })
         for (spawn in action.spawns) spawn(unit, spawn)
+        if (fire != null && destination != null) repeat(fire.count) {
+            if (births-- > 0) checkNotNull(context).combat.fireAtPoint(unit, fire.turret, fire.projectile, destination)
+        }
+        if (unit.alive) relocate(unit, action)
         if (unit.alive) waypoint(unit, action, point)
         val set = unit.definition.modActions ?: return
-        if (depth < 9 && action.direct.isNotEmpty() && eval(unit, action.chainIf) != false) {
+        val chain = eval(unit, action.chainGate) != false
+        if (chain && depth < 9 && action.direct.isNotEmpty() && eval(unit, action.chainIf) != false) {
             val count = (eval(unit, action.repeat) as? Double)?.toInt()?.coerceIn(0, 10000) ?: 1
             chain@ for (i in 0 until count) for (name in action.direct) {
                 if (remaining <= 0 || unit.definition.modActions !== set || living != unit.alive) break@chain
@@ -128,12 +212,38 @@ internal class ModActionExecutor(
             }
         }
         if (!unit.alive || set !== unit.definition.modActions) return
-        for (name in action.queued) bus.enqueue(unit, actor, set.actions.getValue(name), point)
+        if (chain) for (name in action.queued) bus.enqueue(unit, actor, set.actions.getValue(name), point)
         if (action.convert != null) convert(unit, actor, action, data)
         if (action.delete) {
             if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
             checkNotNull(context).combat.processDeath(unit)
         }
+    }
+
+    private fun target(unit: MutableUnit, fire: ModFire, point: Position?): Position? {
+        val reference = eval(unit, fire.target) as? MutableUnit
+        val origin = if (fire.target == null) unit else reference ?: return null
+        val pos = fire.offset?.let { offset(origin, it.first, it.second, true) } ?: if (fire.manual) point ?: return null else origin.position
+        if (!input.map.validModPosition(pos) || fire.terrain?.let { !input.map.passable(pos, it) } == true)
+            return null
+        return pos
+    }
+
+    private fun relocate(unit: MutableUnit, action: ModAction) {
+        val destination = (eval(unit, action.teleport) as? MutableUnit)?.position
+        if (destination != null && input.map.validModPosition(destination) &&
+            unit.carriedBy == null && unit.attachment == null) {
+            CustomUnitActions.BlinkEffect.executeTeleport(state, unit, destination)
+            state.landingOccupancy.update(unit)
+        }
+        val team = (eval(unit, action.team) as? Double)?.toInt() ?: return
+        val owner = when (team) {
+            -3, -1 -> NeutralSeats.PASSIVE_ID
+            -2 -> NeutralSeats.HOSTILE_ID
+            else -> input.players.getOrNull(team)?.playerId ?: return
+        }
+        if (unit.attachment == null && unit.carriedBy == null && unit.ownerPlayerId != owner)
+            NeutralSeats.applyOwnerChangeInState(state, state, unit, owner, input.players, input, true)
     }
 
     private fun stat(unit: MutableUnit, data: UnitInstanceOverlay, item: ModAssignment) {
@@ -151,7 +261,11 @@ internal class ModActionExecutor(
                 patch.copy(speed = if (base > 0) change(patch.speed * base) / base else 0.0)
             }
             "fogofwarsightrange" -> patch.copy(sight = change((patch.sight ?: unit.definition.fogOfWarSightRange).toDouble()).toInt())
-            "hp" -> patch.also { if (unit.alive) unit.health = unit.health?.let { change(it).coerceAtLeast(1.0) } }
+            "hp" -> patch.also {
+                if (unit.alive) unit.health = unit.health?.let {
+                    change(it).coerceAtLeast(if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 1.0)
+                }
+            }
             else -> patch.also { unit.shield = change(unit.shield.toDouble()).toFloat() }
         }
         data.patch("action", next)
@@ -196,7 +310,7 @@ internal class ModActionExecutor(
         return MapBounds.clamp(input.map, Position(unit.position.x + x * cos - y * sin, unit.position.y + y * cos + x * sin))
     }
 
-    private fun spawn(unit: MutableUnit, spawn: ModSpawn) {
+    fun spawn(unit: MutableUnit, spawn: ModSpawn) {
         val owner = when {
             spawn.neutral -> NeutralSeats.PASSIVE_ID
             spawn.attacker -> source?.ownerPlayerId ?: unit.ownerPlayerId
@@ -234,11 +348,12 @@ internal class ModActionExecutor(
             "loadinto" -> UnitTaskKind.LOAD_INTO
             else -> UnitTaskKind.valueOf(wp.kind.uppercase())
         }
-        val location = if (wp.usePoint) point ?: return else target?.position ?: offset(unit, wp.x, wp.y, wp.relative)
+        fun distance(amount: Double) = if (wp.random) (bus.sample(input.combatContract?.worldSeed ?: 0) * 2.0 - 1.0) * amount else amount
+        val location = if (wp.usePoint) point ?: return else target?.position ?: offset(unit, distance(wp.x), distance(wp.y), wp.relative)
         if (!PlayableZoneRuntime.isPositionPlayable(location, input.map)) return
         val march = kind.isPointMarch || kind == UnitTaskKind.PATROL
         val task = UnitTask(kind, "mod/" + unit.unitId + "/" + action.name, if (march) location else null,
-            if (march) null else target?.unitId, queuedPendingStart = kind.isPointMarch)
+            if (march) null else target?.unitId, queuedPendingStart = kind.isPointMarch, remainingModTime = wp.maxTime)
         unit.taskQueue = if (wp.prepend) unit.taskQueue.tasks.fold(UnitTaskQueue().append(task)) { q, t -> q.append(t) }
         else unit.taskQueue.append(task)
     }

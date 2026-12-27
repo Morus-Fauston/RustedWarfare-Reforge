@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
@@ -73,6 +74,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         }
 
         private fun canContinue(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
+            if (isReady(target) && target.definition.rules?.noRepair == true) return false
             if (unitMaintenance(worker)) {
                 if (target === worker || !target.alive || target.carriedBy != null || target.attachment != null ||
                     target.health == null || !isReady(target) && target.definition.siteConstruction == null) return false
@@ -209,6 +211,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         if (authored != null && (if (reclaim) !authored.canReclaim else !authored.canRepairUnits && !authored.canRepairBuildings))
             return SimulationError("cannot-maintain", "Unit lacks the requested maintenance capability")
         if (target == null || target === worker || !target.alive || target.carriedBy != null || target.health == null ||
+            !reclaim && target.definition.rules?.noRepair == true ||
             authored != null && (target.attachment != null || !reclaim && !canRepairAuthored(worker, target, input)) ||
             (reclaim || !unitMaintenance(worker)) && target.ownerPlayerId != worker.ownerPlayerId ||
             !unitMaintenance(worker) && (target.definition.building == null || target.typeId !in checkNotNull(contract).basePrices) ||

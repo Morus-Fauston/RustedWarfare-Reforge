@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -668,6 +669,12 @@ internal class CombatProjectileSettlement(
         sourceId: String? = null,
     ): Double {
         if (!target.alive || target.deathPending || target.health == null || target.exhibitionPedestal) return 0.0
+        val rules = target.definition.rules
+        if (rules?.immune == true) return 0.0
+        if (rules != null && rules.attackers.isNotEmpty()) {
+            val source = sourceId?.let(runtime.currentStepState.units::get) ?: return 0.0
+            if (rules.attackers.none { runtime.currentStepState.slots.hasTag(source, it) }) return 0.0
+        }
         val currentMap = runtime.currentScenario?.map
         if (currentMap != null && PlayableZoneRuntime.isUnitDormant(target, runtime.currentStepState.units, currentMap)) return 0.0
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
@@ -699,7 +706,7 @@ internal class CombatProjectileSettlement(
         } else {
             rawAfter
         }
-        target.health = after
+        target.health = if (rules?.immortal == true && after == 0.0) Double.MIN_VALUE else after
         runtime.currentStepState.modBus?.let { bus ->
             val source = sourceId?.let(runtime.currentStepState.units::get)
             bus.emit(target, "tookDamage", source)
@@ -719,7 +726,7 @@ internal class CombatProjectileSettlement(
                 )
             }
         }
-        if (!target.alive && (attachment == null || policy != null)) processDeath(target, killerPlayerId)
+        if (!target.alive && (attachment == null || policy != null)) processDeath(target, killerPlayerId, sourceId)
         return before - after
     }
 
@@ -729,10 +736,11 @@ internal class CombatProjectileSettlement(
     private fun damageAfterShield(target: MutableUnit, applied: Double, modifiers: ProjectileDamageModifiers): Double =
         UnitShield.damage(target, applied, modifiers) { runtime.currentStepState.pendingEvents += Event("shield-damaged", target.unitId) }
 
-    fun processDeath(target: MutableUnit, killerPlayerId: String? = null) {
+    fun processDeath(target: MutableUnit, killerPlayerId: String? = null, sourceId: String? = null) {
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
-        if (stepState.modBus?.deferRelease(target) != true) stepState.slots.release(target)
+        target.definition.rules?.deathTurret?.let { combat.fireAtPoint(target, it, null, target.position) }
+        if (stepState.modBus?.deferRelease(target, sourceId?.let(stepState.units::get)) != true) stepState.slots.release(target)
         val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
         if (scriptBus != null) {
             scriptBus.forgetUnitHealth(target.objectId)
@@ -821,7 +829,7 @@ internal class CombatProjectileSettlement(
         combat.emitWorldSound(target.definition.deathSound, target.position)
         runtime.currentStepState.pendingEvents += Event("unit-died", target.unitId)
         target.definition.deathExplosion?.takeIf {
-            target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(runtime.currentScenario).nukesEnabled)
+            target.definition.rules?.explode != false && target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(runtime.currentScenario).nukesEnabled)
         }?.let { profile ->
             val id = runtime.allocateObjectId()
             val explosion = MutableProjectile(

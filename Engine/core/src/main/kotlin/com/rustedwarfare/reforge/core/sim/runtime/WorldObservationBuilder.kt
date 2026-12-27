@@ -722,7 +722,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 moveTarget = unit.moveTarget,
                 pathPoints = if (unit.pathPoints.isEmpty()) EMPTY_UNMODIFIABLE_POSITIONS else immutable(unit.pathPoints),
                 movementState = unit.movementState,
-                health = unit.health,
+                health = if (unit.health == Double.MIN_VALUE) 0.0 else unit.health,
                 maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
                 sitePaidCredits = unitState.buildingWork.payments[unit.unitId]?.credits,
                 visualOverrides = if (stats?.displayName == null && unit.definition.visuals?.decals.isNullOrEmpty()) null
@@ -748,9 +748,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
                     else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
                 energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
-                unitActions = attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
+                unitActions = unitState.modMenu(unit, currentScenario, attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
-                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
+                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime)),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
                 attachment = unit.attachment?.let {
                     val empty = unit.definition.attachmentModule?.empty == true

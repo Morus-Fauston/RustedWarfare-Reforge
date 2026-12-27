@@ -3,7 +3,21 @@ package com.rustedwarfare.reforge.core.content.internal
 import com.rustedwarfare.reforge.core.content.*
 
 internal object ModActionContentReader {
-    val fields = setOf("autoTrigger", "autoTriggerCheckRate", "autoTriggerOnEvent", "autoTriggerOnEventRecursionLimit",
+    val fields = setOf("setResourcesWithLogic", "addResourcesWithLogic", "resetCustomTimer", "addEnergy",
+        "takeResources", "takeResources_includeUnitsWithinRange", "takeResources_includeUnitsWithinRange_team",
+        "takeResources_excludeUnitsWithoutTags", "takeResources_includeReference", "takeResources_maxUnits",
+        "takeResources_triggerActionForEach", "takeResources_searchOnly", "takeResources_saveFirstUnitToCustomTarget1",
+        "takeResources_saveFirstUnitToCustomTarget2", "takeResources_includeParent", "takeResources_includeUnitsInTransport",
+        "takeResources_discardCollected", "takeResources_keepResourcesOnTarget", "takeResources_excludeUnitsWithoutAllResources",
+        "takeResources_directTransferStoppingAtZero", "takeResources_excludeUnitsWithTheseResources",
+        "takeResources_excludeUnitsWithoutCustomTarget1EqualTo", "takeResources_triggerActionIfAnyCollected",
+        "takeResources_triggerActionIfNoneCollected", "alsoTriggerOrQueueActionConditional", "teleportTo", "switchToTeam",
+        "whenBuilding_temporarilyConvertTo", "onlyOneUnitAtATime", "isLockedAlt", "isLockedAlt2", "isLockedMessage",
+        "isLockedAltMessage", "isLockedAlt2Message", "addWaypoint_maxTime", "addWaypoint_target_nearestUnit_tagged",
+        "addWaypoint_target_nearestUnit_team", "addWaypoint_target_nearestUnit_maxRange", "addWaypoint_position_fromReference",
+        "addWaypoint_position_randomOffsetFromSelf", "fireTurretXAtGround", "fireTurretXAtGround_withOffset",
+        "fireTurretXAtGround_withProjectile", "fireTurretXAtGround_withTarget", "fireTurretXAtGround_count",
+        "fireTurretXAtGround_onlyOverPassableTileOf", "autoTrigger", "autoTriggerCheckRate", "autoTriggerOnEvent", "autoTriggerOnEventRecursionLimit",
         "requireConditional", "isActive", "isLocked", "isVisible", "alsoTriggerAction", "alsoQueueAction",
         "alsoTriggerActionCondition", "alsoTriggerActionRepeat", "addActionCooldownTime", "buildSpeed", "price",
         "sendMessageTo", "sendMessageWithTags", "sendMessageWithData", "setUnitStats", "resetUnitStats", "setUnitMemory",
@@ -16,8 +30,7 @@ internal object ModActionContentReader {
         "queueItemAdded", "queueItemCancelled", "teleported", "touchTargetSuccess", "newMessage")
     private val stats = setOf("maxhp", "maxshield", "movespeed", "shootdamagemultiplier", "damage",
         "shootdelaymultiplier", "firerate", "armour", "fogofwarsightrange", "hp", "shield")
-    private val assignment = Regex("""([A-Za-z_][A-Za-z_0-9]*)\s*([+*/-]?=)\s*(.+)""")
-    private val aliases = Regex("""(?i)'[^']*'|"[^"]*"|\b(eventSource|customTarget2|globalTeamTags|teamTags)\b""")
+    private val assignment = Regex("""([\p{L}_][\p{L}_0-9]*)\s*([+*/-]?=)\s*(.+)""")
     private val tagCall = Regex("""(?i)\b(?:globalTeamTags|teamTags)\s*\(\s*includes\s*=\s*('[^']*'|"[^"]*"|\w+)\s*\)""")
 
     fun read(reader: CoreUnitSectionReader, values: MutableMap<String, MutableMap<String, String>>,
@@ -29,31 +42,39 @@ internal object ModActionContentReader {
         val dynamic = sections.filterValues { row ->
             row.keys.any { it in fields && it !in legacy } ||
                 defaults && "autoTrigger" in row ||
-                native && ("autoTrigger" in row || "addResources" in row || "convertTo" in row || "sendMessageTo" in row) &&
+                native && ("takeResources" in row || "fireTurretXAtGround" in row || "autoTrigger" in row || "addResources" in row || "convertTo" in row || "sendMessageTo" in row) &&
                 row.keys.all { it in fields }
         }
-        if (defaults && sections.values.none { "autoTrigger" in it })
+        if (!native && defaults && sections.values.none { "autoTrigger" in it })
             reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", "autoTriggerCheckRate", reason = "Missing periodic action")
-        if (dynamic.isEmpty()) return null
+        val parser = Parser(core, schema)
+        val rules = try {
+            parser.rules(native)
+        } catch (bad: IllegalArgumentException) {
+            reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", parser.field, core[parser.field], bad.message ?: "Invalid rules")
+        }
+        if (dynamic.isEmpty() && rules == ModRules()) return null
         val linked = sections.filter { (name, row) -> name in dynamic || row.keys.all(fields::contains) }.mapValues { (_, row) ->
             if ("autoTrigger" !in row || !defaults) row else row.toMutableMap().also {
                 core["autoTriggerCheckRate"]?.let { rate -> it.putIfAbsent("autoTriggerCheckRate", rate) }
                 core["autoTriggerCooldownTime"]?.let { cooldown -> it.putIfAbsent("addActionCooldownTime", cooldown) }
             }
         }
-        val result = compile(schema, linked) { section, field, message ->
+        val result = compile(schema, linked, rules) { section, field, message ->
             reader.invalid(ContentErrorCode.BAD_REFERENCE, section, field, values[section]?.get(field), message)
         }
         for (section in linked.keys) values.remove(section)
         return result
     }
 
-    private val legacy = setOf("text", "description", "autoTrigger", "convertTo", "addResources", "price", "buildSpeed",
+    private val legacy = setOf("takeResources", "takeResources_includeParent", "takeResources_discardCollected",
+        "fireTurretXAtGround", "fireTurretXAtGround_withProjectile",
+        "fireTurretXAtGround_onlyOverPassableTileOf", "text", "description", "autoTrigger", "convertTo", "addResources", "price", "buildSpeed",
         "isVisible", "isActive", "isLocked", "sendMessageTo", "sendMessageWithTags", "sendMessageWithData",
         "canPlayerCancel", "allowMultipleInQueue", "addActionCooldownTime")
 
     fun compile(schema: CustomUnitSchema, sections: Map<String, Map<String, String>>,
-                invalid: (String, String, String) -> Nothing = { _, _, message -> throw IllegalArgumentException(message) }): ModActionSet {
+                rules: ModRules = ModRules(), invalid: (String, String, String) -> Nothing = { _, _, message -> throw IllegalArgumentException(message) }): ModActionSet {
         val actions = linkedMapOf<String, ModAction>()
         val names = sections.keys.map { it.substringAfter('_') }.toSet()
         for ((section, row) in sections) {
@@ -63,6 +84,10 @@ internal object ModActionContentReader {
                 require(name.isNotBlank() && name !in actions) { "Duplicate or empty action $name" }
                 for (key in row.keys) if (key !in fields) invalid(section, key, "Unsupported action effect")
                 val action = parser.parse(name, section.startsWith("hiddenAction_"))
+                action.take?.let { take ->
+                    for (target in take.each + take.any + take.none) if (target !in names)
+                        invalid(section, "takeResources", "Unknown action $target")
+                }
                 for (target in action.direct + action.queued) if (target !in names) {
                     invalid(section, if (target in action.direct) "alsoTriggerAction" else "alsoQueueAction", "Unknown action $target")
                 }
@@ -71,7 +96,7 @@ internal object ModActionContentReader {
                 invalid(section, parser.field, bad.message ?: "Invalid action")
             }
         }
-        return ModActionSet(actions)
+        return ModActionSet(actions, rules)
     }
 
     private class Parser(val row: Map<String, String>, val schema: CustomUnitSchema) {
@@ -84,24 +109,14 @@ internal object ModActionContentReader {
         fun tags(key: String) = items(key).map { it.lowercase() }.toSet()
         fun node(raw: String, type: LogicType? = null): LogicNode {
             val text = raw.removePrefix("unitref ").trim()
-            var event = false
-            var target = false
             val fields = tagCall.replace(text) { call ->
                 val value = call.groupValues[1].trim('\'', '"')
                 require(value.isNotBlank() && '\'' !in value)
                 "tags(includes='@team/$value')"
             }
-            val normalized = aliases.replace(fields) { part ->
-                when (part.value.lowercase()) {
-                    "eventsource" -> "customTarget2".also { event = true }
-                    "customtarget2" -> part.value.also { target = true }
-                    else -> part.value
-                }
-            }
-            require(!event || !target)
-            val parsed = LogicBooleanParser(normalized, schema, schema.global.keys).parse()
+            val parsed = LogicBooleanParser(fields, schema, schema.global.keys).parse()
             require(type == null || type == parsed.type) { "Expected $type" }
-            return if (event) markEvent(parsed) else parsed
+            return parsed
         }
         fun expr(key: String, type: LogicType = LogicType.BOOLEAN) = get(key)?.let { node(it, type) }
         fun assignments(key: String) = items(key).map {
@@ -109,7 +124,7 @@ internal object ModActionContentReader {
             val id = if (key == "setUnitStats") name.lowercase() else name
             val type = when (key) {
                 "setUnitStats" -> LogicType.NUMBER.also { require(id in stats) { "Unknown stat $id" } }
-                "setUnitMemory" -> requireNotNull(schema.memory[id]) { "Unknown memory $id" }
+                "setUnitMemory", "updateUnitMemory" -> requireNotNull(schema.memory[id]) { "Unknown memory $id" }
                 else -> null
             }
             require(op == "=" || type == LogicType.NUMBER)
@@ -120,7 +135,7 @@ internal object ModActionContentReader {
             for (entry in items(key)) {
                 val parts = entry.split('=', ':').map(String::trim)
                 val id = if (parts.size == 1) "credits" else parts.first()
-                require(parts.size <= 2 && (id == "credits" || id in schema.local || id in schema.global)) { "Unknown resource $id" }
+                require(parts.size <= 2 && (id in standardResources || id in schema.local || id in schema.global)) { "Unknown resource $id" }
                 val amount = parts.last().finite()
                 require(id !in result && (key != "price" || amount >= 0))
                 require(id != "credits" || amount == amount.toLong().toDouble() && amount in -1e12..1e12)
@@ -128,6 +143,89 @@ internal object ModActionContentReader {
             }
             return result
         }
+        fun changes(key: String, logic: Boolean = false) = items(key).map { item ->
+            val parts = item.split('=', ':', limit = 2).map(String::trim)
+            val id = if (parts.size == 1) "credits" else parts[0]
+            val bit = id == "setFlag" || id == "unsetFlag"
+            require(bit || id in schema.local || id in schema.global || id in standardResources) { "Unknown resource $id" }
+            val value = if (logic && !bit) node(parts.last(), LogicType.NUMBER) else {
+                val amount = parts.last().finite()
+                if (bit) require(amount.toInt() in 0..31 && amount.toInt().toDouble() == amount)
+                LogicNode.Constant(LogicType.NUMBER, amount)
+            }
+            ModAssignment(id, "=", value)
+        }
+
+        fun rules(native: Boolean): ModRules {
+            flag("autoTriggerCooldownTime_allowDangerousHighCPU")
+            val memory = assignments("updateUnitMemory")
+            require(memory.isNotEmpty() || "updateUnitMemoryRate" !in row)
+            val custom = native || "generation_active" in row || "generation_free" in row ||
+                get("generation_resources")?.removePrefix("credits=")?.toDoubleOrNull() == null && "generation_resources" in row
+            val generation = if (custom) changes("generation_resources") + changes("generation_credits") else emptyList()
+            val delay = if (custom) get("generation_delay")?.ticks() ?: 40.0 else 40.0
+            require(delay > 0)
+            val rate = get("updateUnitMemoryRate")?.ticks() ?: 0.0
+            require(rate >= 0)
+            val aggressive = flag("createOnAggressiveTeam")
+            val lastAttacker = flag("unitsSpawnedOnDeath_setToTeamOfLastAttacker")
+            val spawns = items("unitsSpawnedOnDeath").filterNot { it.equals("NONE", true) }.map {
+                val spawn = spawn(it)
+                if (lastAttacker) spawn.copy(attacker = true) else spawn
+            }
+            val neutral = flag("createNeutral")
+            return ModRules(memory, rate, generation, delay, expr("generation_active"), flag("generation_free"),
+                flag("canNotBeDamaged"), flag("disableDeathOnZeroHp"), flag("disableAllUnitCollisions"),
+                flag("ignoreInUnitCapCalculation"), flag("isUnrepairableUnit"), flag("canNotBeGivenOrdersByPlayer"),
+                tags("canOnlyBeAttackedByUnitsWithTags"), neutral || aggressive, flag("stayNeutral"), flag("isBug"),
+                flag("explodeOnDeath", true), spawns,
+                get("fireTurretXAtSelfOnDeath")?.takeUnless { it.equals("NONE", true) }, aggressive)
+        }
+
+        fun take(): ModTake? {
+            if (row.keys.none { it == "takeResources" || it.startsWith("takeResources_") }) return null
+            val radius = get("takeResources_includeUnitsWithinRange")?.toDouble()?.also { require(it >= 0) }
+            val team = get("takeResources_includeUnitsWithinRange_team")?.lowercase() ?: "own"
+            require(team in setOf("own", "ally", "allied", "allynotown", "enemy", "any", "neutral", "notown"))
+            val ref = expr("takeResources_includeReference", LogicType.UNIT)
+            val parent = flag("takeResources_includeParent")
+            val passengers = flag("takeResources_includeUnitsInTransport")
+            require(radius != null || ref != null || parent || passengers)
+            val search = flag("takeResources_searchOnly")
+            val amount = resources("takeResources")
+            require(!search || amount.isEmpty())
+            val partial = flag("takeResources_directTransferStoppingAtZero")
+            return ModTake(amount, radius, team, tags("takeResources_excludeUnitsWithoutTags"), ref,
+                get("takeResources_maxUnits")?.toInt()?.also { require(it > 0) } ?: if (search) 100 else 1,
+                items("takeResources_triggerActionForEach"), search, flag("takeResources_saveFirstUnitToCustomTarget1"),
+                flag("takeResources_saveFirstUnitToCustomTarget2"), parent, passengers, flag("takeResources_discardCollected"),
+                flag("takeResources_keepResourcesOnTarget"), flag("takeResources_excludeUnitsWithoutAllResources", !partial),
+                partial, resources("takeResources_excludeUnitsWithTheseResources"),
+                expr("takeResources_excludeUnitsWithoutCustomTarget1EqualTo", LogicType.UNIT),
+                items("takeResources_triggerActionIfAnyCollected"), items("takeResources_triggerActionIfNoneCollected"))
+        }
+
+        fun locks() = listOf("isLocked", "isLockedAlt", "isLockedAlt2").mapNotNull { key ->
+            val message = get(key + "Message")
+            val condition = expr(key)
+            require(message == null || condition != null)
+            condition?.let { ModLock(it, message) }
+        }
+
+        fun fire(): ModFire? {
+            val turret = get("fireTurretXAtGround")
+            if (turret == null) {
+                require(row.keys.none { it.startsWith("fireTurretXAtGround_") })
+                return null
+            }
+            val offset = items("fireTurretXAtGround_withOffset")
+            require(offset.isEmpty() || offset.size == 2)
+            return ModFire(turret, if (offset.isEmpty()) null else offset[0].finite() to offset[1].finite(),
+                expr("fireTurretXAtGround_withTarget", LogicType.UNIT), get("fireTurretXAtGround_withProjectile"),
+                get("fireTurretXAtGround_count")?.toInt()?.also { require(it in 1..10000) } ?: 1,
+                get("fireTurretXAtGround_onlyOverPassableTileOf")?.let { MovementType.valueOf(it.uppercase()) })
+        }
+
         fun filters() = items("autoTriggerOnEvent").map {
             val (kind, args) = descriptor(it)
             require(kind in events && args.keys.all { key -> key == "withTag" } && (args.isEmpty() || kind == "newMessage"))
@@ -142,16 +240,31 @@ internal object ModActionContentReader {
                 return null
             }
             require(kind in setOf("move", "attackmove", "guard", "patrol", "attack", "follow", "loadinto"))
-            val target = expr("addWaypoint_target_fromReference", LogicType.UNIT)
+            val nearest = row.keys.any { it.startsWith("addWaypoint_target_nearestUnit_") }
+            val from = expr("addWaypoint_target_fromReference", LogicType.UNIT)
+            val reference = expr("addWaypoint_position_fromReference", LogicType.UNIT)
+            require(listOf(nearest, from != null, reference != null).count { it } <= 1)
+            val target = if (!nearest) from ?: reference else {
+                val range = get("addWaypoint_target_nearestUnit_maxRange")?.finite() ?: 10000.0
+                val team = get("addWaypoint_target_nearestUnit_team") ?: "own"
+                val tag = get("addWaypoint_target_nearestUnit_tagged")?.let { ",withTag='$it'" }.orEmpty()
+                node("nearestUnit(withinRange=$range,relation='$team'$tag)", LogicType.UNIT)
+            }
+            val random = "addWaypoint_position_randomOffsetFromSelf" in row
             val relative = "addWaypoint_position_relativeOffsetFromSelf" in row
             val point = flag("addWaypoint_position_fromAction")
-            val offset = items(if (relative) "addWaypoint_position_relativeOffsetFromSelf" else "addWaypoint_position_offsetFromSelf")
+            val offset = items(when {
+                relative -> "addWaypoint_position_relativeOffsetFromSelf"
+                random -> "addWaypoint_position_randomOffsetFromSelf"
+                else -> "addWaypoint_position_offsetFromSelf"
+            })
+            require(!random || !relative && "addWaypoint_position_offsetFromSelf" !in row)
             require(listOf(target != null, point, offset.isNotEmpty()).count { it } == 1)
             require(!relative || "addWaypoint_position_offsetFromSelf" !in row)
             require(offset.isEmpty() || offset.size == 2)
             require(target != null || kind in setOf("move", "attackmove", "patrol"))
             return ModWaypoint(kind, target, offset.firstOrNull()?.finite() ?: 0.0, offset.lastOrNull()?.finite() ?: 0.0,
-                relative, flag("addWaypoint_prepend"), point)
+                relative, flag("addWaypoint_prepend"), point, random, get("addWaypoint_maxTime")?.ticks()?.also { require(it >= 0.0) })
         }
         fun parse(name: String, hidden: Boolean): ModAction {
             val rate = when (get("autoTriggerCheckRate")) {
@@ -176,18 +289,16 @@ internal object ModActionContentReader {
                 expr("alsoTriggerActionCondition"), expr("alsoTriggerActionRepeat", LogicType.NUMBER), build, message,
                 tags("sendMessageWithTags"), assignments("sendMessageWithData"), assignments("setUnitMemory"),
                 assignments("setUnitStats"), flag("resetUnitStats"), tags("temporarilyAddTags"), tags("temporarilyRemoveTags"),
-                tags("addGlobalTeamTags"), tags("removeGlobalTeamTags"), resources("price"), resources("addResources"),
+                tags("addGlobalTeamTags"), tags("removeGlobalTeamTags"), resources("price"), changes("addResources"),
                 (items("spawnUnits") + items("produceUnits")).map(::spawn), waypoint(), flag("clearAllWaypoints"),
                 flag("clearActiveWaypoint"), flag("deleteSelf"), get("convertTo"), flag("convertTo_keepCurrentTags", true),
-                keep, flag("canPlayerCancel", true), flag("allowMultipleInQueue", true))
+                keep, flag("canPlayerCancel", true), flag("allowMultipleInQueue", true),
+                changes("setResourcesWithLogic", true), changes("addResourcesWithLogic", true) +
+                    get("addEnergy")?.let { listOf(ModAssignment("energy", "=", node(it, LogicType.NUMBER))) }.orEmpty(),
+                take(), expr("resetCustomTimer"), flag("onlyOneUnitAtATime"), get("whenBuilding_temporarilyConvertTo"),
+                locks(), expr("alsoTriggerOrQueueActionConditional"), expr("teleportTo", LogicType.UNIT),
+                expr("switchToTeam", LogicType.NUMBER), fire(), get("text"))
         }
-    }
-
-    private fun markEvent(node: LogicNode): LogicNode = when (node) {
-        is LogicNode.Property -> LogicNode.Property(node.type, node.receiver?.let(::markEvent),
-            if (node.key == "customtarget2") "eventsource" else node.key, node.member, node.args)
-        is LogicNode.Operation -> LogicNode.Operation(node.type, node.op, markEvent(node.left), node.right?.let(::markEvent))
-        else -> node
     }
 
     private fun String.finite() = toDouble().also { require(it.isFinite()) }

@@ -18,6 +18,7 @@ import com.rustedwarfare.reforge.core.sim.units.*
  * Never alters `core.navigation` algorithm semantics.
  */
 internal class MovementPlanningCoordinator(private val context: SimulationContext) {
+    internal val contacts = ModCollisionProjection(context)
     private val terrainCoordinator = AuthorizedTerrainCacheCoordinator(context)
     private val routeRepair = TacticalRouteAndConnectionRepair(context, terrainCoordinator)
 
@@ -684,12 +685,13 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
     ) = routeRepair.recoverStalledMoves(map, step, passageWaiting, seaDepartureWaiting, repairBudget)
 
     internal fun knowsRouteOccupant(unit: MutableUnit, other: MutableUnit): Boolean =
-        routeRepair.knowsRouteOccupant(unit, other)
+        !unit.ignoresContacts && !other.ignoresContacts && routeRepair.knowsRouteOccupant(unit, other)
 
-    private fun routeContacts(unit: MutableUnit): List<MutableUnit> = routeRepair.routeContacts(unit)
+    private fun routeContacts(unit: MutableUnit): List<MutableUnit> =
+        if (unit.ignoresContacts) emptyList() else routeRepair.routeContacts(unit).filterNot { it.ignoresContacts }
 
     internal fun routeOccupancy(unit: MutableUnit, includeMoving: Boolean = false): RouteOccupancy? =
-        routeRepair.routeOccupancy(unit, includeMoving)
+        if (unit.ignoresContacts) null else routeRepair.routeOccupancy(unit, includeMoving)
 
     internal fun prepareRouteSuccessors(map: MapDefinition, stepIndex: Long, samples: MutableList<RouteContinuationSample>?) =
         routeRepair.prepareRouteSuccessors(map, stepIndex, samples)
@@ -712,7 +714,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         override val kinematicsConfig: KinematicsExperimentConfig get() = context.kinematicsConfig
         override val localAvoidancePolicy: LocalAvoidancePolicy? get() = context.localAvoidancePolicy
         override val units: Map<String, MutableUnit> get() = context.units
-        override val spatialIndex: WorldSpatialIndex get() = context.spatialIndex
+        override val spatialIndex: WorldSpatialIndex get() = contacts.index
         override val landingOccupancy: LandingOccupancy get() = context.currentStepState.landingOccupancy
         override val navigationGuidance: NavigationGuidance get() = context.flowFields
         override val buildingTerrain: DynamicBuildingGrid? get() = context.buildingTerrain
@@ -844,7 +846,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         ): Position = UnitAttachments.limitTranslation(context.units, unit, map, candidate)
 
         override fun synchronizeAttachmentChildren(unit: MutableUnit) =
-            UnitAttachments.synchronizeAdjustedChildren(context.units, unit)
+            UnitAttachments.synchronizeAdjustedChildren(context.units, unit).also { contacts.sync(unit) }
 
         override fun recordSeparationIntervention() {
             context.currentStepState.separationInterventions++
@@ -912,7 +914,8 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         passageWaiting: Boolean,
         departureWaiting: Boolean,
     ) {
-        navigationSubsystem.advanceUnit(
+        val motion = contacts.enter(unit, step)
+        try { navigationSubsystem.advanceUnit(
             host = movementHost,
             unit = unit,
             map = map,
@@ -920,12 +923,12 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
             executionStep = executionStep,
             movePlanning = step.state.movePlanning,
             pendingFlowStart = step.state.pendingFlowStart,
-            translations = step.translations,
+            translations = motion,
             motionSamples = step.motionSamples,
             routeContinuationSamples = step.routeContinuationSamples,
             passageWaiting = passageWaiting,
             departureWaiting = departureWaiting,
-        )
+        ) } finally { contacts.leave(unit) }
     }
 
     private fun isParkedPeer(mover: MutableUnit, other: MutableUnit): Boolean =

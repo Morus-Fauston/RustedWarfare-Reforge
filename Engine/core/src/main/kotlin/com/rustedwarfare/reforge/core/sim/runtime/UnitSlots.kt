@@ -17,8 +17,20 @@ internal class UnitSlots {
 
     fun overlayCount() = overlays.count { it != null }
 
+    // Entity records precede slot rebinding and the ordinary overlay section in a world checkpoint.
+    private var restoredProgress: MutableMap<String, ModProgress>? = null
+
+    fun stageProgress(records: Map<String, ModProgress>) {
+        rebuild(emptyList(), emptyList())
+        restoredProgress = records.toMutableMap()
+    }
+
     fun install(unit: MutableUnit, overlay: UnitInstanceOverlay?) {
         require(this[unit.slotIndex] === unit)
+        restoredProgress?.let { records ->
+            records.remove(unit.unitId)?.let { requireNotNull(overlay).progress = it }
+            if (records.isEmpty()) restoredProgress = null
+        }
         overlays[unit.slotIndex] = overlay
     }
 

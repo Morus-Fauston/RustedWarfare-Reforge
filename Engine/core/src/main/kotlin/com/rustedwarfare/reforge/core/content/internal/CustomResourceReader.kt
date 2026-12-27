@@ -6,7 +6,7 @@ import java.nio.file.Path
 internal object CustomResourceReader {
     val fields = setOf("displayName", "displayNameShort", "displayColor", "displayRoundedDown", "displayWhenZero",
         "hidden", "priority", "displayPrefix", "displayPrefixWhenNegative", "iconImage", "initialValue", "minValue", "maxValue")
-    private val identifier = Regex("[a-zA-Z_][a-zA-Z0-9_]*")
+    private val identifier = Regex("""[\p{L}_][\p{L}_0-9]*""")
     fun symbol(key: String) = key.startsWith("@define ") && identifier.matches(key.removePrefix("@define ").trim())
 
     // Only pass expressions with a current authoritative consumer to the finite action reader.

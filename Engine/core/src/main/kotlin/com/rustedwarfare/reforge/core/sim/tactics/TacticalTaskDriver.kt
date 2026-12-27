@@ -226,7 +226,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         val input = checkNotNull(context.currentScenario)
         val vision = context.matchRules.visionFor(unit.ownerPlayerId)
         fun eligible(target: MutableUnit) =
-            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision)
+            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, context.currentStepState.slots)
         var target = context.units[command.targetUnitId]?.takeIf(::eligible)
         if (target == null) {
             val ownTeam = CombatTargetQuery.teamId(unit, input.players)
@@ -236,7 +236,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                     spatialIndex = context.spatialIndex,
                     players = input.players,
                     map = input.map,
-                    vision = vision,
+                    vision = vision, slots = context.currentStepState.slots,
                 )
             } else {
                 null
@@ -593,13 +593,13 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         vision: com.rustedwarfare.reforge.core.knowledge.VisionSnapshot?,
     ): Boolean {
         if (attacker.definition.combat != null &&
-            CombatTargetQuery.canEngageTarget(attacker, candidate, input.players, input.map, vision)
+            CombatTargetQuery.canEngageTarget(attacker, candidate, input.players, input.map, vision, context.currentStepState.slots)
         ) return true
         if (attacker.attachmentIds.isNotEmpty()) {
             for (cid in attacker.attachmentIds.values) {
                 val child = context.units[cid] ?: continue
                 if (child.alive && child.definition.combat != null && BuildingWork.isReady(child) &&
-                    CombatTargetQuery.canEngageTarget(child, candidate, input.players, input.map, vision)
+                    CombatTargetQuery.canEngageTarget(child, candidate, input.players, input.map, vision, context.currentStepState.slots)
                 ) return true
             }
         }
