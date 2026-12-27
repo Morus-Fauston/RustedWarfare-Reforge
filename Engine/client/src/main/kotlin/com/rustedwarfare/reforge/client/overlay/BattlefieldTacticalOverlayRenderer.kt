@@ -407,7 +407,6 @@ internal object BattlefieldTacticalOverlayRenderer {
         }
 
         drawConstructionPreviewRangeCircle(shapes, session, projection, constructionPreview, colors)
-        BattlefieldEffectsOverlayRenderer.drawOrderRipples(shapes, session.activeOrderRipples(), projection, System.nanoTime())
 
         if (selectedSet.isEmpty()) return
 

@@ -79,7 +79,7 @@ internal class MatchCohortDispatcher(
         cohortEscort: Boolean = false,
     ): ActionResult? {
         val batchId = if (members.size > 1) "cohort-patrol-${host.nextActionId()}" else null
-        return orders.dispatch(members, orders::canMove) { id ->
+        val res = orders.dispatch(members, orders::canMove) { id ->
             PatrolAction(
                 actionId = host.nextActionId(),
                 actorPlayerId = host.localPlayerId,
@@ -92,6 +92,10 @@ internal class MatchCohortDispatcher(
                 worldId = host.activeWorldId,
             )
         }
+        if (res is ActionResult.Accepted) {
+            host.emitOrderRipple(position, OrderRippleKind.PATROL)
+        }
+        return res
     }
     fun rallyWait(
         position: Position,
@@ -226,7 +230,7 @@ internal class MatchCohortDispatcher(
         if (res is ActionResult.Accepted) {
             val ripple = when (orderKind) {
                 UnitTaskKind.ATTACK_MOVE -> OrderRippleKind.ATTACK_MOVE
-                UnitTaskKind.PATROL -> OrderRippleKind.RALLY
+                UnitTaskKind.PATROL -> OrderRippleKind.PATROL
                 else -> OrderRippleKind.MOVE
             }
             host.emitOrderRipple(plan.midpoint, ripple)

@@ -386,6 +386,9 @@ internal class MinimapRenderer(
         const val FRIEND_FOE_ALLY_RGB: Int = 0x3A9BFF
         const val FRIEND_FOE_ENEMY_RGB: Int = 0xF23C3C
         const val FRIEND_FOE_NEUTRAL_RGB: Int = 0xC8D0D8
+        const val COLORBLIND_FRIEND_FOE_SELF_RGB: Int = 0x009E73
+        const val COLORBLIND_FRIEND_FOE_ALLY_RGB: Int = 0x56B4E9
+        const val COLORBLIND_FRIEND_FOE_ENEMY_RGB: Int = 0xD55E00
 
         fun resolveUnitDotRgb(
             unitOwnerId: String,
@@ -396,9 +399,10 @@ internal class MinimapRenderer(
         ): Int {
             if (colorMode == MinimapColorMode.FACTION || viewerPlayerId == null) return factionRgb
             if (MatchPlayerColors.isNeutralPlayer(unitOwnerId)) return FRIEND_FOE_NEUTRAL_RGB
-            if (unitOwnerId == viewerPlayerId) return FRIEND_FOE_SELF_RGB
-            if (isAllied) return FRIEND_FOE_ALLY_RGB
-            return FRIEND_FOE_ENEMY_RGB
+            val cb = MatchPlayerColors.colorblindModeEnabled
+            if (unitOwnerId == viewerPlayerId) return if (cb) COLORBLIND_FRIEND_FOE_SELF_RGB else FRIEND_FOE_SELF_RGB
+            if (isAllied) return if (cb) COLORBLIND_FRIEND_FOE_ALLY_RGB else FRIEND_FOE_ALLY_RGB
+            return if (cb) COLORBLIND_FRIEND_FOE_ENEMY_RGB else FRIEND_FOE_ENEMY_RGB
         }
     }
 }

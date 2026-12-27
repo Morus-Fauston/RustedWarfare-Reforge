@@ -11,6 +11,7 @@ import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.hud.*
 import com.rustedwarfare.reforge.client.input.*
+import com.rustedwarfare.reforge.client.session.*
 
 /**
  * Partitioned section control builders (General / Audio / Video / Controls) extracted from
@@ -80,6 +81,24 @@ internal class SettingsCategorySectionControls(
         clockMillis = clockMillis,
         onValueChanged = { v ->
             val updated = settingsStore.update { it.copy(sfxVolume = v) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val bgmVolumeSlider = OutGameSlider(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        minValue = 0f,
+        maxValue = 1f,
+        stepSize = 0.05f,
+        initialValue = settingsStore.effective.bgmVolume,
+        valueFormatter = { v -> "${(v * 100f).roundToInt()}%" },
+        soundSink = soundSink,
+        clockMillis = clockMillis,
+        onValueChanged = { v ->
+            val updated = settingsStore.update { it.copy(bgmVolume = v) }
             onAudioOrControlsChanged(updated)
         },
     )
@@ -201,6 +220,22 @@ internal class SettingsCategorySectionControls(
         soundSink = soundSink,
         onSelected = { on ->
             val updated = settingsStore.update { it.copy(showIdleBuilderBadge = on) }
+            onAudioOrControlsChanged(updated)
+        },
+    )
+
+    val colorblindPaletteSegmented = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = listOf(false, true),
+        initialSelected = settingsStore.effective.colorblindPalette,
+        labelOf = { on -> UiStrings.get(if (on) "common.on" else "common.off") },
+        soundSink = soundSink,
+        onSelected = { on ->
+            MatchPlayerColors.colorblindModeEnabled = on
+            val updated = settingsStore.update { it.copy(colorblindPalette = on) }
             onAudioOrControlsChanged(updated)
         },
     )
@@ -338,6 +373,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(languageSegmented)
         parent.addActor(masterVolumeSlider)
         parent.addActor(sfxVolumeSlider)
+        parent.addActor(bgmVolumeSlider)
         parent.addActor(muteSegmented)
         parent.addActor(uiScaleSegmented)
         parent.addActor(hudLayoutDensitySegmented)
@@ -347,6 +383,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(healthBarModeSegmented)
         parent.addActor(fogEffectModeSegmented)
         parent.addActor(showIdleBuilderBadgeSegmented)
+        parent.addActor(colorblindPaletteSegmented)
         parent.addActor(inputControlModeSegmented)
         parent.addActor(touchPresetSegmented)
         parent.addActor(touchSingleDragModeSegmented)
@@ -361,6 +398,7 @@ internal class SettingsCategorySectionControls(
         languageSegmented.isVisible = false
         masterVolumeSlider.isVisible = false
         sfxVolumeSlider.isVisible = false
+        bgmVolumeSlider.isVisible = false
         muteSegmented.isVisible = false
         hudLayoutDensitySegmented.isVisible = false
         minimapDockSegmented.isVisible = false
@@ -369,6 +407,7 @@ internal class SettingsCategorySectionControls(
         healthBarModeSegmented.isVisible = false
         fogEffectModeSegmented.isVisible = false
         showIdleBuilderBadgeSegmented.isVisible = false
+        colorblindPaletteSegmented.isVisible = false
         inputControlModeSegmented.isVisible = false
         touchPresetSegmented.isVisible = false
         touchSingleDragModeSegmented.isVisible = false
@@ -383,6 +422,7 @@ internal class SettingsCategorySectionControls(
         languageSegmented.setOptionsAndSelection(listOf(UiLanguage.ZH, UiLanguage.EN), eff.language)
         masterVolumeSlider.setValueSilently(eff.masterVolume)
         sfxVolumeSlider.setValueSilently(eff.sfxVolume)
+        bgmVolumeSlider.setValueSilently(eff.bgmVolume)
         muteSegmented.setOptionsAndSelection(listOf(false, true), eff.muted)
         hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
@@ -391,6 +431,7 @@ internal class SettingsCategorySectionControls(
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
         fogEffectModeSegmented.setOptionsAndSelection(FogEffectMode.entries, eff.fogEffectMode)
         showIdleBuilderBadgeSegmented.setOptionsAndSelection(listOf(false, true), eff.showIdleBuilderBadge)
+        colorblindPaletteSegmented.setOptionsAndSelection(listOf(false, true), eff.colorblindPalette)
         inputControlModeSegmented.setOptionsAndSelection(InputControlMode.entries, eff.inputControlMode)
         touchPresetSegmented.setOptionsAndSelection(TouchControlPreset.entries, eff.touchControlPreset)
         touchSingleDragModeSegmented.setOptionsAndSelection(TouchSingleDragMode.entries, eff.touchSingleFingerDragMode)
@@ -414,9 +455,11 @@ internal class SettingsCategorySectionControls(
             SettingsCategory.AUDIO -> {
                 masterVolumeSlider.isVisible = true
                 sfxVolumeSlider.isVisible = true
+                bgmVolumeSlider.isVisible = true
                 muteSegmented.isVisible = true
                 outRows += "settings.masterVolume" to masterVolumeSlider
                 outRows += "settings.sfxVolume" to sfxVolumeSlider
+                outRows += "settings.bgmVolume" to bgmVolumeSlider
                 outRows += "settings.mute" to muteSegmented
             }
             SettingsCategory.VIDEO -> {
@@ -428,6 +471,7 @@ internal class SettingsCategorySectionControls(
                 healthBarModeSegmented.isVisible = true
                 fogEffectModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
+                colorblindPaletteSegmented.isVisible = true
                 outRows += "settings.uiScale" to uiScaleSegmented
                 outRows += "settings.hudDensity" to hudLayoutDensitySegmented
                 outRows += "settings.minimapDock" to minimapDockSegmented
@@ -436,6 +480,7 @@ internal class SettingsCategorySectionControls(
                 outRows += "settings.healthBarMode" to healthBarModeSegmented
                 outRows += "settings.fogEffect" to fogEffectModeSegmented
                 outRows += "settings.showIdleBuilderBadge" to showIdleBuilderBadgeSegmented
+                outRows += "settings.colorblindPalette" to colorblindPaletteSegmented
             }
             SettingsCategory.CONTROLS -> {
                 inputControlModeSegmented.isVisible = true
@@ -471,6 +516,7 @@ internal class SettingsCategorySectionControls(
             SettingsCategory.AUDIO -> {
                 out += DrawnAction("settings-master-volume", masterVolumeSlider, "${(masterVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
                 out += DrawnAction("settings-sfx-volume", sfxVolumeSlider, "${(sfxVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
+                out += DrawnAction("settings-bgm-volume", bgmVolumeSlider, "${(bgmVolumeSlider.value * 100f).roundToInt()}%", enabled = true)
                 out += DrawnAction("settings-mute", muteSegmented, UiStrings.get(if (muteSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.VIDEO -> {
@@ -482,6 +528,7 @@ internal class SettingsCategorySectionControls(
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-fog-effect", fogEffectModeSegmented, fogEffectModeSegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-show-idle-builder-badge", showIdleBuilderBadgeSegmented, UiStrings.get(if (showIdleBuilderBadgeSegmented.selected) "common.on" else "common.off"), enabled = true)
+                out += DrawnAction("settings-colorblind-palette", colorblindPaletteSegmented, UiStrings.get(if (colorblindPaletteSegmented.selected) "common.on" else "common.off"), enabled = true)
             }
             SettingsCategory.CONTROLS -> {
                 out += DrawnAction("settings-input-control-mode", inputControlModeSegmented, inputControlModeSegmented.selected.localizedLabel(), enabled = true)

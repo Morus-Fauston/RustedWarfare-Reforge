@@ -219,6 +219,7 @@ internal object SubWorldStateMount {
         inner.nextObjectId = outer.nextObjectId
         inner.lastBirthSerial = outer.lastBirthSerial
         inner.stepIndex = outer.stepIndex
+        inner.firstCommittedStep = outer.firstCommittedStep
         inner.simulationTime = outer.simulationTime
         inner.hasAdvanced = outer.hasAdvanced
         inner.revision = outer.revision

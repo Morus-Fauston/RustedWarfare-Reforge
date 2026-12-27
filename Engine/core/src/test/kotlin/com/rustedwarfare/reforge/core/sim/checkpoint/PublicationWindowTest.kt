@@ -138,7 +138,7 @@ class PublicationWindowTest {
                 val phase = if (materialize) Phase.COMMITTED else Phase.DEFERRED_PLACEHOLDER
                 assertEquals(phase, ctx.currentStepState.publication.phase)
                 assertEquals(!materialize, ctx.currentStepState.canSafelyRecycle())
-                trace.domains += hashes.domains(ctx, frame).also { assertEquals(10, it.size) }
+                trace.domains += hashes.domains(ctx, frame).also { assertEquals(11, it.size) }
                 if (write && index == 2L) {
                     DataOutputStream(file(name, lazy).outputStream().buffered()).use { CheckpointWriter(it).writeWorld(ctx) }
                     return trace

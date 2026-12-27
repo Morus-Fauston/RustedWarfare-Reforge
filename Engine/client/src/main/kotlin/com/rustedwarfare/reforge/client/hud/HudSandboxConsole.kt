@@ -352,8 +352,9 @@ internal class HudSandboxConsole(
             canDeploy: Boolean,
             textFieldFocused: Boolean,
             matchDeveloperMode: Boolean = false,
+            claimedByExplicitBinding: Boolean = false,
         ): Boolean = (development || matchDeveloperMode) && !commandConsoleOpen && !appPaused && !loading &&
-            !hudMenuOpen && canDeploy && !textFieldFocused
+            !hudMenuOpen && canDeploy && !textFieldFocused && !claimedByExplicitBinding
 
         fun parseFeedbackLines(feedback: String): List<String> =
             feedback.lineSequence().map { it.trimEnd() }.filter { it.isNotEmpty() }.take(MAX_FEEDBACK_LINES).toList()

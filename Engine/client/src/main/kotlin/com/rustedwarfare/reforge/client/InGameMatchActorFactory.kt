@@ -176,6 +176,7 @@ internal class InGameMatchActorFactory(private val screen: InGameMatchScreen) {
             themeProvider = screen.uiThemeProvider,
             touchOwnership = screen.touchOwnership,
         ).also(stage::addActor)
+        screen.createReplayActorsInternal(skin, stage, activeGenerationProvider)
         screen.messageFeedOverlay = createMessageFeedActor(skin, stage)
         stage.addActor(screen.settlementOverlay)
 

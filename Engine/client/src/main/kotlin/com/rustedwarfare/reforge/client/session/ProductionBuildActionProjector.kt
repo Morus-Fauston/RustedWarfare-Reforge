@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.client.session
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
 /**
  * Pure, zero-GL projector for under-construction site controls, factory production keys,
  * builder construction keys, and ordinary upgrade keys (`ENG-P024-006`).
@@ -128,7 +129,13 @@ internal object ProductionBuildActionProjector {
         touchControls: Boolean,
         language: UiLanguage,
         out: MutableList<HudActionKeyModel>,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ) {
+        fun badgeOrNull(action: KeyBindAction): String? {
+            if (touchControls) return null
+            val chord = keyBindings.chordOf(action)
+            return if (chord.isUnbound) null else chord.shortBadgeLabel(language)
+        }
         for (build in menu.construction) {
             val active = activeConstructionTypeId == build.typeId
             val lack = (build.price - balance).coerceAtLeast(0L)
@@ -138,9 +145,9 @@ internal object ProductionBuildActionProjector {
                 shortFunds -> HudActionKeyState.SHORT_FUNDS
                 else -> HudActionKeyState.READY
             }
-            val hotkey = if (touchControls) null else when (build.typeId) {
-                "c_turret_t1" -> "X"
-                "laserDefence" -> "J"
+            val hotkey = when (build.typeId) {
+                "c_turret_t1" -> badgeOrNull(KeyBindAction.BUILD_TURRET_T1)
+                "laserDefence" -> badgeOrNull(KeyBindAction.BUILD_LASER_DEFENCE)
                 else -> null
             }
             val keyTitle = session.localizedUnitTitle(build.typeId, language, panel = true)
@@ -174,8 +181,13 @@ internal object ProductionBuildActionProjector {
         touchControls: Boolean,
         language: UiLanguage,
         out: MutableList<HudActionKeyModel>,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ) {
         val hasMultiBranchUpgrade = menu.upgrades.size > 1
+        val upgradeBadge = if (touchControls) null else {
+            val chord = keyBindings.chordOf(KeyBindAction.UPGRADE)
+            if (chord.isUnbound) null else chord.shortBadgeLabel(language)
+        }
         for (upg in menu.upgrades) {
             val lack = (upg.price - balance).coerceAtLeast(0L)
             val queued = upg.canCancelAny
@@ -188,7 +200,7 @@ internal object ProductionBuildActionProjector {
                 upg.canTriggerAny && upg.affordable -> HudActionKeyState.READY
                 else -> HudActionKeyState.DISABLED
             }
-            val hotkey = if (!touchControls && upg.kind == UpgradePresentationKind.ECONOMIC) "U" else null
+            val hotkey = if (upg.kind == UpgradePresentationKind.ECONOMIC) upgradeBadge else null
             val targetPanelName = session.localizedUnitTitle(upg.targetTypeId, language, panel = true)
             val localizedKeyTitle = when (upg.kind) {
                 UpgradePresentationKind.ECONOMIC -> UiStrings.format("upgradeTierFormat", "N" to upg.targetTypeId.last(), language = language)

@@ -7,18 +7,31 @@ import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 
+/**
+ * In-memory hot checkpoint snapshot captured at committed replay step boundaries (`@900` steps)
+ * so timeline scrubbing avoids re-running from distant persistent `14,400`-step file anchors.
+ */
+class ReplayHotAnchor internal constructor(
+    val step: Long,
+    internal val offset: Int,
+    internal val rawCheckpointBytes: ByteArray,
+)
+
 /** targetStep is inclusive. By default run a fresh opening, or resume the original save boundary. */
 class ReplayDriver private constructor(
-    private val tape: ReplayTape,
+    val tape: ReplayTape,
     private val map: MapDefinition,
     private val subWorldMaps: Map<String, MapDefinition>,
     private val defaultWorldId: String,
-    expectedTerrainHash: String,
+    private val expectedTerrainHash: String,
     private val definitions: Map<String, UnitDefinition>,
     targetStep: Long,
     private val compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
     private val scriptEntry: String? = null,
     private val scriptSources: Map<String, String> = emptyMap(),
+    hotAnchors: Collection<ReplayHotAnchor> = emptyList(),
+    collectHotAnchorInterval: Long = 0L,
+    collectHotAnchorCapacity: Int = 6,
 ) : AutoCloseable {
     constructor(
         tape: ReplayTape,
@@ -85,11 +98,32 @@ class ReplayDriver private constructor(
 
     val host: OfflineSandboxHost
     val scenario get() = requireNotNull(host.context.rootScenario)
+    val currentStep get() = if (host.context.hasAdvanced) host.context.stepIndex else -1L
     val nextStep get() = if (host.context.hasAdvanced) host.context.stepIndex + 1 else 0L
+    val lastStep get() = tape.lastStep
     val ended get() = nextStep > tape.lastStep
+    val restoredFromHotAnchorStep: Long?
+    val isFailed: Boolean get() = failed
+    private val catchupCapturedAnchors = ArrayDeque<ReplayHotAnchor>()
+    val capturedHotAnchors: List<ReplayHotAnchor> get() = catchupCapturedAnchors.toList()
+
+    /**
+     * Atomically drains and returns all hot anchors collected during catch-up so ownership
+     * transfers to the caller's bounded cache without retaining duplicate snapshots in this driver.
+     */
+    fun drainCapturedHotAnchors(): List<ReplayHotAnchor> {
+        if (catchupCapturedAnchors.isEmpty()) return emptyList()
+        val drained = catchupCapturedAnchors.toList()
+        catchupCapturedAnchors.clear()
+        return drained
+    }
     private var failed = false
     private var cursor = 0
     private val replayGroups = ArrayList<GroupMoveRequest>()
+
+    private fun isSafeAnchorOffset(step: Long, offset: Int): Boolean =
+        !(tape.frames.getOrNull(offset - 1)?.step == step &&
+            tape.frames.getOrNull(offset)?.step == step)
 
     init {
         require(targetStep in -1..tape.lastStep)
@@ -97,18 +131,115 @@ class ReplayDriver private constructor(
         // A slowdown can be sampled between two input events without an intervening tick.
         // The group reference table is scoped to the whole step. Replay such a step intact
         // from the preceding boundary to preserve identity with the already queued orders.
-        val anchor = tape.anchors.lastOrNull {
-            it.step <= targetStep && !(tape.frames.getOrNull(it.offset - 1)?.step == it.step &&
-                tape.frames.getOrNull(it.offset)?.step == it.step)
+        val fileAnchor = tape.anchors.lastOrNull {
+            it.step <= targetStep && isSafeAnchorOffset(it.step, it.offset)
         }
-        host = checkedReplay { if (anchor == null) fresh() else restore(anchor) }
+        val hotAnchor = hotAnchors
+            .filter { it.step <= targetStep && isSafeAnchorOffset(it.step, it.offset) }
+            .maxByOrNull { it.step }
+        val useHot = hotAnchor != null && (fileAnchor == null || hotAnchor.step >= fileAnchor.step)
+        restoredFromHotAnchorStep = if (useHot) hotAnchor.step else null
+        host = checkedReplay {
+            when {
+                useHot -> restoreHot(hotAnchor)
+                fileAnchor != null -> restore(fileAnchor)
+                else -> fresh()
+            }
+        }
         try {
             host.context.isReplayWorld = true
             if (ended) applyInputs(tape.lastStep)
-            while (nextStep <= targetStep) advance()
+            val existingHotSteps = if (collectHotAnchorInterval > 0L && hotAnchors.isNotEmpty()) {
+                hotAnchors.mapTo(HashSet()) { it.step }
+            } else {
+                emptySet()
+            }
+            catchUpStepsTo(targetStep) { committedStep ->
+                if (collectHotAnchorInterval > 0L &&
+                    collectHotAnchorCapacity > 0 &&
+                    committedStep >= 0L &&
+                    (committedStep + 1L) % collectHotAnchorInterval == 0L &&
+                    committedStep !in existingHotSteps
+                ) {
+                    val anchor = captureHotAnchor()
+                    if (anchor != null) {
+                        catchupCapturedAnchors.addLast(anchor)
+                        while (catchupCapturedAnchors.size > collectHotAnchorCapacity) {
+                            catchupCapturedAnchors.removeFirst()
+                        }
+                    }
+                }
+            }
         } catch (failure: Throwable) {
+            catchupCapturedAnchors.clear()
             close()
             throw failure
+        }
+    }
+
+    /**
+     * Captures a lightweight in-memory hot checkpoint at the current committed step boundary so
+     * subsequent seeks can restore directly from RAM without decoding the persistent file anchor.
+     */
+    fun captureHotAnchor(): ReplayHotAnchor? {
+        if (failed || !host.context.hasAdvanced) return null
+        val step = host.context.stepIndex
+        if (!isSafeAnchorOffset(step, cursor)) return null
+        val bytes = packet { writeWorld(host.context, host = host.replaySnapshot()) }
+        return ReplayHotAnchor(step, cursor, bytes)
+    }
+
+    /**
+     * Opens a sibling [ReplayDriver] positioned at [targetStep] (inclusive), automatically picking
+     * the closest preceding anchor from the union of persistent file anchors and [hotAnchors].
+     * Intermediate catch-up ticks run with `materializeObservation = false` and optionally collect
+     * crossed hot anchors into a bounded staging queue.
+     */
+    @JvmOverloads
+    fun reopenAt(
+        targetStep: Long,
+        hotAnchors: Collection<ReplayHotAnchor> = emptyList(),
+        collectHotAnchorInterval: Long = 0L,
+        collectHotAnchorCapacity: Int = 6,
+    ): ReplayDriver = try {
+        ReplayDriver(
+            tape = tape,
+            map = map,
+            subWorldMaps = subWorldMaps,
+            defaultWorldId = defaultWorldId,
+            expectedTerrainHash = expectedTerrainHash,
+            definitions = definitions,
+            targetStep = targetStep,
+            compiledScript = compiledScript,
+            scriptEntry = scriptEntry,
+            scriptSources = scriptSources,
+            hotAnchors = hotAnchors,
+            collectHotAnchorInterval = collectHotAnchorInterval,
+            collectHotAnchorCapacity = collectHotAnchorCapacity,
+        )
+    } catch (failure: ReplayFailure) {
+        throw failure
+    } catch (failure: Exception) {
+        throw ReplayFailure(targetStep.coerceAtLeast(0L), failure)
+    }
+
+    /**
+     * Advances this driver forward in-place to [targetStep] (inclusive) with zero redundant
+     * intermediate observation materializations, invoking [onCommittedStep] after each tick so the
+     * caller can record crossed `900`-step hot anchors along the way.
+     */
+    fun fastForwardTo(targetStep: Long, onCommittedStep: ((Long) -> Unit)? = null) {
+        require(targetStep in currentStep..tape.lastStep) {
+            "Forward seek target $targetStep outside [$currentStep, ${tape.lastStep}]"
+        }
+        catchUpStepsTo(targetStep, onCommittedStep)
+    }
+
+    private fun catchUpStepsTo(targetStep: Long, onCommittedStep: ((Long) -> Unit)? = null) {
+        while (nextStep <= targetStep) {
+            val isTarget = nextStep == targetStep
+            advance(materializeObservation = isTarget)
+            onCommittedStep?.invoke(host.context.stepIndex)
         }
     }
 
@@ -129,6 +260,30 @@ class ReplayDriver private constructor(
             }.also { pending = null }
         } finally {
             pending?.close()
+        }
+    }
+
+    private fun restoreHot(anchor: ReplayHotAnchor): OfflineSandboxHost {
+        var pending: RestoredMatch? = null
+        try {
+            val restored = anchor.rawCheckpointBytes.unpack {
+                val r = readWorldInternal(
+                    primaryMap = map,
+                    subWorldMaps = subWorldMaps,
+                    definitions = definitions,
+                    kinematics = null,
+                    plugins = { null },
+                    compiledScript = compiledScript,
+                    scriptEntry = scriptEntry,
+                    scriptSources = scriptSources,
+                )
+                r.also { pending = it }
+            }
+            require(restored.nextStep == anchor.step + 1)
+            cursor = anchor.offset
+            return requireNotNull(restored.host).also { pending = null }
+        } finally {
+            pending?.context?.close()
         }
     }
 
@@ -168,7 +323,7 @@ class ReplayDriver private constructor(
             if (!ended || cursor == tape.frames.size) return frame
             // Immediate orders such as surrender can end a game without another simulation tick.
             applyInputs(next)
-            return host.context.observe()
+            return if (materializeObservation) host.context.observe() else frame
         } catch (failure: Exception) {
             failed = true
             throw ReplayFailure(next, failure)
@@ -237,7 +392,10 @@ class ReplayDriver private constructor(
         require(expected == results.map { it is ActionResult.Accepted })
     }
 
-    override fun close() = host.close()
+    override fun close() {
+        catchupCapturedAnchors.clear()
+        host.close()
+    }
 }
 
 class ReplayFailure(step: Long, cause: Exception) : IllegalArgumentException("Invalid replay at step $step", cause)

@@ -341,9 +341,18 @@ internal class MatchSlotTableView(
         return out
     }
 
+    internal fun selectSeatRowForTest(seatIndex: Int): Boolean {
+        if (!lobbyState.selectSeatIndex(seatIndex)) return false
+        onStateChanged()
+        return true
+    }
+
+    internal fun seatRowActorForTest(seatIndex: Int): Actor? = rowGroups.getOrNull(seatIndex)
+
     private inner class SeatRowGroup(var seatIndex: Int) : Group() {
         private val rowGlyph = GlyphLayout()
         private var colorHovered = false
+        private var rowHovered = false
 
         val colorCellActor = object : Actor() {
             init {
@@ -363,6 +372,7 @@ internal class MatchSlotTableView(
                     override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
                         if (pointer == 0 && enabled && x in 0f..width && y in 0f..height) {
                             soundSink.play(ClientUiSoundCue.UI_CLICK)
+                            lobbyState.selectSeatIndex(seatIndex)
                             lobbyState.cycleSeatColor(seatIndex)
                             onStateChanged()
                         }
@@ -416,6 +426,7 @@ internal class MatchSlotTableView(
                     labelOf = { it.localizedLabel() },
                     soundSink = soundSink,
                     onSelected = { chosen ->
+                        lobbyState.selectSeatIndex(seatIndex)
                         lobbyState.assignSeatAiDifficulty(seatIndex, chosen)
                         onStateChanged()
                     },
@@ -431,6 +442,7 @@ internal class MatchSlotTableView(
                 options = SkirmishAiPersonality.entries, initialSelected = lobbyState.seats[seatIndex].aiPersonality,
                 labelOf = SkirmishAiPersonality::label, soundSink = soundSink,
                 onSelected = { chosen ->
+                    lobbyState.selectSeatIndex(seatIndex)
                     lobbyState.assignSeatAiPersonality(seatIndex, chosen)
                     onStateChanged()
                 },
@@ -453,6 +465,7 @@ internal class MatchSlotTableView(
             useMonoFont = true,
             soundSink = soundSink,
             onSelected = { chosenTeam ->
+                lobbyState.selectSeatIndex(seatIndex)
                 lobbyState.assignSeatTeam(seatIndex, chosenTeam)
                 onStateChanged()
             },
@@ -474,6 +487,7 @@ internal class MatchSlotTableView(
             useMonoFont = true,
             soundSink = soundSink,
             onSelected = { chosenSpawn ->
+                lobbyState.selectSeatIndex(seatIndex)
                 lobbyState.assignSeatSpawnPoint(seatIndex, chosenSpawn)
                 // Another row's spawn may have swapped! Sync all dropdown values cleanly.
                 syncRows(forceRebuild = false)
@@ -521,6 +535,30 @@ internal class MatchSlotTableView(
 
         init {
             setTransform(false)
+            touchable = Touchable.enabled
+            addListener(object : InputListener() {
+                override fun enter(event: InputEvent, x: Float, y: Float, pointer: Int, fromActor: Actor?) {
+                    if (pointer == -1) rowHovered = true
+                }
+
+                override fun exit(event: InputEvent, x: Float, y: Float, pointer: Int, toActor: Actor?) {
+                    if (pointer == -1) rowHovered = false
+                }
+
+                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+                    if (pointer != 0 || !enabled) return false
+                    return event.target === this@SeatRowGroup
+                }
+
+                override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+                    if (pointer == 0 && enabled && !event.isTouchFocusCancel && x in 0f..width && y in 0f..height) {
+                        if (lobbyState.selectSeatIndex(seatIndex)) {
+                            soundSink.play(ClientUiSoundCue.UI_CLICK)
+                            onStateChanged()
+                        }
+                    }
+                }
+            })
             addActor(colorCellActor)
             if (aiDropdown != null) addActor(aiDropdown)
             if (styleDropdown != null) addActor(styleDropdown)
@@ -556,11 +594,19 @@ internal class MatchSlotTableView(
             val theme = themeProvider.currentTheme()
             val white = skin.getRegion("white")
 
-            // Local host gentle highlight & bottom hairline divider
+            // Selected seat highlight + local host gentle highlight + bottom hairline divider
+            val isSelectedRow = seatIndex == lobbyState.effectiveSelectedSeatIndex()
             if (seat.kind == MatchSeatKind.LOCAL_HUMAN) {
                 OutGameDraw.fillRect(batch, white, x, y, width, height, theme.outGame.selfRowBg, parentAlpha)
             }
+            if (isSelectedRow || (enabled && rowHovered)) {
+                OutGameDraw.fillRect(batch, white, x, y, width, height, theme.outGame.hoverSoft, parentAlpha)
+            }
             OutGameDraw.fillRect(batch, white, x, y, width, 1f, theme.colors.hair, parentAlpha)
+            if (isSelectedRow) {
+                OutGameDraw.strokeRect(batch, white, x, y, width, height, 1f, theme.colors.rust, parentAlpha)
+                OutGameDraw.fillRect(batch, white, x, y, 3f, height, theme.colors.rust, parentAlpha)
+            }
 
             // Column 0: 01..10 mono index
             val mono = fontsProvider()?.smallMono ?: fallbackFontProvider()

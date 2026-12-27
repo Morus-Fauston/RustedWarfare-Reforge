@@ -34,9 +34,16 @@ internal fun MapProjection.soundListener(): SoundListener {
 }
 
 /** One accepted world and one set of fixed sound objects, owned by the presentation thread. */
-class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private val resources: ResolvedResourceSounds,
-    factory: PlaybackSoundFactory, private val evidence: ClientEvidence, private val drawTicket: (Long) -> Long) : AutoCloseable {
+class SoundPlayback internal constructor(
+    initial: AuthorizedSoundBatch,
+    private val resources: ResolvedResourceSounds,
+    factory: PlaybackSoundFactory,
+    private val evidence: ClientEvidence,
+    private val drawTicket: (Long) -> Long,
+) : AutoCloseable {
     var volumeMultiplierProvider: () -> Float = { 1f }
+    /** Pure client presentation pitch jitter supplier (`[0.95f, 1.05f]`); injectable for tests. */
+    internal var drawPitchMultiplier: () -> Float = ::defaultWeaponPitchJitter
     /** Cross-frame minimum replay cooldown per sound file (`ENG-P024-009`, default 3 frames ≈ 50ms @ 60fps). */
     var minReplayCooldownFrames: Long = DEFAULT_MIN_REPLAY_COOLDOWN_FRAMES
     /** Minimum simulation-step spacing below which rapid cross-frame replays are throttled (preserves normal reload cycles in headless tests). */
@@ -50,7 +57,7 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
     constructor(initial: AuthorizedSoundBatch, resources: ResolvedResourceSounds, factory: PlaybackSoundFactory,
         evidence: ClientEvidence = ClientEvidence.NONE) :
         this(initial, resources, factory, evidence, { Random.Default.nextLong(it) })
-    private val world = initial.world
+    private var world = initial.world
     private var serial = initial.serial
     private var step = initial.stepIndex
     private val sounds = linkedMapOf<Path, PlaybackSound>()
@@ -75,6 +82,23 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
     }
 
     fun beginFrame() { if (!closed) { played.clear(); frame = Math.addExact(frame, 1L) } }
+
+    /**
+     * Explicitly rebinds authorized world identity, serial, and step cursor to [baseline] and
+     * clears per-path cooldown/concurrency state after a replay driver replacement or spectator
+     * listener switch, while keeping foreign world rejection intact for un-rebound batches.
+     */
+    internal fun rebindBaseline(baseline: AuthorizedSoundBatch) {
+        if (closed) return
+        world = baseline.world
+        serial = baseline.serial
+        step = baseline.stepIndex
+        played.clear()
+        lastPlayedFrameByPath.clear()
+        lastPlayedStepByPath.clear()
+        lastPlayedNanosByPath.clear()
+        activeEventVoiceFrames.clear()
+    }
 
     fun consume(batch: AuthorizedSoundBatch) {
         if (closed || batch.world !== world || batch.serial <= serial || batch.stepIndex <= step) return
@@ -117,7 +141,8 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
             }
             try {
                 val gain = volumeMultiplierProvider().takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
-                val voice = sounds.getValue(prepared.path).play((request.volume * gain).coerceIn(0f, 1f), request.pitch)
+                val effectivePitch = resolveEffectivePitch(event, request.pitch)
+                val voice = sounds.getValue(prepared.path).play((request.volume * gain).coerceIn(0f, 1f), effectivePitch)
                 check(voice >= 0) { "Audio backend rejected the playback request" }
                 lastPlayedFrameByPath[prepared.path] = frame
                 lastPlayedStepByPath[prepared.path] = batch.stepIndex
@@ -126,7 +151,7 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
                     activeEventVoiceFrames.getOrPut(event) { ArrayDeque() }.addLast(frame)
                 }
                 evidence.record("sound-play-requested") {
-                    soundPlayFields(event, resource, prepared, request.volume, request.pitch, batch, frame) + ("voice" to voice)
+                    soundPlayFields(event, resource, prepared, request.volume, effectivePitch, batch, frame) + ("voice" to voice)
                 }
             } catch (failure: Exception) {
                 evidence.record("sound-play-failed") {
@@ -135,6 +160,14 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
                 }
             }
         }
+    }
+
+    internal fun resolveEffectivePitch(event: ResourceId, basePitch: Float): Float {
+        if (isPitchJitterExempt(event)) {
+            return 1.0f
+        }
+        val jitter = drawPitchMultiplier().takeIf(Float::isFinite)?.coerceIn(PITCH_JITTER_MIN, PITCH_JITTER_MAX) ?: 1.0f
+        return (basePitch * jitter).coerceIn(0.5f, 2.0f)
     }
 
     private fun soundPlayFields(
@@ -181,6 +214,24 @@ class SoundPlayback internal constructor(initial: AuthorizedSoundBatch, private 
         const val DEFAULT_MIN_REPLAY_COOLDOWN_NANOS: Long = 45_000_000L
         const val DEFAULT_MAX_CONCURRENT_PER_EVENT: Int = 3
         const val DEFAULT_CONCURRENT_WINDOW_FRAMES: Long = 15L
+        const val PITCH_JITTER_MIN: Float = 0.95f
+        const val PITCH_JITTER_MAX: Float = 1.05f
+
+        private val FIXED_UNIT_PITCH_EVENTS: Set<ResourceId> = setOf(
+            ResourceId.parse("reforge:events/alert-warning"),
+            ResourceId.parse("reforge:events/nuke-launch"),
+        )
+
+        /** Pure client presentation random pitch multiplier in `[0.95f, 1.05f]`; never touches core simulation RNG. */
+        internal fun defaultWeaponPitchJitter(): Float =
+            PITCH_JITTER_MIN + Random.Default.nextFloat() * (PITCH_JITTER_MAX - PITCH_JITTER_MIN)
+
+        /**
+         * Canonical strategic global warning sirens (`reforge:events/alert-warning`,
+         * `reforge:events/nuke-launch`) lock final playback pitch strictly to `1.0f`.
+         */
+        internal fun isPitchJitterExempt(event: ResourceId): Boolean =
+            event in FIXED_UNIT_PITCH_EVENTS
 
         fun listener(projection: MapProjection): SoundListener = projection.soundListener()
     }

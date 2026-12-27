@@ -54,9 +54,12 @@ internal class BootstrapImports(
                     val entry = requireNotNull(result.id) to result.file.parent.toString()
                     it.copy(knownContentPackPaths = it.knownContentPackPaths + entry)
                 }
-                ManagedKind.RESOURCE -> requireNotNull(screen.visualState).acceptManaged(requireNotNull(result.resource))
+                ManagedKind.RESOURCE -> {
+                    requireNotNull(screen.visualState).acceptManaged(requireNotNull(result.resource))
+                    screen.refreshBgmCatalog(force = true)
+                }
                 ManagedKind.MAP -> screen.mapPickerScreen.refreshManaged()
-                ManagedKind.REPLAY -> Unit
+                ManagedKind.REPLAY -> screen.replayControls.refreshIfOpen()
             }
             screen.settingsScreen.refreshPackLists()
             screen.outGameShell.invalidate()

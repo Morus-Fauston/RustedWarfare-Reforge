@@ -297,9 +297,15 @@ class SandboxRenderResources private constructor(
         }
     }
 
-    /** 10 色对局玩家色（支持大厅选色覆写，中立灰 #9AA3A8），用于战场着色、小地图与敌方卡片色条。 */
-    fun playerColorRgb(ownerPlayerId: String): Int =
-        playerColorOverrides[ownerPlayerId] ?: MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
+    /** 10 色对局玩家色（支持大厅选色覆写与色觉无障碍色板实时映射，中立灰 #9AA3A8），用于战场着色、小地图、折线图与敌方卡片色条。 */
+    fun playerColorRgb(ownerPlayerId: String): Int {
+        val raw = playerColorOverrides[ownerPlayerId]
+        return if (raw != null) {
+            MatchPlayerColors.resolveEffectiveRgb(raw)
+        } else {
+            MatchPlayerColors.rgbForPlayer(ownerPlayerId, playerOrder)
+        }
+    }
 
     fun playerColor(ownerPlayerId: String, alpha: Float = 1f): Color =
         MatchPlayerColors.rgbToColor(playerColorRgb(ownerPlayerId), alpha)
@@ -319,6 +325,27 @@ class SandboxRenderResources private constructor(
             playerColorRgb(ownerPlayerId)
         } else {
             MatchPlayerColors.FOE_SELECTION_RGB
+        }
+    }
+
+    /**
+     * High-HP (`ratio > 0.58f`) health bar faction fill RGB: when the high-contrast colorblind
+     * palette is active, renders every non-neutral seat (including distinct enemy factions under a
+     * normal player viewer) in its own seat color so multi-enemy skirmishes remain distinguishable
+     * while preserving mid/low-HP damage semantics and classic `FOE_SELECTION_RGB` selection rings.
+     */
+    fun healthBarHighColorRgb(
+        viewerPlayerId: String,
+        ownerPlayerId: String,
+        colorblind: Boolean = MatchPlayerColors.colorblindModeEnabled,
+    ): Int {
+        if (MatchPlayerColors.isNeutralPlayer(ownerPlayerId)) {
+            return MatchPlayerColors.NEUTRAL_RGB
+        }
+        return if (colorblind) {
+            playerColorRgb(ownerPlayerId)
+        } else {
+            selectionRingColorRgb(viewerPlayerId, ownerPlayerId)
         }
     }
 

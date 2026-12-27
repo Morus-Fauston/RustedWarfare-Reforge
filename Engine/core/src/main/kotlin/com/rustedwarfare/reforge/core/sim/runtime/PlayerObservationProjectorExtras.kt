@@ -11,8 +11,10 @@ import com.rustedwarfare.reforge.core.sim.DestroyedBuildingLog
 import com.rustedwarfare.reforge.core.sim.DestroyedBuildingRecord
 import com.rustedwarfare.reforge.core.sim.FogBuildingGhost
 import com.rustedwarfare.reforge.core.sim.FogBuildingGhostMemory
+import com.rustedwarfare.reforge.core.sim.MatchOutcomeObservation
 import com.rustedwarfare.reforge.core.sim.ObjectiveEntry
 import com.rustedwarfare.reforge.core.sim.Observation
+import com.rustedwarfare.reforge.core.sim.PlayerMatchStats
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.ScreenTextObservation
 import com.rustedwarfare.reforge.core.sim.TileCellDeltaObservation
@@ -272,5 +274,54 @@ internal object PlayerObservationProjectorExtras {
             )
         }
         return if (out.isEmpty()) emptyList() else Collections.unmodifiableList(out)
+    }
+
+    /**
+     * Redacts foreign seats' cumulative production, construction, kill, loss, and income counters
+     * from [MatchOutcomeObservation] during ongoing fog-of-war player observations while retaining
+     * public seat status and elimination metadata.
+     */
+    fun sanitizeMatchOutcomeForViewer(
+        outcome: MatchOutcomeObservation?,
+        viewerPlayerId: String,
+        hasFogVision: Boolean,
+        spectatorIncludeAllQueues: Boolean,
+    ): MatchOutcomeObservation? {
+        if (outcome == null || outcome.isFinished || !hasFogVision || spectatorIncludeAllQueues) {
+            return outcome
+        }
+        val rawStats = outcome.playerStats
+        if (rawStats.isEmpty()) return outcome
+        val redacted = ArrayList<PlayerMatchStats>(rawStats.size)
+        for (i in 0 until rawStats.size) {
+            val st = rawStats[i]
+            if (st.playerId == viewerPlayerId) {
+                redacted.add(st)
+            } else {
+                redacted.add(
+                    PlayerMatchStats(
+                        playerId = st.playerId,
+                        teamId = st.teamId,
+                        status = st.status,
+                        eliminationReason = st.eliminationReason,
+                        eliminatedAtStep = st.eliminatedAtStep,
+                        unitsProduced = 0,
+                        buildingsConstructed = 0,
+                        unitsKilled = 0,
+                        unitsLost = 0,
+                        totalIncomeCredits = 0.0,
+                    ),
+                )
+            }
+        }
+        return MatchOutcomeObservation(
+            winMode = outcome.winMode,
+            kind = outcome.kind,
+            winningTeamId = outcome.winningTeamId,
+            winningPlayerIds = outcome.winningPlayerIds,
+            finishedAtStep = outcome.finishedAtStep,
+            finishedAtTime = outcome.finishedAtTime,
+            playerStats = redacted,
+        )
     }
 }

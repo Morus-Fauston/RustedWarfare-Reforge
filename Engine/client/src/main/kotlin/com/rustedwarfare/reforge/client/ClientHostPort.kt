@@ -26,6 +26,8 @@ internal interface ClientHostPort {
     /** Static platform identity for Android system back-key, GL context rebuild, and storage rules. */
     val isAndroidPlatform: Boolean get() = false
     fun shareDiagnostics(path: Path) = Unit
+    fun shareReplay(path: Path) = Unit
+    fun shareCamSidecar(path: Path) = shareReplay(path)
     fun chooseExternalFile() = Unit
     val development: Boolean
     val evidence: ClientEvidence
@@ -57,6 +59,7 @@ internal interface ClientHostPort {
     fun requestLeaveMatch()
     fun openInMatchSettings()
     fun closeInMatchSettings()
+    fun handleInMatchSettingsKeyDown(keycode: Int): Boolean = false
     fun closeOutGameDropdowns(): Boolean = false
     fun hasActiveShellModal(): Boolean = false
     fun closeShellModal() = Unit

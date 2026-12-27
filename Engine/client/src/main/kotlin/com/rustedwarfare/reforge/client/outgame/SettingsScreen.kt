@@ -18,9 +18,9 @@ import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.hud.*
 
 /**
- * Unified 7-category Settings screen supporting both out-of-game navigation (`inMatchMode = false`)
+ * Unified 8-category Settings screen supporting both out-of-game navigation (`inMatchMode = false`)
  * and in-match modal overlay (`inMatchMode = true`, locking resource & content pack mutation while
- * allowing instant live language, audio, theme, UI scale, video, and control updates).
+ * allowing instant live language, audio, theme, UI scale, video, controls, and keybinding updates).
  */
 internal class SettingsScreen(
     private val skin: Skin,
@@ -106,7 +106,9 @@ internal class SettingsScreen(
         fallbackFontProvider = fallbackFontProvider,
         soundSink = soundSink,
         onBack = {
-            if (uiScaleModal.isOpen) {
+            if (keyBindingsPanel.isCapturingOrModalOpen) {
+                keyBindingsPanel.dismissCaptureAndConflict()
+            } else if (uiScaleModal.isOpen) {
                 uiScaleModal.revertAndClose()
             } else if (packOptionsModal.isOpen) {
                 packOptionsModal.dismiss()
@@ -145,6 +147,7 @@ internal class SettingsScreen(
     val languageSegmented: SegmentedControl<UiLanguage> get() = sectionControls.languageSegmented
     val masterVolumeSlider: OutGameSlider get() = sectionControls.masterVolumeSlider
     val sfxVolumeSlider: OutGameSlider get() = sectionControls.sfxVolumeSlider
+    val bgmVolumeSlider: OutGameSlider get() = sectionControls.bgmVolumeSlider
     val muteSegmented: SegmentedControl<Boolean> get() = sectionControls.muteSegmented
     val hudLayoutDensitySegmented: SegmentedControl<HudLayoutDensity> get() = sectionControls.hudLayoutDensitySegmented
     val minimapDockSegmented: SegmentedControl<MinimapDockPosition> get() = sectionControls.minimapDockSegmented
@@ -152,6 +155,7 @@ internal class SettingsScreen(
     val healthBarModeSegmented: SegmentedControl<HealthBarDisplayMode> get() = sectionControls.healthBarModeSegmented
     val fogEffectModeSegmented: SegmentedControl<FogEffectMode> get() = sectionControls.fogEffectModeSegmented
     val showIdleBuilderBadgeSegmented: SegmentedControl<Boolean> get() = sectionControls.showIdleBuilderBadgeSegmented
+    val colorblindPaletteSegmented: SegmentedControl<Boolean> get() = sectionControls.colorblindPaletteSegmented
     val inputControlModeSegmented: SegmentedControl<InputControlMode> get() = sectionControls.inputControlModeSegmented
     val touchPresetSegmented: SegmentedControl<TouchControlPreset> get() = sectionControls.touchPresetSegmented
     val touchSingleDragModeSegmented: SegmentedControl<TouchSingleDragMode> get() = sectionControls.touchSingleDragModeSegmented
@@ -160,6 +164,16 @@ internal class SettingsScreen(
     val edgeScrollSegmented: SegmentedControl<Boolean> get() = sectionControls.edgeScrollSegmented
     val panSensitivitySlider: OutGameSlider get() = sectionControls.panSensitivitySlider
     val zoomSensitivitySlider: OutGameSlider get() = sectionControls.zoomSensitivitySlider
+
+    val keyBindingsPanel = KeyBindingsSettingsPanel(
+        skin = skin,
+        settingsStore = settingsStore,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        soundSink = soundSink,
+        onBindingsChanged = onAudioOrControlsChanged,
+    )
 
     // VIDEO UI scale segmented control paired with confirmation modal.
     val uiScaleSegmented: SegmentedControl<Float>
@@ -466,6 +480,7 @@ internal class SettingsScreen(
         panelShell.addActor(benchmarkButton)
         panelShell.addActor(importFileButton)
         panelShell.addActor(openFolderButton)
+        panelShell.addActor(keyBindingsPanel)
         panelShell.addActor(resourcePackManager)
         panelShell.addActor(contentPackManager)
         panelShell.addActor(viewLicenseButton)
@@ -489,6 +504,7 @@ internal class SettingsScreen(
         if (currentCategory == category) return
         stage?.unfocusAll()
         folderFeedbackNotice = null
+        keyBindingsPanel.dismissCaptureAndConflict()
         currentCategory = category
         refreshPackLists()
         syncCategoryVisibility()
@@ -496,6 +512,9 @@ internal class SettingsScreen(
             updateLayout(width, height)
         }
     }
+
+    fun handleKeyDown(keycode: Int): Boolean =
+        currentCategory == SettingsCategory.KEYBINDINGS && keyBindingsPanel.handleKeyDown(keycode)
 
     fun syncControlsFromStore() {
         val eff = settingsStore.effective
@@ -507,6 +526,7 @@ internal class SettingsScreen(
             packOptionsModal.syncSelectionsFromStore()
         }
         sectionControls.syncFromStore(eff, formFactorProvider())
+        keyBindingsPanel.syncFromStore()
         refreshPackLists()
         syncCategoryVisibility()
     }
@@ -550,6 +570,7 @@ internal class SettingsScreen(
     }
 
     fun dismissAllModals() {
+        keyBindingsPanel.dismissCaptureAndConflict()
         if (uiScaleModal.isOpen) {
             uiScaleModal.revertAndClose()
         }
@@ -567,6 +588,7 @@ internal class SettingsScreen(
         benchmarkButton.isVisible = !inMatchMode && currentCategory == SettingsCategory.ABOUT
         importFileButton.isVisible = false
         openFolderButton.isVisible = false
+        keyBindingsPanel.isVisible = false
         resourcePackManager.isVisible = false
         contentPackManager.isVisible = false
         viewLicenseButton.isVisible = false
@@ -579,6 +601,9 @@ internal class SettingsScreen(
             SettingsCategory.VIDEO,
             SettingsCategory.CONTROLS,
             -> sectionControls.activateCategoryRows(currentCategory, uiScaleSegmented, currentRowSpecs)
+            SettingsCategory.KEYBINDINGS -> {
+                keyBindingsPanel.isVisible = true
+            }
             SettingsCategory.RESOURCE_PACKS -> {
                 importFileButton.isVisible = !inMatchMode
                 openFolderButton.isVisible = true
@@ -646,6 +671,11 @@ internal class SettingsScreen(
                 ctrl.setBounds(rightStartX + mainInnerW - ctrlW, rowBottomY + (rowH - ctrlH) * 0.5f, ctrlW, ctrlH)
                 rowTopY = rowBottomY
             }
+        } else if (currentCategory == SettingsCategory.KEYBINDINGS) {
+            val kbBottomPad = 14f
+            val kbTopY = paneHeaderBottomY - 12f
+            val kbH = max(180f, kbTopY - kbBottomPad)
+            keyBindingsPanel.updatePanelBounds(rightStartX, kbBottomPad, mainInnerW, kbH)
         } else if (currentCategory == SettingsCategory.RESOURCE_PACKS || currentCategory == SettingsCategory.CONTENT_PACKS) {
             val btnFont = fontsProvider()?.command ?: fallbackFontProvider()
             val folderLabel = openFolderButton.labelProvider()
@@ -698,6 +728,9 @@ internal class SettingsScreen(
             SettingsCategory.VIDEO,
             SettingsCategory.CONTROLS,
             -> sectionControls.appendCategoryDrawnActions(currentCategory, uiScaleSegmented, out)
+            SettingsCategory.KEYBINDINGS -> {
+                keyBindingsPanel.appendDrawnActions(out)
+            }
             SettingsCategory.RESOURCE_PACKS -> {
                 if (importFileButton.isVisible) out += DrawnAction("settings-import-file", importFileButton, importFileButton.labelProvider(), enabled = true)
                 out += DrawnAction("settings-open-resource-dir", openFolderButton, openFolderButton.labelProvider(), enabled = openFolderButton.enabled)

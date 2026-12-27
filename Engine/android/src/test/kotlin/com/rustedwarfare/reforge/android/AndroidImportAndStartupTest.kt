@@ -131,6 +131,15 @@ class AndroidImportAndStartupTest {
             assertEquals(4, document.open().use { it.read() })
             assertTrue(opened)
         }
+        var camOpened = false
+        val camDoc = documentStream("content", { "match.cam.json" }, {
+            camOpened = true
+            "{}".toByteArray().inputStream()
+        })
+        assertFalse(camOpened)
+        assertEquals("{}", String(camDoc.open().use { it.readBytes() }))
+        assertTrue(camOpened)
+        assertFails { documentStream("content", { "plain.json" }, { error("never") }) }
         assertFails { documentStream("content", { "text.txt" }, { error("never") }) }
         assertFails { documentStream("file", { "fake.zip" }, { error("never") }) }
         val launcher = String(Files.readAllBytes(root.resolve("kotlin/com/rustedwarfare/reforge/android/AndroidLauncher.kt")))

@@ -7,7 +7,10 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.assets.UiLanguage
 import com.rustedwarfare.reforge.client.assets.UiStrings
+import com.rustedwarfare.reforge.client.input.KeyBindAction
+import com.rustedwarfare.reforge.client.input.KeyBindings
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -108,7 +111,10 @@ internal class SavePanel(private val screen: BootstrapScreen) {
             val y = top - 52f - (i + 1) * line
             drawRow(menu, row, x + 10f, y, w - 20f, line - 2)
         }
-        if (shortcuts) text(UiStrings.get("save.shortcuts"), x + 18f, top - h + 19f, w - 40f, small, colors.dim)
+        if (shortcuts) {
+            val hint = formatShortcutsHint(screen.effectiveSettingsStore.effective.keyBindings)
+            text(hint, x + 18f, top - h + 19f, w - 40f, small, colors.dim)
+        }
     }
 
     private fun drawRow(menu: SlotMenu, row: SaveSlotSummary, x: Float, y: Float, w: Float, h: Float) {
@@ -167,5 +173,17 @@ internal class SavePanel(private val screen: BootstrapScreen) {
         button(SlotTarget(SlotAction.CANCEL), UiStrings.get("save.cancel"), x - 124, y - 46, 118f, 36f)
         button(SlotTarget(SlotAction.CONFIRM), UiStrings.get("save.confirm"), x + 6, y - 46, 118f, 36f,
             primary = true, danger = delete)
+    }
+
+    companion object {
+        internal fun formatShortcutsHint(
+            keyBindings: KeyBindings,
+            language: UiLanguage = UiStrings.currentLanguage,
+        ): String = UiStrings.format(
+            "save.shortcuts",
+            "SAVE" to keyBindings.badgeOf(KeyBindAction.QUICK_SAVE, language),
+            "LOAD" to keyBindings.badgeOf(KeyBindAction.QUICK_LOAD, language),
+            language = language,
+        )
     }
 }

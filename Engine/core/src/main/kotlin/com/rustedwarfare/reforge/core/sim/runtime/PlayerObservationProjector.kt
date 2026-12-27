@@ -25,6 +25,7 @@ internal class PlayerObservationProjector(
     private val filterBySubWorld: Boolean = false,
 ) {
     internal val bakedTileDeltaRevision: Long = scenario.map.tileDeltaRevision
+    private val scenarioHasFog: Boolean = scenario.automaticVision != null
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
     private val commandControl = scenario.players.firstOrNull { it.playerId == playerId }?.control?.isCommandCapable == true
@@ -101,6 +102,7 @@ internal class PlayerObservationProjector(
         val revision: Long,
         val source: Observation,
         val committed: Observation?,
+        val rawMatchOutcome: MatchOutcomeObservation?,
     )
 
     fun cachedIfUnchanged(
@@ -136,7 +138,7 @@ internal class PlayerObservationProjector(
             cached.key.fogBuildingGhostRevision == fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == cohortMissionRevision &&
             cached.key.playableZoneRevision == playableZoneRevision &&
-            cached.key.matchOutcome == observation.matchOutcome
+            cached.rawMatchOutcome == observation.matchOutcome
         ) {
             cacheHits++
             return cached.observation
@@ -439,6 +441,12 @@ internal class PlayerObservationProjector(
             owned ?: emptyList()
         }
         val terrainMask = resolveAuthorizedTerrainMask(knowledge, buildingRevision, authorizedBuildings, playableZoneMask)
+        val sanitizedMatchOutcome = PlayerObservationProjectorExtras.sanitizeMatchOutcomeForViewer(
+            outcome = matchOutcome,
+            viewerPlayerId = playerId,
+            hasFogVision = scenarioHasFog || vision != null || knowledge != null,
+            spectatorIncludeAllQueues = spectatorIncludeAllQueues,
+        )
         val aiRev = ++aiDirectRevision
         return PlayerObservation(
             sampleId = "${worldId}:$playerId:${if (hasAdvanced) "step$stepIndex" else "initial"}:${vision?.epoch ?: 0L}:ai$aiRev",
@@ -459,7 +467,7 @@ internal class PlayerObservationProjector(
             upgradeQueues = upgradeQueues,
             credits = credits,
             weapons = emptyList(),
-            matchOutcome = matchOutcome,
+            matchOutcome = sanitizedMatchOutcome,
             authorizedTerrain = terrainMask,
             constructionBlueprints = ownBlueprints,
             destroyedBuildings = ownDestroyed,
@@ -494,7 +502,7 @@ internal class PlayerObservationProjector(
             cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == frame.cohortMissionRevision &&
             cached.key.playableZoneRevision == pzRev &&
-            cached.key.matchOutcome == observation.matchOutcome
+            cached.rawMatchOutcome == observation.matchOutcome
         ) {
             cacheHits++
             return cached.observation
@@ -551,7 +559,12 @@ internal class PlayerObservationProjector(
         val includeAllSpectatorQueues = spectatorIncludeAllQueues && vision == null && knowledge == null
         val factoryQueues = projectFactoryQueues(observation, visible, includeAllSpectatorQueues)
         val playerUpgrades = projectUpgradeQueues(observation, visible, includeAllSpectatorQueues)
-        val matchOutcome = observation.matchOutcome
+        val matchOutcome = PlayerObservationProjectorExtras.sanitizeMatchOutcomeForViewer(
+            outcome = observation.matchOutcome,
+            viewerPlayerId = playerId,
+            hasFogVision = scenarioHasFog || vision != null || knowledge != null,
+            spectatorIncludeAllQueues = spectatorIncludeAllQueues,
+        )
         val terrainMask = resolveAuthorizedTerrainMask(knowledge, frame.buildingRevision, frame.authorizedBuildings, frame.playableZoneMask)
         val ownBlueprints = frame.ownBlueprints
         val ownDestroyed = frame.ownDestroyedBuildings
@@ -587,7 +600,7 @@ internal class PlayerObservationProjector(
             cachedKey.matchOutcome == key.matchOutcome &&
             cachedKey == key
         ) {
-            cachedObservation = cached.copy(source = observation, committed = frame.committed)
+            cachedObservation = cached.copy(source = observation, committed = frame.committed, rawMatchOutcome = observation.matchOutcome)
             return cached.observation
         }
         val playerRevision = (cached?.revision ?: -1L) + 1L
@@ -612,7 +625,7 @@ internal class PlayerObservationProjector(
             worldTexts = worldTexts,
             screenTexts = frame.extras.screenTexts,
         )
-        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed)
+        cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed, observation.matchOutcome)
         return result
     }
 

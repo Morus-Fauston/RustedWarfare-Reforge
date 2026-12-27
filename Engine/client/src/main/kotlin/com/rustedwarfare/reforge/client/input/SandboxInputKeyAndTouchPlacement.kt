@@ -42,55 +42,62 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
             return false
         }
 
+        val bindings = input.currentKeyBindings()
+        val ctrl = input.control()
+        val shift = input.shift()
+        val alt = input.alt()
+
         if (current.isAllAiSpectator) {
-            if (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0) {
-                if (current.setSpectatorPerspective(null)) {
-                    input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
-                    input.notifyChanged()
-                }
-                return true
-            }
-            InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { slotNum ->
-                if (current.setSpectatorPerspectiveBySlot(slotNum - 1)) {
-                    input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
-                    input.notifyChanged()
-                }
-                return true
-            }
-            when (InGameHotkeyRegistry.resolveDiscreteAction(keycode)) {
-                InGameHotkeyAction.FOCUS_BASE -> {
-                    val target = current.findHomeFocusPosition() ?: return false
-                    input.currentProjection()?.centerBattlefieldOn(target)
-                    input.recordCamera("center-home")
-                    return true
-                }
-                InGameHotkeyAction.TOGGLE_PAUSE -> return input.invokeTogglePause()
-                InGameHotkeyAction.OPEN_MESSAGE_HISTORY -> return input.invokeOpenMessageHistory()
-                else -> return false
-            }
+            return handleAllAiSpectatorKeyDown(keycode, current, bindings, ctrl, shift, alt)
         }
 
-        if (input.formationInput.handleModeKeyDown(keycode)) {
+        val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt)
+        val hasCustomBindingOnKey = bindings.hasExactMatchInScope(KeyBindingScope.IN_MATCH, keycode, ctrl, shift, alt) ||
+            bindings.isKeycodeUsedByCameraPan(keycode)
+        if (!hasCustomBindingOnKey && input.formationInput.handleModeKeyDown(keycode)) {
             return true
         }
-
-        InGameHotkeyRegistry.controlGroupIndex(keycode)?.let { groupIdx ->
-            group(groupIdx)
+        if (action != null && input.reconciledState().let { it is TargetSelectionState.FormationDeploy || it is TargetSelectionState.RallyWait } &&
+            bindings.isDefault(InGameHotkeyRegistry.actionToKeyBind(action)) &&
+            input.formationInput.handleModeKeyDown(keycode)
+        ) {
             return true
         }
-
-        val action = InGameHotkeyRegistry.resolveDiscreteAction(keycode) ?: return false
+        if (action == null) {
+            if ((ctrl || shift || alt) &&
+                InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl = false, shift = false, alt = false) != null
+            ) {
+                input.heldActionKeys.add(keycode)
+                return false
+            }
+            InGameHotkeyRegistry.resolveControlGroupIndex(
+                keycode = keycode,
+                keyBindings = bindings,
+                ctrl = ctrl,
+                shift = shift,
+                alt = alt,
+                isReplaySession = current.isReplaySession,
+            )?.let { groupIdx ->
+                group(groupIdx)
+                return true
+            }
+            return false
+        }
+        val boundChord = bindings.chordOf(InGameHotkeyRegistry.actionToKeyBind(action))
+        val unexpectedCtrl = ctrl && !boundChord.ctrl
+        val unexpectedAlt = alt && !boundChord.alt
+        val unexpectedShift = shift && !boundChord.shift
         when (action) {
             InGameHotkeyAction.BUILD_TURRET_T1, InGameHotkeyAction.BUILD_LASER_DEFENCE -> {
                 val buildType = if (action == InGameHotkeyAction.BUILD_TURRET_T1) "c_turret_t1" else "laserDefence"
                 if (!input.heldActionKeys.add(keycode)) return true
-                if (input.control() || input.shift() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedShift || unexpectedAlt) return false
                 val found = current.constructionActions.firstOrNull { it.typeId == buildType } ?: return false
                 return input.beginConstruction(found.typeId)
             }
             InGameHotkeyAction.UPGRADE -> {
                 if (!input.heldActionKeys.add(keycode)) return true
-                if (input.control() || input.shift() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedShift || unexpectedAlt) return false
                 val upg = current.actionMenu.upgrades.singleOrNull()
                     ?.takeIf { it.kind == UpgradePresentationKind.ECONOMIC || current.actionMenu.upgrades.size == 1 }
                     ?: return false
@@ -107,7 +114,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return true
             }
             InGameHotkeyAction.ATTACK_MOVE -> {
-                if (input.control() || !current.canAttackMove) return false
+                if (unexpectedCtrl || !current.canAttackMove) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 input.onAudioCue(ClientUiSoundCue.UI_CLICK)
                 return input.beginAttackMove()
@@ -119,7 +126,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return input.beginPatrol()
             }
             InGameHotkeyAction.GUARD -> {
-                if (input.control() || !current.canGuard) return false
+                if (unexpectedCtrl || !current.canGuard) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 input.onAudioCue(ClientUiSoundCue.UI_CLICK)
                 return input.beginGuard()
@@ -132,7 +139,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return true
             }
             InGameHotkeyAction.HOLD_POSITION -> {
-                if (input.control() || input.alt() || !current.canHoldPosition) return false
+                if (unexpectedCtrl || unexpectedAlt || !current.canHoldPosition) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 input.cancel()
                 input.heldActionKeys.add(keycode)
@@ -142,9 +149,9 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return true
             }
             InGameHotkeyAction.FORMATION_DEPLOY, InGameHotkeyAction.RALLY_WAIT ->
-                return handleCohortActionHotkey(action, keycode, current)
+                return handleCohortActionHotkey(action, keycode, current, unexpectedCtrl, unexpectedAlt)
             InGameHotkeyAction.SELECT_IDLE_BUILDER -> {
-                if (input.control() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedAlt) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 val pos = current.selectNextIdleBuilder() ?: return false
                 input.exitCurrentTargetState()
@@ -158,7 +165,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return true
             }
             InGameHotkeyAction.SELECT_ALL_COMBAT -> {
-                if (input.control() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedAlt) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 val count = current.selectAllCombatUnits()
                 if (count > 0) {
@@ -170,7 +177,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return false
             }
             InGameHotkeyAction.FOCUS_BASE -> {
-                if (input.control() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedAlt) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 if (input.invokeFocusBase()) {
                     input.onAudioCue(ClientUiSoundCue.UI_CLICK)
@@ -201,33 +208,13 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 }
                 return false
             }
-            InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL -> {
-                if (input.control() || input.alt()) return false
-                if (!input.heldActionKeys.add(keycode)) return true
-                return input.toggleGlobalBuildPanel()
-            }
-            InGameHotkeyAction.BLUEPRINT_PIPETTE -> {
-                if (input.control() || input.alt()) return false
-                if (!input.heldActionKeys.add(keycode)) return true
-                return beginPipette(forceBaseTier = input.shift())
-            }
-            InGameHotkeyAction.BLUEPRINT_COPY_AREA -> {
-                if (input.control() || input.alt()) return false
-                if (!input.heldActionKeys.add(keycode)) return true
-                return input.beginBlueprintCopyArea(forceBaseTier = input.shift())
-            }
-            InGameHotkeyAction.BLUEPRINT_REBUILD_MODE -> {
-                if (input.control() || input.alt()) return false
-                if (!input.heldActionKeys.add(keycode)) return true
-                if (input.shift()) {
-                    val curSt = input.reconciledState() as? TargetSelectionState.BlueprintRebuild
-                    val useBaseTier = curSt?.forceBaseTier ?: true
-                    return rebuildVisibleViewportRuins(forceBaseTier = useBaseTier)
-                }
-                return input.beginBlueprintRebuild(forceBaseTier = false)
-            }
+            InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL,
+            InGameHotkeyAction.BLUEPRINT_PIPETTE,
+            InGameHotkeyAction.BLUEPRINT_COPY_AREA,
+            InGameHotkeyAction.BLUEPRINT_REBUILD_MODE,
+            -> return handleBlueprintActionHotkey(action, keycode, unexpectedCtrl, unexpectedAlt, shift && !boundChord.shift)
             InGameHotkeyAction.DELETE_SELECTED -> {
-                if (input.control() || input.alt()) return false
+                if (unexpectedCtrl || unexpectedAlt) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 val res = current.deleteSelected() ?: return false
                 if (res is ActionResult.Accepted) {
@@ -239,6 +226,7 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
                 return true
             }
             InGameHotkeyAction.TOGGLE_PAUSE -> {
+                if (current.isReplaySession) return false
                 if (!input.heldActionKeys.add(keycode)) return true
                 return input.invokeTogglePause()
             }
@@ -249,8 +237,86 @@ internal class SandboxInputKeyAndTouchPlacement(private val input: SandboxInput)
         }
     }
 
-    private fun handleCohortActionHotkey(action: InGameHotkeyAction, keycode: Int, current: SandboxSession): Boolean {
-        if (input.control() || input.alt() || (!current.canCohortCommand && !current.canFormationMove)) return false
+    private fun handleAllAiSpectatorKeyDown(
+        keycode: Int,
+        current: SandboxSession,
+        bindings: KeyBindings,
+        ctrl: Boolean,
+        shift: Boolean,
+        alt: Boolean,
+    ): Boolean {
+        val activeScope = if (current.isReplaySession) KeyBindingScope.REPLAY else KeyBindingScope.IN_MATCH
+        val claimedByBinding = bindings.hasExactMatchInScope(activeScope, keycode, ctrl, shift, alt) ||
+            bindings.isChordBoundInScope(activeScope, KeyChord(keycode)) ||
+            bindings.isKeycodeUsedByCameraPan(keycode)
+        if (!claimedByBinding && (keycode == Input.Keys.GRAVE || keycode == Input.Keys.NUM_0)) {
+            if (current.setSpectatorPerspective(null)) {
+                input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
+                input.notifyChanged()
+            }
+            return true
+        }
+        InGameHotkeyRegistry.resolveControlGroupIndex(
+            keycode = keycode,
+            keyBindings = bindings,
+            ctrl = ctrl,
+            shift = shift,
+            alt = alt,
+            isReplaySession = current.isReplaySession,
+        )?.let { slotNum ->
+            if (current.setSpectatorPerspectiveBySlot(slotNum - 1)) {
+                input.onAudioCue(ClientUiSoundCue.UI_TAB_SWITCH)
+                input.notifyChanged()
+            }
+            return true
+        }
+        return when (InGameHotkeyRegistry.resolveDiscreteAction(keycode, bindings, ctrl, shift, alt)) {
+            InGameHotkeyAction.FOCUS_BASE -> {
+                val target = current.findHomeFocusPosition() ?: return false
+                input.currentProjection()?.centerBattlefieldOn(target)
+                input.recordCamera("center-home")
+                true
+            }
+            InGameHotkeyAction.TOGGLE_PAUSE -> if (current.isReplaySession) false else input.invokeTogglePause()
+            InGameHotkeyAction.OPEN_MESSAGE_HISTORY -> input.invokeOpenMessageHistory()
+            else -> false
+        }
+    }
+
+    private fun handleBlueprintActionHotkey(
+        action: InGameHotkeyAction,
+        keycode: Int,
+        unexpectedCtrl: Boolean,
+        unexpectedAlt: Boolean,
+        forceBaseTier: Boolean,
+    ): Boolean {
+        if (unexpectedCtrl || unexpectedAlt) return false
+        if (!input.heldActionKeys.add(keycode)) return true
+        return when (action) {
+            InGameHotkeyAction.TOGGLE_GLOBAL_BUILD_PANEL -> input.toggleGlobalBuildPanel()
+            InGameHotkeyAction.BLUEPRINT_PIPETTE -> beginPipette(forceBaseTier = forceBaseTier)
+            InGameHotkeyAction.BLUEPRINT_COPY_AREA -> input.beginBlueprintCopyArea(forceBaseTier = forceBaseTier)
+            InGameHotkeyAction.BLUEPRINT_REBUILD_MODE -> {
+                if (forceBaseTier) {
+                    val curSt = input.reconciledState() as? TargetSelectionState.BlueprintRebuild
+                    val useBaseTier = curSt?.forceBaseTier ?: true
+                    rebuildVisibleViewportRuins(forceBaseTier = useBaseTier)
+                } else {
+                    input.beginBlueprintRebuild(forceBaseTier = false)
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun handleCohortActionHotkey(
+        action: InGameHotkeyAction,
+        keycode: Int,
+        current: SandboxSession,
+        unexpectedCtrl: Boolean,
+        unexpectedAlt: Boolean,
+    ): Boolean {
+        if (unexpectedCtrl || unexpectedAlt || (!current.canCohortCommand && !current.canFormationMove)) return false
         if (!input.heldActionKeys.add(keycode)) return true
         input.onAudioCue(ClientUiSoundCue.UI_CLICK)
         return when (action) {

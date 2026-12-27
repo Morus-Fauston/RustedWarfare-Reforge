@@ -33,6 +33,7 @@ internal class TacticalBattlefieldPreviewActor(
     private val seatsProvider: () -> List<MatchSeatConfig>,
     private val maxSpawnsProvider: () -> Int,
     private val onSpawnPointClicked: ((Int) -> Unit)? = null,
+    private val selectedSeatIdProvider: (() -> Int?)? = null,
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
 ) : Actor(), AutoCloseable {
@@ -191,11 +192,17 @@ internal class TacticalBattlefieldPreviewActor(
 
             if (holder != null) {
                 val pCol = theme.palettes.playerColor(holder.colorIndex)
+                val isSelectedHolder = onSpawnPointClicked != null && selectedSeatIdProvider?.invoke() == holder.seatId
                 val frameDark = if (theme.colors.well.r < theme.colors.boneHi.r) theme.colors.well else theme.colors.boneHi
                 OutGameDraw.fillRect(batch, white, px - 1f, py - 2f, pinSize + 2f, pinSize + 2f, theme.outGame.panelShadow, parentAlpha)
                 OutGameDraw.fillRect(batch, white, px, py, pinSize, pinSize, pCol, parentAlpha)
-                val borderCol = if (isHovered) theme.colors.rust else frameDark
-                OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, if (isHovered) 2.5f else 1.5f, borderCol, parentAlpha)
+                if (isSelectedHolder) {
+                    OutGameDraw.strokeRect(batch, white, px - 3f, py - 3f, pinSize + 6f, pinSize + 6f, 2f, theme.colors.rust, parentAlpha)
+                    OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, 1.5f, theme.colors.boneHi, parentAlpha)
+                } else {
+                    val borderCol = if (isHovered) theme.colors.rust else frameDark
+                    OutGameDraw.strokeRect(batch, white, px, py, pinSize, pinSize, if (isHovered) 2.5f else 1.5f, borderCol, parentAlpha)
+                }
 
                 val numText = spawnIdx.toString()
                 glyphLayout.setText(font, numText)
@@ -312,6 +319,13 @@ internal class SkirmishLobbyScreen(
 ) : Group(), AutoCloseable {
 
     var onLoadMatch: () -> Unit = {}
+    var onOpenReplays: () -> Unit = {}
+    val replaysButton = OutGameButton(
+        skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider, labelProvider = { UiStrings.get("replay.lobby") },
+        variant = OutGameButton.Variant.SECONDARY, soundSink = soundSink,
+        onClick = { onOpenReplays() },
+    )
     val loadMatchButton = OutGameButton(
         skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider, labelProvider = { UiStrings.get("save.lobby") },
@@ -445,6 +459,7 @@ internal class SkirmishLobbyScreen(
                 onConfigMutated()
             }
         },
+        selectedSeatIdProvider = { lobbyState.seats.getOrNull(lobbyState.effectiveSelectedSeatIndex())?.seatId },
         visualsProvider = visualsProvider,
         originalDirectoryProvider = originalDirectoryProvider,
     )
@@ -598,6 +613,7 @@ internal class SkirmishLobbyScreen(
 
         addActor(panelShell)
         addActor(topBar)
+        addActor(replaysButton)
         addActor(loadMatchButton)
         addActor(moreSettingsModal)
     }
@@ -622,7 +638,9 @@ internal class SkirmishLobbyScreen(
     fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
         topBar.updateBounds(stageWidth, stageHeight)
-        loadMatchButton.setBounds(topBar.x + topBar.width - 138f, topBar.y + 2f, 138f, 32f)
+        val topBtnW = 128f
+        loadMatchButton.setBounds(topBar.x + topBar.width - topBtnW, topBar.y + 2f, topBtnW, 32f)
+        replaysButton.setBounds(loadMatchButton.x - 8f - topBtnW, topBar.y + 2f, topBtnW, 32f)
         panelShell.updateShellBounds(stageWidth, stageHeight)
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
@@ -740,6 +758,7 @@ internal class SkirmishLobbyScreen(
         }
         val out = ArrayList<DrawnAction>(48)
         out += topBar.drawnBackAction()
+        out += DrawnAction("lobby-replays", replaysButton, UiStrings.get("replay.lobby"), enabled = true)
         out += DrawnAction("lobby-load", loadMatchButton, UiStrings.get("save.lobby"), enabled = true)
         out += DrawnAction("lobby-win-mode", winModeSegmented, lobbyState.winMode.localizedLabel(), enabled = winModeSegmented.enabled)
         out += DrawnAction("match-vision-mode", fogModeSegmented, lobbyState.fogMode.localizedLabel(), enabled = fogModeSegmented.enabled)

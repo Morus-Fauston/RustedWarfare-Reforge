@@ -16,6 +16,7 @@ import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.diagnostics.*
+import com.rustedwarfare.reforge.client.hud.drawCinemaScreenTextOnly
 import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.session.movementCollisionForView
 
@@ -26,7 +27,262 @@ import com.rustedwarfare.reforge.client.session.movementCollisionForView
 internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) {
     private val battlefieldClipScratch = Rectangle()
     private val battlefieldAreaScratch = Rectangle()
+    private val worldTextSafeBoundsScratch = Rectangle()
+    private val hudObstaclePool = ArrayList<Rectangle>(24)
+    private var hudObstaclePoolUsed = 0
+    private val hudObstaclesScratch = ArrayList<Rectangle>(24)
+    private val unitObstaclePool = ArrayList<Rectangle>(32)
+    private var unitObstaclePoolUsed = 0
+    private val unitObstaclesScratch = ArrayList<Rectangle>(32)
     internal val worldTextOverlay = WorldTextOverlayRenderer()
+
+    private fun obtainHudObstacleBf(
+        stageX: Float,
+        stageY: Float,
+        stageW: Float,
+        stageH: Float,
+        invScaleX: Float,
+        invScaleY: Float,
+    ) {
+        if (stageW <= 0f || stageH <= 0f) return
+        val r = if (hudObstaclePoolUsed < hudObstaclePool.size) {
+            hudObstaclePool[hudObstaclePoolUsed]
+        } else {
+            Rectangle().also(hudObstaclePool::add)
+        }
+        hudObstaclePoolUsed++
+        r.set(stageX * invScaleX, stageY * invScaleY, stageW * invScaleX, stageH * invScaleY)
+        hudObstaclesScratch.add(r)
+    }
+
+    private fun obtainUnitObstacleBf(x: Float, y: Float, w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        val r = if (unitObstaclePoolUsed < unitObstaclePool.size) {
+            unitObstaclePool[unitObstaclePoolUsed]
+        } else {
+            Rectangle().also(unitObstaclePool::add)
+        }
+        unitObstaclePoolUsed++
+        r.set(x, y, w, h)
+        unitObstaclesScratch.add(r)
+    }
+
+    private val bannerScratchStage = Rectangle()
+
+    private fun syncSelectedUnitObstacles(
+        current: com.rustedwarfare.reforge.client.session.SandboxSession,
+        g: SandboxGraphics,
+        viewport: ScreenViewport,
+        cinemaMode: Boolean,
+        effectiveSelectedIds: Set<String>,
+        stagePerWorldX: Float,
+        stagePerWorldY: Float,
+    ) {
+        unitObstaclePoolUsed = 0
+        unitObstaclesScratch.clear()
+        if (!screen.actorsInitialized) return
+        val bannerOverlay = screen.hudOverlay.tacticalBannerOverlay
+        val screenOverlay = screen.hudOverlay.screenTextOverlay
+        bannerOverlay.beginObstacleSync()
+        screenOverlay.beginBattlefieldObstacleSync()
+        if (cinemaMode) return
+
+        if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled && screen.hudDebugOverlay.isVisible) {
+            val debugPills = screen.hudDebugOverlay.pillBoundsStage
+            for (pi in debugPills.indices) {
+                val p = debugPills[pi]
+                bannerOverlay.addObstacleStage(p.x, p.y, p.width, p.height)
+                screenOverlay.addBattlefieldObstacleStage(p.x, p.y, p.width, p.height)
+            }
+        }
+
+        if (effectiveSelectedIds.isNotEmpty()) {
+            val units = current.observation.units
+            val defs = current.scenario.unitDefinitions
+            for (ui in 0 until units.size) {
+                val u = units[ui]
+                if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true) continue
+                val def = defs[u.typeId] ?: continue
+                val center = u.displayedBodyPosition()
+                val ux = g.projection.x(center.x)
+                val uy = g.projection.y(center.y)
+                if (!ux.isFinite() || !uy.isFinite()) continue
+                val radius = (def.displayRadius * g.projection.scale).toFloat()
+                val ringR = radius + 5.5f
+                val barW = (radius * 2f).coerceIn(18f, 68f)
+                val halfW = maxOf(ringR, barW * 0.5f) + 3f
+                val bottomExt = ringR + if (u.constructionProgress < 1f) 11f else 2f
+                val topExt = radius + if (u.shield != null && u.shield!!.maximum > 0f) 15f else 10.5f
+                val rx = ux - halfW
+                val ry = uy - bottomExt
+                val rw = halfW * 2f
+                val rh = bottomExt + topExt
+                obtainUnitObstacleBf(rx, ry, rw, rh)
+                val sx = rx * stagePerWorldX
+                val sy = ry * stagePerWorldY
+                val sw = rw * stagePerWorldX
+                val sh = rh * stagePerWorldY
+                bannerOverlay.addObstacleStage(sx, sy, sw, sh)
+                screenOverlay.addBattlefieldObstacleStage(sx, sy, sw, sh)
+            }
+        }
+
+        val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
+        val boldFont = screen.fontsProvider()?.keyBold
+        val safeInsets = screen.hudOverlay.activeSafeInsets
+        val stageW = screen.hudOverlay.stageW.takeIf { it > 1f } ?: viewport.worldWidth
+        val stageH = screen.hudOverlay.stageH.takeIf { it > 1f } ?: viewport.worldHeight
+        val isMultiWorld = screen.hudOverlay.tacticalBannerMultiWorld
+        val bannerRect = bannerOverlay.computeActiveBannerRect(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageW,
+            stageHeight = stageH,
+            safeInsets = safeInsets,
+            isMultiWorld = isMultiWorld,
+            fullWidthCinema = false,
+            out = bannerScratchStage,
+        )
+        val bannerOffset = if (bannerRect != null) {
+            screenOverlay.addBattlefieldObstacleStage(bannerRect.x, bannerRect.y, bannerRect.width, bannerRect.height)
+            bannerOverlay.computeEffectiveHeightOffset(bannerRect, stageH, safeInsets, isMultiWorld, fullWidthCinema = false)
+        } else {
+            0f
+        }
+        screenOverlay.precomputePlacements(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageW,
+            stageHeight = stageH,
+            safeInsets = safeInsets,
+            isMultiWorld = isMultiWorld,
+            activeBannerHeightOffset = bannerOffset,
+            fullWidthCinema = false,
+            topLeftMaxTopY = screen.hudOverlay.topLeftClearanceY,
+        )
+    }
+
+    private fun collectVisibleHudObstaclesAndBanner(
+        current: com.rustedwarfare.reforge.client.session.SandboxSession,
+        viewport: ScreenViewport,
+        bodyFont: com.badlogic.gdx.graphics.g2d.BitmapFont,
+        boldFont: com.badlogic.gdx.graphics.g2d.BitmapFont?,
+        safeInsets: DisplaySafeInsets,
+        invScaleX: Float,
+        invScaleY: Float,
+    ): Rectangle? {
+        val hudLayout = screen.hudOverlay.layout
+        val stageW = viewport.worldWidth
+        val stageH = viewport.worldHeight
+        val safeLeftStage = safeInsets.left.coerceAtLeast(0f)
+        val bfStageW = (hudLayout.sidebarLeft - safeLeftStage).coerceAtLeast(1f)
+
+        obtainHudObstacleBf(hudLayout.sidebarLeft, 0f, (stageW - hudLayout.sidebarLeft).coerceAtLeast(0f), stageH, invScaleX, invScaleY)
+        obtainHudObstacleBf(hudLayout.minimapRect.x, hudLayout.minimapRect.y, hudLayout.minimapRect.width, hudLayout.minimapRect.height, invScaleX, invScaleY)
+        obtainHudObstacleBf(hudLayout.creditsRect.x, hudLayout.creditsRect.y, hudLayout.creditsRect.width, hudLayout.creditsRect.height, invScaleX, invScaleY)
+
+        obtainHudObstacleBf(hudLayout.systemBarRect.x, hudLayout.systemBarRect.y, hudLayout.systemBarRect.width, stageH - hudLayout.systemBarRect.y, invScaleX, invScaleY)
+        val pBar = screen.hudOverlay.spectatorPerspectiveBarRect
+        if (pBar.width > 0f && pBar.height > 0f) {
+            obtainHudObstacleBf(pBar.x, pBar.y, pBar.width, pBar.height, invScaleX, invScaleY)
+        }
+        val sbRect = screen.hudOverlay.spectatorScoreboardRect
+        if (sbRect.width > 0f && sbRect.height > 0f) {
+            obtainHudObstacleBf(sbRect.x, sbRect.y, sbRect.width, sbRect.height, invScaleX, invScaleY)
+        } else {
+            screen.hudOverlay.spectatorScoreboardBottomY?.let { sbBottom ->
+                obtainHudObstacleBf(safeLeftStage, sbBottom, minOf(320f, bfStageW), stageH - sbBottom, invScaleX, invScaleY)
+            }
+        }
+        if (screen.hudSubWorldBar.isVisible) {
+            val subChildren = screen.hudSubWorldBar.children
+            var minSx = Float.POSITIVE_INFINITY
+            var minSy = Float.POSITIVE_INFINITY
+            var maxSx = Float.NEGATIVE_INFINITY
+            var maxSy = Float.NEGATIVE_INFINITY
+            for (ci in 0 until subChildren.size) {
+                val ch = subChildren[ci]
+                if (!ch.isVisible || ch.width <= 0f || ch.height <= 0f) continue
+                minSx = minOf(minSx, ch.x)
+                minSy = minOf(minSy, ch.y)
+                maxSx = maxOf(maxSx, ch.x + ch.width)
+                maxSy = maxOf(maxSy, ch.y + ch.height)
+            }
+            if (maxSx > minSx && maxSy > minSy) {
+                obtainHudObstacleBf(minSx, minSy, maxSx - minSx, maxSy - minSy, invScaleX, invScaleY)
+            } else {
+                screen.hudSubWorldBar.bottomYIfSecondRow?.let { row2Bottom ->
+                    obtainHudObstacleBf(safeLeftStage, row2Bottom, minOf(320f, bfStageW), stageH - row2Bottom, invScaleX, invScaleY)
+                }
+                screen.hudSubWorldBar.rightXIfFirstRow?.let { row1Right ->
+                    obtainHudObstacleBf(safeLeftStage, hudLayout.systemBarRect.y, (row1Right - safeLeftStage).coerceAtLeast(1f), stageH - hudLayout.systemBarRect.y, invScaleX, invScaleY)
+                }
+            }
+        }
+        screen.settlementOverlay.collapsedBarBottomY?.let { colBottom ->
+            obtainHudObstacleBf(safeLeftStage, colBottom, bfStageW, stageH - colBottom, invScaleX, invScaleY)
+        }
+        if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled && screen.hudDebugOverlay.isVisible) {
+            val debugPills = screen.hudDebugOverlay.pillBoundsStage
+            if (debugPills.isNotEmpty()) {
+                for (pi in debugPills.indices) {
+                    val p = debugPills[pi]
+                    obtainHudObstacleBf(p.x, p.y, p.width, p.height, invScaleX, invScaleY)
+                }
+            } else {
+                val dbgBottom = screen.hudDebugOverlay.leftColumnBottomY
+                if (dbgBottom < stageH) {
+                    obtainHudObstacleBf(safeLeftStage, dbgBottom, minOf(360f, bfStageW), stageH - dbgBottom, invScaleX, invScaleY)
+                }
+            }
+        }
+
+        for (sr in screen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest.values) {
+            obtainHudObstacleBf(sr.x, sr.y, sr.width, sr.height, invScaleX, invScaleY)
+        }
+        if (screen.hudReplayBar.isVisible && screen.hudReplayBar.barTopY > 0f) {
+            obtainHudObstacleBf(0f, 0f, hudLayout.sidebarLeft, screen.hudReplayBar.barTopY, invScaleX, invScaleY)
+        }
+        if (screen.hudReplayChartOverlay.isVisible) {
+            val cr = screen.hudReplayChartOverlay.panelBoundsForTest()
+            obtainHudObstacleBf(cr.x, cr.y, cr.width, cr.height, invScaleX, invScaleY)
+        }
+        if (screen.hudReplayDirectorDrawer.isVisible) {
+            val dr = screen.hudReplayDirectorDrawer.panelBoundsForTest()
+            obtainHudObstacleBf(dr.x, dr.y, dr.width, dr.height, invScaleX, invScaleY)
+        }
+        if (screen.commandConsoleOpen && screen.hudConsole.isVisible) {
+            val conRect = com.rustedwarfare.reforge.client.hud.HudSandboxConsole.computePanelRect(
+                stageWidth = stageW,
+                hasFeedback = !screen.commandPickError.isNullOrBlank(),
+                touchControls = screen.touchControls,
+            )
+            obtainHudObstacleBf(conRect.x, conRect.y, conRect.width, conRect.height, invScaleX, invScaleY)
+        }
+
+        return screen.hudOverlay.tacticalBannerOverlay.computeActiveBannerRect(
+            bodyFont = bodyFont,
+            boldFont = boldFont,
+            stageWidth = stageW,
+            stageHeight = stageH,
+            safeInsets = safeInsets,
+            isMultiWorld = screen.hudOverlay.tacticalBannerMultiWorld,
+            fullWidthCinema = false,
+        )?.also { r ->
+            for (st in current.observation.screenTexts) {
+                if (st.anchor == com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor.TOP_CENTER) {
+                    screen.hudOverlay.screenTextOverlay.lastPlacedRectsForTest["scr:${st.id}"]?.let { sr ->
+                        val minX = minOf(r.x, sr.x)
+                        val maxX = maxOf(r.x + r.width, sr.x + sr.width)
+                        val minY = minOf(r.y, sr.y)
+                        r.set(minX, minY, maxX - minX, stageH - minY)
+                    }
+                }
+            }
+            r.height = (stageH - r.y).coerceAtLeast(r.height)
+            r.set(r.x * invScaleX, r.y * invScaleY, r.width * invScaleX, r.height * invScaleY)
+        }
+    }
 
     fun renderBattlefieldAndChrome(
         batch: SpriteBatch,
@@ -41,6 +297,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         val current = screen.session ?: return
         val g = screen.graphics ?: return
         screen.syncRuntimeScriptedCamera()
+        screen.applyReplayDirectorCameraIfActive()
         val clip = battlefieldClipScratch
         val area = g.projection.mapArea
         val stagePerWorldX = viewport.worldWidth / battlefieldWidth
@@ -55,7 +312,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         batch.projectionMatrix = battlefieldCamera.combined
         shapes.projectionMatrix = battlefieldCamera.combined
         if (g.projection.hasPendingSmoothZoom) {
-            screen.scriptedCamera?.takeOver("zoom")
+            screen.takeOverCamera("zoom")
             if (g.projection.stepSmoothZoom(Gdx.graphics.deltaTime.toDouble())) {
                 screen.mapInput.refreshDragOverlayAfterCameraChange()
             }
@@ -70,12 +327,14 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         val settings = screen.userSettingsProvider()
         val alwaysShowHealthBars = altHeld || settings.healthBarDisplayMode == HealthBarDisplayMode.ALWAYS
         val simFrozen = paused || screen.stepClock.isPaused || screen.hudMenuOpen || screen.inMatchSettingsOpen
+        val cinemaMode = screen.cinemaModeEnabled
         val frameDt = Gdx.graphics.deltaTime
         if (ScissorStack.pushScissors(clip)) try {
             val terStart = if (profilingMatchFrame) System.nanoTime() else 0L
             TacticalBattlefieldOverlay.drawOutOfBoundsVoidAndMapFogBase(shapes, g.projection)
             val linePreviewItems = screen.mapInput.touchLinePlacementPreview?.items.orEmpty()
-            val singlePreviewForRender = if (linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
+            val singlePreviewForRender = if (cinemaMode || linePreviewItems.size > 1) null else screen.mapInput.constructionPreview
+            val effectiveSelectedIds = if (cinemaMode) emptySet() else current.selectedIds
             val entStart: Long
             batch.shader = g.playerColorShader
             try {
@@ -86,111 +345,111 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_TERRAIN, System.nanoTime() - terStart)
                 }
                 entStart = if (profilingMatchFrame) System.nanoTime() else 0L
-                g.drawEntities(batch, current.frame, singlePreviewForRender, current.selectedIds)
-                TacticalBattlefieldOverlay.drawConstructionGhosts(
-                    batch = batch,
-                    session = current,
-                    projection = g.projection,
-                    activePreview = singlePreviewForRender,
-                    spriteProvider = { g.unitBodyRegion(it) },
-                    stampPreview = screen.mapInput.blueprintStampPreview,
-                    rebuildMode = screen.mapInput.blueprintRebuildMode,
-                    ghostDrawer = g.createBuildingGhostDrawer(batch),
-                    linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
-                )
-                screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
-                    batch.end()
-                    g.drawGroundActionAreaFill(shapes, preview)
-                    batch.begin()
+                g.drawEntities(batch, current.frame, singlePreviewForRender, effectiveSelectedIds)
+                renderTacticalSpriteOverlays(cinemaModeEnabled = cinemaMode) {
+                    TacticalBattlefieldOverlay.drawConstructionGhosts(
+                        batch = batch,
+                        session = current,
+                        projection = g.projection,
+                        activePreview = singlePreviewForRender,
+                        spriteProvider = { g.unitBodyRegion(it) },
+                        stampPreview = screen.mapInput.blueprintStampPreview,
+                        rebuildMode = screen.mapInput.blueprintRebuildMode,
+                        ghostDrawer = g.createBuildingGhostDrawer(batch),
+                        linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
+                    )
+                    screen.mapInput.groundActionPreview?.takeIf { it.areaRadius > 0.0 }?.let { preview ->
+                        batch.end()
+                        g.drawGroundActionAreaFill(shapes, preview)
+                        batch.begin()
+                    }
+                    g.drawHealthBarFills(batch, current.frame, effectiveSelectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
+                    g.drawOrderRipples(batch, current.activeOrderRipples(), System.nanoTime())
                 }
-                g.drawHealthBarFills(batch, current.frame, current.selectedIds, alwaysShowHealthBars = alwaysShowHealthBars)
                 batch.end()
             } finally {
                 batch.shader = null
             }
             Gdx.gl.glEnable(GL20.GL_BLEND)
             Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            shapes.begin(ShapeRenderer.ShapeType.Line)
-            g.drawOverlay(
-                shapes, current.frame, current.selectedIds, screen.mapInput.box,
-                singlePreviewForRender, screen.mapInput.groundActionPreview,
-                current.selectedId.takeUnless { screen.touchControls },
-                drawLegacyRallyAndPatrol = false,
-                alwaysShowHealthBars = alwaysShowHealthBars,
-            )
-            TacticalBattlefieldOverlay.drawTacticalWireframes(
+            renderTacticalAndDebugLinePass(
+                cinemaModeEnabled = cinemaMode,
                 shapes = shapes,
                 session = current,
                 projection = g.projection,
-                constructionPreview = singlePreviewForRender,
                 theme = screen.uiThemeProvider.currentTheme(),
+                effectiveDeveloperMode = screen.effectiveDeveloperMode,
+                debugLayerState = screen.debugLayerState,
+                singlePreviewForRender = singlePreviewForRender,
                 stampPreview = screen.mapInput.blueprintStampPreview,
                 rebuildMode = screen.mapInput.blueprintRebuildMode,
                 blueprintDragBox = screen.mapInput.blueprintDragBox,
                 blueprintDragBoxKind = screen.mapInput.blueprintDragBoxKind,
                 linePreviews = if (linePreviewItems.size > 1) linePreviewItems else emptyList(),
+                formationDeployState = screen.mapInput.formationDeployState,
+                drawBaseOverlay = {
+                    g.drawOverlay(
+                        shapes, current.frame, effectiveSelectedIds, screen.mapInput.box,
+                        singlePreviewForRender, screen.mapInput.groundActionPreview,
+                        current.selectedId.takeUnless { screen.touchControls },
+                        drawLegacyRallyAndPatrol = false,
+                        alwaysShowHealthBars = alwaysShowHealthBars,
+                    )
+                },
+                drawSandboxPick = {
+                    screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
+                },
+                touchLongPressRing = if (screen.actorsInitialized && screen.touchControls) screen.mapInput.touchLongPressRing else null,
             )
-            com.rustedwarfare.reforge.client.overlay.FormationDeploymentOverlay.draw(
-                shapes = shapes,
-                projection = g.projection,
-                state = screen.mapInput.formationDeployState,
-                collisionShapeOf = { uid -> current.unitsById[uid]?.let { current.movementCollisionForView(it) } },
-            )
-            screen.mapInput.sandboxPickPreview?.let { g.drawSandboxPick(shapes, current.frame, it) }
-            if (screen.effectiveDeveloperMode && screen.debugLayerState.enabled) {
-                CollisionBoxView.draw(
-                    shapes,
-                    current,
-                    g.projection,
-                    selectedIds = current.selectedIds,
-                    showBoxes = screen.debugLayerState.showBoxes,
-                    showRoutes = screen.debugLayerState.showRoutes,
-                    showDetails = screen.debugLayerState.showDetails,
-                    showGrid = screen.debugLayerState.showGrid,
-                )
-            }
-            current.moveArrivalMarker?.let { arrival ->
-                val projection = g.projection
-                val tx = projection.x(arrival.originalTarget.x)
-                val ty = projection.y(arrival.originalTarget.y)
-                val sx = projection.x(arrival.stoppedAt.x)
-                val sy = projection.y(arrival.stoppedAt.y)
-                shapes.color = Color.YELLOW
-                shapes.line(tx - 6f, ty - 6f, tx + 6f, ty + 6f)
-                shapes.line(tx - 6f, ty + 6f, tx + 6f, ty - 6f)
-                shapes.line(tx, ty, sx, sy)
-                shapes.color = Color.GREEN
-                shapes.circle(sx, sy, 7f)
-            }
-            if (screen.actorsInitialized && screen.touchControls) {
-                screen.mapInput.touchLongPressRing?.let { ring ->
-                    val themeColors = screen.uiThemeProvider.currentTheme().colors
-                    shapes.color = if (ring.isBoxCharge) themeColors.value else themeColors.amber
-                    val r = 16f + 10f * ring.progress
-                    val cx = ring.uiCenter.x.toFloat()
-                    val cy = ring.uiCenter.y.toFloat()
-                    val segments = 24
-                    val drawn = (segments * ring.progress).toInt().coerceAtLeast(1)
-                    var prevX = cx + r
-                    var prevY = cy
-                    for (i in 1..drawn) {
-                        val angle = (i.toDouble() / segments) * Math.PI * 2.0
-                        val nx = cx + (kotlin.math.cos(angle) * r).toFloat()
-                        val ny = cy + (kotlin.math.sin(angle) * r).toFloat()
-                        shapes.line(prevX, prevY, nx, ny)
-                        prevX = nx
-                        prevY = ny
-                    }
-                }
-            }
-            shapes.end()
             g.drawEngineeringFx(shapes, current.frame, deltaSec = frameDt, paused = simFrozen)
             g.drawFlameEffects(shapes, current.frame)
             val worldTexts = current.observation.worldTexts
-            if (worldTexts.isNotEmpty() && screen.actorsInitialized) {
+            val suppressWorldText = screen.cinemaModeEnabled && screen.cinemaHideMapText
+            syncSelectedUnitObstacles(current, g, viewport, cinemaMode, effectiveSelectedIds, stagePerWorldX, stagePerWorldY)
+            if (worldTexts.isNotEmpty() && screen.actorsInitialized && !suppressWorldText) {
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
+                val invScaleX = if (stagePerWorldX > 1e-5f) 1f / stagePerWorldX else 1f
+                val invScaleY = if (stagePerWorldY > 1e-5f) 1f / stagePerWorldY else 1f
+                val safeInsets = screen.hudOverlay.activeSafeInsets
+                val pauseModalOpen = screen.stepClock.isPaused && !current.isReplaySession
+                val hudChromeActive = !cinemaMode && !screen.inMatchSettingsOpen &&
+                    !screen.hudMenuOpen && !pauseModalOpen &&
+                    !screen.settlementOverlay.blocksBattlefieldInput && screen.hudOverlay.isVisible
+
+                hudObstaclePoolUsed = 0
+                hudObstaclesScratch.clear()
+
+                val safeLeftBf = safeInsets.left.coerceAtLeast(0f) * invScaleX + 6f
+                val safeBottomBf = safeInsets.bottom.coerceAtLeast(0f) * invScaleY + 6f
+                val safeTopBf = battlefieldHeight - safeInsets.top.coerceAtLeast(0f) * invScaleY - 6f
+                val safeRightBf = if (hudChromeActive) {
+                    screen.hudOverlay.layout.sidebarLeft * invScaleX - 6f
+                } else {
+                    battlefieldWidth - safeInsets.right.coerceAtLeast(0f) * invScaleX - 6f
+                }
+                worldTextSafeBoundsScratch.set(
+                    safeLeftBf,
+                    safeBottomBf,
+                    (safeRightBf - safeLeftBf).coerceAtLeast(1f),
+                    (safeTopBf - safeBottomBf).coerceAtLeast(1f),
+                )
+
+                val reservedBannerRect = if (hudChromeActive) {
+                    collectVisibleHudObstaclesAndBanner(
+                        current = current,
+                        viewport = viewport,
+                        bodyFont = bodyFont,
+                        boldFont = boldFont,
+                        safeInsets = safeInsets,
+                        invScaleX = invScaleX,
+                        invScaleY = invScaleY,
+                    )
+                } else {
+                    null
+                }
+
                 batch.begin()
                 worldTextOverlay.draw(
                     batch = batch,
@@ -202,11 +461,16 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     worldTexts = worldTexts,
                     battlefieldWidth = battlefieldWidth,
                     battlefieldHeight = battlefieldHeight,
+                    reservedHudRect = reservedBannerRect,
+                    safeBattlefieldBounds = worldTextSafeBoundsScratch,
+                    hudObstacleRects = hudObstaclesScratch,
+                    unitObstacleRects = unitObstaclesScratch,
                 )
                 batch.end()
-            } else if (worldTexts.isEmpty()) {
+            } else if (worldTexts.isEmpty() || suppressWorldText) {
                 worldTextOverlay.lastDrawnBoundsForTest.clear()
                 worldTextOverlay.lastDrawnScalesForTest.clear()
+                worldTextOverlay.lastDrawnLeaderLinesForTest.clear()
             }
             if (profilingMatchFrame) screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_ENTITIES, System.nanoTime() - entStart)
         } finally {
@@ -214,7 +478,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         }
         batch.projectionMatrix = viewport.camera.combined
         shapes.projectionMatrix = viewport.camera.combined
-        if (!screen.inMatchSettingsOpen) {
+        if (!screen.inMatchSettingsOpen && !screen.cinemaModeEnabled) {
             val miniStart = if (profilingMatchFrame) System.nanoTime() else 0L
             val pulseProgress = if (screen.minimapPulseElapsed >= 0f) {
                 (screen.minimapPulseElapsed / InGameMatchScreen.MINIMAP_PULSE_DURATION_SEC).coerceIn(0f, 1f)
@@ -256,15 +520,20 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
         hudDrawStartNanos: Long,
     ) {
         val current = screen.session
+        val pauseModalOpen = screen.stepClock.isPaused && current?.isReplaySession != true
         val showHudModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
-            (screen.hudMenuOpen || screen.stepClock.isPaused)
+            !screen.cinemaModeEnabled && (screen.hudMenuOpen || pauseModalOpen)
+        val showCinemaMapText = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
+            screen.cinemaModeEnabled && !screen.cinemaHideMapText
         val showSettlementModal = current != null && !screen.inMatchSettingsOpen && screen.actorsInitialized &&
             screen.settlementOverlay.blocksBattlefieldInput
-        if (showHudModal || showSettlementModal) {
+        if (showHudModal || showCinemaMapText || showSettlementModal) {
             batch.projectionMatrix = viewport.camera.combined
             batch.begin()
             if (showHudModal && !showSettlementModal) {
                 screen.hudOverlay.drawModalLayer(batch, 1f)
+            } else if (showCinemaMapText && !showSettlementModal) {
+                screen.hudOverlay.drawCinemaScreenTextOnly(batch, 1f)
             }
             if (showSettlementModal) {
                 screen.settlementOverlay.drawHighestModalLayer(batch, 1f)
@@ -409,6 +678,115 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     }
 
     companion object {
+        internal fun shouldRenderBattlefieldOverlays(cinemaModeEnabled: Boolean): Boolean =
+            !cinemaModeEnabled
+
+        internal inline fun renderTacticalSpriteOverlays(
+            cinemaModeEnabled: Boolean,
+            drawOverlays: () -> Unit,
+        ) {
+            if (shouldRenderBattlefieldOverlays(cinemaModeEnabled)) {
+                drawOverlays()
+            }
+        }
+
+        internal fun renderTacticalAndDebugLinePass(
+            cinemaModeEnabled: Boolean,
+            shapes: ShapeRenderer?,
+            session: com.rustedwarfare.reforge.client.session.SandboxSession,
+            projection: MapProjection,
+            theme: UiTheme,
+            effectiveDeveloperMode: Boolean,
+            debugLayerState: com.rustedwarfare.reforge.client.hud.HudDebugLayerState,
+            singlePreviewForRender: com.rustedwarfare.reforge.client.session.ConstructionPreview? = null,
+            stampPreview: com.rustedwarfare.reforge.client.session.BlueprintStampPreview? = null,
+            rebuildMode: Boolean = false,
+            blueprintDragBox: Pair<Position, Position>? = null,
+            blueprintDragBoxKind: com.rustedwarfare.reforge.client.input.BlueprintDragBoxKind? = null,
+            linePreviews: List<com.rustedwarfare.reforge.client.session.ConstructionPreview> = emptyList(),
+            formationDeployState: com.rustedwarfare.reforge.client.input.TargetSelectionState.FormationDeploy? = null,
+            drawBaseOverlay: () -> Unit = {},
+            drawSandboxPick: () -> Unit = {},
+            touchLongPressRing: com.rustedwarfare.reforge.client.input.TouchLongPressRingOverlay? = null,
+            onCollisionDebugPass: (() -> Unit)? = null,
+        ) {
+            if (!shouldRenderBattlefieldOverlays(cinemaModeEnabled)) return
+            if (shapes == null) {
+                drawBaseOverlay()
+                drawSandboxPick()
+                if (effectiveDeveloperMode && debugLayerState.enabled) {
+                    onCollisionDebugPass?.invoke()
+                }
+                return
+            }
+            shapes.begin(ShapeRenderer.ShapeType.Line)
+            drawBaseOverlay()
+            TacticalBattlefieldOverlay.drawTacticalWireframes(
+                shapes = shapes,
+                session = session,
+                projection = projection,
+                constructionPreview = singlePreviewForRender,
+                theme = theme,
+                stampPreview = stampPreview,
+                rebuildMode = rebuildMode,
+                blueprintDragBox = blueprintDragBox,
+                blueprintDragBoxKind = blueprintDragBoxKind,
+                linePreviews = linePreviews,
+            )
+            com.rustedwarfare.reforge.client.overlay.FormationDeploymentOverlay.draw(
+                shapes = shapes,
+                projection = projection,
+                state = formationDeployState,
+                collisionShapeOf = { uid -> session.unitsById[uid]?.let { session.movementCollisionForView(it) } },
+            )
+            drawSandboxPick()
+            if (effectiveDeveloperMode && debugLayerState.enabled) {
+                onCollisionDebugPass?.invoke()
+                CollisionBoxView.draw(
+                    shapes,
+                    session,
+                    projection,
+                    selectedIds = session.selectedIds,
+                    showBoxes = debugLayerState.showBoxes,
+                    showRoutes = debugLayerState.showRoutes,
+                    showDetails = debugLayerState.showDetails,
+                    showGrid = debugLayerState.showGrid,
+                )
+            }
+            session.moveArrivalMarker?.let { arrival ->
+                val tx = projection.x(arrival.originalTarget.x)
+                val ty = projection.y(arrival.originalTarget.y)
+                val sx = projection.x(arrival.stoppedAt.x)
+                val sy = projection.y(arrival.stoppedAt.y)
+                shapes.color = Color.YELLOW
+                shapes.line(tx - 6f, ty - 6f, tx + 6f, ty + 6f)
+                shapes.line(tx - 6f, ty + 6f, tx + 6f, ty - 6f)
+                shapes.line(tx, ty, sx, sy)
+                shapes.color = Color.GREEN
+                shapes.circle(sx, sy, 7f)
+            }
+            touchLongPressRing?.let { ring ->
+                val themeColors = theme.colors
+                shapes.color = if (ring.isBoxCharge) themeColors.value else themeColors.amber
+                val r = 16f + 10f * ring.progress
+                val cx = ring.uiCenter.x.toFloat()
+                val cy = ring.uiCenter.y.toFloat()
+                val segments = 24
+                val drawn = (segments * ring.progress).toInt().coerceAtLeast(1)
+                var prevX = cx + r
+                var prevY = cy
+                for (i in 1..drawn) {
+                    val angle = (i.toDouble() / segments) * Math.PI * 2.0
+                    val nx = cx + (kotlin.math.cos(angle) * r).toFloat()
+                    val ny = cy + (kotlin.math.sin(angle) * r).toFloat()
+                    shapes.line(prevX, prevY, nx, ny)
+                    prevX = nx
+                    prevY = ny
+                }
+            }
+            shapes.end()
+        }
+
         internal fun computePassableLandAnchors(
             map: MapDefinition,
             obs: PlayerObservation,

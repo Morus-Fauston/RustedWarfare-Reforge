@@ -99,3 +99,8 @@
 | `fs:336725` | `UI-P005-R2` | Inception Horn Victory | `Kubatko` | https://freesound.org/people/Kubatko/sounds/336725/ | CC0 1.0 Universal | `2026-12-08` |
 | `fs:725204` | `UI-P005-R2` | Brass Hit | `zombieallen` | https://freesound.org/people/zombieallen/sounds/725204/ | CC0 1.0 Universal | `2026-12-08` |
 | `fs:501030` | `UI-P005-R2` | F Battle horn.wav | `Kurlyjoe` | https://freesound.org/people/Kurlyjoe/sounds/501030/ | CC0 1.0 Universal | `2026-12-08` |
+
+## 背景配乐（`bgm.json`）合规声明
+
+- 本目录随仓附带的 `bgm.json`（`formatVersion = 1`）默认四个槽位（`shell` / `match` / `settlementVictory` / `settlementDefeat`）均为空数组 `[]`，仓库内**不含任何第三方受版权保护或脚本合成占位的 `.ogg` 背景音乐文件**。
+- 后续投放自有原创配乐或经逐条核验的 `CC0 1.0` 背景音乐采样时，须在此处补录完整曲目标识（`id`）、作者/来源、许可条款与文件 SHA-256 校验摘要。

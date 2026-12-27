@@ -716,6 +716,7 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
         } else {
             map.zoomAt(centerUi.x, centerUi.y, amountY.toDouble(), keepCenter = true, sensitivity = zoomSens)
         }
+        input.notifyCameraTakeover("zoom")
         refreshDragOverlayAfterCameraChange()
         input.recordCamera("zoom")
         return true
@@ -744,6 +745,7 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
         } else {
             map.zoomAt(ui.x, ui.y, amountY.toDouble(), keepCenter = input.isCameraFollowingUnit(), sensitivity = zoomSens)
         }
+        input.notifyCameraTakeover("zoom")
         if (isLeftSelectionDragActive()) {
             input.gesture?.refreshAfterCameraChange(ui.x, ui.y)
         }

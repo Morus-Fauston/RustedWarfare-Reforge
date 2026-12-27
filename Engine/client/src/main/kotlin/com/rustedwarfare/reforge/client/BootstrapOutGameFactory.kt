@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.MatchPlayerColors
 
 /**
  * Out-of-game screen/panel construction, map picker opening, and lobby status/selection helpers
@@ -193,6 +194,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             soundSink = screen.outGameSoundSink,
         ).also {
             it.onLoadMatch = { screen.saveControls.show(false) }
+            it.onOpenReplays = { screen.replayControls.show() }
             screen.stage.addActor(SafePageLayer(it))
             created += { it.close() }
         }
@@ -316,6 +318,8 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onRevertUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onAudioOrControlsChanged = { updated ->
+                MatchPlayerColors.colorblindModeEnabled = updated.colorblindPalette
+                screen.bgmController.applySettings(updated)
                 val nowTouch = screen.effectiveTouchControls
                 val touchModeFlipped = screen.lastObservedTouchControls != null && screen.lastObservedTouchControls != nowTouch
                 screen.lastObservedTouchControls = nowTouch

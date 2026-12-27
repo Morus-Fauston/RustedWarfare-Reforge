@@ -263,7 +263,7 @@ fun main(args: Array<String>) {
                     java.awt.EventQueue.invokeLater {
                         val picker = javax.swing.JFileChooser()
                         picker.fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
-                            "*.rwmod, *.zip, *.tmx, *.map, *.rwrereplay", "rwmod", "zip", "tmx", "map", "rwrereplay",
+                            "*.rwmod, *.zip, *.tmx, *.map, *.rwrereplay, *.cam.json", "rwmod", "zip", "tmx", "map", "rwrereplay", "json",
                         )
                         if (picker.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
                             val path = picker.selectedFile.toPath()

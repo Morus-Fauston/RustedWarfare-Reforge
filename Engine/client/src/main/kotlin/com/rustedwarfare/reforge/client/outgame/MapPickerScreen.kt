@@ -67,6 +67,7 @@ internal class MapPickerScreen(
     private var lastLayoutHeight = 0f
     private var customTmxExpanded: Boolean = false
     private var customTmxError: String? = null
+    private val footerMeasureGlyph = GlyphLayout()
 
     val topBar = SubPageTopBar(
         skin = skin,
@@ -343,10 +344,14 @@ internal class MapPickerScreen(
             customTmxFooterActor.isVisible = true
             customTmxFooterActor.setBounds(2f, 2f, max(120f, panelShell.width - 4f), footerH)
             customTmxToggleButton.isVisible = true
-            val toggleW = 148f
+            val toggleFont = fontsProvider()?.command ?: fallbackFontProvider()
+            footerMeasureGlyph.setText(toggleFont, customTmxToggleButton.labelProvider())
+            val importW = 144f
+            val maxToggleW = max(148f, panelShell.width - padX * 2f - importW - 10f)
+            val toggleW = max(148f, (footerMeasureGlyph.width + 26f).roundToInt().toFloat()).coerceAtMost(maxToggleW)
             val toggleH = 28f
             val toggleY = if (customTmxExpanded) 46f else 8f
-            importFileButton.setBounds(panelShell.width - padX - 144f, toggleY, 144f, toggleH)
+            importFileButton.setBounds(panelShell.width - padX - importW, toggleY, importW, toggleH)
             customTmxToggleButton.setBounds(padX, toggleY, toggleW, toggleH)
             customTmxPathInput.isVisible = customTmxExpanded
             customTmxLoadButton.isVisible = customTmxExpanded

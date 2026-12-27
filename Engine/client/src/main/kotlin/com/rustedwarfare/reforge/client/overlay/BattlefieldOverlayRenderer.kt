@@ -93,7 +93,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
 
             if (drawHp && health != null && maximum != null && maximum > 0.0) {
                 val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
-                val rgb = resources.selectionRingColorRgb(obs.playerId, unit.ownerPlayerId)
+                val rgb = resources.healthBarHighColorRgb(obs.playerId, unit.ownerPlayerId)
                 statusBarRects(white, bx, by, barW, barH, ratio, 1f) { region, fill, left, bottom, w, h ->
                     when {
                         !fill -> batch.setColor(0.05f, 0.07f, 0.09f, 0.86f)
@@ -424,12 +424,13 @@ internal class BattlefieldOverlayRenderer internal constructor(
             shapes, session, projection, constructionPreview, theme, stampPreview, rebuildMode, blueprintDragBox, blueprintDragBoxKind, linePreviews,
         )
 
-        internal fun drawOrderRipples(
-            shapes: ShapeRenderer,
+        internal fun drawOrderRipplesBatched(
+            batch: SpriteBatch,
+            white: TextureRegion,
             ripples: List<OrderRippleEffect>,
             projection: MapProjection,
             nowNanos: Long,
-        ) = BattlefieldEffectsOverlayRenderer.drawOrderRipples(shapes, ripples, projection, nowNanos)
+        ): Int = BattlefieldEffectsOverlayRenderer.drawOrderRipplesBatched(batch, white, ripples, projection, nowNanos)
 
         internal fun drawDashedCircle(
             shapes: ShapeRenderer,

@@ -64,12 +64,43 @@ internal class ManagedFileImport(
         val work = Files.createTempDirectory(root, ".incoming-")
         try {
             val payload = Files.createDirectory(work.resolve("payload"))
+            val lowerName = source.name.lowercase()
+            if (lowerName.endsWith(ReplayArchive.CAM_SIDECAR_SUFFIX)) {
+                val stem = source.name.dropLast(ReplayArchive.CAM_SIDECAR_SUFFIX.length)
+                val tempCam = payload.resolve("incoming.cam.json")
+                copy(source.open(), tempCam, 4)
+                val rawCamJson = String(Files.readAllBytes(tempCam), Charsets.UTF_8)
+                val parsed = com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack.decodeJson(rawCamJson)
+                require(!parsed.isEmpty) { "Sidecar .cam.json contains no keyframes" }
+                val replaysDir = root.resolve(ManagedKind.REPLAY.folder)
+                val archive = ReplayArchive(root.resolve("diagnostics"))
+                val stemMatches = archive.allReplayFiles().filter { candidate ->
+                    ReplayArchive.stripReplaySuffix(candidate.fileName.toString()).equals(stem, ignoreCase = true)
+                }
+                require(stemMatches.isNotEmpty()) { "No matching replay found for sidecar '${source.name}'" }
+                val compatible = stemMatches.filter { candidate ->
+                    runCatching { parsed.validateAgainstReplay(candidate) }.isSuccess
+                }
+                val matched = when (compatible.size) {
+                    0 -> throw IllegalArgumentException(
+                        "Sidecar '${source.name}' does not match replay identity, lastStep, or sub-worlds",
+                    )
+                    1 -> compatible.single()
+                    else -> throw IllegalArgumentException(
+                        "Ambiguous matching replays for sidecar '${source.name}'; disambiguate target replay first",
+                    )
+                }
+                require(matched.toAbsolutePath().normalize().startsWith(replaysDir.toAbsolutePath().normalize()))
+                val saved = archive.importCamSidecar(matched, rawCamJson)
+                return ManagedFile(ManagedKind.REPLAY, saved)
+            }
             val checked = when (source.name.substringAfterLast('.', "").lowercase()) {
                 "rwmod", "zip" -> pack(source, root, work, payload)
                 "map" -> mapPackage(source, root, work, payload)
                 "tmx" -> map(source, payload)
                 "rwrereplay" -> {
-                    val file = payload.resolve("match.rwrereplay")
+                    val stem = ReplayArchive.sanitizeReplayStem(source.name)
+                    val file = payload.resolve("$stem.rwrereplay")
                     copy(source.open(), file, 128)
                     require(ReplayArchive.load(file).identity.engineVersion == ReforgeVersion.DISPLAY_VERSION)
                     ManagedFile(ManagedKind.REPLAY, file)

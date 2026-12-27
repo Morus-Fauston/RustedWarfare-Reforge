@@ -15,6 +15,15 @@ internal fun StateWriter.writeLedger(value: StepState) {
     stream.long(value.stepIndex)
     stream.double(value.simulationTime)
     stream.boolean(value.hasAdvanced)
+    val firstStep = if (!value.hasAdvanced) {
+        -1L
+    } else {
+        require(value.firstCommittedStep in 0L..value.stepIndex) {
+            "Invalid ledger firstCommittedStep=${value.firstCommittedStep} for stepIndex=${value.stepIndex}"
+        }
+        value.firstCommittedStep
+    }
+    stream.long(firstStep)
     stream.long(value.revision)
     stream.int(value.combatFrame)
     stream.int(value.actionClock)
@@ -33,9 +42,22 @@ internal fun StateWriter.writeLedger(value: StepState) {
 }
 
 internal fun StateReader.readLedger(value: StepState) {
-    value.stepIndex = stream.long()
-    value.simulationTime = stream.double()
+    value.stepIndex = stream.long().also {
+        require(it >= 0L) { "Negative ledger stepIndex: $it" }
+    }
+    value.simulationTime = stream.double().also {
+        require(it.isFinite() && it >= 0.0) { "Invalid ledger simulationTime: $it" }
+    }
     value.hasAdvanced = stream.boolean()
+    value.firstCommittedStep = stream.long().also { first ->
+        if (!value.hasAdvanced) {
+            require(first == -1L) { "Unadvanced ledger must carry firstCommittedStep=-1, got $first" }
+        } else {
+            require(first in 0L..value.stepIndex) {
+                "Invalid ledger firstCommittedStep=$first for authoritative stepIndex=${value.stepIndex}"
+            }
+        }
+    }
     value.revision = stream.long()
     value.combatFrame = stream.int()
     value.actionClock = stream.int()

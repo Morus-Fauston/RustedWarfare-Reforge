@@ -650,9 +650,13 @@ class SimulationContext internal constructor(
     fun observeSpectatorScoreboard(world: WorldHandle): List<SpectatorPlayerSummary> =
         observations.observeSpectatorScoreboard(world)
 
-    /** Authoritative net credits-per-second income for a single authorized player (`ENG-TEST015-002`). */
-    fun observePlayerIncomePerSecond(world: WorldHandle, playerId: String): Double =
-        observations.observePlayerIncomePerSecond(world, playerId)
+    /** Authoritative net credits-per-second income for a single authorized player. */
+    @JvmOverloads
+    fun observePlayerIncomePerSecond(
+        world: WorldHandle,
+        playerId: String,
+        viewerPlayerId: String = playerId,
+    ): Double = observations.observePlayerIncomePerSecond(world, playerId, viewerPlayerId)
 
     internal fun projectorCacheHitsForTest(playerId: String): Long = observations.projectorCacheHitsForTest(playerId)
 
@@ -741,6 +745,7 @@ class SimulationContext internal constructor(
         matchRules.resetCaches()
         worldPrimitives.resetSessionCounters()
         matchRules.initializeMatchRuntime(normalizedScenario)
+        steps.current.matchTimeline = PostMatchTimelineTracker.initialize(normalizedScenario, initialLedger)
         aiSession.onWorldInitializing(normalizedScenario)
         stepRunner.clearStepBoardingIndex()
         productionLedger = initialLedger
@@ -766,6 +771,7 @@ class SimulationContext internal constructor(
             }
             closed = false
             stepIndex = 0
+            steps.current.firstCommittedStep = -1L
             simulationTime = 0.0
             hasAdvanced = false
             revision = 0
@@ -794,6 +800,7 @@ class SimulationContext internal constructor(
                 MissileTargetIndex.initial(normalizedScenario.map, orderedUnits()) else null
             closed = false
             stepIndex = 0
+            steps.current.firstCommittedStep = -1L
             simulationTime = 0.0
             hasAdvanced = false
             revision = 0
@@ -887,6 +894,9 @@ class SimulationContext internal constructor(
         forkedState.spatialIndex.forceStrictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         forkedState.spatialIndex.teamByPlayerId =
             forkedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
+        if (forkedState.hasAdvanced && forkedState.firstCommittedStep < 0L) {
+            forkedState.firstCommittedStep = forkedState.stepIndex
+        }
         steps.installState(forkedState)
         val preservedMask = forkedState.playableZoneMask
         subWorldCoordinator.installSingleWorld(forkedScenario)

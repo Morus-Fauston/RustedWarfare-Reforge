@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.hud.*
+import com.rustedwarfare.reforge.client.input.*
 
 /**
  * Pure, zero-GL projector for common tactical commands, attachment slots, target-type utility keys
@@ -23,15 +24,21 @@ internal object UnitSpecialActionProjector {
         formationMoveMode: Boolean = false,
         formationDeployMode: Boolean = false,
         rallyWaitMode: Boolean = false,
+        keyBindings: KeyBindings = KeyBindings.DEFAULT,
     ): List<HudCommonCommandModel> {
         if (!session.canPatrol) return emptyList()
+        fun hotkeyBadge(action: KeyBindAction): String {
+            if (touchControls) return ""
+            val chord = keyBindings.chordOf(action)
+            return if (chord.isUnbound) "" else chord.shortBadgeLabel(language)
+        }
         return buildList {
             add(
                 HudCommonCommandModel(
                     id = "stop",
                     iconName = "rw-stop",
                     label = UiStrings.get("stop", language),
-                    hotkey = if (touchControls) "" else "S",
+                    hotkey = hotkeyBadge(KeyBindAction.STOP),
                     active = false,
                     enabled = true,
                 ),
@@ -42,7 +49,7 @@ internal object UnitSpecialActionProjector {
                         id = "choose-attack-move",
                         iconName = "rw-attack-move",
                         label = UiStrings.get("attackMove", language),
-                        hotkey = if (touchControls) "" else "A",
+                        hotkey = hotkeyBadge(KeyBindAction.ATTACK_MOVE),
                         active = attackMoveMode,
                         enabled = true,
                     ),
@@ -66,7 +73,7 @@ internal object UnitSpecialActionProjector {
                         id = "choose-formation-deploy",
                         iconName = "rw-rally",
                         label = UiStrings.get("hud.formation.deploy", language),
-                        hotkey = if (touchControls) "" else "F",
+                        hotkey = hotkeyBadge(KeyBindAction.FORMATION_DEPLOY),
                         active = formationDeployMode,
                         enabled = true,
                     ),
@@ -76,7 +83,7 @@ internal object UnitSpecialActionProjector {
                         id = "choose-rally-wait",
                         iconName = "rw-move",
                         label = UiStrings.get("hud.formation.rally", language),
-                        hotkey = if (touchControls) "" else "V",
+                        hotkey = hotkeyBadge(KeyBindAction.RALLY_WAIT),
                         active = rallyWaitMode,
                         enabled = true,
                     ),
@@ -99,7 +106,7 @@ internal object UnitSpecialActionProjector {
                     id = "choose-patrol",
                     iconName = "rw-patrol",
                     label = UiStrings.get("patrol", language),
-                    hotkey = if (touchControls) "" else "P",
+                    hotkey = hotkeyBadge(KeyBindAction.PATROL),
                     active = patrolMode,
                     enabled = true,
                 ),
@@ -110,7 +117,7 @@ internal object UnitSpecialActionProjector {
                         id = "choose-guard",
                         iconName = "rw-guard",
                         label = UiStrings.get("guard", language),
-                        hotkey = if (touchControls) "" else "G",
+                        hotkey = hotkeyBadge(KeyBindAction.GUARD),
                         active = guardMode,
                         enabled = true,
                     ),
@@ -122,7 +129,7 @@ internal object UnitSpecialActionProjector {
                         id = "hold-position",
                         iconName = "rw-hold",
                         label = UiStrings.get("holdPosition", language),
-                        hotkey = if (touchControls) "" else "D",
+                        hotkey = hotkeyBadge(KeyBindAction.HOLD_POSITION),
                         active = session.isHoldPositionActive,
                         enabled = true,
                     ),

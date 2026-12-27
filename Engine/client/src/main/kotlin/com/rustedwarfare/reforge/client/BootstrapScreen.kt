@@ -87,125 +87,27 @@ class BootstrapScreen(
     internal val initialCatalogSceneIdValue: String? get() = initialCatalogSceneId
     internal val initialCatalogEntryOverrideValue: ScenarioCatalogEntry? get() = initialCatalogEntryOverride
 
-    @Volatile private var externalPointerOrKeyboardConnected: Boolean = false
+    internal val displayInput = BootstrapDisplayAndInputController(this)
+    internal val bgmController = ClientBgmController(musicFactory = GdxPlaybackMusicFactory)
+    private var lastBgmCatalogSignature: Pair<List<String>, Map<String, String>>? = null
 
-    @Volatile private var platformDeviceFormFactor: DeviceFormFactor =
-        if (isAndroidPlatform) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
+    internal val platformDeviceFormFactor: DeviceFormFactor get() = displayInput.platformDeviceFormFactor
+    internal val activeDisplaySafeInsets: DisplaySafeInsets get() = displayInput.activeDisplaySafeInsets
+    internal val displaySafeInsets: DisplaySafeInsets get() = displayInput.displaySafeInsets
 
-    @Volatile private var rawDisplayInsetsPx: RawDisplayInsetsPx = RawDisplayInsetsPx.ZERO
+    val effectiveTouchControls: Boolean get() = displayInput.effectiveTouchControls
+    val effectiveDeviceFormFactor: DeviceFormFactor get() = displayInput.effectiveDeviceFormFactor
 
-    internal var activeDisplaySafeInsets = DisplaySafeInsets.ZERO
-        private set
-    internal var displaySafeInsets = DisplaySafeInsets.ZERO
-        private set
+    fun setPlatformDeviceFormFactor(factor: DeviceFormFactor) = displayInput.setPlatformDeviceFormFactor(factor)
+    fun setRawDisplayInsetsPx(raw: RawDisplayInsetsPx) = displayInput.setRawDisplayInsetsPx(raw)
+    internal fun recomputeDisplaySafeInsets(): Boolean = displayInput.recomputeDisplaySafeInsets()
 
-    /**
-     * Runtime effective touch-controls flag: separates static [isAndroidPlatform] from live input
-     * mode (`AUTO` / `FORCE_TOUCH` / `FORCE_DESKTOP`) so attaching an external mouse/keyboard on
-     * Android immediately hides touch UI.
-     */
-    val effectiveTouchControls: Boolean
-        get() = effectiveSettingsStore.effective.inputControlMode.resolveTouchControls(
-            isAndroidPlatform = isAndroidPlatform,
-            hasExternalPointerOrKeyboard = externalPointerOrKeyboardConnected,
-        )
+    internal var lastObservedTouchControls: Boolean?
+        get() = displayInput.lastObservedTouchControls
+        set(value) { displayInput.lastObservedTouchControls = value }
 
-    /** Runtime effective screen form factor (`DESKTOP`, `TABLET`, or `PHONE`). */
-    val effectiveDeviceFormFactor: DeviceFormFactor
-        get() = if (!effectiveTouchControls) DeviceFormFactor.DESKTOP else platformDeviceFormFactor
-
-    /** Thread-safe hook invoked by Android host on launch and configuration changes (foldables). */
-    fun setPlatformDeviceFormFactor(factor: DeviceFormFactor) {
-        val resolved = if (isAndroidPlatform) factor else DeviceFormFactor.DESKTOP
-        if (platformDeviceFormFactor == resolved) return
-        platformDeviceFormFactor = resolved
-        if (outGameShell.screensInitialized) {
-            settingsScreen.syncControlsFromStore()
-        }
-        if (presentationReady) {
-            if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
-                resize(Gdx.graphics.width, Gdx.graphics.height)
-            } else {
-                outGameShell.invalidate()
-                updateHud()
-            }
-        }
-    }
-
-    /** Thread-safe hook invoked by Android host with raw physical cutout and corner radii. */
-    fun setRawDisplayInsetsPx(raw: RawDisplayInsetsPx) {
-        if (rawDisplayInsetsPx == raw) return
-        rawDisplayInsetsPx = raw
-        val nextSafe = recomputeDisplaySafeInsets()
-        if (presentationReady && nextSafe) {
-            cancelStageFocusAndDropdowns()
-            if (inGameScreen.hasSession) inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
-            updateHud()
-        }
-    }
-
-    internal fun recomputeDisplaySafeInsets(): Boolean {
-        val next = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
-            DisplaySafeInsets.fromPhysicalPixels(rawDisplayInsetsPx, uiMetrics.scale)
-        } else {
-            DisplaySafeInsets.ZERO
-        }
-        val shell = if (effectiveSettingsStore.effective.displaySafeAreaAvoidance) {
-            DisplaySafeInsets.fromShellPixels(rawDisplayInsetsPx, uiMetrics.scale)
-        } else DisplaySafeInsets.ZERO
-        if (next == displaySafeInsets && shell == activeDisplaySafeInsets) return false
-        activeDisplaySafeInsets = shell
-        outGameShell.invalidate()
-        displaySafeInsets = next
-        return true
-    }
-
-    internal var lastObservedTouchControls: Boolean? = null
-
-    internal fun cleanupInputStateOnControlModeSwitch() {
-        inGameScreen.clearTouchPreviewIfReady()
-        cancelStageFocusAndDropdowns()
-        if (::stage.isInitialized) {
-            stage.mouseMoved(-9999, -9999)
-            stage.act(0f)
-        }
-    }
-
-    /** Thread-safe hook invoked by Android host on live input event-source transitions or device detach. */
-    fun setExternalPointerOrKeyboardConnected(connected: Boolean) {
-        if (externalPointerOrKeyboardConnected == connected) {
-            if (lastObservedTouchControls == null) lastObservedTouchControls = effectiveTouchControls
-            return
-        }
-        val prevEffective = effectiveTouchControls
-        externalPointerOrKeyboardConnected = connected
-        val nextEffective = effectiveTouchControls
-        lastObservedTouchControls = nextEffective
-        if (prevEffective != nextEffective) {
-            cleanupInputStateOnControlModeSwitch()
-            if (launch.canEdit) {
-                launch.configure(
-                    launch.configuration.copy(
-                        options = launch.configuration.options.copy(
-                            deploymentEnabled = development,
-                            cameraJoystickEnabled = effectiveSettingsStore.effective.touchCameraJoystick,
-                        ),
-                    ),
-                )
-            }
-            if (outGameShell.screensInitialized) {
-                mainMenuScreen.syncModalInteractiveState()
-                settingsScreen.syncControlsFromStore()
-            }
-            outGameShell.invalidate()
-            if (presentationReady) {
-                if (Gdx.graphics != null && Gdx.graphics.width > 0 && Gdx.graphics.height > 0) {
-                    resize(Gdx.graphics.width, Gdx.graphics.height)
-                }
-                updateHud()
-            }
-        }
-    }
+    internal fun cleanupInputStateOnControlModeSwitch() = displayInput.cleanupInputStateOnControlModeSwitch()
+    fun setExternalPointerOrKeyboardConnected(connected: Boolean) = displayInput.setExternalPointerOrKeyboardConnected(connected)
 
     internal lateinit var batch: SpriteBatch
     internal lateinit var shapes: ShapeRenderer
@@ -291,8 +193,10 @@ class BootstrapScreen(
             replayAction(true)
             exportNotice != null
         }
+        game.watchCurrentMatchReplay = { watchCurrentMatchReplay() }
     }
     internal val saveControls = SaveControls(this).also { inGameScreen.saveControls = it }
+    internal val replayControls = com.rustedwarfare.reforge.client.replay.ReplayManagerControls(this)
 
     internal val themeController = ClientThemeAndFontController(
         userSettingsStore = userSettingsStore,
@@ -421,14 +325,17 @@ class BootstrapScreen(
                 skin = if (::skin.isInitialized) skin else null,
                 preloadStringsProvider = { collectFontPreloadStrings() },
             )
+            refreshBgmCatalog(force = true)
         },
         onResetContentQualification = { launchCoordinator.resetContentQualification() },
         onClearLoadErrorAndRefreshHud = {
             launchCoordinator.loadError = null
+            refreshBgmCatalog()
             outGameShell.invalidate()
             if (presentationReady) updateHud()
         },
         onInvalidateAndRefreshHud = {
+            refreshBgmCatalog()
             outGameShell.invalidate()
             if (presentationReady) updateHud()
         },
@@ -438,6 +345,7 @@ class BootstrapScreen(
     private val evidenceAndAutomation = BootstrapEvidenceAndAutomation(this)
 
     init {
+        MatchPlayerColors.colorblindModeEnabled = effectiveSettingsStore.effective.colorblindPalette
         packSettings.syncOutGameMapCatalogDirectories()
     }
 
@@ -454,7 +362,55 @@ class BootstrapScreen(
 
     override fun create() {
         evidenceAndAutomation.createPresentation()
+        refreshBgmCatalog(force = true)
         updateHud()
+    }
+
+    internal fun refreshBgmCatalog(force: Boolean = false) {
+        val eff = effectiveSettingsStore.effective
+        MatchPlayerColors.colorblindModeEnabled = eff.colorblindPalette
+        bgmController.applySettings(eff)
+        val extraPaths = LinkedHashMap<String, Path>()
+        visualState?.rows?.forEach { row ->
+            row.manifest?.let { extraPaths[row.id] = it }
+        }
+        val mergedEnabled = if (visualState != null) {
+            val sessionEnabled = visualState.selection.packs.enabled
+                .filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
+            val fallbackSaved = if (sessionEnabled.isEmpty() && !visualState.selection.temporary) {
+                eff.enabledResourcePacks.filter { it != UserSettings.BASE_RESOURCE_PACK_ID }
+            } else {
+                emptyList()
+            }
+            (sessionEnabled + fallbackSaved).distinct() + UserSettings.BASE_RESOURCE_PACK_ID
+        } else {
+            eff.enabledResourcePacks
+        }
+        val pathMap = LinkedHashMap<String, Path>(eff.knownResourcePackPaths.size + extraPaths.size)
+        for ((id, raw) in eff.knownResourcePackPaths) {
+            runCatching { Paths.get(raw) }.getOrNull()?.let { pathMap[id] = it }
+        }
+        pathMap.putAll(extraPaths)
+        val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
+        if (!force && sig == lastBgmCatalogSignature) return
+        lastBgmCatalogSignature = sig
+        bgmController.applyCatalog(ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap))
+    }
+
+    internal fun syncBgmFrame(deltaSeconds: Float) {
+        val current = inGameScreen.session
+        val targetScene = when {
+            current == null || !current.isOpen -> BgmScene.SHELL
+            inGameScreen.actorsInitialized -> when (inGameScreen.settlementOverlay.currentBannerTone) {
+                SettlementBannerTone.VICTORY -> BgmScene.SETTLEMENT_VICTORY
+                SettlementBannerTone.DEFEAT, SettlementBannerTone.ELIMINATED -> BgmScene.SETTLEMENT_DEFEAT
+                SettlementBannerTone.DRAW, SettlementBannerTone.SPECTATOR_END -> BgmScene.SETTLEMENT_NEUTRAL
+                null -> BgmScene.MATCH
+            }
+            else -> BgmScene.MATCH
+        }
+        bgmController.setScene(targetScene)
+        bgmController.update(deltaSeconds)
     }
 
     fun setBuiltInTheme(themeId: BuiltInUiThemeId, persist: Boolean = true) {
@@ -498,32 +454,14 @@ class BootstrapScreen(
         }
     }
 
-    internal fun collectFontPreloadStrings(): List<String> = buildList {
-        addAll(PackReloadStrings.preload)
-        addAll(saveControls.preload())
-        val activeSession = inGameScreen.session
-        activeSession?.renderResources?.units?.keys?.forEach(::add)
-        activeSession?.actionMenu?.let { menu ->
-            menu.selectedTitle?.let(::add)
-            menu.battleActions().forEach { add(it.title); add(it.hint) }
-        }
-        skirmishMapState.activeDisplayName?.let(::add)
-    }
+    internal fun collectFontPreloadStrings(): List<String> = displayInput.collectFontPreloadStrings()
 
     private fun effectiveAudioVolumeMultiplier(): Float {
         val eff = effectiveSettingsStore.effective
         return if (eff.muted) 0f else (eff.masterVolume * eff.sfxVolume).coerceIn(0f, 1f)
     }
 
-    internal fun playOutGameBackKeySound(action: BackKeyAction) {
-        when (action) {
-            BackKeyAction.CLOSED_MODAL,
-            BackKeyAction.POPPED_ROUTE,
-            BackKeyAction.CANCELLED_LOADING -> uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
-            BackKeyAction.PROMPTED_EXIT_CONFIRM -> uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
-            BackKeyAction.NONE, BackKeyAction.EXIT_APP -> Unit
-        }
-    }
+    internal fun playOutGameBackKeySound(action: BackKeyAction) = displayInput.playOutGameBackKeySound(action)
 
     private fun openInMatchSettings() {
         if (!inGameScreen.hasSession) return
@@ -650,7 +588,29 @@ class BootstrapScreen(
     internal var exportNotice: String? = null
 
     var shareDiagnostics: ((Path) -> Unit)? = null
+    var shareReplay: ((Path) -> Unit)? = null
+    var shareCamSidecar: ((Path) -> Unit)? = null
     internal val benchmark = BenchmarkController(this)
+
+    internal fun watchCurrentMatchReplay() {
+        val active = inGameScreen.session ?: return
+        if (active.isReplaySession || active.nextStep <= 0L) return
+        val rawTape = active.recorder?.snapshot() ?: return
+        val tape = if (rawTape.identity.mapId.startsWith("map:") || rawTape.identity.mapId.startsWith("tmx:")) {
+            runCatching { rawTape.withEmbeddedScenario(active.scenario) }.getOrDefault(rawTape)
+        } else rawTape
+        val willFlushOnLeave = diagnosticsDirectory != null && hotspotProfiler.totalMatchFrames > 0L
+        val preStored = if (!willFlushOnLeave) {
+            runCatching { replayControls.archive().storeDirect(tape) }.getOrNull()
+        } else null
+        try {
+            launchCoordinator.replayCurrentMatch(tape, sourcePath = preStored)
+        } catch (failure: Exception) {
+            launchCoordinator.loadError = UiStrings.get("replay.unavailable")
+            Gdx.app?.error("replay", "Unable to start current match replay", failure)
+            outGameShell.invalidate()
+        }
+    }
     fun requestBenchmark(original: Boolean, seed: Long, steps: Int, fps: Int, receipt: (Path?) -> Unit) {
         benchmark.request(SeaBenchmark(original, seed, steps, UserSettings.FrameRateLimit.entries.single { it.fps == fps }, receipt))
     }
@@ -688,7 +648,7 @@ class BootstrapScreen(
         inGameScreen.session?.avoidanceThreads = if (applyDesktopLimit != null) 1 else
             avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
         val profilingMatchFrame = try {
-            inGameScreen.stepSimulation(paused || saveControls.open, launchCoordinator.loading, launchCoordinator.generation)
+            inGameScreen.stepSimulation(paused || saveControls.open || replayControls.open, launchCoordinator.loading, launchCoordinator.generation)
         } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
             launchCoordinator.leaveMatch()
             launchCoordinator.loadError = UiStrings.get("replay.unavailable")
@@ -710,6 +670,7 @@ class BootstrapScreen(
             }
         } else drawFrame(false)
         saveControls.draw()
+        replayControls.draw()
         imports.draw()
         benchmark.afterFrame()
         benchmark.overlay.draw()
@@ -723,6 +684,7 @@ class BootstrapScreen(
         if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, System.nanoTime() - hudPrepStart)
 
         val frameDt = Gdx.graphics.deltaTime.coerceAtLeast(0f)
+        syncBgmFrame(frameDt)
         themeController.pollFontRebuild(
             frameDt = frameDt,
             stage = if (::stage.isInitialized) stage else null,
@@ -892,6 +854,7 @@ class BootstrapScreen(
         if (disposed) return
         benchmark.cancel()
         paused = true
+        bgmController.onHostPause()
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
         if (isAndroidPlatform) {
@@ -909,6 +872,8 @@ class BootstrapScreen(
         check(!presentationReady || disposed) { "Release presentation on the GL thread before Android host destruction" }
         dispose()
     }
+
+    internal fun cancelStageFocusAndDropdownsInternal() = cancelStageFocusAndDropdowns()
 
     private fun cancelStageFocusAndDropdowns() {
         if (::stage.isInitialized) {
@@ -935,6 +900,7 @@ class BootstrapScreen(
             { packState.close() },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
+            { bgmController.close() },
             { evidenceAndAutomation.cleanupEphemeralSettingsDir() },
             { TilesetAtlasResolver.clearExtractedCache() },
             { ClientUiAudioRouter.BundledUiSoundCache.clearCache() },

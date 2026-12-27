@@ -55,6 +55,7 @@ internal data class StepState(
     var buildingKnowledge: Map<String, BuildingKnowledge> = emptyMap(),
     var pendingBuildingDiscoveries: Map<String, Map<Pair<Int, Int>, Long>> = emptyMap(),
     var stepIndex: Long = 0,
+    var firstCommittedStep: Long = -1L,
     var simulationTime: Double = 0.0,
     var hasAdvanced: Boolean = false,
     var revision: Long = 0L,
@@ -99,6 +100,7 @@ internal data class StepState(
     var routeContinuationDiagnostics: MutableList<RouteContinuationSample>? = null,
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
+    var matchTimeline: PostMatchTimelineTracker? = null,
     var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
     var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
     var queuedTaskGroups: OrderedIdTable<GroupMoveRequest> = OrderedIdTable(),
@@ -255,6 +257,7 @@ internal data class StepState(
             dst.productionLedger = productionLedger
             dst.ordinaryUpgrades = ordinaryUpgrades
             dst.stepIndex = stepIndex
+            dst.firstCommittedStep = firstCommittedStep
             dst.simulationTime = simulationTime
             dst.hasAdvanced = hasAdvanced
             dst.revision = revision
@@ -282,6 +285,7 @@ internal data class StepState(
             dst.motionDiagnostics = motionDiagnostics
             dst.routeContinuationDiagnostics = routeContinuationDiagnostics
             dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+            dst.matchTimeline = matchTimeline?.fork(dst.matchTimeline)
             dst.forkEpoch = nextEpoch
             dst.pendingZoneMutations.overwriteFrom(pendingZoneMutations)
             dst.pendingTransfers.overwriteFrom(pendingTransfers)
@@ -391,6 +395,7 @@ internal data class StepState(
         dst.buildingKnowledge = buildingKnowledge
         dst.pendingBuildingDiscoveries = pendingBuildingDiscoveries
         dst.stepIndex = stepIndex
+        dst.firstCommittedStep = firstCommittedStep
         dst.simulationTime = simulationTime
         dst.hasAdvanced = hasAdvanced
         dst.revision = revision
@@ -431,6 +436,7 @@ internal data class StepState(
         dst.motionDiagnostics = motionDiagnostics
         dst.routeContinuationDiagnostics = routeContinuationDiagnostics
         dst.matchRuntime = matchRuntime?.fork(dst.matchRuntime)
+        dst.matchTimeline = matchTimeline?.fork(dst.matchTimeline)
         dst.interceptableDirty = true
         dst.interceptableIndex = null
         dst.inFlightNuclearCount = forkedInFlightNukes
@@ -530,6 +536,7 @@ internal data class StepState(
         nextCameraCueSeq = 1L
         nextOrderActionSeq = 1L
         scriptSpawnSequence = 0L
+        firstCommittedStep = -1L
         subWorlds?.values?.forEach { it.prepareForRecycle() }
         if (subWorlds == null) {
             spatialIndex.prepareForRecycle()
@@ -629,6 +636,9 @@ internal class CandidateSteps {
         recycledState = null
         val forkStart = if (profiler != null) System.nanoTime() else 0L
         val forkedState = previous.state.fork(planningRollback, recycleFrom = recycle)
+        if (!forkedState.hasAdvanced) {
+            forkedState.firstCommittedStep = step.stepIndex
+        }
         if (profiler != null) profiler.addNanos(SimHotspotStage.SIM_FORK_COMMIT, System.nanoTime() - forkStart)
         val pooledTranslations = reusableTranslations
         reusableTranslations = null
@@ -791,6 +801,9 @@ internal class CandidateStep(
                 state.scheduledActionBatchTokens.remove(act)
                 state.scheduledActionWorlds.remove(act)
             }
+        }
+        if (!state.hasAdvanced || state.firstCommittedStep < 0L) {
+            state.firstCommittedStep = step.stepIndex
         }
         state.stepIndex = step.stepIndex
         state.hasAdvanced = true

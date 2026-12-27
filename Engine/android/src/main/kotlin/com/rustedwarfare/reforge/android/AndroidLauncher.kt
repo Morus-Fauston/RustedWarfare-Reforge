@@ -323,6 +323,8 @@ class AndroidLauncher : AndroidApplication() {
                     val screen = plan.createBootstrapScreen()
                     try {
                         screen.shareDiagnostics = ::shareZip
+                        screen.shareReplay = ::shareReplay
+                        screen.shareCamSidecar = ::shareCamSidecar
                         screen.chooseExternalFile = { runOnUiThread { chooseDocument() } }
                         screen.setPlatformDeviceFormFactor(detectPlatformFormFactor())
                         screen.create()
@@ -465,6 +467,8 @@ internal fun documentStream(
 ): ExternalDocument {
     require(scheme == "content")
     val display = name()
-    require(display.substringAfterLast('.', "").lowercase() in setOf("rwmod", "zip", "tmx", "map", "rwrereplay"))
+    val allowed = display.substringAfterLast('.', "").lowercase() in setOf("rwmod", "zip", "tmx", "map", "rwrereplay") ||
+        display.endsWith(".cam.json", ignoreCase = true)
+    require(allowed)
     return ExternalDocument(display, open)
 }

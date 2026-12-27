@@ -33,6 +33,10 @@ internal class HudZOrderSynchronizer(
         val touchLeftVisible: Boolean = false,
         val touchPlacementVisible: Boolean = false,
         val subWorldBarVisible: Boolean = false,
+        val replayBarVisible: Boolean = false,
+        val replayChartVisible: Boolean = false,
+        val replayDirectorVisible: Boolean = false,
+        val cinemaCornerVisible: Boolean = false,
         val showConsole: Boolean,
         val settingsModalVisible: Boolean,
     )
@@ -76,6 +80,10 @@ internal class HudZOrderSynchronizer(
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
+        hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
+        hudReplayDirectorDrawer: Actor? = null,
+        hudCinemaRestoreCorner: Actor? = null,
     ) {
         if (!hasSession) {
             lastZOrderKey = null
@@ -95,6 +103,10 @@ internal class HudZOrderSynchronizer(
             touchLeftVisible = touchLeftControls?.isVisible == true,
             touchPlacementVisible = touchPlacementBar?.isVisible == true,
             subWorldBarVisible = hudSubWorldBar?.isVisible == true,
+            replayBarVisible = hudReplayBar?.isVisible == true,
+            replayChartVisible = hudReplayChartOverlay?.isVisible == true,
+            replayDirectorVisible = hudReplayDirectorDrawer?.isVisible == true,
+            cinemaCornerVisible = hudCinemaRestoreCorner?.isVisible == true,
             showConsole = showConsole,
             settingsModalVisible = settingsVisible,
         )
@@ -115,6 +127,10 @@ internal class HudZOrderSynchronizer(
             minimapColorToggleActor?.let(::consider)
             consider(hudDebugOverlay)
             hudSubWorldBar?.let(::consider)
+            hudReplayBar?.let(::consider)
+            hudReplayChartOverlay?.let(::consider)
+            hudReplayDirectorDrawer?.let(::consider)
+            hudCinemaRestoreCorner?.let(::consider)
             consider(hudGroupBar)
             consider(messageFeedOverlay)
             consider(settlementOverlay)
@@ -134,8 +150,21 @@ internal class HudZOrderSynchronizer(
         } else if (simPaused) {
             val z = bringAbove(hudOverlay, maxInGameZIndexExcluding(hudOverlay))
             val mz = bringAbove(minimapActor, z)
+            var topZ = mz
             if (minimapColorToggleActor != null && minimapColorToggleActor.isVisible) {
-                bringAbove(minimapColorToggleActor, mz)
+                topZ = bringAbove(minimapColorToggleActor, topZ)
+            }
+            if (hudReplayBar != null && hudReplayBar.isVisible) {
+                topZ = bringAbove(hudReplayBar, topZ)
+            }
+            if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
+                topZ = bringAbove(hudReplayChartOverlay, topZ)
+            }
+            if (hudReplayDirectorDrawer != null && hudReplayDirectorDrawer.isVisible) {
+                topZ = bringAbove(hudReplayDirectorDrawer, topZ)
+            }
+            if (hudCinemaRestoreCorner != null && hudCinemaRestoreCorner.isVisible) {
+                bringAbove(hudCinemaRestoreCorner, topZ)
             }
         } else {
             var z = hudOverlay.zIndex
@@ -145,6 +174,18 @@ internal class HudZOrderSynchronizer(
             }
             if (hudSubWorldBar != null && hudSubWorldBar.isVisible) {
                 z = bringAbove(hudSubWorldBar, z)
+            }
+            if (hudReplayBar != null && hudReplayBar.isVisible) {
+                z = bringAbove(hudReplayBar, z)
+            }
+            if (hudReplayChartOverlay != null && hudReplayChartOverlay.isVisible) {
+                z = bringAbove(hudReplayChartOverlay, z)
+            }
+            if (hudReplayDirectorDrawer != null && hudReplayDirectorDrawer.isVisible) {
+                z = bringAbove(hudReplayDirectorDrawer, z)
+            }
+            if (hudCinemaRestoreCorner != null && hudCinemaRestoreCorner.isVisible) {
+                z = bringAbove(hudCinemaRestoreCorner, z)
             }
             if (debugOpen) z = bringAbove(hudDebugOverlay, z)
             z = bringAbove(hudGroupBar, z)
@@ -191,8 +232,9 @@ internal class HudZOrderSynchronizer(
         sysBarBottomY: Float,
         hudDebugOverlay: HudDebugOverlay,
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
+        debugOpen: Boolean = developmentProvider() && debugLayerState.enabled,
     ) {
-        if (!developmentProvider() || !debugLayerState.enabled || current == null || !current.isOpen) {
+        if (!debugOpen || !developmentProvider() || !debugLayerState.enabled || current == null || !current.isOpen) {
             hudDebugOverlay.update(stageWidth, stageHeight, sysBarBottomY, null, safeInsets)
             return
         }
@@ -257,10 +299,17 @@ internal class HudZOrderSynchronizer(
         touchPlacementSupportsRallyControls: Boolean = false,
         touchPlacementRallyTierLabel: String = "",
         hudSubWorldBar: HudSubWorldSwitchBar? = null,
+        hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
+        hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer? = null,
+        hudCinemaRestoreCorner: HudCinemaRestoreCorner? = null,
+        directorController: com.rustedwarfare.reforge.client.replay.ReplayDirectorController? = null,
     ) {
         val touchControls = touchControlsProvider()
         val sw = stageWidth.coerceAtLeast(1f)
         val sh = stageHeight.coerceAtLeast(1f)
+        hudOverlay.suppressPauseModal = current?.isReplaySession == true
         val minimapWellH = HudSidebarProjection.minimapHeightRef(worldW, worldH, UiTokens.SIDEBAR_WIDTH)
         val prelimLayout = InGameHudOverlay.computeLayout(
             stageW = sw, stageH = sh, minimapWellH = minimapWellH, snapshot = effectiveHudSnap, externalActionsH = 0f,
@@ -272,7 +321,8 @@ internal class HudZOrderSynchronizer(
             out = scratchSysBarRect, maxRightX = sysBarMaxRightX, showTouchConsoleButton = showTouchConsoleBtn, safeInsets = safeInsets,
         )
         val targetCardRightLimit = if (minimapDock == MinimapDockPosition.SIDEBAR_LEFT) minOf(prelimLayout.sidebarLeft, prelimLayout.minimapRect.x) else prelimLayout.sidebarLeft
-        val subWorldVisible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused &&
+        val pauseModalOpen = stepClock.isPaused && current?.isReplaySession != true
+        val subWorldVisible = hudChromeVisible && !paused && !hudMenuOpen && !pauseModalOpen &&
             !settlementBlocks && current?.isMultiWorld == true
         val subWorldModels = if (subWorldVisible) {
             val activeSession = checkNotNull(current)
@@ -323,18 +373,68 @@ internal class HudZOrderSynchronizer(
             current = current, graphics = graphics, debugLayerState = debugLayerState, stepClock = stepClock,
             lastPacingFrame = lastPacingFrame, lastFrameMs = lastFrameMs, maxFrameMsWindow = maxFrameMsWindow,
             lastCursorWorld = lastCursorWorld, activeMapId = activeMapId, stageWidth = stageWidth,
-            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY, hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets,
+            stageHeight = stageHeight, paused = paused, sysBarBottomY = settlementOverlay.collapsedBarBottomY ?: effectiveSysBarBottomY,
+            hudDebugOverlay = hudDebugOverlay, safeInsets = safeInsets, debugOpen = debugOpen,
+        )
+        val replayBarVisible = hudChromeVisible && !paused && !hudMenuOpen && !settlementBlocks && current?.isReplaySession == true
+        hudReplayBar?.update(
+            visible = replayBarVisible,
+            session = current,
+            simPaused = stepClock.isPaused,
+            sidebarLeft = prelimLayout.sidebarLeft,
+            safeInsets = safeInsets,
+            lang = lang,
+        )
+        hudReplayChartOverlay?.updateFloatingOverlay(
+            visible = replayBarVisible && replayChartOpen,
+            session = current,
+            sidebarLeft = prelimLayout.sidebarLeft,
+            replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+            stageHeight = sh,
+            safeInsets = safeInsets,
+            lang = lang,
+        )
+        hudReplayDirectorDrawer?.let { drawer ->
+            val ctrl = directorController
+            drawer.setStatusNotice(ctrl?.statusNotice)
+            drawer.update(
+                visible = replayBarVisible && ctrl?.drawerOpen == true,
+                track = ctrl?.track ?: com.rustedwarfare.reforge.client.replay.ReplayDirectorTrack.EMPTY,
+                currentStep = (current?.replayController?.displayStep ?: current?.observation?.stepIndex ?: 0L).coerceAtLeast(0L),
+                followEnabled = ctrl?.followEnabled == true,
+                hideMapText = ctrl?.cinemaHideMapText == true,
+                sidebarLeft = prelimLayout.sidebarLeft,
+                replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+                stageHeight = sh,
+                safeInsets = safeInsets,
+                lang = lang,
+                keyBindings = userSettings.keyBindings,
+            )
+        }
+        hudCinemaRestoreCorner?.update(
+            cinemaModeEnabled = current != null && !inMatchSettingsOpen && !settlementBlocks && directorController?.cinemaModeEnabled == true,
+            stageWidth = sw,
+            stageHeight = sh,
+            safeInsets = safeInsets,
+            lang = lang,
+            keyBindings = userSettings.keyBindings,
         )
         val debugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+        val bottomFloatingTopY = maxOf(
+            hudReplayBar?.barTopY ?: 0f,
+            hudReplayChartOverlay?.floatingTopY ?: 0f,
+            hudReplayDirectorDrawer?.takeIf { it.isVisible }?.panelBoundsForTest()?.let { it.y + it.height } ?: 0f,
+        )
         val bottomFeedClearance = updateMessageFeedLayout(
             messageFeedOverlay, hudGroupBar, userSettings, stageWidth, stageHeight,
             prelimLayout.sidebarLeft, joystickActive, debugBottomY, feedVisible, lang, safeLeft, safeTop, safeBottom,
+            replayBarTopY = bottomFloatingTopY,
         )
         val capsulesBottomY = if (touchControls && messageFeedOverlay.isHistoryButtonVisible) {
             bottomFeedClearance + TouchHudLeftControls.CAPSULE_HEIGHT + TouchHudLeftControls.CAPSULE_GAP
         } else bottomFeedClearance
         touchLeftControls?.update(
-            visible = hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused && !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true,
+            visible = hudChromeVisible && !paused && !hudMenuOpen && !pauseModalOpen && !settlementBlocks && effectiveHudSnap?.isAllAiSpectator != true,
             touchControls = touchControls, stageWidth = stageWidth, stageHeight = stageHeight,
             sysBarBottomY = effectiveSysBarBottomY, debugBottomY = debugBottomY, joystickActive = joystickActive,
             groupBarVisible = groupBarVisible, hasControllableSelection = current?.hasControllableSelection() == true,
@@ -352,15 +452,35 @@ internal class HudZOrderSynchronizer(
             supportsRallyControls = touchPlacementSupportsRallyControls,
             rallyTierLabel = touchPlacementRallyTierLabel,
         )
-        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)?.let { y ->
-            hudSubWorldBar?.bottomYIfSecondRow?.let { minOf(y, it) } ?: y
-        } ?: hudSubWorldBar?.bottomYIfSecondRow
         hudOverlay.update(
             stageWidth = stageWidth, stageHeight = stageHeight, worldWidth = worldW, worldHeight = worldH,
             hudSnapshot = effectiveHudSnap, eventStream = hudEvents, externalActionsHeight = hudActionPanel.occupiedHeight,
-            showTouchDebugButton = showTouchDebugBtn, debugLayerEnabled = debugOpen, noticesStartBelowY = noticesBelowY,
+            showTouchDebugButton = showTouchDebugBtn, debugLayerEnabled = debugOpen, noticesStartBelowY = null,
             debugOverlayBottomY = debugBottomY, showTouchConsoleButton = showTouchConsoleBtn, consoleOpen = showConsole,
             compactLayout = compactLayout, minimapDock = minimapDock, safeInsets = safeInsets,
+        )
+        // Re-anchor sub-world bar and top-left notices/screen-text clearance against freshly updated spectator scoreboard bounds.
+        if (subWorldVisible) {
+            hudSubWorldBar?.update(
+                visible = true,
+                worlds = subWorldModels,
+                sysBarRect = hudOverlay.layout.systemBarRect,
+                maxRightX = targetCardRightLimit - 8f,
+                safeInsets = safeInsets,
+                isSpectatorMode = effectiveHudSnap?.isAllAiSpectator == true,
+                spectatorBarBottomY = if (effectiveHudSnap?.isAllAiSpectator == true) hudOverlay.spectatorScoreboardBottomY else null,
+            )
+        }
+        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)?.let { y ->
+            hudSubWorldBar?.bottomYIfSecondRow?.let { minOf(y, it) } ?: y
+        } ?: hudSubWorldBar?.bottomYIfSecondRow
+        hudOverlay.syncEventStream(hudEvents, noticesBelowY)
+        hudOverlay.topLeftClearanceY = InGameHudTopBarSupport.computeTopLeftScreenTextClearanceY(
+            systemBarBottomY = hudOverlay.layout.systemBarRect.y,
+            spectatorScoreboardBottomY = hudOverlay.spectatorScoreboardBottomY,
+            subWorldBarBottomY = hudSubWorldBar?.bottomYIfSecondRow,
+            debugOverlayBottomY = debugBottomY,
+            settlementCollapsedBottomY = settlementOverlay.collapsedBarBottomY,
         )
     }
 
@@ -376,7 +496,32 @@ internal class HudZOrderSynchronizer(
         targetModeCard: HudTargetModeCardModel?, selectionToken: Any?, groupBarVisible: Boolean,
         touchPlacementBarVisible: Boolean, feedVisible: Boolean, safeLeft: Float, safeTop: Float, safeBottom: Float,
         hudEvents: HudEventStream,
+        hudSubWorldBar: HudSubWorldSwitchBar? = null,
+        hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
+        hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer? = null,
+        directorController: com.rustedwarfare.reforge.client.replay.ReplayDirectorController? = null,
     ) {
+        if (replayChartOpen && hudReplayChartOverlay?.isVisible == true) {
+            hudReplayChartOverlay.refreshSeries(current)
+        }
+        if (directorController?.drawerOpen == true && hudReplayDirectorDrawer?.isVisible == true && current != null) {
+            hudReplayDirectorDrawer.setStatusNotice(directorController.statusNotice)
+            hudReplayDirectorDrawer.update(
+                visible = hudChromeVisible && !paused && current.isReplaySession,
+                track = directorController.track,
+                currentStep = (current.replayController?.displayStep ?: current.observation.stepIndex).coerceAtLeast(0L),
+                followEnabled = directorController.followEnabled,
+                hideMapText = directorController.cinemaHideMapText,
+                sidebarLeft = hudOverlay.layout.sidebarLeft,
+                replayBarTopY = hudReplayBar?.barTopY ?: 0f,
+                stageHeight = stageHeight.coerceAtLeast(1f),
+                safeInsets = safeInsets,
+                lang = lang,
+                keyBindings = userSettings.keyBindings,
+            )
+        }
         hudActionPanel.syncModels(
             actionSnapshot = actionListSnap, targetModeCard = targetModeCard, primaryUnitId = current?.selectedId,
             language = lang, selectionToken = selectionToken,
@@ -405,11 +550,26 @@ internal class HudZOrderSynchronizer(
             )
         }
         val fastDebugBottomY = if (debugOpen) hudDebugOverlay.leftColumnBottomY else null
+        val fastBottomFloatingTopY = maxOf(
+            hudReplayBar?.barTopY ?: 0f,
+            hudReplayChartOverlay?.floatingTopY ?: 0f,
+            hudReplayDirectorDrawer?.takeIf { it.isVisible }?.panelBoundsForTest()?.let { it.y + it.height } ?: 0f,
+        )
         updateMessageFeedLayout(
             messageFeedOverlay, hudGroupBar, userSettings, stageWidth, stageHeight,
             hudOverlay.layout.sidebarLeft, joystickActive, fastDebugBottomY, feedVisible, lang, safeLeft, safeTop, safeBottom,
+            replayBarTopY = fastBottomFloatingTopY,
         )
-        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)
+        val noticesBelowY = computeNoticesBelowY(debugOpen, hudDebugOverlay, settlementOverlay, hudOverlay)?.let { y ->
+            hudSubWorldBar?.bottomYIfSecondRow?.let { minOf(y, it) } ?: y
+        } ?: hudSubWorldBar?.bottomYIfSecondRow
+        hudOverlay.topLeftClearanceY = InGameHudTopBarSupport.computeTopLeftScreenTextClearanceY(
+            systemBarBottomY = hudOverlay.layout.systemBarRect.y,
+            spectatorScoreboardBottomY = hudOverlay.spectatorScoreboardBottomY,
+            subWorldBarBottomY = hudSubWorldBar?.bottomYIfSecondRow,
+            debugOverlayBottomY = fastDebugBottomY,
+            settlementCollapsedBottomY = settlementOverlay.collapsedBarBottomY,
+        )
         hudOverlay.syncValues(
             hudSnapshot = effectiveHudSnap, eventStream = hudEvents, debugLayerEnabled = debugOpen,
             noticesStartBelowY = noticesBelowY, consoleOpen = showConsole,
@@ -420,16 +580,18 @@ internal class HudZOrderSynchronizer(
         messageFeedOverlay: MatchMessageFeedOverlay, hudGroupBar: HudControlGroupBar, userSettings: UserSettings,
         stageWidth: Float, stageHeight: Float, sidebarLeft: Float, joystickActive: Boolean, debugBottomY: Float?,
         feedVisible: Boolean, lang: UiLanguage, safeLeft: Float, safeTop: Float, safeBottom: Float,
+        replayBarTopY: Float = 0f,
     ): Float {
         val touchControls = touchControlsProvider()
         val hasTouchSlider = touchControls && userSettings.touchZoomSliderEnabled
         val touchColumnX = safeLeft + if (hasTouchSlider) UiTokens.SCREEN_MARGIN + TouchHudLeftControls.SLIDER_HIT_WIDTH + 6f else UiTokens.SCREEN_MARGIN
-        val bottomFeedClearance = safeBottom + when {
+        val baseBottomClearance = safeBottom + when {
             joystickActive -> 200f
             hudGroupBar.isVisible && touchControls -> 66f
             hudGroupBar.isVisible -> 56f
             else -> 12f
         }
+        val bottomFeedClearance = if (replayBarTopY > 0f) maxOf(baseBottomClearance, replayBarTopY + 8f) else baseBottomClearance
         val leftFeedClearance = if (touchControls) touchColumnX else safeLeft + 12f
         val feedMaxTopY = if (debugBottomY != null && debugBottomY < stageHeight) {
             (debugBottomY - 10f).coerceAtLeast(bottomFeedClearance + MatchMessageFeedOverlay.ROW_HEIGHT + 8f)
@@ -506,6 +668,7 @@ internal class HudZOrderSynchronizer(
             mix(keys.size)
             for (i in keys.indices) {
                 mix(keys[i].id.hashCode())
+                mix(keys[i].hotkeyLabel?.hashCode() ?: 0)
             }
             return if (h == 0L) 1L else h
         }

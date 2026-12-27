@@ -93,6 +93,7 @@ internal fun StateWriter.writeDynamicWorldAndScriptState(context: SimulationCont
     writeRemoveProtectionRules(state)
     writeDynamicRulesAndText(state)
     writeScriptVmAndBusState(context, state)
+    writeMatchTimeline(state.matchTimeline)
 }
 
 internal fun StateReader.readDynamicWorldAndScriptState(
@@ -109,6 +110,7 @@ internal fun StateReader.readDynamicWorldAndScriptState(
     readRemoveProtectionRules(state)
     readDynamicRulesAndText(state)
     readScriptVmAndBusState(context, state, root)
+    state.matchTimeline = readMatchTimeline(state, root)
     if (state.dynamicRules.diplomacyRevision > 0L) {
         syncRestoredDiplomacyTeams(state, root)
     }
@@ -659,4 +661,204 @@ private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue
         ScriptValue.PointVal(ScriptPointValue(wid, x, y))
     }
     else -> throw IllegalArgumentException("Invalid ScriptValue tag")
+}
+
+internal fun StateWriter.writeMatchTimeline(tracker: com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker?) {
+    optional(tracker) { t ->
+        val pCount = t.playerCount
+        stream.int(pCount)
+        for (i in 0 until pCount) stream.string(t.participantIds[i])
+        for (i in 0 until pCount) stream.double(t.cumulativeIncomeCredits[i])
+        for (i in 0 until pCount) stream.long(t.cumulativeKillValueCredits[i])
+        for (i in 0 until pCount) stream.long(t.eliminatedAtStep[i])
+        for (i in 0 until pCount) stream.long(t.eliminatedIncomeCredits[i])
+        for (i in 0 until pCount) stream.long(t.eliminatedKillValueCredits[i])
+        stream.boolean(t.finalSampleRecorded)
+        val sCount = t.sampleCount
+        stream.int(sCount)
+        for (s in 0 until sCount) {
+            stream.long(t.sampleSteps[s])
+            stream.double(t.sampleTimes[s])
+            val base = s * pCount
+            for (i in 0 until pCount) {
+                stream.long(t.incomeSeries[base + i])
+                stream.long(t.armyValueSeries[base + i])
+                stream.long(t.killValueSeries[base + i])
+                stream.int(t.unitCountSeries[base + i])
+            }
+        }
+    }
+}
+
+private fun StateReader.readMatchTimeline(
+    state: StepState,
+    root: Scenario,
+): com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker {
+    require(stream.boolean()) { "Missing required match timeline sub-domain in RWRESAVE v3" }
+    val expectedParticipants = root.players
+        .filter { com.rustedwarfare.reforge.core.sim.economy.MatchRuleEngine.isParticipantPlayer(it) }
+        .map { it.playerId }
+    val pCount = stream.int().also {
+        require(it in 0..64) { "Invalid timeline playerCount: $it" }
+        require(it == expectedParticipants.size) {
+            "Timeline participant count mismatch: $it != ${expectedParticipants.size}"
+        }
+    }
+    val ids = Array(pCount) { idx ->
+        stream.string().also { pid ->
+            require(pid == expectedParticipants[idx]) {
+                "Timeline participantId[$idx] mismatch: '$pid' != '${expectedParticipants[idx]}'"
+            }
+        }
+    }
+    val authoritativeStep = state.stepIndex.also {
+        require(it >= 0L) { "Negative authoritative stepIndex: $it" }
+    }
+    val cumIncome = DoubleArray(pCount) {
+        stream.double().also { require(it.isFinite() && it >= 0.0) { "Invalid timeline cumulativeIncome: $it" } }
+    }
+    val cumKill = LongArray(pCount) {
+        stream.long().also { require(it >= 0L) { "Negative timeline cumulativeKillValue: $it" } }
+    }
+    val elim = LongArray(pCount) {
+        stream.long().also { step ->
+            require(step == -1L || step in 0L..authoritativeStep) {
+                "Out-of-range timeline eliminatedAtStep: $step (authoritativeStep=$authoritativeStep)"
+            }
+        }
+    }
+    val elimIncome = LongArray(pCount) {
+        stream.long().also { require(it >= 0L) { "Negative timeline eliminatedIncomeCredits: $it" } }
+    }
+    val elimKill = LongArray(pCount) {
+        stream.long().also { require(it >= 0L) { "Negative timeline eliminatedKillValueCredits: $it" } }
+    }
+    val runtime = state.matchRuntime
+    for (i in 0 until pCount) {
+        if (elim[i] < 0L) {
+            require(elimIncome[i] == 0L && elimKill[i] == 0L) {
+                "Non-eliminated participant '${ids[i]}' cannot carry elimination breakpoint totals"
+            }
+        }
+        val rtStats = runtime?.participants?.get(ids[i])
+        if (rtStats != null) {
+            if (rtStats.status == com.rustedwarfare.reforge.core.sim.MatchPlayerStatus.ACTIVE) {
+                require(elim[i] == -1L) {
+                    "Active participant '${ids[i]}' cannot have timeline eliminatedAtStep=${elim[i]}"
+                }
+            } else {
+                require(elim[i] >= 0L && (rtStats.eliminatedAtStep == null || elim[i] == rtStats.eliminatedAtStep)) {
+                    "Eliminated participant '${ids[i]}' step mismatch: ${elim[i]} vs ${rtStats.eliminatedAtStep}"
+                }
+            }
+        }
+    }
+    val finalRecorded = stream.boolean()
+    val isMatchFinished = runtime?.let {
+        it.publishMatchOutcome && it.outcomeKind != com.rustedwarfare.reforge.core.sim.MatchOutcomeKind.ONGOING
+    } == true
+    if (!isMatchFinished) {
+        require(!finalRecorded) { "Ongoing match checkpoint cannot mark finalSampleRecorded=true" }
+    } else if (pCount > 0) {
+        require(finalRecorded) { "Finished match checkpoint must have finalSampleRecorded=true" }
+    }
+    val sCount = stream.int().also {
+        require(it in 0..200_000) { "Invalid timeline sampleCount: $it" }
+        require(it.toLong() * pCount.coerceAtLeast(1) <= 250_000L) { "Timeline cell count exceeds safety bound: $it x $pCount" }
+    }
+    val expectedOpeningStep = if (state.hasAdvanced) {
+        state.firstCommittedStep.also {
+            require(it in 0L..authoritativeStep) {
+                "Invalid ledger firstCommittedStep $it for authoritative stepIndex $authoritativeStep"
+            }
+        }
+    } else {
+        -1L
+    }
+    val preAdvanceFinishedAtZero = state.hasAdvanced &&
+        isMatchFinished &&
+        runtime.finishedAtStep == 0L &&
+        expectedOpeningStep > 0L
+    if (pCount == 0) {
+        require(sCount == 0) { "Zero-participant match cannot contain timeline samples: $sCount" }
+    } else if (state.hasAdvanced) {
+        if (preAdvanceFinishedAtZero) {
+            require(sCount >= 2) {
+                "Pre-advance step-0 finish followed by firstCommittedStep=$expectedOpeningStep requires opening samples [0, $expectedOpeningStep]"
+            }
+        } else {
+            require(sCount >= 1) { "Advanced checkpoint must contain opening timeline sample" }
+        }
+    }
+    val cap = maxOf(sCount, 128)
+    val steps = LongArray(cap)
+    val times = DoubleArray(cap)
+    val flatCap = cap * pCount
+    val incomes = LongArray(flatCap)
+    val armies = LongArray(flatCap)
+    val kills = LongArray(flatCap)
+    val counts = IntArray(flatCap)
+    var prevStep = -1L
+    var prevTime = -1.0
+    for (s in 0 until sCount) {
+        val st = stream.long().also {
+            require(it >= 0L && it > prevStep) { "Invalid timeline sample step: $it <= $prevStep" }
+            require(it <= authoritativeStep) {
+                "Future timeline sample step $it exceeds checkpoint authoritative stepIndex $authoritativeStep"
+            }
+        }
+        if (state.hasAdvanced) {
+            if (preAdvanceFinishedAtZero) {
+                if (s == 0) {
+                    require(st == 0L) {
+                        "Pre-advance step-0 finish must carry initial timeline sample at step 0, got $st"
+                    }
+                } else if (s == 1) {
+                    require(st == expectedOpeningStep) {
+                        "Second timeline sample after pre-advance finish must match ledger firstCommittedStep $expectedOpeningStep, got $st"
+                    }
+                }
+            } else if (s == 0) {
+                require(st == expectedOpeningStep) {
+                    "Initial timeline sample step $st must match ledger firstCommittedStep $expectedOpeningStep"
+                }
+            }
+        }
+        prevStep = st
+        val tm = stream.double().also {
+            require(it.isFinite() && it >= 0.0 && it >= prevTime) {
+                "Invalid or non-monotonic timeline sample time: $it < $prevTime"
+            }
+            require(it <= state.simulationTime + 1e-6) {
+                "Future timeline sample time $it exceeds checkpoint simulationTime ${state.simulationTime}"
+            }
+        }
+        prevTime = tm
+        steps[s] = st
+        times[s] = tm
+        val base = s * pCount
+        for (i in 0 until pCount) {
+            incomes[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline income: $it" } }
+            armies[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline armyValue: $it" } }
+            kills[base + i] = stream.long().also { require(it >= 0L) { "Negative timeline killValue: $it" } }
+            counts[base + i] = stream.int().also { require(it >= 0) { "Negative timeline unitCount: $it" } }
+        }
+    }
+    return com.rustedwarfare.reforge.core.sim.economy.PostMatchTimelineTracker.restore(
+        scenario = root,
+        participantIds = ids,
+        cumulativeIncomeCredits = cumIncome,
+        cumulativeKillValueCredits = cumKill,
+        eliminatedAtStep = elim,
+        sampleCount = sCount,
+        sampleSteps = steps,
+        sampleTimes = times,
+        incomeSeries = incomes,
+        armyValueSeries = armies,
+        killValueSeries = kills,
+        unitCountSeries = counts,
+        finalSampleRecorded = finalRecorded,
+        eliminatedIncomeCredits = elimIncome,
+        eliminatedKillValueCredits = elimKill,
+    )
 }

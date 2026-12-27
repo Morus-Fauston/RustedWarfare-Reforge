@@ -12,6 +12,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.input.KeyBindings
 
 /**
  * Built-in UI style themes shipped in Phase VIII pt1 (UI-P004-001, ADR-014 & UI Supplement §0, §2, §7).
@@ -218,6 +219,7 @@ data class UserSettings internal constructor(
     val language: UiLanguage = UiLanguage.ZH,
     val masterVolume: Float = 1.0f,
     val sfxVolume: Float = 1.0f,
+    val bgmVolume: Float = DEFAULT_BGM_VOLUME,
     val muted: Boolean = false,
     /** Manual UI scale multiplier layered on top of [UiScale] nonlinear baseline (`0.75..1.50`). */
     val uiScaleMultiplier: Float = 1.0f,
@@ -232,6 +234,8 @@ data class UserSettings internal constructor(
     internal val fogEffectMode: FogEffectMode = FogEffectMode.DYNAMIC_MIST,
     internal val minimapColorMode: MinimapColorMode = MinimapColorMode.FACTION,
     val showIdleBuilderBadge: Boolean = false,
+    /** High-contrast 10-seat colorblind-safe faction palette. */
+    val colorblindPalette: Boolean = false,
     /** Explicit HUD density override; `null` resolves to `COMPACT` on `PHONE` and `STANDARD` on `TABLET`/`DESKTOP` (`ADR-023` §6). */
     internal val hudLayoutDensity: HudLayoutDensity? = null,
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
@@ -255,6 +259,8 @@ data class UserSettings internal constructor(
     val enabledContentPacks: List<String> = listOf(DEFAULT_BASE_CONTENT_PACK_ID),
     /** Known external content pack directory/manifest paths keyed by pack ID. */
     val knownContentPackPaths: Map<String, String> = emptyMap(),
+    /** Persisted dual-scope (`IN_MATCH` & `REPLAY`) keyboard bindings. */
+    internal val keyBindings: KeyBindings = KeyBindings.DEFAULT,
 ) {
     enum class FrameRateLimit(val fps: Int) {
         FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
@@ -359,6 +365,7 @@ data class UserSettings internal constructor(
             schemaVersion = CURRENT_SCHEMA_VERSION,
             masterVolume = masterVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1.0f,
             sfxVolume = sfxVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1.0f,
+            bgmVolume = bgmVolume.takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: DEFAULT_BGM_VOLUME,
             uiScaleMultiplier = uiScaleMultiplier.takeIf(Float::isFinite)?.coerceIn(MIN_UI_SCALE_MULTIPLIER, MAX_UI_SCALE_MULTIPLIER) ?: 1.0f,
             cameraPanSensitivity = cameraPanSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
             cameraZoomSensitivity = cameraZoomSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
@@ -372,6 +379,7 @@ data class UserSettings internal constructor(
 
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1
+        const val DEFAULT_BGM_VOLUME: Float = 0.70f
         const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
         const val BASE_THEME_OPTION_ID: String = "theme"
         const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
@@ -550,6 +558,7 @@ class UserSettingsStore(
                 .add("language", s.language.code)
                 .add("masterVolume", roundFloat(s.masterVolume))
                 .add("sfxVolume", roundFloat(s.sfxVolume))
+                .add("bgmVolume", roundFloat(s.bgmVolume))
                 .add("muted", s.muted)
                 .add("uiScaleMultiplier", roundFloat(s.uiScaleMultiplier))
                 .add("touchCameraJoystick", s.touchCameraJoystick)
@@ -562,6 +571,7 @@ class UserSettingsStore(
                 .add("fogEffectMode", s.fogEffectMode.code)
                 .add("minimapColorMode", s.minimapColorMode.code)
                 .add("showIdleBuilderBadge", s.showIdleBuilderBadge)
+                .add("colorblindPalette", s.colorblindPalette)
                 .apply {
                     s.hudLayoutDensity?.let { add("hudLayoutDensity", it.code) }
                     s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
@@ -576,6 +586,12 @@ class UserSettingsStore(
                 .add("resourcePackOptions", packOptsObj)
                 .add("enabledContentPacks", toJsonArray(s.enabledContentPacks))
                 .add("knownContentPackPaths", toJsonObject(s.knownContentPackPaths))
+                .apply {
+                    val kbWire = s.keyBindings.toWireMap()
+                    if (kbWire.isNotEmpty()) {
+                        add("keyBindings", toJsonObject(kbWire))
+                    }
+                }
             return obj.toString(Stringify.FORMATTED) + "\n"
         }
 
@@ -674,6 +690,7 @@ class UserSettingsStore(
                 language = language,
                 masterVolume = optFloat("masterVolume", 1.0f),
                 sfxVolume = optFloat("sfxVolume", 1.0f),
+                bgmVolume = optFloat("bgmVolume", UserSettings.DEFAULT_BGM_VOLUME),
                 muted = optBoolean("muted", false),
                 uiScaleMultiplier = optFloat("uiScaleMultiplier", 1.0f),
                 touchCameraJoystick = optBoolean("touchCameraJoystick", false),
@@ -698,6 +715,7 @@ class UserSettingsStore(
                     MinimapColorMode.fromCodeOrDefault(v.asString(), MinimapColorMode.FACTION)
                 } ?: MinimapColorMode.FACTION,
                 showIdleBuilderBadge = optBoolean("showIdleBuilderBadge", false),
+                colorblindPalette = optBoolean("colorblindPalette", false),
                 hudLayoutDensity = root.get("hudLayoutDensity")?.let { v ->
                     require(v.isString) { "Expected string for 'hudLayoutDensity'" }
                     HudLayoutDensity.fromCodeOrNull(v.asString())
@@ -718,6 +736,7 @@ class UserSettingsStore(
                 resourcePackOptions = packOptions,
                 enabledContentPacks = optStringList("enabledContentPacks", listOf(UserSettings.DEFAULT_BASE_CONTENT_PACK_ID)),
                 knownContentPackPaths = optStringMap("knownContentPackPaths"),
+                keyBindings = KeyBindings.fromWireMap(optStringMap("keyBindings")),
             ).normalized()
         }
 

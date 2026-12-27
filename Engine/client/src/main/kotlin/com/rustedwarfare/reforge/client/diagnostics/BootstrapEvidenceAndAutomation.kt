@@ -84,7 +84,14 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                 isHostLoading = { screen.launchCoordinator.loading },
                 activeGenerationProvider = { screen.launchCoordinator.generation },
                 onOutGameEscapeOrBack = {
-                    if (screen.isStageInitialized() && UnifiedDropdown.closeAllOpenDropdowns(screen.stage)) {
+                    if (screen.outGameShell.screensInitialized && screen.settingsScreen.isVisible &&
+                        screen.settingsScreen.keyBindingsPanel.isCapturingOrModalOpen &&
+                        screen.settingsScreen.handleKeyDown(Input.Keys.ESCAPE)
+                    ) {
+                        screen.outGameShell.invalidate()
+                        if (screen.presentationReady) screen.updateHud()
+                        true
+                    } else if (screen.isStageInitialized() && UnifiedDropdown.closeAllOpenDropdowns(screen.stage)) {
                         screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
                         screen.outGameShell.invalidate()
                         if (screen.presentationReady) screen.updateHud()
@@ -100,7 +107,13 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                     }
                 },
                 onOutGameKeyDown = { keycode ->
-                    if (screen.outGameShell.screensInitialized && screen.mainMenuScreen.isVisible && screen.mainMenuScreen.handleKeyDown(keycode)) {
+                    if (screen.outGameShell.screensInitialized && screen.settingsScreen.isVisible &&
+                        screen.settingsScreen.handleKeyDown(keycode)
+                    ) {
+                        screen.outGameShell.invalidate()
+                        if (screen.presentationReady) screen.updateHud()
+                        true
+                    } else if (screen.outGameShell.screensInitialized && screen.mainMenuScreen.isVisible && screen.mainMenuScreen.handleKeyDown(keycode)) {
                         screen.outGameShell.invalidate()
                         screen.updateHud()
                         true
@@ -112,6 +125,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             Gdx.input.inputProcessor = InputMultiplexer(
                 screen.benchmark.overlay,
                 screen.saveControls,
+                screen.replayControls,
                 preStageProcessor,
                 screen.stage,
                 object : InputAdapter() {
@@ -193,6 +207,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             return
         }
         screen.paused = false
+        screen.bgmController.onHostResume()
         screen.inGameScreen.onResumed(screen.launchCoordinator.generation)
         screen.clientEvidence.record("resume") { emptyMap() }
     }

@@ -181,8 +181,7 @@ class UiP004SettingsAndPacksTest {
         )
     }
 
-    @Test
-    fun `7 categories switch cleanly and persist language, audio, theme, and controls immediately to settings_json`() {
+    @Test fun `8 categories switch cleanly and persist language, audio, theme, controls, and keybindings immediately to settings_json`() {
         val settingsFile = tempDir.resolve("settings.json")
         val store = UserSettingsStore(settingsFile)
         val appShell = AppShell(initialRoute = OutGameRoute.MAIN_MENU)
@@ -192,7 +191,7 @@ class UiP004SettingsAndPacksTest {
         screen.isVisible = true
         screen.updateLayout(1920f, 1080f)
 
-        assertEquals(7, SettingsCategory.entries.size)
+        assertEquals(8, SettingsCategory.entries.size)
         assertEquals(SettingsCategory.GENERAL, screen.currentCategory)
 
         // 1. General -> switch language to EN and back to ZH (instant persistence)
@@ -202,14 +201,17 @@ class UiP004SettingsAndPacksTest {
         screen.languageSegmented.select(UiLanguage.ZH)
         assertEquals(UiLanguage.ZH, UserSettingsStore(settingsFile).effective.language)
 
-        // 2. Audio -> master volume, sfx volume, mute
+        // 2. Audio -> master volume, sfx volume, bgm volume, mute
         screen.selectCategory(SettingsCategory.AUDIO)
+        assertEquals(0.70f, screen.bgmVolumeSlider.value, 1e-3f)
         screen.masterVolumeSlider.setValueAndNotify(0.75f)
         screen.sfxVolumeSlider.setValueAndNotify(0.40f)
+        screen.bgmVolumeSlider.setValueAndNotify(0.55f)
         screen.muteSegmented.select(true)
         val reloadedAudio = UserSettingsStore(settingsFile).effective
         assertEquals(0.75f, reloadedAudio.masterVolume, 1e-3f)
         assertEquals(0.40f, reloadedAudio.sfxVolume, 1e-3f)
+        assertEquals(0.55f, reloadedAudio.bgmVolume, 1e-3f)
         assertTrue(reloadedAudio.muted)
 
         // 3. Video -> contains ONLY `UI 缩放` (zero duplicate `settings-theme` row); built-in themes live in `reforge:base` options!
@@ -466,6 +468,7 @@ class UiP004SettingsAndPacksTest {
             "outgame/SettingsScreen.kt",
             "outgame/SettingsScreenWidgets.kt",
             "outgame/SettingsCategorySectionControls.kt",
+            "outgame/KeyBindingsSettingsPanel.kt",
             "outgame/DualColumnPackManagerView.kt",
             "outgame/UiScaleConfirmModal.kt",
             "outgame/ResourcePackOptionsModal.kt",

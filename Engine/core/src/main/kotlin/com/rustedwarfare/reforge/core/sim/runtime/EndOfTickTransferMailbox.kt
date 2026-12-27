@@ -95,6 +95,7 @@ internal object EndOfTickTransferMailbox {
      * at step end and enqueues matching eligible units into [StepState.pendingTransfers].
      */
     fun evaluateRegionTransferLinks(
+        context: SimulationContext,
         state: StepState,
         rootScenario: Scenario,
     ): Int {
@@ -111,10 +112,11 @@ internal object EndOfTickTransferMailbox {
             val link = links[li]
             val srcUnits = unitsMapForWorld(state, link.sourceWorldId) ?: continue
             if (srcUnits.isEmpty()) continue
-            val srcMap = rootScenario.mapForWorld(link.sourceWorldId)
+            val srcMap = effectiveMapForWorld(context, state, rootScenario, link.sourceWorldId)
             val srcObj = srcMap.findMapObjectByName(link.sourceObjectName) ?: continue
             for (unit in srcUnits.values) {
                 if (!isEligiblePrimaryTransferUnit(unit)) continue
+                if (PlayableZoneRuntime.isUnitDormant(unit, srcUnits, srcMap)) continue
                 if (unit.unitId in alreadyQueued) continue
                 if (!srcObj.shape.containsPoint(unit.position.x, unit.position.y)) continue
                 if (isLockedForRegion(state, unit.unitId, link.sourceWorldId, link.sourceObjectName)) {
@@ -198,10 +200,10 @@ internal object EndOfTickTransferMailbox {
                 rejected.add(req.unitId)
                 continue
             }
-            val srcMap = rootScenario.mapForWorld(currentWorldId)
-            val dstMap = dstSubWorld.map
+            val srcMap = effectiveMapForWorld(context, state, rootScenario, currentWorldId, srcState)
+            val previewDstMap = effectiveMapForWorld(context, state, rootScenario, req.targetWorldId)
             val srcObj: MapObjectDefinition? = req.sourceObjectName?.let { srcMap.findMapObjectByName(it) }
-            val dstObj: MapObjectDefinition? = req.targetObjectName?.let { dstMap.findMapObjectByName(it) }
+            val dstObj: MapObjectDefinition? = req.targetObjectName?.let { previewDstMap.findMapObjectByName(it) }
             if (req.targetObjectName != null && dstObj == null) {
                 rejected.add(req.unitId)
                 continue
@@ -212,6 +214,7 @@ internal object EndOfTickTransferMailbox {
                 continue
             }
             val dstState = subWorldStateMutable(state, req.targetWorldId, planningRollback)
+            val dstMap = effectiveMapForWorld(context, state, rootScenario, req.targetWorldId, dstState)
             val resolvedPos = findLegalLandingPosition(
                 unit = unit,
                 srcUnits = srcState.units,
@@ -350,9 +353,17 @@ internal object EndOfTickTransferMailbox {
             }
             if (hasBuildingMoved) {
                 srcState.buildingTerrain?.let { prev ->
-                    srcState.buildingTerrain = BuildingTerrain.fromLive(srcMap, srcState.units.values, prev)
+                    srcState.buildingTerrain = BuildingTerrain.fromLive(
+                        srcMap,
+                        PlayableZoneRuntime.activeUnitsForBuildingTerrain(srcMap, srcState.units),
+                        prev,
+                    )
                 }
-                dstState.buildingTerrain = BuildingTerrain.fromLive(dstMap, dstState.units.values, dstState.buildingTerrain)
+                dstState.buildingTerrain = BuildingTerrain.fromLive(
+                    dstMap,
+                    PlayableZoneRuntime.activeUnitsForBuildingTerrain(dstMap, dstState.units),
+                    dstState.buildingTerrain,
+                )
             }
             srcState.missileTargets = srcState.missileTargets?.let { MissileTargetIndex.initial(srcMap, srcState.units.values) }
             dstState.missileTargets = if (dstState.missileTargets != null ||
@@ -366,7 +377,11 @@ internal object EndOfTickTransferMailbox {
                 dstState.spatialIndex.relocate(c)
             }
             if (hasBuildingMoved) {
-                dstState.buildingTerrain = BuildingTerrain.fromLive(dstMap, dstState.units.values, dstState.buildingTerrain)
+                dstState.buildingTerrain = BuildingTerrain.fromLive(
+                    dstMap,
+                    PlayableZoneRuntime.activeUnitsForBuildingTerrain(dstMap, dstState.units),
+                    dstState.buildingTerrain,
+                )
             }
             dstState.missileTargets = dstState.missileTargets?.let { MissileTargetIndex.initial(dstMap, dstState.units.values) }
         }
@@ -615,7 +630,14 @@ internal object EndOfTickTransferMailbox {
             dstState.buildingTerrain?.cells.orEmpty() - ownBuildingCells
         }
         val collisionMap = if (ownBuildingCells.isEmpty()) {
-            dstState.buildingTerrain?.collisionMap ?: dstMap
+            dstState.buildingTerrain?.collisionMap?.takeIf {
+                it.playableZoneMask == dstMap.playableZoneMask &&
+                    it.tileDeltaRevision == dstMap.tileDeltaRevision
+            } ?: if (effectiveOccupiedBuildings.isEmpty()) {
+                dstMap
+            } else {
+                dstMap.withDynamicObstacles(effectiveOccupiedBuildings)
+            }
         } else {
             dstMap.withDynamicObstacles(effectiveOccupiedBuildings)
         }
@@ -711,6 +733,34 @@ internal object EndOfTickTransferMailbox {
         return null
     }
 
+    private fun effectiveMapForWorld(
+        context: SimulationContext,
+        state: StepState,
+        rootScenario: Scenario,
+        worldId: String,
+        worldState: StepState? = null,
+    ): MapDefinition {
+        SubWorldStateMount.syncMounted(state)
+        val slotState = worldState ?: if (state.subWorlds != null) {
+            if (worldId == state.activeSubWorldId) state else state.subWorlds?.get(worldId)?.state ?: state
+        } else {
+            state
+        }
+        val viewMap = if (context.currentStepState === state) {
+            context.subWorldCoordinator.scenarioViewFor(worldId).map
+        } else {
+            val base = rootScenario.mapForWorld(worldId)
+            val withDeltas = if (!slotState.tileDeltaTable.isEmpty()) {
+                base.withTileDeltas(slotState.tileDeltaTable.deltas(), slotState.tileDeltaTable.revision)
+            } else {
+                base
+            }
+            withDeltas.withPlayableZoneMask(slotState.playableZoneMask)
+        }
+        val effectiveMask = slotState.playableZoneMask
+        return if (viewMap.playableZoneMask == effectiveMask) viewMap else viewMap.withPlayableZoneMask(effectiveMask)
+    }
+
     private fun unitsMapForWorld(state: StepState, worldId: String): Map<String, MutableUnit>? {
         val map = state.subWorlds
         if (map == null) {
@@ -727,9 +777,14 @@ internal object EndOfTickTransferMailbox {
     ): StepState {
         val map = state.subWorlds ?: return state
         val slot = checkNotNull(map[worldId]) { "Unknown sub-world '$worldId'" }
+        val wasShared = slot.sharedDormant
         val inner = slot.ensureMutable(planningRollback)
         if (state.activeSubWorldId == worldId) {
-            SubWorldStateMount.syncFrom(state, slot)
+            if (wasShared) {
+                SubWorldStateMount.mountInto(state, slot)
+            } else {
+                SubWorldStateMount.syncFrom(state, slot)
+            }
         }
         return inner
     }

@@ -106,6 +106,18 @@ internal class InGameHudCoordinator(
         val activeWorldId: String = "",
         val activeWorldRevision: Long = 0L,
         val ownUnitsPresenceRevision: Long = 0L,
+        val isReplaySession: Boolean = false,
+        val replaySpeedOrdinal: Int = 1,
+        val replayEnded: Boolean = false,
+        val replayChartOpen: Boolean = false,
+        val directorDrawerOpen: Boolean = false,
+        val directorFollowEnabled: Boolean = false,
+        val directorKeyframeCount: Int = 0,
+        val cinemaModeEnabled: Boolean = false,
+        val cinemaHideMapText: Boolean = false,
+        val spectatorPerspectiveId: String? = null,
+        val keyBindingsHash: Int = 0,
+        val colorblindPalette: Boolean = false,
     )
 
     private val zOrderSync = HudZOrderSynchronizer(touchControlsProvider, developmentProvider, hotspotProfiler)
@@ -224,15 +236,22 @@ internal class InGameHudCoordinator(
         safeInsets: DisplaySafeInsets = DisplaySafeInsets.ZERO,
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: HudSubWorldSwitchBar? = null,
+        hudReplayBar: com.rustedwarfare.reforge.client.replay.HudReplayControlBar? = null,
+        hudReplayChartOverlay: MatchTimelineChartPanel? = null,
+        replayChartOpen: Boolean = false,
+        hudReplayDirectorDrawer: com.rustedwarfare.reforge.client.replay.HudReplayDirectorDrawer? = null,
+        hudCinemaRestoreCorner: HudCinemaRestoreCorner? = null,
+        directorController: com.rustedwarfare.reforge.client.replay.ReplayDirectorController? = null,
     ) {
-        cameraJoystickArea.isVisible = joystickActive
+        val cinemaMode = directorController?.cinemaModeEnabled == true
+        cameraJoystickArea.isVisible = joystickActive && !cinemaMode
         cameraJoystickArea.setPosition(
             safeInsets.left.coerceAtLeast(0f) + 34f,
             safeInsets.bottom.coerceAtLeast(0f) + 78f,
         )
         if (current?.canDeploy != true) onCloseCommandConsole(generation)
         val effectiveDev = development || current?.developerMode == true
-        val showConsole = effectiveDev && commandConsoleOpen && current?.canDeploy == true
+        val showConsole = effectiveDev && commandConsoleOpen && current?.canDeploy == true && !cinemaMode
         val lang = UiStrings.currentLanguage
         val consoleFeedback = if (showConsole) (commandPickError ?: checkNotNull(current).sandboxCommandFeedback) else ""
         if (showConsole != lastConsoleOpenApplied ||
@@ -250,9 +269,10 @@ internal class InGameHudCoordinator(
             )
         }
 
-        val hudChromeVisible = current != null && !inMatchSettingsOpen
+        val hudChromeVisible = current != null && !inMatchSettingsOpen && !cinemaMode
         minimapActor.isVisible = hudChromeVisible
-        val hudSnap = if (!inMatchSettingsOpen && current != null) {
+        hudOverlay.isVisible = hudChromeVisible
+        val hudSnap = if (hudChromeVisible) {
             HudSidebarProjection.project(
                 session = current,
                 menuOpen = hudMenuOpen,
@@ -287,7 +307,7 @@ internal class InGameHudCoordinator(
         }
 
         val activeBlueprintOrConstruction = mapInput.constructionTypeId ?: mapInput.globalBlueprintEffectiveTypeId
-        val actionListSnap = if (!inMatchSettingsOpen && !paused && current != null) {
+        val actionListSnap = if (hudChromeVisible && !paused) {
             HudActionProjection.projectActionList(
                 session = current,
                 activeConstructionTypeId = activeBlueprintOrConstruction,
@@ -305,6 +325,7 @@ internal class InGameHudCoordinator(
                 blueprintCopyMode = mapInput.blueprintCopyMode,
                 blueprintRebuildMode = mapInput.blueprintRebuildMode,
                 blueprintCancelAreaMode = mapInput.blueprintCancelAreaMode,
+                keyBindings = userSettings.keyBindings,
             )
         } else null
 
@@ -324,7 +345,7 @@ internal class InGameHudCoordinator(
             mapInput.rallyWaitMode ||
             mapInput.groundActionName != null ||
             mapInput.sandboxPick != null
-        val targetModeCard = if (hasActiveTargetState && !inMatchSettingsOpen && !paused && !hudMenuOpen && !stepClock.isPaused && current != null) {
+        val targetModeCard = if (hasActiveTargetState && hudChromeVisible && !paused && !hudMenuOpen && !stepClock.isPaused) {
             HudActionProjection.projectTargetModeCard(
                 session = current,
                 constructionTypeId = mapInput.constructionTypeId,
@@ -465,6 +486,18 @@ internal class InGameHudCoordinator(
             activeWorldId = current?.activeWorldId.orEmpty(),
             activeWorldRevision = current?.activeWorldRevision ?: 0L,
             ownUnitsPresenceRevision = current?.ownUnitsPresenceRevision ?: 0L,
+            isReplaySession = current?.isReplaySession == true,
+            replaySpeedOrdinal = current?.replayController?.speed?.ordinal ?: 1,
+            replayEnded = current?.replayController?.ended == true,
+            replayChartOpen = replayChartOpen && current?.isReplaySession == true && !cinemaMode,
+            directorDrawerOpen = directorController?.drawerOpen == true && current?.isReplaySession == true && !cinemaMode,
+            directorFollowEnabled = directorController?.followEnabled == true,
+            directorKeyframeCount = directorController?.track?.keyframes?.size ?: 0,
+            cinemaModeEnabled = cinemaMode,
+            cinemaHideMapText = directorController?.cinemaHideMapText == true,
+            spectatorPerspectiveId = current?.spectatorViewPlayerId,
+            keyBindingsHash = userSettings.keyBindings.hashCode(),
+            colorblindPalette = userSettings.colorblindPalette,
         )
 
         val selectionToken = currentSelectionToken(current, mapInput.modeRevision)
@@ -484,7 +517,12 @@ internal class InGameHudCoordinator(
                 touchPlacementFormationSpacingLabel = touchFormationSpacingLabel,
                 touchPlacementSupportsRallyControls = touchRallyControls,
                 touchPlacementRallyTierLabel = touchRallyTierLabel,
-                hudSubWorldBar = hudSubWorldBar,
+                hudSubWorldBar = hudSubWorldBar, hudReplayBar = hudReplayBar,
+                hudReplayChartOverlay = hudReplayChartOverlay,
+                replayChartOpen = replayChartOpen,
+                hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+                hudCinemaRestoreCorner = hudCinemaRestoreCorner,
+                directorController = directorController,
             )
         } else {
             zOrderSync.applyLightweightHudSync(
@@ -493,6 +531,11 @@ internal class InGameHudCoordinator(
                 hudGroupBar, hudDebugOverlay, messageFeedOverlay, settlementOverlay, userSettings, safeInsets, lang,
                 hudChromeVisible, showConsole, debugOpen, effectiveHudSnap, actionListSnap, targetModeCard, selectionToken,
                 groupBarVisible, touchPlacementBarVisible, feedVisible, safeLeft, safeTop, safeBottom, hudEvents,
+                hudSubWorldBar = hudSubWorldBar, hudReplayBar = hudReplayBar,
+                hudReplayChartOverlay = hudReplayChartOverlay,
+                replayChartOpen = replayChartOpen,
+                hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+                directorController = directorController,
             )
         }
 
@@ -503,7 +546,7 @@ internal class InGameHudCoordinator(
             generation = generation,
             settlementBlocks = settlementBlocks,
             hudMenuOpen = hudMenuOpen,
-            simPaused = stepClock.isPaused,
+            simPaused = stepClock.isPaused && current?.isReplaySession != true,
             inMatchSettingsOpen = inMatchSettingsOpen,
             debugOpen = debugOpen,
             showConsole = showConsole,
@@ -521,6 +564,10 @@ internal class InGameHudCoordinator(
             touchPlacementBar = touchPlacementBar,
             minimapColorToggleActor = minimapColorToggleActor,
             hudSubWorldBar = hudSubWorldBar,
+            hudReplayBar = hudReplayBar,
+            hudReplayChartOverlay = hudReplayChartOverlay,
+            hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+            hudCinemaRestoreCorner = hudCinemaRestoreCorner,
         )
     }
 
@@ -549,6 +596,10 @@ internal class InGameHudCoordinator(
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
+        hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
+        hudReplayDirectorDrawer: Actor? = null,
+        hudCinemaRestoreCorner: Actor? = null,
     ) = syncZOrderActors(
         stage = stage,
         hasSession = current != null,
@@ -576,6 +627,10 @@ internal class InGameHudCoordinator(
         touchPlacementBar = touchPlacementBar,
         minimapColorToggleActor = minimapColorToggleActor,
         hudSubWorldBar = hudSubWorldBar,
+        hudReplayBar = hudReplayBar,
+        hudReplayChartOverlay = hudReplayChartOverlay,
+        hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+        hudCinemaRestoreCorner = hudCinemaRestoreCorner,
     )
 
     internal fun syncZOrderActors(
@@ -605,6 +660,10 @@ internal class InGameHudCoordinator(
         touchPlacementBar: Actor? = null,
         minimapColorToggleActor: Actor? = null,
         hudSubWorldBar: Actor? = null,
+        hudReplayBar: Actor? = null,
+        hudReplayChartOverlay: Actor? = null,
+        hudReplayDirectorDrawer: Actor? = null,
+        hudCinemaRestoreCorner: Actor? = null,
     ) = zOrderSync.syncZOrderActors(
         stage = stage,
         hasSession = hasSession,
@@ -632,6 +691,10 @@ internal class InGameHudCoordinator(
         touchPlacementBar = touchPlacementBar,
         minimapColorToggleActor = minimapColorToggleActor,
         hudSubWorldBar = hudSubWorldBar,
+        hudReplayBar = hudReplayBar,
+        hudReplayChartOverlay = hudReplayChartOverlay,
+        hudReplayDirectorDrawer = hudReplayDirectorDrawer,
+        hudCinemaRestoreCorner = hudCinemaRestoreCorner,
     )
 
     private fun refreshDebugOverlay(
