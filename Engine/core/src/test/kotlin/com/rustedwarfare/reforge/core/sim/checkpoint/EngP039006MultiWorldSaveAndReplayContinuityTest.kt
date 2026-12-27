@@ -32,16 +32,16 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Authoritative `ENG-P039-006` (`RWRESAVE FORMAT = 3` & `.rwrereplay FORMAT = 2`) contract tests:
+ * Authoritative `ENG-P039-006` (`RWRESAVE FORMAT = 4` & `.rwrereplay FORMAT = 3`) contract tests:
  * 1. Public self-owned `.map` fixtures (`dual_world_strip_tp.map`, `n_corridor_two_stage_zones.map`)
  *    load identically in ZIP and unpacked directory dual-mode.
  * 2. Combined multi-world + `3`-tile spatial hysteresis deadzone + `/zone unlock` + AI mid-match
- *    `RWRESAVE FORMAT = 3` restore achieves 100% tick-for-tick bit-exact continuity, with
+ *    `RWRESAVE FORMAT = 4` restore achieves 100% tick-for-tick bit-exact continuity, with
  *    missing-field fault injection proving first-step detection on tampered `PlayableZoneMask` or
  *    cleared `transferHysteresisLocks`.
- * 3. `.rwrereplay FORMAT = 2` strips all private `assets` PNGs & `preview.png` from embedded `.map`
- *    payloads (rejecting legacy `FORMAT = 1`), and replays 100% bit-exact from both step 0 and
- *    mid-match `RWRESAVE v3` anchor with zero external map files on disk.
+ * 3. `.rwrereplay FORMAT = 3` strips all private `assets` PNGs & `preview.png` from embedded `.map`
+ *    payloads (rejecting legacy `FORMAT = 2`), and replays 100% bit-exact from both step 0 and
+ *    mid-match `RWRESAVE v4` anchor with zero external map files on disk.
  */
 class EngP039006MultiWorldSaveAndReplayContinuityTest {
     @TempDir
@@ -257,7 +257,7 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
             for (s in 3L..12L) baselineHost.advance(Step(s, 1.0, "sim-tick"))
             assertTrue(baseline.currentStepState.totalHysteresisSkips > 0L, "Hysteresis deadzone must skip re-entry ping-pong")
 
-            // 2. Save RWRESAVE FORMAT = 3 mid-match right while hysteresis lock & unlocked zone are active!
+            // 2. Save RWRESAVE FORMAT = 4 mid-match right while hysteresis lock & unlocked zone are active!
             val repo = MatchSaveRepository(tempDir.resolve("saves"))
             val hdr = SaveSlotHeader(
                 "slot-1", SaveMatchMode.FREE_SANDBOX, "combined", "Combined",
@@ -282,7 +282,7 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
                     assertEquals(
                         snapshotDigest(baseline),
                         snapshotDigest(resumed),
-                        "RWRESAVE v3 restored simulation diverged from baseline at step $s",
+                        "RWRESAVE v4 restored simulation diverged from baseline at step $s",
                     )
                 }
             } finally {
@@ -375,16 +375,16 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
             val portableTape = rawTape.withEmbeddedMapPackage(pkg)
             val wireBytes = portableTape.encode()
 
-            // Verify .rwrereplay FORMAT = 2 wire header & rejection of legacy FORMAT = 1!
+            // Verify .rwrereplay FORMAT = 3 wire header & rejection of legacy FORMAT = 2!
             assertEquals("RWREREPL", String(wireBytes, 0, 8, Charsets.US_ASCII))
-            assertEquals(2, ByteBuffer.wrap(wireBytes).getInt(8))
-            val legacyV1 = wireBytes.copyOf().also { ByteBuffer.wrap(it).putInt(8, 1) }
-            val end = legacyV1.size - 36
-            val crc = CRC32().apply { update(legacyV1, 0, end) }.value.toInt()
-            ByteBuffer.wrap(legacyV1).putInt(end, crc)
-            MessageDigest.getInstance("SHA-256").digest(legacyV1.copyOf(end)).copyInto(legacyV1, end + 4)
-            assertFailsWith<IllegalArgumentException>("Legacy FORMAT = 1 replay must be rejected") {
-                ReplayTape.decode(legacyV1)
+            assertEquals(3, ByteBuffer.wrap(wireBytes).getInt(8))
+            val legacyV2 = wireBytes.copyOf().also { ByteBuffer.wrap(it).putInt(8, 2) }
+            val end = legacyV2.size - 36
+            val crc = CRC32().apply { update(legacyV2, 0, end) }.value.toInt()
+            ByteBuffer.wrap(legacyV2).putInt(end, crc)
+            MessageDigest.getInstance("SHA-256").digest(legacyV2.copyOf(end)).copyInto(legacyV2, end + 4)
+            assertFailsWith<IllegalArgumentException>("Legacy FORMAT = 2 replay must be rejected") {
+                ReplayTape.decode(legacyV2)
             }
 
             // Inspect raw embedded stripped .map ZIP: strictly ZERO .png, ZERO assets/, ZERO preview.png!
@@ -420,7 +420,7 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
             }
 
             // 2. Mid-match anchor jump (anchor at step 9 -> seek straight to step 15 -> run through 25) -> 100% bit-exact!
-            assertTrue(decodedTape.keySteps.contains(9L), "Expected mid-match RWRESAVE v3 anchor at step 9: ${decodedTape.keySteps}")
+            assertTrue(decodedTape.keySteps.contains(9L), "Expected mid-match RWRESAVE v4 anchor at step 9: ${decodedTape.keySteps}")
             ReplayDriver(decodedTape, strippedPkg, coreDefinitions, targetStep = 15L).use { driver ->
                 assertEquals(expectedByStep[15L], snapshotDigest(driver.host.context), "Anchor-jump replay diverged at step 15")
                 for (step in 16L..25L) {
@@ -556,7 +556,7 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
             CheckpointReader(java.io.DataInputStream(encodeShape { int(4); int(2); double(0.0); double(0.0); double(10.0); double(10.0) }.inputStream())).readMapObjectShapeRaw()
         }
 
-        // 3. Duplicate sub-world id in RWRESAVE v3 payload is rejected as CORRUPTED (cannot silently skip peer world).
+        // 3. Duplicate sub-world id in RWRESAVE v4 payload is rejected as CORRUPTED (cannot silently skip peer world).
         val dupHost = OfflineSandboxHost(scenario, deploymentEnabled = true)
         try {
             dupHost.advance(Step(0L, 1.0, "sim-tick"))
@@ -571,7 +571,7 @@ class EngP039006MultiWorldSaveAndReplayContinuityTest {
                 for (j in needle.indices) if (rawPayload[i + j] != needle[j]) { ok = false; break }
                 if (ok) lastIdx = i
             }
-            assertTrue(lastIdx > 0, "Expected sub-world id 'beta' in RWRESAVE v3 payload")
+            assertTrue(lastIdx > 0, "Expected sub-world id 'beta' in RWRESAVE v4 payload")
             // Replace with duplicate 5-byte string "alpha" by splicing rawPayload at the sub-world header entry.
             val spliced = rawPayload.copyOfRange(0, lastIdx) +
                 byteArrayOf(0x00, 0x05, 'a'.code.toByte(), 'l'.code.toByte(), 'p'.code.toByte(), 'h'.code.toByte(), 'a'.code.toByte()) +

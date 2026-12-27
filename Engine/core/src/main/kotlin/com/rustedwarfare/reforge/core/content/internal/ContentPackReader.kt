@@ -277,6 +277,9 @@ internal object ContentPackReader {
             }
         }
         // Record independent declaration failures even if opening/button parsing later aborts the pack.
+        try { globalResources(units.values) } catch (bad: IllegalArgumentException) {
+            reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "units", reason = bad.message.orEmpty())
+        }
         if (inspection != null && units.size == entries.asArray().size()) {
             for ((unit, target) in replacements) if (unit !in units) {
                 inspection.orphanTargets[unit] = target.targetPackId
@@ -334,6 +337,9 @@ internal object ContentPackReader {
             "image_arm2" to (definition.nuclearSilo?.arm2ImagePath ?: definition.arm2ImagePath),
             "image_slotUi" to definition.attachmentLayout?.slotImagePath,
             "projectile.image" to combat?.projectile?.appearance?.imagePath) +
+            (definition.customSchema.local.values + definition.customSchema.global.values).mapNotNull { resource ->
+                resource.icon?.let { "resource_${resource.name}.iconImage" to it }
+            } +
             definition.arms.mapNotNull { arm -> arm.imagePath?.let { "arm_${arm.name}.image_end" to it } } +
             definition.mech?.legs.orEmpty().flatMap {
                 listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +

@@ -2,7 +2,8 @@ package com.rustedwarfare.reforge.core.sim.checkpoint
 
 import com.rustedwarfare.reforge.core.ai.BasicAiDifficulty
 import com.rustedwarfare.reforge.core.ai.BasicSkirmishAiController
-import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.*
+import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.LoadedContentPack
 import com.rustedwarfare.reforge.core.content.LoadedMapPackage
@@ -40,7 +41,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * End-to-end cross-process (`ProcessBuilder` separate child JVM) `600`-step `RWRESAVE v3`
+ * End-to-end cross-process (`ProcessBuilder` separate child JVM) `600`-step `RWRESAVE v4`
  * save/restore-to-endgame equivalence test exercising:
  * - Multi-subworld `.map` archive (`surface` + dormant `bunker` with `wakeOnEnter = true`);
  * - `.rwcmd` bytecode script (`on start`, `on enter`, `on transfer_arrive`, `every`, `on player_eliminated`, `on end`) + deterministic `rand.point`;
@@ -284,6 +285,14 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
             val extractorType = pack.units.keys.first {
                 it == "extractor" || it == "c_extractor" || it.contains("extractor", ignoreCase = true)
             }
+            val stock = pack.units.getValue("c_tank")
+            val ore = CustomResourceDefinition("ore", "Ore", "O", 0xffffff, false, true, false,
+                0.0, "", "-", null, 0.0, 500.0, 0.0)
+            val probe = UnitDefinition("probe", stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+                stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+                durability = stock.durability, mass = stock.mass,
+                customSchema = CustomUnitSchema(mapOf("heat" to ore.copy(name = "heat")), mapOf("ore" to ore),
+                    mapOf("ready" to LogicType.BOOLEAN, "fuel" to LogicType.NUMBER, "call" to LogicType.STRING, "hq" to LogicType.UNIT)))
             val units = listOf(
                 UnitSpawn("hq_p1", "p1", "commandCenter", Position(110.0, 180.0), 0.0, worldId = "surface"),
                 UnitSpawn("ext_p1_west", "p1", extractorType, Position(90.0, 330.0), 0.0, worldId = "surface"),
@@ -292,6 +301,7 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
                 UnitSpawn("ext_p3_mid", "p3", extractorType, Position(450.0, 330.0), 0.0, worldId = "surface"),
                 UnitSpawn("hq_p2", "p2", "commandCenter", Position(830.0, 180.0), 0.0, worldId = "surface"),
                 UnitSpawn("ext_p2_east", "p2", extractorType, Position(850.0, 330.0), 0.0, worldId = "surface"),
+                UnitSpawn("probe", "p1", "probe", Position(60.0, 120.0), 0.0, worldId = "surface"),
             )
             val players = listOf(
                 Player("p1", PlayerControl.AI, "1"),
@@ -301,7 +311,7 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
             return Scenario.fromMapPackage(
                 scenarioId = "eng-p041-010-cross-jvm-full-feature",
                 mapPackage = pkg,
-                unitDefinitions = pack.units,
+                unitDefinitions = pack.units + ("probe" to probe),
                 players = players,
                 units = units,
                 coordinateModel = COORD_MODEL,
@@ -331,6 +341,19 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
         private fun openHostWithAi(scenario: Scenario): OfflineSandboxHost {
             val host = OfflineSandboxHost(scenario, deploymentEnabled = true)
             val ctx = host.context
+            val state = ctx.currentStepState
+            val unit = state.units.getValue("probe")
+            state.setGlobal("p1", "ore", 96.125)
+            state.slots.setLocal(unit, "heat", 19.5)
+            state.slots.edit(unit).apply {
+                patch("shield", StatPatch(900.0, 300.0, 12.0, 0.7, 0.9, 1.5, 2.0, 9, "Atlas"))
+                tags.add("leader")
+                setMemory(unit.definition, "ready", UnitMemory.Flag(true))
+                setMemory(unit.definition, "fuel", UnitMemory.Number(42.25))
+                setMemory(unit.definition, "call", UnitMemory.Text("Alpha"))
+                setMemory(unit.definition, "hq", UnitMemory.Target(state.slots.reference(state.units.getValue("hq_p1"))))
+            }
+            state.slots.edit(state.units.getValue("vanguard_p1")).tags.add("scout")
             ctx.enableStepDiagnostics(ctx.world)
             ctx.registerAiController(ctx.world, "p1", BasicSkirmishAiController(BasicAiDifficulty.NORMAL))
             ctx.registerAiController(ctx.world, "p2", BasicSkirmishAiController(BasicAiDifficulty.EASY))
@@ -382,7 +405,7 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
             activePackIds = listOf(pack.id),
         )
 
-        /** Child JVM entrypoint invoked via `ProcessBuilder` to write `RWRESAVE v3` at step `600`. */
+        /** Child JVM entrypoint invoked via `ProcessBuilder` to write `RWRESAVE v4` at step `600`. */
         @JvmStatic
         fun main(args: Array<String>) {
             val workDir = Paths.get(args[0])
@@ -420,6 +443,7 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
         val rt = rules.currentScriptRuntimeStateOrNull()
         val rng = rules.currentMapLogicRngOrNull()
         val out = linkedMapOf<String, String>()
+        out["custom"] = hashDomain(ctx) { writeCustomState(state, scenario) }
         out["poses"] = hashDomain(ctx) {
             for (sw in scenario.effectiveSubWorlds()) {
                 val swSt = state.subWorlds?.get(sw.worldId)?.state ?: state
@@ -570,13 +594,13 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
             encodedTape = recorder.snapshot().withEmbeddedMapPackage(pkg).encode()
         }
 
-        // 2. Separate child JVM writes RWRESAVE v3 at step 600
+        // 2. Separate child JVM writes RWRESAVE v4 at step 600
         runChildJvmSaveAtStep600()
 
         // 3. Parent JVM restores slot-1.sav at step 600 and advances 601..938 to endgame
         val rules = SaveRequirements(ENGINE_VER, CONTENT_DIGEST) { mapId -> mapId == "map:p041_cross_jvm_continuity.map" }
         val loaded = MatchSaveRepository(directory.resolve("saves")).load(SLOT_ID, rules) {
-            readWorld(pkg, pack.units)
+            readWorld(pkg, scenario.unitDefinitions)
         }
         val restored = assertNotNull(loaded.value, "Failed to load child-JVM save: ${loaded.status}")
         try {
@@ -584,6 +608,13 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
             val rCtx = restored.context
             rCtx.enableStepDiagnostics(rCtx.world)
             assertEquals(SAVE_STEP, rCtx.stepIndex)
+            val surface = rCtx.currentStepState.subWorlds!!.getValue("surface").state
+            val overlay = assertNotNull(surface.slots.overlay(surface.units.getValue("probe")))
+            assertEquals(19.5, overlay.resources["heat"])
+            assertEquals(96.125, rCtx.currentStepState.global("p1", "ore"))
+            assertEquals("Atlas", overlay.stats.displayName)
+            val target = overlay.memory.getValue("hq") as UnitMemory.Target
+            assertEquals("hq_p1", target.value?.resolve(surface.slots)?.unitId)
             for (s in (SAVE_STEP + 1L)..END_STEP) {
                 submitScheduledInputsForStep(rHost, s)
                 val obs = rHost.advance(Step(s, 1.0, "sim-tick"))
@@ -609,7 +640,7 @@ class EngP041010CrossProcessFullFeatureContinuityTest {
         // 4. @900-step hot-anchor boundary catch-up & seek restore equivalence through endgame
         val decodedTape = ReplayTape.decode(encodedTape)
         val embPkg = assertNotNull(decodedTape.embeddedMapPackage())
-        ReplayDriver(decodedTape, embPkg, pack.units, targetStep = -1L).use { baseDriver ->
+        ReplayDriver(decodedTape, embPkg, scenario.unitDefinitions, targetStep = -1L).use { baseDriver ->
             baseDriver.reopenAt(targetStep = 915L, collectHotAnchorInterval = 900L).use { caughtUp ->
                 val hotAnchors = caughtUp.capturedHotAnchors
                 assertTrue(hotAnchors.any { it.step == 899L }, "Expected @900-tick boundary hot anchor (step 899), got ${hotAnchors.map { it.step }}")

@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.sim.runtime
 
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
+import com.rustedwarfare.reforge.core.sim.CustomResourceObservation
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.AuthoritativeMessageObservation
 import com.rustedwarfare.reforge.core.sim.CohortMissionSummary
@@ -48,6 +49,7 @@ internal class PlayerObservationFrame(
     val ownCohortMissions: List<CohortMissionSummary> = emptyList(),
     val ownUnitCohortMissionIds: Map<String, Long> = emptyMap(),
     val playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
+    val customResources: List<CustomResourceObservation> = emptyList(),
     val extras: PlayerObservationProjectorExtras.ProjectedExtras = PlayerObservationProjectorExtras.EMPTY,
 ) {
     // Copy by reference identity: equal rejected results can belong to different actors.

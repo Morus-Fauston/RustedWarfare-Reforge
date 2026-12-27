@@ -162,6 +162,10 @@ internal class UnitSourceReader(
     private fun validName(name: String): Boolean = name.isNotBlank() && name == name.trim() &&
         name.none { it.isISOControl() || it in ",[]" }
 
+    private fun accepts(section: String, key: String): Boolean =
+        key in allowedFields(section).orEmpty() || CustomResourceReader.symbol(key) ||
+            section == "core" && schema.dynamicActions && key.startsWith("@memory ")
+
     private fun allowedFields(section: String): Set<String>? =
         when {
             section.startsWith("ability_") -> abilityFields.takeIf { schema.structuredAbilities }?.let {
@@ -175,7 +179,8 @@ internal class UnitSourceReader(
                 val silo = if (schema.nuclearSiloAbility) setOf("ordnanceRole") else emptySet()
                 it + blink + transport + defense + interception + death + silo
             }
-            section.startsWith("template_") -> fields.values.flatten().toSet()
+            schema.dynamicActions && (section.startsWith("resource_") || section.startsWith("global_resource_")) -> CustomResourceReader.fields
+            section.startsWith("template_") -> fields.values.flatten().toSet() + CustomResourceReader.fields
             else -> fields[sectionKind(section)]
         }
 
@@ -237,6 +242,7 @@ internal class UnitSourceReader(
         } else if (schema.nativeFormats.isNotEmpty() && !massTemplate) {
             return readNative(path, text(path))
         } else {
+            val strict = !massTemplate || readSession?.nativeMod == true
             var section: String? = null
             val comments = mutableMapOf<String, Int>()
             val ignored = mutableSetOf<Pair<String, String>>()
@@ -255,11 +261,9 @@ internal class UnitSourceReader(
                         section = next
                         return@forEachIndexed
                     }
-                    if (massTemplate && readSession?.nativeMod == true && next != "core" && !next.startsWith("template_"))
-                        reject(ContentErrorCode.UNSUPPORTED_FIELD, path, next, reason = "Unsupported directory default at line ${index + 1}")
-                    if (!massTemplate && schema.weaponlessIni && next in setOf("attack", "turret_1", "projectile_1"))
+                    if (strict && schema.weaponlessIni && next in setOf("attack", "turret_1", "projectile_1"))
                         reject(ContentErrorCode.WEAPON_SECTION_PRESENT, path, next, reason = "Weapon sections are forbidden")
-                    if (!massTemplate && (next.startsWith("ability_") || allowedFields(next) == null)) reject(ContentErrorCode.UNSUPPORTED_FIELD, path, next, reason = "Unsupported unit section")
+                    if (strict && (next.startsWith("ability_") || allowedFields(next) == null)) reject(ContentErrorCode.UNSUPPORTED_FIELD, path, next, reason = "Unsupported unit section")
                     if ((next.startsWith("turret_") || next.startsWith("projectile_") || next.startsWith("template_")) && !validName(next.substringAfter('_')))
                         reject(ContentErrorCode.IDENTITY_CONFLICT, path, next, "name", reason = "Invalid stable name")
                     if (sections.putIfAbsent(next, linkedMapOf()) != null) {
@@ -283,17 +287,12 @@ internal class UnitSourceReader(
                                 if (current in comments) "Editor comment" else "Optional display metadata")
                             return@forEachIndexed
                         }
-                        if (massTemplate && readSession?.nativeMod == true &&
-                            key !in setOf("mass", "@copyFromSection", "@copyFrom_skipThisSection") &&
-                            !(current == "core" && key in setOf("dont_load", "copyFrom")))
-                            reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key,
-                                reason = "Only mass defaults are supported in directory templates")
-                        if (!massTemplate && schema.weaponlessIni && key == "overrideAndReplace")
+                        if (strict && schema.weaponlessIni && key == "overrideAndReplace")
                             reject(ContentErrorCode.IDENTITY_CONFLICT, path, current, key, reason = "Global replacement is forbidden")
-                        if (!massTemplate && !schema.allowIniCollisionShape && key in MovementCollisionContent.fields && (current == "movement" || current.startsWith("template_")))
+                        if (strict && !schema.allowIniCollisionShape && key in MovementCollisionContent.fields && (current == "movement" || current.startsWith("template_")))
                             reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key,
                                 reason = "Declare movement collision dimensions in structured content")
-                        if (!massTemplate && key !in allowedFields(current).orEmpty() && key !in setOf("@copyFromSection", "@copyFrom_skipThisSection") &&
+                        if (strict && !accepts(current, key) && key !in setOf("@copyFromSection", "@copyFrom_skipThisSection") &&
                             !(current == "core" && key in setOf("copyFrom", "dont_load")) && !(current != "core" && key == "copyFrom")) {
                             reject(ContentErrorCode.UNSUPPORTED_FIELD, path, current, key, reason = "Unsupported unit field")
                         }
@@ -421,7 +420,10 @@ internal class UnitSourceReader(
                         val field = section to key
                         val source = inherited.origins.getValue(field)
                         declaredOrigins[field] = source.copy(chain = listOf(path) + source.chain)
-                        templateFields += field
+                        if (readSession?.nativeMod == true) {
+                            target.getOrPut(section) { linkedMapOf() }[key] = value
+                            origins[field] = declaredOrigins.getValue(field)
+                        } else templateFields += field
                     }
                 }
                 val mass = "core" to "mass"
@@ -483,7 +485,7 @@ internal class UnitSourceReader(
             if (skipped && values.isEmpty()) {
                 skippedEmpty += section
             } else {
-                for (key in values.keys) if (key !in allowedFields(section).orEmpty()) {
+                for (key in values.keys) if (!accepts(section, key)) {
                     val origin = origins.getValue(section to key)
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, origin.path, origin.section, origin.field, reason = "Field is unsupported in consuming section $section")
                 }
@@ -494,6 +496,7 @@ internal class UnitSourceReader(
             origins.keys.removeIf { it.first in skippedEmpty }
         }
         IniExpressionEvaluator.expandAll(path, target, origins)
+        for (values in target.values) values.keys.removeIf(CustomResourceReader::symbol)
         return EffectiveSections(target, origins, root.structured, originalIni)
     }
 

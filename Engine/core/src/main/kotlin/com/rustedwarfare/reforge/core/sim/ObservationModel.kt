@@ -193,6 +193,7 @@ data class UnitObservation(
     val factoryExitPhasing: Boolean = false,
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    val customDisplayName: String? = null,
 )
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean)

@@ -80,13 +80,23 @@ internal object IniExpressionEvaluator {
                     return evaluated
                 }
 
+                fun local(name: String): String =
+                    if (target[section]?.containsKey("@define $name") == true) "@define $name" else name
+                if (inner.matches(Regex("[a-zA-Z_][a-zA-Z_0-9]*(?:[.][a-zA-Z_][a-zA-Z_0-9]*)?"))) {
+                    val field = if ('.' in inner) inner.substringAfter('.') else local(inner)
+                    val ref = resolveField(inner.substringBefore('.', section), field, depth + 1)
+                    if (sb.length + ref.length > 65536) fail(section, key, inner, "Expanded value too long")
+                    sb.append(ref)
+                    idx = end + 1
+                    continue
+                }
                 val parser = ArithmeticParser(
                     expr = inner,
                     onError = { msg -> fail(section, key, inner, msg) },
                     onResolveRef = { refToken ->
                         val parts = refToken.split('.')
                         val (refSection, refKey) = when (parts.size) {
-                            1 -> section to parts[0]
+                            1 -> section to local(parts[0])
                             2 -> parts[0] to parts[1]
                             else -> fail(section, key, refToken, "Invalid property reference '$refToken'")
                         }

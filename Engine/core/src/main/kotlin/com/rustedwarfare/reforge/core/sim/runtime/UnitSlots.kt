@@ -5,6 +5,33 @@ import com.rustedwarfare.reforge.core.sim.Player
 /** A candidate owns its table. Never use cell order for simulation or serialization. */
 internal class UnitSlots {
     private var cells = arrayOfNulls<MutableUnit>(16)
+    private var overlays = arrayOfNulls<UnitInstanceOverlay>(16)
+    fun overlay(unit: MutableUnit): UnitInstanceOverlay? =
+        if (this[unit.slotIndex] === unit) overlays[unit.slotIndex] else null
+
+    fun edit(unit: MutableUnit): UnitInstanceOverlay {
+        val index = unit.slotIndex
+        require(this[index] === unit)
+        return overlays[index] ?: UnitInstanceOverlay(unit.typeId).also { overlays[index] = it }
+    }
+
+    fun overlayCount() = overlays.count { it != null }
+
+    fun install(unit: MutableUnit, overlay: UnitInstanceOverlay?) {
+        require(this[unit.slotIndex] === unit)
+        overlays[unit.slotIndex] = overlay
+    }
+
+    fun attached(): Map<String, UnitInstanceOverlay> {
+        val result = sortedMapOf<String, UnitInstanceOverlay>()
+        for (i in 0 until limit) {
+            val overlay = overlays[i] ?: continue
+            val unit = checkNotNull(cells[i])
+            if (unit.alive && !unit.reclaimed) result[unit.unitId] = overlay
+        }
+        return result
+    }
+
     private var generations = LongArray(16)
     private var playersByCell = IntArray(16)
     private var targets = IntArray(32)
@@ -55,6 +82,7 @@ internal class UnitSlots {
         if (required <= cells.size) return
         val capacity = maxOf(cells.size * 2, required)
         cells = cells.copyOf(capacity)
+        overlays = overlays.copyOf(capacity)
         beams = beams.copyOf(capacity)
         generations = generations.copyOf(capacity)
         free = free.copyOf(capacity)
@@ -69,6 +97,10 @@ internal class UnitSlots {
         grow(i + 1)
         cells[i] = unit
         unit.slotIndex = i
+        val resources = unit.definition.customSchema.local
+        if (resources.isNotEmpty()) for (resource in resources.values) {
+            if (resource.initial != 0.0) setLocal(unit, resource.name, resource.initial)
+        }
         targets[i * 2] = -1
         targets[i * 2 + 1] = -1
         playersByCell[i] = -1
@@ -92,6 +124,7 @@ internal class UnitSlots {
         val i = unit.slotIndex
         if (this[i] !== unit) return
         cells[i] = null
+        overlays[i] = null
         taskGroups.release(i)
         beams[i] = null
         generations[i]++
@@ -101,6 +134,7 @@ internal class UnitSlots {
 
     fun rebuild(units: Collection<MutableUnit>, players: List<Player>) {
         cells.fill(null, 0, limit)
+        overlays.fill(null, 0, limit)
         beams.fill(null, 0, limit)
         generations.fill(0L, 0, limit)
         freeCount = 0
@@ -114,6 +148,8 @@ internal class UnitSlots {
     fun forkInto(recycled: UnitSlots?, shareUnits: Boolean = false): UnitSlots {
         val dst = recycled ?: UnitSlots()
         dst.grow(limit)
+        if (dst.limit > limit) dst.overlays.fill(null, limit, dst.limit)
+        for (i in 0 until limit) dst.overlays[i] = overlays[i]?.fork()
         if (shareUnits && dst.limit > limit) {
             dst.cells.fill(null, limit, dst.limit)
             dst.beams.fill(null, limit, dst.limit)

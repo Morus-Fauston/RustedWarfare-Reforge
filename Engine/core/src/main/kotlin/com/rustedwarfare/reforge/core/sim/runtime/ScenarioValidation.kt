@@ -36,6 +36,11 @@ internal object ScenarioValidation {
         val seal = ContentSetValidator.sealOf(input.unitDefinitions)
         val isSealed = seal != null
         if (isSealed) ContentSetValidator.recordSealedFastPathHit()
+        else try {
+            com.rustedwarfare.reforge.core.content.globalResources(input.unitDefinitions.values)
+        } catch (conflict: IllegalArgumentException) {
+            return SimulationError("invalid-resource", conflict.message.orEmpty())
+        }
         validateScenarioHeaderAndMap(input, isSealed)?.let { return it }
         for (definition in input.unitDefinitions.values) {
             validateUnitDefinition(input, definition, isSealed)?.let { return it }

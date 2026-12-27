@@ -268,7 +268,7 @@ class ReplayTape internal constructor(
             .joinToString("") { "%02x".format(it) }
 
     companion object {
-        const val FORMAT = 2
+        const val FORMAT = 3
 
         /**
          * Streams [file] read-only (zero mutation) and returns its lowercase 64-hex SHA-256 content digest.

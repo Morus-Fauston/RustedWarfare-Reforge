@@ -119,6 +119,7 @@ internal data class HudSnapshot(
     val isAllAiSpectator: Boolean = false,
     val spectatorViewPlayerId: String? = null,
     val spectatorSeats: List<HudSpectatorSeatRow> = emptyList(),
+    val resources: List<com.rustedwarfare.reforge.core.sim.CustomResourceObservation> = emptyList(),
 )
 
 internal object HudSidebarProjection {
@@ -217,6 +218,7 @@ internal object HudSidebarProjection {
             } else null
             return HudSnapshot(
                 creditsText = creditsLabel,
+                resources = obs.customResources,
                 incomePerSecond = incomeRate,
                 incomeText = incomeLabel,
                 typeChips = null,
@@ -274,6 +276,7 @@ internal object HudSidebarProjection {
         if (primary == null) {
             return HudSnapshot(
                 creditsText = creditsLabel,
+                resources = obs.customResources,
                 incomePerSecond = incomeRate,
                 incomeText = incomeLabel,
                 typeChips = null,
@@ -463,6 +466,7 @@ internal object HudSidebarProjection {
 
         return HudSnapshot(
             creditsText = creditsLabel,
+            resources = obs.customResources,
             incomePerSecond = incomeRate,
             incomeText = incomeLabel,
             typeChips = typeChips,

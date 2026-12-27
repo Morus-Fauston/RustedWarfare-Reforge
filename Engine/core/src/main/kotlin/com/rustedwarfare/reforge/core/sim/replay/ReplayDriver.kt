@@ -255,6 +255,7 @@ class ReplayDriver private constructor(
                     require(ctx.initialize(input) is InitResult.Accepted)
                     readOrders(ctx)
                     readSeats(ctx.aiSession) { null }
+                    readCustomState(ctx.currentStepState, input)
                     readHost(ctx)
                 }
             }.also { pending = null }

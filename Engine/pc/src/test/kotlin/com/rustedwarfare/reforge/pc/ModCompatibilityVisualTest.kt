@@ -23,9 +23,9 @@ import kotlin.test.assertTrue
 
 @Tag("gl-visual")
 class ModCompatibilityVisualTest {
-    private val names = listOf("01-compatibility.png", "02-starting-options.png", "03-opening.png")
+    private val compatibilityNames = listOf("01-compatibility.png", "02-starting-options.png", "03-opening.png")
 
-    private fun mod(root: Path, name: String, broken: Boolean): Path {
+    private fun mod(root: Path, name: String, broken: Boolean, resources: Boolean = false): Path {
         val dir = Files.createDirectory(root.resolve(name))
         Files.write(dir.resolve("mod-info.txt"), "[mod]\ntitle: $name".toByteArray())
         val extra = if (broken) "unknownDamage: 3" else "showEnergyBar: false"
@@ -42,7 +42,31 @@ class ModCompatibilityVisualTest {
             image: hull.jpg
             $extra
         """.trimIndent()
-        Files.write(dir.resolve("fleet.ini"), unit.toByteArray())
+        val declarations = if (resources) """
+            [global_resource_crystal]
+            displayName: 晶体
+            displayColor: #72DDFF
+            initialValue: 12395.75
+            priority: 4
+            [global_resource_alloy]
+            displayName: 合金
+            displayColor: #FFC465
+            initialValue: 37.8
+            displayRoundedDown: true
+            priority: 3
+            [global_resource_charge]
+            displayName: 电能
+            displayColor: #92E979
+            displayWhenZero: true
+            [global_resource_vault]
+            displayName: Vault
+            initialValue: 972
+            hidden: true
+            [global_resource_spent]
+            displayName: Spent
+            displayWhenZero: false
+        """.trimIndent() else ""
+        Files.write(dir.resolve("fleet.ini"), (unit + "\n" + declarations).toByteArray())
         val image = java.awt.image.BufferedImage(72, 72, java.awt.image.BufferedImage.TYPE_INT_RGB)
         val brush = image.createGraphics()
         try {
@@ -82,7 +106,13 @@ class ModCompatibilityVisualTest {
     }
 
     @Test
-    fun captureCompatibilityAndOpening() {
+    fun captureCompatibilityAndOpening() = capture(false)
+
+    @Test
+    fun scaledEconomyAndScoreboard() = capture(true)
+
+    private fun capture(resources: Boolean) {
+        val names = if (resources) listOf("04-resources.png", "05-scaled.png") else compatibilityNames
         val root = repoRoot()
         val captureDir = System.getenv("RTS_MOD_CAPTURE_DIR")?.let { Paths.get(it) }
             ?: root.resolve("Engine/pc/build/mod-visual")
@@ -97,6 +127,7 @@ class ModCompatibilityVisualTest {
                 store.update {
                     it.copy(
                         language = UiLanguage.ZH,
+                        uiScaleMultiplier = 1.0f,
                         themeId = BuiltInUiThemeId.DARK,
                         bgmVolume = 0.70f,
                         inputControlMode = InputControlMode.FORCE_DESKTOP,
@@ -126,7 +157,7 @@ class ModCompatibilityVisualTest {
                     diagnosticsDirectory = fixture.root.resolve("diagnostics"),
                 )
 
-                val width = 1280
+                val width = if (resources) 960 else 1280
                 val height = 720
                 val cfg = Lwjgl3ApplicationConfiguration().apply {
                     setTitle("Mod compatibility")
@@ -173,9 +204,13 @@ class ModCompatibilityVisualTest {
                                     0 -> {
                                         screen.appShell.push(OutGameRoute.SETTINGS)
                                         screen.settingsScreen.selectCategory(SettingsCategory.CONTENT_PACKS)
-                                        screen.packSettings.importContentPackPath(mod(fixture.root, "Aurora", false).toString())
+                                        screen.packSettings.importContentPackPath(mod(fixture.root, "Aurora", false, resources).toString())
                                     }
                                     1 -> {
+                                        if (resources) {
+                                            step = 3
+                                            return
+                                        }
                                         checkNotNull(screen.packState.composition) { screen.packState.lastReport?.issues.toString() }
                                         screen.packSettings.importContentPackPath(mod(fixture.root, "Cinder", true).toString())
                                     }
@@ -186,7 +221,7 @@ class ModCompatibilityVisualTest {
                                         check(screen.settingsScreen.contentPackManager.triggerPackActionForTest(id, "diagnostics"))
                                     }
                                     3 -> {
-                                        savePng(captureDir.resolve(names[0]), width, height)
+                                        if (!resources) savePng(captureDir.resolve(names[0]), width, height)
                                         screen.appShell.handleBackKey(requireMainMenuExitConfirm = false)
                                         screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
                                         screen.appShell.popToOrPush(OutGameRoute.SKIRMISH_LOBBY)
@@ -200,9 +235,17 @@ class ModCompatibilityVisualTest {
                                     4 -> modal.startingDropdown.togglePopup()
                                     5 -> {
                                         check(modal.startingDropdown.isPopupOpen)
-                                        savePng(captureDir.resolve(names[1]), width, height)
+                                        if (!resources) savePng(captureDir.resolve(names[1]), width, height)
                                         modal.startingDropdown.select("aurora")
                                         modal.dismiss()
+                                        if (resources) {
+                                            val state = screen.skirmishLobbyState
+                                            while (state.seats.size > 2) check(state.removeOrKickSeat(state.seats.lastIndex))
+                                            state.setSpectatorMode(true)
+                                            state.assignSeatAiDifficulty(0, SkirmishAiDifficulty.NORMAL)
+                                            state.assignSeatAiDifficulty(1, SkirmishAiDifficulty.IDLE)
+                                            state.applyFreeForAllTeams()
+                                        }
                                         val config = lobby.lobbyState.buildLaunchConfig(31L)
                                         check(config.moreRules.startingUnitId == "aurora")
                                         screen.launchCoordinator.launchFromSkirmishLobby(config)
@@ -214,13 +257,25 @@ class ModCompatibilityVisualTest {
                                             Thread.sleep(8)
                                             return
                                         }
-                                        val unit = active.observation.units.first { it.ownerPlayerId == active.localPlayerId && it.typeId == "aurora" }
+                                        if (resources) check(active.isAllAiSpectator && active.setSpectatorPerspective("p1"))
+                                        val unit = active.observation.units.first { (resources || it.ownerPlayerId == active.localPlayerId) && it.typeId == "aurora" }
                                         screen.inGameScreen.graphics?.projection?.centerBattlefieldOn(unit.position)
                                         println("visuals=${screen.currentVisualSelectionForTest} id=${unit.typeId}")
                                     }
                                     7 -> {
                                         check(screen.inGameScreen.session?.observation?.units?.any { it.alive && it.typeId == "aurora" } == true)
-                                        savePng(captureDir.resolve(names[2]), width, height)
+                                        if (resources) {
+                                            val obs = checkNotNull(screen.inGameScreen.session).observation
+                                            check(obs.customResources.map { it.name } == listOf("crystal", "alloy", "charge"))
+                                            savePng(captureDir.resolve(names[0]), width, height)
+                                            screen.setUserScaleMultiplier(1.15f)
+                                        } else {
+                                            savePng(captureDir.resolve(names[2]), width, height)
+                                            Gdx.app.exit()
+                                        }
+                                    }
+                                    8 -> {
+                                        savePng(captureDir.resolve(names[1]), width, height)
                                         Gdx.app.exit()
                                     }
                                 }

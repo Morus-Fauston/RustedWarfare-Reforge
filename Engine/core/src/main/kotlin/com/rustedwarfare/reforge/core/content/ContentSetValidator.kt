@@ -275,6 +275,12 @@ internal object ContentSetValidator {
         fun report(code: ContentErrorCode, path: Path, section: String? = null, field: String, ref: String, reason: String) {
             collect(ContentReadException(ContentError(code, path.toString(), section, field, ref, reason)))
         }
+        try {
+            globalResources(units.values)
+        } catch (conflict: IllegalArgumentException) {
+            reject(ContentErrorCode.IDENTITY_CONFLICT, provenance.values.first().entryPath,
+                field = "global_resource", reason = conflict.message.orEmpty())
+        }
         fun validateUnitReferences(id: String, unit: UnitDefinition) {
             val source = provenance.getValue(id)
             fun bad(target: String, field: String, reason: String) {

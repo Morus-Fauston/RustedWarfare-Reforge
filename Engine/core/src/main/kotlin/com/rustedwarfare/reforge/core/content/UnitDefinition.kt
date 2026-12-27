@@ -78,6 +78,7 @@ class UnitDefinition(
     val arm1ImagePath: Path? = null,
     val arm2ImagePath: Path? = null,
     val arms: List<ArmAttachment> = emptyList(),
+    val customSchema: CustomUnitSchema = CustomUnitSchema(),
     val imageOffsetY: Double = 0.0,
 ) {
     val transportSlotsNeeded: Int get() = transportSlots

@@ -108,3 +108,117 @@ internal fun StateReader.readWindows(value: StepState) {
     value.deferredWindowProjectileEvents = stream.list { readProjectileEventObservation() }.toMutableList()
     value.deferredWindowSoundTriggers = stream.list { Pair(stream.long(), readSoundTriggerObservation()) }.toMutableList()
 }
+
+internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
+    stream.map(state.customBalances.toSortedMap()) { player, values ->
+        string(player)
+        map(values.toSortedMap()) { key, amount -> string(key); double(amount) }
+    }
+    SubWorldStateMount.syncMounted(state)
+    for (world in input.effectiveSubWorlds()) {
+        val current = state.subWorlds?.getValue(world.worldId)?.state ?: state
+        stream.string(world.worldId)
+        stream.map(current.slots.attached()) { id, overlay ->
+            string(id)
+            string(overlay.originalType)
+            double(overlay.timerStart)
+            list(overlay.tags) { string(it) }
+            map(overlay.resources) { key, amount -> string(key); double(amount) }
+            map(overlay.patches) { key, patch ->
+                string(key)
+                optional(patch.maxHp) { double(it) }
+                optional(patch.maxShield) { double(it) }
+                optional(patch.armour) { double(it) }
+                double(patch.damage)
+                double(patch.fireRate)
+                double(patch.range)
+                double(patch.speed)
+                optional(patch.sight) { int(it) }
+                optional(patch.displayName) { string(it) }
+                long(patch.untilStep)
+            }
+            fun handle(ref: UnitReference?) {
+                optional(ref?.resolve(current.slots)) { unit ->
+                    string(unit.unitId)
+                    optional(unit.objectId) { long(it) }
+                }
+            }
+            handle(overlay.customTarget1)
+            handle(overlay.customTarget2)
+            map(overlay.memory) { key, cell ->
+                string(key)
+                int(cell.type.ordinal)
+                when (cell) {
+                    is UnitMemory.Flag -> boolean(cell.value)
+                    is UnitMemory.Number -> double(cell.value)
+                    is UnitMemory.Text -> string(cell.value)
+                    is UnitMemory.Target -> handle(cell.value)
+                }
+            }
+        }
+    }
+}
+
+private fun CheckpointReader.readBalances(registry: Map<String, CustomResourceDefinition>): MutableMap<String, Double> =
+    map {
+        val key = string()
+        val resource = registry.getValue(key)
+        key to double().also { require(it.isFinite() && it in resource.minimum..resource.maximum) }
+    }.toSortedMap()
+
+internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
+    val families = conversionSchemas(input.unitDefinitions.values)
+    state.customBalances.clear()
+    state.customBalances.putAll(stream.map {
+        val player = string()
+        require(input.players.any { it.playerId == player })
+        player to readBalances(state.customResources)
+    })
+    SubWorldStateMount.syncMounted(state)
+    for (world in input.effectiveSubWorlds()) {
+        val current = state.subWorlds?.getValue(world.worldId)?.state ?: state
+        require(stream.string() == world.worldId)
+        val records = stream.map {
+            val unit = current.units.getValue(string())
+            require(current.slots[unit.slotIndex] === unit)
+            unit.unitId to readOverlay(current, unit, input, families)
+        }
+        for (unit in current.units.values) if (unit.slotIndex >= 0) {
+            current.slots.install(unit, records[unit.unitId])
+        }
+    }
+}
+
+private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: Scenario,
+    families: Map<String, CustomUnitSchema>,
+): UnitInstanceOverlay {
+    val overlay = UnitInstanceOverlay(stream.string())
+    val schema = families[overlay.originalType] ?: input.unitDefinitions.getValue(overlay.originalType).customSchema
+    overlay.timerStart = stream.double().also { require(it.isFinite() && it >= 0.0) }
+    for (tag in stream.list { string() }) require(tag.isNotBlank() && overlay.tags.add(tag))
+    overlay.resources.putAll(stream.readBalances(schema.local + unit.definition.customSchema.local))
+    val patches = stream.map {
+        string() to StatPatch(optional { double() }, optional { double() }, optional { double() },
+            double(), double(), double(), double(), optional { int() }, optional { string() }, long())
+    }
+    for ((id, patch) in patches) overlay.patch(id, patch)
+    fun handle() = optional {
+        val target = state.units.getValue(stream.string())
+        require(target.objectId == optional { stream.long() })
+        state.slots.reference(target)
+    }
+    overlay.customTarget1 = handle()
+    overlay.customTarget2 = handle()
+    overlay.memory.putAll(stream.map {
+        val key = string()
+        val type = LogicType.entries.getOrNull(int()) ?: error("Invalid memory type")
+        require((unit.definition.customSchema.memory[key] ?: schema.memory[key]) == type)
+        key to when (type) {
+            LogicType.BOOLEAN -> UnitMemory.Flag(boolean())
+            LogicType.NUMBER -> UnitMemory.Number(double())
+            LogicType.STRING -> UnitMemory.Text(string())
+            LogicType.UNIT -> UnitMemory.Target(handle())
+        }
+    })
+    return overlay
+}

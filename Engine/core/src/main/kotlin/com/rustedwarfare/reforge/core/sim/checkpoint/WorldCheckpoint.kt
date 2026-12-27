@@ -22,7 +22,7 @@ class RestoredMatch internal constructor(
     val nextStep: Long get() = context.stepIndex + 1
 }
 
-/** Capture at an idle, committed boundary on the local simulation host (`RWRESAVE FORMAT = 3`). */
+/** Capture at an idle, committed boundary on the local simulation host (`RWRESAVE FORMAT = 4`). */
 fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientViewAttachment? = null,
     host: OfflineSandboxHost? = null,
 ) {
@@ -42,6 +42,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeLedger(state)
             writeMultiWorldTransfersAndLocks(state)
             writeAllSubWorlds(context, input)
+            writeCustomState(state, input)
             writeDynamicWorldAndScriptState(context, state)
             writeAudio(context.soundAuthority)
             writePublication(state)
@@ -69,7 +70,7 @@ fun CheckpointReader.readWorld(
     plugins = plugins,
 )
 
-/** Multi-world overload restoring a `.map` [LoadedMapPackage] (`RWRESAVE FORMAT = 3`). */
+/** Multi-world overload restoring a `.map` [LoadedMapPackage] (`RWRESAVE FORMAT = 4`). */
 fun CheckpointReader.readWorld(
     mapPackage: LoadedMapPackage,
     definitions: Map<String, UnitDefinition>,
@@ -86,7 +87,7 @@ fun CheckpointReader.readWorld(
     scriptSources = mapPackage.scripts,
 )
 
-/** Multi-world overload restoring explicit `worldId -> MapDefinition` bindings (`RWRESAVE FORMAT = 3`). */
+/** Multi-world overload restoring explicit `worldId -> MapDefinition` bindings (`RWRESAVE FORMAT = 4`). */
 fun CheckpointReader.readWorld(
     subWorldMaps: Map<String, MapDefinition>,
     defaultWorldId: String,
@@ -130,6 +131,7 @@ internal fun CheckpointReader.readWorldInternal(
         require(state.hasAdvanced)
         val savedActiveWorldId = readMultiWorldTransfersAndLocks(state)
         readAllSubWorlds(context, input, savedActiveWorldId)
+        readCustomState(state, input)
         readDynamicWorldAndScriptState(context, state, input)
         readAudio(context.soundAuthority)
         readPublication(context)

@@ -740,6 +740,7 @@ class SimulationContext internal constructor(
         scenario = normalizedScenario
         passageAdmission = PassageAdmission(normalizedScenario.unitDefinitions.values)
         steps.reset()
+        steps.current.initCustomResources(normalizedScenario)
         val teamByPlayerId = normalizedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
         val strictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         matchRules.resetCaches()

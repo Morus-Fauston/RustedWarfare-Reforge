@@ -29,7 +29,7 @@ internal object CoreUnitContentReader {
         "showRangeUIGuide", "explodeTypeOnDeath", "effectOnDeath", "hideScorchMark", "numBitsOnDeath",
         "death_sound", "death_sound_vol", "death_sound_event",
         "isUnselectable", "canNotBeDirectlyAttacked", "selfBuildRate",
-        "isPickableStartingUnit", "startFalling", "startFallingWhenStartingUnit",
+        "isPickableStartingUnit", "startFalling", "startFallingWhenStartingUnit", "tags", "defineUnitMemory",
         "exit_x", "exit_y", "exit_dirOffset", "exit_moveAwayAmount", "exit_heightOffset",
         "maxTransportingUnits", "transportUnitsRequireMovementType", "transportUnitsCanUnloadUnits",
         "transportUnitsRequireTag", "transportUnitsKeepBuiltUnits",
@@ -280,6 +280,8 @@ internal object CoreUnitContentReader {
     ): UnitDefinition {
         val reader = CoreUnitSectionReader(path, loaded, validatePath)
         val sections = reader.sections
+        val schema = CustomResourceReader.read(path, loaded)
+        if (ContentPackReadSession.current()?.nativeMod == true) CustomResourceReader.validateActionInputs(reader, schema)
 
         val id = reader.required("core", "name")
         if (!ContentPatterns.UNIT_ID_REGEX.matches(id)) {
@@ -460,6 +462,7 @@ internal object CoreUnitContentReader {
             attackMovement = attackMovement,
             authoredAirCombat = authoredAirCombat,
             isPickableStartingUnit = reader.optionalBoolean("core", "isPickableStartingUnit", false),
+            customSchema = schema,
             startFalling = reader.optionalBoolean("core", "startFalling",
                 reader.optionalBoolean("core", "startFallingWhenStartingUnit", false)),
             displayText = sections["core"]?.get("displayText"),

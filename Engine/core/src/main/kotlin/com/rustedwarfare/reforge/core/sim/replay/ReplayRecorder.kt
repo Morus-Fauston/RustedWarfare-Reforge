@@ -133,6 +133,7 @@ class ReplayRecorder(
             writeScenario(scenario)
             writeOrders(ctx)
             writeSeats(ctx.aiSession)
+            writeCustomState(ctx.currentStepState, scenario)
             writeHost(host.replaySnapshot())
         }
     }

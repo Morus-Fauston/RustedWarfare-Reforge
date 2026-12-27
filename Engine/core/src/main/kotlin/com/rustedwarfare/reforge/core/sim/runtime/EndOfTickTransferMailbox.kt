@@ -341,8 +341,13 @@ internal object EndOfTickTransferMailbox {
                 insertOrderedByUpdateKey(dstState.units, c)
                 dstState.attachedUnitIds.add(c.unitId)
             }
+            val movedOverlays = srcState.slots.attached().filterKeys { it in movedIds }
             srcState.rebuildSlots(rootScenario.players)
             dstState.rebuildSlots(rootScenario.players)
+            for ((id, overlay) in movedOverlays) {
+                overlay.remap(dstState.slots, dstState.units)
+                dstState.slots.install(dstState.units.getValue(id), overlay)
+            }
             state.dynamicRules.currentScriptBusStateOrNull()?.let { bus ->
                 bus.remapWorldAfterRebuildSlots(sourceWorldId, srcState)
                 bus.remapWorldAfterRebuildSlots(targetWorldId, dstState)

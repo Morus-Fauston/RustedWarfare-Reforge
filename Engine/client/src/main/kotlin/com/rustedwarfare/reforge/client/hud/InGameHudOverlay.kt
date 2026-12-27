@@ -720,12 +720,14 @@ internal class InGameHudOverlay(
             touchControls = touchControlsProvider(),
             chipLongPressProgress = { idx -> typeChipActors.getOrNull(idx)?.longPressProgress ?: 0f },
         )
+        val economyBottom = ResourceTopBar.draw(snap, layout, spectatorScoreboardRect, drawPrimitives,
+            batch, white, bodyFont(), colors, parentAlpha)
         modalRenderer.drawNotices(
             batch = batch,
             white = white,
             snap = snap,
             stageW = stageW,
-            startY = noticeTopYOverride ?: layout.systemBarRect.y,
+            startY = minOf(noticeTopYOverride ?: layout.systemBarRect.y, economyBottom),
             cameraFollowing = cameraFollowing,
             notices = notices,
             alpha = parentAlpha,
