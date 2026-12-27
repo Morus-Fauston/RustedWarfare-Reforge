@@ -275,131 +275,9 @@ internal class HudScreenTextOverlay {
         private const val STACK_GAP: Float = 5f
         private const val EDGE_MARGIN: Float = 14f
         private const val UNIT_OBSTACLE_PAD: Float = 4f
-        private const val MAX_CANDIDATE_CLUSTERS: Int = 20
 
-        private data class AnchorBox(
-            val x: Float,
-            val y: Float,
-            val width: Float,
-            val height: Float,
-            val pad: Float,
-        )
-
-        internal fun clusterObstaclesBounded(
-            relevantObstacles: List<Rectangle>,
-            pad: Float,
-            maxClusters: Int = MAX_CANDIDATE_CLUSTERS,
-        ): List<Rectangle> {
-            if (relevantObstacles.isEmpty()) return emptyList()
-            val clusters = ArrayList<Rectangle>(minOf(relevantObstacles.size, maxClusters + 8))
-            val mergeMargin = pad * 2f
-            for (i in relevantObstacles.indices) {
-                val src = relevantObstacles[i]
-                var merged = false
-                for (cIdx in clusters.indices) {
-                    val c = clusters[cIdx]
-                    if (src.x <= c.x + c.width + mergeMargin && src.x + src.width >= c.x - mergeMargin &&
-                        src.y <= c.y + c.height + mergeMargin && src.y + src.height >= c.y - mergeMargin
-                    ) {
-                        val nx = minOf(c.x, src.x)
-                        val ny = minOf(c.y, src.y)
-                        val nr = maxOf(c.x + c.width, src.x + src.width)
-                        val nt = maxOf(c.y + c.height, src.y + src.height)
-                        c.set(nx, ny, nr - nx, nt - ny)
-                        merged = true
-                        break
-                    }
-                }
-                if (!merged) {
-                    clusters.add(Rectangle(src))
-                }
-            }
-            while (clusters.size > maxClusters) {
-                var bestA = 0
-                var bestB = 1
-                var bestDelta = Float.POSITIVE_INFINITY
-                for (i in 0 until clusters.size) {
-                    val a = clusters[i]
-                    val areaA = a.width * a.height
-                    for (j in i + 1 until clusters.size) {
-                        val b = clusters[j]
-                        val ux = minOf(a.x, b.x)
-                        val uy = minOf(a.y, b.y)
-                        val uw = maxOf(a.x + a.width, b.x + b.width) - ux
-                        val uh = maxOf(a.y + a.height, b.y + b.height) - uy
-                        val delta = uw * uh - areaA - b.width * b.height
-                        if (delta < bestDelta) {
-                            bestDelta = delta
-                            bestA = i
-                            bestB = j
-                        }
-                    }
-                }
-                val ca = clusters[bestA]
-                val cb = clusters.removeAt(bestB)
-                val nx = minOf(ca.x, cb.x)
-                val ny = minOf(ca.y, cb.y)
-                val nr = maxOf(ca.x + ca.width, cb.x + cb.width)
-                val nt = maxOf(ca.y + ca.height, cb.y + cb.height)
-                ca.set(nx, ny, nr - nx, nt - ny)
-            }
-            return clusters
-        }
-
-        private fun buildBoundedCandidateAnchors(
-            relevantObstacles: List<Rectangle>,
-            placed: List<PlacedSlot>,
-        ): List<AnchorBox> {
-            val clusters = clusterObstaclesBounded(relevantObstacles, UNIT_OBSTACLE_PAD, MAX_CANDIDATE_CLUSTERS)
-            val anchors = ArrayList<AnchorBox>(clusters.size + placed.size)
-            for (i in clusters.indices) {
-                val c = clusters[i]
-                anchors.add(AnchorBox(c.x, c.y, c.width, c.height, UNIT_OBSTACLE_PAD))
-            }
-            for (i in placed.indices) {
-                val r = placed[i].rect
-                anchors.add(AnchorBox(r.x, r.y, r.width, r.height, STACK_GAP))
-            }
-            return anchors
-        }
-
-        private fun overlapsAnyObstacle(
-            x: Float,
-            y: Float,
-            w: Float,
-            h: Float,
-            obstacles: List<Rectangle>,
-            pad: Float,
-        ): Boolean {
-            for (i in obstacles.indices) {
-                val o = obstacles[i]
-                if (x < o.x + o.width + pad && x + w > o.x - pad &&
-                    y < o.y + o.height + pad && y + h > o.y - pad
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private fun overlapsAnyPlaced(
-            x: Float,
-            y: Float,
-            w: Float,
-            h: Float,
-            placed: List<PlacedSlot>,
-            gap: Float,
-        ): Boolean {
-            for (i in placed.indices) {
-                val r = placed[i].rect
-                if (x < r.x + r.width + gap && x + w > r.x - gap &&
-                    y < r.y + r.height + gap && y + h > r.y - gap
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
+        internal val lastSolverOpsForTest: Int
+            get() = HudTacticalBannerOverlay.lastSolverOpsForTest
 
         private fun tryAvoidBattlefieldObstacles(
             nomX: Float,
@@ -412,110 +290,21 @@ internal class HudScreenTextOverlay {
             bandTop: Float,
             obstacles: List<Rectangle>,
             placed: List<PlacedSlot>,
-        ): Rectangle? {
-            val maxX = (rightEdge - w).coerceAtLeast(leftEdge)
-            val maxY = (bandTop - h).coerceAtLeast(bandBottom)
-            val clampedNomX = nomX.coerceIn(leftEdge, maxX)
-            val clampedNomY = nomY.coerceIn(bandBottom, maxY)
-            val relevant = if (obstacles.isEmpty()) {
-                emptyList()
-            } else {
-                val filtered = ArrayList<Rectangle>(minOf(obstacles.size, 32))
-                val rx0 = leftEdge - UNIT_OBSTACLE_PAD
-                val rx1 = maxX + w + UNIT_OBSTACLE_PAD
-                val ry0 = bandBottom - UNIT_OBSTACLE_PAD
-                val ry1 = maxY + h + UNIT_OBSTACLE_PAD
-                for (i in obstacles.indices) {
-                    val o = obstacles[i]
-                    if (o.x < rx1 && o.x + o.width > rx0 && o.y < ry1 && o.y + o.height > ry0) {
-                        filtered.add(o)
-                    }
-                }
-                filtered
-            }
-            fun isClear(cx: Float, cy: Float): Boolean =
-                !overlapsAnyObstacle(cx, cy, w, h, relevant, UNIT_OBSTACLE_PAD) &&
-                    !overlapsAnyPlaced(cx, cy, w, h, placed, STACK_GAP)
-
-            if (isClear(clampedNomX, clampedNomY)) {
-                return Rectangle(clampedNomX, clampedNomY, w, h)
-            }
-
-            val anchors = buildBoundedCandidateAnchors(relevant, placed)
-
-            // 1. Prefer minimal horizontal shift within the exact same vertical clearance band.
-            var bestX = Float.NaN
-            var bestY = Float.NaN
-            var bestScore = Float.POSITIVE_INFINITY
-            fun considerSameBandX(rawCx: Float) {
-                val cx = rawCx.coerceIn(leftEdge, maxX)
-                if (!isClear(cx, clampedNomY)) return
-                val score = kotlin.math.abs(cx - clampedNomX)
-                if (score < bestScore) {
-                    bestScore = score
-                    bestX = cx
-                    bestY = clampedNomY
-                }
-            }
-            for (i in anchors.indices) {
-                val a = anchors[i]
-                considerSameBandX(a.x + a.width + a.pad + 1f)
-                considerSameBandX(a.x - a.pad - 1f - w)
-            }
-            if (bestX.isFinite()) return Rectangle(bestX, bestY, w, h)
-
-            // 2. Fallback: vertical or bounded pairwise escape across clustered obstacles & placed slots.
-            fun considerAny(rawCx: Float, rawCy: Float) {
-                val cx = rawCx.coerceIn(leftEdge, maxX)
-                val cy = rawCy.coerceIn(bandBottom, maxY)
-                if (!isClear(cx, cy)) return
-                val dx = cx - clampedNomX
-                val dy = cy - clampedNomY
-                val score = dx * dx + dy * dy
-                if (score < bestScore) {
-                    bestScore = score
-                    bestX = cx
-                    bestY = cy
-                }
-            }
-            for (i in anchors.indices) {
-                val ay = anchors[i]
-                val yBelow = ay.y - ay.pad - 1f - h
-                val yAbove = ay.y + ay.height + ay.pad + 1f
-                considerAny(clampedNomX, yBelow)
-                considerAny(clampedNomX, yAbove)
-                considerAny(leftEdge, yBelow)
-                considerAny(maxX, yBelow)
-                considerAny(leftEdge, yAbove)
-                considerAny(maxX, yAbove)
-                for (j in anchors.indices) {
-                    val ax = anchors[j]
-                    val xRight = ax.x + ax.width + ax.pad + 1f
-                    val xLeft = ax.x - ax.pad - 1f - w
-                    considerAny(xRight, yBelow)
-                    considerAny(xLeft, yBelow)
-                    considerAny(xRight, yAbove)
-                    considerAny(xLeft, yAbove)
-                }
-            }
-            if (bestX.isFinite()) return Rectangle(bestX, bestY, w, h)
-
-            // 3. Deterministic scan fallback when densely packed across multiple rows.
-            val spanX = (maxX - leftEdge).coerceAtLeast(0f)
-            val q1 = leftEdge + spanX * 0.25f
-            val q3 = leftEdge + spanX * 0.75f
-            var scanY = maxY
-            while (scanY >= bandBottom) {
-                if (isClear(clampedNomX, scanY)) return Rectangle(clampedNomX, scanY, w, h)
-                if (isClear(leftEdge, scanY)) return Rectangle(leftEdge, scanY, w, h)
-                if (isClear(maxX, scanY)) return Rectangle(maxX, scanY, w, h)
-                if (isClear(q1, scanY)) return Rectangle(q1, scanY, w, h)
-                if (isClear(q3, scanY)) return Rectangle(q3, scanY, w, h)
-                if (scanY == bandBottom) break
-                scanY = (scanY - 8f).coerceAtLeast(bandBottom)
-            }
-            return null
-        }
+        ): Rectangle? = HudTacticalBannerOverlay.solveExactObstacleFreePlacement(
+            nomX = nomX,
+            nomY = nomY,
+            w = w,
+            h = h,
+            leftEdge = leftEdge,
+            rightEdge = rightEdge,
+            bandBottom = bandBottom,
+            bandTop = bandTop,
+            obstacles = obstacles,
+            obstaclePad = UNIT_OBSTACLE_PAD,
+            placed = placed,
+            placedPad = STACK_GAP,
+            bannerScoring = false,
+        )
 
         private fun placeWithFullBandEscape(
             nomX: Float,

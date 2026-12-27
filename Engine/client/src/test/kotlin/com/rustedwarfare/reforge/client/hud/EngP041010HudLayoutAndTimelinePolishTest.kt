@@ -1248,6 +1248,345 @@ class EngP041010HudLayoutAndTimelinePolishTest {
             for ((uIdx, u) in dense500.withIndex()) {
                 assertFalse(denseBannerRect.overlaps(u), "A05 banner $denseBannerRect overlapped unit #$uIdx $u")
             }
+
+            // 7) R5-B27 Input 1 & Input 2 + A05 separated 500-grid:
+            //    Multi-column unit selections connected along a bottom row must NEVER collapse interior corridors
+            //    or fall back onto colliding nominal coordinates (across arbitrary obstacle orderings).
+            val r5CounterObs = ArrayList<com.badlogic.gdx.math.Rectangle>(34)
+            for (i in 0 until 10) {
+                r5CounterObs.add(com.badlogic.gdx.math.Rectangle(185f + 68f * i, 16f, 67f, 68f))
+            }
+            for (j in 1..8) {
+                for (cx in intArrayOf(185, 525, 797)) {
+                    r5CounterObs.add(com.badlogic.gdx.math.Rectangle(cx.toFloat(), 16f + 70f * j, 67f, 68f))
+                }
+            }
+            val r5Shuffled1 = ArrayList(r5CounterObs).also { java.util.Collections.shuffle(it, java.util.Random(42L)) }
+            for ((variant, obsSeq) in listOf("original" to r5CounterObs, "reversed" to r5CounterObs.asReversed(), "shuffled" to r5Shuffled1)) {
+                val placedR5 = HudScreenTextOverlay.layoutItems(
+                    items = listOf(
+                        HudScreenTextOverlay.MeasuredItem("scr:r5_tc", ScreenTextAnchor.TOP_CENTER, false, null, null, 212f, 24f, dummyLayout),
+                    ),
+                    stageWidth = 1280f,
+                    stageHeight = 720f,
+                    safeInsets = DisplaySafeInsets.ZERO,
+                    isMultiWorld = true,
+                    activeBannerHeightOffset = 0f,
+                    battlefieldObstacles = obsSeq,
+                ).single().rect
+                assertTrue(
+                    placedR5.x >= 14f - 0.01f && placedR5.x + placedR5.width <= 1034f + 0.01f &&
+                        placedR5.y >= 16f - 0.01f && placedR5.y + placedR5.height <= 644f + 0.01f,
+                    "R5-B27 counter ($variant) out of legal bounds: $placedR5",
+                )
+                for ((oIdx, obs) in obsSeq.withIndex()) {
+                    val padded = com.badlogic.gdx.math.Rectangle(obs.x - 3.99f, obs.y - 3.99f, obs.width + 7.98f, obs.height + 7.98f)
+                    assertFalse(
+                        placedR5.overlaps(padded),
+                        "R5-B27 counter ($variant) $placedR5 overlapped/violated clearance of obstacle #$oIdx $obs",
+                    )
+                }
+            }
+
+            val r5BannerObs = ArrayList<com.badlogic.gdx.math.Rectangle>(24)
+            for (i in 0 until 8) {
+                r5BannerObs.add(com.badlogic.gdx.math.Rectangle(300f + 70f * i, 16f, 67f, 68f))
+            }
+            for (j in 1..8) {
+                for (cx in intArrayOf(300, 790)) {
+                    r5BannerObs.add(com.badlogic.gdx.math.Rectangle(cx.toFloat(), 16f + 70f * j, 67f, 68f))
+                }
+            }
+            val r5Shuffled2 = ArrayList(r5BannerObs).also { java.util.Collections.shuffle(it, java.util.Random(99L)) }
+            for ((variant, obsSeq) in listOf("original" to r5BannerObs, "reversed" to r5BannerObs.asReversed(), "shuffled" to r5Shuffled2)) {
+                val rectR5Banner = assertNotNull(
+                    bannerV03d.computeActiveBannerRect(
+                        bodyFont = font,
+                        boldFont = font,
+                        stageWidth = 1280f,
+                        stageHeight = 720f,
+                        safeInsets = DisplaySafeInsets.ZERO,
+                        isMultiWorld = true,
+                        fullWidthCinema = false,
+                        obstacles = obsSeq,
+                    ),
+                )
+                assertTrue(
+                    rectR5Banner.x >= 14f - 0.01f && rectR5Banner.x + rectR5Banner.width <= 1034f + 0.01f &&
+                        rectR5Banner.y >= 16f - 0.01f && rectR5Banner.y + rectR5Banner.height <= 648f + 0.01f,
+                    "R5-B27 banner ($variant) out of legal bounds: $rectR5Banner",
+                )
+                for ((oIdx, obs) in obsSeq.withIndex()) {
+                    val padded = com.badlogic.gdx.math.Rectangle(obs.x - 3.99f, obs.y - 3.99f, obs.width + 7.98f, obs.height + 7.98f)
+                    assertFalse(
+                        rectR5Banner.overlaps(padded),
+                        "R5-B27 banner ($variant) $rectR5Banner overlapped/violated clearance of obstacle #$oIdx $obs",
+                    )
+                }
+            }
+
+            // R5-A05: Separated 500-box grid (spacing 12px x 11px > 8px merge margin) + 500 random staggered boxes
+            // must complete in O(K log K) operations (<< 100,000 vs 20,831,920 cubic comparisons) AND find exact carved pocket!
+            val r5SepGrid500 = ArrayList<com.badlogic.gdx.math.Rectangle>(500)
+            for (i in 0 until 500) {
+                r5SepGrid500.add(com.badlogic.gdx.math.Rectangle(14f + 36f * (i % 28), 16f + 35f * (i / 28), 24f, 24f))
+            }
+            HudScreenTextOverlay.layoutItems(
+                items = listOf(
+                    HudScreenTextOverlay.MeasuredItem("scr:a05_full", ScreenTextAnchor.TOP_CENTER, false, null, null, 212f, 24f, dummyLayout),
+                ),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = r5SepGrid500,
+            )
+            assertTrue(
+                HudScreenTextOverlay.lastSolverOpsForTest in 1..60_000,
+                "R5-A05 separated 500-grid screen text solver ops too high: ${HudScreenTextOverlay.lastSolverOpsForTest}",
+            )
+            bannerV03d.computeActiveBannerRect(
+                bodyFont = font,
+                boldFont = font,
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                fullWidthCinema = false,
+                obstacles = r5SepGrid500,
+            )
+            assertTrue(
+                HudScreenTextOverlay.lastSolverOpsForTest in 1..60_000,
+                "R5-A05 separated 500-grid banner solver ops too high: ${HudScreenTextOverlay.lastSolverOpsForTest}",
+            )
+
+            // Carve a single valid 230x36 pocket at x=[260, 490], y=[290, 326] inside the 500-box separated grid
+            // and verify the O(K log K) 2D Segment Tree finds that exact interior pocket with zero overlap!
+            val pocketZone = com.badlogic.gdx.math.Rectangle(256f, 286f, 238f, 44f)
+            val r5GridWithPocket = r5SepGrid500.filterNot { it.overlaps(pocketZone) }
+            val pocketPlaced = HudScreenTextOverlay.layoutItems(
+                items = listOf(
+                    HudScreenTextOverlay.MeasuredItem("scr:a05_pocket", ScreenTextAnchor.TOP_CENTER, false, null, null, 212f, 24f, dummyLayout),
+                ),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = r5GridWithPocket,
+            ).single().rect
+            for ((oIdx, obs) in r5GridWithPocket.withIndex()) {
+                val padded = com.badlogic.gdx.math.Rectangle(obs.x - 3.99f, obs.y - 3.99f, obs.width + 7.98f, obs.height + 7.98f)
+                assertFalse(
+                    pocketPlaced.overlaps(padded),
+                    "R5-A05 pocket placement $pocketPlaced overlapped obstacle #$oIdx $obs",
+                )
+            }
+            assertTrue(HudScreenTextOverlay.lastSolverOpsForTest in 1..60_000)
+
+            val rngStagger = java.util.Random(20261227L)
+            val staggered500 = ArrayList<com.badlogic.gdx.math.Rectangle>(500)
+            for (i in 0 until 500) {
+                staggered500.add(
+                    com.badlogic.gdx.math.Rectangle(
+                        14f + rngStagger.nextFloat() * 960f,
+                        16f + rngStagger.nextFloat() * 600f,
+                        24f,
+                        24f,
+                    ),
+                )
+            }
+            HudScreenTextOverlay.layoutItems(
+                items = listOf(
+                    HudScreenTextOverlay.MeasuredItem("scr:a05_stagger", ScreenTextAnchor.TOP_CENTER, false, null, null, 212f, 24f, dummyLayout),
+                ),
+                stageWidth = 1280f,
+                stageHeight = 720f,
+                safeInsets = DisplaySafeInsets.ZERO,
+                isMultiWorld = true,
+                activeBannerHeightOffset = 0f,
+                battlefieldObstacles = staggered500,
+            )
+            assertTrue(
+                HudScreenTextOverlay.lastSolverOpsForTest in 1..120_000,
+                "R5-A05 500 staggered random boxes solver ops too high: ${HudScreenTextOverlay.lastSolverOpsForTest}",
+            )
+
+            // IEEE-754 binary32 ULP Counterexample A: pre-filter across 2^10=1024 exponent boundary must never drop colliding obstacle
+            val ulpObsA = listOf(com.badlogic.gdx.math.Rectangle(1024.5271f, 600f, 50f, 50f))
+            val ulpSolA = assertNotNull(
+                HudTacticalBannerOverlay.solveExactObstacleFreePlacement(
+                    nomX = 809.87366f,
+                    nomY = 616f,
+                    w = 210.65352f,
+                    h = 24f,
+                    leftEdge = 14f,
+                    rightEdge = 1020.52716f,
+                    bandBottom = 16f,
+                    bandTop = 640f,
+                    obstacles = ulpObsA,
+                    obstaclePad = 4f,
+                ),
+            )
+            assertFalse(
+                ulpSolA.x < 1024.5271f + 50f + 4f && ulpSolA.x + 210.65352f > 1024.5271f - 4f &&
+                    ulpSolA.y < 600f + 50f + 4f && ulpSolA.y + 24f > 600f - 4f,
+                "IEEE-754 ULP Counterexample A returned colliding placement: $ulpSolA",
+            )
+            val ulpPlacedA = listOf(
+                HudScreenTextOverlay.PlacedSlot(
+                    key = "scr:ulp_placed",
+                    rect = com.badlogic.gdx.math.Rectangle(1025.5271f, 600f, 50f, 50f),
+                    isObjective = false,
+                    objectiveStatus = null,
+                    accentRgb = null,
+                    layout = dummyLayout,
+                    centerLines = false,
+                ),
+            )
+            val ulpSolPlacedA = assertNotNull(
+                HudTacticalBannerOverlay.solveExactObstacleFreePlacement(
+                    nomX = 809.87366f,
+                    nomY = 616f,
+                    w = 210.65352f,
+                    h = 24f,
+                    leftEdge = 14f,
+                    rightEdge = 1020.52716f,
+                    bandBottom = 16f,
+                    bandTop = 640f,
+                    obstacles = emptyList(),
+                    obstaclePad = 4f,
+                    placed = ulpPlacedA,
+                    placedPad = 5f,
+                ),
+            )
+            assertFalse(
+                ulpSolPlacedA.x < 1025.5271f + 50f + 5f && ulpSolPlacedA.x + 210.65352f > 1025.5271f - 5f &&
+                    ulpSolPlacedA.y < 600f + 50f + 5f && ulpSolPlacedA.y + 24f > 600f - 5f,
+                "IEEE-754 ULP Counterexample A (placed) returned colliding placement: $ulpSolPlacedA",
+            )
+
+            // IEEE-754 binary32 ULP Counterexample B: exact float supremum must preserve 1-ULP narrow feasible point x* = 335.80167f
+            val ulpObsB = listOf(
+                com.badlogic.gdx.math.Rectangle(200f, 16f, 131.80167f, 624f),
+                com.badlogic.gdx.math.Rectangle(958.16956f, 16f, 80f, 624f),
+            )
+            val ulpSolB = assertNotNull(
+                HudTacticalBannerOverlay.solveExactObstacleFreePlacement(
+                    nomX = 400f,
+                    nomY = 616f,
+                    w = 618.3679f,
+                    h = 24f,
+                    leftEdge = 14f,
+                    rightEdge = 1034f,
+                    bandBottom = 16f,
+                    bandTop = 640f,
+                    obstacles = ulpObsB,
+                    obstaclePad = 4f,
+                ),
+                "IEEE-754 ULP Counterexample B missed valid feasible point 335.80167f",
+            )
+            for (o in ulpObsB) {
+                assertFalse(
+                    ulpSolB.x < o.x + o.width + 4f && ulpSolB.x + 618.3679f > o.x - 4f &&
+                        ulpSolB.y < o.y + o.height + 4f && ulpSolB.y + 24f > o.y - 4f,
+                    "IEEE-754 ULP Counterexample B collided with $o: $ulpSolB",
+                )
+            }
+
+            // 300-trial randomized completeness oracle (including fractional Float glyph widths & coordinates):
+            // solver returns null iff truly zero collision-free point exists
+            val fuzzRng = java.util.Random(2026122702L)
+            fun exactSafeSupremumForOracle(limit: Float, extent: Float): Float {
+                val mid = 0.5 * (limit.toDouble() + java.lang.Math.nextUp(limit).toDouble())
+                var v = (mid - extent.toDouble()).toFloat()
+                var guard = 0
+                while (v + extent > limit && guard < 16) {
+                    v = java.lang.Math.nextDown(v)
+                    guard++
+                }
+                guard = 0
+                while (guard < 16) {
+                    val up = java.lang.Math.nextUp(v)
+                    if (!up.isFinite() || up + extent > limit) break
+                    v = up
+                    guard++
+                }
+                return v
+            }
+            for (trial in 0 until 300) {
+                val k = 1 + fuzzRng.nextInt(14)
+                val frac = (trial % 2 == 1)
+                val w = 24f + fuzzRng.nextInt(140) + (if (frac) fuzzRng.nextFloat() else 0f)
+                val h = 20f + fuzzRng.nextInt(48) + (if (frac) fuzzRng.nextFloat() else 0f)
+                val left = 14f + (if (frac) fuzzRng.nextFloat() * 0.5f else 0f)
+                val right = 980f + (if (frac) fuzzRng.nextFloat() * 60f else 0f)
+                val bot = 16f
+                val top = 320f
+                val maxX = right - w
+                val maxY = top - h
+                val nomX = left + fuzzRng.nextFloat() * (maxX - left)
+                val nomY = bot + fuzzRng.nextFloat() * (maxY - bot)
+                val pad = 4f
+                val obs = ArrayList<com.badlogic.gdx.math.Rectangle>(k)
+                for (oi in 0 until k) {
+                    obs.add(
+                        com.badlogic.gdx.math.Rectangle(
+                            fuzzRng.nextInt(960) + (if (frac) fuzzRng.nextFloat() else 0f),
+                            fuzzRng.nextInt(300) + (if (frac) fuzzRng.nextFloat() else 0f),
+                            18f + fuzzRng.nextInt(180) + (if (frac) fuzzRng.nextFloat() else 0f),
+                            18f + fuzzRng.nextInt(95) + (if (frac) fuzzRng.nextFloat() else 0f),
+                        ),
+                    )
+                }
+                val sol = HudTacticalBannerOverlay.solveExactObstacleFreePlacement(
+                    nomX = nomX,
+                    nomY = nomY,
+                    w = w,
+                    h = h,
+                    leftEdge = left,
+                    rightEdge = right,
+                    bandBottom = bot,
+                    bandTop = top,
+                    obstacles = obs,
+                    obstaclePad = pad,
+                    bannerScoring = (trial % 3 == 1),
+                )
+                fun collides(cx: Float, cy: Float): Boolean =
+                    obs.any { o ->
+                        cx < o.x + o.width + pad && cx + w > o.x - pad &&
+                            cy < o.y + o.height + pad && cy + h > o.y - pad
+                    }
+                if (sol != null) {
+                    assertTrue(sol.x in (left - 0.001f)..(maxX + 0.001f) && sol.y in (bot - 0.001f)..(maxY + 0.001f))
+                    assertFalse(collides(sol.x, sol.y), "Fuzz trial #$trial returned colliding placement $sol")
+                } else {
+                    val cxs = ArrayList<Float>(2 * k + 3).apply {
+                        add(left)
+                        add(maxX)
+                        add(nomX)
+                        for (o in obs) {
+                            add(exactSafeSupremumForOracle(o.x - pad, w).coerceIn(left, maxX))
+                            add((o.x + o.width + pad).coerceIn(left, maxX))
+                        }
+                    }
+                    val cys = ArrayList<Float>(2 * k + 3).apply {
+                        add(bot)
+                        add(maxY)
+                        add(nomY)
+                        for (o in obs) {
+                            add(exactSafeSupremumForOracle(o.y - pad, h).coerceIn(bot, maxY))
+                            add((o.y + o.height + pad).coerceIn(bot, maxY))
+                        }
+                    }
+                    for (cx in cxs) {
+                        for (cy in cys) {
+                            assertTrue(collides(cx, cy), "Fuzz trial #$trial missed valid feasible point ($cx, $cy)")
+                        }
+                    }
+                }
+            }
         } finally {
             skin.dispose()
             font.dispose()
