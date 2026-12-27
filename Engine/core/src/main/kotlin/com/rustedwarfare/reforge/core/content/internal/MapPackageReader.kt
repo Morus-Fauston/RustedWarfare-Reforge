@@ -110,8 +110,14 @@ internal object MapPackageReader {
         }
     }
 
-    private fun readFromDirectoryRoot(root: Path, manifestPath: Path): LoadedMapPackage {
-        val manifestBytes = readContainedFile(root, "map.json", manifestPath)
+    // Generated packages never resolve filenames on disk, even when a generated entry is missing.
+    internal fun readGenerated(source: Path, files: Map<String, ByteArray>): LoadedMapPackage =
+        readFromDirectoryRoot(source, source.resolve("map.json"), files)
+
+    private fun readFromDirectoryRoot(
+        root: Path, manifestPath: Path, generated: Map<String, ByteArray>? = null,
+    ): LoadedMapPackage {
+        val manifestBytes = generated?.getValue("map.json") ?: readContainedFile(root, "map.json", manifestPath)
         val manifestText = decodeUtf8(manifestBytes, manifestPath, "map.json")
         val parsed = try {
             JsonValue.readJSON(manifestText)
@@ -137,15 +143,16 @@ internal object MapPackageReader {
         val defaultWorld = requiredNonBlankString(fields["defaultWorld"], manifestPath, "map.json", "defaultWorld")
         val entryScript = fields["entryScript"]?.takeIf { !it.isNull }?.let { raw ->
             val rel = normalizeSafeSubPath(requiredNonBlankString(raw, manifestPath, "map.json", "entryScript"), manifestPath, "map.json", "entryScript")
-            resolveContainedRegularFile(root, rel, manifestPath, "map.json", "entryScript")
+            if (generated == null) resolveContainedRegularFile(root, rel, manifestPath, "map.json", "entryScript")
             rel
         }
         val mapRulesOverride = parseRulesOverride(fields["rulesOverride"], manifestPath, "map.json")
-        val previewAsset = readOptionalPreview(root, fields["preview"], manifestPath)
-        val scriptSources = MapPackageScriptScanner.collectScripts(root, manifestPath)
+        val previewAsset = if (generated != null) null else readOptionalPreview(root, fields["preview"], manifestPath)
+        val scriptSources = generated?.filterKeys { it.startsWith("scripts/") }?.mapValues { it.value.toString(Charsets.UTF_8) }
+            ?: MapPackageScriptScanner.collectScripts(root, manifestPath)
 
         val privateAssets = LinkedHashMap<String, MapPackageBinaryAsset>()
-        val (tilesetSpecs, tilesetDefinitions) = parseTilesets(root, fields["tilesets"], manifestPath, privateAssets)
+        val (tilesetSpecs, tilesetDefinitions) = parseTilesets(root, fields["tilesets"], manifestPath, privateAssets, generated)
 
         val worldsVal = fields["worlds"]
             ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifestPath, "map.json", "worlds", reason = "Missing worlds array")
@@ -186,13 +193,13 @@ internal object MapPackageReader {
             val backgroundColor = wFields["backgroundColor"]?.takeIf { !it.isNull }
                 ?.let { requiredNonBlankString(it, manifestPath, section, "backgroundColor") }
 
-            val tilesPath = resolveContainedRegularFile(root, tilesFile, manifestPath, section, "tilesFile")
-            val tilesBytes = readContainedFile(root, tilesFile, tilesPath)
+            val tilesPath = if (generated != null) root.resolve(tilesFile) else resolveContainedRegularFile(root, tilesFile, manifestPath, section, "tilesFile")
+            val tilesBytes = generated?.getValue(tilesFile) ?: readContainedFile(root, tilesFile, tilesPath)
             val decodedTiles = TilesBinCodec.decode(tilesBytes, tilesPath, width, height, tilesetDefinitions)
 
             val objects = if (objectsFile != null) {
-                val objPath = resolveContainedRegularFile(root, objectsFile, manifestPath, section, "objectsFile")
-                val objBytes = readContainedFile(root, objectsFile, objPath)
+                val objPath = if (generated != null) root.resolve(objectsFile) else resolveContainedRegularFile(root, objectsFile, manifestPath, section, "objectsFile")
+                val objBytes = generated?.getValue(objectsFile) ?: readContainedFile(root, objectsFile, objPath)
                 MapObjectReader.read(objBytes, objPath)
             } else {
                 emptyList()
@@ -326,7 +333,11 @@ internal object MapPackageReader {
             cliffCells[i] = (sem and TilesBinCodec.SEM_CLIFF_CELL) != 0
         }
 
-        val spawnUnits = MapObjectReader.extractStartingUnits(objects, width, height, tileSize, tileSize)
+        val spawnObjects = objects.map {
+            if (it.kind != MapObjectKind.UNIT) it
+            else MapObjectDefinition(it.uid, it.name, MapObjectKind.SPAWN, it.tags, it.shape, it.props)
+        }
+        val spawnUnits = MapObjectReader.extractStartingUnits(spawnObjects, width, height, tileSize, tileSize)
         return MapDefinition(
             widthTiles = width,
             heightTiles = height,
@@ -365,6 +376,7 @@ internal object MapPackageReader {
         raw: JsonValue?,
         manifestPath: Path,
         privateAssets: MutableMap<String, MapPackageBinaryAsset>,
+        generated: Map<String, ByteArray>?,
     ): Pair<List<MapPackageTilesetSpec>, List<TileSetDefinition>> {
         if (raw == null || raw.isNull) return emptyList<MapPackageTilesetSpec>() to emptyList()
         if (!raw.isArray) reject(ContentErrorCode.MALFORMED_SYNTAX, manifestPath, "map.json", "tilesets", reason = "Expected tilesets array")
@@ -419,8 +431,8 @@ internal object MapPackageReader {
                 if (!rel.endsWith(".png", ignoreCase = true)) {
                     reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifestPath, section, "image", rel, "Private tileset image must be a .png file")
                 }
-                val file = resolveContainedRegularFile(root, rel, manifestPath, section, "image")
-                val pngBytes = readContainedFile(root, rel, file, maxBytes = MAX_PRIVATE_PNG_BYTES)
+                val file = if (generated != null) root.resolve(rel) else resolveContainedRegularFile(root, rel, manifestPath, section, "image")
+                val pngBytes = generated?.getValue(rel) ?: readContainedFile(root, rel, file, maxBytes = MAX_PRIVATE_PNG_BYTES)
                 val (w, h) = readPngDimensions(pngBytes, manifestPath, section, rel)
                 val availCols = computeGridExtent(w, tileWidth, margin, spacing, manifestPath, section, "width", rel)
                 val availRows = computeGridExtent(h, tileHeight, margin, spacing, manifestPath, section, "height", rel)

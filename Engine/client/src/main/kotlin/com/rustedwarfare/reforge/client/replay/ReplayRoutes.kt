@@ -92,7 +92,13 @@ private object ReplayMapDigestCache {
         val loadedFromDisk = runCatching {
             (ContentLoader.loadMap(key.normalizedPath, fallbackRoots) as? ContentResult.Success)?.value
         }.getOrNull() ?: return false
-        val digest = runCatching { ReplayHeader.terrainHashOf(loadedFromDisk) }.getOrNull() ?: return false
+        val digest = runCatching {
+            if (loadedFromDisk.scriptSources.isEmpty()) ReplayHeader.terrainHashOf(loadedFromDisk)
+            else {
+                val source = ContentLoader.loadMapPackage(key.normalizedPath, fallbackRoots) as? ContentResult.Success ?: return false
+                ReplayHeader.terrainHashOf(source.value)
+            }
+        }.getOrNull() ?: return false
         synchronized(lock) { tmxTerrainHashes[key] = digest }
         return digest == header.terrainHash
     }
@@ -168,7 +174,7 @@ internal fun SandboxConfiguration.forReplay(
     val local = maps.firstOrNull(::candidate)
         ?: OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null).firstOrNull(::candidate)
         ?: OutGameMapCatalog.entries(MapPickerFilter.ALL, null, null).firstOrNull(::candidate)
-    val embeddedPkg = if (local == null && id.mapId.startsWith("map:")) tape.embeddedMapPackage() else null
+    val embeddedPkg = if (local == null && (id.mapId.startsWith("map:") || id.mapId.startsWith("tmx:"))) tape.embeddedMapPackage() else null
     val embedded = if (local == null && embeddedPkg == null && (id.mapId.startsWith("tmx:") || id.mapId.startsWith("map:"))) {
         tape.embeddedMap()
     } else null

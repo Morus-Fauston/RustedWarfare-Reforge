@@ -215,19 +215,19 @@ object ContentLoader {
     fun loadUnitVariantWithSources(path: Path): ContentResult<LoadedUnitContent> =
         load(path, IniReader::readWithSources)
 
-    fun loadMapPackage(path: Path): ContentResult<LoadedMapPackage> =
-        load(path) { MapPackageReader.read(it) }
+    private fun inMemory(source: Path, map: MapDefinition, roots: List<Path>): LoadedMapPackage = try {
+        MapPackageTranspiler.inMemory(source, map, roots)
+    } catch (e: IllegalArgumentException) {
+        reject(ContentErrorCode.UNSUPPORTED_FEATURE, source, "map", reason = e.message ?: "Unsupported map")
+    }
 
-    fun loadMap(mapPath: Path): ContentResult<MapDefinition> =
-        load(mapPath) { absolute ->
-            when {
-                MapPackageReader.isMapPackagePath(absolute) ->
-                    MapPackageReader.read(absolute).defaultSubWorld.map
-                absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
-                    TmjReader.read(absolute)
-                else -> TmxReader.read(absolute)
-            }
+    fun loadMapPackage(path: Path, roots: List<Path> = emptyList()): ContentResult<LoadedMapPackage> =
+        load(path) {
+            if (it.fileName.toString().endsWith(".tmx", true)) inMemory(it, TmxReader.read(it, roots), roots)
+            else MapPackageReader.read(it)
         }
+
+    fun loadMap(mapPath: Path): ContentResult<MapDefinition> = loadMap(mapPath, emptyList())
 
     fun loadMap(mapPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
         load(mapPath) { absolute ->
@@ -236,7 +236,11 @@ object ContentLoader {
                     MapPackageReader.read(absolute).defaultSubWorld.map
                 absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
                     TmjReader.read(absolute, tilesetFallbackRoots)
-                else -> TmxReader.read(absolute, tilesetFallbackRoots)
+                else -> {
+                    val raw = TmxReader.read(absolute, tilesetFallbackRoots)
+                    if (raw.mapObjects.isEmpty() && raw.scriptSources.isEmpty()) raw
+                    else inMemory(absolute, raw, tilesetFallbackRoots).defaultSubWorld.map
+                }
             }
         }
 

@@ -128,6 +128,11 @@ object WorldPrimitiveParser {
         var limit: Int? = null
         var refX: Double? = null
         var refY: Double? = null
+        val filters = mutableListOf<String>()
+        var ally: String? = null
+        var enemy: String? = null
+        var teamTag: String? = null
+        var tech: Int? = null
         val seenSingle = HashSet<String>()
 
         for (rawPart in body.split(',')) {
@@ -139,6 +144,11 @@ object WorldPrimitiveParser {
             val value = part.substring(eq + 1).trim()
             if (value.isEmpty()) return null to "invalid-selector"
             when (key) {
+                "filter" -> if (value in FILTERS) filters += value else return null to "invalid-filter"
+                "tech" -> tech = value.toIntOrNull() ?: return null to "invalid-tech"
+                "ally" -> ally = value.takeIf { isValidOwnerToken(it) } ?: return null to "invalid-owner-id"
+                "enemy" -> enemy = value.takeIf { isValidOwnerToken(it) } ?: return null to "invalid-owner-id"
+                "team_tag" -> teamTag = value.takeIf(TAG_NAME::matches) ?: return null to "invalid-tag"
                 "world" -> {
                     if (!seenSingle.add(key)) return null to "duplicate-selector-key"
                     if (value != "*" && !OBJECT_NAME.matches(value)) return null to "invalid-world-id"
@@ -192,6 +202,7 @@ object WorldPrimitiveParser {
             }
         }
         if ((refX == null) != (refY == null)) return null to "invalid-selector"
+        if (teamTag != null && (owner == null || body.count { it == ',' } != 1)) return null to "invalid-selector"
         val refPos = if (refX != null && refY != null) Position(refX, refY) else null
         return EntitySelector(
             worldId = worldId,
@@ -202,6 +213,7 @@ object WorldPrimitiveParser {
             sort = sort,
             limit = limit,
             referencePosition = refPos,
+            filters = filters, tech = tech, enemy = enemy, ally = ally, teamTag = teamTag,
         ) to null
     }
 
@@ -251,6 +263,11 @@ object WorldPrimitiveParser {
         val owner = tokens[1].text
         if (!IDENTIFIER.matches(owner)) return WorldPrimitiveParseResult.Rejected("invalid-owner-id", tokens[1].startIndex + 1)
         val amount = tokens[2].text
+        if (amount.startsWith("set=")) {
+            val balance = amount.substringAfter('=').toLongOrNull()?.takeIf { it >= 0 }
+                ?: return WorldPrimitiveParseResult.Rejected("invalid-balance", tokens[2].startIndex + 1)
+            return WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.Credits(owner, balance, absolute = true))
+        }
         if (!SIGNED_INTEGER.matches(amount)) {
             return WorldPrimitiveParseResult.Rejected("invalid-signed-integer", tokens[2].startIndex + 1)
         }
@@ -301,6 +318,7 @@ object WorldPrimitiveParser {
         val owner = NeutralSeats.normalizeOwnerId(rawOwner)
 
         var heading = 0.0
+        var height = 0.0
         var state = SandboxInitialState.READY
         var hpRatio: Double? = null
         val tags = ArrayList<String>()
@@ -314,6 +332,7 @@ object WorldPrimitiveParser {
             if (key !in SPAWN_OPTION_KEYS) return reject("unknown-field", at(index))
             if (key != "tag" && !seen.add(key)) return reject("duplicate-field", at(index))
             when (key) {
+                "height" -> height = parseFiniteDouble(value) ?: return reject("invalid-number", at(index))
                 "heading" -> heading = parseFiniteDouble(value) ?: return reject("invalid-number", at(index))
                 "state" -> state = when (value) {
                     "ready" -> SandboxInitialState.READY
@@ -343,7 +362,7 @@ object WorldPrimitiveParser {
                 typeId = typeId,
                 placement = placement,
                 ownerPlayerId = owner,
-                heading = heading,
+                heading = heading, height = height,
                 state = state,
                 hpRatio = hpRatio,
                 tags = tags.toList(),
@@ -427,12 +446,18 @@ object WorldPrimitiveParser {
             "remove" -> false
             else -> return WorldPrimitiveParseResult.Rejected("invalid-tag-operation", tokens[1].startIndex + 1)
         }
-        val (target, err) = parseTargetSpec(tokens[2].text)
-        if (target == null) return WorldPrimitiveParseResult.Rejected(err ?: "invalid-unit-id", tokens[2].startIndex + 1)
         val tagName = tokens[3].text
         if (!TAG_NAME.matches(tagName)) {
             return WorldPrimitiveParseResult.Rejected("invalid-tag", tokens[3].startIndex + 1)
         }
+        val raw = tokens[2].text
+        if (raw.startsWith("player=")) {
+            val player = raw.substringAfter('=')
+            if (!IDENTIFIER.matches(player)) return WorldPrimitiveParseResult.Rejected("invalid-owner-id", tokens[2].startIndex + 1)
+            return WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.TeamTag(player, tagName.lowercase(), add))
+        }
+        val (target, err) = parseTargetSpec(raw)
+        if (target == null) return WorldPrimitiveParseResult.Rejected(err ?: "invalid-unit-id", tokens[2].startIndex + 1)
         return WorldPrimitiveParseResult.Parsed(WorldPrimitiveCommand.Tag(add, target, tagName))
     }
 
@@ -645,5 +670,9 @@ object WorldPrimitiveParser {
     private fun isValidOwnerToken(value: String): Boolean =
         value == NeutralSeats.PASSIVE_ALIAS || value == NeutralSeats.HOSTILE_ALIAS || IDENTIFIER.matches(value)
 
-    private val SPAWN_OPTION_KEYS = setOf("heading", "state", "hp_ratio", "tag", "neutral_group")
+    private val FILTERS = setOf(
+        "building", "main", "base", "command", "complete", "builder", "idle", "empty", "resource", "air",
+        "armed", "antiair", "queued", "unqueued",
+    )
+    private val SPAWN_OPTION_KEYS = setOf("height", "heading", "state", "hp_ratio", "tag", "neutral_group")
 }

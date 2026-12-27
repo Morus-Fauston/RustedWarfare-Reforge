@@ -18,6 +18,19 @@ import com.rustedwarfare.reforge.core.sim.tactics.AuthoritativeOrderBridge
  * `tile set`, `camera`, `msg`, `objective`, `outcome`), keeping [WorldPrimitives] compact.
  */
 internal object WorldPrimitivesAdvanced {
+    fun executeTeamTag(
+        context: SimulationContext, command: WorldPrimitiveCommand.TeamTag, stepIndex: Long,
+    ): WorldPrimitiveReceipt {
+        if (context.rootScenario?.players?.none { it.playerId == command.playerId } != false) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "unknown-owner")
+        }
+        val state = context.currentStepState
+        val bus = state.modBus ?: com.rustedwarfare.reforge.core.sim.runtime.ModEventActionBus().also { state.modBus = it }
+        val tags = bus.teamTags.getOrPut(command.playerId) { sortedSetOf() }
+        if (command.add) tags.add(command.tag) else tags.remove(command.tag)
+        return WorldPrimitiveReceipt(SandboxCommandStatus.APPLIED, command, stepIndex)
+    }
+
     fun executeOrder(
         context: SimulationContext,
         command: WorldPrimitiveCommand.Order,

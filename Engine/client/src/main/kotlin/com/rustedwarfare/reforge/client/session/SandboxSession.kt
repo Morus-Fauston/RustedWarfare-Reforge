@@ -49,7 +49,8 @@ class SandboxSession(
     internal val scenario: Scenario = playback?.scenario ?: restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
         nukesEnabled = options.nukesEnabled,
-        matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
+        matchRulesContract = if ("missionWin" in scenario.map.mapProperties) scenario.matchRulesContract
+            else options.matchRulesContract ?: scenario.matchRulesContract,
     )
     private val liveCommandHost: OfflineSandboxHost? = if (replayController != null) null else restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
         this.scenario,

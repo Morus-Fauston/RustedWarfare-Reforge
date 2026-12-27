@@ -143,6 +143,7 @@
       "com.rustedwarfare.reforge.core.sim.SimulationKernelWarmupTest",
       "com.rustedwarfare.reforge.core.sim.StalledMovePlanningTest",
       "com.rustedwarfare.reforge.core.sim.StepMovePlanningTest",
+      "com.rustedwarfare.reforge.core.content.LegacyTmxTest",
       "com.rustedwarfare.reforge.core.sim.MonolithLineCountGuardTest",
       "com.rustedwarfare.reforge.core.sim.UiP008004FogGhostAndEraseDestroyedTest",
       "com.rustedwarfare.reforge.core.sim.UiP008008UnderConstructionSightTest",

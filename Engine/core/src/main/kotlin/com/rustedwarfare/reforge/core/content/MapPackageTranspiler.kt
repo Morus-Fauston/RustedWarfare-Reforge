@@ -79,6 +79,29 @@ object MapPackageTranspiler {
             lowerName.endsWith(".tmj") -> TmjReader.read(normSource, options.tilesetFallbackRoots)
             else -> error("Unsupported map source extension (expected .tmx or .tmj): $sourceName")
         }
+        val (packageId, title, worldId, files) = generate(sourceName, loaded, options)
+        if (loaded.scriptSources.isNotEmpty()) {
+            com.rustedwarfare.reforge.core.content.internal.MapPackageReader.readGenerated(normSource, files)
+        }
+        // 6. Emit DIRECTORY or deterministic ZIP
+        val normOutput = outputPath.toAbsolutePath().normalize()
+        val sha256 = when (format) {
+            MapPackageOutputFormat.DIRECTORY -> writeDirectory(normOutput, files)
+            MapPackageOutputFormat.ZIP -> writeDeterministicZip(normOutput, files)
+        }
+        return MapTranspileResult(normOutput, format, packageId, title, worldId, sha256)
+    }
+
+    internal fun inMemory(source: Path, loaded: MapDefinition, roots: List<Path>): LoadedMapPackage {
+        val files = generate(source.fileName.toString(), loaded, MapTranspileOptions(tilesetFallbackRoots = roots)).files
+        return com.rustedwarfare.reforge.core.content.internal.MapPackageReader.readGenerated(source, files)
+    }
+
+    private data class Generated(
+        val id: String, val title: String, val world: String, val files: Map<String, ByteArray>,
+    )
+
+    private fun generate(sourceName: String, loaded: MapDefinition, options: MapTranspileOptions): Generated {
         val stem = sourceName.substringBeforeLast('.')
         val slug = stem.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "map" }
         val packageId = options.packageId?.trim()?.takeIf { it.isNotEmpty() } ?: "local:$slug"
@@ -123,6 +146,7 @@ object MapPackageTranspiler {
                     require(!Files.isSymbolicLink(absImg) && Files.isRegularFile(absImg, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                         "Tileset image must be an ordinary non-symlink file: $absImg"
                     }
+                    require(Files.size(absImg) <= 16L * 1024 * 1024) { "Private map image exceeds 16 MiB" }
                     files[rel] = Files.readAllBytes(absImg)
                     rel
                 }
@@ -158,6 +182,8 @@ object MapPackageTranspiler {
         val objectsRel = "worlds/$worldId/objects.json"
         files[objectsRel] = buildObjectsJson(loaded).toByteArray(Charsets.UTF_8)
 
+        for ((path, source) in loaded.scriptSources) files[path] = source.toByteArray(Charsets.UTF_8)
+
         // 4. Optional preview.png (validate non-symlink, <= 4 MiB, PNG IHDR 1..1024x1024)
         val previewRel = options.previewPngPath?.let { p ->
             val absPreview = p.toAbsolutePath().normalize()
@@ -189,13 +215,8 @@ object MapPackageTranspiler {
         )
         files["map.json"] = manifestJson.toByteArray(Charsets.UTF_8)
 
-        // 6. Emit DIRECTORY or deterministic ZIP
-        val normOutput = outputPath.toAbsolutePath().normalize()
-        val sha256 = when (format) {
-            MapPackageOutputFormat.DIRECTORY -> writeDirectory(normOutput, files)
-            MapPackageOutputFormat.ZIP -> writeDeterministicZip(normOutput, files)
-        }
-        return MapTranspileResult(normOutput, format, packageId, title, worldId, sha256)
+        assertSafeRelativeKeys(files)
+        return Generated(packageId, title, worldId, files)
     }
 
     private fun isUnderAnyFallbackRoot(imagePath: Path, roots: List<Path>): Boolean {
@@ -304,6 +325,17 @@ object MapPackageTranspiler {
                 obj.add("tags", tagsArr)
             }
             obj.add("shape", serializeShape(existing.shape))
+            if (existing.props.isNotEmpty()) {
+                val props = JsonObject()
+                for ((name, value) in existing.props) {
+                    when (value) {
+                        is MapObjectPropValue.StringValue -> props.add(name, value.value)
+                        is MapObjectPropValue.BooleanValue -> props.add(name, value.value)
+                        else -> error("Unsupported generated property: $name")
+                    }
+                }
+                obj.add("props", props)
+            }
             arr.add(obj)
         }
 
@@ -375,6 +407,7 @@ object MapPackageTranspiler {
         dependencies.forEach { depsArr.add(it) }
         root.add("dependencies", depsArr)
         root.add("defaultWorld", worldId)
+        if (loaded.scriptSources.isNotEmpty()) root.add("entryScript", "scripts/main.rwcmd")
         previewRel?.let { root.add("preview", it) }
 
         val mergedRules = sortedMapOf<String, String>()

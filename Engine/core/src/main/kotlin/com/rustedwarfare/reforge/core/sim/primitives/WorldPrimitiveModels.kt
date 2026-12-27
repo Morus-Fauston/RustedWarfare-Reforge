@@ -42,6 +42,11 @@ data class EntitySelector(
     val sort: SelectorSort = SelectorSort.BIRTH,
     val limit: Int? = null,
     val referencePosition: Position? = null,
+    val filters: List<String> = emptyList(),
+    val enemy: String? = null,
+    val ally: String? = null,
+    val tech: Int? = null,
+    val teamTag: String? = null,
 )
 
 /** Unified target specification accepting either a direct unit ID or an `@e[...]` selector. */
@@ -63,7 +68,8 @@ sealed interface SpawnPlacement {
  */
 sealed interface WorldPrimitiveCommand {
     data object Help : WorldPrimitiveCommand
-    data class Credits(val playerId: String, val amount: Long) : WorldPrimitiveCommand
+    data class TeamTag(val playerId: String, val tag: String, val add: Boolean) : WorldPrimitiveCommand
+    data class Credits(val playerId: String, val amount: Long, val absolute: Boolean = false) : WorldPrimitiveCommand
 
     data class Spawn(
         val typeId: String,
@@ -74,6 +80,7 @@ sealed interface WorldPrimitiveCommand {
         val hpRatio: Double? = null,
         val tags: List<String> = emptyList(),
         val neutralGroup: String? = null,
+        val height: Double = 0.0,
     ) : WorldPrimitiveCommand
 
     data class SpawnBatch(val legacy: SandboxCommand.SpawnBatch) : WorldPrimitiveCommand

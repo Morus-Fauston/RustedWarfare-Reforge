@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
 internal val uiStringTableEn: Map<String, String> = mapOf(
+    "mission.defaultWaves" to "survivalWaves default waves are unsupported. Choose a map with explicit spawns.",
+    "mission.firstSeat" to "Select seat 1 for the local player on a mission map.",
     "import.button" to "Import file…",
     "import.wait" to "Checking file…",
     "import.failed" to "Import failed. Invalid, oversized or unsupported file.",
@@ -74,7 +76,7 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "lobby.win.standard" to "Standard",
     "lobby.win.elimination" to "Elimination",
     "lobby.win.sandbox" to "Sandbox",
-    "lobby.win.objectivesFallbackNotice" to "Objective victory is not supported yet; mapped to Standard",
+    "lobby.win.objectivesFallbackNotice" to "Mission scripts decide objective victory. Maps without scripts use standard rules.",
     "lobby.fog" to "Fog of War",
     "lobby.fog.none" to "No Fog",
     "lobby.fog.basic" to "Revealed Terrain",

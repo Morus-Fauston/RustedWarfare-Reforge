@@ -245,7 +245,13 @@ internal object OutGameMapCatalog {
         val roots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original)
         return snapshot.mapNotNull { (id, path) ->
             checkScan(cancelled)
-            val map = (PickerIo.load(path, roots) as? ContentResult.Success)?.value ?: return@mapNotNull null
+            val map = when (val result = PickerIo.load(path, roots)) {
+                is ContentResult.Success -> result.value
+                is ContentResult.Failure -> {
+                    if (MissionMapNotice.waveError(result.error)) MissionMapNotice.rejectedEntry = path.fileName.toString()
+                    return@mapNotNull null
+                }
+            }
             entryFromCustomTmx(path, path.fileName.toString().dropLast(4), map).copy(id = id)
         }
     }
@@ -601,7 +607,10 @@ internal object OutGameMapCatalog {
             }
             val loaded = when (val res = PickerIo.load(normPath, fallbackRoots)) {
                 is ContentResult.Success -> res.value
-                is ContentResult.Failure -> continue
+                is ContentResult.Failure -> {
+                    if (MissionMapNotice.waveError(res.error)) MissionMapNotice.rejectedEntry = normPath.fileName.toString()
+                    continue
+                }
             }
             val spawns = extractNormalizedSpawns(loaded, meta.playerCountHint)
             val maxP = (meta.playerCountHint ?: spawns.size).coerceIn(2, 10)
@@ -680,6 +689,7 @@ internal object OutGameMapCatalog {
                 cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
             }
             val fallbackRoots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(key.originalDir)
+            MissionMapNotice.rejectedEntry = null
             val discovered = ArrayList<MapPickerEntry>()
 
             val hasOriginalSkirmish = resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->

@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 internal val uiStringTableZh: Map<String, String> = mapOf(
+    "mission.defaultWaves" to "survivalWaves 默认生存波次暂不支持，请使用显式刷兵地图",
+    "mission.firstSeat" to "任务地图需要本地玩家使用第 1 席。",
     "import.button" to "导入文件…",
     "import.wait" to "正在检查文件…",
     "import.failed" to "导入失败，文件损坏、超限或不受支持",
@@ -73,7 +75,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "lobby.win.standard" to "标准",
     "lobby.win.elimination" to "全歼",
     "lobby.win.sandbox" to "无胜负",
-    "lobby.win.objectivesFallbackNotice" to "当前地图的目标类胜负条件暂未支持，已映射为标准模式",
+    "lobby.win.objectivesFallbackNotice" to "任务脚本决定目标胜负。无脚本地图使用标准规则。",
     "lobby.fog" to "战争迷雾",
     "lobby.fog.none" to "无迷雾",
     "lobby.fog.basic" to "地形全明",

@@ -47,6 +47,17 @@ internal fun managedFiles(root: Path, vararg suffixes: String): List<Path> {
     }
 }
 
+/** The file worker and directory scanner publish only the rejected filename, never a host path. */
+internal object MissionMapNotice {
+    @Volatile var rejectedImport: String? = null
+    @Volatile var rejectedEntry: String? = null
+
+    fun waveError(error: ContentError): Boolean =
+        error.code == ContentErrorCode.UNSUPPORTED_FEATURE && error.field == "survivalWaves"
+
+    fun current(): String? = (rejectedImport ?: rejectedEntry)?.let { UiStrings.get("mission.defaultWaves") + " · " + it }
+}
+
 internal class DuplicatePack : IllegalArgumentException()
 
 internal class ManagedFileImport(
@@ -221,6 +232,7 @@ internal class ManagedFileImport(
     }.getOrNull()
 
     private fun map(source: ExternalDocument, payload: Path): ManagedFile {
+        MissionMapNotice.rejectedImport = null
         val stem = source.name.dropLast(4)
         ManagedArchive.checkName(stem)
         val file = payload.resolve("$stem.tmx")
@@ -232,6 +244,10 @@ internal class ManagedFileImport(
             require(size.width <= 1024 && size.height <= 1024)
         }
         val loaded = ContentLoader.loadMap(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))
+        if (loaded is ContentResult.Failure) {
+            if (MissionMapNotice.waveError(loaded.error)) MissionMapNotice.rejectedImport = file.fileName.toString()
+            error(loaded.error.describe())
+        }
         require(loaded is ContentResult.Success)
         return ManagedFile(ManagedKind.MAP, file, map = loaded.value)
     }

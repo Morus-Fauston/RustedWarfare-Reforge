@@ -2,6 +2,9 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.outgame.SeatPersonality
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.script.RwcmdCompiler
+import com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult
+import com.rustedwarfare.reforge.core.sim.script.ScriptWorldCatalog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
@@ -33,65 +36,8 @@ internal object TmxSkirmishScenarioBuilder {
         val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
     )
 
-    private val originalUnitAliases: Map<String, String> = mapOf(
-        "commandcenter" to "commandCenter",
-        "builder" to "builder",
-        "tank" to "c_tank",
-        "c_tank" to "c_tank",
-        "turret" to "c_turret_t1",
-        "turret_t1" to "c_turret_t1",
-        "c_turret_t1" to "c_turret_t1",
-        "turret_artillery" to "c_turret_t1_artillery",
-        "turret_t2" to "c_turret_t2_gun",
-        "laserdefence" to "laserDefence",
-        "laserdefense" to "laserDefence",
-        "repairbay" to "repairbay",
-        "extractor" to "extractorT1",
-        "extractort1" to "extractorT1",
-        "extractort2" to "extractorT2",
-        "extractort3" to "extractorT3",
-        "fabricator" to "fabricatorT1",
-        "fabricatort1" to "fabricatorT1",
-        "fabricatort2" to "fabricatorT2",
-        "fabricatort3" to "fabricatorT3",
-        "landfactory" to "landFactory",
-        "airfactory" to "airFactory",
-        "airfactoryt2" to "airFactoryT2",
-        "seafactory" to "seaFactory",
-        "seafactoryt2" to "seaFactoryT2",
-        "mechfactory" to "mechFactory",
-        "mechfactoryt2" to "mechFactoryT2",
-        "experimentallandfactory" to "experimentalLandFactory",
-        "hovertank" to "hoverTank",
-        "helicopter" to "helicopter",
-        "amphibiousjet" to "amphibiousJet",
-        "dropship" to "dropship",
-        "hovercraft" to "hovercraft",
-        "gunboat" to "gunboat",
-        "battleship" to "heavyBattleship",
-        "heavybattleship" to "heavyBattleship",
-        "attacksubmarine" to "attackSubmarine",
-        "modularspider" to "modularSpider",
-        "experimentalspider" to "modularSpider",
-        "bomber" to "bomber",
-        "aabeamgunship" to "aaBeamGunship",
-        "mechbunker" to "mechBunker",
-        "mechengineer" to "mechEngineer",
-        "mechflame" to "mechFlame",
-        "heavymech" to "mechHeavyMissile",
-        "scoutbot" to "robotCrab",
-        "nautilussubmarine" to "nautilusSubmarine",
-        "nukelauncher" to "nukeLauncherC",
-        "antinukelauncher" to "antiNukeLauncherC",
-    )
-
-    fun resolveUnitTypeId(rawName: String, definitions: Map<String, UnitDefinition>): String? {
-        if (rawName in definitions) return rawName
-        val lower = rawName.trim().lowercase()
-        originalUnitAliases[lower]?.takeIf { it in definitions }?.let { return it }
-        definitions.keys.firstOrNull { it.equals(rawName.trim(), ignoreCase = true) }?.let { return it }
-        return null
-    }
+    fun resolveUnitTypeId(rawName: String, definitions: Map<String, UnitDefinition>): String? =
+        com.rustedwarfare.reforge.core.content.MapUnitNames.resolve(rawName, definitions.keys)
 
     fun tilesetFallbackRoots(originalDirectory: Path?): List<Path> {
         val roots = mutableListOf<Path>()
@@ -172,6 +118,42 @@ internal object TmxSkirmishScenarioBuilder {
         displayNameOverride: String? = null,
         launchConfig: SkirmishLaunchConfig? = null,
     ): BuiltSkirmishScenario {
+        val built = prepare(mapPath, map, definitions, displayNameOverride, launchConfig)
+        if (map.mapProperties["missionObjects"] != "true") return built
+        val rules = map.mapProperties
+        val base = built.scenario
+        val players = base.players.associateByTo(linkedMapOf()) { it.playerId }
+        for (key in rules.keys) {
+            if (!key.startsWith("seat.") || !key.endsWith(".present")) continue
+            val pid = key.split('.')[1]
+            val old = players[pid] ?: Player(pid, PlayerControl.NONE, if (pid == "neutral") pid else "team-${pid.drop(1)}")
+            val ally = rules["seat.$pid.ally"]
+            players[pid] = if (ally == null) old else old.copy(teamId = "team-$ally")
+        }
+        val balances = players.keys.associateWith { pid ->
+            rules["seat.$pid.credits"]?.toLong() ?: base.economyContract?.initialBalances?.get(pid) ?: DEFAULT_STARTING_CREDITS
+        }
+        val entry = "scripts/main.rwcmd".takeIf { it in map.scriptSources }
+        val program = entry?.let {
+            val world = ScriptWorldCatalog("main", mapOf("main" to map.mapObjects))
+            when (val result = RwcmdCompiler.compile(it, map.scriptSources, world)) {
+                is ScriptCompileResult.Ok -> result.program
+                is ScriptCompileResult.Err -> error(result.errors.first().message)
+            }
+        }
+        val matchRules = if ("missionWin" in rules) {
+            MatchRulesContract(MatchWinMode.SANDBOX, base.matchRulesContract?.incomeMultiplier ?: 1f)
+        } else base.matchRulesContract
+        return built.copy(scenario = base.copy(
+            players = players.values.toList(), economyContract = EconomyContract(balances), matchRulesContract = matchRules,
+            compiledScript = program, scriptSources = map.scriptSources, scriptEntry = entry,
+        ))
+    }
+
+    private fun prepare(
+        mapPath: Path, map: MapDefinition, definitions: Map<String, UnitDefinition>,
+        displayNameOverride: String?, launchConfig: SkirmishLaunchConfig?,
+    ): BuiltSkirmishScenario {
         if (launchConfig != null) {
             return buildConfiguredSkirmishFromMap(mapPath, map, definitions, displayNameOverride, launchConfig)
         }
@@ -209,6 +191,7 @@ internal object TmxSkirmishScenarioBuilder {
 
         val searchRadius = maxOf(16, maxOf(map.widthTiles, map.heightTiles) / 3)
         // Place all buildings before mobile units so BuildingTerrain.initial never sees a mobile unit inside a later building footprint.
+        val orientations = orientations(map)
         val orderedDeclared = map.startingUnits.sortedBy { declared ->
             val resolved = resolveUnitTypeId(declared.unitType, definitions)
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
@@ -244,14 +227,14 @@ internal object TmxSkirmishScenarioBuilder {
                 val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, position, building.footprint, building.anchor)
                 if (geom.withinMap) occupiedBuildingCells.addAll(geom.cells)
             }
-            spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, 0.0))
+            spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, orientations[declared] ?: 0.0))
         }
 
         // Ensure p1 has at least one unit (fallback commandCenter + builder if map had none for p1 or none at all)
-        if (spawns.none { it.ownerPlayerId == "p1" }) {
+        if ("missionWin" !in map.mapProperties && spawns.none { it.ownerPlayerId == "p1" }) {
             spawnFallbackBase(map, definitions, "p1", fallbackAnchorForSeat(map, 0, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
-        if (spawns.none { it.ownerPlayerId != "p1" && it.ownerPlayerId != "neutral" }) {
+        if ("missionWin" !in map.mapProperties && spawns.none { it.ownerPlayerId != "p1" && it.ownerPlayerId != "neutral" }) {
             spawnFallbackBase(map, definitions, "p2", fallbackAnchorForSeat(map, 1, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
 
@@ -373,6 +356,7 @@ internal object TmxSkirmishScenarioBuilder {
             return if (parsedNum != null && parsedNum >= 0) "p${parsedNum + 1}" else "neutral"
         }
 
+        val orientations = orientations(map)
         val orderedDeclared = map.startingUnits.sortedBy { declared ->
             val resolved = resolveUnitTypeId(declared.unitType, definitions)
             if (resolved != null && definitions[resolved]?.building != null) 0 else 1
@@ -386,10 +370,12 @@ internal object TmxSkirmishScenarioBuilder {
         }
         val selectedType = config.moreRules.startingUnitId
         require(selectedType == null || definitions[selectedType]?.isPickableStartingUnit == true) { "Unknown starting unit" }
-        if (selectedType == null && config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
+        val fixed = "missionWin" in map.mapProperties
+        require(!fixed || localPlayerId == null || localPlayerId == "p1") { UiStrings.get("mission.firstSeat") }
+        if (fixed || selectedType == null && config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
             for (declared in orderedDeclared) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
-                if (ownerId != "neutral" && ownerId !in activeSeatsByPlayerId) continue
+                if (!fixed && ownerId != "neutral" && ownerId !in activeSeatsByPlayerId) continue
                 val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
                 if (resolvedType == null) {
                     skippedCounts[declared.unitType] = (skippedCounts[declared.unitType] ?: 0) + 1
@@ -412,10 +398,10 @@ internal object TmxSkirmishScenarioBuilder {
                     val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, position, building.footprint, building.anchor)
                     if (geom.withinMap) occupiedBuildingCells.addAll(geom.cells)
                 }
-                spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, 0.0))
+                spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, orientations[declared] ?: 0.0))
             }
             for ((idx, rs) in resolvedSeats.withIndex()) {
-                if (spawns.none { it.ownerPlayerId == rs.playerId }) {
+                if (!fixed && spawns.none { it.ownerPlayerId == rs.playerId }) {
                     val anchor = fallbackAnchorForSeat(map, rs.spawnNumber - 1, maxOf(poolSize, resolvedSeats.size).coerceAtLeast(2))
                     spawnFallbackBase(map, definitions, rs.playerId, anchor, occupiedBuildingCells, spawns, includeBuilder = true) {
                         "map-u${nextIndex++}"
@@ -496,7 +482,7 @@ internal object TmxSkirmishScenarioBuilder {
         )
 
         val notices = mutableListOf<String>()
-        config.winConditionFallbackNoticeKey?.let { key ->
+        if (!fixed) config.winConditionFallbackNoticeKey?.let { key ->
             notices += UiStrings.get(key)
         }
         val skippedUnitTotal = skippedCounts.values.sum()
@@ -637,6 +623,16 @@ internal object TmxSkirmishScenarioBuilder {
         }
     }
 
+    private fun orientations(map: MapDefinition): Map<MapStartingUnit, Double> {
+        if (map.mapObjects.none { it.kind == MapObjectKind.UNIT }) return emptyMap()
+        val result = java.util.IdentityHashMap<MapStartingUnit, Double>()
+        val objects = map.mapObjects.filter { it.kind == MapObjectKind.UNIT || it.kind == MapObjectKind.SPAWN }
+        for ((index, u) in map.startingUnits.withIndex()) {
+            result[u] = (objects.getOrNull(index)?.shape as? MapObjectShape.Point)?.rotation ?: 0.0
+        }
+        return result
+    }
+
     private fun findValidSpawnPosition(
         map: MapDefinition,
         def: UnitDefinition,
@@ -681,7 +677,12 @@ internal object TmxSkirmishScenarioBuilder {
             }
         }
 
-        candidateAt(baseCol, baseRow)?.let { return it }
+        candidateAt(baseCol, baseRow)?.let {
+            if (def.building == null && map.mapProperties["missionObjects"] == "true" &&
+                desired.x >= 0 && desired.y >= 0 && desired.x < map.widthTiles * map.tileWidth && desired.y < map.heightTiles * map.tileHeight
+            ) return desired
+            return it
+        }
         for (radius in 1..maxRadiusTiles) {
             for (dy in -radius..radius) {
                 for (dx in -radius..radius) {
