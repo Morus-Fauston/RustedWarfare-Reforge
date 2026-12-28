@@ -13,6 +13,7 @@ import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.*
 import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.outgame.*
+import com.rustedwarfare.reforge.client.session.seekReplayTo
 import com.rustedwarfare.reforge.core.sim.*
 import org.junit.jupiter.api.Tag
 import java.nio.file.Files
@@ -99,6 +100,7 @@ class CatalogVisualTest {
                 initialRoot = core, visualSettings = settings, soundFactory = sounds,
                 development = true, initialContent = scene != null, openSetup = true,
                 userSettingsStore = store, initialCatalogSceneId = scene,
+                diagnosticsDirectory = if (campaign == "reforge_feature_gallery") fixture.root.resolve("diags") else null,
             )
             val failure = AtomicReference<Throwable?>(null)
             val cfg = Lwjgl3ApplicationConfiguration().apply {
@@ -112,6 +114,7 @@ class CatalogVisualTest {
             val app = object : ApplicationAdapter() {
                 var done = false
                 var started = false
+                var recordedClick: Long? = null
                 var frames = 0
 
                 override fun create() {
@@ -310,6 +313,28 @@ class CatalogVisualTest {
                     }
                 }
 
+                private fun reviewRecording(at: Long) {
+                    val viewer = checkNotNull(screen.activeMatchSession)
+                    check(viewer.isReplaySession)
+                    screen.inGameScreen.stepClock.setPaused(true)
+                    for (target in listOf(at - 1, at)) {
+                        checkNotNull(viewer.seekReplayTo(target))
+                        screen.setCameraForAutomation(585.0, 462.0, 1.0)
+                        screen.inGameScreen.onHudDirty()
+                        captureFrame(if (target == at) "05-replayed" else "04-before")
+                        check(viewer.observation.stepIndex == target)
+                        val button = viewer.observation.buttons.single { it.id == "build" }
+                        assertEquals(if (target == at) at else null, button.lastClickStep)
+                    }
+                    check(Gdx.input.inputProcessor.keyDown(Input.Keys.F10))
+                    Gdx.input.inputProcessor.keyUp(Input.Keys.F10)
+                    screen.setCameraForAutomation(585.0, 462.0, 1.0)
+                    captureFrame("06-cinema")
+                    check(screen.inGameScreen.cinemaModeEnabled && !screen.inGameScreen.hudOverlay.isVisible)
+                    assertEquals(at, viewer.observation.stepIndex)
+                    manifest += "replay click=$at playback=${viewer.isReplaySession} cinema=true"
+                }
+
                 private fun menus() {
                     screen.showStartupPage(BootstrapScreen.StartupPage.HOME)
                     both("home")
@@ -421,7 +446,20 @@ class CatalogVisualTest {
                                 check(!checkNotNull(screen.activeMatchSession).isMatchFinished) { "$scene ended on load" }
                                 return
                             }
-                            if (campaign != null) playDemo(campaign) else match()
+                            val at = recordedClick
+                            if (at != null) {
+                                if (screen.activeMatchSession?.isReplaySession != true) return
+                                reviewRecording(at)
+                            } else if (campaign != null) {
+                                playDemo(campaign)
+                                if (campaign == "reforge_feature_gallery") {
+                                    val live = checkNotNull(screen.activeMatchSession)
+                                    recordedClick = checkNotNull(live.observation.buttons.single { it.id == "build" }.lastClickStep)
+                                    repeat(40) { live.tick() }
+                                    screen.watchCurrentMatchReplay()
+                                    return
+                                }
+                            } else match()
                             done = true
                             Gdx.app.exit()
                         }
