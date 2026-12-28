@@ -53,16 +53,20 @@ internal object TilesetAtlasResolver {
         "ring_atoll.tmx",
         "dual_front_transfer.map",
         "corridor_breakthrough.map",
+        "elevator_extraction.map",
+        "colossus_awakening.map",
+        "veteran_bastion_defense.map",
+        "reforge_feature_gallery.map",
     )
+
+    internal val scenarioPackages = allPackagedSkirmishMapFiles.filter { it.endsWith(".map") }
 
     data class BuiltInDemoMap(val id: String, val displayName: String, val path: Path)
 
     private fun isExtractedRootValid(root: Path?): Boolean {
         if (root == null || !Files.isDirectory(root)) return false
         return Files.isRegularFile(root.resolve("visuals/placeholder/tilesets/grass.png")) &&
-            Files.isRegularFile(root.resolve("maps/skirmish/river_crossing.tmx")) &&
-            Files.isRegularFile(root.resolve("maps/skirmish/dual_front_transfer.map")) &&
-            Files.isRegularFile(root.resolve("maps/skirmish/corridor_breakthrough.map"))
+            allPackagedSkirmishMapFiles.all { Files.isRegularFile(root.resolve("maps/skirmish/$it")) }
     }
 
     private fun ensurePackagedRoot(): Path {

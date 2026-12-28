@@ -6,6 +6,12 @@ import com.rustedwarfare.reforge.client.overlay.*
 internal val uiStringTableEn: Map<String, String> = mapOf(
     "mission.defaultWaves" to "survivalWaves default waves are unsupported. Choose a map with explicit spawns.",
     "mission.firstSeat" to "Select seat 1 for the local player on a mission map.",
+    "maps.all" to "All",
+    "maps.standard" to "Skirmish",
+    "maps.campaign" to "Campaigns & demos",
+    "maps.locked" to "Locked roster",
+    "maps.suggested" to "Suggested roster",
+    "maps.briefing" to "Briefing",
     "import.button" to "Import file…",
     "hazard.severe" to "SEVERE WARNING",
     "hazard.badge" to "High-risk script",

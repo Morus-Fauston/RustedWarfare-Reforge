@@ -357,6 +357,7 @@ class LoadedMapPackage(
     private val worldsById: Map<String, LoadedMapSubWorld> =
         Collections.unmodifiableMap(worlds.associateByTo(LinkedHashMap()) { it.id })
 
+    val lobby: MapLobby get() = defaultSubWorld.map.lobby
     val defaultSubWorld: LoadedMapSubWorld
         get() = worldsById.getValue(defaultWorldId)
 
@@ -377,7 +378,7 @@ class LoadedMapPackage(
                 previewImage == other.previewImage &&
                 privateAssets == other.privateAssets &&
                 scripts == other.scripts &&
-                compiledScript == other.compiledScript
+                lobby == other.lobby && compiledScript == other.compiledScript
             )
 
     override fun hashCode(): Int {
@@ -393,7 +394,16 @@ class LoadedMapPackage(
         result = 31 * result + (previewImage?.hashCode() ?: 0)
         result = 31 * result + privateAssets.hashCode()
         result = 31 * result + scripts.hashCode()
+        result = 31 * result + lobby.hashCode()
         result = 31 * result + (compiledScript?.hashCode() ?: 0)
         return result
     }
 }
+
+/** In seat order: local player, then AI. Team numbers are one-based. Empty means ordinary setup. */
+data class MapLobby(
+    val category: String = "skirmish",
+    val briefing: String = "",
+    val teams: List<Int> = emptyList(),
+    val locked: Boolean = false,
+)

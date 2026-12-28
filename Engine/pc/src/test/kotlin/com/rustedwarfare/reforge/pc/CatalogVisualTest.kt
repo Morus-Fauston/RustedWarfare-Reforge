@@ -64,6 +64,7 @@ class CatalogVisualTest {
         manifest: MutableList<String>,
         scene: String?,
         hazard: Boolean = false,
+        campaign: String? = null,
     ) {
         val root = repoRoot()
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
@@ -104,7 +105,7 @@ class CatalogVisualTest {
                 setTitle("Catalog and match entry")
                 setWindowedMode(width, height)
                 setResizable(false)
-                setInitialVisible(capture != null && !hazard)
+                setInitialVisible(capture != null && !hazard && campaign == null)
                 useVsync(false)
                 disableAudio(true)
             }
@@ -225,6 +226,90 @@ class CatalogVisualTest {
                     manifest += "cancel=ENTER,BUTTON_A,ESCAPE approved=left-click hazards=${entry.hazards.size}"
                 }
 
+                private fun captureFrame(label: String) {
+                    repeat(3) { screen.render() }
+                    if (capture != null) saveCurrentFramebufferPng(capture.resolve("$label.png"), width, height)
+                    manifest += "$label step=${screen.activeMatchSession?.observation?.stepIndex}"
+                }
+
+                private fun launchDemo(slug: String) {
+                    val first = slug == "elevator_extraction"
+                    if (first) {
+                        screen.showStartupPage(BootstrapScreen.StartupPage.HOME)
+                        captureFrame("01-home")
+                        screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
+                        repeat(3) { screen.render() }
+                    }
+                    clickUiButton(screen, "skirmish-maps")
+                    val picker = screen.mapPickerScreen
+                    val deadline = System.nanoTime() + 60_000_000_000L
+                    fun await(condition: () -> Boolean) {
+                        while (!condition()) {
+                            check(System.nanoTime() < deadline) { "picker: ${picker.visibleEntries().size} uploads=${picker.uploads}" }
+                            screen.render()
+                            Thread.sleep(4)
+                        }
+                    }
+                    await { picker.visibleEntries().isNotEmpty() }
+                    picker.categories.select(MapCategory.STANDARD)
+                    screen.render()
+                    check(picker.visibleEntries().none { MapCategory.CAMPAIGN.accepts(it) })
+                    picker.categories.select(MapCategory.CAMPAIGN)
+                    await { picker.visibleEntries().size == 6 && picker.uploads >= 6 }
+                    if (first) captureFrame("02-campaigns")
+                    check(picker.selectMap(picker.visibleEntries().single { it.slug == slug }.id))
+                    repeat(4) { screen.render() }
+                    val lobby = screen.skirmishLobbyScreen
+                    check(lobby.lobbyState.seatsLocked && !lobby.slotTableView.enabled)
+                    if (first) captureFrame("03-briefing")
+                    clickUiButton(screen, "start-match")
+                }
+
+                private fun playDemo(slug: String) {
+                    val live = checkNotNull(screen.activeMatchSession)
+                    val visuals = screen.automationStatus()["visualAssets"] as Map<*, *>
+                    if (source != null) assertEquals(VisualAssetSource.ORIGINAL.value, visuals["source"])
+                    manifest += "$slug assets=$visuals"
+                    val expected = when (slug) {
+                        "elevator_extraction" -> "descend"
+                        "colossus_awakening" -> "repair"
+                        "veteran_bastion_defense" -> "attack"
+                        else -> "build"
+                    }
+                    val deadline = System.nanoTime() + 30_000_000_000L
+                    fun await(id: String) {
+                        while (live.observation.stepIndex < 6 || live.observation.buttons.none { it.id == id }) {
+                            check(System.nanoTime() < deadline && !live.isMatchFinished) { "$slug $id step=${live.observation.stepIndex}" }
+                            screen.render()
+                            Thread.sleep(5)
+                        }
+                    }
+                    await(expected)
+                    captureFrame(slug)
+                    val key = if (expected == "attack") Input.Keys.K else if (expected == "build") Input.Keys.J else Input.Keys.G
+                    check(Gdx.input.inputProcessor.keyDown(key))
+                    Gdx.input.inputProcessor.keyUp(key)
+                    when (expected) {
+                        "descend" -> await("ascend")
+                        "repair" -> await("lance")
+                        "attack" -> await("strike")
+                        else -> await("service")
+                    }
+                    repeat(15) { Thread.sleep(5); screen.render() }
+                    captureFrame("after-$slug")
+                    if (expected == "repair" || expected == "attack") {
+                        check(Gdx.input.inputProcessor.keyDown(Input.Keys.K))
+                        Gdx.input.inputProcessor.keyUp(Input.Keys.K)
+                        val id = if (expected == "repair") "lance" else "strike"
+                        while (live.observation.buttons.none { it.id == id && it.lastClickStep != null }) {
+                            check(System.nanoTime() < deadline)
+                            screen.render()
+                            Thread.sleep(5)
+                        }
+                        captureFrame("cooldown-$slug")
+                    }
+                }
+
                 private fun menus() {
                     screen.showStartupPage(BootstrapScreen.StartupPage.HOME)
                     both("home")
@@ -318,7 +403,9 @@ class CatalogVisualTest {
                                 Gdx.app.exit()
                                 return
                             }
-                            if (scene == null) {
+                            if (campaign != null) {
+                                launchDemo(campaign)
+                            } else if (scene == null) {
                                 menus()
                             } else {
                                 val lobby = screen.skirmishLobbyScreen
@@ -334,7 +421,7 @@ class CatalogVisualTest {
                                 check(!checkNotNull(screen.activeMatchSession).isMatchFinished) { "$scene ended on load" }
                                 return
                             }
-                            match()
+                            if (campaign != null) playDemo(campaign) else match()
                             done = true
                             Gdx.app.exit()
                         }
@@ -350,6 +437,16 @@ class CatalogVisualTest {
         } finally {
             UiStrings.currentLanguage = saved
         }
+    }
+
+    @Test
+    fun campaigns() {
+        val dir = System.getenv("RWRE_MAP_CAPTURES")?.let { Path.of(it) }
+        val manifest = mutableListOf<String>()
+        for (slug in listOf("elevator_extraction", "colossus_awakening", "veteran_bastion_defense", "reforge_feature_gallery")) {
+            ResourceImagePackApplicationFixture().use { fixture -> window(fixture, 1280, 720, dir, manifest, null, campaign = slug) }
+        }
+        if (dir != null) Files.write(dir.resolve("campaigns.txt"), manifest)
     }
 
     @Test

@@ -125,11 +125,11 @@ internal class MatchSlotTableView(
 
     var enabled: Boolean = true
         set(value) {
-            field = value
-            ffaButton.enabled = value
-            twoTeamsButton.enabled = value
-            addSeatButton.enabled = value
-            for (row in rowGroups) row.setInteractive(value)
+            field = value && !lobbyState.seatsLocked
+            ffaButton.enabled = field
+            twoTeamsButton.enabled = field
+            addSeatButton.enabled = field
+            for (row in rowGroups) row.setInteractive(field)
         }
 
     init {

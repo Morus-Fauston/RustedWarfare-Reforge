@@ -119,7 +119,22 @@ internal object TmxSkirmishScenarioBuilder {
         displayNameOverride: String? = null,
         launchConfig: SkirmishLaunchConfig? = null,
     ): BuiltSkirmishScenario {
-        val built = prepare(mapPath, map, definitions, displayNameOverride, launchConfig)
+        if (map.lobby.locked && launchConfig != null) {
+            require(!launchConfig.spectatorMode && launchConfig.immutableSeats == map.lobby.initialSeats() &&
+                launchConfig.moreRules.spawnAssignment == SkirmishSpawnAssignment.FIXED) { "Map seats are locked" }
+        }
+        // Direct file launches have no lobby snapshot. Apply authored seats there as well.
+        val roster = map.lobby
+        val selected = launchConfig ?: if (roster.teams.isEmpty()) null else {
+            val slug = stripMapExt(mapPath.fileName.toString())
+            SkirmishLaunchConfig(
+                mapId = slug, mapSlug = slug, mapDisplayName = displayNameOverride ?: slug, tmxPath = mapPath,
+                maxSpawns = roster.teams.size, winMode = SkirmishWinMode.mapFromMapDefinition(map).mode,
+                fogMode = SkirmishFogMode.MEMORY, startingCredits = SkirmishStartingCredits.CREDITS_4000,
+                moreRules = MoreMatchRules.DEFAULT, seats = roster.initialSeats(),
+            )
+        }
+        val built = prepare(mapPath, map, definitions, displayNameOverride, selected)
         if (map.mapProperties["missionObjects"] != "true") return built
         val rules = map.mapProperties
         val base = built.scenario

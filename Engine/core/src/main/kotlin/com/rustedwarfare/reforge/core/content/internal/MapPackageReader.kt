@@ -28,7 +28,7 @@ internal object MapPackageReader {
 
     private val allowedManifestKeys = setOf(
         "formatVersion", "id", "title", "dependencies", "defaultWorld",
-        "entryScript", "tilesets", "worlds", "rulesOverride", "preview",
+        "entryScript", "tilesets", "worlds", "rulesOverride", "preview", "category", "briefing", "seats",
     )
     private val allowedWorldKeys = setOf(
         "id", "width", "height", "tileSize", "tilesFile", "objectsFile",
@@ -139,6 +139,7 @@ internal object MapPackageReader {
         }
         val id = requiredNonBlankString(fields["id"], manifestPath, "map.json", "id")
         val title = requiredNonBlankString(fields["title"], manifestPath, "map.json", "title")
+        val metadata = readLobby(fields, manifestPath)
         val dependencies = parseStringList(fields["dependencies"], manifestPath, "map.json", "dependencies")
         val defaultWorld = requiredNonBlankString(fields["defaultWorld"], manifestPath, "map.json", "defaultWorld")
         val entryScript = fields["entryScript"]?.takeIf { !it.isNull }?.let { raw ->
@@ -282,7 +283,10 @@ internal object MapPackageReader {
         } else null
 
         // loadMap projects the package to its default world for path selection and TMX imports.
-        loadedWorlds.first { it.id == defaultWorld }.map.scriptHazards = compiledScript?.hazards.orEmpty()
+        loadedWorlds.first { it.id == defaultWorld }.map.apply {
+            scriptHazards = compiledScript?.hazards.orEmpty()
+            this.lobby = metadata
+        }
         return LoadedMapPackage(
             formatVersion = formatVersion,
             id = id,
@@ -298,6 +302,24 @@ internal object MapPackageReader {
             scripts = scriptSources,
             compiledScript = compiledScript,
         )
+    }
+
+    private fun readLobby(fields: Map<String, JsonValue>, path: Path): MapLobby {
+        fun bad(key: String, reason: String): Nothing =
+            reject(ContentErrorCode.MALFORMED_SYNTAX, path, "map.json", key, reason = reason)
+        val category = fields["category"]?.let { requiredNonBlankString(it, path, "map.json", "category") } ?: "skirmish"
+        if (category != "skirmish" && category != "campaign_demo") bad("category", "Unknown category")
+        val briefing = fields["briefing"]?.let { requiredNonBlankString(it, path, "map.json", "briefing") }.orEmpty()
+        if (briefing.length > 256) bad("briefing", "Briefing too long")
+        val seats = fields["seats"] ?: return MapLobby(category, briefing)
+        if (!seats.isObject) bad("seats", "Expected seat configuration")
+        val options = strictObject(seats.asObject(), setOf("teams", "locked"), path, "seats")
+        val raw = options["teams"]
+        if (raw == null || !raw.isArray || raw.asArray().size() !in 2..10) bad("teams", "Expected 2 to 10 ordered teams")
+        val teams = raw.asArray().map { requiredPositiveInt(it, path, "seats", "teams") }
+        if (teams.any { it > 10 }) bad("teams", "Invalid team number")
+        val locked = parseOptionalBoolean(options["locked"], false, path, "seats", "locked")
+        return MapLobby(category, briefing, java.util.Collections.unmodifiableList(teams), locked)
     }
 
     private fun buildSubWorldMapDefinition(
