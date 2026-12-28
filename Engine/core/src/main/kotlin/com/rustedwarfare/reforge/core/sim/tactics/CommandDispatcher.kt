@@ -100,28 +100,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         midpoint: Position,
         cohortEscort: Boolean = false,
     ): GroupMoveRequest? {
-        if (slotsByUnit.size < 2) return null
-        val base = requestGroupMove(actor, slotsByUnit.keys, midpoint, cohortEscort) ?: return null
-        val filteredSlots = LinkedHashMap<String, Position>(base.members.size * 2)
-        for (id in base.members) {
-            slotsByUnit[id]?.let { filteredSlots[id] = it }
-        }
-        if (filteredSlots.size < 2) return null
-        return GroupMoveRequest(
-            world = base.world,
-            completedStep = base.completedStep,
-            actor = base.actor,
-            click = base.click,
-            members = base.members,
-            maxRadiusByMovement = base.maxRadiusByMovement,
-            dynamicCluster = base.dynamicCluster,
-            noParkingCorridor = base.noParkingCorridor,
-            traversalMode = base.traversalMode,
-            sharedCorridorRadiusByMovement = base.sharedCorridorRadiusByMovement,
-            cohortEscortBiasByUnit = base.cohortEscortBiasByUnit,
-            cohortStartDistances = base.cohortStartDistances,
-            formationSlotsByUnit = filteredSlots,
-        )
+        return formationRequest(actor, slotsByUnit, midpoint, cohortEscort)
     }
 
     internal fun preValidateCohortBatchUnit(
@@ -144,12 +123,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
-        if (action !is SelectAction && context.matchRules.isMatchFinished) {
-            return reject(action, "match-finished", "Match has already finished")
-        }
-        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
-            return reject(action, "player-eliminated", "Player has been eliminated")
-        }
+        matchRejection(action)?.let { return it }
         if (action is SurrenderAction) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -166,6 +140,15 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
             }
             return applyAction(action, group = null)
+        }
+        if (action is ScriptButtonAction) {
+            if (!actor.control.isCommandCapable) return reject(action, "actor-not-controlled", "Player has no active control")
+            if (action.atStep < 0 || context.hasAdvanced && action.atStep <= context.stepIndex) {
+                return reject(action, "past-step", "Button activation must be scheduled")
+            }
+            ButtonDisplayState.error(context, action, action.atStep)?.let { return reject(action, it, it) }
+            context.scheduledActions += action
+            return ActionResult.Accepted(action.actionId, queuedForStep = action.atStep)
         }
         if (action is ReleaseRallyAction) {
             if (!actor.control.isCommandCapable) {
@@ -454,12 +437,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val currentScenario = checkNotNull(context.currentScenario)
         val actor = currentScenario.players.firstOrNull { it.playerId == action.actorPlayerId }
             ?: return reject(action, "unknown-actor", "Actor is not a declared player")
-        if (action !is SelectAction && context.matchRules.isMatchFinished) {
-            return reject(action, "match-finished", "Match has already finished")
-        }
-        if (action !is SelectAction && context.matchRules.isPlayerEliminated(actor.playerId)) {
-            return reject(action, "player-eliminated", "Player has been eliminated")
-        }
+        matchRejection(action)?.let { return it }
         if (action is SurrenderAction) {
             if (!actor.control.isCommandCapable) {
                 return reject(action, "actor-not-controlled", "Player has no active control")
@@ -482,6 +460,15 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             context.pendingEvents += publishedSurrender.events
             context.invalidateObservation()
             return publishedSurrender
+        }
+        if (action is ScriptButtonAction) {
+            val error = ButtonDisplayState.execute(context, action, executionStep, actor.control.isCommandCapable)
+            if (error != null) return reject(action, error, error)
+            val accepted = ActionResult.Accepted(action.actionId)
+            context.pendingActionResults += accepted
+            recordActionOwner(action, accepted)
+            context.invalidateObservation()
+            return accepted
         }
         if (action is ReleaseRallyAction) {
             if (!actor.control.isCommandCapable) {
@@ -577,7 +564,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             }
         }
         val rawResult: ActionResult = when (action) {
-            is SurrenderAction, is ReleaseRallyAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
+            is SurrenderAction, is ScriptButtonAction, is ReleaseRallyAction, is PlaceBlueprintAction, is CancelBlueprintAction, is ExpediteBlueprintAction, is RebuildDestroyedAction, is EraseDestroyedRecordAction ->
                 error("Player-level action is handled before unit resolution")
             is UnitAction -> applyUnitAction(action, unit, currentScenario, stepState, executionStep)
             is UnloadAction -> applyUnloadAction(action, unit, currentScenario, stepState)
@@ -914,6 +901,16 @@ internal class CommandDispatcher(private val context: SimulationContext) {
 
     internal fun clearQueuedTaskGroupsForUnit(unit: MutableUnit, stepState: StepState) =
         movementHandoff.clearQueuedTaskGroupsForUnit(unit, stepState)
+
+    private fun matchRejection(action: Action): ActionResult.Rejected? {
+        if (action !is SelectAction && context.matchRules.isMatchFinished) {
+            return reject(action, "match-finished", "Match has already finished")
+        }
+        if (action !is SelectAction && context.matchRules.isPlayerEliminated(action.actorPlayerId)) {
+            return reject(action, "player-eliminated", "Player has been eliminated")
+        }
+        return null
+    }
 
     fun reject(action: Action, code: String, message: String): ActionResult.Rejected {
         val result = ActionResult.Rejected(action.actionId, SimulationError(code, message))

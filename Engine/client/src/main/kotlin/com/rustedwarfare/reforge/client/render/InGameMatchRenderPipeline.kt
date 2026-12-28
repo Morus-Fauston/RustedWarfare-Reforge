@@ -34,6 +34,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     private val unitObstaclePool = ArrayList<Rectangle>(32)
     private var unitObstaclePoolUsed = 0
     private val unitObstaclesScratch = ArrayList<Rectangle>(32)
+    internal val campaignButtons = CampaignButtonRenderer()
     internal val worldTextOverlay = WorldTextOverlayRenderer()
 
     private fun obtainHudObstacleBf(
@@ -96,12 +97,13 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             }
         }
 
-        if (effectiveSelectedIds.isNotEmpty()) {
+        val protectAll = current.observation.buttons.isNotEmpty()
+        if (protectAll || effectiveSelectedIds.isNotEmpty()) {
             val units = current.observation.units
             val defs = current.scenario.unitDefinitions
             for (ui in 0 until units.size) {
                 val u = units[ui]
-                if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true || u.attachment?.visible == false) continue
+                if (!u.alive || (!protectAll && u.unitId !in effectiveSelectedIds) || u.attachment?.empty == true || u.attachment?.visible == false) continue
                 val def = defs[u.typeId] ?: continue
                 val center = u.displayedBodyPosition()
                 val ux = g.projection.x(center.x)
@@ -406,7 +408,13 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             val worldTexts = current.observation.worldTexts
             val suppressWorldText = screen.cinemaModeEnabled && screen.cinemaHideMapText
             syncSelectedUnitObstacles(current, g, viewport, cinemaMode, effectiveSelectedIds, stagePerWorldX, stagePerWorldY)
-            if (worldTexts.isNotEmpty() && screen.actorsInitialized && !suppressWorldText) {
+            val drawButtons = current.observation.buttons.isNotEmpty() && !cinemaMode && !screen.hudMenuOpen &&
+                !screen.inMatchSettingsOpen && !screen.settlementOverlay.blocksBattlefieldInput &&
+                (!screen.stepClock.isPaused || current.isReplaySession)
+            screen.mapInput.campaign.beginFrame(current.takeIf { drawButtons })
+            campaignButtons.bounds.clear()
+            campaignButtons.collapsed.clear()
+            if ((worldTexts.isNotEmpty() || drawButtons) && screen.actorsInitialized && !suppressWorldText) {
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
@@ -466,6 +474,14 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     hudObstacleRects = hudObstaclesScratch,
                     unitObstacleRects = unitObstaclesScratch,
                 )
+                if (drawButtons && hudChromeActive) {
+                    val dp = Gdx.graphics.density * battlefieldHeight / viewport.screenHeight.coerceAtLeast(1)
+                    campaignButtons.draw(
+                        batch, g.atlases.white, bodyFont, boldFont, g.projection, current.observation, screen.mapInput.campaign,
+                        worldTextSafeBoundsScratch, hudObstaclesScratch, unitObstaclesScratch,
+                        worldTextOverlay.lastDrawnBoundsForTest.values, reservedBannerRect, dp.coerceAtLeast(1f),
+                    )
+                }
                 batch.end()
             } else if (worldTexts.isEmpty() || suppressWorldText) {
                 worldTextOverlay.lastDrawnBoundsForTest.clear()

@@ -44,15 +44,6 @@ internal class SandboxGraphics private constructor(
     private val uiTheme: UiTheme = UiTheme.DEFAULT,
     private val subWorldGroundGids: Map<String, IntArray> = emptyMap(),
 ) : AutoCloseable {
-    private data class SubWorldRenderSlot(
-        val worldId: String,
-        val resources: SandboxRenderResources,
-        val tileStore: BattlefieldAtlasStore,
-        val terrainRenderer: TerrainCacheRenderer,
-        val minimapRenderer: MinimapRenderer,
-        val ownsTileStore: Boolean,
-    )
-
     val projection = MapProjection(
         resources.widthTiles.toDouble() * resources.tileWidth,
         resources.heightTiles.toDouble() * resources.tileHeight,
@@ -60,16 +51,27 @@ internal class SandboxGraphics private constructor(
         fillViewport = fullBattlefield,
     )
     internal val atlases = BattlefieldAtlasStore()
-    private val defaultTerrainRenderer = TerrainCacheRenderer(resources, projection, atlases) { missing ->
-        ensureDynamicTileGidsLoaded(resources, atlases, missing)
-    }
-    private val defaultMinimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield) { missing ->
-        ensureDynamicTileGidsLoaded(resources, atlases, missing)
-    }
     private val subWorldSlots = LinkedHashMap<String, SubWorldRenderSlot>()
     private var activeSubWorldId: String = resources.defaultWorldId
-    private var terrainRenderer: TerrainCacheRenderer = defaultTerrainRenderer
-    private var minimapRenderer: MinimapRenderer = defaultMinimapRenderer
+    private var terrainRenderer = TerrainCacheRenderer(resources, projection, atlases) { missing ->
+        ensureDynamicTileGidsLoaded(resources, atlases, missing)
+    }
+    private var minimapRenderer = MinimapRenderer(resources, projection, atlases, fullBattlefield) { missing ->
+        ensureDynamicTileGidsLoaded(resources, atlases, missing)
+    }
+
+    init {
+        subWorldSlots[activeSubWorldId] = SubWorldRenderSlot(
+            activeSubWorldId, resources, atlases, terrainRenderer, minimapRenderer, false,
+        )
+    }
+
+    internal fun retireStages(ids: Set<String>) {
+        for (id in ids) {
+            check(id != activeSubWorldId)
+            subWorldSlots.remove(id)?.release()?.let { throw it }
+        }
+    }
 
     private fun ensureDynamicTileGidsLoaded(
         targetResources: SandboxRenderResources,
@@ -123,37 +125,31 @@ internal class SandboxGraphics private constructor(
         val nextH = targetRes.heightTiles.toDouble() * targetRes.tileHeight
         if (activeSubWorldId != targetWorldId) modRenderer?.reset()
         projection.reconfigureWorldBounds(nextW, nextH, nextCamera)
-        if (targetWorldId == resources.defaultWorldId) {
-            activeSubWorldId = targetWorldId
-            terrainRenderer = defaultTerrainRenderer
-            minimapRenderer = defaultMinimapRenderer
-        } else {
-            val slot = subWorldSlots.getOrPut(targetWorldId) {
-                val tileStore = BattlefieldAtlasStore()
-                try {
-                    val gids = collectActiveGids(targetRes, subWorldGroundGids[targetWorldId] ?: intArrayOf())
-                    BattlefieldAtlasLoader.loadTilesOnly(targetRes, rootPath, gids, tileStore, atlases.white)
-                    SubWorldRenderSlot(
-                        worldId = targetWorldId,
-                        resources = targetRes,
-                        tileStore = tileStore,
-                        terrainRenderer = TerrainCacheRenderer(targetRes, projection, tileStore) { missing ->
-                            ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
-                        },
-                        minimapRenderer = MinimapRenderer(targetRes, projection, tileStore, fullBattlefield) { missing ->
-                            ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
-                        },
-                        ownsTileStore = true,
-                    )
-                } catch (failure: Exception) {
-                    tileStore.dispose()?.let { failure.addSuppressed(it) }
-                    throw failure
-                }
+        val slot = subWorldSlots.getOrPut(targetWorldId) {
+            val tileStore = BattlefieldAtlasStore()
+            try {
+                val gids = collectActiveGids(targetRes, subWorldGroundGids[targetWorldId] ?: intArrayOf())
+                BattlefieldAtlasLoader.loadTilesOnly(targetRes, rootPath, gids, tileStore, atlases.white)
+                SubWorldRenderSlot(
+                    worldId = targetWorldId,
+                    resources = targetRes,
+                    tileStore = tileStore,
+                    terrainRenderer = TerrainCacheRenderer(targetRes, projection, tileStore) { missing ->
+                        ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
+                    },
+                    minimapRenderer = MinimapRenderer(targetRes, projection, tileStore, fullBattlefield) { missing ->
+                        ensureDynamicTileGidsLoaded(targetRes, tileStore, missing)
+                    },
+                    ownsTileStore = true,
+                )
+            } catch (failure: Exception) {
+                tileStore.dispose()?.let { failure.addSuppressed(it) }
+                throw failure
             }
-            activeSubWorldId = targetWorldId
-            terrainRenderer = slot.terrainRenderer
-            minimapRenderer = slot.minimapRenderer
         }
+        activeSubWorldId = targetWorldId
+        terrainRenderer = slot.terrainRenderer
+        minimapRenderer = slot.minimapRenderer
         cachedFrameContext = null
         if (lastAspectScreenW > 0 && lastAspectScreenH > 0 && lastAspectStageW > 0f && lastAspectStageH > 0f) {
             minimapRenderer.updateAspect(
@@ -920,14 +916,8 @@ internal class SandboxGraphics private constructor(
             val existing = failure
             if (existing == null) failure = err else existing.addSuppressed(err)
         }
+        for (slot in subWorldSlots.values) record(slot.release())
         record(atlases.dispose())
-        record(defaultMinimapRenderer.dispose())
-        record(defaultTerrainRenderer.dispose())
-        for (slot in subWorldSlots.values) {
-            record(slot.minimapRenderer.dispose())
-            record(slot.terrainRenderer.dispose())
-            if (slot.ownsTileStore) record(slot.tileStore.dispose())
-        }
         subWorldSlots.clear()
         playerColorShader?.let { sp ->
             try { sp.dispose() } catch (error: Exception) { record(error) }

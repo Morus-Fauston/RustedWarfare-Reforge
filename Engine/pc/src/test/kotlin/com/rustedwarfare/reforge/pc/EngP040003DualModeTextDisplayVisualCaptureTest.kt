@@ -82,7 +82,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
         ImageIO.write(img, "png", path.toFile())
     }
 
-    private fun buildTextShowcaseMapPackage(root: Path): Path {
+    private fun buildTextShowcaseMapPackage(root: Path, campaign: Boolean): Path {
         val mapDir = root.resolve("text_display_showcase.map")
         Files.createDirectories(mapDir.resolve("assets"))
         Files.createDirectories(mapDir.resolve("worlds/main"))
@@ -170,6 +170,24 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
             """.trimIndent(),
             StandardCharsets.UTF_8,
         )
+        if (campaign) {
+            val manifest = mapDir.resolve("map.json")
+            Files.writeString(manifest, Files.readString(manifest).replace(
+                "\"id\": \"outpost\"", "\"id\": \"outpost\", \"initiallySelectable\": false",
+            ))
+            Files.writeString(mapDir.resolve("scripts/main.rwcmd"), """
+                on start {
+                    text world clear *
+                    button world set defend @p1_hq "[b]部署守卫[/]" hotkey=G
+                    button screen set wave top_right "[b]请求增援[/]" cooldown=12s hotkey=K
+                    button screen set route top_right "查看路线" hotkey=J
+                    button screen set extract top_right "撤离" enabled=false disabled_hint="等待运输机"
+                }
+                on button wave (clicker) {
+                    world select allow outpost label="前哨站"
+                }
+            """.trimIndent())
+        }
         return mapDir
     }
 
@@ -184,8 +202,13 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
     }
 
     @Test
-    fun realGlDualModeTextDisplayRichTextNotchAvoidanceAndCjkPrewarmCapture() {
-        val captureDir = (System.getProperty("eng.p040.003.capture.dir") ?: System.getenv("ENG_P040_003_CAPTURE_DIR"))
+    fun realGlDualModeTextDisplayRichTextNotchAvoidanceAndCjkPrewarmCapture() = capture(false)
+
+    @Test
+    fun campaignControlsAcrossZoomAndWorldAccess() = capture(true)
+
+    private fun capture(campaign: Boolean) {
+        val captureDir = if (campaign) System.getenv("RWRE_CAMPAIGN_CAPTURES")?.let { Path.of(it) } else (System.getProperty("eng.p040.003.capture.dir") ?: System.getenv("ENG_P040_003_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280
         val winH = 720
@@ -228,7 +251,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                 }
             }
 
-            val mapDir = buildTextShowcaseMapPackage(fixture.root)
+            val mapDir = buildTextShowcaseMapPackage(fixture.root, campaign)
             val manifestLines = mutableListOf<String>()
             val failure = AtomicReference<Throwable?>(null)
 
@@ -327,6 +350,59 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                     assertFalse(fs.title.data.markupEnabled, "title font markupEnabled must remain false")
                                 }
 
+                                if (campaign) {
+                                    val screen = bootstrap.inGameScreen
+                                    val buttons = screen.renderPipeline.campaignButtons
+                                    fun captureButtons(name: String, unlocked: Boolean, collapsed: Boolean) {
+                                        captureDir?.let {
+                                            saveFramebufferPng(it.resolve("$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
+                                            manifestLines += "$name | $visualSummary | ${Gdx.gl.glGetString(GL20.GL_RENDERER)} | ${buttons.bounds}"
+                                            Files.writeString(it.resolve("manifest.txt"), manifestLines.joinToString("\n"))
+                                        }
+                                        assertEquals(setOf("defend", "wave", "route", "extract"), buttons.bounds.keys)
+                                        assertEquals(collapsed, "defend" in buttons.collapsed)
+                                        assertEquals(unlocked, screen.hudSubWorldBar.isVisible)
+                                        for ((id, rect) in buttons.bounds) {
+                                            assertTrue(rect.height >= 44f && rect.width >= 44f)
+                                            assertFalse(buttons.bounds.any { (key, other) -> key != id && rect.overlaps(other) })
+                                        }
+                                    }
+                                    when (phase++) {
+                                        0 -> {
+                                            session.submitSandboxCommand("/camera locate main 360 320 zoom=1.15")
+                                            session.tick()
+                                        }
+                                        1 -> {
+                                            captureButtons("01-ready", false, false)
+                                            assertTrue(screen.mapInput.keyDown(Input.Keys.K))
+                                            screen.mapInput.keyUp(Input.Keys.K)
+                                            session.tick()
+                                        }
+                                        2 -> {
+                                            captureButtons("02-cooldown", true, false)
+                                            assertTrue(session.observation.buttons.single { it.id == "wave" }.cooldownUntilStep > session.nextStep)
+                                            session.submitSandboxCommand("/camera locate main 410 320 zoom=0.6")
+                                            session.tick()
+                                        }
+                                        3 -> {
+                                            captureButtons("03-far", true, true)
+                                            screen.toggleCinemaModeInternal()
+                                        }
+                                        4 -> {
+                                            assertTrue(screen.cinemaModeEnabled)
+                                            assertTrue(buttons.bounds.isEmpty())
+                                            screen.toggleCinemaModeInternal()
+                                            session.submitSandboxCommand("/world destroy main fallback=outpost")
+                                            session.tick()
+                                        }
+                                        5 -> {
+                                            assertEquals("outpost", session.activeWorldId)
+                                            assertFalse(screen.hudSubWorldBar.isVisible)
+                                            Gdx.app.exit()
+                                        }
+                                    }
+                                    return
+                                }
                                 when (phase) {
                                     0 -> {
                                         session.submitSandboxCommand("/camera locate main 360 280 zoom=1.15")

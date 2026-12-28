@@ -114,6 +114,7 @@ enum class TriggerKind(
     ON_UNIT_DIED("unit_died", "unit_combat", "on unit_died [owner=...] [type=...] [tag=...] [(u)] { ... }", "Fired when a unit is destroyed.", ScriptType.UNIT),
     ON_CREDITS_REACH("credits_reach", "economy_elimination", "on credits_reach <playerId> <amount> { ... }", "Fired when a seat's credits reach or exceed <amount>."),
     ON_PLAYER_ELIMINATED("player_eliminated", "economy_elimination", "on player_eliminated [playerId] [(p)] { ... }", "Fired when a seat is eliminated.", ScriptType.STRING),
+    ON_BUTTON("button", "interaction", "on button <buttonId> [(clickerPlayer)] { ... }", "Activated by an accepted player click.", ScriptType.STRING),
     ON_SIGNAL("signal", "signal_transfer", "on signal <signalName> { ... }", "Fired when any script executes `emit <signalName>`."),
     ON_TRANSFER_ARRIVE("transfer_arrive", "signal_transfer", "on transfer_arrive [@[world:]target] [(u)] { ... }", "Fired at step end when a transferred unit arrives.", ScriptType.UNIT),
     ;

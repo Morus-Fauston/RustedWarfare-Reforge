@@ -221,6 +221,10 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                 code = "unknown-sub-world",
             )
         }
+        if (context.currentStepState.subWorlds?.get(targetWid)?.frozen == true) {
+            return SandboxCommandReceipt(request.sequence, request.generation, context.world.id,
+                SandboxCommandStatus.REJECTED, batch, atStep, code = "inactive-sub-world")
+        }
         return context.subWorldCoordinator.withMountedSubWorld(targetWid) {
             val current = context.currentStepState
             // Registration updates only the new unit and replaces the registries and terrain it touches.
@@ -296,6 +300,10 @@ internal class SandboxCommandExecutor(private val context: SimulationContext) {
                 atStep,
                 code = "unknown-sub-world",
             )
+        }
+        if (context.currentStepState.subWorlds?.get(targetWid)?.frozen == true) {
+            return SandboxCommandReceipt(request.sequence, request.generation, context.world.id,
+                SandboxCommandStatus.REJECTED, batch, atStep, code = "inactive-sub-world")
         }
         return context.subWorldCoordinator.withMountedSubWorld(targetWid) {
             val input = checkNotNull(context.currentScenario)

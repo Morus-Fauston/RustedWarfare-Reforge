@@ -170,7 +170,7 @@ internal class RwcmdSemanticChecker(
 
     private fun checkCommand(cmd: StmtAst.CommandStmt, locals: Map<String, ScriptType>) {
         val isZoneCmd = cmd.verb == "zone"
-        val isRichCmd = cmd.verb == "msg" || cmd.verb == "objective" || cmd.verb == "text"
+        val isRichCmd = cmd.verb == "msg" || cmd.verb == "objective" || cmd.verb == "text" || cmd.verb == "button"
         val allStatic = cmd.args.all { it is CommandArgAst.RawLiteral }
 
         for (arg in cmd.args) {
@@ -218,6 +218,22 @@ internal class RwcmdSemanticChecker(
                 }
             }
             val parsed = WorldPrimitiveParser.parse(reconstructed, requireLeadingSlash = false)
+            val control = (parsed as? WorldPrimitiveParseResult.Parsed)?.command as?
+                com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.WorldControl
+            val camera = (parsed as? WorldPrimitiveParseResult.Parsed)?.command as?
+                com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Camera
+            val cameraWorld = (camera?.target as?
+                com.rustedwarfare.reforge.core.sim.primitives.CameraTargetSpec.Coordinates)?.worldId
+            if (cameraWorld != null && cameraWorld !in worldCatalog.objectsByWorldId) {
+                errors.add(ScriptCompileError("unknown-sub-world", "Unknown sub-world '$cameraWorld'", cmd.pos))
+            }
+            if (control != null) {
+                for (id in control.ids + listOfNotNull(control.fallback)) {
+                    if (id !in worldCatalog.objectsByWorldId) {
+                        errors.add(ScriptCompileError("unknown-sub-world", "Unknown sub-world '$id'", cmd.pos))
+                    }
+                }
+            }
             if (parsed is WorldPrimitiveParseResult.Rejected) {
                 errors.add(
                     ScriptCompileError(

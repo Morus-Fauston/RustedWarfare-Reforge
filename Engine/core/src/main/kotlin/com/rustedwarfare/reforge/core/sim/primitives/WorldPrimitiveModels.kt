@@ -217,6 +217,28 @@ sealed interface WorldPrimitiveCommand {
         val idOrWildcard: String,
     ) : WorldPrimitiveCommand
 
+    data class Button(
+        val operation: String,
+        val id: String,
+        val target: String = "",
+        val text: String = "",
+        val audience: AudienceSpec = AudienceSpec.All,
+        val enabled: Boolean = true,
+        val cooldown: Int = 0,
+        val hotkey: String? = null,
+        val disabledHint: String? = null,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
+    ) : WorldPrimitiveCommand
+
+    data class WorldControl(
+        val operation: String,
+        val ids: List<String>,
+        val audience: AudienceSpec = AudienceSpec.All,
+        val fallback: String? = null,
+        val label: String? = null,
+        val hideTab: Boolean = true,
+    ) : WorldPrimitiveCommand
+
     /** Authoritative `/trigger <list|fire|enable|disable> [triggerId]` developer command (`ENG-P040-006`). */
     data class TriggerDebug(
         val operation: String,

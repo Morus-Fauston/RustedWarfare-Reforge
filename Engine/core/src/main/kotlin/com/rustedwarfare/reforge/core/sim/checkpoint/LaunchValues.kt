@@ -30,6 +30,7 @@ internal fun StateWriter.writeScenario(value: Scenario) {
     stream.list(value.subWorlds) { sw ->
         string(sw.worldId)
         boolean(sw.wakeOnEnter)
+        boolean(sw.initiallySelectable)
         optional(sw.displayName) { string(it) }
         writeMapIdentity(sw.map)
     }
@@ -57,9 +58,10 @@ internal fun StateReader.readScenario(): Scenario {
     val subWorlds = stream.list {
         val wid = string()
         val wake = boolean()
+        val selectable = boolean()
         val label = optional { string() }
         val swMap = readSubWorldMapIdentity(wid, defaultWorldId)
-        ScenarioSubWorld(wid, swMap, wake, label)
+        ScenarioSubWorld(wid, swMap, wake, label, selectable)
     }
     val savedEntry = optional { stream.string() }
     val savedSources = stream.map { string() to string() }

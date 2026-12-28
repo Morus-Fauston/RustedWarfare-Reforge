@@ -14,7 +14,18 @@ import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeRules
 import com.rustedwarfare.reforge.core.knowledge.PathInformationSource
 import com.rustedwarfare.reforge.core.knowledge.TerrainRetention
+import com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointReader
+import com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointWriter
+import com.rustedwarfare.reforge.core.sim.checkpoint.readWorld
+import com.rustedwarfare.reforge.core.sim.checkpoint.writeWorld
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
+import com.rustedwarfare.reforge.core.knowledge.KnowledgeException
+import com.rustedwarfare.reforge.core.sim.primitives.*
+import com.rustedwarfare.reforge.core.sim.replay.*
+import com.rustedwarfare.reforge.core.sim.script.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,6 +101,377 @@ class MultiWorldIsolationAndDormancyTest {
             subWorlds = worlds,
             defaultWorldId = defaultWorldId,
         )
+    }
+
+    @Test
+    fun buttonActionsAreValidatedAtExecutionAndReplayAcrossCheckpoints() {
+        val worlds = listOf(ScenarioSubWorld("main", openMap()), ScenarioSubWorld("second", openMap(), initiallySelectable = false))
+        val base = multiWorldScenario("buttons", worlds,
+            listOf(Player("p1", PlayerControl.LOCAL), Player("p2", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("tank", "p1", "c_tank", Position(120.0, 120.0), 0.0)))
+        val entry = "scripts/main.rwcmd"
+        val scripts = mapOf(entry to """
+            on start {
+                button screen set support top_center "Support" audience=player:p1 cooldown=3t hotkey=K
+                button screen set locked top_center "Locked" enabled=false disabled_hint="Not ready"
+                button world set repair tank "Repair" cooldown=2t
+            }
+            on button support (clicker) {
+                credits ${'$'}clicker +200
+                world select allow second audience=player:p1 label="Next stage"
+            }
+            on button repair (who) {
+                credits ${'$'}who +50
+            }
+        """.trimIndent())
+        val catalog = ScriptWorldCatalog("main", worlds.associate { it.worldId to it.map.mapObjects })
+        val result = RwcmdCompiler.compile(entry, scripts, catalog)
+        val scene = base.copy(scriptEntry = entry, scriptSources = scripts,
+            compiledScript = kotlin.test.assertIs<ScriptCompileResult.Ok>(result, result.toString()).program)
+        val maps = worlds.associate { it.worldId to it.map }
+        fun save(context: SimulationContext) = ByteArrayOutputStream().also { out ->
+            DataOutputStream(out).use { CheckpointWriter(it).writeWorld(context) }
+        }.toByteArray()
+        val golden = linkedMapOf<Long, ByteArray>()
+        val tape = OfflineSandboxHost(scene, false).use { host ->
+            val ctx = host.context
+            val recorder = ReplayRecorder(host, ReplayIdentity("test", "a".repeat(64), "map:buttons.map"), interval = 2)
+            fun click(n: Int, id: String, step: Long, seat: String = "p1") =
+                ctx.submit(ScriptButtonAction("button-$n", seat, id, ctx.world, step, "main"))
+            fun tick(step: Long) {
+                host.advance(Step(step, 1.0, "sim-tick"))
+                recorder.committed()
+                golden[step] = save(ctx)
+            }
+            tick(0)
+            fun view() = ctx.observePlayer(ctx.world, "p1", "main")
+            assertEquals(3, view().buttons.size)
+            assertEquals("Not ready", view().buttons.single { it.id == "locked" }.disabledHint)
+            assertTrue(ctx.observePlayer(ctx.world, "p2", "main").buttons.none { it.id == "support" })
+            kotlin.test.assertIs<ActionResult.Rejected>(click(1, "support", 1, "p2"))
+            kotlin.test.assertIs<ActionResult.Rejected>(click(2, "locked", 1))
+            kotlin.test.assertIs<ActionResult.Accepted>(click(3, "support", 1))
+            kotlin.test.assertIs<ActionResult.Accepted>(click(4, "support", 1))
+            kotlin.test.assertIs<ActionResult.Accepted>(click(5, "repair", 3))
+            tick(1)
+            assertEquals(1200L, view().balance)
+            assertEquals(4L, view().buttons.single { it.id == "support" }.cooldownUntilStep)
+            assertEquals("Next stage", view().stages.choices.last().label)
+            kotlin.test.assertIs<ActionResult.Rejected>(click(6, "support", 2))
+            tick(2)
+            val restored = DataInputStream(golden.getValue(2).inputStream()).use {
+                CheckpointReader(it).readWorld(maps, "main", coreDefinitions)
+            }.context
+            try {
+                for (step in 3L..5L) {
+                    tick(step)
+                    restored.advance(Step(step, 1.0, "sim-tick"))
+                    kotlin.test.assertContentEquals(golden.getValue(step), save(restored))
+                }
+                assertEquals(1250L, view().balance)
+            } finally { restored.close() }
+            ReplayTape.decode(recorder.snapshot().encode())
+        }
+        assertEquals(6, tape.commandCount)
+        for (start in listOf(-1L, 2L)) {
+            ReplayDriver(tape, maps, "main", coreDefinitions, targetStep = start, entryScript = entry,
+                scriptSources = scripts, compiledScript = scene.compiledScript, initiallySelectable = mapOf("second" to false)).use { driver ->
+                while (!driver.ended) {
+                    driver.advance()
+                    val ctx = driver.host.context
+                    kotlin.test.assertContentEquals(golden.getValue(ctx.stepIndex), save(ctx), "Replay step ${ctx.stepIndex}")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun sleepingStageKeepsFogAndReconcilesAlliancesOnWake() {
+        val worlds = listOf("old", "next").map { ScenarioSubWorld(it, openMap(64, 64)) }
+        val scene = multiWorldScenario("pausedFog", worlds,
+            listOf("p1", "p2", "p3").map { Player(it, PlayerControl.LOCAL) },
+            listOf(UnitSpawn("home", "p1", "c_tank", Position(120.0, 120.0), 0.0),
+                UnitSpawn("distant", "p3", "c_tank", Position(1100.0, 1100.0), 0.0)))
+        val result = SimulationContext.initialize(scene)
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(result, result.toString()).context
+        try {
+            fun run(line: String, sim: SimulationContext = ctx) {
+                val parsed = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse(line, false), line)
+                assertEquals(SandboxCommandStatus.APPLIED, sim.worldPrimitives.execute(parsed.command, 0L).status, line)
+            }
+            fun checkFog(sim: SimulationContext = ctx) {
+                val view = sim.observePlayer(sim.world, "p1", "old")
+                assertTrue(view.units.any { it.unitId == "home" })
+                assertTrue(view.units.none { it.unitId == "distant" })
+                assertFalse(kotlin.test.assertNotNull(view.vision).contains(55, 55))
+            }
+            checkFog()
+            run("ally p1 p2 allied")
+            run("world sleep old hide_tab=false")
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            checkFog()
+            val frozen = ctx.currentStepState.subWorlds!!.getValue("old").state
+            val teams = frozen.spatialIndex.teamByPlayerId
+            assertEquals(teams["p1"], teams["p2"])
+            run("ally p1 p2 hostile")
+            ctx.advance(Step(1, 1.0, "sim-tick"))
+            assertTrue(frozen === ctx.currentStepState.subWorlds!!.getValue("old").state)
+            checkFog()
+            fun save(sim: SimulationContext) = ByteArrayOutputStream().also { out ->
+                DataOutputStream(out).use { CheckpointWriter(it).writeWorld(sim) }
+            }.toByteArray()
+            val restored = DataInputStream(save(ctx).inputStream()).use {
+                CheckpointReader(it).readWorld(worlds.associate { sw -> sw.worldId to sw.map }, "old", coreDefinitions)
+            }.context
+            try {
+                checkFog(restored)
+                for (sim in listOf(ctx, restored)) {
+                    run("world wake old", sim)
+                    val current = sim.currentStepState.subWorlds!!.getValue("old").state.spatialIndex.teamByPlayerId
+                    assertTrue(current["p1"] != current["p2"])
+                    assertEquals(teams["p1"], teams["p2"])
+                    sim.advance(Step(2, 1.0, "sim-tick"))
+                    checkFog(sim)
+                }
+                kotlin.test.assertContentEquals(save(ctx), save(restored))
+            } finally { restored.close() }
+        } finally {
+            ctx.close()
+        }
+    }
+
+    @Test
+    fun transferKeepsUnitButtonUntilItsDestinationRetires() {
+        val worlds = listOf("a", "b", "c").map { ScenarioSubWorld(it, openMap()) }
+        val scene = multiWorldScenario("transferClick", worlds, listOf(Player("p1", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("tank", "p1", "c_tank", Position(120.0, 120.0), 0.0)))
+        val result = SimulationContext.initialize(scene)
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(result, result.toString()).context
+        fun run(context: SimulationContext, line: String) {
+            val parsed = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse(line, false), line)
+            assertEquals(SandboxCommandStatus.APPLIED, context.worldPrimitives.execute(parsed.command, 0L).status, line)
+        }
+        try {
+            run(ctx, "button world set move tank \"Go\"")
+            run(ctx, "tp tank b 180 180")
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            assertEquals("move", ctx.observePlayer(ctx.world, "p1", "b").buttons.single().id)
+            val bytes = ByteArrayOutputStream().also { out ->
+                DataOutputStream(out).use { CheckpointWriter(it).writeWorld(ctx) }
+            }.toByteArray()
+            val restored = DataInputStream(bytes.inputStream()).use {
+                CheckpointReader(it).readWorld(worlds.associate { sw -> sw.worldId to sw.map }, "a", coreDefinitions)
+            }.context
+            try {
+                run(restored, "world destroy b")
+                assertTrue(restored.currentStepState.buttons.isEmpty())
+            } finally { restored.close() }
+            run(ctx, "world destroy a")
+            assertEquals("move", ctx.observePlayer(ctx.world, "p1", "b").buttons.single().id)
+        } finally { ctx.close() }
+    }
+
+    @Test
+    fun frozenStageDoesNotJoinActiveProjectionOrCloneItsActionState() {
+        val worlds = listOf("a", "b").map { ScenarioSubWorld(it, openMap()) }
+        val scene = multiWorldScenario("oldStage", worlds, listOf(Player("p1", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("old", "p1", "c_tank", Position(120.0, 120.0), 0.0)))
+        val result = SimulationContext.initialize(scene)
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(result, result.toString()).context
+        try {
+            val bus = com.rustedwarfare.reforge.core.sim.runtime.ModEventActionBus()
+            ctx.currentStepState.modBus = bus
+            val key = "a" to "old"
+            bus.actors[key] = com.rustedwarfare.reforge.core.sim.runtime.ModActor()
+            ctx.observePlayer(ctx.world, "p1", "a")
+            val sleep = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse("world sleep a", false))
+            assertEquals(SandboxCommandStatus.APPLIED, ctx.worldPrimitives.execute(sleep.command, 0).status)
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            assertTrue(ctx.observe().units.none { it.unitId == "old" })
+            assertTrue(ctx.observePlayer(ctx.world, "p1", "b").units.isEmpty())
+            val pausedBus = kotlin.test.assertNotNull(ctx.currentStepState.modBus)
+            assertTrue(key !in pausedBus.actors)
+            val paused = kotlin.test.assertNotNull(pausedBus.actorForView(key))
+            val fork = pausedBus.fork()
+            assertTrue(fork.actorForView(key) === paused)
+            fork.resumeStage("a")
+            assertTrue(fork.actors.getValue(key) !== paused)
+            val destroy = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse("world destroy a", false))
+            val cached = ctx.projectorFullProjectionsForTest("a::p1")
+            assertTrue(cached > 0)
+            fun retire() {
+                assertEquals(SandboxCommandStatus.APPLIED, ctx.worldPrimitives.execute(destroy.command, 1).status)
+            }
+            assertFailsWith<IllegalStateException> {
+                ctx.advanceInternal(Step(1, 1.0, "sim-tick"), injectFailureAfterUpdate = true) { retire() }
+            }
+            assertEquals(cached, ctx.projectorFullProjectionsForTest("a::p1"))
+            ctx.advanceInternal(Step(1, 1.0, "sim-tick")) { retire() }
+            assertEquals(0L, ctx.projectorFullProjectionsForTest("a::p1"))
+        } finally { ctx.close() }
+    }
+
+    @Test
+    fun deferredDeathIsReleasedAfterSleepingCheckpoint() {
+        val worlds = listOf("old", "next").map { ScenarioSubWorld(it, openMap()) }
+        val template = coreDefinitions.getValue("c_tank")
+        val actor = with(template) {
+            com.rustedwarfare.reforge.core.content.UnitDefinition(
+                id, className, radius, displayRadius, totalFrames, imagePath, imageScale, movement, emptySet(),
+                combat = combat, durability = durability,
+                modActions = com.rustedwarfare.reforge.core.content.ModActionSet(emptyMap()),
+            )
+        }
+        val definitions = mapOf(actor.id to actor)
+        val scene = multiWorldScenario("sleepDeath", worlds, listOf(Player("p1", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("old_tank", "p1", actor.id, Position(120.0, 120.0), 0.0))).copy(unitDefinitions = definitions)
+        val result = SimulationContext.initialize(scene)
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(result, result.toString()).context
+        fun run(sim: SimulationContext, line: String) {
+            val cmd = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse(line, false), line).command
+            assertEquals(SandboxCommandStatus.APPLIED, sim.worldPrimitives.execute(cmd, 1).status, line)
+        }
+        fun save(sim: SimulationContext) = ByteArrayOutputStream().also { out ->
+            DataOutputStream(out).use { CheckpointWriter(it).writeWorld(sim) }
+        }.toByteArray()
+        try {
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            run(ctx, "destroy old_tank")
+            run(ctx, "world sleep old")
+            ctx.advance(Step(1, 1.0, "sim-tick"))
+            val key = "old" to "old_tank"
+            assertNotNull(ctx.currentStepState.modBus!!.actorForView(key))
+            val loaded = DataInputStream(save(ctx).inputStream()).use {
+                CheckpointReader(it).readWorld(worlds.associate { sw -> sw.worldId to sw.map }, "old", definitions)
+            }.context
+            try {
+                for (sim in listOf(ctx, loaded)) {
+                    run(sim, "world wake old")
+                    sim.advance(Step(2, 1.0, "sim-tick"))
+                    assertNull(sim.currentStepState.modBus!!.actorForView(key))
+                }
+                kotlin.test.assertContentEquals(save(ctx), save(loaded))
+            } finally { loaded.close() }
+        } finally { ctx.close() }
+    }
+
+    @Test
+    fun sleepingOldFrontStopsIncomeAndCannotHoldVictory() {
+        val pit = openMap(resourcePoolCells = buildSet { for (x in 4..6) for (y in 4..6) add(x to y) })
+        val site = ConstructionPlacement.snap(Position(100.0, 100.0), coreDefinitions.getValue("extractorT1").building?.anchor)
+        for (mode in listOf(MatchWinMode.SANDBOX, MatchWinMode.ELIMINATION)) {
+            val scene = multiWorldScenario("stages", listOf(ScenarioSubWorld("a", pit), ScenarioSubWorld("b", openMap())),
+                listOf(Player("p1", PlayerControl.LOCAL), Player("p2", PlayerControl.LOCAL)),
+                listOf(UnitSpawn("mine", "p1", "extractorT1", site, 0.0, worldId = "a"),
+                    UnitSpawn("enemy", "p2", "c_tank", Position(520.0, 520.0), 0.0, worldId = "a"),
+                    UnitSpawn("scout", "p1", "c_tank", Position(200.0, 200.0), 0.0, worldId = "b")),
+                winMode = mode)
+            OfflineSandboxHost(scene, true).use { host ->
+                val ctx = host.context
+                host.advance(Step(0, 1.0, "sim-tick"))
+                assertFalse(ctx.observe().matchOutcome?.isFinished == true)
+                host.submit(SandboxCommandRequest(1, ctx.world, host.generation, "/world sleep a fallback=b"))
+                host.advance(Step(1, 1.0, "sim-tick"))
+                assertEquals(SandboxCommandStatus.APPLIED, host.receipt(1)!!.status)
+                kotlin.test.assertIs<ActionResult.Rejected>(ctx.submit(StopAction("halt", "p2", "enemy", ctx.world)))
+                if (mode == MatchWinMode.ELIMINATION) {
+                    assertTrue(ctx.observe().matchOutcome!!.isFinished)
+                    assertEquals(MatchPlayerStatus.ELIMINATED, ctx.observe().matchOutcome!!.statusOf("p2"))
+                } else {
+                    val balance = ctx.observe().economy!!.balances
+                    val time = ctx.subWorldSteppedCount("a")
+                    val frozen = ctx.currentStepState.subWorlds!!.getValue("a").state
+                    val epoch = frozen.stepIndex
+                    for (step in 2L..95L) host.advance(Step(step, 1.0, "sim-tick"))
+                    assertEquals(balance, ctx.observe().economy!!.balances)
+                    assertEquals(time, ctx.subWorldSteppedCount("a"))
+                    assertEquals(epoch, frozen.stepIndex)
+                    host.submit(SandboxCommandRequest(2, ctx.world, host.generation, "/world wake a"))
+                    for (step in 96L..189L) host.advance(Step(step, 1.0, "sim-tick"))
+                    assertTrue(ctx.observe().economy!!.balances.getValue("p1") > balance.getValue("p1"))
+                }
+                assertTrue(ctx.currentStepState.matchRuntime!!.participants.values.all { it.unitsLost == 0 && it.unitsKilled == 0 })
+            }
+        }
+    }
+
+    @Test
+    fun retiredStagesFreezeWithoutCloningAndDestructionIsSilent() {
+        val worlds = listOf("a","b","c").map { ScenarioSubWorld(it,openMap()) }
+        val scene = multiWorldScenario("stages",worlds,
+            listOf(Player("p1",PlayerControl.LOCAL),Player("p2",PlayerControl.LOCAL)),
+            worlds.map { UnitSpawn("tank_"+it.worldId,"p1","c_tank",Position(120.0,120.0),0.0,worldId=it.worldId) })
+        val init = SimulationContext.initialize(scene)
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            var time = 0L
+            fun slot(id: String) = ctx.currentStepState.subWorlds!!.getValue(id)
+            fun tick() { ctx.advance(Step(time++,1.0,"sim-tick")) }
+            fun run(line: String, allowed: Boolean = true) {
+                val parsed = WorldPrimitiveParser.parse(line,false)
+                val cmd = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(parsed,line).command
+                val receipt = ctx.worldPrimitives.execute(cmd,time)
+                assertEquals(if (allowed) SandboxCommandStatus.APPLIED else SandboxCommandStatus.REJECTED,receipt.status,line)
+            }
+            tick()
+            run("world select set a audience=player:p1")
+            assertFailsWith<KnowledgeException> { ctx.observePlayer(ctx.world,"p1","b") }
+            ctx.observePlayer(ctx.world,"p2","b")
+            run("world select revoke a audience=player:p1",false)
+            run("world select allow b audience=player:p1 label=\"Second\"")
+            ctx.observePlayer(ctx.world,"p1","b")
+            run("world sleep a fallback=b")
+            tick()
+            val paused = slot("a").state
+            val step = slot("a").steppedSteps
+            repeat(4) { tick() }
+            assertTrue(slot("a").sharedDormant && paused === slot("a").state)
+            assertEquals(step,slot("a").steppedSteps)
+            assertTrue("tank_a" in paused.units)
+            for (operation in listOf("world wake a", "world destroy a")) {
+                val aborted = assertFailsWith<IllegalStateException> {
+                    ctx.advanceInternal(Step(time, 1.0, "sim-tick"), injectFailureAfterUpdate = true) { run(operation) }
+                }
+                assertEquals("Injected candidate step failure", aborted.message)
+                assertTrue(slot("a").state === paused && slot("a").sleeping && !slot("a").destroyed)
+                assertTrue("tank_a" in paused.units)
+            }
+            run("world wake a")
+            assertTrue(paused !== slot("a").state)
+            tick()
+            assertEquals(step+1,slot("a").steppedSteps)
+            run("world sleep b")
+            tick()
+            val prior = slot("b").state
+            run("world destroy b")
+            assertTrue("tank_b" in prior.units)
+            assertTrue(slot("b").state.units.isEmpty())
+            assertTrue(ctx.currentStepState.pendingEvents.none { it.kind=="unit-died" })
+            assertTrue(ctx.currentStepState.matchRuntime!!.participants.values.all { it.unitsLost == 0 && it.unitsKilled == 0 })
+            run("world select allow b",false)
+            run("world wake b",false)
+            run("world sleep b",false)
+            run("world destroy c")
+            run("world sleep a",false)
+            run("world destroy a",false)
+            run("tp tank_a b 180 180", false)
+            run("spawn c_tank b 180 180 p1", false)
+            tick()
+            fun save(context: SimulationContext) = ByteArrayOutputStream().also { out ->
+                DataOutputStream(out).use { CheckpointWriter(it).writeWorld(context) }
+            }.toByteArray()
+            val bytes = save(ctx)
+            val restored = DataInputStream(bytes.inputStream()).use {
+                CheckpointReader(it).readWorld(worlds.associate { sw -> sw.worldId to sw.map }, "a", coreDefinitions)
+            }.context
+            try {
+                assertTrue(restored.currentStepState.subWorlds!!.getValue("b").destroyed)
+                assertFailsWith<KnowledgeException> { restored.observePlayer(restored.world, "p1", "b") }
+                restored.advance(Step(time, 1.0, "sim-tick"))
+                tick()
+                kotlin.test.assertContentEquals(save(ctx), save(restored))
+            } finally { restored.close() }
+        } finally { ctx.close() }
     }
 
     @Test

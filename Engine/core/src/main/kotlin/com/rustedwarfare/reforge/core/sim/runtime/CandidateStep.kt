@@ -120,6 +120,9 @@ internal data class StepState(
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
     var activeSubWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    var buttons: Map<String, ButtonBinding> = emptyMap(),
+    var buttonClicks: List<ScriptButtonAction> = emptyList(),
+    var stageAccess: Map<String, StageAccess> = emptyMap(),
     var subWorlds: LinkedHashMap<String, SubWorldSlot>? = null,
     var playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
     var pendingZoneMutations: MutableList<PendingZoneMutation> = mutableListOf(),
@@ -249,6 +252,9 @@ internal data class StepState(
         dst.customResources = customResources
         dst.customBalances.clear()
         if (customBalances.isNotEmpty()) for ((player, balances) in customBalances) dst.customBalances[player] = balances.toSortedMap()
+        dst.stageAccess = stageAccess
+        dst.buttons = buttons
+        dst.buttonClicks = emptyList()
         val mySubWorlds = subWorlds
         if (mySubWorlds != null) {
             SubWorldStateMount.syncMounted(this)
@@ -505,8 +511,16 @@ internal data class StepState(
      * and [canSafelyRecycle] returns `true`.
      */
     fun prepareForRecycle() {
-        projectiles.clear()
-        recycleBeamMaps()
+        // The outer multi-world state aliases the mounted slot, which can still be shared.
+        // Each slot recycles its own local containers exactly once below.
+        if (subWorlds == null) {
+            projectiles.clear()
+            recycleBeamMaps()
+            queuedTaskGroups.clear()
+            pendingFlowStart.clear()
+            attachedUnitIds.clear()
+            pendingKnowledgeDiscoveries.clear()
+        }
         clearTemporaryVisionRollback()
         pendingEvents.clear()
         pendingCohortMissionEvents.clear()
@@ -517,12 +531,8 @@ internal data class StepState(
         scheduledActions.clear()
         scheduledActionGroups.clear()
         scheduledActionBatchTokens.clear()
-        queuedTaskGroups.clear()
-        pendingFlowStart.clear()
         pendingZoneMutations.clear()
         actionResultOwners.clear()
-        attachedUnitIds.clear()
-        pendingKnowledgeDiscoveries.clear()
         knowledgeStores = null
         automaticVisionSnapshots = null
         automaticVisionState = null
@@ -791,6 +801,10 @@ internal class CandidateStep(
             multiWorldKnowledge?.forEach { (wid, commit) ->
                 val slot = swMap[wid] ?: return@forEach
                 val inner = slot.state
+                if (slot.destroyed) {
+                    commit.stores.values.forEach { it.close() }
+                    return@forEach
+                }
                 inner.pendingKnowledgeDiscoveries.clear()
                 inner.knowledgeStores = commit.stores
                 inner.automaticVisionSnapshots = commit.views
@@ -801,6 +815,7 @@ internal class CandidateStep(
             multiWorldBuildings?.forEach { (wid, commit) ->
                 val slot = swMap[wid] ?: return@forEach
                 val inner = slot.state
+                if (slot.destroyed) return@forEach
                 inner.buildingTerrain = commit.truth
                 inner.buildingKnowledge = commit.owners
                 inner.pendingBuildingDiscoveries = commit.discoveries
@@ -837,10 +852,11 @@ internal class CandidateStep(
 
     fun releasePreviousKnowledge(previous: StepState) {
         if (knowledge != null) previous.knowledgeStores?.values?.forEach { it.close() }
-        val mw = multiWorldKnowledge ?: return
         val prevSubs = previous.subWorlds ?: return
-        for (wid in mw.keys) {
-            prevSubs[wid]?.state?.knowledgeStores?.values?.forEach { it.close() }
+        for ((wid, slot) in prevSubs) {
+            if (multiWorldKnowledge?.containsKey(wid) == true || state.subWorlds?.get(wid)?.destroyed == true) {
+                slot.state.knowledgeStores?.values?.forEach { it.close() }
+            }
         }
     }
 

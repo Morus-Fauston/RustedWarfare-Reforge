@@ -42,6 +42,7 @@ fun CheckpointWriter.writeWorld(context: SimulationContext, attachment: ClientVi
             writeLedger(state)
             writeMultiWorldTransfersAndLocks(state)
             writeAllSubWorlds(context, input)
+            writeStageAccess(state)
             writeCustomState(state, input)
             writeModBus(state.modBus)
             writeDynamicWorldAndScriptState(context, state)
@@ -132,12 +133,15 @@ internal fun CheckpointReader.readWorldInternal(
         require(state.hasAdvanced)
         val savedActiveWorldId = readMultiWorldTransfersAndLocks(state)
         readAllSubWorlds(context, input, savedActiveWorldId)
+        readStageAccess(state, input)
         val systemOwners = listOf("neutral_passive", "neutral_hostile").filter { owner ->
             input.players.none { it.playerId == owner }
         }.map { Player(it, PlayerControl.NONE) }
         readCustomState(state, input.copy(unitDefinitions = input.unitDefinitions.conversionFieldView(),
             players = input.players + systemOwners))
-        state.modBus = readModBus()
+        state.modBus = readModBus()?.also { bus ->
+            state.subWorlds?.values?.forEach { if (it.sleeping) bus.suspendStage(it.worldId) }
+        }
         state.validate(input)
         readDynamicWorldAndScriptState(context, state, input)
         readAudio(context.soundAuthority)
@@ -151,12 +155,12 @@ internal fun CheckpointReader.readWorldInternal(
     }
 }
 
-// The host saves only at committed boundaries. Message payloads and death references are
-// drained before publication. Between ticks only registration and manual queue notices remain.
+// A script may destroy a unit after settlement, then suspend its world. Preserve the
+// pending release across checkpoints even when no action listens for that death.
 private fun StateWriter.writeModBus(value: ModEventActionBus?) = optional(value) { bus ->
     stream.long(bus.randomState)
     stream.map(bus.teamTags) { owner, tags -> string(owner); list(tags) { string(it) } }
-    stream.map(bus.actors) { key, actor ->
+    stream.map(bus.checkpointActors()) { key, actor ->
         string(key.first)
         string(key.second)
         boolean(actor.ready)
@@ -172,7 +176,11 @@ private fun StateWriter.writeModBus(value: ModEventActionBus?) = optional(value)
             optional(order.target) { string(it) }
         }
     }
-    stream.list(bus.pending) { signal ->
+    stream.list(bus.checkpointReleases()) { key ->
+        string(key.first)
+        string(key.second)
+    }
+    stream.list(bus.checkpointSignals()) { signal ->
         require(signal.data.isEmpty())
         list(signal.tags.sorted()) { string(it) }
         string(signal.world)
@@ -199,6 +207,7 @@ private fun StateReader.readModBus() = optional {
         require(actor.queue.size <= ModEventActionBus.MAX_DISPATCH)
         key to actor
     })
+    bus.restoreReleases(stream.list { string() to string() })
     bus.pending.addAll(stream.list {
         val tags = list { string() }.toSet()
         ModSignal(string(), string(), string(), optional { stream.string() },tags)

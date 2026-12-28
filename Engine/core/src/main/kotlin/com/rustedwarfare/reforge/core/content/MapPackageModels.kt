@@ -273,6 +273,7 @@ class LoadedMapSubWorld(
     val backgroundColor: String?,
     objects: List<MapObjectDefinition>,
     val map: MapDefinition,
+    val initiallySelectable: Boolean = true,
 ) {
     val initialZones: List<String> = Collections.unmodifiableList(ArrayList(initialZones))
     val rulesOverride: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(rulesOverride))
@@ -289,6 +290,7 @@ class LoadedMapSubWorld(
                 objectsFile == other.objectsFile &&
                 initialZones == other.initialZones &&
                 wakeOnEnter == other.wakeOnEnter &&
+                initiallySelectable == other.initiallySelectable &&
                 rulesOverride == other.rulesOverride &&
                 backgroundColor == other.backgroundColor &&
                 objects == other.objects &&
@@ -304,6 +306,7 @@ class LoadedMapSubWorld(
         result = 31 * result + (objectsFile?.hashCode() ?: 0)
         result = 31 * result + initialZones.hashCode()
         result = 31 * result + wakeOnEnter.hashCode()
+        result = 31 * result + initiallySelectable.hashCode()
         result = 31 * result + rulesOverride.hashCode()
         result = 31 * result + (backgroundColor?.hashCode() ?: 0)
         result = 31 * result + objects.hashCode()

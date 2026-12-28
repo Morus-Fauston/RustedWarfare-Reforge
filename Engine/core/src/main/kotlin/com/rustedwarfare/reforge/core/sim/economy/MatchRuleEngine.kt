@@ -629,6 +629,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 } else {
                     SubWorldStateMount.syncMounted(stepRuntime.currentStepState)
                     for (slot in swMap.values) {
+                        if (slot.frozen) continue
                         remaining = scanSurvivorsInState(slot.state, input, runtime, remaining)
                         if (remaining == 0) break
                     }

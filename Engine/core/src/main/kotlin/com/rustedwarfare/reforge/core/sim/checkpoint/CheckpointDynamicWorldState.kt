@@ -88,6 +88,7 @@ internal fun StateWriter.writeDynamicWorldAndScriptState(context: SimulationCont
     stream.long(state.nextOrderActionSeq)
     stream.long(state.nextCameraCueSeq)
     stream.long(state.scriptSpawnSequence)
+    writeButtons(state)
     writePendingTileMutations(state.pendingTileMutations)
     writeScriptSidecar(state)
     writeRemoveProtectionRules(state)
@@ -104,6 +105,7 @@ internal fun StateReader.readDynamicWorldAndScriptState(
     state.nextOrderActionSeq = stream.long().also { require(it >= 0L) { "Negative nextOrderActionSeq: $it" } }
     state.nextCameraCueSeq = stream.long().also { require(it >= 0L) { "Negative nextCameraCueSeq: $it" } }
     state.scriptSpawnSequence = stream.long().also { require(it >= 0L) { "Negative scriptSpawnSequence: $it" } }
+    readButtons(state, root)
     state.pendingTileMutations.clear()
     state.pendingTileMutations.addAll(readPendingTileMutations())
     readScriptSidecar(state)
@@ -861,4 +863,48 @@ private fun StateReader.readMatchTimeline(
         eliminatedIncomeCredits = elimIncome,
         eliminatedKillValueCredits = elimKill,
     )
+}
+
+private fun StateWriter.writeButtons(state: StepState) {
+    stream.list(state.buttons.values.toList()) { binding ->
+        val display = binding.display
+        string(display.id)
+        writeAudienceSpec(binding.audience)
+        optional(binding.worldId) { string(it) }
+        optional(binding.objectId) { long(it) }
+        optional(display.anchor) { int(it.ordinal) }
+        optional(display.position) { writePosition(it) }
+        optional(display.unitId) { string(it) }
+        writeStyledSpans(display.spans)
+        boolean(display.enabled)
+        int(display.cooldownTicks)
+        long(display.cooldownUntilStep)
+        optional(display.lastClickStep) { long(it) }
+        optional(display.hotkey) { string(it) }
+        optional(display.disabledHint) { string(it) }
+    }
+}
+
+private fun StateReader.readButtons(state: StepState, root: Scenario) {
+    val buttons = stream.list {
+        val id = string().also { require(it.isNotBlank()) }
+        val audience = readAudienceSpec()
+        val worldId = optional { string().also { require(root.subWorld(it) != null) } }
+        val objectId = optional { long() }
+        val anchor = optional { ordinal(ScreenTextAnchor.entries) }
+        val position = optional { readPosition() }
+        val unitId = optional { string() }
+        require(listOfNotNull(anchor, position, unitId).size == 1 && (anchor == null) == (worldId != null))
+        val spans = readStyledSpans()
+        val enabled = boolean()
+        val cooldown = int().also { require(it >= 0) }
+        val until = long().also { require(it >= 0) }
+        val clicked = optional { long().also { require(it in 0..state.stepIndex) } }
+        require(until == (clicked?.let { Math.addExact(it, cooldown.toLong()) } ?: 0L))
+        val display = com.rustedwarfare.reforge.core.sim.ButtonObservation(id, anchor, position, unitId, spans,
+            enabled, cooldown, until, clicked, optional { string() }, optional { string() })
+        id to com.rustedwarfare.reforge.core.sim.runtime.ButtonBinding(display, audience, worldId, objectId)
+    }
+    require(buttons.size <= com.rustedwarfare.reforge.core.sim.runtime.ButtonDisplayState.LIMIT)
+    state.buttons = buttons.toMap().also { require(it.size == buttons.size) }
 }

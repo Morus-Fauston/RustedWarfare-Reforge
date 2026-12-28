@@ -32,7 +32,7 @@ internal object MapPackageReader {
     )
     private val allowedWorldKeys = setOf(
         "id", "width", "height", "tileSize", "tilesFile", "objectsFile",
-        "initialZones", "wakeOnEnter", "rulesOverride", "backgroundColor",
+        "initialZones", "wakeOnEnter", "initiallySelectable", "rulesOverride", "backgroundColor",
     )
     private val allowedTilesetKeys = setOf(
         "firstGid", "name", "image", "tileWidth", "tileHeight",
@@ -243,6 +243,8 @@ internal object MapPackageReader {
                     objectsFile = objectsFile,
                     initialZones = initialZones,
                     wakeOnEnter = wakeOnEnter,
+                    initiallySelectable = parseOptionalBoolean(wFields["initiallySelectable"], default = true,
+                        source = manifestPath, section = section, field = "initiallySelectable"),
                     rulesOverride = worldRulesOverride,
                     backgroundColor = backgroundColor,
                     objects = objects,
@@ -251,6 +253,10 @@ internal object MapPackageReader {
             )
         }
 
+        if (loadedWorlds.none { it.initiallySelectable }) {
+            reject(ContentErrorCode.BAD_REFERENCE, manifestPath, "map.json", "worlds", defaultWorld,
+                "At least one world must be selectable")
+        }
         if (defaultWorld !in seenWorldIds) {
             reject(ContentErrorCode.BAD_REFERENCE, manifestPath, "map.json", "defaultWorld", defaultWorld,
                 "defaultWorld does not match any declared world id")

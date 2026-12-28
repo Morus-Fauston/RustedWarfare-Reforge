@@ -209,6 +209,154 @@ class MultiWorldHudAndControlGroupChaseTest {
     }
 
     @Test
+    fun capsulePressIsDeferredUntilReleaseAndBoxSelectionWinsForBothPointerModes() {
+        for (touch in listOf(false, true)) {
+            SandboxSession(scenario = multiWorldScenario(), options = SandboxOptions(deploymentEnabled = true)).use { session ->
+                val map = MapProjection(800.0, 600.0)
+                val input = com.rustedwarfare.reforge.client.input.SandboxInput(
+                    { session }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) },
+                    { true }, { false }, { false }, touchControls = touch,
+                )
+                session.submitSandboxCommand("/button world set call p1_tank_a1 \"Call\" hotkey=K")
+                session.tick()
+                val x = map.x(130.0).toInt()
+                val y = map.y(120.0).toInt()
+                val endX = map.x(290.0).toInt()
+                val endY = map.y(210.0).toInt()
+                val pointer = if (touch) 2 else 0
+                fun draw(collapsed: Boolean = false) {
+                    input.campaign.beginFrame(session)
+                    input.campaign.place("call", Rectangle(x - 45f, y - 22f, 90f, 44f), collapsed)
+                }
+                fun clicked() = session.observation.buttons.single().lastClickStep
+                draw()
+                assertTrue(input.touchDown(x, y, pointer, Input.Buttons.LEFT))
+                input.touchDragged(endX, endY, pointer)
+                input.touchUp(endX, endY, pointer, Input.Buttons.LEFT)
+                assertTrue("p1_tank_a1" in session.selectedIds)
+                session.tick()
+                assertNull(clicked())
+                draw()
+                input.touchDown(x, y, pointer, Input.Buttons.LEFT)
+                input.touchDragged(endX, endY, pointer)
+                input.touchUp(x, y, pointer, Input.Buttons.LEFT)
+                session.tick()
+                assertNull(clicked())
+                fun tap() {
+                    input.touchDown(x, y, pointer, Input.Buttons.LEFT)
+                    input.touchUp(x, y, pointer, Input.Buttons.LEFT)
+                    session.tick()
+                }
+                draw(true)
+                tap()
+                assertNull(clicked())
+                assertTrue(input.campaign.expanded("call"))
+                draw()
+                tap()
+                val click = assertNotNull(clicked())
+                if (!touch) {
+                    draw()
+                    assertTrue(input.keyDown(Input.Keys.K))
+                    session.tick()
+                    assertTrue(assertNotNull(clicked()) > click)
+                }
+                input.campaign.beginFrame(null)
+                val last = clicked()
+                tap()
+                assertEquals(last, clicked())
+            }
+        }
+    }
+
+    @Test
+    fun anchoredButtonOverOverscrollVoidKeepsSelectionAndHonorsDragThreshold() {
+        for (touch in listOf(false, true)) {
+            SandboxSession(scenario = multiWorldScenario(), options = SandboxOptions(deploymentEnabled = true)).use { session ->
+                val map = MapProjection(800.0, 600.0, fillViewport = true, overscrollFence = true)
+                map.centerOn(Position(400.0, 0.0))
+                val input = com.rustedwarfare.reforge.client.input.SandboxInput(
+                    { session }, { map }, { x, y -> Position(x.toDouble(), y.toDouble()) },
+                    { true }, { false }, { false }, touchControls = touch,
+                )
+                session.submitSandboxCommand("/button screen set call top_center \"Call\"")
+                session.tick()
+                val pointer = if (touch) 2 else 0
+                val x = 324
+                val y = 461
+                assertNull(map.toWorld(x.toDouble(), y.toDouble()))
+                assertNotNull(map.groundPoint(x.toDouble(), y.toDouble()))
+                input.campaign.beginFrame(session)
+                input.campaign.place("call", Rectangle(x - 45f, y - 22f, 90f, 44f), false)
+                assertTrue(input.touchDown(x, y, pointer, Input.Buttons.LEFT))
+                input.touchDragged(x + 16, y, pointer)
+                input.touchUp(x, y, pointer, Input.Buttons.LEFT)
+                session.tick()
+                assertNull(session.observation.buttons.single().lastClickStep)
+                session.selectDeployedUnit("p1_tank_a1")
+                assertTrue("p1_tank_a1" in session.selectedIds)
+                assertTrue(input.touchDown(x, y, pointer, Input.Buttons.LEFT))
+                input.touchUp(x, y, pointer, Input.Buttons.LEFT)
+                session.tick()
+                assertNotNull(session.observation.buttons.single().lastClickStep)
+                assertTrue("p1_tank_a1" in session.selectedIds)
+            }
+        }
+    }
+
+    @Test
+    fun sameTickLabelAndSecondaryRevocationKeepFallbackByOldFocus() {
+        val base = multiWorldScenario()
+        val scene = base.copy(subWorlds = base.subWorlds + listOf(ScenarioSubWorld("c", base.map), ScenarioSubWorld("d", base.map)))
+        for (initial in listOf("alpha", "d")) {
+            SandboxSession(scenario = scene, options = SandboxOptions(deploymentEnabled = true)).use { session ->
+                if (initial == "d") assertTrue(session.switchActiveWorld("d"))
+                session.submitSandboxCommand("/world select revoke alpha fallback=c")
+                session.submitSandboxCommand("/world select revoke d fallback=beta")
+                session.submitSandboxCommand("/world select allow beta label=\"East\"")
+                session.tick()
+                assertEquals(if (initial == "d") "beta" else "c", session.activeWorldId)
+                assertEquals("East", session.subWorldLabel("beta"))
+            }
+        }
+    }
+
+    @Test
+    fun playerTabsAndGroupFocusFollowAuthoritativeStageAccess() {
+        val scene = multiWorldScenario()
+        val hidden = scene.copy(subWorlds = scene.subWorlds.map { it.copy(initiallySelectable = it.worldId == "alpha") })
+        SandboxSession(scenario = hidden, options = SandboxOptions(deploymentEnabled = true)).use { session ->
+            fun apply(command: String) {
+                val queued = session.submitSandboxCommand("/$command")
+                assertEquals(SandboxCommandStatus.QUEUED, queued.status, queued.code)
+                session.tick()
+                val settled = assertNotNull(session.sandboxReceipt(queued.sequence))
+                assertEquals(SandboxCommandStatus.APPLIED, settled.status, settled.code)
+            }
+            assertEquals(listOf("alpha"), session.subWorldIds)
+            assertFalse(session.isMultiWorld)
+            assertFalse(session.cycleActiveWorld(1))
+            assertFalse(session.switchActiveWorld("beta"))
+            apply("world select allow beta audience=player:p1 label=\"East Gate\"")
+            assertEquals(listOf("alpha", "beta"), session.observation.stages.choices.map { it.worldId })
+            assertEquals("East Gate", session.subWorldLabel("beta"))
+            assertTrue(session.cycleActiveWorld(-1))
+            assertEquals("beta", session.activeWorldId)
+            apply("world select revoke beta fallback=alpha")
+            assertEquals("alpha", session.activeWorldId)
+            assertFalse(session.isMultiWorld)
+            assertNull(session.multiWorldState.resolveRemoteGroupChase(listOf("p1_builder_b"), "alpha"))
+            apply("camera locate beta 520 320 audience=player:p1")
+            val projection = MapProjection(1280.0, 720.0)
+            session.updateCamera(com.rustedwarfare.reforge.client.session.OfflineCameraController(projection))
+            assertEquals("beta", session.activeWorldId)
+            apply("world destroy beta fallback=alpha")
+            assertEquals("alpha", session.activeWorldId)
+            assertTrue("beta" in session.observation.stages.destroyed)
+            assertFalse(session.cycleActiveWorld(-1))
+        }
+    }
+
+    @Test
     fun multi_world_switching_updates_observation_dimensions_camera_memory_and_routes_commands_to_active_world() {
         val scenario = multiWorldScenario(clockSeed = 2)
         val projection = MapProjection(

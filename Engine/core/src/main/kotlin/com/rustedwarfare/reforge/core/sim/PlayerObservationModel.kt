@@ -411,6 +411,8 @@ class PlayerObservation internal constructor(
     forbiddenBuildTypes: Set<String> = emptySet(),
     worldTexts: List<WorldTextObservation> = emptyList(),
     screenTexts: List<ScreenTextObservation> = emptyList(),
+    val stages: StageDirectory = StageDirectory.EMPTY,
+    buttons: List<ButtonObservation> = emptyList(),
     customResources: List<CustomResourceObservation> = emptyList(),
 ) {
     val tileDeltas: List<TileCellDeltaObservation> =
@@ -425,6 +427,7 @@ class PlayerObservation internal constructor(
         if (forbiddenBuildTypes.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(forbiddenBuildTypes))
     val worldTexts: List<WorldTextObservation> =
         if (worldTexts.isEmpty()) emptyList() else immutable(worldTexts)
+    val buttons = if (buttons.isEmpty()) emptyList() else immutable(buttons)
     val customResources = if (customResources.isEmpty()) emptyList() else immutable(customResources)
     val screenTexts: List<ScreenTextObservation> =
         if (screenTexts.isEmpty()) emptyList() else immutable(screenTexts)

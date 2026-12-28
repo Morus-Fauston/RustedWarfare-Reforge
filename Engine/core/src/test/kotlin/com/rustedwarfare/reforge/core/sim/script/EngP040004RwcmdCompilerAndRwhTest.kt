@@ -24,6 +24,32 @@ import kotlin.test.assertTrue
 
 class EngP040004RwcmdCompilerAndRwhTest {
 
+    @Test
+    fun campaignButtonsAndStagesHaveTypedBindingsAndDeclaredTargets() {
+        fun compile(source: String) = RwcmdCompiler.compile("scripts/main.rwcmd", mapOf("scripts/main.rwcmd" to source), sampleCatalog())
+        val result = compile("""
+            on start {
+                world select allow bunker label="Inner Gate"
+                button screen set call top_center "Call" cooldown=2s hotkey=K disabled_hint="Not ready"
+                button world set gate @bunker:entry_pad "Gate" audience=player:p1
+            }
+            on button call (clicker) {
+                msg all "Player {clicker}"
+                button disable call
+            }
+            on button gate {
+                button clear *
+            }
+        """.trimIndent())
+        val program = assertIs<ScriptCompileResult.Ok>(result, result.toString()).program
+        assertEquals(ScriptType.STRING, program.triggers[1].paramType)
+        for (command in listOf("world select set bunker,missing", "world sleep missing",
+            "world destroy bunker fallback=missing", "world wake missing", "camera locate missing 1 1")) {
+            val err = assertIs<ScriptCompileResult.Err>(compile("on start { $command }"), command)
+            assertEquals("unknown-sub-world", err.errors.first().code)
+        }
+    }
+
     private fun sampleCatalog(): ScriptWorldCatalog = ScriptWorldCatalog(
         defaultWorldId = "main",
         objectsByWorldId = mapOf(

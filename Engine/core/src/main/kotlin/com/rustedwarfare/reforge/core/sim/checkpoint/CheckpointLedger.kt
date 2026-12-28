@@ -116,6 +116,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
     }
     SubWorldStateMount.syncMounted(state)
     for (world in input.effectiveSubWorlds()) {
+        if (state.subWorlds?.getValue(world.worldId)?.destroyed == true) continue
         val current = state.subWorlds?.getValue(world.worldId)?.state ?: state
         stream.string(world.worldId)
         stream.map(current.slots.attached()) { id, overlay ->
@@ -192,6 +193,7 @@ internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
     })
     SubWorldStateMount.syncMounted(state)
     for (world in input.effectiveSubWorlds()) {
+        if (state.subWorlds?.getValue(world.worldId)?.destroyed == true) continue
         val current = state.subWorlds?.getValue(world.worldId)?.state ?: state
         require(stream.string() == world.worldId)
         val records = stream.map {

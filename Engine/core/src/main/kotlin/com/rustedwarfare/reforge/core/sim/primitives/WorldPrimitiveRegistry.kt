@@ -156,6 +156,18 @@ object WorldPrimitiveRegistry {
             summary = "Create, update in-place, or clear World or Screen Text Display slots.",
         ),
         WorldPrimitiveSignature(
+            verb = "button",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "button <world|screen> set <id> <target> <text> [options] | button <enable|disable|clear> <id|*>",
+            summary = "Register or control a player-operated campaign button.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "world",
+            domain = DOMAIN_WORLD,
+            syntax = "world <select allow|select revoke|select set|sleep|wake|destroy> <worldIds> [options]",
+            summary = "Control per-seat access to stages, pause and resume them or retire one permanently.",
+        ),
+        WorldPrimitiveSignature(
             verb = "trigger",
             domain = DOMAIN_DEBUG,
             syntax = "trigger <list|fire|enable|disable> [triggerId]",

@@ -528,6 +528,13 @@ internal class ProductionLedger(
             inactive = Collections.unmodifiableSet(LinkedHashSet(retired.inactive).also { it.remove(id) }))
     }
 
+    /** Drop a retired stage's work without refunds, kills or construction events. */
+    internal fun retireStage(ids: Set<String>): ProductionLedger = withTrustedState(
+        factories = factories.filterKeys { it !in ids },
+        queues = queues.filterKeys { it !in ids },
+        inactive = inactive - ids,
+    )
+
     internal fun clearFactory(factoryId: String, refund: Boolean): ProductionLedger {
         val factory = factories[factoryId] ?: return this
         val orders = work(factoryId)

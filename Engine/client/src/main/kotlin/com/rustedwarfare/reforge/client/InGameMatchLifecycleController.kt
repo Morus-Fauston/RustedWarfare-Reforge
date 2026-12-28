@@ -93,6 +93,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     subWorldMaps = effective.associate { it.worldId to it.map },
                     defaultWorldId = scenario.defaultWorldId,
                     definitions = scenario.unitDefinitions,
+                    initiallySelectable = effective.associate { it.worldId to it.initiallySelectable },
                     wakeOnEnterByWorld = effective.associate { it.worldId to it.wakeOnEnter },
                     entryScript = scenario.scriptEntry,
                     scriptSources = scenario.scriptSources,
@@ -137,13 +138,17 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         }
         if (resume != null) {
             pendingSession.restoreMultiWorldView(resume.view.activeWorldId, resume.view.worldCameras)
-            if (pendingSession.isMultiWorld && resume.view.activeWorldId != scenario.defaultWorldId) {
-                loadedGraphics.switchActiveWorld(resume.view.activeWorldId, resume.view.camera)
-            } else {
+            if (pendingSession.activeWorldId == resume.view.activeWorldId) {
                 loadedGraphics.projection.restoreCamera(resume.view.camera)
             }
             pendingSession.selectionController.restoreGroups(resume.view.groups)
         }
+        if (pendingSession.activeWorldId != scenario.defaultWorldId) {
+            loadedGraphics.switchActiveWorld(pendingSession.activeWorldId,
+                resume?.view?.takeIf { it.activeWorldId == pendingSession.activeWorldId }?.camera)
+        }
+        loadedGraphics.retireStages(pendingSession.observation.stages.destroyed)
+        pendingSession.onStagesDestroyed = { screen.graphics?.retireStages(it) }
         val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
         val pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
             own(SoundPlayback(
@@ -155,7 +160,7 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                 it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
             }
         }
-        val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(scenario.map, pendingSession.observation)
+        val anchors = InGameMatchRenderPipeline.computePassableLandAnchors(pendingSession.activeMapDefinition, pendingSession.observation)
         val publishReady = screen.evidence.prepareLoadReady(generation, loaded)
         val previousSession = screen.session
         val previousGraphics = screen.graphics

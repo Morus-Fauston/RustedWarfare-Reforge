@@ -136,6 +136,10 @@ internal class RwcmdExprAndCmdParser(
             if ((cur.startOffset != prevEnd && pieces.isNotEmpty()) || (curLit.isNotEmpty() && cur.startOffset != prevEnd)) {
                 break
             }
+            if (cur.kind == RwcmdTokenKind.STRING && curLit.toString() in setOf("label=", "disabled_hint=")) {
+                cursor.advance()
+                return CommandArgAst.RawLiteral(curLit.toString() + cur.text, wasQuoted = true, pos = start.pos)
+            }
             if (cur.kind == RwcmdTokenKind.NEWLINE || cur.kind == RwcmdTokenKind.SEMI ||
                 cur.kind == RwcmdTokenKind.RBRACE || cur.kind == RwcmdTokenKind.STRING
             ) {

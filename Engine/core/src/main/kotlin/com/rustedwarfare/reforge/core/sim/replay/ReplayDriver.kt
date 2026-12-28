@@ -76,6 +76,7 @@ class ReplayDriver private constructor(
         entryScript: String? = null,
         scriptSources: Map<String, String> = emptyMap(),
         compiledScript: com.rustedwarfare.reforge.core.sim.script.CompiledMapScript? = null,
+        initiallySelectable: Map<String, Boolean> = emptyMap(),
     ) : this(
         tape = tape,
         map = subWorldMaps.getValue(defaultWorldId),
@@ -85,6 +86,7 @@ class ReplayDriver private constructor(
             subWorlds = subWorldMaps,
             defaultWorldId = defaultWorldId,
             wakeOnEnterByWorld = wakeOnEnterByWorld,
+            initiallySelectable = initiallySelectable,
             entryScript = entryScript,
             scripts = scriptSources,
             compiledScriptHash = compiledScript?.contentHash,

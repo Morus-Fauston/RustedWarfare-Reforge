@@ -71,6 +71,7 @@ internal object EndOfTickTransferMailbox {
             val lockIter = unitLocks.entries.iterator()
             while (lockIter.hasNext()) {
                 val (_, lock) = lockIter.next()
+                if (state.subWorlds?.get(lock.worldId)?.frozen == true) continue
                 if (unit.worldId != lock.worldId) {
                     lockIter.remove()
                 } else if (currentStep > lock.landedAtStep &&
@@ -110,6 +111,8 @@ internal object EndOfTickTransferMailbox {
         SubWorldStateMount.syncMounted(state)
         for (li in links.indices) {
             val link = links[li]
+            if (state.subWorlds?.get(link.sourceWorldId)?.frozen == true ||
+                state.subWorlds?.get(link.targetWorldId)?.frozen == true) continue
             val srcUnits = unitsMapForWorld(state, link.sourceWorldId) ?: continue
             if (srcUnits.isEmpty()) continue
             val srcMap = effectiveMapForWorld(context, state, rootScenario, link.sourceWorldId)
@@ -179,7 +182,8 @@ internal object EndOfTickTransferMailbox {
             val req = batch[i]
             if (!seenUnits.add(req.unitId)) continue
             val currentWorldId = SubWorldStateMount.findUnitWorldId(state, req.unitId)
-            if (currentWorldId == null) {
+            if (currentWorldId == null || state.subWorlds?.get(currentWorldId)?.frozen == true ||
+                state.subWorlds?.get(req.targetWorldId)?.frozen == true) {
                 rejected.add(req.unitId)
                 continue
             }
@@ -350,6 +354,14 @@ internal object EndOfTickTransferMailbox {
             for (c in children) {
                 insertOrderedByUpdateKey(dstState.units, c)
                 dstState.attachedUnitIds.add(c.unitId)
+            }
+            if (state.buttons.isNotEmpty()) {
+                state.buttons = state.buttons.mapValues { (_, binding) ->
+                    val member = binding.display.unitId?.let(members::get)
+                    if (member != null && member.objectId == binding.objectId && binding.worldId == sourceWorldId) {
+                        binding.copy(worldId = targetWorldId)
+                    } else binding
+                }
             }
             val movedOverlays = srcState.slots.attached().filterKeys { it in movedIds }
             srcState.rebuildSlots(rootScenario.players)

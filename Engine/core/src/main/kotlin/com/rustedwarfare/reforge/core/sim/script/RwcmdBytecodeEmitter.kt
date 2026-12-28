@@ -231,7 +231,7 @@ internal object RwcmdBytecodeEmitter {
                         emitInstr(BytecodeOp.RETURN, pos = stmt.pos)
                     }
                     is StmtAst.CommandStmt -> {
-                        val isRichCmd = stmt.verb == "msg" || stmt.verb == "objective" || stmt.verb == "text"
+                        val isRichCmd = stmt.verb == "msg" || stmt.verb == "objective" || stmt.verb == "text" || stmt.verb == "button"
                         val parts = ArrayList<CommandArgPart>(stmt.args.size)
                         var exprSlot = 0
                         for (arg in stmt.args) {

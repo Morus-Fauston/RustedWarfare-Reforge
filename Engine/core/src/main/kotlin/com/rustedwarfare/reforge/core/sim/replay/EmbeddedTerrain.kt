@@ -109,6 +109,7 @@ internal object EmbeddedTerrain {
                 id = sw.id,
                 map = sw.map,
                 wakeOnEnter = sw.wakeOnEnter,
+                initiallySelectable = sw.initiallySelectable,
                 rulesOverride = sw.rulesOverride,
                 backgroundColor = sw.backgroundColor,
             )
@@ -134,6 +135,7 @@ internal object EmbeddedTerrain {
                 id = sw.worldId,
                 map = sw.map,
                 wakeOnEnter = sw.wakeOnEnter,
+                initiallySelectable = sw.initiallySelectable,
                 rulesOverride = rules,
                 backgroundColor = sw.map.backgroundColor,
             )
@@ -184,6 +186,7 @@ internal object EmbeddedTerrain {
         val id: String,
         val map: MapDefinition,
         val wakeOnEnter: Boolean,
+        val initiallySelectable: Boolean = true,
         val rulesOverride: Map<String, String>,
         val backgroundColor: String?,
     )
@@ -270,6 +273,7 @@ internal object EmbeddedTerrain {
                 .add("tilesFile", tilesRel)
                 .add("objectsFile", objectsRel)
                 .add("wakeOnEnter", w.wakeOnEnter)
+                .add("initiallySelectable", w.initiallySelectable)
             if (raw.initialZoneNames.isNotEmpty()) {
                 val zonesArr = JsonArray()
                 for (z in raw.initialZoneNames) zonesArr.add(z)

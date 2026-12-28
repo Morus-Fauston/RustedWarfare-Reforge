@@ -30,7 +30,7 @@ object WorldPrimitiveParser {
     val PARSER_VERBS: Set<String> = setOf(
         "help", "spawn-batch", "credits", "spawn", "destroy", "remove", "damage", "heal",
         "health", "owner", "tag", "tp", "zone", "rule", "order", "ally", "tile",
-        "camera", "msg", "objective", "outcome", "text", "trigger",
+        "camera", "msg", "objective", "outcome", "text", "button", "world", "trigger",
     )
 
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
@@ -81,6 +81,8 @@ object WorldPrimitiveParser {
             "objective" -> WorldPrimitiveParserAdvanced.parseObjective(text, tokens)
             "outcome" -> WorldPrimitiveParserAdvanced.parseOutcome(text, tokens)
             "text" -> WorldPrimitiveParserAdvanced.parseText(text, tokens)
+            "button" -> CampaignCommandParser.button(tokens)
+            "world" -> CampaignCommandParser.world(tokens)
             "trigger" -> parseTrigger(text, tokens)
             else -> reject("unknown-command", at(0))
         }
@@ -615,9 +617,13 @@ object WorldPrimitiveParser {
             while (i < n && text[i].isWhitespace()) i++
             if (i >= n) break
             val start = i
+            val prefix = if (text.startsWith("label=\"", i) || text.startsWith("disabled_hint=\"", i)) {
+                text.substring(i, text.indexOf('=', i) + 1)
+            } else ""
+            i += prefix.length
             if (text[i] == '"') {
                 i++
-                val sb = StringBuilder()
+                val sb = StringBuilder(prefix)
                 var closed = false
                 while (i < n) {
                     val c = text[i]
@@ -643,7 +649,7 @@ object WorldPrimitiveParser {
                     }
                 }
                 if (!closed) return null
-                out.add(Token(sb.toString(), start, i, wasQuoted = true))
+                out.add(Token(sb.toString(), start, i, wasQuoted = prefix.isEmpty()))
                 continue
             }
             var bracketDepth = 0

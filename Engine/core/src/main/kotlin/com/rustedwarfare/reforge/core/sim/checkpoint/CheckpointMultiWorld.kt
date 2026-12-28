@@ -7,6 +7,8 @@ import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.runtime.HysteresisLock
 import com.rustedwarfare.reforge.core.sim.runtime.PendingUnitTransfer
 import com.rustedwarfare.reforge.core.sim.runtime.PendingZoneMutation
+import com.rustedwarfare.reforge.core.sim.runtime.StageAccess
+import com.rustedwarfare.reforge.core.sim.runtime.accessFor
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 
@@ -174,6 +176,10 @@ internal fun StateWriter.writeAllSubWorlds(context: SimulationContext, root: Sce
     for (sw in ordered) {
         val slot = checkNotNull(swMap[sw.worldId])
         stream.string(sw.worldId)
+        stream.boolean(slot.destroyed)
+        if (slot.destroyed) continue
+        stream.boolean(slot.sleeping)
+        stream.boolean(slot.hideTab)
         stream.boolean(slot.awake)
         stream.long(slot.steppedSteps)
         context.subWorldCoordinator.withMountedSubWorld(sw.worldId) {
@@ -211,15 +217,28 @@ internal fun StateReader.readAllSubWorlds(
         val wid = stream.string()
         require(seenWorlds.add(wid)) { "Duplicate sub-world '$wid' in checkpoint" }
         require(wid in swMap) { "Unknown sub-world '$wid'" }
+        val slot = swMap.getValue(wid)
+        if (stream.boolean()) {
+            slot.state.knowledgeStores?.values?.forEach { it.close() }
+            slot.state = StepState(activeSubWorldId = wid)
+            slot.destroyed = true
+            slot.hideTab = true
+            slot.awake = false
+            if (state.activeSubWorldId == wid) SubWorldStateMount.mountInto(state, slot)
+            return@repeat
+        }
+        slot.sleeping = stream.boolean()
+        slot.hideTab = stream.boolean()
         val awake = stream.boolean()
+        require(if (slot.sleeping) !awake else !slot.hideTab)
         val steppedSteps = stream.long().also { require(it >= 0L) { "Negative steppedSteps for '$wid': $it" } }
-        val slot = checkNotNull(swMap[wid])
         context.subWorldCoordinator.ensureSlotMutableAndMounted(wid, wake = false)
         readSubWorldBody(context, state, wid, root)
         SubWorldStateMount.syncFrom(state, slot)
         slot.awake = awake
         slot.steppedSteps = steppedSteps
     }
+    require(swMap.values.any { !it.frozen })
     context.subWorldCoordinator.mount(savedActiveWorldId)
     context.subWorldCoordinator.syncViewsWithCurrentState()
 }
@@ -275,4 +294,37 @@ private fun StateReader.readSubWorldBody(
     readNavigation(state)
     readExclusions()
     readSurvey(state.driverPassages)
+}
+
+internal fun StateWriter.writeStageAccess(state: StepState) {
+    stream.map(state.stageAccess) { player, access ->
+        string(player)
+        list(access.labels.entries.toList()) { item ->
+            string(item.key)
+            optional(item.value) { string(it) }
+        }
+        map(access.redirects) { from, to -> string(from); string(to) }
+    }
+}
+
+internal fun StateReader.readStageAccess(state: StepState, root: Scenario) {
+    state.stageAccess = stream.map {
+        val player = string()
+        require(root.players.any { it.playerId == player })
+        val grants = list {
+            val id = string()
+            require(root.subWorld(id) != null && state.subWorlds?.get(id)?.destroyed != true)
+            id to optional { string() }
+        }
+        val labels = grants.toMap()
+        require(labels.size == grants.size)
+        player to StageAccess(labels, map { string() to string() })
+    }
+    for (seat in root.players) {
+        val visible = state.accessFor(root, seat.playerId)
+        require(visible.labels.isNotEmpty())
+        require(visible.redirects.all { (from, to) ->
+            root.subWorld(from) != null && from !in visible.labels && to in visible.labels
+        })
+    }
 }

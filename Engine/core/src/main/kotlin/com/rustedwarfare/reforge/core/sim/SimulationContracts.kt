@@ -240,6 +240,7 @@ data class ScenarioSubWorld(
     val map: MapDefinition,
     val wakeOnEnter: Boolean = false,
     val displayName: String? = null,
+    val initiallySelectable: Boolean = true,
 )
 
 /**
@@ -326,7 +327,7 @@ data class Scenario(
             maintenanceContract = maintenanceContract,
             nukesEnabled = nukesEnabled,
             matchRulesContract = matchRulesContract,
-            subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter, it.rulesOverride["title"]) },
+            subWorlds = mapPackage.worlds.map { ScenarioSubWorld(it.id, it.map, it.wakeOnEnter, it.rulesOverride["title"], it.initiallySelectable) },
             defaultWorldId = mapPackage.defaultWorldId,
             compiledScript = mapPackage.compiledScript,
             scriptEntry = mapPackage.entryScript,

@@ -690,7 +690,7 @@ class RwcmdVirtualMachine {
 
         for ((argIdx, part) in tmpl.parts.withIndex()) {
             sb.append(' ')
-            val isBodySlot = argIdx >= richBodyStartIdx
+            val isBodySlot = argIdx >= richBodyStartIdx && (tmpl.verb != "button" || argIdx == 4)
             when (part) {
                 is CommandArgPart.Literal -> {
                     val isOpt = isBodySlot && !part.wasQuoted && isRichCommandOptionToken(tmpl.verb, part.text)
@@ -781,6 +781,7 @@ class RwcmdVirtualMachine {
         val p0 = (tmpl.parts.getOrNull(0) as? CommandArgPart.Literal)?.text?.lowercase() ?: return Int.MAX_VALUE
         val p1 = (tmpl.parts.getOrNull(1) as? CommandArgPart.Literal)?.text?.lowercase()
         return when (tmpl.verb) {
+            "button" -> if (p1 == "set") 4 else Int.MAX_VALUE
             "msg" -> 1
             "objective" -> if (p0 == "set") 3 else Int.MAX_VALUE
             "text" -> when {
@@ -846,6 +847,7 @@ class RwcmdVirtualMachine {
     ): WorldPrimitiveCommand {
         if (spans == null) return command
         return when (command) {
+            is WorldPrimitiveCommand.Button -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Message -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Objective -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.WorldTextSet -> command.copy(preParsedSpans = spans)

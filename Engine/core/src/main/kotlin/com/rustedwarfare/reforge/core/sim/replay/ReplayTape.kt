@@ -328,7 +328,8 @@ class ReplayTape internal constructor(
             val defaultWorldId = r.string().also { require(it.isNotBlank()) }
             val subWorldIds = r.list {
                 val wid = r.string().also { require(it.isNotBlank()) }
-                r.boolean()
+                r.boolean() // wakeOnEnter
+                r.boolean() // initiallySelectable
                 if (r.boolean()) r.string()
                 r.string()
                 wid

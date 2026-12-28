@@ -82,6 +82,10 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.WorldTextClear -> WorldPrimitivesAdvanced.executeWorldTextClear(context, command, stepIndex, defaultSubWorldId)
             is WorldPrimitiveCommand.ScreenTextSet -> WorldPrimitivesAdvanced.executeScreenTextSet(context, command, stepIndex)
             is WorldPrimitiveCommand.ScreenTextClear -> WorldPrimitivesAdvanced.executeScreenTextClear(context, command, stepIndex)
+            is WorldPrimitiveCommand.Button -> com.rustedwarfare.reforge.core.sim.runtime.ButtonDisplayState.update(
+                context, command, stepIndex, defaultSubWorldId,
+            )
+            is WorldPrimitiveCommand.WorldControl -> SubWorldLifecycleManager.execute(context, command, stepIndex)
             is WorldPrimitiveCommand.TriggerDebug -> context.scriptBus.executeTriggerDebug(context, command, stepIndex)
             is WorldPrimitiveCommand.SpawnBatch,
             is WorldPrimitiveCommand.ProjectileBatch,
@@ -123,6 +127,9 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                     }
                 }
             }
+        }
+        if (context.currentStepState.subWorlds?.get(targetWid)?.frozen == true) {
+            return SimulationError("inactive-sub-world", "Sub-world is not active")
         }
         return context.subWorldCoordinator.withMountedSubWorld(targetWid) {
             val state = context.currentStepState
@@ -297,6 +304,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                 }
             }
         }
+        if (context.currentStepState.subWorlds?.get(targetWid)?.frozen == true) return rejected("inactive-sub-world")
         return context.subWorldCoordinator.withMountedSubWorld(targetWid) {
             val id = spawnUnitIdProvider?.invoke(owner) ?: run {
                 val seq = Math.incrementExact(context.currentStepState.scriptSpawnSequence)
@@ -776,11 +784,13 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             }
         }
 
+        if (state.subWorlds?.get(dstWorldId)?.frozen == true) return rejected("inactive-sub-world")
         val queued = linkedMapOf<String, String>()
         var nextSeq = state.pendingTransfers.size.toLong() + 1L
         when (val src = command.source) {
             is WorldPrimitiveCommand.TeleportSource.UnitId -> {
                 val srcWorldId = SubWorldStateMount.findUnitWorldId(state, src.unitId) ?: return rejected("unknown-unit")
+                if (state.subWorlds?.get(srcWorldId)?.frozen == true) return rejected("inactive-sub-world")
                 val unit = SubWorldStateMount.findUnit(state, src.unitId) ?: return rejected("unknown-unit")
                 if (!unit.alive || unit.reclaimed || unit.deathPending) return rejected("inactive-unit")
                 if (unit.carriedBy != null || unit.attachment != null) return rejected("unit-unavailable")
@@ -805,6 +815,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                     is MapObjectResolveResult.Found -> r.resolved
                 }
                 val srcWorldId = resolvedSrc.worldId
+                if (state.subWorlds?.get(srcWorldId)?.frozen == true) return rejected("inactive-sub-world")
                 val srcObj = resolvedSrc.definition
                 val srcUnits = if (state.subWorlds == null) {
                     state.units
@@ -886,6 +897,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         if (!com.rustedwarfare.reforge.core.content.PlayableZoneMask.isSupportedZoneShape(resolved.definition.shape)) {
             return rejected("invalid-zone-shape")
         }
+        if (context.currentStepState.subWorlds?.get(resolved.worldId)?.frozen == true) return rejected("inactive-sub-world")
         context.currentStepState.pendingZoneMutations.add(
             PendingZoneMutation(
                 worldId = resolved.worldId,

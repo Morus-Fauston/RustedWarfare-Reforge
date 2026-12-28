@@ -62,7 +62,7 @@ internal object WorldTargetSelector {
         is TargetSpec.UnitId -> {
             val wid = SubWorldStateMount.findUnitWorldId(state, spec.unitId)
             val u = SubWorldStateMount.findUnit(state, spec.unitId)
-            if (wid == null || u == null) {
+            if (wid == null || u == null || state.subWorlds?.get(wid)?.frozen == true) {
                 SelectorResolveResult.Matched(emptyList())
             } else {
                 val swMap = rootScenario.mapForWorld(wid)
@@ -128,6 +128,7 @@ internal object WorldTargetSelector {
         val candidates = ArrayList<SelectedEntity>()
 
         for (wid in targetWorldIds) {
+            if (state.subWorlds?.get(wid)?.frozen == true) continue
             val swState = subWorldState(state, wid) ?: continue
             val swMap = rootScenario.mapForWorld(wid)
             val rawUnits: Collection<MutableUnit> = if (resolvedRegion != null) {

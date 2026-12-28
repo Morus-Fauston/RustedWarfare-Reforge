@@ -402,7 +402,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         val root = checkNotNull(rootScenarioRef)
         for (sw in root.subWorlds) {
             val slot = slots[sw.worldId] ?: continue
-            if (slot.sharedDormant && slot.state.units.isEmpty()) continue
+            if (slot.frozen || slot.sharedDormant && slot.state.units.isEmpty()) continue
             withMountedSubWorld(sw.worldId, block)
         }
     }
@@ -416,6 +416,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         if (!isMultiWorld) return context.commands.requestGroupMove(actor, unitIds, click, cohortEscort)
         val firstWid = unitIds.firstNotNullOfOrNull { SubWorldStateMount.findUnitWorldId(context.currentStepState, it) }
             ?: return null
+        if (context.currentStepState.subWorlds?.get(firstWid)?.frozen == true) return null
         return withMountedSubWorld(firstWid) {
             context.commands.requestGroupMove(actor, unitIds, click, cohortEscort)
         }
@@ -430,6 +431,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         if (!isMultiWorld) return context.commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
         val firstWid = slotsByUnit.keys.firstNotNullOfOrNull { SubWorldStateMount.findUnitWorldId(context.currentStepState, it) }
             ?: return null
+        if (context.currentStepState.subWorlds?.get(firstWid)?.frozen == true) return null
         return withMountedSubWorld(firstWid) {
             context.commands.requestFormationGroupMove(actor, slotsByUnit, midpoint, cohortEscort)
         }
@@ -450,6 +452,12 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
             return com.rustedwarfare.reforge.core.sim.ActionResult.Rejected(
                 action.actionId,
                 com.rustedwarfare.reforge.core.sim.SimulationError("unknown-sub-world", "Sub-world '$targetWid' is not declared"),
+            )
+        }
+        if (context.currentStepState.subWorlds?.get(targetWid)?.frozen == true) {
+            return com.rustedwarfare.reforge.core.sim.ActionResult.Rejected(
+                action.actionId,
+                com.rustedwarfare.reforge.core.sim.SimulationError("inactive-sub-world", "Sub-world is not active"),
             )
         }
         return withMountedSubWorld(targetWid) {

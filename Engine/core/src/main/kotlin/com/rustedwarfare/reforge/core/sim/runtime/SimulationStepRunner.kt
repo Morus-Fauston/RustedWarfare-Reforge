@@ -64,6 +64,7 @@ internal class SimulationStepRunner(
         val actions = context.scheduledActions.filter { it.atStep == step.stepIndex }
         val prof = context.hotspotCollector
         var stagedBuildingsForCache: BuildingCommit? = null
+        val retiredBefore = context.currentStepState.subWorlds?.values?.count { it.destroyed }
         val obs = try {
             context.stepsHandle.advance(
                 currentScenario,
@@ -108,6 +109,9 @@ internal class SimulationStepRunner(
             throw t
         }
         context.subWorldCoordinator.syncViewsWithCurrentState()
+        if (retiredBefore != null && context.currentStepState.subWorlds?.values?.count { it.destroyed } != retiredBefore) {
+            context.observations.reset()
+        }
         context.stepDiagnostics?.committed()
         context.matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
         return obs
@@ -186,6 +190,7 @@ internal class SimulationStepRunner(
                 step = step,
             )
             for (affectedWid in endSettlement.reStageWorldIds) {
+                if (swMap[affectedWid]?.frozen == true) continue
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
                 val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()

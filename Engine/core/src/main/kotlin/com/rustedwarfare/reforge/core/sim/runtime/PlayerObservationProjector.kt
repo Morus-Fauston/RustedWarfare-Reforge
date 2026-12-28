@@ -501,7 +501,7 @@ internal class PlayerObservationProjector(
             cached.key.destroyedBuildingRevision == frame.destroyedBuildingRevision &&
             cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == frame.cohortMissionRevision &&
-            cached.key.playableZoneRevision == pzRev &&
+            cached.key.playableZoneRevision == pzRev && cached.key.extras == frame.extras &&
             cached.observation.customResources == frame.customResources &&
             cached.rawMatchOutcome == observation.matchOutcome
         ) {
@@ -624,7 +624,7 @@ internal class PlayerObservationProjector(
             alliedPlayerIds = frame.extras.alliedPlayerIds,
             forbiddenBuildTypes = frame.extras.forbiddenBuildTypes,
             worldTexts = worldTexts,
-            screenTexts = frame.extras.screenTexts,
+            screenTexts = frame.extras.screenTexts, stages = frame.extras.stages, buttons = frame.extras.buttons,
             customResources = frame.customResources,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed, observation.matchOutcome)

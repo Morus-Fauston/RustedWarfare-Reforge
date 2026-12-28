@@ -39,6 +39,41 @@ internal object WorldPrimitivesAdvanced {
     ): WorldPrimitiveReceipt =
         AuthoritativeOrderBridge.executeOrder(context, command, defaultSubWorldId, stepIndex)
 
+    internal fun reconcileTeams(
+        s: StepState,
+        root: com.rustedwarfare.reforge.core.sim.Scenario,
+        rules: DynamicMatchRulesState,
+        teamByPlayer: Map<String, String> = rules.resolveEffectivePlayers(root.players).associate {
+            it.playerId to (it.teamId ?: it.playerId)
+        },
+    ) {
+        s.spatialIndex.teamByPlayerId = teamByPlayer
+        for (u in s.units.values) {
+            u.ownerTeamResolved = false
+            u.ownerTeamId = null
+            u.attackCommand?.targetUnitId?.let { tid ->
+                val target = s.units[tid]
+                if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
+                    u.attackCommand = null
+                }
+            }
+            u.tacticalCombatTargetId?.let { tid ->
+                val target = s.units[tid]
+                if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
+                    u.tacticalCombatTargetId = null
+                }
+            }
+            u.primaryCombatTargetId?.let { tid ->
+                val target = s.units[tid]
+                if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
+                    u.primaryCombatTargetId = null
+                }
+            }
+        }
+        // Keep both the authorized views and their sources for a potentially sleeping
+        // stage. The vision pass compares effective players before reusing old coverage.
+    }
+
     fun executeAlly(
         context: SimulationContext,
         command: WorldPrimitiveCommand.Ally,
@@ -59,43 +94,14 @@ internal object WorldPrimitivesAdvanced {
         val teamByPlayer = effectivePlayers.associate { it.playerId to (it.teamId ?: it.playerId) }
         val updatedTeamMap = effectivePlayers.associate { it.playerId to it.teamId }
 
-        fun invalidateUnitsInState(s: StepState) {
-            s.spatialIndex.teamByPlayerId = teamByPlayer
-            for (u in s.units.values) {
-                u.ownerTeamResolved = false
-                u.ownerTeamId = null
-                u.attackCommand?.targetUnitId?.let { tid ->
-                    val target = s.units[tid]
-                    if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
-                        u.attackCommand = null
-                    }
-                }
-                u.tacticalCombatTargetId?.let { tid ->
-                    val target = s.units[tid]
-                    if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
-                        u.tacticalCombatTargetId = null
-                    }
-                }
-                u.primaryCombatTargetId?.let { tid ->
-                    val target = s.units[tid]
-                    if (target != null && rules.areAllies(root, u.ownerPlayerId, target.ownerPlayerId)) {
-                        u.primaryCombatTargetId = null
-                    }
-                }
-            }
-            // Force next fog pass to re-evaluate allied shared vision immediately.
-            s.automaticVisionState = null
-            s.automaticVisionSnapshots = null
-        }
-
         val swMap = state.subWorlds
         if (swMap == null) {
-            invalidateUnitsInState(state)
+            reconcileTeams(state, root, rules, teamByPlayer)
         } else {
             SubWorldStateMount.syncMounted(state)
             for (slot in swMap.values) {
-                if (!slot.sharedDormant) {
-                    invalidateUnitsInState(slot.state)
+                if (!slot.sharedDormant && !slot.frozen) {
+                    reconcileTeams(slot.state, root, rules, teamByPlayer)
                 }
             }
             SubWorldStateMount.mountInto(state, checkNotNull(swMap[state.activeSubWorldId]))
@@ -176,6 +182,9 @@ internal object WorldPrimitivesAdvanced {
         val res = TileDeltaRuntime.resolveCommand(context, command, defaultSubWorldId)
         val pending = res.pending
             ?: return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = res.errorCode ?: "invalid-tile-spec")
+        if (context.currentStepState.subWorlds?.get(pending.worldId)?.frozen == true) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "inactive-sub-world")
+        }
         val conflictErr = TileDeltaRuntime.canApplyWithoutConflict(context, pending)
         if (conflictErr != null) {
             return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = conflictErr)
@@ -281,6 +290,20 @@ internal object WorldPrimitivesAdvanced {
         val rules = state.dynamicRules
         val recipients = root.players.filter { p ->
             !NeutralSeats.isAnyNeutral(p.playerId) && rules.matchesAudience(root, command.audience, p.playerId)
+        }
+        val target = when (motion) {
+            is OfflineCameraMotion.Follow -> motion.worldId
+            is OfflineCameraMotion.Locate -> motion.worldId
+            is OfflineCameraMotion.Pan -> motion.worldId
+            OfflineCameraMotion.TargetUnavailable -> null
+        }
+        if (target != null && root.isMultiWorld) {
+            if (state.subWorlds?.get(target)?.frozen == true) {
+                return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "inactive-sub-world")
+            }
+            val grant = WorldPrimitiveCommand.WorldControl("allow", listOf(target), command.audience)
+            val result = SubWorldLifecycleManager.execute(context, grant, stepIndex)
+            if (result.status != SandboxCommandStatus.APPLIED) return result.copy(command = command)
         }
         for (p in recipients) {
             state.appendRuntimeCameraCue(OfflineCameraCue(stepIndex, p.playerId, motion))

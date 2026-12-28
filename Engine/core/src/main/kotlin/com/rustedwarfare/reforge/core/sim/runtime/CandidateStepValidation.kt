@@ -35,7 +35,7 @@ internal object CandidateStepValidation {
         val seenObjectIds = if (input.combatContract != null) HashSet<Long>() else null
         for ((wid, slot) in swMap) {
             val inner = slot.state
-            if (slot.sharedDormant && inner.units.isEmpty() && inner.projectiles.isEmpty()) continue
+            if (slot.sharedDormant) continue
             val subScenario = if (slot.map === input.map) input else input.copy(map = slot.map)
             SubWorldStateMount.copyGlobalCountersToInner(outer, inner)
             validateTemporaryVision(inner, subScenario)

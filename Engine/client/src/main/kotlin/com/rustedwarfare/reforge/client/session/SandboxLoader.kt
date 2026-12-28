@@ -268,6 +268,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                             worldId = sw.id,
                             map = if (sw.id == pkg.defaultWorldId) base.map else sw.map,
                             wakeOnEnter = sw.wakeOnEnter,
+                            initiallySelectable = sw.initiallySelectable,
                             displayName = sw.rulesOverride["title"],
                         )
                     }

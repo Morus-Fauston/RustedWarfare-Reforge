@@ -151,6 +151,7 @@ internal class MatchSaves(
                                         worldId = sw.id,
                                         map = if (sw.id == pkg.defaultWorldId) built.map else sw.map,
                                         wakeOnEnter = sw.wakeOnEnter,
+                                        initiallySelectable = sw.initiallySelectable,
                                         displayName = sw.rulesOverride["title"],
                                     )
                                 }

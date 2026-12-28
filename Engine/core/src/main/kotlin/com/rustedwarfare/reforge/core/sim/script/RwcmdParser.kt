@@ -287,7 +287,7 @@ internal class RwcmdParser private constructor(
                     return null
                 }
             }
-            TriggerKind.ON_SIGNAL -> {
+            TriggerKind.ON_BUTTON, TriggerKind.ON_SIGNAL -> {
                 signalName = cursor.parseIdentifierOrString() ?: run { cursor.syncToNextStatement(); return null }
             }
             TriggerKind.ON_TRANSFER_ARRIVE -> if (cursor.peek().kind == RwcmdTokenKind.OBJECT_REF) {

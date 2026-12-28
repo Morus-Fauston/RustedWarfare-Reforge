@@ -80,7 +80,7 @@ internal class ScriptStepBus {
     /** Phase 2: Post-physics & hysteresis lock refresh, pre-mailbox settlement. */
     fun onPostPhysicsPreMailbox(context: SimulationContext, rootScenario: Scenario, stepIndex: Long) {
         val unitsState = context.currentStepState
-        if (!unitsState.scriptSidecar.isEmpty()) {
+        if (unitsState.subWorlds?.get(unitsState.activeSubWorldId)?.frozen != true && !unitsState.scriptSidecar.isEmpty()) {
             for (slot in 0 until unitsState.slots.limit) {
                 val unit = unitsState.slots[slot] ?: continue
                 if (!unitsState.scriptSidecar.hasTag(unit.unitId, "physics:descending")) continue
@@ -95,6 +95,14 @@ internal class ScriptStepBus {
         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
 
         vm.beginStepBudget()
+        for (click in unitsState.buttonClicks) {
+            for (index in program.triggers.indices) {
+                val trigger = program.triggers[index]
+                if (trigger.kind != TriggerKind.ON_BUTTON || trigger.signalName != click.buttonId || !bus.isTriggerEnabled(index)) continue
+                vm.executeTrigger(context, program, index, ScriptValue.StrVal(click.actorPlayerId), stepIndex)
+                if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
+            }
+        }
         dispatchClocks(context, program, bus, runtime, stepIndex)
         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
 
@@ -319,6 +327,7 @@ internal class ScriptStepBus {
 
         for (ri in 0 until watched.size) {
             val r = watched[ri]
+            if (state.subWorlds?.get(r.worldId)?.frozen == true) continue
             val rIdx = r.regionIndex
             val swState = ScriptBusState.subWorldState(state, r.worldId) ?: continue
             val swMap = if (state.subWorlds == null) {
@@ -524,6 +533,7 @@ internal class ScriptStepBus {
             var maxSeenObjId = bus.lastSeenBornObjectId
             for (sw in rootScenario.effectiveSubWorlds()) {
                 val wid = sw.worldId
+                if (state.subWorlds?.get(wid)?.frozen == true) continue
                 val swState = ScriptBusState.subWorldState(state, wid) ?: continue
                 val swMap = context.subWorldCoordinator.scenarioViewFor(wid).map
                 for (u in swState.units.values) {
