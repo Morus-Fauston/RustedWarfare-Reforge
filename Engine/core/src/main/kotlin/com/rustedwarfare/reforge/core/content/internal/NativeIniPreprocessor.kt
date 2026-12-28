@@ -13,6 +13,8 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
 
     /** Only decides whether the file has a standalone entry. A copyFrom consumer
      * always goes through the complete parser, including errors in the template. */
+    fun lineOf(path: Path, section: String, key: String) = positions[Triple(path,section,key)] ?: 1
+
     fun explicitlyAbstract(path: Path, text: String): Boolean {
         if ("\"\"\"" in text) return read(path, text).sections["core"]?.get("dont_load").equals("true", true)
         var core = false
@@ -45,6 +47,15 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
             val line = lines.next().trim()
             index++
             if (line.isBlank() || line.startsWith('#') || line.startsWith("//") || line.startsWith("---")) continue
+            if (line == "\"\"\"") {
+                val start = index
+                do {
+                    if (!lines.hasNext()) bad(start)
+                    index++
+                } while (!lines.next().trimEnd().endsWith("\"\"\""))
+                warn("-",start,"Standalone multiline comment")
+                continue
+            }
             if (line.startsWith('[')) {
                 if (!line.endsWith(']') || line.count { it == '[' || it == ']' } != 2) bad(index)
                 section = line.drop(1).dropLast(1).trim()
@@ -52,7 +63,8 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                 if (sections.putIfAbsent(section, linkedMapOf()) != null) warn("-", index, "Repeated section merged")
                 continue
             }
-            val pos = line.indexOfAny(charArrayOf(':', '='))
+            val pos = line.indexOfAny(charArrayOf(':', '=', '：'))
+            if (pos > 0 && line[pos] == '：') warn(line.take(pos).trim(),index,"Fullwidth field separator")
             if (section.startsWith("comment_")) {
                 comments += section
                 warn(if (pos > 0) line.take(pos).trim() else "-", index, "Editor comment")
@@ -69,6 +81,7 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                 warn("-", index, "Unkeyed trailing prose outside INI assignments")
                 break
             }
+            if (section.isEmpty() && pos > 0 && line.take(pos).trim() == "copyFrom") section = "core"
             if (pos <= 0 || section.isEmpty()) bad(index)
             val raw = line.take(pos).trim()
             var value = line.substring(pos + 1).trim()
@@ -96,6 +109,10 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                 else -> raw
             }
             if (key.isEmpty() || key == "@copyFrom_skipThisSection" && value !in setOf("true", "false")) bad(start)
+            if (key == "@copyFromSection" && group.startsWith("turret_")) {
+                val prior = sections[group]?.get(key)
+                if (prior != null) value = if (raw == "copyFrom") "$value,$prior" else "$prior,$value"
+            }
             if (sections.getOrPut(group) { linkedMapOf() }.put(key, value) != null) warn(raw, start, "Repeated field replaced")
             positions[Triple(path, group, key)] = start
         }
@@ -131,6 +148,14 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                 reject(ContentErrorCode.UNSUPPORTED_FIELD, path, section, reason = "Unsupported unit section")
             }
             for ((key, value) in row.toMap()) {
+                if (value == "IGNORE" && accepts(section,key)) {
+                    row.remove(key)
+                    continue
+                }
+                if (value.isBlank() && key in setOf("spawnUnits","produceUnits","unitsSpawnedOnDeath") && accepts(section,key)) {
+                    row.remove(key)
+                    continue
+                }
                 if (CustomResourceReader.symbol(key) || key == "@copyFromSection") {
                     row.remove(key)
                     continue
@@ -139,6 +164,12 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                 if (section == "core" && key == "strictLevel" && value in setOf("0","1")) {
                     row.remove(key)
                     session.degrade(path,section,key,1,"Source lint setting does not override gameplay validation")
+                    continue
+                }
+                if (section.substringBefore('_') in setOf("action","hiddenAction") &&
+                    key in setOf("isLockedMessage","isLockedAltMessage","isLockedAlt2Message") && key.removeSuffix("Message") !in row) {
+                    session.degrade(path,section,key,1,"Unused lock description without a condition")
+                    row.remove(key)
                     continue
                 }
                 if (key == "iconImage" && section.substringBefore('_') in setOf("action", "hiddenAction")) continue
@@ -186,14 +217,15 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
     private val attachmentHints = setOf("smoothlyBlendPositionWhenExistingUnitAdded","showMiniHp","hideHp")
     private val shotHints = setOf("drawUnderUnits","shadowFrame","lightCastOnGround","trailEffectRate","explodeEffectOnShield","beamImageStart","beamImageEnd",
         "beamImageOffsetRate","beamImageStartRotated","teamColorRatio","teamColorRatio_sourceRatio","shadowImage","invisible")
-    private val actionFormatting = setOf("displayType","pos","iconImage","iconExtraImage","iconExtraColor",
+    private val actionFormatting = setOf("displayType","descriptionAddUnitStats","pos","iconImage","iconExtraImage","iconExtraColor",
         "isGuiBlinking","alwaysSinglePress","unitShownInUI","textAddUnitName","iconExtraIsVisible")
-    private val actionHints = setOf("displayRemainingStockpile","whenBuilding_playAnimation","isAlsoViewableByAllies",
+    private val actionHints = setOf("unitShownInUIWithHpBar","displayRemainingStockpile","whenBuilding_playAnimation","isAlsoViewableByAllies",
         "isAlsoViewableByEnemies","fireTurretXAtGround_showGuideDecals","finishPlayingLastAnimation","aiUse",
         "textPostFix","stopLastAnimation","playAnimationIfNotPlaying","debugMessage")
     private val localMessage = Regex("""(?:showMessageToPlayer|showMessageToAllPlayers|showMessageToAllEnemyPlayers|showQuickWarLogToPlayer)_[a-zA-Z]{2,3}(?:_[a-zA-Z]{2})?""")
     private val messageKeys = setOf("showMessageToPlayer","showMessageToAllPlayers","showMessageToAllEnemyPlayers","showQuickWarLogToPlayer")
-    private val resourceHints = setOf("displayPos","displayTextPrefix","displayPrefixInHUD","appendResourceInHUD",
+    private val resourceHints = setOf("valueInStats","displayNameHideWhenIconShownInHUD","displayNameHideWhenIconShownInText",
+        "equivalentGlobalResourceForAI","iconImageUseInText","displayPos","displayTextPrefix","displayPrefixInHUD","appendResourceInHUD",
         "displayTextPostfix","displayPostfixInHUD","displayDigitGrouping","displayTextAppendResourceWithGap",
         "stackHorizontal","displayTextAppendResource")
     private val audioHints = setOf("hitSound", "alsoPlaySound", "playSoundAtUnit", "playSoundToPlayer",

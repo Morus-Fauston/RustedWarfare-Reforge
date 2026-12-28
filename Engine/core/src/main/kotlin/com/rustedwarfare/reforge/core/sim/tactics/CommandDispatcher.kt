@@ -738,7 +738,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             return ActionResult.Accepted(action.actionId, listOf(Event("unload-cancelled", unit.unitId)))
         }
         if (action.target == null && (!action.append || unit.tasks.isEmpty())) {
-            Transport.requestUnload(unit, true, currentScenario.map)?.let { return reject(action, it.code, it.message) }
+            Transport.requestUnload(unit, true, currentScenario.map, Transport.permitsUnload(unit,stepState,currentScenario))?.let { return reject(action, it.code, it.message) }
             return ActionResult.Accepted(action.actionId, listOf(Event("unload-started", unit.unitId)))
         }
         val mapWidth = currentScenario.map.widthTiles.toDouble() * currentScenario.map.tileWidth
@@ -777,7 +777,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         val unloadTask = UnitTask(UnitTaskKind.UNLOAD, action.actionId, target = action.target, atStep = action.atStep)
         val startedNow = if (action.target != null && unit.tasks.isEmpty() &&
             ScreenPlane.distanceSquared(unit.position, action.target) <= 24.0 * 24.0 &&
-            Transport.requestUnload(unit, true, currentScenario.map) == null
+            Transport.requestUnload(unit, true, currentScenario.map, Transport.permitsUnload(unit,stepState,currentScenario)) == null
         ) {
             true
         } else {

@@ -177,6 +177,8 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "replay.export" to "导出诊断包",
     "replay.exported" to "诊断包已保存",
     "replay.copied" to "诊断包路径已复制",
+    "mod.unsafeSpawn" to "对局已中止，已阻止模组在无效坐标批量生成单位。",
+    "mod.statFault" to "对局已中止，模组动作或触发条件出现 0/0 运算",
     "replay.unavailable" to "录像不可用，请检查地图、内容包和版本",
     "sandbox.enterFree" to "进入自由沙盒",
     "sandbox.loadScene" to "载入测试场景",

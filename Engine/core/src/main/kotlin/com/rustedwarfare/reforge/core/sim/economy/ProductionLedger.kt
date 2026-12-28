@@ -528,6 +528,15 @@ internal class ProductionLedger(
             inactive = Collections.unmodifiableSet(LinkedHashSet(retired.inactive).also { it.remove(id) }))
     }
 
+    internal fun clearFactory(factoryId: String, refund: Boolean): ProductionLedger {
+        val factory = factories[factoryId] ?: return this
+        val orders = work(factoryId)
+        if (orders.isEmpty()) return this
+        var ledger = this
+        if (refund) for (order in orders) ledger = ledger.refund(factory.ownerPlayerId,order.cost)
+        return ledger.withTrustedState(queues = ledger.changedQueue(factoryId,emptyList()))
+    }
+
     fun destroyFactory(factoryId: String): ProductionLedger {
         if (!isActive(factoryId)) return this
         val factory = factories.getValue(factoryId)

@@ -125,8 +125,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
             map(overlay.reserved) { name, amount -> string(name); double(amount) }
             list(overlay.tags) { string(it) }
             map(overlay.resources) { key, amount -> string(key); double(amount) }
-            map(overlay.patches) { key, patch ->
-                string(key)
+            fun writePatch(patch: StatPatch) {
                 optional(patch.maxHp) { double(it) }
                 optional(patch.maxShield) { double(it) }
                 optional(patch.armour) { double(it) }
@@ -138,7 +137,10 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
                 optional(patch.displayName) { string(it) }
                 long(patch.untilStep)
                 optional(patch.attackRange) { double(it) }
+                map(patch.extra) { key, value -> string(key); double(value) }
             }
+            map(overlay.patches) { key, patch -> string(key); writePatch(patch) }
+            optional(overlay.suspended) { writePatch(it) }
             fun handle(ref: UnitReference?) {
                 optional(ref?.resolve(current.slots)) { unit ->
                     string(unit.unitId)
@@ -147,6 +149,10 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
             }
             handle(overlay.customTarget1)
             handle(overlay.customTarget2)
+            handle(overlay.attacker)
+            optional(overlay.convertedAt) { double(it) }
+            boolean(overlay.invulnerable)
+            optional(overlay.damagedAt) { double(it) }
             map(overlay.memory) { key, cell ->
                 string(key)
                 int(cell.type.ordinal)
@@ -154,7 +160,14 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
                     is UnitMemory.Flag -> boolean(cell.value)
                     is UnitMemory.Number -> double(cell.value)
                     is UnitMemory.Text -> string(cell.value)
-                    is UnitMemory.Target -> handle(cell.value)
+                    is UnitMemory.Target -> { boolean(false); handle(cell.value) }
+                    is UnitMemory.Marker -> {
+                        boolean(true)
+                        writePosition(cell.value.position)
+                        double(cell.value.height)
+                        double(cell.value.heading)
+                        string(cell.value.owner)
+                    }
                 }
             }
         }
@@ -205,10 +218,10 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
     }
     for (tag in stream.list { string() }) require(tag.isNotBlank() && overlay.tags.add(tag))
     overlay.resources.putAll(stream.readBalances(schema.local + unit.definition.customSchema.local))
-    val patches = stream.map {
-        string() to StatPatch(optional { double() }, optional { double() }, optional { double() },
-            double(), double(), double(), double(), optional { int() }, optional { string() }, long(), optional { double() })
-    }
+    fun CheckpointReader.readPatch() = StatPatch(optional { double() }, optional { double() }, optional { double() },
+            double(), double(), double(), double(), optional { int() }, optional { string() }, long(), optional { double() }, map { string() to double() })
+    val patches = stream.map { string() to readPatch() }
+    overlay.suspended = optional { stream.readPatch() }
     for ((id, patch) in patches) overlay.patch(id, patch)
     fun handle() = optional {
         val target = state.units.getValue(stream.string())
@@ -217,15 +230,20 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
     }
     overlay.customTarget1 = handle()
     overlay.customTarget2 = handle()
+    overlay.attacker = handle()
+    overlay.convertedAt = optional { stream.double().also { require(it.isFinite() && it >= 0.0) } }
+    overlay.invulnerable = stream.boolean()
+    overlay.damagedAt = optional { stream.double().also { require(it.isFinite() && it >= 0.0) } }
     overlay.memory.putAll(stream.map {
         val key = string()
         val type = LogicType.entries.getOrNull(int()) ?: error("Invalid memory type")
-        require((unit.definition.customSchema.memory[key] ?: schema.memory[key]) == type)
+        require((unit.definition.customSchema.cellType(key) ?: schema.cellType(key)) == type)
         key to when (type) {
             LogicType.BOOLEAN -> UnitMemory.Flag(boolean())
             LogicType.NUMBER -> UnitMemory.Number(double())
             LogicType.STRING -> UnitMemory.Text(string())
-            LogicType.UNIT -> UnitMemory.Target(handle())
+            LogicType.UNIT -> if (boolean()) UnitMemory.Marker(UnitMarker(readPosition(),double(),double(),string()))
+                else UnitMemory.Target(handle())
         }
     })
     return overlay

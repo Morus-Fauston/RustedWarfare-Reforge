@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.canConstruct
 import java.security.MessageDigest
 import com.rustedwarfare.reforge.core.sim.*
@@ -155,7 +156,7 @@ internal class PlayerBlueprintCommandHandler(
                 if (firstError == null) firstError = SimulationError("invalid-blueprint-type", "Unknown or non-building type '${req.desiredTypeId}'")
                 continue
             }
-            if (def.nuclearSilo != null && !currentScenario.nukesEnabled) {
+            if ((def.nuclearSilo != null || def.rules?.construction?.noNuke == true) && !currentScenario.nukesEnabled) {
                 if (firstError == null) firstError = SimulationError("nukes-disabled", "Nuclear silos are disabled in this match")
                 continue
             }
@@ -384,7 +385,7 @@ internal class PlayerBlueprintCommandHandler(
             val targetChain = if (action.forceBaseTier) listOf(fullChain.first()) else fullChain
             val def = defs[targetTypeId] ?: continue
             if (def.building == null) continue
-            if (def.nuclearSilo != null && !currentScenario.nukesEnabled) continue
+            if ((def.nuclearSilo != null || def.rules?.construction?.noNuke == true) && !currentScenario.nukesEnabled) continue
             if (targetChain.any { stepState.dynamicRules.isBuildForbidden(ownerPlayerId, it) }) continue
             val snapped = ConstructionPlacement.snap(rec.position, def.building.anchor)
             val rootDef = defs[targetChain.first()]

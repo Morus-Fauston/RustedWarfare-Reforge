@@ -20,7 +20,7 @@ internal class SharedProceduralSprites private constructor(
             "beam1_end.png", "beam3.png", "area_guide.png", "debug_marker.png",
             "no_icon.png", "icon_on.png", "icon_off.png", "icon_build.png",
             "icon_upgrade.png", "icon_upgrade_top.png", "icon_downgrade.png", "icon_sell_top.png",
-            "icon_nuke_stockpile.png", "icon_attack_point.png", "nano_turret.png", "turret_small.png",
+            "icon_nuke_stockpile.png", "icon_attack_point.png", "leg.png", "foot.png", "nano_turret.png", "turret_small.png",
             "small_laser_turret.png", "small_laser_turretT2.png", "large_turret.png", "mega_tank_turret.png",
             "mega_tank_turret2.png", "experimental_tank_turret3.png",
         ).associate { name ->
@@ -33,6 +33,8 @@ internal class SharedProceduralSprites private constructor(
             }
             name.lowercase() to SharedProceduralSprites(name, size)
         }
+
+        fun insect(id: String) = SharedProceduralSprites("insect_$id.png", 48)
 
         fun resolve(raw: String): SharedProceduralSprites? =
             if (raw.startsWith("SHARED:", true)) assets[raw.substring(7).lowercase()] else null

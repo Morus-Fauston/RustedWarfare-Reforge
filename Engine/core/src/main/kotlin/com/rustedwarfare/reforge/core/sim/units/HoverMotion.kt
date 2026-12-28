@@ -40,7 +40,7 @@ internal object HoverMotion : VerticalPoseController {
         val profile = unit.definition.movement.hover ?: return
         unit.heightPhase += profile.phaseSpeed * delta
         if (unit.heightPhase > 360.0) unit.heightPhase -= 360.0
-        val desired = profile.targetHeight + sin(Math.toRadians(unit.heightPhase)) * profile.heightDrift
+        val desired = (unit.effectiveStats?.extra?.get("targetheight") ?: profile.targetHeight) + sin(Math.toRadians(unit.heightPhase)) * profile.heightDrift
         val limit = profile.heightChangeRate * delta
         check(unit.heightPhase.isFinite() && desired.isFinite() && limit.isFinite() && (unit.height - desired).isFinite()) {
             "Non-finite hover pose for ${unit.unitId}"

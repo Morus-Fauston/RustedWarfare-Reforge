@@ -110,6 +110,7 @@ internal object ContentSetValidator {
     internal fun validateWeaponDelayLinks(
         mounts: List<NamedWeaponDefinition>,
         byName: Map<String, NamedWeaponDefinition>,
+        native: Boolean = false,
     ): WeaponDelayLinkIssue? {
         for (mount in mounts) {
             val firstLink = mount.linkDelayWithTurret ?: continue
@@ -118,6 +119,8 @@ internal object ContentSetValidator {
             var next: String? = firstLink
             while (next != null) {
                 val target = byName[next] ?: return WeaponDelayLinkIssue.UnknownTarget(mount.name, next)
+                // Native delay is a one-hop notification. WeaponAssembly walks components with a visited set.
+                if (native) break
                 if (!visited.add(next)) {
                     return WeaponDelayLinkIssue.CyclicLink(mount.name, firstLink)
                 }
@@ -255,14 +258,70 @@ internal object ContentSetValidator {
         reason: String = "",
     ): Nothing = throw ContentReadException(ContentError(code, path.toString(), section, field, ref, reason))
 
+    private fun validateModTargets(unit: UnitDefinition, units: Map<String,UnitDefinition>, declaredGlobals: Set<String>,
+                                   bad: (String,String,String) -> Unit) {
+        for ((key,amount) in unit.streamPrice) {
+            if (key != "credits" && key !in declaredGlobals || !amount.isFinite() || amount < 0.0)
+                bad(key,"price","Streamed building costs require nonnegative team resources")
+        }
+        for ((target, option) in unit.buildOptions) {
+            if (unit.nativeIni && target in nativeCommands) continue
+            if (target !in units) bad(target, "name", "Unknown build option")
+            for (currency in option.price.orEmpty().keys) {
+                if (currency !in setOf("credits","ammo","energy") && currency !in unit.customSchema.local && currency !in declaredGlobals)
+                    bad(currency, "price", "Resource unavailable to this builder")
+            }
+        }
+        fun turret(name: String, field: String) {
+            val combat = unit.combat
+            if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
+                bad(name, field, "Unknown turret")
+        }
+        validateTransportLoads(unit, units, bad)
+        unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }
+        fun validateBirth(spawn: ModSpawn, field: String) {
+            val target = units[spawn.type]
+            if (target == null) bad(spawn.type,field,"Unknown spawn type")
+            else for (key in spawn.rewards.keys)
+                if (key !in standardResources && key !in target.customSchema.local && key !in declaredGlobals &&
+                    key !in setOf("setFlag","unsetFlag","@setFlag","@unsetFlag"))
+                    bad(key,field,"Resource unavailable to spawned unit")
+        }
+        for (slot in unit.attachmentLayout?.slots.orEmpty()) {
+            val child = units[slot.initialTypeId]
+            for (key in slot.policy?.grants.orEmpty().keys)
+                if (child == null || key !in standardResources && key !in child.customSchema.local && key !in declaredGlobals &&
+                    key !in setOf("setFlag","unsetFlag","@setFlag","@unsetFlag"))
+                    bad(key,"onCreateSpawnUnitOf","Unknown attachment resource")
+        }
+        for (shot in unit.projectileTable.values)
+            shot.damageModifiers.effects?.spawns?.units?.forEach { validateBirth(it,"spawnUnit") }
+        unit.rules?.deathSpawns?.forEach { validateBirth(it,"unitsSpawnedOnDeath") }
+        unit.modActions?.actions?.values?.forEach { action ->
+            action.waypoint?.type?.let { if (it !in units) bad(it,"addWaypoint_unitType","Unknown waypoint type") }
+            action.control.turret?.let { turret(it,"whenBuilding_rotateTo_rotateTurretX") }
+            action.mounts?.let { validateMountChange(unit,it,units,declaredGlobals,bad) }
+            action.temporary?.let { if (it !in units) bad(it, "whenBuilding_temporarilyConvertTo", "Unknown form") }
+            action.fire?.let { fire ->
+                turret(fire.turret, "fireTurretXAtGround")
+                fire.projectile?.let { if (it !in unit.projectileTable) bad(it, "fireTurretXAtGround_withProjectile", "Unknown projectile") }
+            }
+            action.placement?.let { if (it !in units) bad(it,"guiBuildUnit","Unknown placement type") }
+            for (spawn in action.spawns) validateBirth(spawn,"spawnUnits")
+            action.convert?.let { form ->
+                if (form !in units) bad(form, "convertTo", "Unknown destination type")
+            }
+        }
+    }
+
     private fun validateTransportLoads(
         unit: UnitDefinition,
         units: Map<String, UnitDefinition>,
         bad: (String, String, String) -> Unit,
     ) {
         unit.transportSettings?.cargo?.values?.forEach { loads ->
-            for (load in loads) if (units[load.name]?.let { it.building == null &&
-                    (it.transport == null || unit.transportSettings?.blockCarriers == false) } != true)
+            for (load in loads) if (units[load.name]?.let { unit.transportSettings.native && it.nativeIni && it.maximumHealth != null || it.building == null &&
+                    (it.transport == null || unit.transportSettings.blockCarriers == false) } != true)
                 bad(load.name, "addUnitsIntoTransport", "Unknown or invalid cargo")
         }
     }
@@ -274,10 +333,10 @@ internal object ContentSetValidator {
             bad(name,"attachments_onlyOnSlots","Unknown attachment slot")
         for (add in change.add) {
             val child = units[add.type]
-            if (child == null || child.maximumHealth == null || child.attachmentModule != null || child.building != null)
+            if (child == null || child.maximumHealth == null || child.attachmentModule != null || child.building != null && !child.nativeIni)
                 bad(add.type,"attachments_addNewUnits","Invalid attachment type")
             else for (key in add.resources.keys) if (key !in child.customSchema.local && key !in declaredGlobals &&
-                key !in setOf("credits","ammo","energy","hp","shield"))
+                key !in setOf("credits","ammo","energy","hp","shield","setFlag","unsetFlag"))
                 bad(key,"attachments_addNewUnits","Unknown resource")
         }
     }
@@ -315,33 +374,7 @@ internal object ContentSetValidator {
                     field = field, objectRef = target, reason = reason)
                 collect(ContentReadException(error))
             }
-            for ((target, option) in unit.buildOptions) {
-                if (target !in units) bad(target, "name", "Unknown build option")
-                for (currency in option.price.orEmpty().keys) {
-                    if (currency != "credits" && currency !in unit.customSchema.local && currency !in declaredGlobals)
-                        bad(currency, "price", "Resource unavailable to this builder")
-                }
-            }
-            fun turret(name: String, field: String) {
-                val combat = unit.combat
-                if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
-                    bad(name, field, "Unknown turret")
-            }
-            validateTransportLoads(unit, units, ::bad)
-            unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }
-            unit.rules?.deathSpawns?.forEach { if (it.type !in units) bad(it.type, "unitsSpawnedOnDeath", "Unknown spawn type") }
-            unit.modActions?.actions?.values?.forEach { action ->
-                action.mounts?.let { validateMountChange(unit,it,units,declaredGlobals.keys,::bad) }
-                action.temporary?.let { if (it !in units) bad(it, "whenBuilding_temporarilyConvertTo", "Unknown form") }
-                action.fire?.let { fire ->
-                    turret(fire.turret, "fireTurretXAtGround")
-                    fire.projectile?.let { if (it !in unit.projectileTable) bad(it, "fireTurretXAtGround_withProjectile", "Unknown projectile") }
-                }
-                for (spawn in action.spawns) if (spawn.type !in units) bad(spawn.type, "spawnUnits", "Unknown spawn type")
-                action.convert?.let { form ->
-                    if (form !in units) bad(form, "convertTo", "Unknown destination type")
-                }
-            }
+            validateModTargets(unit, units, declaredGlobals.keys, ::bad)
             if (unit.attachmentLayout != null && !ModularSpiderRules.supportsChassis(unit)) {
                 report(
                     ContentErrorCode.UNSUPPORTED_FEATURE,
@@ -364,14 +397,20 @@ internal object ContentSetValidator {
                 val origins = packsById.getValue(source.packageId).unitFieldOrigins[id].orEmpty()
                 try {
                     ContentPackReader.rejectMissingAttachmentReference(
-                        source.entryPath, origins, reference, "Expected the referenced qualified attachment form in the final set",
+                        source.entryPath, origins, reference, when {
+                            !unit.nativeIni -> "Expected the referenced qualified attachment form in the final set"
+                            reference.target !in units -> "Missing attachment type"
+                            units.getValue(reference.target).building != null -> "Attachment is a building"
+                            units.getValue(reference.target).attachmentModule != null -> "Attachment needs a qualified module slot"
+                            else -> "Invalid attachment life, descendants, cycle or size"
+                        },
                     )
                 } catch (failure: ContentReadException) {
                     collect(failure)
                 }
             }
             unit.combat?.namedWeapons?.let { catalog ->
-                when (val issue = validateWeaponDelayLinks(catalog.ordered, catalog.byName)) {
+                when (val issue = validateWeaponDelayLinks(catalog.ordered, catalog.byName, unit.nativeIni)) {
                     is WeaponDelayLinkIssue.UnknownTarget ->
                         report(
                             ContentErrorCode.BAD_REFERENCE,
@@ -471,7 +510,7 @@ internal object ContentSetValidator {
                     }
                     if (unit.className != "AuthoredBuilding" &&
                         production.exitProfile == FactoryExitProfile.NATIVE_SEA &&
-                        !NativeSeaFactoryProducts.accepts(unit.techLevel, product)
+                        !NativeSeaFactoryProducts.accepts(if (unit.nativeIni) Int.MAX_VALUE else unit.techLevel, product)
                     ) {
                         bad(target, "productionUnits", "Native sea products must qualify for the factory tier and move through water")
                     }
@@ -596,8 +635,22 @@ internal object ContentSetValidator {
         unit.production == null && (unit.combat == null || unit.combat.maxHp == unit.durability.maxHp) &&
         unit.durability.maxHp.toFloat().let { it.isFinite() && it > 0f }
 
-    private fun economicUpgradeEligible(unit: UnitDefinition): Boolean = unit.movement.type == MovementType.NONE &&
-        unit.building != null && unit.construction != null && unit.income != null && unit.durability != null &&
+    private fun replacesIncomeBuilding(unit: UnitDefinition) = unit.nativeIni && unit.id in unit.overrideAndReplace &&
+        unit.rules?.generation?.any { it.key == "credits" } == true && unit.movement.moveSpeed == 0.0
+
+    internal fun compatibleIncomeMotion(source: UnitDefinition, target: UnitDefinition): Boolean =
+        target.movement == source.movement || replacesIncomeBuilding(target) &&
+            source.movement.type == MovementType.NONE && target.movement.type == MovementType.NONE &&
+            source.movement.moveSpeed == 0.0 && target.movement.copy(
+                moveAccelerationSpeed=source.movement.moveAccelerationSpeed,
+                moveDecelerationSpeed=source.movement.moveDecelerationSpeed,
+                turnAcceleration=source.movement.turnAcceleration,
+                // Native buildings reject movement orders explicitly. Both forms are fixed in place.
+                ignoreMoves=source.movement.ignoreMoves,
+            ) == source.movement
+
+    internal fun economicUpgradeEligible(unit: UnitDefinition): Boolean = unit.movement.type == MovementType.NONE &&
+        unit.building != null && unit.construction != null && (unit.income != null || replacesIncomeBuilding(unit)) && unit.durability != null &&
         unit.combat == null && unit.production == null && unit.pointDefense == null && unit.builder == null &&
         unit.durability.maxHp.toFloat().let { it.isFinite() && it > 0f }
 
@@ -719,7 +772,7 @@ internal object ContentSetValidator {
                         (downgrade && target.techLevel > source.techLevel) ||
                         legacyEconomicMismatch ||
                         priceMismatch ||
-                        target.movement != source.movement
+                        !compatibleIncomeMotion(source,target)
                     ) return UpgradeGraphSummary(sealed = false, hasUpgrades = true)
                 } else {
                     if (!ordinaryUpgradeEligible(target) ||

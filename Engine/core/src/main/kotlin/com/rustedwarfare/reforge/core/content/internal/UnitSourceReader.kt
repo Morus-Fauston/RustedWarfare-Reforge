@@ -481,6 +481,10 @@ internal class UnitSourceReader(
                 }
             }
         }
+        if (readSession?.nativeMod == true && declared.values.any { it["@copyFromSection"]?.contains("\${") == true }) {
+            IniExpressionEvaluator.expandAll(path,declared,declaredOrigins,parentsOnly = true)
+            for ((section,row) in declared) row["@copyFromSection"]?.let { target.getValue(section)["@copyFromSection"] = it }
+        }
         fun sectionFailure(section: String, ref: String? = null, reason: String): Nothing {
             val origin = declaredOrigins[section to "@copyFromSection"] ?: Origin(path, section, "@copyFromSection")
             reject(ContentErrorCode.BAD_REFERENCE, origin.path, origin.section, origin.field, ref,
@@ -724,7 +728,7 @@ internal class UnitSourceReader(
                 }
                 if (section == "core" && schema.structuredAbilities && key in setOf("maxShield", "shieldRegen", "startShieldAtZero"))
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, key, reason = "Declare shield parameters in abilities")
-                if (key !in allowedFields(section).orEmpty() && !(section == "core" && key == "dont_load"))
+                if (!accepts(section, key) && !(section == "core" && key == "dont_load"))
                     reject(ContentErrorCode.UNSUPPORTED_FIELD, path, site, prefix + key, reason = "Unsupported unit field")
                 val value = member.value
                 if (!isCorrectStructuredScalarType(section, key, value)) malformedField(key, "Wrong scalar type for $key")
@@ -762,10 +766,11 @@ internal class UnitSourceReader(
             "startAtZero", "locked", "directional" -> value.isBoolean
             else -> value.isNumber
         }
+        key == "friendlyFire" && schema.dynamicWeapons -> value.isBoolean || value.isString
         key == "canAttackLandUnits" && schema.landAttackCondition ->
             value.isBoolean || section == "attack" && value.isString &&
                 value.asString() in setOf("notFlying", "if not self.flying")
-        key in setOf("transportUnitsCanUnloadUnits", "isActive", "isLocked") ->
+        key in setOf("transportUnitsCanUnloadUnits", "isActive", "isLocked", "isLockedAlt", "isLockedAlt2") ->
             value.isBoolean || value.isString
         key in numericFields -> value.isNumber || (value.isString && value.asString().contains("\${"))
         key in booleanFields -> value.isBoolean

@@ -17,6 +17,7 @@ internal data class InterceptionCourse(
     val launchTarget: Position,
     val position: Position,
     val height: Float,
+    val custom: Boolean = false,
 )
 
 internal object ProjectileInterception {
@@ -49,12 +50,13 @@ internal object ProjectileInterception {
         units: Map<String, MutableUnit>,
         players: List<Player>,
         inFlightNuclearCount: Int = -1,
+        tagged: ProjectileInterceptionProfile? = null,
     ): MutableProjectile? {
         if (inFlightNuclearCount == 0) return null
         val module = unit.definition.attachmentModule?.interception
         val stock = if (module != null) unit.attachmentInterceptor.ammo else unit.ordnance.ammo
-        if (stock == 0 || module != null && unit.attachmentInterceptor.offline) return null
-        val profile = when {
+        if (tagged == null && (stock == 0 || module != null && unit.attachmentInterceptor.offline)) return null
+        val profile = tagged ?: when {
             module != null -> module
             unit.definition.nuclearSilo?.kind == NuclearSiloKind.INTERCEPTOR -> groundRanges
             else -> navalWeaponSlot(unit)?.definition?.interception ?: return null
@@ -66,11 +68,16 @@ internal object ProjectileInterception {
         val landSq = profile.landingRange * profile.landingRange
         for (i in projectiles.size - 1 downTo 0) {
             val shot = projectiles[i]
-            val ground = shot.nuclearTarget ?: if (shot.nukeTagged) {
+            if (tagged != null) {
+                if (shot.instant || shot.interception != null || shot.intercepted || shot.hitApplied || shot.remainingLife <= 0) continue
+                val tags = shot.damageModifiers.effects?.tags.orEmpty()
+                if (profile.tags.none { it in tags || it == "nuke" && shot.nukeTagged }) continue
+            } else if (!isInFlight(shot)) continue
+            val ground = shot.nuclearTarget ?: if (shot.nukeTagged || tagged != null) {
                 shot.ground?.let { Position(it.x.toDouble(), it.y.toDouble()) } ?: units[shot.targetUnitId]?.position
             } else null
             if (ground == null || !shot.alive) continue
-            if (!isInFlight(shot) || shot.height.toFloat() <= profile.minimumHeight) continue
+            if (shot.height.toFloat() <= profile.minimumHeight) continue
             if (isReserved(projectiles, shot.objectId)) continue
             val sourceOwner = shot.sourceOwnerId ?: units[shot.sourceUnitId]?.ownerPlayerId
             if (sourceOwner != null && (sourceOwner == unit.ownerPlayerId ||

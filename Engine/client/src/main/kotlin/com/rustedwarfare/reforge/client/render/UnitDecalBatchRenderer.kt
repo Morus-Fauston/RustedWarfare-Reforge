@@ -232,11 +232,11 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
             val scale = sample?.scale ?: decal.scale
             layer.set(anchor.x,anchor.y,anchor.dir+decal.dir,anchor.scale*kotlin.math.abs(scale),
                 anchor.opacity*(sample?.alpha ?: decal.alpha))
-            layer.offset(anchor,decal.x,decal.y)
-            layer.x += decal.dx * map.scale.toFloat()
-            layer.y -= decal.dy * map.scale.toFloat()
+            layer.offset(anchor,sample?.x ?: decal.x,sample?.y ?: decal.y)
+            layer.x += (sample?.dx ?: decal.dx) * map.scale.toFloat()
+            layer.y -= (sample?.dy ?: decal.dy) * map.scale.toFloat()
             for (k in decal.images.indices) {
-                val cell = image(decal.images[k],decal.frame ?: anchor.frame)
+                val cell = image(decal.images[k],sample?.frame ?: decal.frame ?: anchor.frame)
                 if (sx != 0f && sy != 0f) draw(batch,layer,cell,decal.teamColors,
                     cell.regionWidth*anchor.scale*scale*sx,cell.regionHeight*anchor.scale*scale*sy)
             }

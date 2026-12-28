@@ -37,6 +37,7 @@ internal data class BuildingWorkFrame(
     val buildingTerrain: BuildingTerrain? = null,
     val spatialIndex: WorldSpatialIndex? = null,
     val slots: UnitSlots? = null,
+    val billing: StepState? = null,
     val touchdownBlockerCheck: ((MutableUnit, String, Position, UnitDefinition, Set<Pair<Int, Int>>, Long) -> BlueprintWorkScheduler.TouchdownClearanceResult)? = null,
 )
 internal data class BuildingWorkChange(val work: BuildingWork, val ledger: ProductionLedger,
@@ -59,7 +60,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
 
         fun automaticRange(worker: MutableUnit, input: Scenario? = null, target: MutableUnit? = null): Float {
             if (nativeBay(worker)) return 230f
-            val normal = worker.definition.builder?.range ?: 0f
+            val normal = worker.effectiveStats?.extra?.get("nanorange")?.toFloat() ?: worker.definition.builder?.range ?: 0f
             val settings = worker.definition.authoredMaintenance ?: return normal
             val cap = if (settings.nearRepair) target?.definition?.radius
                 ?: input?.unitDefinitions?.values?.maxOfOrNull { it.radius } ?: 0.0 else 0.0
@@ -302,7 +303,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             0.0
         }
         val waterBonus = if (isWaterFoundationBuilding(targetDefinition)) 110.0 else 0.0
-        return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0)
+        return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0) +
+            (targetDefinition.rules?.construction?.range ?: 0.0)
     }
 
     fun prepareTarget(worker: MutableUnit, target: MutableUnit, wasWorking: Boolean,
@@ -326,7 +328,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         }
         val profile = checkNotNull(worker.definition.builder)
         val authored = worker.definition.authoredMaintenance
-        val normal = profile.range.toDouble()
+        val normal = worker.effectiveStats?.extra?.get("nanorange") ?: profile.range.toDouble()
         val baseRange = (if (!isReady(target) || authored == null) normal else
             authored.range(activeTask?.kind == UnitTaskKind.RECLAIM, worker.definition.radius.toInt().toDouble() + target.definition.radius.toInt(), normal)) + bonus
         val range = baseRange + if (wasWorking) 5.0 else 0.0
@@ -455,11 +457,15 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             val preparation = prepareTarget(worker, target, wasWorking, frame)
             if (!preparation.ready) return BuildingWorkChange(this, ledger, upgrades, events = preparation.events)
             if (!isReady(target)) {
-                target.constructionProgress = minOf(1f, target.constructionProgress +
+                val next = minOf(1f, target.constructionProgress +
                     checkNotNull(target.definition.siteConstruction).rate *
                     (when (target.definition.techLevel) { 2 -> .5f; 3 -> .25f; else -> 1f }) *
                     (worker.definition.builder?.buildSpeedMultiplier ?: 1f) * delta.toFloat())
-                return BuildingWorkChange(this, ledger, upgrades, events =
+                val paid = if (target.definition.streamPrice.isEmpty()) ledger else StreamedBuildPrice.settle(
+                    checkNotNull(frame.billing),ledger,target.ownerPlayerId,target.definition,target.constructionProgress,next)
+                    ?: return BuildingWorkChange(this,ledger,upgrades)
+                target.constructionProgress = next
+                return BuildingWorkChange(this, paid, upgrades, events =
                     if (isReady(target)) listOf(Event("construction-completed", target.unitId)) else emptyList())
             }
             val currentHealth = checkNotNull(target.health)
@@ -480,7 +486,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         val targetTypeId = checkNotNull(task.buildingTypeId)
         val preDefinition = input.unitDefinitions[targetTypeId]
         val bonus = if (preDefinition != null) workRangeBonus(worker, preDefinition, task) else task.extraWorkRange.toDouble()
-        val range = checkNotNull(worker.definition.builder).range.toDouble() + bonus
+        val range = (worker.effectiveStats?.extra?.get("nanorange") ?: checkNotNull(worker.definition.builder).range.toDouble()) + bonus
         if (ScreenPlane.distanceSquared(worker.position, order) > range * range) {
             val events = route(worker, order, range, task, frame)
             if (worker.moveTarget != null && worker.singleNodePathCount > 3) {
@@ -498,7 +504,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         val nonce = checkNotNull(task.buildingNonce)
         if (nonce in nonces[worker.ownerPlayerId].orEmpty()) return unavailable(worker, ledger, upgrades)
         val definition = input.unitDefinitions.getValue(checkNotNull(task.buildingTypeId))
-        if (definition.nuclearSilo != null && !input.nukesEnabled) return unavailable(worker, ledger, upgrades)
+        if ((definition.nuclearSilo != null || definition.rules?.construction?.noNuke == true) && !input.nukesEnabled) return unavailable(worker, ledger, upgrades)
         // A force-nano mobile project uses the ordinary one-cell placement anchor, without becoming a building.
         val building = definition.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
             com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
@@ -683,8 +689,9 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         target.constructionWorking = false
         target.clearWeaponTargets()
         val range = worker.definition.rules?.balances?.nextRange ?: 0.0
+        val similar = target.definition.rules?.balances?.similarTags.orEmpty()
         val next = if (range > 0 && worker.tasks.size == 1) frame.units.values.asSequence().filter { other ->
-            other !== target && ScreenPlane.distanceSquared(target.position,other.position) <= range * range &&
+            other !== target && matchesTags(other,similar,frame.slots) && ScreenPlane.distanceSquared(target.position,other.position) <= range * range &&
                 validateMaintenance(worker,other,frame.input,frame.view,true,frame.units,frame.slots) == null
         }.minWithOrNull(compareBy({ ScreenPlane.distanceSquared(target.position,it.position) }, { it.unitId })) else null
         if (next != null) {
@@ -796,7 +803,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
 
     fun request(action: BuildAction, worker: MutableUnit, input: Scenario): SimulationError? {
         if (worker.definition.builder == null) return SimulationError("cannot-build", "Unit cannot construct buildings")
-        if (!input.nukesEnabled && input.unitDefinitions[action.buildingTypeId]?.nuclearSilo != null)
+        if (!input.nukesEnabled && input.unitDefinitions[action.buildingTypeId]?.let { it.nuclearSilo != null || it.rules?.construction?.noNuke == true } == true)
             return SimulationError("nukes-disabled", "Nuclear construction is disabled for this game")
         val target = input.unitDefinitions[action.buildingTypeId]
         if (target == null || !worker.definition.canConstruct(target))

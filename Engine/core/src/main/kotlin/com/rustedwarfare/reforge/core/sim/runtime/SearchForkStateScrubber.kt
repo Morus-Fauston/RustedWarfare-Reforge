@@ -410,6 +410,7 @@ internal object SearchForkStateScrubber {
                 sourceUnitId = safeSourceId,
                 targetUnitId = safeTargetId,
                 interception = mappedInterception,
+                areaHits = p.areaHits.intersect(survivingUnitIds),
                 expansion = p.expansion?.let { area ->
                     area.copy(hitUnitIds = area.hitUnitIds.filterTo(OrderedIds()) { it in survivingUnitIds })
                 },
@@ -497,6 +498,10 @@ internal object SearchForkStateScrubber {
                 val key = unit.worldId to id
                 val actor = if (authorized) parent.modBus?.actors?.get(key)?.fork() else null
                 if (actor != null && actor.touching !in retained) actor.touching = null
+                if (actor != null) for (index in actor.queue.indices) {
+                    val order = actor.queue[index]
+                    if (order.target != null && order.target !in retained) actor.queue[index] = order.copy(target=null, point=null)
+                }
                 bus.actors[key] = actor ?: ModActor(ready=true)
             }
         }

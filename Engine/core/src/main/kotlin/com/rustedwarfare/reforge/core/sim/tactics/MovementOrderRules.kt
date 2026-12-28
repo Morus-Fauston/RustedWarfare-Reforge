@@ -13,7 +13,7 @@ internal fun Action.movementDenial(unit: MutableUnit): SimulationError? {
     if (movesBody() && unit.definition.movement.ignoreMoves)
         return SimulationError("move-disabled", "Unit ignores move orders")
     val relation = unit.attachment ?: return null
-    if (movesBody() && relation.slot.policy?.detach == true) return null
+    if (movesBody() && (relation.slot.policy?.detach == true || relation.slot.policy?.keepMovement == true)) return null
     return SimulationError("attached-unit", "Use the chassis to control its slot")
 }
 

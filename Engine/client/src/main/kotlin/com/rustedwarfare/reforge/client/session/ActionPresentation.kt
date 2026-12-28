@@ -462,11 +462,13 @@ internal class ActionCatalogue(
                     gate.locked ?: base.tooltip.replace("\$${base.price}", "\$${price}")
                 }
             })
-        val nativeMaintenance = ownPrimary != null && ownPrimary.constructionProgress >= 1f && ownPrimary.carriedBy == null &&
+        val nativeMaintenance = ownPrimary != null && ownPrimary.buildGates["repair"]?.visible != false &&
+            ownPrimary.buildGates["repair"]?.locked == null && ownPrimary.constructionProgress >= 1f && ownPrimary.carriedBy == null &&
             definitions.getValue(ownPrimary.typeId).let { definition ->
                 definition.maintenance != null && definition.authoredMaintenance?.let { it.canRepairUnits || it.canRepairBuildings } != false
             }
-        val canMaintainFlag = ownPrimary != null && definitions.getValue(ownPrimary.typeId).let { definition ->
+        val canMaintainFlag = ownPrimary != null && ownPrimary.buildGates["reclaim"]?.visible != false &&
+            ownPrimary.buildGates["reclaim"]?.locked == null && definitions.getValue(ownPrimary.typeId).let { definition ->
             definition.maintenance != null && definition.authoredMaintenance?.canReclaim != false ||
                 maintenance && ownPrimary.typeId == "builder" && definition.builder != null
         }
@@ -574,7 +576,8 @@ internal class ActionCatalogue(
             .map { it to checkNotNull(ownPrimary) } + groupedLauncher?.unitActions?.actions.orEmpty()
             .filter { it.name == "launchNuke" }.map { it to checkNotNull(groupedLauncher) }
         val rally = ownPrimary?.takeIf {
-            it.constructionProgress >= 1f && definitions.getValue(it.typeId).production?.rallyEnabled == true
+            it.constructionProgress >= 1f && definitions.getValue(it.typeId).production?.rallyEnabled == true &&
+                it.buildGates["setRally"]?.visible != false && it.buildGates["setRally"]?.locked == null
         }?.let {
             val hasAnyRally = factory?.rally != null || (ids.size > 1 && ids.any { sid ->
                 val u = if (unitsById != null) unitsById[sid] else view.units.firstOrNull { it.unitId == sid }

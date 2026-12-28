@@ -671,6 +671,13 @@ internal data class MutableUnit(
         get() = specialRuntime?.shieldDisplayDamage ?: 0f
         set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().shieldDisplayDamage = v }
 
+    internal var effectiveStats: StatPatch?
+        get() = specialRuntime?.effectiveStats
+        set(value) { if (effectiveStats !== value) ensureSpecial().effectiveStats = value }
+
+    internal val energyLimit: Float
+        get() = effectiveStats?.extra?.get("maxenergy")?.toFloat() ?: definition.energyCapacity
+
     var energy: Float
         get() = specialRuntime?.energy ?: 0f
         set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().energy = v }

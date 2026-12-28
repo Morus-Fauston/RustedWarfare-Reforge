@@ -3,6 +3,8 @@ package com.rustedwarfare.reforge.core.content
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.combat.*
+import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.*
 
 class ModCombatContentTest {
@@ -16,6 +18,220 @@ class ModCombatContentTest {
         } finally {
             root.toFile().deleteRecursively()
         }
+    }
+
+    @Test fun impactBirthWithFatalHealthChangeUsesNormalDeathSettlement() = pack { root ->
+        val core = "[core]\nname:drone\nmass:50\nmaxHp:10\nradius:4\n[graphics]\nimage:unit.png\n"
+        Files.writeString(root.resolve("drone.ini"),core)
+        val launcher = core.replace("name:drone","name:launcher\nisPickableStartingUnit:true") +
+            "[projectile_bolt]\ninstant:true\ndirectDamage:1\nspawnUnit:drone(addResources=hp:-30),drone(addResources=hp:-4)"
+        Files.writeString(root.resolve("launcher.ini"),launcher)
+        val defs = assertNotNull(ContentLoader.diagnoseContentPacks(listOf(root)).content).units
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=defs,units=base.units.map { it.copy(typeId="launcher") })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val state = ctx.currentStepState
+            val shot = defs.getValue("launcher").projectileTable.getValue("bolt")
+            ctx.combat.registerProjectile(com.rustedwarfare.reforge.core.sim.runtime.MutableProjectile(
+                state.nextObjectId++,"a","b",state.units.getValue("a").position,0.0,10.0,Position(0.0,0.0),
+                0f,1.0,1.0,instant=true,damageModifiers=shot.damageModifiers))
+            repeat(2) { ctx.combat.updateProjectiles(1.0,state.nextObjectId) }
+            val children = state.units.values.filter { it.typeId == "drone" }
+            assertEquals(6.0,children.single { it.alive }.health)
+            val dead = children.single { !it.alive }
+            assertEquals(1,state.pendingEvents.count { it == Event("unit-died",dead.unitId) })
+        }
+    }
+
+    @Test fun impactBirthAndDirectionalChildAreIndependent() = pack { root ->
+        val text = """
+            [core]
+            name: ship
+            mass: 60
+            maxHp: 80
+            radius: 7
+            isPickableStartingUnit: true
+            [graphics]
+            image: unit.png
+            [projectile_main]
+            instant: true
+            directDamage: 2
+            friendlyFire: true
+            spawnUnit: ship(offsetHeight=8,offsetX=20)
+            spawnProjectilesOnExplode: shard(offsetDir=30, offsetHeight=3, recursionLimit=1)
+            [projectile_shard]
+            directDamage: 7
+            life: 0
+        """.trimIndent()
+        val file = root.resolve("ship.ini")
+        Files.writeString(file,text)
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val set = assertNotNull(audit.content,audit.issues.toString())
+        val scene = CombatTestContent.scenario().let { base ->
+            base.copy(unitDefinitions=set.units,units=base.units.map { it.copy(typeId="ship") })
+        }
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            val state = ctx.currentStepState
+            val profile = set.units.getValue("ship").projectileTable.getValue("main")
+            val shot = com.rustedwarfare.reforge.core.sim.runtime.MutableProjectile(state.nextObjectId++,"a","b",
+                ctx.units.getValue("a").position,10.0,60.0,Position(0.0,0.0),0f,1.0,2.0,
+                instant=true,damageModifiers=profile.damageModifiers)
+            ctx.combat.registerProjectile(shot)
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            val child = state.projectiles.single { it.alive }
+            assertEquals(40.0,child.heading)
+            assertEquals(3.0,child.height)
+            val spawn = state.units.values.single { it.unitId.startsWith("mod/") }
+            assertEquals(8.0,spawn.height)
+            assertEquals(ctx.units.getValue("b").position.x + 20.0,spawn.position.x)
+        } finally { ctx.close() }
+        Files.writeString(file,text.replace("offsetDir","inventedOption"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,ContentLoader.diagnoseContentPacks(listOf(root)).compatibility)
+    }
+
+    @Test fun projectileExtensionsAreSharedAcrossAllUnitFormats() = pack { root ->
+        val ini = """
+            [core]
+            name: test
+            mass: 20
+            radius: 7
+            maxHp: 100
+            [graphics]
+            image: unit.png
+            [movement]
+            movementType: LAND
+            moveSpeed: 1
+            [attack]
+            canAttack: true
+            [turret_main]
+            x: 0
+            y: 0
+            projectile: bolt
+            height: 3
+            barrelHeight: -1
+            idleSweepAngle: 18
+            idleSweepAddRandomAngle: 2
+            [projectile_bolt]
+            directDamage: 4
+            life: 90
+            speed: 7
+            instant: true
+            instantReuseLast: true
+            friendlyFire: only-ignoreEnemy
+            alwaysVisibleInFog: true
+            disableLeadTargeting: true
+            leadTargetingSpeedCalculation: 11
+            targetGround_includeTargetHeight: true
+            targetGroundHeightOffset: -2
+            initialUnguidedSpeedX: -3
+            initialUnguidedSpeedY: 1
+            delayedStartTimer: 0.5s
+            instantReuseLast_alsoChangeTurretAim: true
+            instantReuseLast_keepAreaDamageList: true
+            hullDamageMultiplier: 0.5
+            areaIgnoreUnitsCloserThan: 6
+            mutator火A_ifUnitWithTags: steel
+            mutator火A_directDamageMultiplier: 2
+        """.trimIndent()
+        val json = """
+            {
+              "format": "rw-reforge.unit.v2",
+              "core": {
+                "name": "test",
+                "mass": 20,
+                "radius": 7,
+                "maxHp": 100
+              },
+              "graphics": {
+                "image": "unit.png"
+              },
+              "movement": {
+                "movementType": "LAND",
+                "moveSpeed": 1
+              },
+              "attack": {
+                "canAttack": true
+              },
+              "weapons": [
+                {
+                  "name": "main",
+                  "x": 0,
+                  "y": 0,
+                  "projectile": "bolt",
+                  "height": 3,
+                  "barrelHeight": -1,
+                  "idleSweepAngle": 18,
+                  "idleSweepAddRandomAngle": 2
+                }
+              ],
+              "projectiles": [
+                {
+                  "name": "bolt",
+                  "directDamage": 4,
+                  "life": 90,
+                  "speed": 7,
+                  "instant": true,
+                  "instantReuseLast": true,
+                  "friendlyFire": "only-ignoreEnemy",
+                  "alwaysVisibleInFog": true,
+                  "disableLeadTargeting": true,
+                  "leadTargetingSpeedCalculation": 11,
+                  "targetGround_includeTargetHeight": true,
+                  "targetGroundHeightOffset": -2,
+                  "initialUnguidedSpeedX": -3,
+                  "initialUnguidedSpeedY": 1,
+                  "delayedStartTimer": "0.5s",
+                  "instantReuseLast_alsoChangeTurretAim": true,
+                  "instantReuseLast_keepAreaDamageList": true,
+                  "hullDamageMultiplier": 0.5,
+                  "areaIgnoreUnitsCloserThan": 6,
+                  "mutator火A_ifUnitWithTags": "steel",
+                  "mutator火A_directDamageMultiplier": 2
+                }
+              ]
+            }
+        """.trimIndent()
+        for ((ext,text) in listOf("ini" to ini, "json" to json, "hjson" to "# unit\n$json")) {
+            val path = Files.writeString(root.resolve("sample.$ext"), text)
+            val type = com.rustedwarfare.reforge.core.content.internal.CoreUnitContentReader.readWithSources(path).definition
+            val flight = assertNotNull(type.projectileTable.getValue("bolt").damageModifiers.effects).flight
+            assertEquals(2.0,flight.mutators.single().direct)
+            assertEquals(ProjectileCourse(FireAudience.ALLIES,true,true,11.0,true,-2.0,-3.0,1.0,
+                30.0,true,true,.5,6.0),flight.course)
+            val turret = assertNotNull(type.combat?.namedWeapons).ordered.single()
+            assertEquals(2.0,turret.idleSweep?.randomAngle)
+            assertEquals(3.0,turret.firing?.height)
+            assertEquals(-1.0,turret.firing?.barrelHeight)
+            verifyWeaponGeometry(type,turret)
+        }
+    }
+
+    private fun verifyWeaponGeometry(type: UnitDefinition, turret: NamedWeaponDefinition) {
+        val unit = MutableUnit("a","p1",type.id,type,Position(110.0,210.0),90.0)
+        val target = MutableUnit("b","p2",type.id,type,Position(165.0,210.0),90.0,speed=1.0,height=9.0)
+        val weapon = type.combat!!.copy(idleSweep=turret.idleSweep,attackRange=160.0)
+        OrdinaryWeapon.idle(12345,0,8L,unit,1.0,weapon=weapon)
+        assertEquals(19.1602,unit.combat!!.idleOffset,1e-9)
+        val shot = turret.projectile
+        val effects = shot.damageModifiers.effects!!
+        fun aim(disabled: Boolean, height: Boolean): com.rustedwarfare.reforge.core.sim.runtime.GroundShot {
+            val course = effects.flight.course.copy(disableLead=disabled,includeHeight=height)
+            val mods = shot.damageModifiers.copy(effects=effects.copy(flight=effects.flight.copy(course=course)))
+            val ground = shot.copy(instant=false,instantReuseLast=false,damageModifiers=mods,
+                ground=GroundProjectileProfile(10f,12f,0f,0f,0f))
+            return GroundWeapon.snapshot(unit,target,unit.position,12345,0,8L,weapon=weapon.copy(projectile=ground))
+        }
+        val straight = aim(true,true)
+        assertEquals(165f,straight.x)
+        assertEquals(7f,straight.height)
+        val led = aim(false,false)
+        // Three successive estimates at speed 11, target receding at one world unit per tick.
+        assertEquals(165f+(55f+(55f+5f)/11f)/11f,led.x,.01f)
+        assertEquals(210f,led.y,.01f)
+        assertEquals(-2f,led.height)
     }
 
     @Test fun aNeutralCarrierTransfersItsMountsAndReturnsAfterTheLastPassenger() = pack { root ->

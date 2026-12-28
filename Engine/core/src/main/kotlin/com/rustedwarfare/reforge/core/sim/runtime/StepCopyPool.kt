@@ -138,6 +138,8 @@ private fun MutableProjectile.copyFrom(source: MutableProjectile, slots: UnitSlo
     damageModifiers = source.damageModifiers
     beam = source.beam
     beamSegment = source.beamSegment
+    startDelay = source.startDelay
+    areaHits = source.areaHits
     alwaysVisibleInFog = source.alwaysVisibleInFog
     revealFogPending = source.revealFogPending
     nukeTagged = source.nukeTagged

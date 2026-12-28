@@ -121,7 +121,7 @@ internal class BuildingTerrain private constructor(
                 var idx = 0
                 var same = true
                 for (u in units) {
-                    if (!u.alive) continue
+                    if (!u.alive || u.attachment != null || u.carriedBy != null) continue
                     val b = u.definition.building ?: continue
                     val oid = u.objectId ?: -1L
                     if (idx >= prev.size) {
@@ -147,7 +147,7 @@ internal class BuildingTerrain private constructor(
             }
             val liveBuildings = ArrayList<MutableUnit>()
             for (u in units) {
-                if (u.alive && u.definition.building != null) liveBuildings.add(u)
+                if (u.alive && u.attachment == null && u.carriedBy == null && u.definition.building != null) liveBuildings.add(u)
             }
             val cells = LinkedHashSet<Pair<Int, Int>>(liveBuildings.size * 9 + 4)
             val placementCells = LinkedHashSet<Pair<Int, Int>>(liveBuildings.size * 15 + 4)

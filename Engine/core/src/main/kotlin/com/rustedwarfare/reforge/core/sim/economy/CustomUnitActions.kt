@@ -120,7 +120,8 @@ internal object CustomUnitActions {
                 UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot, authoritativeCollisionMap)
                 state.spatialIndex.relocate(child)
             }
-            state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)
+            if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(unit.ownerPlayerId))
+                state.temporaryVision = state.temporaryVision + TemporaryVision(unit.ownerPlayerId, source)
             state.modBus?.emit(unit, "teleported")
             state.pendingEvents += Event("teleported", unit.unitId)
         }
@@ -396,7 +397,7 @@ internal object CustomUnitActions {
         val health = (checkNotNull(unit.health).toFloat() / checkNotNull(unit.definition.maximumHealth).toFloat() *
             checkNotNull(target.maximumHealth).toFloat()).toDouble()
         val energy = target.energy?.let { next ->
-            old.energy?.let { prev -> unit.energy / prev.maximum * next.maximum } ?: next.maximum
+            old.energy?.takeIf { it.maximum > 0f }?.let { prev -> unit.energy / prev.maximum * next.maximum } ?: next.maximum
         } ?: 0f
         val shield = UnitShield.afterConversion(unit, target.shield)
         require(health.isFinite() && energy.isFinite() && shield.isFinite()) { "Converted resources must remain finite" }
@@ -543,16 +544,15 @@ internal object CustomUnitActions {
             }
         }
         val nextProd = unit.definition.production
-        if (next != null && before.production != nextProd && nextProd != null) {
-            next = next.replaceFactory(
-                unit.unitId,
-                FactoryProductionSpec(
-                    unit.ownerPlayerId,
-                    nextProd.unitTypeIds.associateWith { checkNotNull(definitions.getValue(it).build) },
-                    unit.definition.upgrades?.actions.orEmpty(),
-                ),
-            )
-        }
+        if (next == null || before.production == nextProd) return next
+        val owner = unit.ownerPlayerId
+        if (nextProd == null || owner !in next.balances) return next.destroyFactory(unit.unitId)
+        val spec = FactoryProductionSpec(owner,nextProd.unitTypeIds.associateWith { id ->
+            val base = checkNotNull(definitions.getValue(id).build)
+            unit.definition.buildOptions[id]?.creditPrice()?.let { base.copy(price=it) } ?: base
+        },unit.definition.upgrades?.actions.orEmpty())
+        next = if (next.isActive(unit.unitId)) next.replaceFactory(unit.unitId,spec)
+            else next.transferFactory(unit.unitId,spec)
         return next
     }
 

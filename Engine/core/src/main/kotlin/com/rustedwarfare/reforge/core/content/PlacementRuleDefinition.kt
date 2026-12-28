@@ -9,7 +9,7 @@ data class PlacementRuleDefinition(
 class BuildOption internal constructor(
     val id: String, val pos: Double, val tech: Int?, val nano: Boolean, price: Map<String, Double>?,
     internal val visible: LogicNode?, internal val locked: LogicNode?, val message: String, val messageZh: String? = null,
-    reward: Map<String,Double> = emptyMap(),
+    reward: Map<String,Double> = emptyMap(), internal val alternatives: List<ModLock> = emptyList(),
 ) {
     val reward: Map<String,Double> = java.util.Collections.unmodifiableMap(LinkedHashMap(reward))
     val price = price?.let { java.util.Collections.unmodifiableMap(LinkedHashMap(it)) }

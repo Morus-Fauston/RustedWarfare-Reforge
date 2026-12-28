@@ -29,15 +29,17 @@ internal class NativeSounds(private val session: ContentPackReadSession) {
                 return null
             }
             if (text(0, 4) == "RIFF") {
-                require(text(0, 4) == "RIFF" && text(8, 4) == "WAVE" && buffer.getInt(4) == bytes.size - 8)
+                val declared = buffer.getInt(4)
+                require(text(8, 4) == "WAVE" && declared in 36..bytes.size-8)
+                val end = declared + 8
                 var pos = 12
                 var channels = 0
                 var supported = true
                 var rate = 0
                 var data = 0
-                while (pos <= bytes.size - 8) {
+                while (pos <= end - 8) {
                     val n = buffer.getInt(pos + 4)
-                    require(n in 0..bytes.size - pos - 8)
+                    require(n in 0..end - pos - 8)
                     when (text(pos, 4)) {
                         "fmt " -> {
                             require(n >= 16)
@@ -47,9 +49,15 @@ internal class NativeSounds(private val session: ContentPackReadSession) {
                         }
                         "data" -> data = n
                     }
-                    pos += 8 + n + (n and 1)
+                    pos += 8 + n
+                    if (n and 1 != 0) {
+                        if (pos < end) pos++ else session.degrade(path,"audio","sample",1,
+                            "Final odd-sized RIFF chunk ends exactly at container boundary without padding.")
+                    }
                 }
-                require(channels > 0 && rate > 0 && data > 0)
+                require(pos == end && channels > 0 && rate > 0 && data > 0)
+                if (end < bytes.size) session.degrade(path,"audio","sample",1,
+                    "Ignored ${bytes.size-end} trailing bytes after RIFF sample.")
                 if (!supported || channels > 2) {
                     skipped[path] = identity
                     return null

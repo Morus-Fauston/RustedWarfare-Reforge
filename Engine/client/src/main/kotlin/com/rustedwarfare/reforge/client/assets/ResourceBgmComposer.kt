@@ -68,7 +68,7 @@ internal object ResourceBgmComposer {
         val used = content.provenance.values.mapTo(hashSetOf()) { it.packageId }
         val exclusive = providers.filter { it.id in used && it.modInfo?.exclusiveMusic == true }
         val tracks = if (exclusive.isEmpty()) base.tracksFor(BgmSlot.MATCH).toMutableList() else mutableListOf()
-        for (pack in exclusive.ifEmpty { providers }) {
+        for (pack in exclusive.ifEmpty { providers.filter { it.modInfo?.addToNormalPlaylist == true } }) {
             requireNotNull(pack.modInfo).tracks.forEachIndexed { index, path ->
                 tracks += ResolvedBgmTrack(ResourceId.parse("${pack.id}/music/$index"),
                     BgmAudioSource.LocalFile(path), providerPackId = pack.id)

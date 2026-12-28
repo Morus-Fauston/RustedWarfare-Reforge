@@ -210,7 +210,7 @@ internal object NamedWeaponRuntime {
             val state = states[i]
             val target = frame.target(i, state) ?: continue
             val weapon = slot.profile
-            if (weapon.projectile.beam != null) {
+            if (weapon.projectile.beam != null || weapon.projectile.damageModifiers.effects?.flight?.course?.changeAim == true) {
                 state.offset = if (hasBeamOffsets) frame.beamOffsets[definition.name] ?: Position(0.0, 0.0) else Position(0.0, 0.0)
             }
             if (weapon.idleSweep != null ||

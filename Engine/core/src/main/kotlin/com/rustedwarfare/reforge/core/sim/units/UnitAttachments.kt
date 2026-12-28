@@ -17,7 +17,8 @@ import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 
 internal data class AttachmentBinding(val parentId: String, val slot: AttachmentSlotDefinition, val parentHeading: Double = 0.0,
-    val keptOwner: String? = null)
+    val keptOwner: String? = null, val cargo: Boolean = false, val heightOffset: Double = 0.0,
+    val directionOffset: Double = 0.0, val explicitOwner: Boolean = false)
 
 internal sealed interface AttachmentOrder {
     sealed interface Paid : AttachmentOrder {
@@ -68,7 +69,13 @@ internal object UnitAttachments {
                 }
                 if (slot.policy?.transported == true || slot.initialTypeId.equals("NONE", true) ||
                     parent.constructionProgress < 1f && slot.policy?.incomplete != true) continue
-                val child = UnitRegistration.attached(state, input, parent, slot)
+                val child = UnitRegistration.attached(state, input, parent, slot,
+                    ownerOverride = if (slot.policy?.hostile == true) NeutralSeats.HOSTILE_ID else null)
+                val grants = slot.policy?.grants.orEmpty()
+                if (grants.isNotEmpty()) {
+                    val bus = state.modBus ?: ModEventActionBus().also { state.modBus = it }
+                    ModActionExecutor(state,input,bus).reward(child,grants)
+                }
                 if (slot.policy?.incomplete == true && parent.constructionProgress < 1f) {
                     child.constructionProgress = parent.constructionProgress
                     state.reserveResources(child)
@@ -149,8 +156,9 @@ internal object UnitAttachments {
         val policy = slot.policy
         if (policy?.incomplete == true) child.constructionProgress = parent.constructionProgress
         val heading = when {
-            policy == null || policy.lock -> heading(parent, slot)
-            policy.reset && child.primaryCombatTargetId == null -> heading(parent, slot)
+            policy == null -> heading(parent,slot)
+            policy.lock || policy.reset && child.primaryCombatTargetId == null ->
+                ScreenPlane.normalize(heading(parent,slot) + (child.attachment?.directionOffset ?: 0.0))
             policy.rotate -> ScreenPlane.normalize(child.heading +
                 ScreenPlane.difference(parent.heading, child.attachment?.parentHeading ?: parent.heading))
             else -> child.heading
@@ -175,7 +183,7 @@ internal object UnitAttachments {
                 }
             }
         }
-        child.height = parent.height + (policy?.height ?: 0.0)
+        child.height = parent.height + (policy?.height ?: 0.0) + (child.attachment?.heightOffset ?: 0.0)
     }
 
     private fun childId(parent: MutableUnit, number: Int): String = parent.attachmentIds.getValue(number)
@@ -551,7 +559,7 @@ internal object UnitAttachments {
         for (id in bindings.values) {
             val child = state.units[id] ?: continue
             val slot = child.attachment?.slot ?: continue
-            release(parent, child, slot)
+            release(state, parent, child, slot)
             state.attachedUnitIds.remove(id)
             if (child.alive && slot.policy?.keep != true) {
                 child.health = 0.0
@@ -611,7 +619,7 @@ internal object UnitAttachments {
         val binding = child.attachment ?: return
         if (binding.slot.policy?.detach != true) return
         val parent = state.units[binding.parentId] ?: return
-        release(parent, child, binding.slot)
+        release(state, parent, child, binding.slot)
         state.attachedUnitIds.remove(child.unitId)
         state.spatialIndex.relocate(child)
     }
@@ -626,6 +634,7 @@ internal object UnitAttachments {
             if (owner == child.ownerPlayerId) continue
             state.returnResources(child)
             child.ownerPlayerId = owner
+            state.modBus?.emit(child,"teamChanged")
             state.reserveResources(child)
             child.ownerTeamId = NeutralSeats.resolveTeamId(owner, input.players)
             child.ownerTeamResolved = true
@@ -638,16 +647,18 @@ internal object UnitAttachments {
         val binding = child.attachment ?: return
         if (binding.slot.policy == null) return
         val parent = state.units[binding.parentId] ?: return
-        release(parent, child, binding.slot)
+        release(state, parent, child, binding.slot)
         state.attachedUnitIds.remove(child.unitId)
         child.height = parent.height
         state.spatialIndex.relocate(child)
     }
 
-    private fun release(parent: MutableUnit, child: MutableUnit, slot: AttachmentSlotDefinition) {
+    private fun release(state: StepState, parent: MutableUnit, child: MutableUnit, slot: AttachmentSlotDefinition) {
+        state.modBus?.emit(parent,"attachmentRemoved",child)
         child.attachment = null
         parent.attachmentIds = parent.attachmentIds - slot.number
-        if (slot.policy?.transported == true && child.carriedBy == parent.unitId) {
+        if (child.carriedBy == parent.unitId) {
+            state.modBus?.emit(parent,"transportUnloadedOrRemovedUnit",child)
             child.carriedBy = null
             parent.transportState?.let { cargo ->
                 parent.transportState = cargo.copy(passengerIds = immutable(cargo.passengerIds - child.unitId))
@@ -667,24 +678,26 @@ internal object UnitAttachments {
             passenger.cancelRoute(clearRequested=true)
         }
         bindCargo(state, parent, input.map)
+        state.modBus?.emit(parent,"transportingNewUnit",passenger)
+        state.modBus?.emit(passenger,"enteredTransport",parent)
         state.spatialIndex.relocate(passenger)
     }
 
     fun bindCargo(state: StepState, parent: MutableUnit, map: MapDefinition) {
         val slots = parent.definition.attachmentLayout?.takeIf { it.generic }?.slots ?: return
         for (slot in slots) {
-            if (slot.policy?.transported != true) continue
+            if (slot.policy?.transported != true && slot.policy?.fillVacancy != true) continue
             val previous = parent.attachmentIds[slot.number]?.let(state.units::get)
             if (previous != null) {
-                if (previous.carriedBy == parent.unitId) continue
-                release(parent, previous, slot)
+                if (previous.attachment?.cargo != true || previous.carriedBy == parent.unitId) continue
+                release(state, parent, previous, slot)
                 state.attachedUnitIds.remove(previous.unitId)
             }
             val cargo = parent.transportState?.passengerIds.orEmpty().firstNotNullOfOrNull { id ->
                 state.units[id]?.takeIf { it.alive && it.attachment == null && it.carriedBy == parent.unitId }
             } ?: continue
             cargo.attachment = AttachmentBinding(parent.unitId, slot, parent.heading,
-                cargo.ownerPlayerId.takeIf { Transport.keepOwner(parent) })
+                cargo.ownerPlayerId.takeIf { Transport.keepOwner(parent) },cargo=true)
             parent.attachmentIds = parent.attachmentIds + (slot.number to cargo.unitId)
             state.attachedUnitIds.add(cargo.unitId)
             synchronize(parent, cargo, slot, map)
@@ -710,8 +723,8 @@ internal object UnitAttachments {
             val parent = state.units[binding.parentId]
             if (binding.slot.policy != null) {
                 if (parent == null || !parent.alive || parent.reclaimed || !child.alive ||
-                    binding.slot.policy.transported && child.carriedBy != parent.unitId) {
-                    if (parent != null) release(parent, child, binding.slot) else child.attachment = null
+                    binding.cargo && child.carriedBy != parent.unitId) {
+                    if (parent != null) release(state, parent, child, binding.slot) else child.attachment = null
                     iter.remove()
                 } else {
                     synchronize(parent, child, binding.slot, input.map)
@@ -755,12 +768,12 @@ internal object UnitAttachments {
         if (binding != null) {
             val parent = state.units[binding.parentId]
             require(parent != null && parent.alive && !parent.reclaimed &&
-                (if (binding.keptOwner != null) (binding.slot.policy?.keepTeam == true ||
-                    binding.slot.policy?.transported == true && Transport.keepOwner(parent)) &&
+                (if (binding.keptOwner != null) (binding.explicitOwner || binding.slot.policy?.keepTeam == true ||
+                    binding.cargo && Transport.keepOwner(parent)) &&
                     binding.keptOwner == unit.ownerPlayerId
                  else parent.ownerPlayerId == unit.ownerPlayerId) &&
                 binding.slot in checkNotNull(parent.definition.attachmentLayout).slots &&
-                (if (binding.slot.policy?.transported == true) unit.carriedBy == parent.unitId else unit.carriedBy == null) &&
+                (if (binding.cargo) unit.carriedBy == parent.unitId else unit.carriedBy == null) &&
                 (binding.slot.policy != null || unit.definition.attachmentModule != null) && unit.unitId == childId(parent, binding.slot.number))
             val defense = unit.attachmentInterceptor
             require(defense.ammo >= 0 && defense.ammo + defense.rounds.size <= 12 &&

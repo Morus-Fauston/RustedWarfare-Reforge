@@ -16,6 +16,7 @@ internal object IniExpressionEvaluator {
         path: Path,
         target: MutableMap<String, MutableMap<String, String>>,
         origins: Map<Pair<String, String>, UnitSourceReader.Origin>,
+        parentsOnly: Boolean = false,
         defer: ((ContentReadException) -> Unit)? = null,
     ) {
         var hasExpression = false
@@ -133,6 +134,7 @@ internal object IniExpressionEvaluator {
 
         val fieldKeys = target.entries.flatMap { (sec, map) -> map.keys.map { sec to it } }
         for ((sec, key) in fieldKeys) {
+            if (parentsOnly && key != "@copyFromSection") continue
             if (ContentPackReadSession.current()?.nativeMod == true && (sec.startsWith("template_") ||
                     sec == "@globals" || key.startsWith("@define ") || key.startsWith("descriptionAdd") ||
                     key == "textAddUnitName")) continue
@@ -311,9 +313,11 @@ internal object IniExpressionEvaluator {
 internal const val MAX_FINITE_INI_VALUE = 1.0e9
 internal const val SATURATION_NOTE = "Nonzero division by zero saturates at +/-1000000000"
 
+internal class IndeterminateQuotient : IllegalArgumentException("Indeterminate quotient 0/0")
+
 internal fun iniQuotient(a: Double, b: Double): Double {
     require(a.isFinite() && b.isFinite())
     if (b != 0.0) return (a / b).also { require(it.isFinite()) }
-    require(a != 0.0) { "Indeterminate quotient 0/0" }
+    if (a == 0.0) throw IndeterminateQuotient()
     return if (a < 0) -MAX_FINITE_INI_VALUE else MAX_FINITE_INI_VALUE
 }

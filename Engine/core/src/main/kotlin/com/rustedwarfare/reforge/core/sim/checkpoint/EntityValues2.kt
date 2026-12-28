@@ -146,6 +146,10 @@ internal fun StateWriter.writeAttachmentBinding(value: AttachmentBinding) {
     writeAttachmentSlotDefinition(value.slot)
     stream.double(value.parentHeading)
     optional(value.keptOwner) { stream.string(it) }
+    stream.boolean(value.cargo)
+    stream.double(value.heightOffset)
+    stream.double(value.directionOffset)
+    stream.boolean(value.explicitOwner)
 }
 
 internal fun StateReader.readAttachmentBinding(): AttachmentBinding = AttachmentBinding(
@@ -153,6 +157,10 @@ internal fun StateReader.readAttachmentBinding(): AttachmentBinding = Attachment
     slot = readAttachmentSlotDefinition(),
     parentHeading = stream.double().also { require(it.isFinite()) },
     keptOwner = optional { stream.string() },
+    cargo = stream.boolean(),
+    heightOffset = stream.double().also { require(it.isFinite()) },
+    directionOffset = stream.double().also { require(it.isFinite()) },
+    explicitOwner = stream.boolean(),
 )
 
 internal fun StateWriter.writeAttachmentOrder(value: AttachmentOrder) {
@@ -451,6 +459,10 @@ internal fun StateWriter.writeAttachmentSlotDefinition(value: AttachmentSlotDefi
         stream.boolean(p.visible)
         stream.double(p.height)
         stream.boolean(p.unloadHere)
+        stream.boolean(p.keepMovement)
+        stream.boolean(p.fillVacancy)
+        stream.boolean(p.hostile)
+        stream.list(p.grants.toSortedMap().entries.toList()) { stream.string(it.key); stream.double(it.value) }
     }
 }
 
@@ -463,7 +475,8 @@ internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinitio
     policy = optional { with(stream) {
         MountPolicy(boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(),
             boolean(), boolean(), boolean(), boolean(), boolean(), optional { stream.string() }, boolean(), boolean(),
-            boolean(), boolean(), boolean(), boolean(), string(), boolean(), double().also { require(it.isFinite()) }, boolean())
+            boolean(), boolean(), boolean(), boolean(), string(), boolean(), double().also { require(it.isFinite()) }, boolean(), boolean(), boolean(),
+            boolean(), list { string() to double().also { require(it.isFinite()) } }.toMap())
     } },
 )
 

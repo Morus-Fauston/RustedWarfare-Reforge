@@ -74,6 +74,11 @@ internal object ContentPackReader {
         "tank" to CombatContentReader::readDeclaredWithSources,
     )
 
+    // Read explicit author manifests before native references, keeping the caller's merge order.
+    fun authored(path: Path): Boolean = manifestNames.take(2).any {
+        path.fileName?.toString() == it || Files.isRegularFile(path.resolve(it), NOFOLLOW_LINKS)
+    }
+
     private fun discoverManifest(path: Path): Pair<Path, Boolean> {
         val directory = Files.isDirectory(path, NOFOLLOW_LINKS)
         val manifest = if (directory) {
@@ -91,12 +96,14 @@ internal object ContentPackReader {
         path: Path,
         verifyFinalStability: Boolean = true,
         inspection: PackInspection? = null,
+        enabledCore: Map<String,UnitDefinition> = emptyMap(),
+        composing: Boolean = false,
         onSessionStats: ((pngDecodes: Int, realPathCalls: Int) -> Unit)? = null,
     ): LoadedContentPack {
         val (manifest, implicit) = discoverManifest(path)
         val root = manifest.parent
         inspection?.manifest = manifest
-        val session = ContentPackReadSession(root, inspection)
+        val session = ContentPackReadSession(root, inspection,enabledCore)
         if (!implicit) session.requireOrdinary(manifest)
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
         fun recordIdentity(identity: ContentSourceIdentity) {
@@ -294,7 +301,9 @@ internal object ContentPackReader {
         if (inspection == null) for (contentId in replacements.keys) if (contentId !in units)
             reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "replacements", ref = contentId,
                 reason = "Replacement content is not declared by this package")
-        if (dependencies.isEmpty()) for ((id, unit) in units) {
+        // Native selections must resolve aliases, dependencies and unreachable graphs before mount checks.
+        // The composer validates every surviving mount against the actual final set.
+        if (dependencies.isEmpty() && (native == null || !composing)) for ((id, unit) in units) {
             ModularSpiderRules.missingReference(unit, units)?.let { reference ->
                 rejectMissingAttachmentReference(unitFiles.getValue(id), unitFieldOrigins[id].orEmpty(), reference,
                     "Expected the referenced qualified attachment form in the content package")
@@ -362,12 +371,20 @@ internal object ContentPackReader {
                     it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
                 )
             }
+        fun checkFrames(width: Int) {
+            val count = definition.totalFrames
+            if (width % count == 0) return
+            val source = checkNotNull(session.currentDeclaration)
+            if (!definition.nativeIni || count > 2048)
+                reject(ContentErrorCode.UNSUPPORTED_FEATURE,source,"graphics","total_frames",
+                    reason = "Body frame count must divide the image width")
+            session.noteTranslation("graphics","total_frames",
+                if (width < count) "Missing body columns repeat the last pixel column" else "Body frames omit trailing columns")
+        }
         for ((slot, image) in images) {
             if (image == null) continue
             if (image is SharedProceduralSprites) {
-                if (slot == "image" && image.size % definition.totalFrames != 0)
-                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, definition.imagePath, "graphics", "total_frames",
-                        reason = "Body frame count must divide the shared image width")
+                if (slot == "image") checkFrames(image.size)
                 continue
             }
             val cachedPng = try {
@@ -380,8 +397,7 @@ internal object ContentPackReader {
                 reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package image: ${failure.message}")
             }
             recordIdentity(cachedPng.identity)
-            if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
+            if (slot == "image") checkFrames(cachedPng.decoded.width)
         }
     }
 

@@ -60,14 +60,14 @@ internal object ScenarioValidation {
     }
 
     // A type label comes from content. It is not a world object ID, player ID or path.
-    private fun validTypeName(name: String) = name.isNotBlank() && name == name.trim() &&
-        name.none { it.isISOControl() || it in ",[]" }
+    private fun validTypeName(name: String, native: Boolean) = name.isNotBlank() && name == name.trim() &&
+        name.none { it.isISOControl() || it == ',' || !native && it in "[]" }
 
     private fun validateScenarioHeaderAndMap(input: Scenario, isSealed: Boolean): SimulationError? {
         val ids = listOf(input.scenarioId, input.coordinateModel.id, input.timeModel.id) +
             input.players.map { it.playerId } + input.players.mapNotNull { it.teamId } +
             input.units.map { it.unitId }
-        if (input.unitDefinitions.keys.any { !validTypeName(it) })
+        if (input.unitDefinitions.any { (id,def) -> !validTypeName(id,def.nativeIni) })
             return SimulationError("invalid-id", "Invalid unit type name")
         if (ids.any { !ASCII_ID_REGEX.matches(it) }) return SimulationError("invalid-id", "Identifiers must be nonempty ASCII IDs")
         if (input.players.map { it.playerId }.toSet().size != input.players.size) return SimulationError("duplicate-id", "Duplicate player id")
@@ -205,21 +205,21 @@ internal object ScenarioValidation {
         if (definition.techLevel !in 1..3)
             return SimulationError("unsupported-tech-level", "Expected a supported construction tech level from 1 to 3")
         val maximumHealth = definition.maximumHealth
-        if (!definition.selfRegenRate.isFinite() || definition.selfRegenRate < 0f ||
+        if (!definition.selfRegenRate.isFinite() || !definition.nativeIni && definition.selfRegenRate < 0f ||
             definition.selfRegenRate != 0f && (maximumHealth == null ||
                 !maximumHealth.toFloat().isFinite() || maximumHealth <= 0.0))
             return SimulationError("unsupported-self-regeneration", "Expected nonnegative finite HP regeneration on a durable unit")
         if (definition.transport != null && !Transport.supports(definition))
             return SimulationError("unsupported-transport", "Expected a finite native transport capability")
         if (definition.transportSlots < 0) return SimulationError("invalid-transport-slots", "Transport slots must be a nonnegative integer")
-        if (definition.shield?.let { !it.isValid() || definition.maximumHealth == null } == true)
+        if (definition.shield?.let { !it.isValid(definition.nativeIni) || definition.maximumHealth == null } == true)
             return SimulationError("unsupported-shield", "Expected finite positive shield capacity and nonnegative regeneration on a durable unit")
         if (!isSealed && roles && !RoleCompositionRules.supports(definition, input.unitDefinitions))
             return SimulationError("unsupported-unit-roles", "Expected complete compatible authored roles and valid mobile construction")
-        if (bomber && (definition.movement.type != MovementType.AIR || definition.combat?.namedWeapons == null ||
+        if (bomber && !definition.nativeIni && (definition.movement.type != MovementType.AIR || definition.combat?.namedWeapons == null ||
                 definition.combat.namedWeapons.ordered.size < 2))
             return SimulationError("unsupported-bomber", "Expected a qualified multi-weapon air bomber")
-        if (definition.combat?.namedWeapons?.ordered?.any { it.interception != null } == true &&
+        if (definition.combat?.namedWeapons?.ordered?.any { it.interception?.tags?.isEmpty() == true } == true &&
             !com.rustedwarfare.reforge.core.content.NavalInterceptionRules.supports(definition))
             return SimulationError("unsupported-naval-interception", "Expected one qualified naval interception mount and stock action")
         if (definition.groundHeight != null && !bunker && !scout &&
@@ -235,7 +235,7 @@ internal object ScenarioValidation {
             }
         }
         definition.energy?.let { profile ->
-            if (!profile.maximum.isFinite() || profile.maximum <= 0f ||
+            if (!profile.maximum.isFinite() || profile.maximum < 0f || profile.maximum == 0f && !definition.nativeIni ||
                 !profile.regeneration.isFinite() || !profile.rechargingRegeneration.isFinite())
                 return SimulationError("unsupported-energy", "Expected finite positive energy capacity and finite regeneration")
         }
@@ -283,20 +283,20 @@ internal object ScenarioValidation {
             return SimulationError("unsupported-submarine", "Expected the finite native submarine capability")
         val air = m.type == MovementType.AIR
         val authoredAir = definition.authoredAirCombat
-        if (authoredAir && (!air || m.flight?.isValid() != true || definition.rotor != null ||
-                !m.slidingMode || !m.ignoringBody || m.reverseSpeedPercentage !in 0.0..1.0 ||
-                definition.className != "CustomUnitMetadata" || definition.mech != null ||
-                definition.building != null || definition.amphibiousJet != null || definition.combat == null))
+        if (authoredAir && (!air || m.flight?.isValid(definition.nativeIni) != true || definition.rotor != null ||
+                !definition.nativeIni && (!m.slidingMode || !m.ignoringBody) || m.reverseSpeedPercentage !in 0.0..1.0 ||
+                definition.className != "CustomUnitMetadata" || !definition.nativeIni && definition.mech != null ||
+                definition.building != null && !definition.nativeIni || definition.amphibiousJet != null || definition.combat == null))
             return SimulationError("unsupported-flight", "Expected finite rotorless AIR combat movement")
         val hovering = m.type == MovementType.HOVER && m.hover != null
-        if (m.hover != null && (!hovering || !m.hover.isValid() || m.flight != null ||
-                !m.reverseSpeedPercentage.isFinite() || m.reverseSpeedPercentage !in 0.0..1.0 || definition.mech != null))
+        if (m.hover != null && (!hovering || !m.hover.isValid(definition.nativeIni) || m.flight != null ||
+                !m.reverseSpeedPercentage.isFinite() || m.reverseSpeedPercentage !in 0.0..1.0 || !definition.nativeIni && definition.mech != null))
             return SimulationError("unsupported-hover", "Expected a finite HOVER height profile")
         if (m.waterLandSpeed != null && !m.waterLandSpeed.isValid())
             return SimulationError("unsupported-unit", "Expected finite positive water/land speed profile")
         if (m.submersible != null && (!m.submersible.isValid() || m.type == MovementType.NONE ||
                 m.hover != null || m.verticalPose != null || m.flight != null ||
-                definition.amphibiousJet != null || definition.fixedUnderwaterTarget != null || definition.building != null))
+                definition.amphibiousJet != null || definition.fixedUnderwaterTarget != null || definition.building != null && !definition.nativeIni))
             return SimulationError("unsupported-submarine", "Expected a finite exclusive submersible motion profile")
         if (m.verticalPose != null && (!m.verticalPose.isValid() || m.type == MovementType.AIR ||
                 m.hover != null || m.submersible != null || m.flight != null))
@@ -316,18 +316,18 @@ internal object ScenarioValidation {
                 return SimulationError("unsupported-underwater-target", "Expected the finite fixed-depth unarmed WATER target")
         }
         val customUnarmedAir = air && definition.className == "CustomUnitMetadata" && definition.combat == null &&
-            definition.rotor == null && m.flight?.isValid() == true &&
-            m.reverseSpeedPercentage in 0.0..1.0 && definition.mech == null &&
-            definition.building == null && definition.amphibiousJet == null
+            definition.rotor == null && m.flight?.isValid(definition.nativeIni) == true &&
+            m.reverseSpeedPercentage in 0.0..1.0 && (definition.nativeIni || definition.mech == null) &&
+            (definition.building == null || definition.nativeIni) && definition.amphibiousJet == null
         if (air && !amphibious && !dropship && !beamGunship && !bomber && !authoredAir && !customUnarmedAir && !roles &&
-            (m.flight?.isValid() != true || definition.rotor?.spinRate?.isFinite() != true ||
+            (m.flight?.isValid(definition.nativeIni) != true || definition.rotor?.spinRate?.isFinite() != true ||
                 !m.slidingMode || !m.ignoringBody || m.reverseSpeedPercentage != .1 || definition.mech != null) ||
             !air && (m.flight != null || definition.rotor != null))
             return SimulationError("unsupported-flight", "Expected a finite AIR profile and a single finite rotor")
         if (!m.reverseSpeedPercentage.isFinite() || m.reverseSpeedPercentage !in 0.0..1.0 ||
             ((m.type == MovementType.NONE || m.slidingMode || m.ignoringBody) && !m.canTurnInPlace) ||
             (m.type == MovementType.NONE && m.linearThrottle == true) ||
-            definition.mech?.let { !it.isValid() } == true)
+            definition.mech?.let { !it.isValid(definition.nativeIni) } == true)
             return SimulationError("unsupported-mech", "Expected finite reverse speed in [0, 1] and valid mech locomotion")
         return null
     }
@@ -344,11 +344,11 @@ internal object ScenarioValidation {
     ): SimulationError? {
         val authoredMaintenance = definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.AUTHORED
         val customRepairUnit = authoredMaintenance && definition.className == "CustomUnitMetadata" &&
-            definition.building == null && definition.builder != null
+            (definition.nativeIni || definition.building == null) && definition.builder != null
         if (authoredMaintenance != (definition.authoredMaintenance != null) || authoredMaintenance &&
-                (definition.authoredMaintenance?.isValid() != true ||
+                (definition.authoredMaintenance?.isValid(definition.nativeIni) != true ||
                     (!customRepairUnit && definition.className != "AuthoredConstructor" && !roles) ||
-                    definition.builder == null || definition.building != null ||
+                    definition.builder == null || definition.building != null && !definition.nativeIni ||
                     definition.combat != null && !roles && !customRepairUnit))
             return SimulationError("unsupported-maintenance", "Expected a finite authored constructor maintenance profile")
         if (definition.maintenance != null && !authoredMaintenance && !RepairBay.supports(definition) && !engineer && !scout && !spiderWork)
@@ -358,17 +358,17 @@ internal object ScenarioValidation {
         definition.builder?.takeUnless { scout }?.let { builder ->
             val repairOnly = customRepairUnit && builder.buildingTypeIds.isEmpty() && builder.repairRate > 0f
             val deployedCustomBuilder = m.type == MovementType.NONE && definition.building == null && definition.customActions != null
-            if (definition.fogOfWarSightRange < 15 || (m.type == MovementType.NONE && !roles && !deployedCustomBuilder) ||
-                (!engineer && !spiderWork && !roles && !authoredMaintenance && m.type == MovementType.LAND && m.moveSpeed > .8) ||
-                !builder.range.isFinite() || builder.range <= 0f || builder.range > 500f ||
-                !builder.repairRate.isFinite() || builder.repairRate < 0f || builder.repairRate > 10f ||
+            if (!definition.nativeIni && (definition.fogOfWarSightRange < 15 || (m.type == MovementType.NONE && !roles && !deployedCustomBuilder) ||
+                (!engineer && !spiderWork && !roles && !authoredMaintenance && m.type == MovementType.LAND && m.moveSpeed > .8)) ||
+                !builder.range.isFinite() || builder.range < 0f || !definition.nativeIni && (builder.range == 0f || builder.range > 500f) ||
+                !builder.repairRate.isFinite() || builder.repairRate < 0f || !definition.nativeIni && builder.repairRate > 10f ||
                 !builder.preparation.isFinite() || builder.preparation < 0f ||
                 !builder.decay.isFinite() || builder.decay < 0f ||
-                !builder.buildSpeedMultiplier.isFinite() || builder.buildSpeedMultiplier <= 0f ||
+                !builder.buildSpeedMultiplier.isFinite() || builder.buildSpeedMultiplier < 0f || builder.buildSpeedMultiplier == 0f && !definition.nativeIni ||
                 !builder.buildingRangeBonus.isFinite() || builder.buildingRangeBonus < 0f || builder.buildingRangeBonus > 500f ||
                 builder.independentNanoTurnSpeed?.let { !it.isFinite() || it <= 0f } == true ||
                 (builder.mainNanoTurret != null && builder.mainNanoTurret !in definition.combat?.namedWeapons?.byName.orEmpty()) ||
-                (!repairOnly && builder.buildingTypeIds.isEmpty()) ||
+                (!repairOnly && !definition.nativeIni && builder.buildingTypeIds.isEmpty()) ||
                 builder.buildingTypeIds.distinct().size != builder.buildingTypeIds.size ||
                 !builder.buildingTypeIds.containsAll(builder.nanoConstructionTypes) ||
                 (!isSealed && builder.buildingTypeIds.any { id -> input.unitDefinitions[id]?.let(definition::canConstruct) != true }))
@@ -425,7 +425,7 @@ internal object ScenarioValidation {
             val supportedPlacement = building != null && validFactoryPlacement &&
                 (defense || outpost || factory || airFactory || seaFactory || experimentalFactory || authoredFactory ||
                     extractor || fabricator || repairBay || NuclearOrdnance.supports(definition) ||
-                    building.foundationMovementType != null)
+                    building.foundationMovementType != null || definition.nativeIni)
             val mobileNano = definition.building == null &&
                 definition.mech != null &&
                 definition.build != null &&
@@ -453,7 +453,7 @@ internal object ScenarioValidation {
             val customDefense = profile.authored && definition.className == "CustomUnitMetadata" &&
                 definition.maximumHealth != null && profile.attachedBarrel == null
             if (!attachedDefense && !hoverDefense && !customDefense && (definition.building == null || m.type != MovementType.NONE) ||
-                !profile.range.isFinite() || profile.range <= 0.0 || !(profile.range * profile.range).isFinite() ||
+                !profile.range.isFinite() || profile.range < 0.0 || profile.range == 0.0 && !definition.nativeIni || !(profile.range * profile.range).isFinite() ||
                 !profile.muzzleOffsetX.isFinite() || !profile.muzzleOffsetY.isFinite() ||
                 !profile.recharge.isFinite() || profile.recharge < 0f || !profile.cost.isFinite() || profile.cost < 0f ||
                 !profile.energyUsage.isFinite() || profile.energyUsage < 0f ||
@@ -463,6 +463,7 @@ internal object ScenarioValidation {
         }
         definition.deathExplosion?.let { profile ->
             val qualified = when {
+                definition.nativeIni -> true
                 profile.authored -> (m.type in setOf(MovementType.HOVER, MovementType.WATER, MovementType.OVER_CLIFF_WATER) &&
                     definition.combat != null && !attachedProfile) ||
                     (definition.building != null && m.type == MovementType.NONE && definition.durability != null && !profile.nuclear)
@@ -470,7 +471,7 @@ internal object ScenarioValidation {
                 else -> definition.building != null && m.type == MovementType.NONE && definition.durability != null
             }
             if (!qualified || definition.maximumHealth == null ||
-                !profile.damage.isFinite() || profile.damage < 0f || !profile.radius.isFinite() || profile.radius <= 0f ||
+                !profile.damage.isFinite() || profile.damage < 0f || !profile.radius.isFinite() || profile.radius < 0f || profile.radius == 0f && !definition.nativeIni ||
                 !(profile.radius * profile.radius).isFinite() || !profile.expandTime.isFinite() || profile.expandTime <= 0f)
                 return SimulationError("unsupported-death-explosion", "Expected a qualified unit and a finite death area")
         }
@@ -500,7 +501,8 @@ internal object ScenarioValidation {
                     })))
                 return SimulationError("unsupported-production", "Expected valid speed and compatible unit products for mobile factory")
             if (production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE && !roles && !customMobileFactory ||
-                !roles && !customMobileFactory && production.speedMultiplier != (if (nautilus) 2f else 1f) ||
+                !production.speedMultiplier.isFinite() || production.speedMultiplier <= 0f ||
+                !definition.nativeIni && !roles && !customMobileFactory && production.speedMultiplier != (if (nautilus) 2f else 1f) ||
                 production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.CUSTOM_NAUTILUS && !nautilus)
                 return SimulationError("unsupported-production", "Expected qualified current factory speed and exit")
             val authoredFactory = definition.className == "AuthoredBuilding" &&
@@ -515,7 +517,7 @@ internal object ScenarioValidation {
             if (!authoredFactory && production.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.NATIVE_SEA &&
                 (!FactoryExit.supportsSeaFactory(definition) || (!isSealed && production.unitTypeIds.any { id ->
                     input.unitDefinitions[id]?.let {
-                        com.rustedwarfare.reforge.core.content.NativeSeaFactoryProducts.accepts(definition.techLevel, it)
+                        com.rustedwarfare.reforge.core.content.NativeSeaFactoryProducts.accepts(if (definition.nativeIni) Int.MAX_VALUE else definition.techLevel, it)
                     } != true
                 })))
                 return SimulationError("unsupported-production", "Native sea exits require a supported factory tier and declared products")
@@ -548,9 +550,10 @@ internal object ScenarioValidation {
                     definition.upgrades != null && !com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions) ||
                     definition.income != null && definition.production != null))
                 return SimulationError("unsupported-building", "Explicit author foundations require a finite plain construction body")
-            if (m.type != MovementType.NONE || definition.maximumHealth == null || definition.radius < 0.0 ||
+            if (m.type != MovementType.NONE && (!definition.nativeIni || m.moveSpeed != 0.0 || !m.ignoreMoves) ||
+                definition.maximumHealth == null || definition.radius < 0.0 ||
                 definition.radius == 0.0 && !definition.nativeIni ||
-                shape.left > 0 || shape.top > 0 || shape.right < 0 || shape.bottom < 0 ||
+                !definition.nativeIni && (shape.left > 0 || shape.top > 0 || shape.right < 0 || shape.bottom < 0) ||
                 shape.left > shape.right || shape.top > shape.bottom ||
                 building.placementFootprint.left > building.placementFootprint.right ||
                 building.placementFootprint.top > building.placementFootprint.bottom ||
@@ -572,11 +575,11 @@ internal object ScenarioValidation {
         val customMobileNaval = definition.className == "CustomUnitMetadata" &&
             definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE
         if (authoredSurface && (m.type != MovementType.WATER || definition.combat == null ||
-                definition.className != "CustomUnitMetadata" && !roles || !validTypeName(definition.id) ||
+                definition.className != "CustomUnitMetadata" && !roles || !validTypeName(definition.id,definition.nativeIni) ||
                 definition.radius <= 0.0 || !definition.displayRadius.isFinite() || definition.displayRadius <= 0.0 ||
-                !definition.imageScale.isFinite() || definition.imageScale <= 0.0 || definition.totalFrames <= 0 ||
+                !definition.imageScale.isFinite() || definition.imageScale < 0.0 || definition.imageScale == 0.0 && !definition.nativeIni || definition.totalFrames <= 0 ||
                 definition.fixedUnderwaterTarget != null || definition.building != null ||
-                (definition.production != null && !roles && !customMobileNaval) ||
+                !definition.nativeIni && ((definition.production != null && !roles && !customMobileNaval) ||
                 definition.builder != null && !roles && !customMobileNaval ||
                 definition.construction != null ||
                 definition.income != null && !customMobileNaval ||
@@ -584,7 +587,7 @@ internal object ScenarioValidation {
                 definition.deathExplosion != null && !customMobileNaval ||
                 definition.pointDefense != null && !customMobileNaval ||
                 definition.mech != null || definition.rotor != null || m.flight != null ||
-                definition.directHitTargetKind != DirectHitTargetKind.ORDINARY))
+                definition.directHitTargetKind != DirectHitTargetKind.ORDINARY)))
             return SimulationError("unsupported-unit", "Expected finite authored surface combat without unsupported capability combinations")
         val validShape = when (val shape = definition.movementCollision) {
             is MovementCollisionShape.Rectangle -> shape.length.isFinite() && shape.width.isFinite() &&
@@ -594,7 +597,7 @@ internal object ScenarioValidation {
         if (!validShape || numbers.any { !it.isFinite() || it < 0.0 }) {
             return SimulationError("unsupported-unit", "Expected finite nonnegative movement and collision dimensions")
         }
-        if (m.type == MovementType.NONE && !bunker && !NuclearOrdnance.supports(definition) && numbers.drop(1).any { it != 0.0 })
+        if (m.type == MovementType.NONE && !definition.nativeIni && !bunker && !NuclearOrdnance.supports(definition) && numbers.drop(1).any { it != 0.0 })
             return SimulationError("unsupported-unit", "Immobile definitions require zero movement parameters")
         definition.durability?.let { durability ->
             if (!durability.maxHp.isFinite() || durability.maxHp <= 0.0 ||
@@ -629,7 +632,7 @@ internal object ScenarioValidation {
                 } == true || named.slave && named.attachedTo == null
             }) return SimulationError("unsupported-combat", "Invalid named weapon attachment or slave reference")
             if (!isSealed) {
-                when (ContentSetValidator.validateWeaponDelayLinks(catalog.ordered, catalog.byName)) {
+                when (ContentSetValidator.validateWeaponDelayLinks(catalog.ordered, catalog.byName, definition.nativeIni)) {
                     is WeaponDelayLinkIssue.UnknownTarget ->
                         return SimulationError("unsupported-combat", "Unknown named weapon link")
                     is WeaponDelayLinkIssue.CyclicLink ->
@@ -666,7 +669,9 @@ internal object ScenarioValidation {
                 named.maximumRange?.let { !it.isFinite() || it < 0.0 || !(it * it).isFinite() } == true ||
                 named.limitingAngle?.let { !it.isFinite() || it < 0.0 && it != -1.0 } == true ||
                 !named.idleDirection.isFinite() || named.idleDirectionReversing?.isFinite() == false ||
-                listOf(named.warmup, named.warmupCallDownRate, named.warmupShootDelayTransfer, named.aimMaxAngle)
+                !named.warmupCallDownRate.isFinite() || !named.warmupShootDelayTransfer.isFinite() ||
+                !definition.nativeIni && (named.warmupShootDelayTransfer < 0 || named.warmupCallDownRate < 0) ||
+                listOf(named.warmup, named.aimMaxAngle)
                     .any { !it.isFinite() || it < 0.0 }
             } == true) return SimulationError("unsupported-combat", "Named weapon ranges and clocks must be finite and nonnegative")
         val combatProfiles = listOf(base) + base.namedWeapons?.ordered.orEmpty().filter { it.canShoot }.map { NamedWeaponRuntime.profile(base, it) }
@@ -712,12 +717,12 @@ internal object ScenarioValidation {
         flameMech: Boolean,
     ): SimulationError? {
         val shot = combat.projectile
-        if ((shot.steering != null || shot.endOfLife != null) &&
+        if ((!definition.nativeIni && shot.steering != null || shot.endOfLife != null) &&
             (!(authoredSurface || navalHull) || !shot.supportsExpirySteering() ||
                 shot.endOfLife?.isTerminalExpiryPayload() == false))
             return SimulationError("unsupported-combat", "Expected a finite direct naval expiry projectile and a terminal payload")
         val flame = combat.projectile.flame
-        if (flame && !flameMech && ((!authoredAir && (m.type != MovementType.NONE || definition.building == null)) ||
+        if (!definition.nativeIni && flame && !flameMech && ((!authoredAir && (m.type != MovementType.NONE || definition.building == null)) ||
                 combat.projectile.ground?.let { it.resolveAtSnapshot && it.initialVerticalSpeed == 0f &&
                     it.gravity == 0f && it.trueGravity == 0f && it.speedSpread >= 0f && it.speedSpread <= 100f &&
                     combat.projectile.speed.toFloat() > it.speedSpread &&
@@ -730,9 +735,9 @@ internal object ScenarioValidation {
                 combat.projectile.splash != null || combat.projectile.ballistic != null || combat.projectile.missile != null))
             return SimulationError("unsupported-combat", "Expected a finite ground snapshot flame projectile")
         val validModifiers = combat.projectile.damageModifiers.let {
-            listOf(it.shieldDamage, it.shieldDeflection, it.building).all { n -> n.isFinite() && n in 0.0..10.0 }
+            listOf(it.shieldDamage, it.shieldDeflection, it.building).all { n -> n.isFinite() && (definition.nativeIni || n in 0.0..10.0) }
         }
-        if (!validModifiers || (combat.projectile.laserEffect && !combat.projectile.instant && combat.projectile.beam == null))
+        if (!validModifiers || !definition.nativeIni && (combat.projectile.laserEffect && !combat.projectile.instant && combat.projectile.beam == null))
             return SimulationError("unsupported-combat", "Special projectile damage requires finite modifiers and valid beam/laser setup")
         if (!combat.energyUsage.isFinite() || combat.energyUsage < 0f ||
             (combat.energyUsage > 0f && definition.energy == null))
@@ -740,7 +745,7 @@ internal object ScenarioValidation {
         val invalidBeamShot = (combat.projectile.beam != null || (combat.projectile.instant && combat.projectile.laserEffect)) &&
             (combat.projectile.ground != null || combat.projectile.missile != null ||
                 combat.projectile.ballistic != null || combat.projectile.splash != null || combat.projectile.acceleration != null)
-        if (invalidBeamShot)
+        if (invalidBeamShot && !definition.nativeIni)
             return SimulationError("unsupported-combat", "Beam projectiles cannot combine with ground, missile, splash, or ballistic paths")
         combat.projectile.missile?.let { missile ->
             if (listOf(missile.targetSpeed, missile.acceleration, missile.climbThreshold, missile.apex,
@@ -767,43 +772,45 @@ internal object ScenarioValidation {
         bomber: Boolean,
     ): SimulationError? {
         val flame = combat.projectile.flame
-        val zeroRecoil = m.type == MovementType.AIR && combat.recoil.offset == 0.0
-        val positive = listOf(combat.maxHp, combat.shootDelay, combat.projectile.life) +
+        val zeroRecoil = definition.nativeIni || m.type == MovementType.AIR && combat.recoil.offset == 0.0
+        val native = definition.nativeIni
+        val positive = listOf(combat.maxHp) + (if (native) emptyList() else listOf(combat.shootDelay, combat.projectile.life)) +
             (if (definition.nativeIni) emptyList() else listOf(combat.attackRange)) +
             (if (zeroRecoil) emptyList() else listOf(combat.recoil.outTime, combat.recoil.returnTime)) +
-            if (combat.projectile.acceleration == null && !spiderLightning && !combat.projectile.instant) listOf(combat.projectile.speed) else emptyList()
-        val nonnegative = listOf(combat.attackRange, combat.turretSize, combat.turretTurnSpeed, combat.turretTurnAcceleration,
-            combat.projectile.directDamage, combat.projectile.speed) +
+            if (!native && combat.projectile.acceleration == null && !spiderLightning && !combat.projectile.instant) listOf(combat.projectile.speed) else emptyList()
+        val nonnegative = listOf(combat.attackRange, combat.shootDelay, combat.projectile.life, combat.turretTurnSpeed, combat.turretTurnAcceleration) +
+            (if (native) emptyList() else listOf(combat.turretSize, combat.projectile.directDamage, combat.projectile.speed)) +
             (if (zeroRecoil) listOf(combat.recoil.outTime, combat.recoil.returnTime) else emptyList())
         val invalidAcceleration = combat.projectile.acceleration?.let {
-            !it.targetSpeed.isFinite() || it.targetSpeed <= 0.0 || !it.acceleration.isFinite() || it.acceleration <= 0.0 ||
-                combat.projectile.instant || combat.projectile.ground != null && !bomber && !flame || combat.projectile.missile != null
+            !it.targetSpeed.toFloat().isFinite() || !it.acceleration.toFloat().isFinite() || combat.projectile.missile != null ||
+                !native && (it.targetSpeed <= 0.0 || it.acceleration <= 0.0 || combat.projectile.instant ||
+                    combat.projectile.ground != null && !bomber && !flame)
         } == true
         val invalidBallistic = combat.projectile.ballistic?.let {
-            !it.delayMoveHeight.isFinite() || it.delayMoveHeight < 0f || !it.apex.isFinite() ||
-                it.apex < it.delayMoveHeight && !nautilus || (it.verticalSpeed != -1f &&
+            !it.delayMoveHeight.isFinite() || !native && it.delayMoveHeight < 0f || !it.apex.isFinite() ||
+                !native && it.apex < it.delayMoveHeight && !nautilus || (it.verticalSpeed != -1f &&
                     !(submarine && it == com.rustedwarfare.reforge.core.content.CustomBallisticProfile(40f, 60f, 2f))) || combat.projectile.instant ||
-                combat.projectile.ground != null || combat.projectile.missile != null ||
+                !native && combat.projectile.ground != null || combat.projectile.missile != null ||
                 listOf(combat.attackRange, combat.projectile.life, combat.projectile.speed).any { !it.toFloat().isFinite() } ||
                 !(combat.projectile.speed.toFloat() * combat.projectile.speed.toFloat()).isFinite() ||
                 combat.projectile.acceleration?.let { acceleration ->
                     !acceleration.targetSpeed.toFloat().isFinite() || !acceleration.acceleration.toFloat().isFinite()
                 } == true
         } == true
-        val signed = listOf(combat.mount.localX, combat.mount.localY, combat.recoil.offset,
+        val signed = listOf(combat.turretSize,combat.projectile.directDamage,combat.projectile.speed.toFloat().toDouble(),combat.mount.localX, combat.mount.localY, combat.recoil.offset,
             combat.recoil.outTime + combat.recoil.returnTime, combat.barrelX, combat.oddShotOffset)
         val invalidGround = combat.projectile.ground?.let { ground ->
-            !ground.areaDamage.isFinite() || ground.areaDamage < 0f ||
+            !ground.areaDamage.isFinite() || !native && ground.areaDamage < 0f ||
             !ground.areaRadius.isFinite() || ground.areaRadius < 0f || ground.areaRadius == 0f && !definition.nativeIni || !(ground.areaRadius * ground.areaRadius).isFinite() ||
             !ground.spread.isFinite() || ground.spread < 0f || !ground.initialVerticalSpeed.isFinite() ||
             !ground.gravity.isFinite() || ground.gravity < 0f || !ground.trueGravity.isFinite() || ground.trueGravity < 0f ||
-            !flame && (ground.speedSpread != 0f || ground.resolveAtSnapshot) ||
+            !ground.speedSpread.isFinite() || !native && !flame && (ground.speedSpread != 0f || ground.resolveAtSnapshot) ||
             listOf(combat.attackRange, combat.projectile.life, combat.projectile.speed).any { !it.toFloat().isFinite() }
         } == true
         val invalidSplash = combat.projectile.splash?.let { splash ->
-            !splash.damage.isFinite() || splash.damage < 0f || !splash.radius.isFinite() || splash.radius < 0f || splash.radius == 0f && !definition.nativeIni ||
+            !splash.damage.isFinite() || !native && splash.damage < 0f || !splash.radius.isFinite() || splash.radius < 0f || splash.radius == 0f && !definition.nativeIni ||
                 !(splash.radius * splash.radius).isFinite() || combat.projectile.ground != null ||
-                combat.projectile.missile != null || combat.projectile.instant
+                combat.projectile.missile != null || !native && combat.projectile.instant
         } == true
         val invalidIdle = combat.idleSweep?.let { !it.angle.isFinite() || it.angle < 0.0 ||
             it.angle == 0.0 && !(definition.afterburn != null && AaBeamGunship.supports(definition)) ||

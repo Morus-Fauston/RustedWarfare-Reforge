@@ -163,7 +163,10 @@ object NeutralSeats {
             unitState.returnResources(unit)
         }
         unit.ownerPlayerId = canonicalOwner
-        if (oldOwner != canonicalOwner) unitState.reserveResources(unit)
+        if (oldOwner != canonicalOwner) {
+            unitState.reserveResources(unit)
+            unitState.modBus?.emit(unit,"teamChanged")
+        }
         unit.ownerTeamId = newTeam
         unit.ownerTeamResolved = true
         unitState.slots.updatePlayerIndex(unit, players)
@@ -206,7 +209,10 @@ object NeutralSeats {
                     }
                     child.ownerPlayerId = canonicalOwner
                     if (changed) unitState.reserveResources(child)
-                    if (changed) transfer(child)
+                    if (changed) {
+                        transfer(child)
+                        unitState.modBus?.emit(child,"teamChanged")
+                    }
                     child.ownerTeamId = newTeam
                     child.ownerTeamResolved = true
                     unitState.slots.updatePlayerIndex(child, players)

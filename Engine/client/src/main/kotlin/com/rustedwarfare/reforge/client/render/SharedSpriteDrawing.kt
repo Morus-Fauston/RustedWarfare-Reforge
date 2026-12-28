@@ -12,7 +12,8 @@ internal object SharedSpriteDrawing {
         val pm = Pixmap(size, size, Pixmap.Format.RGBA8888)
         pm.blending = Pixmap.Blending.None
         val key = name.removeSuffix(".png")
-        if (key.startsWith("icon_") || key == "no_icon") drawIcon(pm, key)
+        if (key.startsWith("insect_")) drawInsect(pm,key.removePrefix("insect_"))
+        else if (key.startsWith("icon_") || key == "no_icon") drawIcon(pm, key)
         else if ("turret" in key) drawTurret(pm, key)
         else for (j in 0 until size) for (i in 0 until size) {
             val x = (2.0 * i + 1) / size - 1.0
@@ -44,6 +45,54 @@ internal object SharedSpriteDrawing {
             pm.drawPixel(i,j,(color shl 8) or (255*a.coerceIn(0.0,1.0)).roundToInt())
         }
         return pm
+    }
+
+    private fun drawInsect(p: Pixmap, kind: String) {
+        val shell = 0x263044ff
+        val rim = 0x94c4aaff.toInt()
+        val team = 0x00b300ff
+        val highlight = 0xe8ffdbff.toInt()
+        fun disc(x: Int, y: Int, r: Int, color: Int) {
+            p.setColor(shell)
+            p.fillCircle(x,y,r)
+            p.setColor(color)
+            p.fillCircle(x,y,r-2)
+            p.setColor(highlight)
+            p.fillCircle(x-r/3,y-r/3,1)
+        }
+        if (kind in setOf("bugNest","bugGenerator","bugExtractor","bugTurret")) {
+            val n = when (kind) { "bugNest" -> 6; "bugGenerator" -> 3; "bugExtractor" -> 4; else -> 5 }
+            for (i in 0 until n) {
+                val angle = 2 * StrictMath.PI * i / n
+                disc(24 + (14 * StrictMath.cos(angle)).roundToInt(),24 + (14 * StrictMath.sin(angle)).roundToInt(),8,rim)
+            }
+            disc(24,24,12,team)
+            if (kind == "bugTurret") {
+                p.setColor(shell)
+                p.fillRectangle(21,2,7,22)
+                p.setColor(rim)
+                p.fillRectangle(22,2,3,19)
+            } else disc(24,24,if (kind == "bugNest") 7 else 5,0xd79358ff.toInt())
+            return
+        }
+        for (side in listOf(-1,1)) {
+            p.setColor(shell)
+            for (i in 0..2) {
+                val y = 15 + 9*i
+                p.drawLine(24,y,24+side*17,y+5*(i-1))
+                p.drawLine(24+side*17,y+5*(i-1),24+side*20,y+8*(i-1))
+            }
+            p.fillTriangle(24,16,24+side*11,10,24+side*8,2)
+            if (kind == "bugFly") disc(24+side*13,25,9,0x90daedba.toInt())
+        }
+        disc(24,14,8,rim)
+        disc(24,28,if (kind == "ladybug") 15 else 12,team)
+        if (kind == "bugSpore") disc(24,29,7,0xe0b469ff.toInt())
+        else {
+            p.setColor(shell)
+            p.drawLine(24,18,24,39)
+            for (x in listOf(18,30)) p.fillCircle(x,28,if (kind == "ladybug") 4 else 2)
+        }
     }
 
     private fun drawIcon(p: Pixmap, key: String) {

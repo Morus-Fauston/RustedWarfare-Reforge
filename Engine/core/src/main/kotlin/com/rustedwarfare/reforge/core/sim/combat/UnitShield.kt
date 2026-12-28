@@ -10,7 +10,8 @@ import com.rustedwarfare.reforge.core.sim.runtime.*
 internal object UnitShield {
     fun advance(unit: MutableUnit, delta: Float) {
         val profile = unit.definition.shield ?: return
-        restore(unit, profile, profile.regeneration * delta)
+        if (profile.regeneration < 0f) unit.shield = maxOf(0f, unit.shield + profile.regeneration * delta)
+        else restore(unit, profile, profile.regeneration * delta)
         val faded = unit.shieldDisplayDamage - unit.shieldDisplayDamage * .02f * delta
         unit.shieldDisplayDamage = maxOf(0f, faded - 4f * delta).coerceAtMost(50f)
     }

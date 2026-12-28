@@ -172,6 +172,8 @@ internal data class SpecialSystemsRuntime(
     var pacifistShowcase: Boolean = false,
     var exhibitionHoldPosition: Boolean = false,
     var exhibitionKeepAlive: Boolean = false,
+    // Immutable view of the current slot patch, rebound after deserialization.
+    var effectiveStats: StatPatch? = null,
 ) {
     internal var ownerEpoch: Long = 0L
 
@@ -317,6 +319,8 @@ internal data class MutableProjectile(
     var alive: Boolean = true,
     var countedAsInFlightNuke: Boolean = false,
     var worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    var startDelay: Double = damageModifiers.effects?.flight?.course?.delay ?: 0.0,
+    var areaHits: Set<String> = emptySet(),
 ) {
     var targetCell = -1
     var targetGeneration = 0L

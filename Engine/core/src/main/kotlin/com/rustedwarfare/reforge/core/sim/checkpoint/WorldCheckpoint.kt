@@ -166,10 +166,13 @@ private fun StateWriter.writeModBus(value: ModEventActionBus?) = optional(value)
             string(order.name)
             double(order.time)
             optional(order.point) { writePosition(it) }
+            boolean(order.started)
+            optional(order.target) { string(it) }
         }
     }
     stream.list(bus.pending) { signal ->
-        require(signal.tags.isEmpty() && signal.data.isEmpty())
+        require(signal.data.isEmpty())
+        list(signal.tags.sorted()) { string(it) }
         string(signal.world)
         string(signal.id)
         string(signal.kind)
@@ -186,12 +189,16 @@ private fun StateReader.readModBus() = optional {
         val actor = ModActor(boolean(), optional { stream.string() })
         actor.cooldown.putAll(map { string() to double().also { require(it.isFinite() && it > 0) } })
         actor.queue.addAll(list {
-            ModOrder(string(), double().also { require(it.isFinite() && it >= 0) }, optional { readPosition() })
+            ModOrder(string(), double().also { require(it.isFinite() && it >= 0) }, optional { readPosition() },
+                boolean(), optional { string() })
         })
         require(actor.queue.size <= ModEventActionBus.MAX_DISPATCH)
         key to actor
     })
-    bus.pending.addAll(stream.list { ModSignal(string(), string(), string(), optional { stream.string() }) })
+    bus.pending.addAll(stream.list {
+        val tags = list { string() }.toSet()
+        ModSignal(string(), string(), string(), optional { stream.string() },tags)
+    })
     require(bus.pending.size <= ModEventActionBus.MAX_DISPATCH)
     bus
 }

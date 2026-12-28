@@ -29,6 +29,11 @@ class LoadedContentPack internal constructor(
     internal val unitFieldOrigins: Map<String, Map<Pair<String, String>, Origin>> =
         Collections.unmodifiableMap(LinkedHashMap(unitFieldOrigins))
 
+    internal fun including(additions: Map<String, UnitDefinition>, warnings: List<PackIssue>) = LoadedContentPack(
+        root, manifest, id, name, units + additions, sources, dependencies, replacements, unitFiles,
+        unitFieldOrigins, opening, singleSelectionButton, modInfo, degradation + warnings, reverseBuilds, entryPoints,
+    )
+
     internal fun excluding(skipped: Set<String>, warnings: List<PackIssue>) = LoadedContentPack(
         root, manifest, id, name, units - skipped, sources, dependencies, replacements, unitFiles - skipped,
         unitFieldOrigins - skipped, opening, singleSelectionButton, modInfo, degradation + warnings,
@@ -56,7 +61,7 @@ class LoadedContentPack internal constructor(
 
 class ModInfo internal constructor(
     val description: String?, val thumbnail: Path?, val minVersion: String?,
-    val maps: List<Path>, val tracks: List<Path>, val exclusiveMusic: Boolean,
+    val maps: List<Path>, val tracks: List<Path>, val exclusiveMusic: Boolean, val addToNormalPlaylist: Boolean = true,
 )
 
 data class ContentReplacement(val targetPackId: String, val targetContentId: String)

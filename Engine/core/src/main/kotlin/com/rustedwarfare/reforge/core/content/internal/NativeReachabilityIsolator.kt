@@ -12,7 +12,7 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
     fun entryPoints() = roots.toSet()
     private val active = mutableSetOf<String>()
     private val broken = mutableMapOf<Path, ContentError>()
-    private val graphKeys = setOf("convertTo", "whenBuilding_temporarilyConvertTo", "spawnUnits", "produceUnits",
+    private val graphKeys = setOf("guiBuildUnit","addWaypoint_unitType", "convertTo", "whenBuilding_temporarilyConvertTo", "spawnUnits", "produceUnits",
         "unitsSpawnedOnDeath", "spawnUnit", "onCreateSpawnUnitOf", "attachments_addNewUnits",
         "addUnitsIntoTransport", "constructionTypes", "productionUnits", "initialUnit", "initialTypeId")
     private val seeds = setOf("commandcenter", "commandcentre", "builder", "buildership", "c_builder")
@@ -96,9 +96,18 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
             }
             val name = core["name"]
             val id = name ?: session.root.relativize(path).joinToString("/")
-            if (byId.put(id, path) != null)
+            val previous = byId.put(id,path)
+            if (previous != null) {
                 session.degrade(path, "core", "name", 1, "Later file replaces duplicate unit $id")
+                // Old aliases still identify the same logical type after replacement.
+                val old = session.effective.getValue(previous).values["core"]?.get("altNames")
+                if (old != null) {
+                    val aliases = targets(old) + targets(core["altNames"].orEmpty())
+                    if (aliases.isNotEmpty()) data.values.getValue("core")["altNames"] = aliases.distinct().joinToString(",")
+                }
+            }
         }
+        bindAliases()
         bindPrices()
         for ((id, path) in byId) {
             val rows = session.effective.getValue(path).values
@@ -111,6 +120,7 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
                 session.degrade(path, "core", "overrideAndReplace", 1, "Replaces $aliases")
                 roots += node
             }
+            if (core["onNewMapSpawn"]?.lowercase() !in setOf(null,"none")) roots += node
             if (core["isPickableStartingUnit"]?.lowercase() !in setOf(null, "false", "0") || node in seeds) roots += node
             for ((section, row) in rows.toList()) {
                 if (section.startsWith("builtFrom_")) {
@@ -129,7 +139,10 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
                         edges.getOrPut(builder.lowercase()) { linkedSetOf() } += node
                         val owner = byId[builder]
                         if (owner == null) {
-                            session.externalBuilds.add(ReverseBuild(builder, id, path, row.toMap()))
+                            val origin = session.effective.getValue(path).origins[section to "name"]
+                            val source = origin?.path ?: path
+                            val line = session.nativeIni.lineOf(source,origin?.section ?: section,origin?.field ?: "name")
+                            session.externalBuilds.add(ReverseBuild(builder, id, source, row.toMap(),section,line))
                         } else if (unsupported == null) {
                             val destination = session.effective.getValue(owner)
                             var label: String
@@ -164,6 +177,70 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
         return byId.values.filterNot { it in broken }
     }
 
+    private fun bindAliases() {
+        val names = linkedMapOf<String,String>()
+        val actual = byId.keys.mapTo(mutableSetOf()) { it.lowercase() }
+        for ((id,path) in byId) {
+            val core = session.effective.getValue(path).values["core"].orEmpty()
+            if (core["isBuilding"]?.lowercase() in setOf("true","1")) session.buildingTypes.add(id)
+            for (alias in targets(core["altNames"].orEmpty())) {
+                if (alias.lowercase() in actual) {
+                    if (!alias.equals(id,true)) session.degrade(path,"core","altNames",1,"Exact unit name takes precedence over $alias")
+                    continue
+                }
+                val prior = names.putIfAbsent(alias.lowercase(),id)
+                if (prior != null && prior != id) reject(ContentErrorCode.IDENTITY_CONFLICT,path,"core","altNames",
+                    reason = "Duplicate alias $alias")
+            }
+        }
+        for ((id,path) in byId) {
+            val core = session.effective.getValue(path).values["core"].orEmpty()
+            for (override in targets(core["overrideAndReplace"].orEmpty())) names[override.lowercase()] = id
+        }
+        for (id in byId.keys) names[id.lowercase()] = id
+        val core = session.enabledCore
+        if (core.isNotEmpty()) {
+            val spellings = core.keys + CoreModCatalog.NATIVE_OVERRIDE_REPLACEMENTS.keys +
+                CoreModCatalog.CANONICAL_ALIAS_GROUPS.flatten()
+            for (alias in spellings) {
+                val match = CoreModCatalog.resolveUnitId(alias,core) ?: continue
+                names.putIfAbsent(alias.lowercase(),names[match.lowercase()] ?: match)
+            }
+            for (id in NativeInsectCatalog.names) {
+                if (names.putIfAbsent(id.lowercase(),id) == null && id in NativeInsectCatalog.structures)
+                    session.buildingTypes.add(id)
+            }
+            for ((id,unit) in core) if (unit.building != null && id !in byId) session.buildingTypes.add(id)
+        }
+        roots.addAll(seeds)
+        roots.addAll(roots.mapNotNull { names[it]?.lowercase() })
+        for (path in byId.values) for ((section,row) in session.effective.getValue(path).values) {
+            for (key in row.keys) {
+                if (key !in graphKeys && !(key == "name" &&
+                    (section.startsWith("canBuild_") || section.startsWith("builtFrom_")))) continue
+                row[key] = canonicalTargets(row.getValue(key),names)
+            }
+        }
+    }
+
+    private fun canonicalTargets(value: String, names: Map<String,String>): String {
+        var level = 0
+        var start = 0
+        return buildString {
+            for (i in 0..value.length) {
+                val ch = value.getOrNull(i) ?: ','
+                if (ch == '(') level++
+                if (ch == ')') level--
+                if (ch != ',' || level != 0) continue
+                val part = value.substring(start,i)
+                val id = part.substringBefore('(').substringBefore('*').trim()
+                append(names[id.lowercase()]?.let { part.replaceFirst(id,it) } ?: part)
+                if (i < value.length) append(',')
+                start = i+1
+            }
+        }
+    }
+
     private fun bindPrices() {
         val names = mutableSetOf<String>()
         for (file in byId.values) for (section in session.effective.getValue(file).values.keys) {
@@ -174,9 +251,9 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
         }
         for ((id, file) in byId) {
             val raw = session.effective.getValue(file).values["core"]?.get("price") ?: continue
-            if (raw.toLongOrNull() != null) continue
+            if (raw.toLongOrNull()?.let { it >= 0 } == true) continue
             try {
-                val price = CanBuildSectionReader.cost(raw) { it in names }
+                val price = CanBuildSectionReader.cost(raw,true) { it in names }
                 session.productionCosts[id] = price
             } catch (invalid: IllegalArgumentException) {
                 broken.putIfAbsent(file, ContentError(ContentErrorCode.BAD_REFERENCE, file.toString(),
@@ -221,4 +298,5 @@ internal class NativeReachabilityIsolator(private val session: ContentPackReadSe
     }
 }
 
-internal data class ReverseBuild(val owner: String, val product: String, val source: Path, val fields: Map<String, String>)
+internal data class ReverseBuild(val owner: String, val product: String, val source: Path, val fields: Map<String, String>,
+    val section: String, val line: Int)

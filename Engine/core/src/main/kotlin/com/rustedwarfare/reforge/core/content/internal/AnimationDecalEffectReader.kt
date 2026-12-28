@@ -6,7 +6,7 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
     companion object {
         // Sparse timestamps retain single-precision visual timing without per-tick storage.
         private val MAX_POSE_TICK = Int.MAX_VALUE.toFloat()
-        val actionKeys = setOf("playAnimation", "alsoPlayAnimation", "spawnEffects", "alsoPlayEffect")
+        val actionKeys = setOf("playAnimation", "alsoPlayAnimation", "spawnEffectsOnQueue", "spawnEffects", "alsoPlayEffect")
         val graphics = setOf("scaleImagesTo", "scaleTurretImagesTo") + listOf("idle","moving","attack").flatMap { mode ->
             listOf("start","end","speed","pingPong").map { "animation_${mode}_$it" }
         }
@@ -17,7 +17,10 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
         val effectsFields = jitter + setOf("stripIndex","frameIndex","animateFrameStart","animateFrameEnd",
             "animateFrameSpeed","animateFramePingPong","animateFrameLooping","frame_width","frame_height")
         val track = Regex("""(effect|arm\w+|leg\w+|body|turret\w+)_([0-9.]+s?)""")
-        private val presets = setOf("small", "large", "smoke", "explosion", "smallExplosion", "largeExplosion",
+        val namedColors = mapOf("yellow" to "ffff00","green" to "00ff00","white" to "ffffff",
+            "red" to "ff0000","blue" to "0000ff","black" to "000000","cyan" to "00ffff","magenta" to "ff00ff",
+            "gray" to "808080","transparent" to "00000000")
+        private val presets = setOf("small", "medium", "large", "smoke", "explosion", "smallExplosion", "largeExplosion",
             "resourcePoolSmoke", "shockwave", "light", "spark", "fire", "true", "flame", "normal", "big",
             "smallExplosion2", "largeExplosion2", "dust", "lavaPebble", "explosionLarge", "explosionSmall")
     }
@@ -35,11 +38,17 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
     private inner class Row(val s: String) {
         val name = s.substringAfter('_')
         val row = rows.getValue(s)
+        fun fallback(key: String, reason: String) {
+            if (!native) bad(s,key,reason)
+            reader.visualFallback(s,key,reason)
+        }
         fun number(key: String, default: Float = 0f, signed: Boolean = true): Float =
             reader.number(s,key,default.toDouble(),signed = signed).toFloat().also {
-                if (!it.isFinite() || kotlin.math.abs(it) > 1e6f) bad(s,key,"Invalid visual value")
+                if (!it.isFinite() || kotlin.math.abs(it) > 1e6f && !(native && key == "alpha")) bad(s,key,"Invalid visual value")
             }
-        fun alpha() = if (native) number("alpha",1f).coerceIn(0f,1f) else number("alpha",1f).also { if (it !in 0f..1f) bad(s,"alpha","Invalid opacity") }
+        fun alpha() = if (native) number("alpha",1f).also {
+            if (it !in 0f..1f) fallback("alpha","Opacity clamped to the visible range")
+        }.coerceIn(0f,1f) else number("alpha",1f).also { if (it !in 0f..1f) bad(s,"alpha","Invalid opacity") }
         fun flag(key: String, default: Boolean = false) = reader.optionalBoolean(s,key,default)
         fun time(key: String, default: Float = 0f): Float {
             val raw = row[key] ?: return default
@@ -60,11 +69,14 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 val width = reader.integer(s,"frame_width",size.width,positive = true)
                 val height = reader.integer(s,"frame_height",size.height,positive = true)
                 val frames = (size.width / width).toLong() * (size.height / height)
-                if (size.width % width != 0 || size.height % height != 0 || frames !in 1..16384)
-                    bad(s,key,"Invalid sprite grid")
+                if (frames !in 1..16384) bad(s,key,"Invalid sprite grid")
+                if (size.width % width != 0 || size.height % height != 0)
+                    fallback(key,"Only complete cells of a partial sprite grid are used")
                 return SpriteStrip(path,frames.toInt(),size.width / width)
             }
-            if (count > 16384 || size.width % count != 0 && !(native && s.startsWith("effect_"))) bad(s,key,"Invalid sprite frame width")
+            if (count > 16384 || size.width % count != 0 && !(native && (s.startsWith("effect_") ||
+                s.startsWith("decal_") && count <= size.width))) bad(s,key,"Invalid sprite frame width")
+            if (size.width % count != 0) fallback(key,"Partial strip uses whole pixels per frame")
             return SpriteStrip(path,count)
         }
         fun limb(first: Row?): VisualLimb {
@@ -78,53 +90,77 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             }
             val shaft = inherited("image_leg")
             val end = if (reader.isBlankArm(s,"image_end")) null else inherited("image_end") ?: inherited("image") ?: inherited("image_foot") ?: shaft
-                ?: if (native && s.startsWith("leg_")) null else bad(s,"image_end","Missing limb image")
+                ?: if (native) null else bad(s,"image_end","Missing limb image")
             val id = s.substringBefore('_') + name
             parts[id] = end?.frames ?: 1
             return VisualLimb(id,end,shaft?.takeUnless { it === end },
                 number("x"),number("y"),number("attach_x"),number("attach_y"),number("drawDirOffset"),
-                number("imageScale",1f,false),if (flag("hidden")) 0f else alpha(),
+                number("imageScale",1f,false),if (native && row["hidden"]?.startsWith("if ",true) == true) {
+                    fallback("hidden","Dynamic limb opacity is unavailable")
+                    alpha()
+                } else if (flag("hidden")) 0f else alpha(),
                 flag("drawUnderUnits",s.startsWith("leg_")) && !flag("drawOverBody"),flag("teamColors",true))
         }
+        private fun expression(key: String, raw: String) = try {
+            LogicBoolean.compile(raw, schema, LogicType.NUMBER)
+        } catch (error: IllegalArgumentException) {
+            bad(s,key,error.message ?: "Expected number")
+        }
+
         fun decal(): VisualDecal {
             val layer = row["layer"] ?: "afterBody"
             val z = DecalLayer.entries.firstOrNull { it.name.replace("_","").equals(layer,true) }
                 ?: bad(s,"layer","Unknown decal layer")
-            val anchor = row["basePositionFromTurret"]?.let { "turret" + it.removePrefix("turret_") }
-                ?: row["basePositionFromLegEnd"]?.replace("_","") ?: "body"
+            var anchor = row["basePositionFromTurret"]?.let { "turret" + it.removePrefix("turret_") }
+                ?: row["basePositionFromLegEnd"]?.takeUnless { native && it == "IGNORE" }?.replace("_","") ?: "body"
+            if (native && anchor !in parts && anchor.startsWith("turret")) {
+                fallback("basePositionFromTurret","Missing decorative turret anchor, using the body")
+                anchor = "body"
+            }
             if (anchor !in parts) bad(s,if (anchor.startsWith("turret")) "basePositionFromTurret"
                 else "basePositionFromLegEnd","Missing anchor")
             val images = buildList {
-                if ("image" in row) add(image("image"))
+                if ("image" in row && !(native && row["image"].equals("NONE",true))) add(image("image"))
                 row["imageStack"]?.split(',')?.forEach { entry ->
                     val count = if ('*' in entry) entry.substringAfter('*').trim().toIntOrNull() ?: 0 else 1
-                    if (count !in 1..64 || size + count > 64) bad(s,"imageStack","Invalid stack size")
+                    if (count !in 1..16384) bad(s,"imageStack","Invalid stack size")
                     val strip = image("imageStack",entry.substringBefore('*').trim())
-                    repeat(count) { add(strip) }
+                    if (size + count > 64) fallback("imageStack","Stack truncated to 64 rendered layers")
+                    repeat(minOf(count,64-size)) { add(strip) }
                 }
             }
             if (images.isEmpty()) bad(s,"image","Empty decal")
-            val frame = row["frame"]?.let { reader.integer(s,"frame") }
-            if (frame != null && images.any { frame !in 0 until it.frames }) bad(s,"frame","Invalid frame")
+            val expressions = mutableMapOf<String, LogicNode>()
+            var frame = row["frame"]?.let { raw ->
+                if (native && raw.toIntOrNull() == null) {
+                    expressions["frame"] = expression("frame",raw)
+                    null
+                } else reader.integer(s,"frame")
+            }
+            if (frame != null && frame >= images.minOf { it.frames }) {
+                fallback("frame","Invalid frame. Showing the first cell.")
+                frame = 0
+            }
             val condition = row["isVisible"]?.let {
                 try { LogicBoolean.compile(it,schema) } catch (error: IllegalArgumentException) {
                     bad(s,"isVisible",error.message ?: "Expected boolean")
                 }
             }
-            val expressions = mutableMapOf<String, LogicNode>()
             fun scalar(key: String): Float {
                 val raw = row[key] ?: return 1f
                 if (!native || raw.toFloatOrNull() != null)
                     return if (key == "alpha") alpha() else number(key,1f,native)
-                expressions[key] = try {
-                    LogicBoolean.compile(raw, schema, LogicType.NUMBER)
-                } catch (error: IllegalArgumentException) {
-                    bad(s,key,error.message ?: "Expected number")
-                }
+                expressions[key] = expression(key,raw)
                 return 1f
             }
+            fun offset(key: String): Float {
+                val raw = row[key] ?: return 0f
+                if (!native || raw.toFloatOrNull() != null) return number(key)
+                expressions[key] = expression(key,raw)
+                return 0f
+            }
             return VisualDecal(images,z,number("order"),condition,flag("onlyWhileAlive"),flag("onlyOnNonPreview"),anchor,
-                number("xOffsetRelative"),number("yOffsetRelative"),number("xOffsetAbsolute"),number("yOffsetAbsolute"),
+                offset("xOffsetRelative"),offset("yOffsetRelative"),offset("xOffsetAbsolute"),offset("yOffsetAbsolute"),
                 number("dirOffset"),scalar("imageScale"),scalar("alpha"),flag("teamColors"),frame,
                 scalar("imageScaleX"),scalar("imageScaleY"),expressions)
         }
@@ -132,9 +168,13 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
         fun refs(key: String, value: String? = row[key]): List<String> = buildList {
             for (raw in value?.split(',').orEmpty()) {
                 val item = raw.trim()
-                if (item.equals("none",true) || item == "false") continue
-                val count = if ('*' in item) item.substringAfter('*').toIntOrNull() ?: 0 else 1
-                if (count !in 1..64 || size + count > 64) bad(s,key,"Invalid emission count")
+                if (native && item.isEmpty() || item.equals("none",true) || item == "false") continue
+                val count = if (native && item.endsWith('*') && item.count { it == '*' } == 1) {
+                    fallback(key,"Missing visual repeat count, emitting once")
+                    1
+                } else if ('*' in item) item.substringAfter('*').toIntOrNull() ?: 0 else 1
+                if (count !in 1..16384) bad(s,key,"Invalid emission count")
+                if (size + count > 64) fallback(key,"Emission limited to 64 effects")
                 val token = item.substringBefore('*').trim()
                 val requested = if (token.startsWith("CUSTOM:",true) || token.startsWith("CUSTOM|",true))
                     token.drop(7).trim() else token
@@ -145,7 +185,7 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                     if (token != requested || id !in presets) bad(s,key,"Unknown effect $id")
                     effects.putIfAbsent(id, if (id.contains("smoke",true)) VisualEffect(rgb = 0xbbc6ca) else VisualEffect())
                 }
-                repeat(count) { add(id) }
+                repeat(minOf(count,64-size)) { add(id) }
             }
         }
 
@@ -154,21 +194,25 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             val base = reader.integer(s,"frameIndex",0)
             val start = reader.integer(s,"animateFrameStart",base)
             val end = reader.integer(s,"animateFrameEnd",if ("animateFrameStart" in row) (strip?.frames ?: 32)-1 else start)
-            if (start < 0 || end < start || end >= (strip?.frames ?: 256)) bad(s,"animateFrameEnd","Invalid effect sequence")
+            if (start < 0 || end < start || end >= (strip?.frames ?: 256)) {
+                fallback("animateFrameEnd","Invalid effect sequence, using static image")
+                return null
+            }
             return EffectFrames(row["stripIndex"],start,end,number("animateFrameSpeed",1f,false),
                 flag("animateFramePingPong"),flag("animateFrameLooping"),
                 row.keys.filter { it in jitter }.associateWith { kotlin.math.abs(number(it,0f,native)) })
         }
 
         fun effect(): VisualEffect {
-            val color = (row["color"] ?: "ffffff").removePrefix("#").removePrefix("0x")
+            val token = (row["color"] ?: "ffffff").removePrefix("#").removePrefix("0x")
+            val color = if (native) namedColors[token.lowercase()] ?: token else token
             val rgb = color.toLongOrNull(16)?.takeIf { color.length == 6 || color.length == 8 }
                 ?: bad(s,"color","Expected RGB or ARGB")
             val life = time("life",30f)
             if (life <= 0f) bad(s,"life","Expected positive duration")
-            val strip = row["image"]?.let { image("image") }
-            return VisualEffect(strip,life,number("scaleFrom",1f,false),
-                number("scaleTo",1f,false),alpha() * (if (color.length == 8) (rgb shr 24) / 255f else 1f),
+            val strip = row["image"]?.takeUnless { native && it.equals("none",true) }?.let { image("image") }
+            return VisualEffect(strip,life,number("scaleFrom",1f,native),
+                number("scaleTo",1f,native),alpha() * (if (color.length == 8) (rgb shr 24) / 255f else 1f),
                 rgb.toInt() and 0xffffff,time("fadeInTime"),flag("fadeOut",true),number("xOffsetRelative"),
                 number("yOffsetRelative"),number("xSpeedRelative"),number("ySpeedRelative"),number("hSpeed"),
                 number("dirOffset"),flag("attachedToUnit"),flag("drawUnderUnits"),refs("alsoEmitEffects"),sequence(strip))
@@ -182,12 +226,20 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             val tracks = linkedMapOf<Pair<String,String>,MutableList<KeyPoint>>()
             fun append(key: String, part: String, channel: String, t: Float, v: Float) {
                 val frames = parts[part] ?: bad(s,key,"Unknown part $part")
+                if (native && part == "body" && channel == "frame" && v.isFinite() && v >= frames && v % 1f == 0f) {
+                    fallback(key,"Keyframe outside sprite, using last frame")
+                    return append(key,part,channel,t,(frames - 1).toFloat())
+                }
                 val height = channel == "height" && (part.startsWith("arm") || part.startsWith("leg"))
                 if (!height && channel !in listOf("x","y","dir","frame","scale","alpha") || !v.isFinite() || t * multiplier !in 0f..MAX_POSE_TICK ||
                     channel == "frame" && (v % 1f != 0f || v < 0f || v >= frames) ||
                     channel == "scale" && v < 0f || channel == "alpha" && v !in 0f..1f) bad(s,key,"Invalid channel or value")
                 val points = tracks.getOrPut(part to channel) { mutableListOf() }
-                if (points.any { it.time == t * multiplier }) bad(s,key,"Duplicate keyframe")
+                if (points.any { it.time == t * multiplier }) {
+                    if (!native) bad(s,key,"Duplicate keyframe")
+                    fallback(key,"Using the last keyframe at the same timestamp")
+                    points.removeAll { it.time == t * multiplier }
+                }
                 points.add(KeyPoint(t * multiplier,v))
             }
             for ((key,value) in row) {
@@ -217,7 +269,7 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 val end = number("end")
                 append("end","body","frame",time("speed",1f) * kotlin.math.abs(end-number("start")),end)
             }
-            if (tracks.isEmpty() && cues.isEmpty()) bad(s,"onActions","Empty animation")
+            if (tracks.isEmpty() && cues.isEmpty()) fallback("onActions","Empty animation")
             val channels = tracks.map { (k,v) -> AnimationTrack(k.first,k.second,v.sortedBy { it.time }) }
             return VisualClip(name,states,channels,maxOf(channels.maxOfOrNull { it.keys.last().time } ?: 0f,
                 cues.maxOfOrNull { it.time } ?: 0f,1f), flag("pingPong"),time("blendIn"),time("blendOut"),cues.sortedBy { it.time })
@@ -230,8 +282,10 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             val end = reader.integer(s,key+"end",start)
             val duration = time(key+"speed",1f)
             val count = parts.getValue("body")
-            if (duration <= 0f || end !in start until count || end - start >= 16384)
-                bad(s,key+"end","Invalid animation range")
+            if (duration <= 0f || end !in start until count || end - start >= 16384) {
+                fallback(key+"end","Invalid animation range, using static body")
+                return@mapNotNull null
+            }
             val keys = (start..end).map { KeyPoint((it-start)*duration,it.toFloat()) }
             VisualClip(key,setOf(state),listOf(AnimationTrack("body","frame",keys)),
                 (end-start+1)*duration,flag(key+"pingPong"),0f,0f)
@@ -243,7 +297,7 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 if (key.endsWith("Animation")) {
                     if (clips.none { it.name == value }) bad(s,key,"Unknown animation")
                     actions[name] = value
-                } else hooks["mod-action:$name"] = refs(key)
+                } else hooks[if (key == "spawnEffectsOnQueue") "mod-queue:$name" else "mod-action:$name"] = refs(key)
                 row.remove(key)
                 row.putIfAbsent("requireConditional","true")
             }
@@ -285,20 +339,31 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             actionRows.map { it.substringAfter('_').lowercase() }
         val clips = sections("animation").map { section ->
             Row(section).clip().also { clip ->
-                for (state in clip.states) if (state !in supported) bad(section,"onActions","Unknown animation action $state")
+                for (state in clip.states) if (state !in supported) {
+                    if (state !in setOf("underconstructionwithlinkedbuilttime","underconstruction","queuedunits","created","repair","reclaim","attackunits","building"))
+                        bad(section,"onActions","Unknown animation action $state")
+                    Row(section).fallback("onActions","Animation trigger $state unavailable")
+                }
             }
         } + ranges
         for (s in actionRows) Row(s).action(clips)
-        val layers = sections("decal").map { Row(it).decal() }.sortedWith(compareBy({ it.layer },{ it.order }))
-        if (layers.size > 64) bad(sections("decal")[64],"layer","At most 64 conditional decals")
+        val layers = sections("decal").filterNot { native && rows[it]?.get("layer").equals("inactive",true) }
+            .mapNotNull { section ->
+                val row = Row(section)
+                if ("image" in row.row && !(native && row.row["image"].equals("NONE",true)) || "imageStack" in row.row) row.decal() else {
+                    row.fallback("image","No drawable sprite on this layer")
+                    null
+                }
+            }.sortedWith(compareBy({ it.layer },{ it.order }))
+        if (layers.size > 64) Row(sections("decal")[64]).fallback("layer","Only the first 64 sorted layers are drawn")
         val icons = linkedMapOf<String, java.nio.file.Path>()
         if (native) for (s in actionRows) {
             reader.resolveImage(s, "iconImage", optional = true)?.let { icons[s.substringAfter('_')] = it }
             rows.getValue(s).remove("iconImage")
         }
-        val autoShadow = native && rows["graphics"]?.get("image_shadow").equals("AUTO", true)
+        val autoShadow = native && rows["graphics"]?.get("image_shadow")?.uppercase() in setOf("AUTO","AUTO_ANIMATED")
         if (!autoShadow && icons.isEmpty() && limbs.isEmpty() && clips.isEmpty() && layers.isEmpty() &&
             effects.isEmpty() && hooks.isEmpty()) return null
-        return UnitVisuals(limbs,clips,layers,effects.toMap(),actions.toMap(),hooks.toMap(),projectiles.toMap(),icons,autoShadow)
+        return UnitVisuals(limbs,clips,layers.take(64),effects.toMap(),actions.toMap(),hooks.toMap(),projectiles.toMap(),icons,autoShadow)
     }
 }

@@ -21,6 +21,7 @@ internal object ContentPackComposer {
                 reject(ContentErrorCode.BAD_REFERENCE, pack.manifest, field = "replacements", ref = contentId,
                     reason = "Target package ${target.targetPackId} does not declare ${target.targetContentId}")
         }
+        NativeInsectCatalog.link(byId)
         val ordered = dependencyOrder(byId)
         if (ordered.size != packs.size) {
             val cyclic = (byId.keys - ordered.map { it.id }.toSet()).sorted()
@@ -59,6 +60,13 @@ internal object ContentPackComposer {
                 if (previous != null && previous != source)
                     reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between declarations")
             }
+        }
+        val actual = units.keys.mapTo(mutableSetOf()) { it.lowercase() }
+        for ((id,unit) in units) for (alias in unit.rules?.construction?.aliases.orEmpty()) {
+            if (alias.lowercase() in actual) continue
+            val previous = unitAliases.putIfAbsent(alias.lowercase(),id)
+            if (previous != null && previous != id) reject(ContentErrorCode.IDENTITY_CONFLICT,provenance.getValue(id).entryPath,
+                reason = "Duplicate unit alias $alias")
         }
         val selected = isolateMissingTargets(ordered, units, provenance, unitAliases).map { pack ->
             if (pack.reverseBuilds.isEmpty()) return@map pack

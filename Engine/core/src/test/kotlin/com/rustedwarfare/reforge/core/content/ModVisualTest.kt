@@ -18,6 +18,31 @@ class ModVisualTest {
         }
     }
 
+    @Test fun nativeFrameUsesObservationAndOptionalArtReportsFallback() = pack { root ->
+        Files.writeString(root.resolve("unit.ini"),
+            "[core]\nname: tower\nmass: 25\nmaxHp: 200\nradius: 7\nisPickableStartingUnit: true\n" +
+            "[graphics]\nimage: unit.png\nanimation_idle_start: 0\nanimation_idle_end: 2\n" +
+            "[decal_meter]\nimage: SHADOW:unit.png\ntotal_frames: 4\nframe: min(self.hp/80+self.speed,3)\nxOffsetAbsolute: self.hp/16\nyOffsetAbsolute: -2*6\n" +
+            "[effect_glow]\ncolor: yellow\nalsoEmitEffects: ,\n[decal_off]\nlayer: inactive\nimage: unit.png")
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val unit = assertNotNull(audit.content,audit.issues.toString()).units.getValue("tower")
+        assertTrue(audit.issues.any { it.field == "animation_idle_end" })
+        assertEquals(0xffff00,unit.visuals!!.effects.getValue("glow").rgb)
+        val scene = CombatTestContent.scenario().copy(unitDefinitions = mapOf("tower" to unit),
+            units = listOf(UnitSpawn("a","p1","tower",Position(110.0,210.0),0.0),
+                UnitSpawn("b","p2","tower",Position(220.0,210.0),180.0)))
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            val sample = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == "a" }
+            assertEquals(1L,sample.visibleDecals)
+            val decal = sample.visualOverrides!!.decals.getValue(0)
+            assertEquals(2,decal.frame)
+            assertEquals(12.5f,decal.dx)
+            assertEquals(-12f,decal.dy)
+        } finally { ctx.close() }
+    }
+
     @Test fun decorationNeverChangesGaitOrBreaksAnObservation() = pack { root ->
         Files.copy(root.resolve("unit.png"),root.resolve("foot.png"))
         Files.copy(root.resolve("unit.png"),root.resolve("shaft.png"))

@@ -26,9 +26,9 @@ class MechDefinition(val body: MechBodyDefinition, legs: List<MechLegDefinition>
         }
     }
 
-    internal fun isValid(): Boolean = legs.size == kind.legCount &&
-        body.isValid() && legs.all { it.isValid(kind.movingLegLimit) } &&
-        legs.all { it.legImage == legs[0].legImage && it.footImage == legs[0].footImage }
+    internal fun isValid(native: Boolean = false): Boolean = legs.size == kind.legCount &&
+        body.isValid() && legs.all { it.isValid(if (native) Int.MAX_VALUE else kind.movingLegLimit, native) } &&
+        (native || legs.all { it.legImage == legs[0].legImage && it.footImage == legs[0].footImage })
 }
 
 data class MechBodyDefinition(
@@ -72,11 +72,11 @@ data class MechLegDefinition(
     val endDirectionOffset: Double = 0.0,
     val lockMovement: Boolean = false,
 ) {
-    internal fun isValid(movingLegLimit: Int = 4): Boolean =
+    internal fun isValid(movingLegLimit: Int = 4, native: Boolean = false): Boolean =
         listOf(x, y, attachX, attachY, moveSpeed, warmUp, rotateSpeed, heightSpeed,
             holdMinimum, holdWithMovingNeighbour, predictionMultiplier, resetAngle,
             liftOffset, targetHeight, hardLimit, endDirectionOffset).all { it.isFinite() } &&
             moveSpeed > 0.0 && warmUp >= 0.0 && rotateSpeed >= 0.0 && heightSpeed > 0.0 &&
             holdMinimum >= 0.0 && holdWithMovingNeighbour >= holdMinimum && predictionMultiplier >= 0.0 &&
-            liftOffset >= 0.0 && targetHeight == 0.0 && hardLimit > 0.0 && maximumMovingLegs in 1..movingLegLimit
+            liftOffset >= 0.0 && (native || targetHeight == 0.0) && hardLimit > 0.0 && maximumMovingLegs in 1..movingLegLimit
 }

@@ -15,7 +15,8 @@ class ModBuildTest {
         tags = setOf("power"))
     private var reward = false
     private var debt = false
-    private fun option(id: String) = BuildOption(id, 1.0, 1, false, mapOf("credits" to 30.0, "ore" to 2.0, "fuel" to 3.0),
+    private var price: Map<String,Double>? = null
+    private fun option(id: String) = BuildOption(id, 1.0, 1, false, price ?: mapOf("credits" to 30.0, "ore" to 2.0, "fuel" to 3.0),
         LogicBoolean.compile("if self.hp > 10", schema), LogicBoolean.compile("if self.hp < 30", schema), "Low HP",
         reward=if (reward) mapOf("ore" to 4.0,"fuel" to 1.0) else emptyMap())
     private fun rule(tag: String, group: String?, team: String = "own", min: Int = 1, max: Int = 1) =
@@ -125,6 +126,33 @@ class ModBuildTest {
                 assertEquals(8.0, ctx.currentStepState.global("p1","ore"))
                 assertEquals(8.0, ctx.currentStepState.slots.overlay(w)?.resources?.get("fuel"))
                 assertEquals(3000L, ctx.observePlayer(ctx.world,"p1").balance)
+            }
+        }
+    }
+
+    @Test fun producerChargesAndRefundsSignedOrdinaryResources() {
+        price = mapOf("credits" to -5.0, "ammo" to 2.0, "ore" to 3.0)
+        run(scenario(emptyList(),factory=true)) { ctx ->
+            val state = ctx.currentStepState
+            val unit = ctx.units.getValue("w")
+            var sequence = 0
+            fun build(id: String) = ctx.submit(ProduceAction(id,"p1","w","c_tank",(++sequence).toString().padStart(32,'0'),ctx.world))
+            assertIs<ActionResult.Rejected>(build("empty"))
+            state.slots.edit(unit).progress.ammo = 3.0
+            assertIs<ActionResult.Accepted>(build("order"))
+            assertEquals(3005.0,state.balance(unit,"credits"))
+            assertEquals(1.0,state.balance(unit,"ammo"))
+            assertEquals(5.0,state.balance(unit,"ore"))
+            assertIs<ActionResult.Accepted>(ctx.submit(CancelProductionAction("cancel","p1","w","c_tank",ctx.world)))
+            assertEquals(3000.0,state.balance(unit,"credits"))
+            assertEquals(3.0,state.balance(unit,"ammo"))
+            assertEquals(8.0,state.balance(unit,"ore"))
+            for (refund in listOf(true,false)) {
+                assertIs<ActionResult.Accepted>(build("repeat$refund"))
+                ModBuildOrders.clear(state, checkNotNull(ctx.currentScenario), unit, refund)
+                assertEquals(if (refund) 3.0 else 1.0,state.balance(unit,"ammo"))
+                assertEquals(if (refund) 3000.0 else 3005.0,state.balance(unit,"credits"))
+                assertEquals(if (refund) 8.0 else 5.0,state.balance(unit,"ore"))
             }
         }
     }

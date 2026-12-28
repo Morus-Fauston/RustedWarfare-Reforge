@@ -23,10 +23,13 @@ internal object ShieldContent {
             if (!required && !hasIniShield) return null
             if (loaded.structured && !hasIniShield)
                 reject(ContentErrorCode.MISSING_REQUIRED_FIELD, path, field = "abilities", reason = "Expected a shield ability")
-            return ShieldProfile(number(path, loaded, "core", "maxShield", positive = true),
-                number(path, loaded, "core", "shieldRegen", positive = false),
+            val native = ContentPackReadSession.current()?.nativeMod == true
+            val maximum = if (native && !required && "maxShield" !in core) 0f else number(path, loaded, "core", "maxShield", positive = !native || required)
+            return ShieldProfile(maximum,
+                if (ContentPackReadSession.current()?.nativeMod == true && "shieldRegen" !in core) 0f
+                else number(path, loaded, "core", "shieldRegen", positive = false),
                 core["startShieldAtZero"] == "true",
-                core["shieldDirectional"] == "true" || core["directionalShield"] == "true")
+                core["shieldDirectional"] == "true" || core["directionalShield"] == "true").takeIf { maximum > 0f }
         }
         for (field in loaded.values.getValue(section).keys) {
             if (field !in setOf("type", "maximum", "regeneration", "startAtZero", "directional"))
@@ -66,7 +69,8 @@ internal object ShieldContent {
                        positive: Boolean): Float {
         val text = requiredContentField(loaded.values[section]?.get(field), path, section, field,
             "Required shield field")
-        val value = text.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }?.toFloat()
+        val signed = field == "shieldRegen" && ContentPackReadSession.current()?.nativeMod == true
+        val value = text.toDoubleOrNull()?.takeIf { it.isFinite() && (signed || it >= 0.0) }?.toFloat()
         if (value == null || !value.isFinite() || positive && value <= 0f)
             reject(ContentErrorCode.MALFORMED_SYNTAX, path, section, field, text,
                 "Expected a finite ${if (positive) "positive" else "nonnegative"} shield float")

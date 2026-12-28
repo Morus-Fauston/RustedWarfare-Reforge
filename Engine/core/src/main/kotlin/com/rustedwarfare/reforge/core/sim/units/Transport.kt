@@ -90,7 +90,8 @@ internal object Transport {
             val groups = settings.cargo[event.kind.removePrefix("mod-action:")] ?: continue
             for (group in groups) {
                 val def = input.unitDefinitions.getValue(group.name)
-                if (!eligible(settings, def)) continue
+                // Scripted cargo is created aboard. Pickup restrictions apply only to existing units.
+                if (!(settings.native && def.nativeIni) && !eligible(settings, def)) continue
                 for (i in 0 until group.count) {
                     val hold = carrier.transportState ?: break
                     val used = hold.passengerIds.sumOf { space(carrier, state.units.getValue(it)).toLong() }
@@ -102,12 +103,39 @@ internal object Transport {
                     child.attachment = null
                     state.attachedUnitIds.remove(child.unitId)
                     child.carriedBy = carrier.unitId
+                    if (group.ammo != 0.0) ModActionExecutor(state,input,checkNotNull(state.modBus))
+                        .reward(child,mapOf("ammo" to group.ammo))
+                    if (group.setFlags != 0) {
+                        val progress = state.slots.edit(child).progress
+                        progress.flags = progress.flags or group.setFlags
+                    }
                     carrier.transportState = hold.copy(passengerIds = immutable(hold.passengerIds + child.unitId))
                     UnitAttachments.initialize(state, input, child)
                     UnitAttachments.boarded(state, child.unitId, input)
                     events += Event("unit-loaded", child.unitId)
                 }
             }
+        }
+    }
+
+    fun transferCargo(state: StepState, input: Scenario, from: MutableUnit, to: MutableUnit, limit: Int) {
+        val source = from.transportState ?: return
+        if (to.transportState == null || !to.alive || to === from) return
+        var remaining = limit
+        for (id in source.passengerIds.asReversed()) {
+            if (remaining == 0) break
+            val passenger = state.units.getValue(id)
+            if (!passenger.alive || passenger.carriedBy != from.unitId) continue
+            val hold = checkNotNull(to.transportState)
+            val used = hold.passengerIds.sumOf { space(to,state.units.getValue(it)).toLong() }
+            if (used + space(to,passenger) > capacity(to)) continue
+            if (!releaseNow(state,from,passenger,input.map,discard=true)) continue
+            passenger.carriedBy = to.unitId
+            passenger.transportExit = null
+            passenger.position = to.position
+            to.transportState = hold.copy(passengerIds = immutable(hold.passengerIds + id))
+            UnitAttachments.boarded(state,id,input)
+            remaining--
         }
     }
 
@@ -224,11 +252,19 @@ internal object Transport {
     fun onRemoved(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition) =
         clearRelations(unit, units, map, deferCargo = false)
 
-    fun onDeath(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, deferCargo: Boolean = false) =
-        clearRelations(unit, units, map, deferCargo)
+    fun onDeath(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, deferCargo: Boolean = false,
+                world: StepState? = null, input: Scenario? = null) {
+        val settings = unit.definition.transportSettings
+        val kill = settings?.conditions?.kill?.test(checkNotNull(world),checkNotNull(input),unit) ?: (settings?.kill != false)
+        clearRelations(unit, units, map, deferCargo,kill,world)
+    }
+
+    fun permitsUnload(unit: MutableUnit, state: StepState, input: Scenario) =
+        unit.definition.transportSettings?.conditions?.unload?.test(state,input,unit) != false
 
     /** Native f(true): release relations and write cj's negative health, retaining passenger death processing. */
-    private fun clearRelations(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, deferCargo: Boolean) {
+    private fun clearRelations(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, deferCargo: Boolean,
+                               kill: Boolean = unit.definition.transportSettings?.kill != false, world: StepState? = null) {
         unit.carriedBy?.let { id ->
             val parent = units[id]
             parent?.transportState?.let { state ->
@@ -248,7 +284,8 @@ internal object Transport {
             passenger.position = position
             passenger.nativeTransportPlacement = !MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight, position, passenger.definition.radius)
-            if (unit.definition.transportSettings?.kill != false) {
+            world?.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",passenger)
+            if (kill) {
                 passenger.health = -1.0
                 passenger.deathPending = true
             } else {
@@ -259,14 +296,14 @@ internal object Transport {
         unit.transportState = state.copy(passengerIds = emptyList(), unloading = false)
     }
 
-    fun requestUnload(carrier: MutableUnit, unloading: Boolean, map: MapDefinition): SimulationError? {
+    fun requestUnload(carrier: MutableUnit, unloading: Boolean, map: MapDefinition, permitted: Boolean = true): SimulationError? {
         val state = carrier.transportState ?: return SimulationError("not-carrier", "Unit has no transport capability")
         if (unloading) {
             if (carrier.definition.transportSettings?.option == false)
                 return SimulationError("cannot-unload", "Manual unloading is disabled")
             if (carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED && carrier.definition.movement.type != MovementType.HOVER)
                 return SimulationError("cannot-unload", "This form retains its produced units")
-            if (state.unloading || state.passengerIds.isEmpty() || !mayUnload(carrier, liquid(carrier, map)))
+            if (!permitted || state.unloading || state.passengerIds.isEmpty() || !mayUnload(carrier, liquid(carrier, map)))
                 return SimulationError("cannot-unload", "Carrier cannot start unloading here")
             carrier.transportState = state.copy(unloading = true, unloadRemaining = unloadTicks(carrier))
         } else {
@@ -281,7 +318,7 @@ internal object Transport {
     }
 
     fun advance(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, delta: Double,
-                acceptsHeight: (Double) -> Boolean): List<Event> {
+                acceptsHeight: (Double) -> Boolean, permitted: Boolean = true): List<Event> {
         if (unit.nativeTransportPlacement && MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight, unit.position, unit.definition.radius))
             unit.nativeTransportPlacement = false
@@ -297,7 +334,7 @@ internal object Transport {
         val events = mutableListOf<Event>()
         val stationary = unit.definition.transport == TransportProfile.AUTHORED &&
             UnitLocomotion.movement(unit).type == MovementType.NONE
-        val canProgress = mayUnload(unit, liquid(unit, map)) && (nautilus || stationary || !state.motionGate)
+        val canProgress = permitted && mayUnload(unit, liquid(unit, map)) && (nautilus || stationary || !state.motionGate)
         if (state.unloading && canProgress &&
             (!requiresLandingHeightToUnload(unit) || unit.height.toFloat() < 4f)) {
             state = state.copy(unloadRemaining = maxOf(0f, state.unloadRemaining - delta.toFloat()))
@@ -399,6 +436,7 @@ internal object Transport {
             } ?: return
             unit.transportState = cargo.copy(passengerIds = immutable(cargo.passengerIds.dropLast(1)), unloading = false)
             passenger.carriedBy = null
+            state.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",passenger)
             UnitAttachments.bindCargo(state, unit, map)
             passenger.position = at
             passenger.heading = unit.heading
@@ -431,6 +469,7 @@ internal object Transport {
         val carried = passenger.carriedBy == carrier.unitId
         if (passenger.attachment != null) UnitAttachments.disconnect(state, passenger)
         if (carried) {
+            if (passenger.carriedBy != null) state.modBus?.emit(carrier,"transportUnloadedOrRemovedUnit",passenger)
             val manifest = checkNotNull(carrier.transportState)
             val ids = manifest.passengerIds - passenger.unitId
             carrier.transportState = manifest.copy(passengerIds = immutable(ids), unloading = manifest.unloading && ids.isNotEmpty())
@@ -629,11 +668,11 @@ internal object Transport {
         return null
     }
 
-    fun observe(carrier: MutableUnit, units: Map<String, MutableUnit>): TransportObservation? = carrier.transportState?.let {
+    fun observe(carrier: MutableUnit, units: Map<String, MutableUnit>, permitted: Boolean = true): TransportObservation? = carrier.transportState?.let {
         TransportObservation(immutable(it.passengerIds), it.passengerIds.size,
             it.passengerIds.sumOf { id -> space(carrier, units.getValue(id)).toLong() }.toInt(),
             capacity(carrier), it.unloading, it.unloadRemaining,
-            carrier.definition.transportSettings?.option != false && mayUnload(carrier, it.liquid) &&
+            permitted && carrier.definition.transportSettings?.option != false && mayUnload(carrier, it.liquid) &&
                 carrier.alive && carrier.constructionProgress >= 1f && !it.unloading && it.passengerIds.isNotEmpty(),
             immutable(it.passengerIds.map { id -> units.getValue(id).typeId }))
     }

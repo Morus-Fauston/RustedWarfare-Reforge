@@ -5,9 +5,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.*
+import java.io.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.core.sim.replay.*
+import com.rustedwarfare.reforge.core.sim.*
 
-class NativeCompatibilityTest {
-    private fun fixture(test: Path.() -> Unit) {
+abstract class NativeModFixture {
+    protected fun fixture(test: Path.() -> Unit) {
         val root = Files.createTempDirectory("harbor").toRealPath()
         try {
             root.write("mod-info.txt", "[mod]\ntitle: Harbor")
@@ -19,16 +23,332 @@ class NativeCompatibilityTest {
         }
     }
 
-    private fun Path.write(file: String, data: String) = Files.writeString(resolve(file), data)
-    private fun Path.sprite(format: String) {
+    protected fun Path.write(file: String, data: String) = Files.writeString(resolve(file), data)
+    protected fun Path.sprite(format: String) {
         check(ImageIO.write(BufferedImage(30, 20, BufferedImage.TYPE_INT_RGB), format, resolve("unit.png").toFile()))
     }
-    private fun unit(id: String, extra: String = "") =
+    protected fun unit(id: String, extra: String = "") =
         "[core]\nname: $id\nmaxHp: 80\nmass: 130\nradius: 7\n$extra\n[graphics]\nimage: unit.png\n"
-    private fun Path.report() = ContentLoader.diagnoseContentPacks(listOf(this))
-    private fun Path.pack(): LoadedContentPack {
+    protected fun Path.report() = ContentLoader.diagnoseContentPacks(listOf(this))
+    protected fun Path.pack(): LoadedContentPack {
         val audit = report()
         return assertNotNull(audit.content, audit.issues.toString()).packages.single()
+    }
+
+}
+
+class NativeCompatibilityTest : NativeModFixture() {
+    @Test fun nativeInheritedDecalsResolveInConsumerAndActionReferencesIgnoreCase() = fixture {
+        Files.createDirectories(resolve("templates"))
+        write("templates/art.template","[decal_stamp]\nimage: unit.png\n[hiddenAction_use]\nalsoQueueAction: Example")
+        write("start.ini",unit("flagship","copyFrom: templates/art.template\nisPickableStartingUnit: true") +
+            "[hiddenAction_example]\nsetUnitStats: IGNORE\nautoTrigger: if self.id>0\naddResources: ammo=1")
+        val model = pack().units.getValue("flagship")
+        assertEquals(resolve("unit.png"),model.visuals!!.decals.single().images.single().path)
+        assertEquals(listOf("example"),model.modActions!!.actions.getValue("use").queued)
+    }
+
+    @Test fun nativeFrameWarningsUseDeclarationsForSharedAndOrdinaryAddresses() = fixture {
+        for (path in listOf("SHARED:blank.png","unit.png")) {
+            write("start.ini",unit("flagship","isPickableStartingUnit: true").replace("unit.png",path) + "total_frames: 4")
+            val audit = report()
+            assertEquals(PackCompatibility.PLAYABLE_DEGRADED,audit.compatibility,audit.issues.toString())
+            assertTrue(audit.issues.any { it.file=="start.ini" && it.field=="total_frames" })
+            assertEquals(4,audit.content!!.units.getValue("flagship").totalFrames)
+        }
+    }
+
+    @Test fun transportConditionsAreCheckedAgainstCurrentCarrier() = fixture {
+        write("start.ini",unit("flagship","isPickableStartingUnit: true\nmaxTransportingUnits: 2\n" +
+            "transportUnitsCanUnloadUnits: if self.hp < 80\ntransportUnitsKillOnDeath: if self.overwater()"))
+        write("pass.ini",unit("pass") + "[movement]\nmovementType: LAND\nmoveSpeed: 1\n[hiddenAction_exit]\nautoTriggerOnEvent: leftTransport\naddResources: ammo=1")
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=listOf(base.units[0].copy(typeId="flagship"),
+            base.units[1].copy(ownerPlayerId="p1",position=Position(126.0,210.0),typeId="pass")))
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("board","p1","a","b",LoadDirection.UP,ctx.world)))
+            assertIs<ActionResult.Rejected>(ctx.submit(UnloadAction("locked","p1","a",true,ctx.world)))
+            ctx.combat.applyPrimitiveDamage(ctx.units.getValue("a"),5.0,"p2")
+            assertIs<ActionResult.Accepted>(ctx.submit(UnloadAction("open","p1","a",true,ctx.world)))
+            repeat(35) { host.advance(Step(it.toLong(),1.0,"sim-tick")) }
+            val passenger = ctx.units.getValue("b")
+            assertNull(passenger.carriedBy)
+            assertEquals(1.0,ctx.currentStepState.slots.overlay(passenger)?.progress?.ammo)
+        }
+    }
+
+    @Test fun inertBuilderDefaultsAndFoundationPredicatesUseTheirOwnDomains() = fixture {
+        write("start.ini",unit("flagship","isPickableStartingUnit: true\nnanoRange: 0\nnanoRepairSpeed: 0") +
+            "[hiddenAction_land]\nautoTrigger: if self.isOverPassableTile(type='BUILDING') and squareRoot(4)==2\naddResources: ammo=1")
+        write("dock.ini",unit("dock","isBuilder: true\nnanoRange: 70") +
+            "[attack]\ncanAttack: false\n[turret_arm]\nx: 0\ny: 0\nisMainNanoTurret: true")
+        val loaded = pack().units
+        val model = loaded.getValue("flagship")
+        assertNull(model.builder)
+        val dock = loaded.getValue("dock")
+        assertEquals("arm",dock.builder?.mainNanoTurret)
+        assertFalse(dock.combat!!.namedWeapons!!.byName.getValue("arm").canShoot)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions = mapOf(model.id to model),units = base.units.map { it.copy(typeId=model.id) })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            host.advance(Step(0,1.0,"sim-tick"))
+            val unit = ctx.units.getValue("a")
+            val blocked = scene.map.isFoundationBlocked(110 / scene.map.tileWidth,210 / scene.map.tileHeight,MovementType.LAND)
+            assertEquals(if (blocked) 0.0 else 1.0,ctx.currentStepState.slots.overlay(unit)?.progress?.ammo ?: 0.0)
+        }
+    }
+
+    @Test fun conditionalDefenseBarrelsUseOneEnergyPoolAndTheirOwnOffsets() = fixture {
+        val start = unit("flagship", "isPickableStartingUnit: true\nenergyMax:10\nenergyRegen:0")
+        fun laser(x: Int) = "[turret_l$x]\nx:$x\ny:0\ncanShoot:false\nlaserDefenceEnergyUse:2\nlimitingRange:10\n" +
+            "canAttackCondition:if self.hp>$x\ninvisible:if self.isMoving()\nrecoilOutTime:0\nrecoilReturnTime:2s\n"
+        write("start.ini",start+"[attack]\ncanAttack:true\n"+laser(0)+laser(40)+laser(90))
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="flagship") })
+        val mount = scene.unitDefinitions.getValue("flagship").combat!!.namedWeapons!!.ordered.first()
+        assertEquals(0.0,mount.recoil.outTime)
+        assertEquals(120.0,mount.recoil.returnTime)
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val state = ctx.currentStepState
+            val unit = ctx.units.getValue("a")
+            val shots = listOf(0,40,90).map { x ->
+                com.rustedwarfare.reforge.core.sim.runtime.MutableProjectile(
+                    state.nextObjectId++,"b","a",Position(unit.position.x+x,unit.position.y),0.0,20.0,
+                    Position(0.0,0.0),0f,1.0,1.0,age=9f
+                ).also { ctx.combat.registerProjectile(it) }
+            }
+            ctx.combat.updatePointDefense(unit,1.0)
+            assertEquals(listOf(true,true,false),shots.map { it.intercepted })
+            assertEquals(6f,unit.energy)
+            assertEquals(2,state.pendingProjectileEvents.size)
+        }
+    }
+
+    @Test fun neverRechargingEnergyHasNoTimeToFullCalculation() = fixture {
+        val source = unit("flagship","isPickableStartingUnit: true\nenergyMax: 0\nenergyRegen: 0") +
+            "[hiddenAction_burst]\nautoTrigger: if self.isEnergyRecharging and 0/(0)>5\naddResources: ammo=1"
+        write("start.ini",source)
+        assertEquals(PackCompatibility.PLAYABLE_DEGRADED,report().compatibility)
+        write("start.ini",source.replace("energyMax: 0","energyMax: 10\nenergyNeedsToRechargeToFull: true"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        write("start.ini",source.replace("isEnergyRecharging","isMoving"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+    }
+
+    @Test fun interceptorSelectsOnlyHostileMatchingRoundsAndPaysOnce() = fixture {
+        write("start.ini",unit("flagship","isPickableStartingUnit: true") +
+            "[attack]\ncanAttack:true\n[turret_guard]\nx:0\ny:0\ncanShoot:false\nprojectile:counter\n" +
+            "resourceUsage: hp=3\ninterceptProjectiles_withTags: missile, bolt\ninterceptProjectiles_andUnderDistance:90\n" +
+            "[projectile_counter]\nlife:40\nspeed:6\ninstant:true\n[projectile_rock]\ntags:bolt\nlife:20\nspeed:1")
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="flagship") })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val state = ctx.currentStepState
+            val a = ctx.units.getValue("a")
+            val round = a.definition.projectileTable.getValue("rock")
+            fun shot(source: String, tagged: Boolean) = com.rustedwarfare.reforge.core.sim.runtime.MutableProjectile(
+                state.nextObjectId++,source,"a",Position(175.0,210.0),0.0,20.0,Position(0.0,0.0),0f,1.0,1.0,
+                damageModifiers=if (tagged) round.damageModifiers else ProjectileDamageModifiers()
+            ).also { ctx.combat.registerProjectile(it) }
+            val hostile = shot("b",true)
+            val friendly = shot("a",true)
+            val plain = shot("b",false)
+            repeat(2) { ctx.combat.updateProjectileInterception(a,scene) }
+            ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+            assertTrue(hostile.intercepted)
+            assertFalse(friendly.intercepted || plain.intercepted)
+            assertEquals(77.0,a.health)
+        }
+    }
+
+    @Test fun weaponChecksUseSourceStateAndOnlySpendRandomDrawsWhenFiring() = fixture {
+        val config = unit("flagship","isPickableStartingUnit: true") +
+            "[attack]\ncanAttack: true\ncanAttackLandUnits: if self.teamId == 0\ncanAttackFlyingUnits: if self.height > 1\n" +
+            "[turret_top]\nx: 0\ny: 0\nprojectile: bolt\ncanAttackCondition: if rnd(1,10) >= 1\n" +
+            "[projectile_bolt]\nspeed: 8\nlife: 3s\ndirectDamage: 10"
+        write("start.ini",config.replace("rnd(1,10)","self.unknownStat"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        write("start.ini",config)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions = pack().units,units = base.units.mapIndexed { i,it ->
+            it.copy(typeId="flagship",position=Position(110.0 + i * 60,210.0))
+        })
+        OfflineSandboxHost(scene).use { host ->
+            repeat(56) { host.advance(Step(it.toLong(),1.0,"sim-tick")) }
+            val ctx = host.context
+            assertEquals(80.0,ctx.units.getValue("a").health)
+            assertTrue(ctx.units.getValue("b").health!! < 80.0)
+            assertNotEquals(0L,ctx.currentStepState.modBus?.randomState ?: 0L)
+        }
+    }
+
+    @Test fun zeroCapsMultilineConditionsAndExplicitResourceLimitsStayFinite() = fixture {
+        val id = "flagship[moored]"
+        write("start.ini",unit(id,"isPickableStartingUnit: true\nmaxShield: 0\nenergyMax: 0\n@memory hold:number[]") +
+            "[hiddenAction_refresh]\nautoTrigger: if self.hp < self.maxHp\n" +
+            "setUnitMemory: hold[7]=12, hold=null\naddResources: hp=Infinity, ammo=Infinity")
+        val audit = report()
+        assertEquals(PackCompatibility.PLAYABLE_DEGRADED,audit.compatibility,audit.issues.toString())
+        assertTrue(audit.issues.any { "Infinity" in it.reason })
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions = audit.content!!.units,units = base.units.map { it.copy(typeId=id) })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            ctx.combat.applyPrimitiveDamage(ctx.units.getValue("a"),25.0,"p2",sourceId="b")
+            host.advance(Step(0,1.0,"sim-tick"))
+            val unit = ctx.units.getValue("a")
+            assertEquals(80.0,unit.health)
+            val data = ctx.currentStepState.slots.overlay(unit)!!
+            assertEquals(0.0,data.arraySize("hold"))
+            assertEquals(1e9,data.progress.ammo)
+            assertEquals(0f,unit.shield)
+            assertEquals(0f,unit.energy)
+            assertEquals(LogicType.BOOLEAN,LogicBoolean.compile("if\n(self.hp > 0)",unit.definition.customSchema).type)
+        }
+    }
+
+    @Test fun destructiveCountersStopBeforeEffectsAndOrdinaryBadMarkersRemainErrors() = fixture {
+        val target = "createMarker(x=0/0,y=0/0)"
+        val start = unit("flagship","isPickableStartingUnit: true")
+        val cannon = "[turret_side]\nx:0\ny:0\ncanShoot:false\nprojectile:plain\n" +
+            "[projectile_plain]\nlife:20\n[projectile_burst]\nspawnUnit:pod*12001\n"
+        val fire = "fireTurretXAtGround:side\nfireTurretXAtGround_withProjectile:burst\nfireTurretXAtGround_withTarget:$target"
+        val mount = "attachments_addNewUnits:pod*12001(spawnSource=$target)"
+        val test = "[hiddenAction_check]\nautoTrigger:if self.globalTeamTags(includes='guard') and self.hp>0\n"
+        write("pod.ini",unit("pod"))
+        write("start.ini",start + cannon.replace("*12001","*1") + test + fire)
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        write("start.ini",start + "[hiddenAction_plain]\nautoTrigger:if self.hp>0\n" + mount)
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        val computed = mount.replace("y=0/0","y=0/0,teamid=customTarget1.readUnitMemory('owner',type='unit').teamId")
+        write("start.ini",start + test + mount.replace("y=0/0","y=0/0,teamid=self.unknown"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        for (effect in listOf(test + mount,test + computed,cannon + test + fire)) {
+            for (enabled in listOf(false,true)) {
+                val enable = if (enabled) "[hiddenAction_arm]\nautoTriggerOnEvent:created\naddGlobalTeamTags:guard\n" else ""
+                write("start.ini",start + enable + effect)
+                val audit = report()
+                assertEquals(PackCompatibility.PLAYABLE_DEGRADED,audit.compatibility,audit.issues.toString())
+                assertTrue(audit.issues.any { it.section == "hiddenAction_check" && "abort" in it.reason })
+                val base = CombatTestContent.scenario()
+                val scene = base.copy(unitDefinitions = audit.content!!.units,units=base.units.map { it.copy(typeId="flagship") })
+                OfflineSandboxHost(scene).use { host ->
+                    fun advance() = repeat(6) { host.advance(Step(it.toLong(),1.0,"sim-tick")) }
+                    if (enabled) {
+                        val failure = assertFailsWith<IllegalStateException> { advance() }
+                        assertContains(failure.message.orEmpty(),"unsafe")
+                        assertTrue(host.context.isClosed)
+                    } else {
+                        advance()
+                        assertEquals(2,host.context.units.size)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun onlyUnreachableRunawayProjectileMayBeIsolated() = fixture {
+        val base = unit("flagship","isPickableStartingUnit: true") +
+            "[projectile_plain]\nlife:5\n[projectile_cycle]\nspawnProjectilesOnCreate:cycle*99999(recursionLimit=99999)\n"
+        for (link in listOf("[turret_a]\nprojectile:cycle","[turret_a]\nprojectile:plain\naltProjectile:cycle\naltProjectileCondition:true",
+            "[hiddenAction_call]\nfireTurretXAtGround:a\nfireTurretXAtGround_withProjectile:cycle",
+            "[projectile_child]\nspawnProjectilesOnHit:cycle")) {
+            write("start.ini",base + link)
+            assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        }
+        write("start.ini",base)
+        assertTrue(report().issues.any { it.severity==PackSeverity.WARNING && it.field=="spawnProjectilesOnCreate" })
+        assertFalse("cycle" in pack().units.getValue("flagship").projectileTable)
+    }
+
+    @Test fun conditionalProtectionIsLocalFiniteAndReplaysAcrossCheckpoints() = fixture {
+        val effect = "shield=0/0, armour += 0 / 0, hp = (0/0), maxHp=0.0/0, maxShield=0/0"
+        fun load(guard: String) = write("start.ini",unit("flagship","isPickableStartingUnit: true\nmaxShield: 15") +
+            "[hiddenAction_protect]\n$guard\nsetUnitStats: $effect")
+        load("")
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        load("autoTrigger: if self.teamId == 0\nrequireConditional: if self.hp > 10")
+        val audit = report()
+        assertEquals(PackCompatibility.PLAYABLE_DEGRADED,audit.compatibility,audit.issues.toString())
+        assertTrue(audit.issues.any { it.field == "setUnitStats" && "invulnerable" in it.reason })
+        assertFalse(audit.issues.any { "abort" in it.reason })
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions = audit.content!!.units, units = base.units.map { it.copy(typeId = "flagship") })
+        fun snapshot(ctx: SimulationContext): ByteArray = ByteArrayOutputStream().also {
+            CheckpointWriter(DataOutputStream(it)).writeWorld(ctx)
+        }.toByteArray()
+        fun hit(ctx: SimulationContext) {
+            val a = ctx.units.getValue("a")
+            val before = a.shield
+            ctx.combat.applyPrimitiveDamage(a,200.0,"p2",sourceId="b")
+            assertEquals(80.0,a.health)
+            assertEquals(before,a.shield)
+            val b = ctx.units.getValue("b")
+            ctx.combat.applyPrimitiveDamage(b,25.0,"p1",sourceId="a")
+            assertTrue(b.health!! < 80.0)
+        }
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            ctx.combat.applyPrimitiveDamage(ctx.units.getValue("a"),5.0,"p2",sourceId="b")
+            assertTrue(ctx.units.getValue("a").shield < 15f)
+        }
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val recorder = ReplayRecorder(host,ReplayIdentity("test","a".repeat(64),"map:test.map"),interval=3,seed=1L)
+            val frames = (0L..3L).map {
+                host.advance(Step(it,1.0,"sim-tick"))
+                recorder.committed()
+                snapshot(ctx)
+            }
+            val restored = CheckpointReader(DataInputStream(frames.first().inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+            try {
+                for (i in 1..3) {
+                    restored.advance(Step(i.toLong(),1.0,"sim-tick"))
+                    assertContentEquals(frames[i],snapshot(restored))
+                }
+                hit(restored)
+            } finally { restored.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape,scene.map,scene.unitDefinitions,-1L).use { driver ->
+                for (frame in frames) {
+                    driver.advance()
+                    assertContentEquals(frame,snapshot(driver.host.context))
+                }
+                hit(driver.host.context)
+            }
+            hit(ctx)
+        }
+    }
+
+    @Test fun guardedStatFaultIsReportedBeforePlayAndTerminatesOnlyWhenTriggered() = fixture {
+        fun load(prefix: String, assignment: String = "setUnitStats: maxHp=(2-2)/0") = write("start.ini",
+            unit("flagship","isPickableStartingUnit: true") + "[hiddenAction_check]\n$prefix\n$assignment")
+        load("")
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        load("autoTrigger: if self.hp > 40","setResourcesWithLogic: hp=0/0")
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        for (threshold in listOf(90,40)) {
+            load("autoTrigger: if self.hp > $threshold")
+            val audit = report()
+            assertEquals(PackCompatibility.PLAYABLE_DEGRADED,audit.compatibility,audit.issues.toString())
+            assertTrue(audit.issues.any { it.file == "start.ini" && it.section == "hiddenAction_check" &&
+                it.field == "setUnitStats" && it.reason.contains("0/0") })
+            val base = CombatTestContent.scenario()
+            val scene = base.copy(unitDefinitions = audit.content!!.units, units = base.units.map { it.copy(typeId = "flagship") })
+            val init = SimulationContext.initialize(scene)
+            val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+            try {
+                if (threshold == 90) ctx.advance(Step(0,1.0,"sim-tick")) else {
+                    val failure = assertFailsWith<IllegalStateException> { ctx.advance(Step(0,1.0,"sim-tick")) }
+                    assertContains(failure.message.orEmpty(),"0/0")
+                    assertTrue(ctx.isClosed)
+                }
+            } finally { ctx.close() }
+        }
     }
 
     @Test fun previewFailuresWithoutStartingUnitsDoNotPoisonOtherUnits() = fixture {
@@ -60,6 +380,133 @@ class NativeCompatibilityTest {
         write("start.ini", unit("flagship", "isPickableStartingUnit: true"))
         write("draft.ini", unit("draft", "showInEditor: true\nbuiltFrom_1_name: flagship").replace("radius: 7", "radius: \${0/0}"))
         assertEquals(PackCompatibility.BLOCKED_ERROR, report().compatibility)
+    }
+
+    @Test fun signedProjectilesMoveAwayWithoutSnappingToTheirTarget() = fixture {
+        val body = unit("flagship","isPickableStartingUnit:true\ntransportSlotsNeeded:-1") +
+            "[attack]\ncanAttack:true\nturretSize:-2\n[turret_left]\nx:0\ny:0\n" +
+            "[projectile_1]\nlife:8\ndirectDamage:-2\nspeed:-60\ntargetSpeed:-5\ntargetSpeedAcceleration:-1\n"
+        write("start.ini",body)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="flagship") })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val state = ctx.currentStepState
+            val target = ctx.units.getValue("b")
+            val p = target.position
+            val round = target.definition.projectileTable.getValue("1")
+            val shot = com.rustedwarfare.reforge.core.sim.runtime.MutableProjectile(
+                state.nextObjectId++,"a","b",Position(p.x-20,p.y),0.0,8.0,Position(0.0,0.0),0f,round.speed,round.directDamage,
+                acceleration=round.acceleration,damageModifiers=round.damageModifiers
+            )
+            ctx.combat.registerProjectile(shot)
+            host.advance(Step(0,1.0,"sim-tick"))
+            val moved = ctx.currentStepState.projectiles.first { it.objectId == shot.objectId }
+            assertEquals(-61.0,moved.speed)
+            assertEquals(p.x-80,moved.position.x,1e-6)
+            assertEquals(0.0,moved.height)
+        }
+        write("start.ini",body.replace("speed:-60","speed:-Infinity"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+    }
+
+    @Test fun directBuildPrecedesReverseAndRetainsAmmoCost() = fixture {
+        write("start.ini",unit("flagship","isPickableStartingUnit:true\nisBuilding:true\nnanoFactorySpeed:1")+
+            "[canBuild_a]\nname:pod,pod,\npos:1\n")
+        val body = unit("pod","price:10,ammo=2,energy=-1\nbuildSpeed:1") + "[builtFrom_a]\nname:flagship\npos:2"
+        write("pod.ini",body)
+        val option = pack().units.getValue("flagship").buildOptions.getValue("pod")
+        assertEquals(1.0,option.pos)
+        assertEquals(mapOf("credits" to 10.0,"ammo" to 2.0,"energy" to -1.0),option.price)
+        write("pod.ini",body.replace("ammo","missing"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+    }
+
+    @Test fun nativeNamesAndOptionalListsPreserveTypedGuards() = fixture {
+        val body = unit("flagship","isPickableStartingUnit: true\ntags:ship,\n@memory 1x:float\nprice:8\nbuildSpeed:1") +
+            "[attack]\nattackMovement:normal\n[projectile_delivery]\nspawnUnit:\n" +
+            "[projectile_other]\nspawnUnit:flagship(spawnChance=2,gridAlign=true)\n" +
+            "[hiddenAction_check]\nautoTriggerOnEvent:created\nalsoTriggerAction:\ntemporarilyRemoveTags:\n" +
+            "requireConditional:if self.gound and not self.underwater and not self.inwater and self.playerName!='' " +
+            "and not self.isAtTopSpeed and globalSearchForFirstUnit(withTag='ship',relation='enemy') != null\n" +
+            "setUnitMemory:1x=self.priceCredits\naddResourcesWithLogic:ammo=self.priceCredits"
+        write("start.ini",body)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="flagship") })
+        OfflineSandboxHost(scene).use { host ->
+            host.advance(Step(0,1.0,"sim-tick"))
+            val ctx = host.context
+            assertEquals(8.0,ctx.currentStepState.slots.overlay(ctx.units.getValue("a"))?.progress?.ammo)
+        }
+        write("start.ini",body.replace("self.gound","self.gorund"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+    }
+
+    @Test fun nativeDelayRingsUseBoundedFollowerIndicesAndStillRejectUnknownLeaders() = fixture {
+        val body = unit("flagship","isPickableStartingUnit:true") +
+            "[attack]\ncanAttack:true\n[turret_left]\nx:0\ny:0\nlinkDelayWithTurret:right\ndelay:3\n" +
+            "[turret_right]\nx:0\ny:0\nlinkDelayWithTurret:left\ndelay:4\n[projectile_1]\nlife:10"
+        write("start.ini",body)
+        val ring = pack().units.getValue("flagship").combat!!.weaponAssembly
+        assertContentEquals(intArrayOf(1),ring.followerIndices[0])
+        assertContentEquals(intArrayOf(0),ring.followerIndices[1])
+        write("start.ini",body.replace("WithTurret:left","WithTurret:absent"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+    }
+
+    @Test fun attachmentRewardsAndMarkerPoseSurviveCheckpoint() = fixture {
+        write("pod.ini",unit("pod"))
+        val start = unit("flagship","isPickableStartingUnit:true") +
+            "[attachment_front]\nonCreateSpawnUnitOf:pod(addResources=ammo:4)\n" +
+            "[attachment_back]\nonCreateSpawnUnitOf:pod(aggressiveTeam=true)\n" +
+            "[attachment_top]\nlockRotation:true\nonCreateSpawnUnitOf:\n" +
+            "[hiddenAction_launch]\nautoTriggerOnEvent:created\nattachments_onlyOnSlots:top\n" +
+            "attachments_addNewUnits:pod(spawnSource=createMarker(x=self.x,y=self.y,teamid=self.teamid),offsetHeight=12,offsetDir=2)"
+        write("start.ini",start.replace("ammo:4","unknown:4"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        write("start.ini",start)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="flagship") })
+        fun verify(ctx: SimulationContext) {
+            val parent = ctx.units.getValue("a")
+            fun slot(index: Int) = ctx.units.getValue(parent.attachmentIds.getValue(index))
+            assertEquals(4.0,ctx.currentStepState.slots.overlay(slot(1))?.progress?.ammo)
+            assertEquals("neutral_hostile",slot(2).ownerPlayerId)
+            assertEquals(parent.height+12,slot(3).height)
+            assertEquals(2.0,slot(3).heading-parent.heading,1e-6)
+        }
+        OfflineSandboxHost(scene).use { host ->
+            repeat(2) { host.advance(Step(it.toLong(),1.0,"sim-tick")) }
+            verify(host.context)
+            val bytes = ByteArrayOutputStream().also { CheckpointWriter(DataOutputStream(it)).writeWorld(host.context) }
+            val ctx = CheckpointReader(DataInputStream(bytes.toByteArray().inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+            try {
+                ctx.advance(Step(2,1.0,"sim-tick"))
+                verify(ctx)
+            } finally { ctx.close() }
+        }
+    }
+
+    @Test fun initialOccupantAndPassengerFallbackShareASlotWithoutLosingReferences() = fixture {
+        val body = unit("flagship","isPickableStartingUnit: true\nmaxTransportingUnits: 10001") +
+            "[attachment_front]\naddTransportedUnits: true\nkeepWaypointsNeedingMovement: true\nonCreateSpawnUnitOf: pod\n" +
+            "[placementRule_range]\nsearchDistance: Infinity\nminCount: 1\n" +
+            "[projectile_spark]\nspawnProjectilesOnEndOfLife:\n"
+        write("start.ini",body.replace("image: unit.png","image: unit.png\nimage_shadow: AUTO_ANIMATED"))
+        assertEquals(PackCompatibility.BLOCKED_ERROR,report().compatibility)
+        write("pod.ini",unit("pod"))
+        val loaded = pack()
+        val ship = loaded.units.getValue("flagship")
+        assertEquals(10001,ship.transportSettings?.capacity)
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=loaded.units,units=base.units.map { it.copy(typeId=ship.id) })
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            host.advance(Step(0,1.0,"sim-tick"))
+            val child = ctx.units.getValue(ctx.units.getValue("a").attachmentIds.getValue(1))
+            assertEquals("pod",child.typeId)
+            assertNull(child.carriedBy)
+        }
     }
 
     @Test fun emptyAndPassengerSlotsAreNotMissingUnitTypes() = fixture {
@@ -129,6 +576,8 @@ class NativeCompatibilityTest {
         assertEquals(0.0,action.buildTime)
         assertEquals(-4.0,action.spawns.single().y)
         assertNotNull(action.visible)
+        write("start.ini",declaration.replace("radius: 0","radius:-1\ndisplayRadius:-1\nisUnselectable:true\ndisableAllUnitCollisions:true"))
+        assertEquals(0.0,pack().units.getValue("flagship").displayRadius)
         for (bad in listOf("radius: -1","generation_delay: -1","maxHp: NaN")) {
             write("start.ini", declaration.replace(bad.substringBefore(':') + ": 0",bad))
             assertNull(report().content,bad)
@@ -273,6 +722,11 @@ class NativeCompatibilityTest {
         assertEquals(PackCompatibility.PLAYABLE_DEGRADED, report().compatibility)
         assertEquals(.6f, pack().units.getValue("flagship").deathSound!!.nativeChoices.single().volume)
         sound("bell.wav:0.6")
+        Files.write(resolve("bell.wav"), audio.toByteArray() + byteArrayOf(3,4))
+        assertTrue(report().issues.any { it.severity == PackSeverity.WARNING && "RIFF" in it.reason })
+        pack()
+        Files.write(resolve("bell.wav"), audio.toByteArray().dropLast(2).toByteArray())
+        assertNull(report().content)
         Files.write(resolve("bell.wav"), byteArrayOf(1))
         assertIs<ContentResult.Failure>(loaded.verifyStable())
         assertNull(report().content)

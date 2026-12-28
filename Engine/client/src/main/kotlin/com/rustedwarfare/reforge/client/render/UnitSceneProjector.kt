@@ -717,7 +717,7 @@ internal object UnitSceneProjector {
                 val forward = Math.toRadians(pose.turretHeading)
                 val side = Math.toRadians(pose.turretHeading + 90.0)
                 val px = pose.pivot.x + sin(forward) * image.offsetY + sin(side) * image.offsetX
-                val py = pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX - verticalShift
+                val py = pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX - verticalShift - image.height
                 result.add(
                     ProjectedTurret(
                         weaponName = name,
@@ -773,7 +773,7 @@ internal object UnitSceneProjector {
                     weaponName = weaponState.weaponName,
                     effectPath = path,
                     x = projection.x(weaponState.muzzle.x),
-                    y = projection.y(weaponState.muzzle.y - verticalShift),
+                    y = projection.y(weaponState.muzzle.y - verticalShift - weaponApp.height - weaponApp.barrelHeight),
                     rotation = -weaponState.turretHeading.toFloat(),
                     imageScale = weaponApp.imageScale,
                     glowScale = 0.35f + 0.65f * frac,

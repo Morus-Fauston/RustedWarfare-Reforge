@@ -204,7 +204,16 @@ data class UnitObservation(
 }
 
 /** Reuse the optional name slot so vanilla units pay no per-observation mask allocation. */
-data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float)
+sealed class ModExecutionFailure(message: String, cause: Throwable? = null) : IllegalStateException(message,cause)
+
+class ModStatFailure internal constructor(unit: String, action: String, cause: Throwable, field: String = "setUnitStats") :
+    ModExecutionFailure("Match aborted due to 0/0 in $unit [$action].$field",cause)
+
+class UnsafeModSpawn internal constructor(unit: String, action: String, field: String) :
+    ModExecutionFailure("Match aborted before unsafe mass spawn at invalid coordinates in $unit [$action].$field")
+
+data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float, val frame: Int? = null,
+    val x: Float? = null, val y: Float? = null, val dx: Float? = null, val dy: Float? = null)
 data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long,
     val decals: Map<Int, DecalSample> = emptyMap())
 

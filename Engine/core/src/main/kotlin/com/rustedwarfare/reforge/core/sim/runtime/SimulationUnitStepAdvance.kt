@@ -121,13 +121,16 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 return
             }
         }
-        val limits = if (context.currentStepState.modBus != null) context.currentStepState.slots.overlay(unit)?.stats else null
+        val overlay = if (context.currentStepState.modBus != null) context.currentStepState.slots.overlay(unit) else null
+        val limits = overlay?.stats
         val shieldBefore = unit.shield
         UnitShield.advance(unit, step.delta.toFloat())
-        limits?.maxShield?.let { cap ->
-            val regen = unit.definition.shield?.regeneration ?: 0f
-            unit.shield = (shieldBefore + regen * step.delta.toFloat()).coerceAtMost(cap.toFloat())
+        if (limits?.maxShield != null || limits?.extra?.containsKey("shieldregen") == true) {
+            val cap = limits.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f
+            val regen = limits.extra["shieldregen"]?.toFloat() ?: unit.definition.shield?.regeneration ?: 0f
+            unit.shield = (shieldBefore + regen * step.delta.toFloat()).coerceIn(0f,cap)
         }
+        if (overlay?.invulnerable == true && unit.shield < shieldBefore) unit.shield = shieldBefore
         limits?.maxHp?.let { unit.health = unit.health?.coerceAtMost(it) }
         val hBeforeBunker = unit.height
         Bunker.advanceHeight(unit, step.delta)
@@ -193,7 +196,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 unit.definition.movement.type == MovementType.AIR || unit.definition.movement.hover != null ||
                 unit.definition.groundHeight != null || unit.definition.amphibiousJet != null ||
                 unit.transportState != null)
-        val holdShowcasePose = heldByShot(unit, step.stepIndex) || unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
+        val holdShowcasePose = context.currentStepState.orderHolds(unit, currentScenario) || heldByShot(unit, step.stepIndex) || unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
         if (fourLegged && !holdShowcasePose) {
             val avoidT0 = if (trackAvoid) System.nanoTime() else 0L
             context.movementPlanning.updateUnit(
@@ -480,11 +483,16 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 )
             }
             if (!freezeVerticalPose) {
-                context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight)
+                context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight,
+                    Transport.permitsUnload(unit,context.currentStepState,currentScenario))
             }
             if (unit.definition.attachmentLayout?.generic == true) UnitAttachments.bindCargo(context.currentStepState, unit, currentScenario.map)
             if (passengersBeforeUnload != null) {
-                relocateUnloadedPassengers(passengersBeforeUnload, unit.transportState?.passengerIds.orEmpty())
+                val current = unit.transportState?.passengerIds.orEmpty()
+                if (current.size < passengersBeforeUnload.size) for (id in passengersBeforeUnload) {
+                    if (id !in current) context.currentStepState.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",context.units[id])
+                }
+                relocateUnloadedPassengers(passengersBeforeUnload, current)
             }
             if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED)) {
                 HoverMotion.advancePose(unit, step.delta)

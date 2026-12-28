@@ -653,6 +653,11 @@ class BootstrapScreen(
             avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
         val profilingMatchFrame = try {
             inGameScreen.stepSimulation(paused || saveControls.open || replayControls.open, launchCoordinator.loading, launchCoordinator.generation)
+        } catch (failure: com.rustedwarfare.reforge.core.sim.ModExecutionFailure) {
+            launchCoordinator.leaveMatch()
+            launchCoordinator.loadError = UiStrings.get(if (failure is com.rustedwarfare.reforge.core.sim.UnsafeModSpawn) "mod.unsafeSpawn" else "mod.statFault")
+            Gdx.app.error("mod", failure.message, failure)
+            return
         } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
             launchCoordinator.leaveMatch()
             launchCoordinator.loadError = UiStrings.get("replay.unavailable")

@@ -19,8 +19,11 @@ internal fun UnitDefinition.addReverseBuild(option: BuildOption): UnitDefinition
     return withProductionOptions(nextProduction, nextBuilder, buildOptions + (option.id to option))
 }
 
+internal fun UnitDefinition.withGlobalLabels(labels: Map<String,CustomResourceDefinition>) =
+    withProductionOptions(production, builder, buildOptions, labels)
+
 private fun UnitDefinition.withProductionOptions(nextProduction: ProductionProfile?, nextBuilder: BuilderProfile?,
-    options: Map<String,BuildOption>): UnitDefinition {
+    options: Map<String,BuildOption>, labels: Map<String,CustomResourceDefinition> = customSchema.global): UnitDefinition {
     return UnitDefinition(
         id = id,
         className = className,
@@ -95,10 +98,11 @@ private fun UnitDefinition.withProductionOptions(nextProduction: ProductionProfi
         buildOptions = options,
         visuals = visuals,
         modActions = modActions,
-        customSchema = CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory, customSchema.tags + initialActionTags),
+        customSchema = CustomUnitSchema(customSchema.local, labels, customSchema.memory, customSchema.tags + initialActionTags),
         imageOffsetY = imageOffsetY,
         nativeIni = nativeIni,
         resourcePrice = resourcePrice,
+        streamPrice = streamPrice,
     )
 }
 
@@ -112,7 +116,7 @@ internal fun UnitDefinition.inheritCosts(units: Map<String, UnitDefinition>): Un
         val base = buildOptions[target]
         if (base?.price != null || cost.isEmpty()) continue
         options[target] = if (base == null) BuildOption(target,0.0,null,target in construction,cost,null,null,"Locked")
-            else BuildOption(target,base.pos,base.tech,base.nano,cost,base.visible,base.locked,base.message,base.messageZh)
+            else BuildOption(target,base.pos,base.tech,base.nano,cost,base.visible,base.locked,base.message,base.messageZh,base.reward,base.alternatives)
     }
     return if (options.isEmpty()) this else withProductionOptions(production,builder,buildOptions + options)
 }
@@ -120,10 +124,12 @@ internal fun UnitDefinition.inheritCosts(units: Map<String, UnitDefinition>): Un
 internal fun ReverseBuild.applyTo(units: MutableMap<String, UnitDefinition>, aliases: Map<String, String>,
     session: ContentPackReadSession) {
     val id = CoreModCatalog.resolveUnitId(owner, units, aliases)
-        ?: reject(ContentErrorCode.BAD_REFERENCE, source, "core", "builtFrom", owner, "Unknown builder")
+    if (id == null) {
+        session.degrade(source,section,"name",line,
+            "Missing external producer $owner for $product. Only this reverse build link is inactive.")
+        return
+    }
     val builder = units.getValue(id)
-    if (product in builder.buildOptions) reject(ContentErrorCode.IDENTITY_CONFLICT, source, "core", "builtFrom", owner,
-        "Duplicate build option")
     val label = "canBuild_reverse"
     val data = UnitSourceReader.EffectiveSections(linkedMapOf(label to fields.toMutableMap().apply { put("name", product) }),
         linkedMapOf(), false, true)
@@ -132,9 +138,13 @@ internal fun ReverseBuild.applyTo(units: MutableMap<String, UnitDefinition>, ali
     val option = ContentPackReadSession.withSession(session) {
         CanBuildSectionReader.read(CoreUnitSectionReader(source, data, {}), builder.customSchema, native = true)
     }
+    if (product in builder.buildOptions) {
+        session.degrade(source,"core","builtFrom",1,"An explicit option already provides $product at $owner")
+        return
+    }
     val base = option.getValue(product)
     val cost = units.getValue(product).resourcePrice
     val effective = if (base.price != null || cost.isEmpty()) base else
-        BuildOption(product, base.pos, base.tech, base.nano, cost, base.visible, base.locked, base.message, base.messageZh)
+        BuildOption(product, base.pos, base.tech, base.nano, cost, base.visible, base.locked, base.message, base.messageZh, base.reward, base.alternatives)
     units[id] = builder.addReverseBuild(effective)
 }

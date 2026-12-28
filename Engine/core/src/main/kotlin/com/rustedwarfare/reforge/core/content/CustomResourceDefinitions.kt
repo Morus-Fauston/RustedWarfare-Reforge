@@ -36,6 +36,14 @@ class CustomUnitSchema internal constructor(
     val local: Map<String, CustomResourceDefinition> = Collections.unmodifiableMap(LinkedHashMap(local))
     val global: Map<String, CustomResourceDefinition> = Collections.unmodifiableMap(LinkedHashMap(global))
     val memory: Map<String, LogicType> = Collections.unmodifiableMap(LinkedHashMap(memory))
+
+    internal fun cellType(key: String): LogicType? {
+        if (!key.endsWith(']')) return memory[key]
+        val index = key.substringAfter('[').dropLast(1).toIntOrNull() ?: return null
+        val name = key.substringBefore('[')
+        if (index !in 0..10000 || key != "$name[$index]") return null
+        return memory["$name[]"]
+    }
     val tags: Set<String> = Collections.unmodifiableSet(LinkedHashSet(tags))
 }
 

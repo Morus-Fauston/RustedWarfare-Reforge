@@ -14,9 +14,13 @@ internal class PackAudit(paths: List<Path>) {
             empty.problem("contentPacks", "Select at least one package")
             return PackReport(emptyList(), null, empty.issues)
         }
-        for (scan in scans) {
-            when (val result = ContentLoader.inspectPack(scan)) {
-                is ContentResult.Success -> scan.pack = result.value
+        var core: Map<String,UnitDefinition> = emptyMap()
+        for (scan in scans.sortedByDescending { ContentPackReader.authored(it.input) }) {
+            when (val result = ContentLoader.inspectPack(scan,core)) {
+                is ContentResult.Success -> {
+                    scan.pack = result.value
+                    if (result.value.id == CoreModCatalog.CORE_PACK_ID) core = result.value.units
+                }
                 is ContentResult.Failure -> {
                     if (result.error !in scan.errors) scan.record(result.error)
                     scan.skipped()

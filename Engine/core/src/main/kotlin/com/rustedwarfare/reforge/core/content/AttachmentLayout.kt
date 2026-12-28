@@ -15,6 +15,8 @@ data class MountPolicy(
     val always: Boolean = false, val only: Boolean = false, val keepTeam: Boolean = false,
     val unselectable: Boolean = true, val untargetable: Boolean = false, val canAttack: Boolean = true,
     val name: String = "", val visible: Boolean = true, val height: Double = 0.0, val unloadHere: Boolean = false,
+    val keepMovement: Boolean = false, val fillVacancy: Boolean = false,
+    val hostile: Boolean = false, val grants: Map<String,Double> = emptyMap(),
 )
 
 data class AttachmentOffsetAction(val slot: Int, val x: Double, val y: Double)
@@ -141,7 +143,7 @@ internal object ModularSpiderRules {
     fun supportsChassis(unit: UnitDefinition): Boolean {
         val layout = unit.attachmentLayout ?: return false
         if (unit.attachmentModule != null || unit.building != null && !layout.generic) return false
-        if (!unit.radius.isFinite() || unit.radius <= 0.0) return false
+        if (!unit.radius.isFinite() || unit.radius < 0.0 || unit.radius == 0.0 && !(unit.nativeIni && layout.generic)) return false
         val maxHp = unit.maximumHealth
         if (maxHp == null || !maxHp.isFinite() || maxHp <= 0.0) return false
         if (layout.slots.isEmpty() || layout.slots.map { it.number }.distinct().size != layout.slots.size) return false
@@ -149,7 +151,7 @@ internal object ModularSpiderRules {
         if (layout.offsetActions.any { (name, action) ->
                 !isOffsetActionName(name) || layout.slots.none { it.number == action.slot } || !action.x.isFinite() || !action.y.isFinite()
             }) return false
-        if (unit.shield?.isValid() == false || unit.mech?.isValid() == false) return false
+        if (unit.shield?.isValid(unit.nativeIni) == false || unit.mech?.isValid(unit.nativeIni) == false) return false
         return true
     }
 
@@ -190,9 +192,9 @@ internal object ModularSpiderRules {
     data class Reference(val section: String, val field: String, val target: String)
 
     private fun validMount(id: String, units: Map<String, UnitDefinition>, ancestors: Set<String>, budget: IntArray): Boolean {
-        if (id in ancestors || ancestors.size > 10 || --budget[0] < 0) return false
+        if (id in ancestors || ancestors.size > (if (units[id]?.nativeIni == true) 64 else 10) || --budget[0] < 0) return false
         val unit = units[id] ?: return false
-        if (unit.maximumHealth == null || unit.attachmentModule != null || unit.building != null) return false
+        if (unit.maximumHealth == null || unit.attachmentModule != null || unit.building != null && !unit.nativeIni) return false
         return unit.attachmentLayout?.slots.orEmpty().all {
             it.policy?.transported == true || it.initialTypeId.equals("NONE", true) || validMount(it.initialTypeId, units, ancestors + id, budget)
         }

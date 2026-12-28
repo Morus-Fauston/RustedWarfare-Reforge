@@ -17,9 +17,26 @@ import java.nio.file.Path
  * - Top-level exit still performs one fresh, uncached [LoadedContentPack.verifyStable] /
  *   [LoadedContentSet.verifyStable] TOCTOU pass over all captured sources.
  */
-internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
+internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null,
+    val enabledCore: Map<String, UnitDefinition> = emptyMap(),
+) : (Path) -> Unit {
     var nativeMod = false
+    val buildingTypes = mutableSetOf<String>()
     var currentDeclaration: Path? = null
+
+    fun noteGuardedStat(section: String, protection: Boolean = false) =
+        noteTranslation(section,"setUnitStats",if (protection)
+            "Conditional 0/0 health, shield, limits and armour combination makes this instance invulnerable when triggered."
+        else "Conditional stat assignment can evaluate 0/0. Executing it will abort the match.")
+
+    fun noteTranslation(section: String, key: String, message: String) {
+        val source = checkNotNull(currentDeclaration)
+        val origin = effective[source]?.origins?.get(section to key)
+        val path = origin?.path ?: source
+        val group = origin?.section ?: section
+        val field = origin?.field ?: key
+        degrade(path,group,field,nativeIni.lineOf(path,group,field),message)
+    }
 
     fun noteBoundedDivision(source: String) {
         val path = currentDeclaration ?: return
@@ -152,7 +169,7 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
         val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = nativeMod)
         val extension = normalized.fileName.toString().substringAfterLast('.').lowercase()
         // Native mods may use a PNG suffix for a JPEG. The runtime decodes by signature.
-        if (decoded.trailer > 0) degrade(normalized, "graphics", "image", 1, "Ignored ${decoded.trailer} bytes after PNG IEND")
+        if (decoded.trailer > 0) degrade(normalized, "graphics", "image", 1, "Ignored ${decoded.trailer} bytes after ${if (decoded.jpegChannels > 0) "JPEG EOI" else "PNG IEND"}")
         require(nativeMod || (decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) {
             "Image type mismatch"
         }

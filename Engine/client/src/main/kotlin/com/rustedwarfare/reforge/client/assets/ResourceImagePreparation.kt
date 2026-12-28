@@ -24,10 +24,12 @@ object ResourceImagePreparation {
                 else PngImages.inspect(bytes, allowRgb = true)
             }
             val count = bindings[id]?.totalFrames ?: 1
-            require(dimensions.width % count == 0) { "RESOURCE_PACK_BINDING_INVALID: $id / $path: Invalid base frames" }
+            val native = path in nativeSources || PngImages.sharedDimensions(path) != null
+            require(native || dimensions.width % count == 0) { "RESOURCE_PACK_BINDING_INVALID: $id / $path: Invalid base frames" }
+            val sampledWidth = (dimensions.width / count).coerceAtLeast(1) * count
             val logical = bindings[id]?.logicalSize
-            PreparedResourceImage(path, ResourceImageDeclaration(path.fileName.toString(), logical?.width ?: dimensions.width / count,
-                logical?.height ?: dimensions.height, count), dimensions.width, dimensions.height)
+            PreparedResourceImage(path, ResourceImageDeclaration(path.fileName.toString(), logical?.width ?: (dimensions.width / count).coerceAtLeast(1),
+                logical?.height ?: dimensions.height, count), sampledWidth, dimensions.height)
         }
         prepared.verify()
         return ResourceImageLayer(metadata, images, prepared.identity)

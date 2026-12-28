@@ -22,8 +22,11 @@ internal fun visualSample(state: StepState, input: Scenario, unit: MutableUnit, 
                     require(number.isFinite())
                     return number.coerceIn(-1e6, 1e6).toFloat()
                 }
+                fun offset(key: String) = if (key in layer.expressions) value(key,0f) else null
                 val sample = DecalSample(value("imageScale",layer.scale), value("imageScaleX",layer.scaleX),
-                    value("imageScaleY",layer.scaleY), value("alpha",layer.alpha).coerceIn(0f,1f))
+                    value("imageScaleY",layer.scaleY), value("alpha",layer.alpha).coerceIn(0f,1f),
+                    if ("frame" in layer.expressions) value("frame",0f).toInt().coerceAtLeast(0) else null,
+                    offset("xOffsetRelative"),offset("yOffsetRelative"),offset("xOffsetAbsolute"),offset("yOffsetAbsolute"))
                 if (samples == null) samples = mutableMapOf()
                 samples[index] = sample
             }

@@ -229,9 +229,11 @@ internal object OrdinaryWeapon {
             if (abs(residual) < .01) state.idleReached = true
         }
         if (state.idleTimer > profile.delay) {
-            state.idleTimer = -sample(seed, frame, objectId, unit, 0, 0, profile.randomDelayExclusive, state).toFloat()
+            state.idleTimer = -sample(seed, frame, objectId, unit, 0, 0, maxOf(1, profile.randomDelayExclusive), state).toFloat()
             state.idleDirection = -state.idleDirection
-            state.idleOffset = profile.angle * state.idleDirection
+            val extra = if (profile.randomAngle == 0.0) 0.0 else
+                profile.randomAngle * sample(seed, frame, objectId, unit, 13, 0, 10001, state) / 10000
+            state.idleOffset = (profile.angle + extra) * state.idleDirection
             state.idleReached = false
         }
     }
@@ -263,7 +265,7 @@ internal object OrdinaryWeapon {
             // A positive subnormal speed can have a squared step of zero. The ordinary hit
             // cache is already zero here; never normalize the zero vector by dividing by zero.
             projectile.position = destination
-        } else if (distanceSquared < step * step) {
+        } else if (step > 0 && distanceSquared < step * step) {
             projectile.position = destination
             distanceSquared = 0.0
         } else {
@@ -275,7 +277,7 @@ internal object OrdinaryWeapon {
         require(heightDifference.isFinite()) { "Projectile height geometry must remain finite" }
         val heightStep = if (heightDifference != 0.0 && distanceSquared > .1)
             minOf(abs(heightDifference) / sqrt(distanceSquared) * step, step) else step
-        projectile.height = approach(projectile.height, target.height, heightStep)
+        if (heightStep > 0) projectile.height = approach(projectile.height, target.height, heightStep)
         projectile.acceleration?.let { profile ->
             val amount = profile.acceleration * delta
             require(amount.isFinite()) { "Projectile acceleration step must remain finite" }

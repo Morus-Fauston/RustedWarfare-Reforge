@@ -16,7 +16,7 @@ internal fun isolateMissingTargets(
         else consumers.getOrPut(to) { linkedSetOf() } += from
     }
     for ((id, unit) in units) {
-        unit.buildOptions.keys.forEach { link(id,it) }
+        unit.buildOptions.keys.forEach { if (!unit.nativeIni || it !in nativeCommands) link(id,it) }
         unit.production?.unitTypeIds?.forEach { link(id,it) }
         unit.builder?.buildingTypeIds?.forEach { link(id,it) }
         unit.attachmentLayout?.slots?.forEach { slot ->
@@ -24,8 +24,12 @@ internal fun isolateMissingTargets(
                 link(id,slot.initialTypeId)
         }
         unit.transportSettings?.cargo?.values?.forEach { loads -> loads.forEach { link(id,it.name) } }
+        for (shot in unit.projectileTable.values)
+            shot.damageModifiers.effects?.spawns?.units?.forEach { link(id,it.type) }
         unit.rules?.deathSpawns?.forEach { link(id,it.type) }
         unit.modActions?.actions?.values?.forEach { action ->
+            action.placement?.let { link(id,it) }
+            action.waypoint?.type?.let { link(id,it) }
             action.temporary?.let { link(id,it) }
             action.convert?.let { link(id,it) }
             action.mounts?.add?.forEach { link(id,it.type) }
@@ -35,7 +39,6 @@ internal fun isolateMissingTargets(
     for (pack in packs) for (build in pack.reverseBuilds) {
         val owner = CoreModCatalog.resolveUnitId(build.owner, units, aliases)
         if (owner != null) link(owner, build.product)
-        else if (build.owner.lowercase() !in roots) missing[build.product] = build.owner
     }
     if (missing.isEmpty()) return packs
     val queue = ArrayDeque(missing.keys)

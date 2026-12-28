@@ -34,6 +34,148 @@ class ModActionTest {
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
 
+    @Test fun savedMarkerRetainsAbsoluteCoordinatesAndDrivesWaypoints() {
+        val scenario = scene("action_store" to mapOf("setUnitMemory" to "buddy=createMarker(x=self.x+30,y=self.y,height=4,dir=90)"),
+            "action_walk" to mapOf("setUnitMemory" to "n=distanceBetween(self,memory.buddy)+memory.buddy.height",
+                "addWaypoint_type" to "move","addWaypoint_target_fromReference" to "memory.buddy.getOffsetAbsolute(10,20)"))
+        run(scenario) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("save","p1","a","store",ctx.world)))
+            ctx.tick(0)
+            restored(ctx) { other ->
+                val old = other.units.getValue("a").position
+                assertIs<ActionResult.Accepted>(other.submit(UnitAction("walk","p1","a","walk",other.world)))
+                other.tick(1)
+                assertEquals(34.0,other.n())
+                assertEquals(Position(old.x+40,old.y+20),other.units.getValue("a").headTask?.target)
+            }
+        }
+    }
+
+    @Test fun spawningUsesSharedLimitAndOneShotRewards() {
+        val scenario = scene("hiddenAction_first" to mapOf("autoTriggerOnEvent" to "created",
+            "autoTriggerOnEventRecursionLimit" to "0",
+            "spawnUnits" to "c_tank*2(offsetX=42,offsetHeight=12,maxSpawnLimit=1,addResources=ammo=4),c_tank(maxSpawnLimit=1)"))
+        run(scenario) { ctx ->
+            ctx.tick(0)
+            val births = ctx.units.values.filter { it.unitId.startsWith("mod/") }
+            assertEquals(2,births.size)
+            for (unit in births) {
+                assertEquals(12.0,unit.height)
+                assertEquals(4.0,ctx.currentStepState.balance(unit,"ammo"))
+            }
+        }
+    }
+
+    @Test fun extendedStatsKeepTheirEffectiveLimitsAfterRestoration() {
+        val input = scene("action_set" to mapOf("setUnitStats" to
+            "maxTurnSpeed=1, nanoFactorySpeed=2, nanoRange=142, mass=15, hp=150, selfRegenRate=3, " +
+            "maxEnergy=40, energy=19, maxShield=60, shield=10, shieldRegen=2"),
+            "action_check" to mapOf("setUnitMemory" to "n=self.maxEnergy+1"))
+        run(input) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("set","p1","a","set",ctx.world)))
+            ctx.tick(0)
+            restored(ctx) { other ->
+                assertIs<ActionResult.Accepted>(other.submit(UnitAction("check","p1","a","check",other.world)))
+                other.tick(1)
+                val unit = other.units.getValue("a")
+                assertEquals(153.0,unit.health)
+                assertEquals(19f,unit.energy)
+                assertEquals(12f,unit.shield)
+                assertEquals(41.0,other.n())
+            }
+        }
+    }
+
+    @Test fun indexedMemoryCompactsInNumericalOrderAndSurvivesRebinding() {
+        val fields = schema.memory + mapOf("cargo[]" to LogicType.UNIT,"weights[]" to LogicType.NUMBER,
+            "flags[]" to LogicType.BOOLEAN)
+        val bank = CustomUnitSchema(memory=fields)
+        val base = CombatTestContent.scenario()
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val controls = ModActionContentReader.compile(bank,mapOf(
+            "action_store" to mapOf("setUnitMemory" to "weights[10]=9,weights[2]=7,cargo[3]=self,flags[5]=true",
+                "shrinkArrays" to "weights,cargo,flags"),
+            "action_read" to mapOf("requireConditional" to "if memory.flags[0] and memory.cargo[0] == self",
+                "setUnitMemory" to "n=memory.weights[0]*10+memory.weights[1],x=memory.weights.size")))
+        val type = UnitDefinition(stock.id,stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),combat=stock.combat,
+            durability=stock.durability,mass=stock.mass,customSchema=bank,modActions=controls)
+        run(base.copy(unitDefinitions=mapOf(stock.id to type))) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("one","p1","a","store",ctx.world)))
+            ctx.tick(0)
+            restored(ctx) { next ->
+                assertIs<ActionResult.Accepted>(next.submit(UnitAction("two","p1","a","read",next.world)))
+                next.tick(1)
+                assertEquals(79.0,next.n())
+                assertEquals(UnitMemory.Number(2.0),next.data().memory["x"])
+            }
+        }
+    }
+
+    @Test fun mapSpawnAndCompletionRespectOwnershipAndDeathHooks() {
+        val base = CombatTestContent.scenario()
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val rules = ModRules(construction=ConstructionRules(die=true,spawn="mapcenter_asneutral"))
+        val type = UnitDefinition("seed",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability=stock.durability,mass=stock.mass,
+            modActions=ModActionSet(emptyMap(),rules))
+        run(base.copy(unitDefinitions=base.unitDefinitions + (type.id to type))) { ctx ->
+            val seed = ctx.units.values.single { it.typeId == type.id }
+            assertEquals("neutral_passive",seed.ownerPlayerId)
+            ctx.tick(0)
+            assertFalse(ctx.units[seed.unitId]?.alive == true)
+        }
+    }
+
+    @Test fun randomWaypointsSelectOnlyMatchingUnitsAndDispatchTheCorrectBranch() {
+        val spec = mapOf("addWaypoint_type" to "move", "addWaypoint_target_randomUnit_team" to "enemy",
+            "addWaypoint_target_randomUnit_tagged" to "base", "addWaypoint_target_randomUnit_maxRange" to "10000",
+            "addWaypoint_target_mapMustBeReachable" to "true", "addWaypoint_unitType" to "c_tank",
+            "addWaypoint_triggerActionIfMatched" to "yes", "addWaypoint_triggerActionIfFailed" to "no")
+        val input = scene("action_go" to spec, "action_miss" to (spec + ("addWaypoint_target_randomUnit_maxRange" to "1")),
+            "hiddenAction_yes" to mapOf("setCustomTarget2" to "thisActionTarget","setUnitMemory" to "n=1"),
+            "hiddenAction_no" to mapOf("setUnitMemory" to "n=2"))
+        run(input) { ctx ->
+            for ((index,id) in listOf("go","miss").withIndex()) {
+                assertIs<ActionResult.Accepted>(ctx.submit(UnitAction(id,"p1","a",id,ctx.world)))
+                ctx.tick(index)
+                assertEquals(index+1.0,ctx.n())
+                assertEquals("b", ctx.data().customTarget2?.id)
+            }
+            assertNotEquals(0L,ctx.currentStepState.modBus!!.randomState)
+        }
+    }
+
+    @Test fun namedCooldownGroupsAndQueueStartAreAppliedOnce() {
+        val input = scene(
+            "action_order" to mapOf("buildSpeed" to "0.5","whenBuilding_triggerAction" to "ping",
+                "whenBuilding_cannotMove" to "true","addActionCooldownFor" to "5","addActionCooldownApplyToActions" to "pulse",
+                "resetToDefaultTags" to "true","setCustomTarget1" to "self","alsoTriggerOrQueueActionWithTarget" to "self",
+                "alsoTriggerAction" to "mark"),
+            "hiddenAction_ping" to mapOf("setUnitMemory" to "n=memory.n+1","temporarilyAddTags" to "busy"),
+            "hiddenAction_mark" to mapOf("setCustomTarget2" to "customTarget1"),
+            "action_a" to mapOf("id" to "pulse","addResources" to "ammo=1"),
+            "action_b" to mapOf("id" to "pulse","addResources" to "ammo=2"))
+        run(input) { ctx ->
+            fun request(id: String) = ctx.submit(UnitAction(id,"p1","a",id,ctx.world))
+            assertIs<ActionResult.Accepted>(request("order"))
+            ctx.tick(0)
+            assertEquals(1.0,ctx.n())
+            assertTrue("busy" in ctx.data().tags)
+            restored(ctx) { other ->
+                other.tick(1)
+                assertEquals(1.0,other.n())
+                assertFalse("busy" in other.data().tags)
+                assertNotNull(other.data().customTarget2)
+                assertEquals(other.data().customTarget1, other.data().customTarget2)
+            }
+            ctx.tick(1)
+            for (id in listOf("a","b")) assertIs<ActionResult.Rejected>(request(id))
+            for (i in 2..6) ctx.tick(i)
+            assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("second","p1","a","a",ctx.world)))
+        }
+    }
+
     @Test fun controlActionsRevokeThePreviousOwner() {
         val seats = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
         for ((flag,owner) in listOf("switchToAggressiveTeam" to seats.HOSTILE_ID,"switchToNeutralTeam" to seats.PASSIVE_ID))
@@ -148,7 +290,18 @@ class ModActionTest {
     @Test fun freshReplayAndRestoredWorldMatchEveryTickWithOutstandingOrders() {
         val scene = scene("action_start" to mapOf("autoTriggerOnEvent" to "created", "alsoQueueAction" to "job",
             "addGlobalTeamTags" to "ready", "spawnUnits" to "c_tank(spawnChance=0)"),
-            "hiddenAction_job" to mapOf("buildSpeed" to "0.2", "setUnitMemory" to "x=memory.x+3"),
+            "hiddenAction_job" to mapOf("buildSpeed" to "0.2", "setUnitMemory" to "x=memory.x+3",
+                "whenBuilding_cannotMove" to "true","whenBuilding_triggerAction" to "prepare",
+                "addActionCooldownFor" to "20","addActionCooldownApplyToActions" to "pulse",
+                "resetToDefaultTags" to "true","offsetSelfAbsolute" to "3,4","alsoTriggerAction" to "move"),
+            "action_ping" to mapOf("id" to "pulse","addResources" to "ammo=1"),
+            "hiddenAction_prepare" to mapOf("temporarilyAddTags" to "preparing"),
+            "hiddenAction_move" to mapOf("addWaypoint_type" to "move","addWaypoint_unitType" to "c_tank",
+                "addWaypoint_target_randomUnit_team" to "enemy","addWaypoint_target_randomUnit_tagged" to "base",
+                "addWaypoint_target_randomUnit_maxRange" to "10000","addWaypoint_target_mapMustBeReachable" to "true",
+                "addWaypoint_triggerActionIfMatched" to "mark","addWaypoint_triggerActionIfFailed" to "miss"),
+            "hiddenAction_mark" to mapOf("setCustomTarget2" to "thisActionTarget"),
+            "hiddenAction_miss" to mapOf("setUnitMemory" to "x=-1"),
             "action_periodic" to mapOf("autoTrigger" to "true", "addActionCooldownTime" to "4",
                 "setUnitMemory" to "n=memory.n+1"))
         fun bytes(ctx: SimulationContext): ByteArray {
@@ -164,6 +317,11 @@ class ModActionTest {
                 bytes(host.context)
             }
             assertEquals(UnitMemory.Number(3.0), host.context.data().memory["x"])
+            assertEquals("b",host.context.data().customTarget2?.id)
+            assertFalse("preparing" in host.context.data().tags)
+            val state = host.context.currentStepState
+            val actor = state.modBus!!.actors.getValue(state.units.getValue("a").worldId to "a")
+            assertTrue("ping" in actor.cooldown)
             val restored = CheckpointReader(DataInputStream(reference[1].inputStream())).readWorld(scene.map, scene.unitDefinitions)
             try {
                 assertTrue("ready" in restored.context.currentStepState.modBus!!.teamTags.getValue("p1"))
@@ -264,7 +422,8 @@ class ModActionTest {
     }
 
     @Test fun builtInPackDoesNotAllocateActionTables() {
-        val definitions = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value.units
+        val loaded = ContentLoader.loadBuiltInCorePack()
+        val definitions = assertIs<ContentResult.Success<LoadedContentPack>>(loaded,(loaded as? ContentResult.Failure)?.toString()).value.units
         assertEquals(115, definitions.size)
         for (def in definitions.values) assertNull(def.modActions, def.id)
     }

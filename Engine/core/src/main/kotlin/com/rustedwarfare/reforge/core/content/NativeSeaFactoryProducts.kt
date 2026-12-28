@@ -9,6 +9,9 @@ internal object NativeSeaFactoryProducts {
 
     fun accepts(tier: Int, product: UnitDefinition): Boolean {
         val build = product.build ?: return false
+        if (product.nativeIni)
+            return product.building == null && product.movement.moveSpeed.isFinite() && product.movement.moveSpeed >= 0.0 &&
+                build.price >= 0L && build.rate.isFinite() && build.rate > 0f
         // The current native transport profile is shared by all Nautilus forms.
         // A native sea factory produces its submerged WATER form.
         if (product.transport == TransportProfile.NAUTILUS_SUBMERGED && product.movement.type != MovementType.WATER) return false

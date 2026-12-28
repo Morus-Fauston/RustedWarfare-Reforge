@@ -17,10 +17,10 @@ internal object WeaponEnergy {
     fun advance(unit: MutableUnit, delta: Double) {
         val profile = unit.definition.energy ?: return
         val rate = if (unit.energyRecharging) profile.rechargingRegeneration else profile.regeneration
-        if (unit.energy < profile.maximum || rate < 0f) unit.energy += rate * delta.toFloat()
+        if (unit.energy < unit.energyLimit || rate < 0f) unit.energy += rate * delta.toFloat()
         require(unit.energy.isFinite()) { "Weapon energy must remain finite" }
-        if (unit.energy >= profile.maximum) {
-            unit.energy = profile.maximum
+        if (unit.energy >= unit.energyLimit) {
+            unit.energy = unit.energyLimit
             unit.energyRecharging = false
         }
         if (unit.energy < 0f) unit.energy = 0f

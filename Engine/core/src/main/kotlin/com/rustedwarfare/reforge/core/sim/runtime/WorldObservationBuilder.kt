@@ -732,7 +732,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 },
                 shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
                     else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
-                energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
+                energy = unit.energyLimit.takeIf { it > 0f }?.let { EnergyObservation(unit.energy, it, unit.energyRecharging) },
                 unitActions = UnitAttachments.menu(unitState, currentScenario, unit, unitState.modMenu(unit, currentScenario, attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
                     ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime))),
@@ -756,7 +756,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 ) else null,
                 amphibiousJet = AmphibiousJetMotion.observation(unit, unitMap),
                 carriedBy = unit.carriedBy,
-                transport = Transport.observe(unit, unitState.units),
+                transport = Transport.observe(unit, unitState.units,Transport.permitsUnload(unit,unitState,if (unitMap === currentScenario.map || unit.definition.transportSettings?.conditions == null) currentScenario else currentScenario.copy(map=unitMap))),
                 transportExit = unit.transportExit,
                 alive = unit.alive,
                 attackTargetId = when (unit.tasks.firstOrNull()?.kind) {

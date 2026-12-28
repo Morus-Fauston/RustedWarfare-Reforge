@@ -87,7 +87,9 @@ class UnitDefinition(
     val imageOffsetY: Double = 0.0,
     internal val nativeIni: Boolean = false,
     resourcePrice: Map<String, Double> = emptyMap(),
+    streamPrice: Map<String, Double> = emptyMap(),
 ) {
+    internal val streamPrice = if (streamPrice.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(streamPrice))
     internal val resourcePrice = if (resourcePrice.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(resourcePrice))
     // Action hosts seed mutable tags at registration. All tag readers then see removals
     // through the same sparse overlay, including proximity and team-count filters.
@@ -380,16 +382,22 @@ enum class TransportProfile { NATIVE_HOVERCRAFT, NATIVE_DROPSHIP, NAUTILUS_SUBME
 
 enum class TransportUnloadTerrain { LAND, LIQUID, EITHER, NEVER }
 
+class TransportConditions internal constructor(internal val unload: LogicNode?, internal val kill: LogicNode?)
+
+internal val nativeCommands = setOf("repair","reclaim","setRally")
+
+data class CargoLoad(val name: String, val count: Int, val setFlags: Int = 0, val ammo: Double = 0.0)
+
 data class TransportSettings(val capacity: Int, val passengerMovement: MovementType,
     val unloadTerrain: TransportUnloadTerrain, val unloadTicks: Int,
     val native: Boolean = false, val option: Boolean = true, val single: Boolean = false,
     val kill: Boolean = true, val blockAirWater: Boolean = true, val movements: Set<MovementType> = emptySet(),
-    val tags: Set<String> = emptySet(), val cargo: Map<String, List<SplitShot>> = emptyMap(),
+    val tags: Set<String> = emptySet(), val cargo: Map<String, List<CargoLoad>> = emptyMap(),
     val blockCarriers: Boolean = true, val keepCargoTeam: Boolean = false,
     val heal: Double = 0.0, val keepWaypoints: Boolean = false, val neutralAny: Boolean = false,
-    val takeTeam: Boolean = false, val revert: Boolean = false,
+    val takeTeam: Boolean = false, val revert: Boolean = false, val conditions: TransportConditions? = null,
 ) {
-    internal fun isValid() = capacity in 1..1000 && passengerMovement != MovementType.NONE && unloadTicks in 1..36000
+    internal fun isValid() = (capacity in 1..1000 || native && capacity >= 0) && passengerMovement != MovementType.NONE && unloadTicks in 1..36000
 }
 
 /** Native work capability, independent of the ordinary builder's construction menu. */
@@ -402,9 +410,9 @@ data class AuthoredMaintenance(val canRepairUnits: Boolean, val canRepairBuildin
     val repairTags: Set<String> = emptySet(), val reclaimTags: Set<String> = emptySet()) {
     internal fun range(reclaim: Boolean, reach: Double, normal: Double): Double =
         if (if (reclaim) nearReclaim else nearRepair)
-            ((if (reclaim) reclaimRange else repairRange) ?: 5.0) + reach
+            maxOf(0.0, ((if (reclaim) reclaimRange else repairRange) ?: 5.0) + reach)
         else (if (reclaim) reclaimRange else repairRange) ?: normal
-    internal fun isValid(): Boolean = (canRepairUnits || canRepairBuildings || canReclaim) &&
+    internal fun isValid(native: Boolean = false): Boolean = (native || canRepairUnits || canRepairBuildings || canReclaim) &&
         (!autoRepair || canRepairUnits || canRepairBuildings)
 
     fun canRepair(target: UnitDefinition): Boolean = if (target.building == null) canRepairUnits else canRepairBuildings
@@ -501,6 +509,7 @@ data class MovementProfile(
     val hardCoreShape: HardCoreShapeMode? = null,
     val joinsGroup: Boolean = true, val ignoreMoves: Boolean = false,
     val unselectable: Boolean = false, val untargetable: Boolean = false,
+    val reverseThrust: Boolean = false,
 ) {
     /** Four-stage linear throttle & remaining-arc braking (SPEC §4.2.1): enabled for explicit flags and non-in-place turners. */
     val effectiveLinearThrottle: Boolean
@@ -604,15 +613,16 @@ internal enum class SubmersibleLocomotion(
 
 data class HoverProfile(val targetHeight: Double = 4.0, val heightDrift: Double = 1.5,
     val phaseSpeed: Double = 3.0, val heightChangeRate: Double = .1) {
-    fun isValid(): Boolean = listOf(targetHeight, heightDrift, phaseSpeed, heightChangeRate).all { it.isFinite() && it >= 0.0 } &&
-        targetHeight >= heightDrift && (targetHeight + heightDrift).isFinite()
+    fun isValid(native: Boolean = false): Boolean = targetHeight.isFinite() &&
+        listOf(heightDrift, phaseSpeed, heightChangeRate).all { it.isFinite() && it >= 0.0 } &&
+        (native || targetHeight >= heightDrift) && (targetHeight + heightDrift).isFinite()
 }
 
 data class FlightProfile(val targetHeight: Double, val heightDrift: Double,
     val heightChangeRate: Double, val startingHeightOffset: Double, val landWhenStationary: Boolean = false,
     val slowDeathFall: Boolean = false) {
-    fun isValid(): Boolean = listOf(targetHeight, heightDrift, heightChangeRate, startingHeightOffset).all { it.isFinite() } &&
-        targetHeight >= 0.0 && heightDrift >= 0.0 && startingHeightOffset >= 0.0 &&
+    fun isValid(native: Boolean = false): Boolean = listOf(targetHeight, heightDrift, heightChangeRate, startingHeightOffset).all { it.isFinite() } &&
+        (native || targetHeight >= 0.0 && startingHeightOffset >= 0.0) && heightDrift >= 0.0 &&
         (targetHeight + heightDrift).isFinite() && (heightChangeRate == -1.0 || heightChangeRate >= 0.0)
 }
 
@@ -652,7 +662,7 @@ data class ShieldProfile(
     val startAtZero: Boolean = false,
     val directional: Boolean = false,
 ) {
-    fun isValid(): Boolean = maximum.isFinite() && maximum > 0f && regeneration.isFinite() && regeneration >= 0f
+    fun isValid(drain: Boolean = false): Boolean = maximum.isFinite() && maximum > 0f && regeneration.isFinite() && (drain || regeneration >= 0f)
 }
 
 /** Weapon energy is separate from the point-defense module's different exhaustion rule. */
@@ -708,7 +718,7 @@ val UnitDefinition.isDeployableBuildingForm: Boolean
 
 /** Cost and rate after an authorized construction action has selected the target. */
 val UnitDefinition.siteConstruction: ConstructionProfile?
-    get() = construction ?: build?.takeIf { building == null && movement.type != MovementType.NONE }
+    get() = construction ?: build?.takeIf { building == null && (nativeIni || movement.type != MovementType.NONE) }
         ?.let { ConstructionProfile(it.price, it.rate) }
 
 fun UnitDefinition.canConstruct(target: UnitDefinition): Boolean {
@@ -725,6 +735,7 @@ enum class FactoryExitProfile { NATIVE_LAND, CUSTOM_MECH, NATIVE_AIR, NATIVE_SEA
 
 /** Orthogonal air-factory product admission across authored and native flight/transport/recon capabilities. */
 internal fun acceptsNativeAirProduct(product: UnitDefinition): Boolean {
+    if (product.nativeIni) return product.building == null && product.build != null
     if (BomberRules.supports(product)) return true
     if (product.movement.type != MovementType.AIR) return false
     return product.transport == TransportProfile.NATIVE_DROPSHIP ||
@@ -772,9 +783,12 @@ class UpgradeProfile(actions: List<UpgradeActionProfile>) {
 data class PointDefenseProfile(val range: Double = 160.0, val muzzleOffsetX: Double = 0.0,
     val muzzleOffsetY: Double = -13.0, val recharge: Float = .0004f, val cost: Float = .11f,
     val initialEnergy: Float = 1f, val attachedBarrel: Double? = null, val authored: Boolean = false,
-    val fireSound: FireSoundProfile? = null, val energyUsage: Float = 0f) {
+    val fireSound: FireSoundProfile? = null, val energyUsage: Float = 0f,
+    val battery: DefenseBattery? = null) {
     fun muzzle(position: Position, heading: Double): Position {
         val offset = attachedBarrel?.let { ScreenPlane.displacement(heading, it) } ?: Position(muzzleOffsetX, muzzleOffsetY)
         return Position(position.x + offset.x, position.y + offset.y)
     }
 }
+
+class DefenseBattery internal constructor(internal val mounts: List<Pair<PointDefenseProfile, LogicNode?>>)

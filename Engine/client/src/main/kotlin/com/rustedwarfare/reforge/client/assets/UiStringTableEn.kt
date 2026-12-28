@@ -178,6 +178,8 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "replay.export" to "Export ZIP",
     "replay.exported" to "Diagnostics saved",
     "replay.copied" to "ZIP path copied",
+    "mod.unsafeSpawn" to "Match stopped. A mass spawn at invalid coordinates was prevented.",
+    "mod.statFault" to "Match stopped. A mod evaluated 0/0 in an action or its trigger.",
     "replay.unavailable" to "Replay unavailable. Check map, packs and version.",
     "sandbox.enterFree" to "Enter Free Sandbox",
     "sandbox.loadScene" to "Load Test Scene",

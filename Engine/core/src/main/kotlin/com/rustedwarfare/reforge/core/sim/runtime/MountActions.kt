@@ -8,7 +8,7 @@ import com.rustedwarfare.reforge.core.sim.units.UnitAttachments
 
 internal object MountActions {
     fun apply(state: StepState, input: Scenario, unit: MutableUnit, change: MountChange,
-              reserve: (Int) -> Boolean, destroy: (MutableUnit) -> Unit, add: (MutableUnit,String,Double) -> Unit) {
+              resolve: (LogicNode) -> UnitMarker?, reserve: (Int) -> Boolean, destroy: (MutableUnit) -> Unit, add: (MutableUnit,String,Double) -> Unit) {
         if (change.detach) UnitAttachments.disconnect(state,unit)
         val layout = unit.definition.attachmentLayout
         if (layout?.generic == true) {
@@ -35,6 +35,8 @@ internal object MountActions {
             var budget = 256
             outer@ for (item in change.add) for (index in 0 until item.count) {
                 if (!free.hasNext()) break@outer
+                val origin = if (item.origin == null) null else resolve(item.origin) ?: continue
+                val owner = if (item.hostile) "neutral_hostile" else origin?.owner?.takeUnless { it == unit.ownerPlayerId }
                 val size = ModularSpiderRules.spawnSize(item.type,input.unitDefinitions) ?: break@outer
                 if (size > budget || !reserve(size)) break@outer
                 budget -= size
@@ -43,7 +45,8 @@ internal object MountActions {
                     Transport.releaseNow(state,unit,previous,input.map,discard=true)
                     destroy(previous)
                 }
-                val child = UnitRegistration.attached(state,input,unit,slot,item.type)
+                val child = UnitRegistration.attached(state,input,unit,slot,item.type,owner,
+                    item.height + (origin?.height ?: 0.0),item.direction + (origin?.heading ?: 0.0))
                 if (slot.policy?.keepTeam == true) child.attachment = child.attachment?.copy(keptOwner=child.ownerPlayerId)
                 unit.attachmentIds = unit.attachmentIds + (slot.number to child.unitId)
                 UnitAttachments.synchronize(unit,child,slot,input.map)

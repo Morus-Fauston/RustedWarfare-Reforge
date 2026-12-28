@@ -81,16 +81,20 @@ internal object UnitRegistration {
         parent: MutableUnit,
         slot: AttachmentSlotDefinition,
         initialTypeIdOverride: String = slot.initialTypeId,
+        ownerOverride: String? = null,
+        heightOffset: Double = 0.0,
+        directionOffset: Double = 0.0,
     ): MutableUnit {
         val identity = nextIdentity(state)
         // The public handle stays stable through conversion without encoding the chassis or slot.
         val token = UUID.nameUUIDFromBytes("reforge:attachment:${input.combatContract?.worldSeed}:${identity.objectId}".encodeToByteArray())
         val raw = UnitAttachments.position(parent, slot)
         val point = if (slot.policy == null) raw else UnitAttachments.bounded(raw, input.unitDefinitions.getValue(initialTypeIdOverride), input.map)
-        val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, parent.ownerPlayerId,
-            initialTypeIdOverride, point, UnitAttachments.heading(parent, slot), parent.height)
+        val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, ownerOverride ?: parent.ownerPlayerId,
+            initialTypeIdOverride, point, ScreenPlane.normalize(UnitAttachments.heading(parent, slot) + directionOffset), parent.height + heightOffset)
         return register(state, input, spawn, identity.objectId, identity.updateKey, identity = identity) { child ->
-            child.attachment = AttachmentBinding(parent.unitId, slot, if (slot.policy == null) 0.0 else parent.heading)
+            child.attachment = AttachmentBinding(parent.unitId, slot, if (slot.policy == null) 0.0 else parent.heading,
+                keptOwner = ownerOverride, heightOffset = heightOffset, directionOffset = directionOffset, explicitOwner = ownerOverride != null)
             state.attachedUnitIds.add(child.unitId)
         }
     }
@@ -249,6 +253,8 @@ internal object UnitRegistration {
             factory.productionSide = !factory.productionSide
             if (factory.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.HOVER || birth.fallback) {
                 Transport.retainProduced(factory, born)
+                state.modBus?.emit(factory,"transportingNewUnit",born)
+                state.modBus?.emit(born,"enteredTransport",factory)
                 state.spatialIndex.relocate(born)
                 state.pendingEvents += Event("unit-loaded", factory.unitId)
             }
@@ -276,6 +282,7 @@ internal object UnitRegistration {
             state.pendingEvents += Event("path-unreachable", publicId)
         }
         state.pendingEvents += Event("unit-produced", publicId)
+        state.modBus?.emit(factory,"queuedUnitFinished",born,born.definition.initialActionTags)
         return born
     }
 
@@ -693,15 +700,17 @@ internal object UnitRegistration {
         state.pendingEvents += Event("scout-bot-spawned", id)
     }
 
-    fun spawnModUnit(state: StepState, input: Scenario, owner: String, type: String, position: Position, heading: Double) {
+    fun spawnModUnit(state: StepState, input: Scenario, owner: String, type: String, position: Position, heading: Double,
+                     height: Double = 0.0): MutableUnit? {
         val identity = nextIdentity(state)
         val def = input.unitDefinitions.getValue(type)
         val spawn = UnitSpawn("mod/${identity.serial}/${identity.objectId}", owner, type, position,
-            ScreenPlane.normalize(heading), def.movement.flight?.startingHeightOffset ?: def.fixedUnderwaterTarget?.height ?: 0.0)
+            ScreenPlane.normalize(heading), height + (def.movement.flight?.startingHeightOffset ?: def.fixedUnderwaterTarget?.height ?: 0.0))
         val child = create(input, spawn, identity.objectId, identity.updateKey)
-        if (!UnitAttachments.containsChild(state.units, child, input.map)) return
+        if (!UnitAttachments.containsChild(state.units, child, input.map)) return null
         registerUnit(state, input, child, identity)
         if (def.attachmentLayout != null) UnitAttachments.initialize(state, input, child)
+        return child
     }
 
     fun sandbox(state: StepState, input: Scenario, command: SandboxCommand.Spawn,
@@ -821,7 +830,7 @@ internal object UnitRegistration {
         ) {
             state.ordinaryUpgrades!!.register(unit.unitId, unit.ownerPlayerId, unit.definition, baseLedger)
         } else baseLedger
-        val terrain = if (unit.definition.building == null) state.buildingTerrain else
+        val terrain = if (unit.definition.building == null || unit.attachment != null) state.buildingTerrain else
             BuildingTerrain.fromLive(input.map, state.units.values + unit, state.buildingTerrain)
         Transport.refreshTerrain(unit, input.map)
         unit.overLiquid = input.map.isLiquid(

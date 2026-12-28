@@ -33,8 +33,8 @@ internal fun jpegHeader(bytes: ByteArray, native: Boolean = false): DecodedPngMe
         require(!entropy || hasData) { "Empty JPEG scan" }
         entropy = false
         if (marker == 0xd9) {
-            require(scanned && pos == bytes.size)
-            return requireNotNull(frame)
+            require(scanned && (native || pos == bytes.size))
+            return requireNotNull(frame).copy(trailer = bytes.size - pos)
         }
         require(marker in 0xc0..0xfe && marker !in 0xd0..0xd8)
         val length = word()

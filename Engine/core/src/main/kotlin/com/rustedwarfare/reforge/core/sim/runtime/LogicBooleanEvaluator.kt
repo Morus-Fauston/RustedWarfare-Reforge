@@ -16,6 +16,8 @@ internal class LogicBooleanEvaluator(
     private val self: MutableUnit,
     private val source: MutableUnit? = null,
     private val random: ModEventActionBus? = null,
+    private val eventData: Map<String,UnitMemory> = emptyMap(),
+    private val repeatIndex: Int = 0,
 ) {
     private val slots = state.slots
 
@@ -24,8 +26,11 @@ internal class LogicBooleanEvaluator(
         is LogicNode.Operation -> operation(node)
         is LogicNode.Call -> call(node)
         is LogicNode.Property -> {
-            val unit = if (node.receiver == null) self else evaluate(node.receiver) as? MutableUnit
-            if (unit == null) empty(node.type) else read(node, unit)
+            when (val unit = if (node.receiver == null) self else evaluate(node.receiver)) {
+                is MutableUnit -> read(node,unit)
+                is UnitMarker -> readMarker(node,unit)
+                else -> empty(node.type)
+            }
         }
     }
 
@@ -45,6 +50,11 @@ internal class LogicBooleanEvaluator(
                 }
                 return equal == (node.op == "==")
             }
+        }
+        if (node.op == "+" && left is String) {
+            val suffix = evaluate(checkNotNull(right)) as String
+            require(left.length + suffix.length <= 16384) { "Memory string too long" }
+            return left + suffix
         }
         val a = left as Double
         if (right == null) return if (node.op == "-") -a else a
@@ -79,6 +89,61 @@ internal class LogicBooleanEvaluator(
         fun arg(i: Int) = evaluate(node.args[i])
         fun num(i: Int) = arg(i) as Double
         return when (node.key) {
+            "chain==","chain!=","chain<","chain>","chain<=","chain>=" -> {
+                var left = num(0)
+                for (index in 1 until node.args.size) {
+                    val right = num(index)
+                    val matches = when (node.key) {
+                        "chain==" -> left == right
+                        "chain!=" -> left != right
+                        "chain<" -> left < right
+                        "chain>" -> left > right
+                        "chain<=" -> left <= right
+                        else -> left >= right
+                    }
+                    if (!matches) return false
+                    left = right
+                }
+                true
+            }
+            "length" -> (arg(0) as String).length.toDouble()
+            "unitText" -> when (val value = arg(0)) {
+                is MutableUnit -> "${value.typeId}(${value.unitId})"
+                is UnitMarker -> "marker"
+                else -> "null"
+            }
+            "hasflag" -> {
+                val unit = if (node.receiver == null) self else evaluate(node.receiver) as? MutableUnit
+                val id = num(0).toInt()
+                id in 0..31 && ((unit?.let(slots::overlay)?.progress?.flags ?: 0) and (1 shl id)) != 0
+            }
+            "arraySize", "arrayCell", "arrayContains" -> {
+                val unit = if (node.receiver == null) self else evaluate(node.receiver) as? MutableUnit
+                val data = unit?.let(slots::overlay)
+                val name = arg(0) as String
+                if (node.key == "arrayContains") {
+                    val value = arg(1)
+                    return data?.memory?.any { (key,cell) ->
+                        key.startsWith("$name[") && memory(cell,cell.type) == value
+                    } == true
+                }
+                if (node.key == "arraySize") data?.arraySize(name) ?: 0.0
+                else memory(data?.memory?.get("$name[${num(1).toInt()}]"),node.type)
+            }
+            "createmarker" -> {
+                val x = num(0)
+                val y = num(1)
+                val height = num(2)
+                val owner = when (val id = num(3).toInt()) {
+                    -2 -> NeutralSeats.HOSTILE_ID
+                    else -> input.players.getOrNull(id)?.playerId ?: NeutralSeats.PASSIVE_ID
+                }
+                UnitMarker(com.rustedwarfare.reforge.core.sim.Position(x,y),height,num(4),owner)
+            }
+            "getasmarker", "getoffsetabsolute", "getoffsetrelative" -> {
+                val base = (if (node.receiver == null) self else evaluate(node.receiver)).marker() ?: return null
+                if (node.key == "getasmarker") base else base.offset(num(0),num(1),num(2),num(3),node.key == "getoffsetrelative")
+            }
             "select" -> if (arg(0) as Boolean) arg(1) else arg(2)
             "str" -> when (val x = arg(0)) {
                 is Double -> x.toString().removeSuffix(".0")
@@ -90,10 +155,25 @@ internal class LogicBooleanEvaluator(
                 val start = num(1).toInt().coerceIn(0, text.length)
                 text.substring(start, num(2).toInt().coerceIn(start, text.length))
             }
-            "distancebetween" -> {
-                val a = arg(0) as? MutableUnit
-                val b = arg(1) as? MutableUnit
-                if (a == null || b == null) 0.0 else StrictMath.hypot(a.position.x - b.position.x, a.position.y - b.position.y)
+            "distance", "distancesquared", "direction","distancebetween", "distancebetweensquared", "directionbetween" -> {
+                val dx: Double
+                val dy: Double
+                if (node.args.size == 4) {
+                    val x = num(0)
+                    val y = num(1)
+                    dx = num(2) - x
+                    dy = num(3) - y
+                } else {
+                    val a = arg(0).marker() ?: return 0.0
+                    val b = arg(1).marker() ?: return 0.0
+                    dx = b.position.x - a.position.x
+                    dy = b.position.y - a.position.y
+                }
+                when (node.key) {
+                    "distancesquared","distancebetweensquared" -> dx * dx + dy * dy
+                    "direction","directionbetween" -> StrictMath.toDegrees(StrictMath.atan2(dy,dx))
+                    else -> StrictMath.hypot(dx,dy)
+                }
             }
             in LogicBoolean.numeric -> LogicBoolean.calculate(node.key) { num(it) }
             "rnd" -> {
@@ -106,10 +186,26 @@ internal class LogicBooleanEvaluator(
             }
             else -> {
                 val unit = if (node.receiver == null) self else evaluate(node.receiver) as? MutableUnit
-                val cell = unit?.let { slots.overlay(it)?.memory?.get(arg(0) as String) }
+                val key = arg(0) as String
+                val cell = if (node.key == "eventdata") eventData[key] else unit?.let { slots.overlay(it)?.memory?.get(key) }
                 if (cell?.type != node.type && node.args.size == 3) arg(2) else memory(cell, node.type)
             }
         }
+    }
+
+    private fun readMarker(node: LogicNode.Property, point: UnitMarker): Any? = when (node.key) {
+        "x" -> compare(point.position.x,node)
+        "y" -> compare(point.position.y,node)
+        "dir" -> compare(point.heading,node)
+        "height" -> compare(point.height,node)
+        "teamid" -> compare(input.players.indexOfFirst { it.playerId == point.owner }.toDouble(),node)
+        "teamname" -> team(point.owner)
+        "playername" -> point.owner
+        "self" -> point
+        "timealive" -> compare(state.simulationTime/60.0,node)
+        "isinmap" -> input.map.validModPosition(point.position)
+        "nearestunit", "globalsearchforfirstunit" -> search(null,node,point)
+        else -> empty(node.type)
     }
 
     private fun read(node: LogicNode.Property, unit: MutableUnit): Any? {
@@ -118,6 +214,8 @@ internal class LogicBooleanEvaluator(
         val progress = data?.progress
         val head = unit.taskQueue.head
         return when (node.key) {
+            "teamname" -> team(unit.ownerPlayerId)
+            "playername" -> unit.ownerPlayerId
             "self" -> unit
             "eventsource", "thisactiontarget" -> source
             "activewaypointtarget" -> head?.targetUnitId?.let(state.units::get)
@@ -132,34 +230,76 @@ internal class LogicBooleanEvaluator(
                 if (tag.startsWith("@team/")) tag.drop(6) in state.modBus?.teamTags?.get(unit.ownerPlayerId).orEmpty()
                 else slots.hasTag(unit, tag)
             }
-            "hasflag" -> (progress?.flags ?: 0) and (1 shl args.getValue("id").toInt()) != 0
+            "transportingunitwithtags" -> unit.transportState?.passengerIds.orEmpty().any { id ->
+                state.units[id]?.let { slots.hasTag(it,args.getValue("includes").lowercase()) } == true
+            }
+            "attachment" -> unit.attachmentIds.toSortedMap().values.firstNotNullOfOrNull { id ->
+                state.units[id]?.takeIf { child ->
+                    val slot = child.attachment?.slot
+                    child.alive && (args["slot"]?.let { slot?.policy?.name.equals(it,true) || slot?.number == it.toIntOrNull() } != false) &&
+                        (args["withtag"]?.let { slots.hasTag(child,it.lowercase()) } != false)
+                }
+            }
+            "isresourcelargerthan" -> state.balance(unit,args.getValue("source")) >
+                state.balance(unit,args.getValue("comparetarget")) + (args["bymorethan"]?.toDouble() ?: 0.0)
             "hasresources" -> args.all { (key, value) -> state.balance(unit, key) >= value.toDouble() }
             "resource" -> quantity(unit, node, args["type"] ?: node.member)
             "global_resource" -> state.global(unit.ownerPlayerId, node.member)
             "customtimer" -> compare((state.simulationTime - (data?.timerStart ?: 0.0)) / 60.0, node)
             "kills" -> compare(progress?.kills?.toDouble() ?: 0.0, node)
             "timealive" -> compare((progress?.age ?: state.simulationTime) / 60.0, node)
-            "nearestunit", "numberofunitsinteam", "numberofunitsinenemyteam", "numberofunitsinallteams",
-            "numberofunitsinneutralteam", "hasunitinteam" -> search(unit, node)
+            "nearestunit", "globalsearchforfirstunit", "numberofunitsinteam", "numberofunitsinenemyteam", "numberofunitsinallteams",
+            "numberofunitsinneutralteam", "numberofunitsinaggressiveteam", "numberofunitsinallyteam", "numberofunitsinallynotownteam", "hasunitinteam" -> search(unit, node)
             "nukesenabled" -> input.nukesEnabled
             "iscontrolledbyai" -> input.players.any { it.playerId == unit.ownerPlayerId &&
                 it.control == com.rustedwarfare.reforge.core.sim.PlayerControl.AI }
-            "hasparent" -> unit.attachment != null || unit.carriedBy != null
+            "hasparent" -> (unit.attachment?.parentId ?: unit.carriedBy)?.let(state.units::get)?.let { parent ->
+                args["withtag"]?.let { slots.hasTag(parent,it.lowercase()) } != false
+            } == true
             "hasactivewaypoint" -> head != null && (args["type"] == null ||
                 head.kind.name.replace("_", "").equals(args["type"]?.replace("_", ""), true))
             "isattacking" -> unit.attackCommand != null || state.primaryTarget(unit) != null || state.tacticalTarget(unit) != null
-            "isenergyempty" -> unit.energy <= 0f
-            "isenergyfull" -> unit.energy >= unit.definition.energyCapacity
+            "isenergyempty" -> (unit.energy <= 0f) == (args["empty"]?.toBoolean() ?: true)
+            "isammoempty" -> (state.balance(unit,"ammo") <= 0.0) == (args["empty"]?.toBoolean() ?: true)
+            "isenergyrecharging" -> unit.definition.energy?.needsFullRecharge == true && unit.energyRecharging
+            "isinmap" -> input.map.validModPosition(unit.position)
+            "isatgroundheight" -> unit.height <= 1.0
+            "isoveropenland" -> input.map.passable(unit.position,MovementType.LAND)
+            "isoverclift", "isovercliff" -> input.map.isCliff(MapBounds.cell(unit.position.x,input.map.tileWidth,input.map.widthTiles),
+                MapBounds.cell(unit.position.y,input.map.tileHeight,input.map.heightTiles))
+            "isenergyfull" -> unit.energy >= unit.energyLimit
             "isoverliquid" -> input.map.isLiquid(MapBounds.cell(unit.position.x, input.map.tileWidth, input.map.widthTiles),
                 MapBounds.cell(unit.position.y, input.map.tileHeight, input.map.heightTiles))
-            "isoverpassabletile" -> input.map.passable(unit.position, args["type"]?.let { MovementType.valueOf(it.uppercase()) }
+            "isoverpassabletile" -> if (args["type"].equals("building",true)) {
+                val map = input.map
+                map.validModPosition(unit.position) && !map.isFoundationBlocked(
+                    MapBounds.cell(unit.position.x,map.tileWidth,map.widthTiles),
+                    MapBounds.cell(unit.position.y,map.tileHeight,map.heightTiles),MovementType.LAND)
+            } else input.map.passable(unit.position, args["type"]?.let { MovementType.valueOf(it.uppercase()) }
                 ?: unit.definition.movement.type)
             "isinwater", "isoverwater", "overwater" -> input.map.isOverWater(
                 MapBounds.cell(unit.position.x, input.map.tileWidth, input.map.widthTiles),
                 MapBounds.cell(unit.position.y, input.map.tileHeight, input.map.heightTiles))
+            "isunderwater" -> UnitLocomotion.isSubmerged(unit)
             "isflying", "flying" -> UnitLocomotion.isFlying(unit)
+            "isreversing" -> unit.speed < 0.0
+            "isonneutralteam" -> NeutralSeats.isPassive(unit.ownerPlayerId)
+            "isattopspeed" -> {
+                val speed = unit.definition.movement.moveSpeed * (data?.stats?.speed ?: 1.0)
+                speed > 0.0 && unit.speed >= speed
+            }
             "ismoving" -> unit.speed != 0.0
-            "hastakendamage" -> (unit.health ?: 0.0) < (slots.maxHp(unit) ?: 0.0) || unit.shieldDisplayDamage > 0f
+            "lastconverted" -> compare((state.simulationTime - (data?.convertedAt ?: 0.0)) / 60.0,node)
+            "lastdamagedby" -> data?.attacker?.resolve(slots)
+            "hastakendamage" -> if (args.isEmpty()) (unit.health ?: 0.0) < (slots.maxHp(unit) ?: 0.0) ||
+                unit.shieldDisplayDamage > 0f else compare(data?.damagedAt?.let { (state.simulationTime - it) / 60.0 } ?: 1e9,node)
+            "istransportunloading" -> unit.transportState?.unloading == true
+            "teamdefeatedtech", "teamwipedout" -> state.units.values.none {
+                it.alive && !it.reclaimed && it.attachment == null && it.ownerPlayerId == unit.ownerPlayerId &&
+                    (node.key == "teamwipedout" || BuildingWork.isReady(it) &&
+                        com.rustedwarfare.reforge.core.sim.economy.MatchRuleEngine.isStandardSurvivalDefinition(it.definition))
+            }
+            "teamvictory" -> state.matchRuntime?.winningPlayerIds?.contains(unit.ownerPlayerId) == true
             "completed" -> BuildingWork.isReady(unit)
             else -> quantity(unit, node, node.key)
         }
@@ -172,11 +312,19 @@ internal class LogicBooleanEvaluator(
         val value = if (node.key == "resource") state.balance(unit, key) else when (key) {
             "maxhp" -> slots.maxHp(unit) ?: 0.0
             "maxshield" -> shield
-            "maxenergy" -> unit.definition.energyCapacity.toDouble()
+            "maxenergy" -> unit.energyLimit.toDouble()
+            "speed" -> unit.speed
+            "index" -> repeatIndex.toDouble()
+            "pricecredits" -> (unit.definition.build?.price ?: unit.definition.construction?.price ?: 0L).toDouble()
+            "maxmovespeed" -> unit.definition.movement.moveSpeed * (slots.overlay(unit)?.stats?.speed ?: 1.0)
+            "mapwidth" -> input.map.widthTiles.toDouble() * input.map.tileWidth
+            "mapheight" -> input.map.heightTiles.toDouble() * input.map.tileHeight
+            "builtamount" -> unit.constructionProgress.toDouble()
             "height" -> unit.height
             "x" -> unit.position.x
             "y" -> unit.position.y
             "dir" -> unit.heading
+            "id" -> (unit.objectId ?: 0L).toDouble()
             "teamid" -> input.players.indexOfFirst { it.playerId == unit.ownerPlayerId }.toDouble()
             "transportingcount" -> unit.transportState?.passengerIds.orEmpty().count { id ->
                 tag == null || state.units[id]?.let { slots.hasTag(it, tag) } == true
@@ -185,30 +333,36 @@ internal class LogicBooleanEvaluator(
                 it.alive && it.attachment?.parentId == unit.unitId && (tag == null || slots.hasTag(it, tag)) &&
                     (args["slot"] == null || it.attachment?.slot?.number == args["slot"]?.toInt())
             }.toDouble()
-            "queuesize" -> queueCount(unit, tag).toDouble()
-            "ammoincludingqueued" -> state.balance(unit, "ammo") + queuedAmmo(unit) + unit.ordnance.queue.size +
+            "queuesize" -> args["withactiontag"]?.let { actionTag ->
+                val actions = state.actionSet(unit,input)?.actions.orEmpty()
+                state.modBus?.actors?.get(unit.worldId to unit.unitId)?.queue.orEmpty().count {
+                    actionTag.lowercase() in actions[it.name]?.control?.tags.orEmpty()
+                }.toDouble()
+            } ?: queueCount(unit, tag).toDouble()
+            "energyincludingqueued" -> unit.energy.toDouble() + queuedResource(unit,"energy")
+            "ammoincludingqueued" -> state.balance(unit, "ammo") + queuedResource(unit,"ammo") + unit.ordnance.queue.size +
                 unit.customActionState.queue.count { it.action.ammoProduction != null }
             else -> state.balance(unit, key)
         }
         val maximum = when (key) {
             "hp" -> slots.maxHp(unit)
-            "energy" -> unit.definition.energyCapacity.toDouble()
+            "energy" -> unit.energyLimit.toDouble()
             "shield" -> shield
             else -> (unit.definition.customSchema.local[key] ?: state.customResources[key])?.maximum
         }
         return compare(value, node, maximum)
     }
 
-    private fun queuedAmmo(unit: MutableUnit): Double {
+    private fun queuedResource(unit: MutableUnit, key: String): Double {
         val queue = state.modBus?.actors?.get(unit.worldId to unit.unitId)?.queue ?: return 0.0
         val actions = state.actionSet(unit, input)?.actions ?: return 0.0
         var pending = 0.0
         for (order in queue) {
             val action = actions[order.name] ?: continue
-            for (change in action.resources) if (change.key == "ammo")
+            for (change in action.resources) if (change.key == key)
                 pending += ((change.value as LogicNode.Constant).value as Double).coerceAtLeast(0.0)
             // Expressions may use random draws. Only count static increments known before completion.
-            for (change in action.addLogic) if (change.key == "ammo" && change.value is LogicNode.Constant)
+            for (change in action.addLogic) if (change.key == key && change.value is LogicNode.Constant)
                 pending += (change.value.value as Double).coerceAtLeast(0.0)
         }
         return pending
@@ -229,6 +383,7 @@ internal class LogicBooleanEvaluator(
             is UnitMemory.Number -> cell.value
             is UnitMemory.Text -> cell.value
             is UnitMemory.Flag -> cell.value
+            is UnitMemory.Marker -> cell.value
             is UnitMemory.Target -> cell.value?.resolve(slots)
         }
 
@@ -262,33 +417,41 @@ internal class LogicBooleanEvaluator(
         "notown" -> owner != id
         "enemy" -> team(owner) != team(id) && (!NeutralSeats.isAnyNeutral(id) || NeutralSeats.isHostile(id))
         "neutral" -> NeutralSeats.isAnyNeutral(id)
+        "aggressive" -> NeutralSeats.isHostile(id)
         else -> true
     }
 
-    private fun search(origin: MutableUnit, node: LogicNode.Property): Any? {
-        val nearest = node.key == "nearestunit"
+    private fun search(origin: MutableUnit?, node: LogicNode.Property, point: UnitMarker? = null): Any? {
+        val pos = origin?.position ?: checkNotNull(point).position
+        val player = origin?.ownerPlayerId ?: checkNotNull(point).owner
+        val first = node.key == "globalsearchforfirstunit"
+        val nearest = first || node.key == "nearestunit"
         val tag = node.args["withtag"]?.lowercase()
         val relation = when (node.key) {
             "numberofunitsinenemyteam" -> "enemy"
             "numberofunitsinallteams" -> "any"
             "numberofunitsinneutralteam" -> "neutral"
+            "numberofunitsinaggressiveteam" -> "aggressive"
+            "numberofunitsinallyteam" -> "ally"
+            "numberofunitsinallynotownteam" -> "allynotown"
             else -> node.args["relation"]?.lowercase() ?: if (nearest) "any" else "own"
         }
         var distance = node.args["withinrange"]?.toDouble()?.let { it * it } ?: Double.POSITIVE_INFINITY
         var found: MutableUnit? = null
         var count = 0
         for (candidate in state.units.values) {
-            if (!candidate.alive || candidate.reclaimed || nearest && candidate === origin) continue
-            if (!matches(origin.ownerPlayerId, candidate.ownerPlayerId, relation) || !visible(candidate)) continue
+            if (!candidate.alive || candidate.reclaimed || nearest && !first && candidate === origin) continue
+            if (!matches(player, candidate.ownerPlayerId, relation) || !visible(candidate)) continue
             if (!nearest && !node.args["incompletebuildings"].toBoolean() && !BuildingWork.isReady(candidate)) continue
             if (node.args["aggressiveteam"].toBoolean() && !NeutralSeats.isHostile(candidate.ownerPlayerId)) continue
             if (node.args["withouttag"]?.let { slots.hasTag(candidate, it.lowercase()) } == true) continue
-            val dx = candidate.position.x - origin.position.x
-            val dy = candidate.position.y - origin.position.y
+            val dx = candidate.position.x - pos.x
+            val dy = candidate.position.y - pos.y
             val d = dx * dx + dy * dy
             if (d > distance) continue
             if (node.args["factoryqueue"].toBoolean()) count += queueCount(candidate, tag)
             if (tag != null && !slots.hasTag(candidate, tag)) continue
+            if (first) return candidate
             count++
             if (nearest && (d < distance || found == null || candidate.unitId < found.unitId)) {
                 found = candidate

@@ -18,6 +18,49 @@ class ModCombatTest {
             durability = DurabilityProfile(210.0, null, armor = armour), mass = stock.mass,
             attachmentLayout = layout, projectileTable = shots, modActions = actions)
 
+    @Test fun damageWindowAndAttackerSurviveCheckpointEvenAfterHealing() {
+        val fighter = body(stock.id, actions = ModActionSet(emptyMap()))
+        val scene = base.copy(unitDefinitions = mapOf(fighter.id to fighter))
+        val check = LogicBoolean.compile("lastDamagedBy.teamId != self.teamId and self.hasTakenDamage(withinSeconds=1)", fighter.customSchema)
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val target = ctx.units.getValue("b")
+            assertFalse(check.test(ctx.currentStepState,scene,target))
+            ctx.combat.applyPrimitiveDamage(target,5.0,"p1",sourceId="a")
+            target.health = 210.0
+            ctx.advance(Step(0,1.0,"sim-tick"))
+            val restored = CheckpointReader(DataInputStream(bytes(ctx).inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+            try {
+                val state = restored.currentStepState
+                assertTrue(check.test(state,scene,state.units.getValue("b")))
+            } finally { restored.close() }
+        } finally { ctx.close() }
+    }
+
+    @Test fun delayedAllyOnlyShotDistinguishesDirectAndSplashAndScalesHull() {
+        for (mode in FireAudience.entries) {
+            val scene = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id)))
+            val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+            try {
+                val state = ctx.currentStepState
+                val source = state.units.getValue("a")
+                val target = state.units.getValue("b")
+                val course = ProjectileCourse(mode,visible=true,delay=2.0,hull=.5,innerRadius=1.0)
+                val shot = MutableProjectile(state.nextObjectId++,"a","b",source.position,0.0,10.0,Position(0.0,0.0),
+                    0f,1.0,6.0,instant=true,damageModifiers=modifier(FlightRules(full=true,course=course)),
+                    splash=OrdinarySplashProfile(10f,1000f),sourceOwnerId=source.ownerPlayerId)
+                ctx.combat.registerProjectile(shot)
+                assertTrue(shot.alwaysVisibleInFog)
+                repeat(2) { ctx.combat.updateProjectiles(1.0,state.nextObjectId) }
+                assertEquals(10.0,shot.remainingLife)
+                assertEquals(210.0,target.health)
+                ctx.combat.updateProjectiles(1.0,state.nextObjectId)
+                assertEquals(if (mode == FireAudience.ALLIES) 210.0 else 207.0,target.health)
+                assertEquals(if (mode == FireAudience.ENEMIES) 210.0 else 205.0,source.health)
+            } finally { ctx.close() }
+        }
+    }
+
     @Test fun killThresholdsTrackConfirmedDeathsAcrossCheckpoints() {
         val fighter = body(stock.id, actions = ModActionSet(emptyMap()))
         val scene = base.copy(unitDefinitions = mapOf(fighter.id to fighter))
@@ -158,10 +201,16 @@ class ModCombatTest {
     }
 
     @Test fun cargoCouplesAndReleasesOnUnload() {
-        val slot = AttachmentSlotDefinition(1,2.0,0.0,0.0,"cargo",MountPolicy(transported = true,keep = true))
+        val slot = AttachmentSlotDefinition(1,2.0,0.0,0.0,"cargo",MountPolicy(transported = true,keep = true,name = "hold"))
         val parent = UnitDefinition("ship",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
             stock.imagePath,stock.imageScale,stock.movement.copy(type = MovementType.HOVER),emptySet(),
             durability = DurabilityProfile(210.0,null), mass = stock.mass, attachmentLayout = AttachmentLayout(listOf(slot),stock.imagePath),
+            modActions = com.rustedwarfare.reforge.core.content.internal.ModActionContentReader.compile(stock.customSchema,
+                mapOf("hiddenAction_board" to mapOf("autoTriggerOnEvent" to "transportingNewUnit",
+                    "requireConditional" to "self.attachment(slot='hold') == eventSource and eventSource.hasParent",
+                    "addResources" to "setFlag=2-4"),
+                    "hiddenAction_left" to mapOf("autoTriggerOnEvent" to "attachmentRemoved",
+                        "addResources" to "unsetFlag=3-4"))),
             transport = TransportProfile.AUTHORED, transportSettings = TransportSettings(2,MovementType.LAND,TransportUnloadTerrain.EITHER,2))
         val scene = base.copy(unitDefinitions = mapOf("ship" to parent,stock.id to stock),
             units = listOf(base.units[0].copy(typeId = "ship"),base.units[1].copy(ownerPlayerId = "p1",position = Position(126.0,210.0))))
@@ -178,6 +227,8 @@ class ModCombatTest {
                     assertIs<ActionResult.Accepted>(ctx.submit(UnloadAction("unload","p1","a",true,ctx.world)))
                 }
                 host.advance(Step(i.toLong(),1.0,"sim-tick"))
+                if (i == 0 || i == 6) assertEquals(if (i == 0) 28 else 4,
+                    ctx.currentStepState.slots.overlay(ctx.units.getValue("a"))?.progress?.flags)
                 recorder.committed()
                 bytes(ctx)
             }
@@ -379,19 +430,20 @@ class ModCombatTest {
         }
     }
 
-    private fun battery(multi: Boolean, manual: Boolean = false, melee: Boolean = false, suicide: Boolean = false, secondary: Boolean = false): Scenario {
+    private fun battery(multi: Boolean, manual: Boolean = false, melee: Boolean = false, suicide: Boolean = false, secondary: Boolean = false,
+                        course: ProjectileCourse = ProjectileCourse()): Scenario {
         val schema = stock.customSchema
         val profile = stock.combat!!
         val shot = profile.projectile.copy(directDamage=1.0, speed=3.0, life=50.0)
         val mutation = ProjectileMutatorDefinition(emptySet(),setOf("stone"),2.0,1.0,
             mapOf("ammo" to 1.0),emptyMap(),null)
-        val mods = modifier(FlightRules(mutators=listOf(mutation),velocity=2.0,follow=true,search=true,
+        val mods = modifier(FlightRules(mutators=listOf(mutation),course=course,velocity=2.0,follow=true,search=true,
             create=listOf(SplitShot("bit",1)),full=true,edge=true,airLand=true,underwater=true,detonate=true))
         val special = shot.copy(directDamage=8.0,damageModifiers=mods,splash=OrdinarySplashProfile(4f,18f))
         val trigger = com.rustedwarfare.reforge.core.content.internal.ModActionContentReader.compile(schema,
             mapOf("hiddenAction_ping" to mapOf("addResources" to "ammo=2")))
         val firing = FireRules(true,melee,30.0,1.5,!manual,suicide,true,true,emptySet(),setOf("safe"),
-            "main",LogicBoolean.compile("self.hp > 10",schema), listOf("ping"),4.0,1)
+            "main",LogicBoolean.compile("self.hp > 10",schema), listOf("ping"),4.0,1,height=4.0,barrelHeight=1.0)
         val turret = NamedWeaponDefinition("gun","base",shot,TurretMount(),30.0,1.0,15.0,1.0,null,1.0,
             firing=firing,canAttackFlyingUnits= !multi)
         val catalog = if (multi) listOf(turret, turret.copy(name="second",canShoot=secondary,firing=if (secondary) null else firing)) else listOf(turret)
@@ -407,7 +459,7 @@ class ModCombatTest {
 
     @Test fun alternateFireHitsAndCommitsExactlyOnceAcrossRestores() {
         for (multi in listOf(false,true)) {
-            val scene = battery(multi)
+            val scene = battery(multi,course=ProjectileCourse(visible=true,delay=3.0,velocityX=.05,velocityY=.05))
             OfflineSandboxHost(scene).use { host ->
                 val ctx = host.context
                 val recorder = ReplayRecorder(host, ReplayIdentity("test", "b".repeat(64), "map:fire.map"), interval=5, seed=1L)
@@ -417,6 +469,9 @@ class ModCombatTest {
                     if (tick == 0) {
                         val shot = ctx.currentStepState.projectiles.single { it.damage == 8.0 }
                         assertNotEquals(Position(0.0,0.0),shot.offset)
+                        assertTrue(shot.alwaysVisibleInFog)
+                        assertEquals(5.0,shot.height)
+                        assertEquals(2.0,shot.startDelay)
                         val source = ctx.units.getValue("a")
                         assertEquals(2.0,ctx.currentStepState.slots.overlay(source)?.progress?.ammo)
                         assertTrue(ctx.currentStepState.slots.overlay(source)!!.patches.values.any { it.untilStep == 4L })

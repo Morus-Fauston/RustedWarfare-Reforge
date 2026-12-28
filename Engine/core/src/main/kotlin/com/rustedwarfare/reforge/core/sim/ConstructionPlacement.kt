@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.FootprintAnchor
 import com.rustedwarfare.reforge.core.content.BuildingFootprint
 import java.util.Collections
 import com.rustedwarfare.reforge.core.content.*
+import com.rustedwarfare.reforge.core.sim.economy.StreamedBuildPrice
 import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
@@ -168,18 +169,24 @@ internal object ModBuildOrders {
 
     private fun gate(state: StepState, input: Scenario, unit: MutableUnit, option: BuildOption): BuildGate {
         val hidden = option.visible?.test(state, input, unit) == false
-        val locked = (option.tech ?: 1) > unit.definition.techLevel || option.locked?.test(state, input, unit) == true
+        val baseLocked = (option.tech ?: 1) > unit.definition.techLevel || option.locked?.test(state, input, unit) == true ||
+            !input.nukesEnabled && input.unitDefinitions[option.id]?.rules?.construction?.noNuke == true
+        val alternate = if (baseLocked) null else option.alternatives.firstOrNull { it.condition.test(state,input,unit) }
+        val locked = baseLocked || alternate != null
         val costs = option.price.orEmpty().filterKeys { it != "credits" }
         val funded = costs.all { (name, value) ->
+            if (name == "ammo" || name == "energy") return@all state.balance(unit,name) >= value
             val local = unit.definition.customSchema.local[name]
             if (local != null) (state.slots.overlay(unit)?.resources?.get(name) ?: 0.0) - value >= maxOf(0.0, local.minimum)
             else state.global(unit.ownerPlayerId, name) - value >= maxOf(0.0, state.customResources.getValue(name).minimum)
         }
-        return BuildGate(option.pos, !hidden, option.message.takeIf { locked }, option.creditPrice(), funded,
-            Collections.unmodifiableMap(costs), option.messageZh.takeIf { locked })
+        return BuildGate(option.pos, !hidden, (alternate?.message ?: option.message).takeIf { locked }, option.creditPrice(), funded,
+            Collections.unmodifiableMap(costs), (alternate?.message ?: option.messageZh).takeIf { locked })
     }
 
     fun denied(state: StepState, input: Scenario, unit: MutableUnit, id: String, funds: Boolean = true): SimulationError? {
+        if (!input.nukesEnabled && input.unitDefinitions[id]?.rules?.construction?.noNuke == true)
+            return SimulationError("nukes-disabled","This type requires nuclear weapons")
         val option = unit.definition.buildOptions[id] ?: return null
         val g = gate(state, input, unit, option)
         return when {
@@ -192,6 +199,12 @@ internal object ModBuildOrders {
 
     fun check(context: SimulationContext, input: Scenario, unit: MutableUnit, action: Action): SimulationError? {
         val state = context.currentStepState
+        if (unit.definition.nativeIni) when (action) {
+            is RepairUnitAction -> return denied(state,input,unit,"repair")
+            is ReclaimUnitAction -> return denied(state,input,unit,"reclaim")
+            is UnitAction -> if (action.actionName == "setRally") return denied(state,input,unit,"setRally")
+            else -> Unit
+        }
         if (action is ProduceAction) return denied(state, input, unit, action.productionTypeId)
         if (action !is BuildAction) return null
         val target = input.unitDefinitions[action.buildingTypeId] ?: return null
@@ -211,13 +224,14 @@ internal object ModBuildOrders {
 
     fun settle(state: StepState, input: Scenario, unit: MutableUnit, action: Action) {
         when (action) {
-            is ProduceAction -> transfer(state, unit, action.productionTypeId, -1)
-            is CancelProductionAction -> transfer(state, unit, action.productionTypeId, 1)
+            is ProduceAction -> transfer(state, input, unit, action.productionTypeId, -1)
+            is CancelProductionAction -> transfer(state, input, unit, action.productionTypeId, 1)
             is CancelConstructionAction -> {
+                StreamedBuildPrice.refund(state,unit.ownerPlayerId,unit.definition,unit.constructionProgress)
                 val receipt = state.buildingWork.payments[unit.unitId] ?: return
                 val worker = state.units[receipt.workerId]
                 if (worker != null && worker.alive && worker.typeId == receipt.workerType && worker.ownerPlayerId == receipt.owner) {
-                    transfer(state, worker, unit.typeId, 1)
+                    transfer(state, input, worker, unit.typeId, 1)
                 } else {
                     val price = input.unitDefinitions[receipt.workerType]?.buildOptions?.get(unit.typeId)?.price.orEmpty()
                     for ((name, amount) in price) if (name in state.customResources)
@@ -228,11 +242,26 @@ internal object ModBuildOrders {
         }
     }
 
-    private fun transfer(state: StepState, unit: MutableUnit, id: String, sign: Int) {
+    fun refundRemovedProducts(state: StepState, input: Scenario, unit: MutableUnit, retained: List<String>) {
+        for (order in state.productionLedger?.queue(unit.unitId).orEmpty()) {
+            if (order.typeId in retained) continue
+            StreamedBuildPrice.refund(state,unit.ownerPlayerId,input.unitDefinitions.getValue(order.typeId),order.progress)
+            transfer(state, input, unit, order.typeId, 1)
+        }
+    }
+
+    fun clear(state: StepState, input: Scenario, unit: MutableUnit, refund: Boolean) {
+        if (refund) refundRemovedProducts(state,input,unit,emptyList())
+        state.productionLedger = state.productionLedger?.clearFactory(unit.unitId, refund)
+    }
+
+    private fun transfer(state: StepState, input: Scenario, unit: MutableUnit, id: String, sign: Int) {
         val price = unit.definition.buildOptions[id]?.price ?: return
         for ((name, amount) in price) {
-            if (name == "credits") continue
-            if (name in unit.definition.customSchema.local) {
+            if (name == "credits" && amount >= 0.0) continue
+            if (name in standardResources) {
+                ModActionExecutor(state,input,state.modBus ?: ModEventActionBus()).reward(unit,mapOf(name to sign*amount))
+            } else if (name in unit.definition.customSchema.local) {
                 val before = state.slots.overlay(unit)?.resources?.get(name) ?: 0.0
                 state.slots.setLocal(unit, name, before + sign * amount)
             } else {
@@ -265,8 +294,8 @@ internal object ModBuildOrders {
         val id = "constructed:${worker.ownerPlayerId}:${task.buildingNonce}"
         val fresh = id !in state.units
         context.matchRules.updateConstruction(worker, input, step)
-        if (fresh && id in state.units) transfer(state, worker, target.id, -1)
+        if (fresh && id in state.units) transfer(state, input, worker, target.id, -1)
     }
 }
 
-internal fun BuildOption.creditPrice() = price?.let { it["credits"]?.toLong() ?: 0L }
+internal fun BuildOption.creditPrice() = price?.let { it["credits"]?.toLong()?.coerceAtLeast(0L) ?: 0L }

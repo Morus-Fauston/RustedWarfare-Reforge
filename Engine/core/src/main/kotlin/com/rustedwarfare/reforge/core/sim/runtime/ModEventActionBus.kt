@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.economy.BuildingWork
 import com.rustedwarfare.reforge.core.sim.economy.CustomUnitActions
+import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
+import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 
 internal fun StepState.enrollModUnit(unit: MutableUnit) {
     val bus = modBus ?: ModEventActionBus().also { modBus = it }
@@ -12,7 +14,8 @@ internal fun StepState.enrollModUnit(unit: MutableUnit) {
     bus.emit(unit, "created")
 }
 
-internal data class ModOrder(val name: String, val time: Double, val point: Position?)
+internal data class ModOrder(val name: String, val time: Double, val point: Position?,
+                             val started: Boolean = false, val target: String? = null)
 internal class ModActor(var ready: Boolean = false, var touching: String? = null) {
     val cooldown = linkedMapOf<String, Double>()
     val queue = ArrayDeque<ModOrder>()
@@ -48,6 +51,15 @@ internal class ModEventActionBus {
         return (randomState ushr 11).toDouble() / 9007199254740992.0
     }
 
+    fun damaged(state: StepState, target: MutableUnit, source: MutableUnit?, tags: Set<String>) {
+        if (state.slots[target.slotIndex] === target) {
+            val data = state.slots.edit(target)
+            data.damagedAt = state.simulationTime
+            data.attacker = source?.takeIf { it.alive && state.slots[it.slotIndex] === it }?.let(state.slots::reference)
+        }
+        emit(target,"tookDamage",source,tags)
+    }
+
     fun killed(slots: UnitSlots, source: MutableUnit, target: MutableUnit) {
         if (source.alive && slots[source.slotIndex] === source) {
             val progress = slots.edit(source).progress
@@ -58,6 +70,7 @@ internal class ModEventActionBus {
 
     fun emit(unit: MutableUnit, kind: String, source: MutableUnit? = null,
              tags: Set<String> = emptySet(), data: Map<String, UnitMemory> = emptyMap()) {
+        if (kind == "transportUnloadedOrRemovedUnit" && source != null) emit(source,"leftTransport",unit)
         if (pending.size >= MAX_DISPATCH) return
         if (kind == "destroyed" && !unit.definition.rules?.deathSpawns.isNullOrEmpty()) {
             pending.add(ModSignal(unit.worldId, unit.unitId, kind, source?.unitId))
@@ -76,6 +89,8 @@ internal class ModEventActionBus {
 
     fun accepted(unit: MutableUnit, action: Action) {
         when (action) {
+            is MoveAction, is AttackAction, is AttackMoveAction, is PatrolAction, is GuardAction,
+            is LoadAction, is RepairUnitAction, is BuildAction, is ReclaimUnitAction -> emit(unit,"newWaypointGivenByPlayer")
             is ProduceAction, is UpgradeAction -> emit(unit, "queueItemAdded")
             is CancelProductionAction, is CancelUpgradeAction -> emit(unit, "queueItemCancelled")
             else -> Unit
@@ -91,27 +106,27 @@ internal class ModEventActionBus {
             if (index == 0) restore(state, input, unit)
             ModActionExecutor(state,input,this).cancelCost(unit,action,actor.queue[index])
             actor.queue.removeAt(index)
-            emit(unit, "queueItemCancelled")
+            emit(unit, "queueItemCancelled",tags=action.control.tags)
             return true
         }
-        if (action.name in actor.cooldown || action.waypoint?.usePoint == true && request.target == null) return false
+        if (action.name in actor.cooldown || (action.placement != null || action.control.aim || action.waypoint?.usePoint == true) && request.target == null) return false
         if (action.fire?.manual == true && request.target == null || request.target?.let { point ->
                 !input.map.validModPosition(point) || action.fire?.terrain?.let { !input.map.passable(point, it) } == true
             } == true) return false
         if (state.slots.overlay(unit)?.progress?.previousForm != null) return false
         val exec = ModActionExecutor(state, input, this)
         if (!exec.available(unit, action)) return false
-        if (!enqueue(unit, actor, action, request.target)) return false
+        if (!enqueue(state, input, unit, actor, action, request.target)) return false
         if (actor.queue.size == 1) start(state, input, unit, action)
         return true
     }
 
-    fun revokeOrders(state: StepState, input: Scenario, unit: MutableUnit) {
+    fun revokeOrders(state: StepState, input: Scenario, unit: MutableUnit, refund: Boolean = true) {
         val actor = actors[unit.worldId to unit.unitId] ?: return
         val order = actor.queue.firstOrNull() ?: return
         val action = state.actionSet(unit,input)?.actions?.get(order.name)
         restore(state,input,unit)
-        if (action != null) ModActionExecutor(state,input,this).cancelCost(unit,action,order)
+        if (refund && action != null) ModActionExecutor(state,input,this).cancelCost(unit,action,order)
         actor.queue.clear()
     }
 
@@ -119,6 +134,12 @@ internal class ModEventActionBus {
         val target = action.temporary ?: return
         val progress = state.slots.edit(unit).progress
         if (progress.previousForm != null) return
+        action.temporaryKeep?.let { fields ->
+            val overlay = state.slots.edit(unit)
+            overlay.suspended = overlay.patches["action"] ?: StatPatch()
+            overlay.patch("action",overlay.suspended?.keeping(fields))
+            state.slots.install(unit,overlay)
+        }
         progress.previousForm = unit.typeId
         val form = input.unitDefinitions.getValue(target)
         state.releaseMissingAccounts(unit,form)
@@ -135,22 +156,30 @@ internal class ModEventActionBus {
         state.releaseMissingAccounts(unit,form)
         CustomUnitActions.convert(unit, form)
         state.reserveResources(unit)
+        val overlay = state.slots.edit(unit)
+        overlay.suspended?.let { prior ->
+            overlay.suspended = null
+            overlay.patch("action",prior.takeUnless { it == StatPatch() })
+            state.slots.install(unit,overlay)
+        }
         progress.previousForm = null
         unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
         state.spatialIndex.relocate(unit)
     }
 
-    fun enqueue(unit: MutableUnit, actor: ModActor, action: ModAction, point: Position?): Boolean {
+    fun enqueue(state: StepState, input: Scenario, unit: MutableUnit, actor: ModActor, action: ModAction, point: Position?, target: String? = null): Boolean {
+        if (!action.allowedIn(input,unit)) return false
         if (actor.queue.size >= MAX_DISPATCH || action.exclusive && actor.queue.isNotEmpty() ||
             actor.queue.any { unit.definition.modActions?.actions?.get(it.name)?.exclusive == true } || !action.multiple && actor.queue.any { it.name == action.name }) return false
-        val order = ModOrder(action.name, action.buildTime, point)
+        val order = ModOrder(action.name, action.buildTime, point, target=target)
         if (action.priority && actor.queue.isNotEmpty()) {
             val catalog = unit.definition.modActions?.actions
             var index = 1
             while (index < actor.queue.size && catalog?.get(actor.queue[index].name)?.priority == true) index++
             actor.queue.add(index, order)
         } else actor.queue.addLast(order)
-        emit(unit, "queueItemAdded")
+        state.pendingEvents += Event("mod-queue:" + action.name,unit.unitId)
+        emit(unit, "queueItemAdded",tags=action.control.tags)
         return true
     }
 
@@ -165,13 +194,32 @@ internal class ModEventActionBus {
                 actors.remove(key)
                 continue
             }
-            if (!unit.alive || unit.carriedBy != null || !BuildingWork.isReady(unit) ||
-                PlayableZoneRuntime.isUnitDormant(unit, state.units, input.map)) continue
-            if (!actor.ready) {
-                actor.ready = true
-                emit(unit, "completeAndActive")
+            if (!unit.alive || unit.carriedBy != null || PlayableZoneRuntime.isUnitDormant(unit, state.units, input.map)) continue
+            val construction = unit.definition.rules?.construction
+            if (!BuildingWork.isReady(unit)) {
+                actor.ready = false
+                if (construction != null && construction.selfRate > 0f) {
+                    val next = minOf(1f,unit.constructionProgress + step.delta.toFloat() * construction.selfRate)
+                    com.rustedwarfare.reforge.core.sim.economy.StreamedBuildPrice.advanceSite(state,unit,next)
+                }
+                if (!BuildingWork.isReady(unit)) {
+                    if (construction?.check == true) advance(exec,unit,actor,step,state,input)
+                    continue
+                }
             }
+            if (!exec.complete(unit,actor)) continue
             if (!state.productionLedger?.queues?.get(unit.unitId).isNullOrEmpty()) emit(unit, "queuedUpdate")
+            if (unit.definition.rules?.capture == true && NeutralSeats.isPassive(unit.ownerPlayerId) &&
+                unit.attachment == null && unit.definition.rules?.stay != true) {
+                val candidate = state.units.values.firstOrNull { other ->
+                    other.worldId == unit.worldId && other.alive && other.carriedBy == null && other.attachment == null &&
+                        BuildingWork.isReady(other) && other.definition.movement.type != MovementType.AIR &&
+                        input.players.any { it.playerId == other.ownerPlayerId && it.control.isCommandCapable } &&
+                        ScreenPlane.distanceSquared(unit.position,other.position) < 170.0 * 170.0
+                }
+                if (candidate != null)
+                    NeutralSeats.applyOwnerChangeInState(state,state,unit,candidate.ownerPlayerId,input.players,input,true)
+            }
             updateTouch(state, unit, actor)
             exec.update(unit, step.delta)
             if (unit.alive) advance(exec, unit, actor, step, state, input)
@@ -188,8 +236,9 @@ internal class ModEventActionBus {
                 val actor = actors[world to signal.id] ?: continue
                 val form = unit.definition
                 val living = unit.alive
+                exec.eventData = signal.data
                 exec.source = signal.source?.let(state.units::get)
-                if (signal.kind == "destroyed") for (spawn in form.rules?.deathSpawns.orEmpty()) exec.spawn(unit, spawn)
+                if (signal.kind == "destroyed") exec.spawn(unit,form.rules?.deathSpawns.orEmpty())
                 val listeners = form.modActions?.listeners?.get(signal.kind) ?: continue
                 for ((filter, action) in listeners) {
                     if (form !== unit.definition || living != unit.alive) break
@@ -232,22 +281,20 @@ internal class ModEventActionBus {
             it.setValue(it.value - step.delta)
             (it.value <= 0).also { done -> if (done) expired.add(it.key) }
         }
-        val order = actor.queue.firstOrNull()
-        if (order != null) {
-            set.actions[order.name]?.let { start(state, input, unit, it) }
-            emit(unit, "queuedUpdate")
+        actor.queue.firstOrNull()?.let { order ->
             val action = set.actions[order.name]
-            if (action == null || exec.advanceCost(unit,action,order.time,step.delta)) {
-                if (order.time <= step.delta) {
-                    restore(state, input, unit)
-                    actor.queue.removeFirst()
-                    if (action != null) exec.execute(unit, actor, action, order.point, streamed=true)
-                } else actor.queue[0] = order.copy(time = order.time - step.delta)
+            if (action == null || !action.allowedIn(input,unit)) {
+                restore(state,input,unit)
+                actor.queue.removeFirst()
+            } else {
+                start(state, input, unit, action)
+                emit(unit, "queuedUpdate")
+                exec.stepOrder(unit, actor, set, action, order, step.delta) { restore(state, input, unit) }
             }
         }
         for (action in set.periodic) {
             if (!unit.alive || set !== unit.definition.modActions) break
-            if (action.name in actor.cooldown) continue
+            if (!action.allowedIn(input,unit) || action.name in actor.cooldown) continue
             if (action.name in expired || (step.stepIndex + unit.unitId.hashCode()) % action.rate == 0L)
                 if (exec.triggered(unit, action)) exec.execute(unit, actor, action)
         }
@@ -309,8 +356,8 @@ internal fun StepState.modMenu(unit: MutableUnit, input: Scenario, base: UnitAct
         }, cooldown?.let { StrictMath.ceil(it).toInt() } ?: 0,
             canQueue && cooldown == null && unit.definition.rules?.noOrders != true && BuildingWork.isReady(unit) &&
                 slots.overlay(unit)?.progress?.previousForm == null && exec.available(unit, action),
-            exec.lock(unit, action)?.message, action.fire?.manual == true || action.waypoint?.usePoint == true,
-            action.fire?.terrain, true, action.cancel, action.title)
+            exec.lock(unit, action)?.message, action.placement != null || action.control.aim || action.fire?.manual == true || action.waypoint?.usePoint == true,
+            action.fire?.terrain, true, action.cancel, action.title ?: action.placement)
     }
     if (menu.isEmpty()) return base
     val prior = base ?: UnitActionsObservation(emptyList(), 0f)

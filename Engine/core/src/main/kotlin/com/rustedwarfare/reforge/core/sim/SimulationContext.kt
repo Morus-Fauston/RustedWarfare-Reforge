@@ -692,13 +692,18 @@ class SimulationContext internal constructor(
         materializeObservation: Boolean = true,
         injectFailureAfterUpdate: Boolean = false,
         deploy: () -> Unit,
-    ): Observation = checkpointBoundary.advance {
-        advancing = true
-        try {
-            stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
-        } finally {
-            advancing = false
+    ): Observation = try {
+        checkpointBoundary.advance {
+            advancing = true
+            try {
+                stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+            } finally {
+                advancing = false
+            }
         }
+    } catch (failure: ModExecutionFailure) {
+        close()
+        throw failure
     }
 
     internal val checkpointBoundary = com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointBoundary()
@@ -818,6 +823,7 @@ class SimulationContext internal constructor(
             units.values.toList().forEach {
                 UnitAttachments.initialize(steps.current, normalizedScenario, it, spawnById[it.unitId]?.initialAttachmentOverrides.orEmpty())
             }
+            steps.current.populateMap(normalizedScenario)
             missileTargets = if (normalizedScenario.unitDefinitions.values.any { it.combat?.projectile?.missile != null || it.maintenance != null })
                 MissileTargetIndex.initial(normalizedScenario.map, orderedUnits()) else null
             closed = false

@@ -66,6 +66,7 @@ internal object AcceleratedSteering {
     ): Double {
         faultHook?.invoke(unit)
         val movement = UnitLocomotion.movement(unit)
+        val turnLimit = unit.effectiveStats?.extra?.get("maxturnspeed") ?: movement.maxTurnSpeed
         val prevHeading = unit.heading
         val diff = ScreenPlane.difference(ScreenPlane.desired(unit.position, target), prevHeading)
         if (abs(diff) < 0.01) {
@@ -80,7 +81,7 @@ internal object AcceleratedSteering {
             }
             val maxSpeed = UnitLocomotion.effectiveMaximumSpeed(unit, movement).coerceAtLeast(1e-6)
             val speedRatio = (absSpeed / maxSpeed).coerceIn(0.0, 1.0)
-            val maxTurnRate = movement.maxTurnSpeed * speedRatio
+            val maxTurnRate = turnLimit * speedRatio
             val direction = if (diff < 0.0) -1.0 else 1.0
             val acceleration = movement.turnAcceleration
             val turn = if (acceleration == 0.0) {
@@ -107,10 +108,12 @@ internal object AcceleratedSteering {
         val direction = if (diff < 0.0) -1.0 else 1.0
         val acceleration = movement.turnAcceleration
         val turn = if (acceleration == 0.0) {
-            direction * minOf(movement.maxTurnSpeed * delta, abs(diff))
+            direction * minOf(turnLimit * delta, abs(diff))
         } else {
-            val rate = if (abs(diff) < abs(unit.angularVelocity) / acceleration) acceleration else movement.maxTurnSpeed
+            val rate = if (abs(diff) < abs(unit.angularVelocity) / acceleration) acceleration else turnLimit
             unit.angularVelocity = approach(unit.angularVelocity, direction * rate, acceleration * delta)
+            if (unit.effectiveStats?.extra?.containsKey("maxturnspeed") == true)
+                unit.angularVelocity = unit.angularVelocity.coerceIn(-turnLimit,turnLimit)
             val candidate = unit.angularVelocity * delta
             if (abs(candidate) > abs(diff)) {
                 unit.angularVelocity = 0.0

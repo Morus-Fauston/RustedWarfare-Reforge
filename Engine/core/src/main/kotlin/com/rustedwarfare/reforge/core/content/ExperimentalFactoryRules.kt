@@ -59,6 +59,8 @@ internal object NativeFactoryRules {
 
     fun supportsSeaFactory(definition: UnitDefinition): Boolean {
         val building = definition.building ?: return false
+        if (definition.nativeIni) return definition.production?.exitProfile == FactoryExitProfile.NATIVE_SEA &&
+            definition.movement.moveSpeed == 0.0 && definition.maximumHealth != null
         val t2 = definition.techLevel >= 2
         return definition.className != "AuthoredBuilding" &&
             definition.techLevel in 1..2 &&

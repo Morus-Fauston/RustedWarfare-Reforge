@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.content
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
@@ -17,6 +18,175 @@ class ModRulesContentTest {
         } finally {
             root.toFile().deleteRecursively()
         }
+    }
+
+    @Test fun constructionAndControlInputsShareAllThreeFormats() = pack { root ->
+        val ini = """
+            [core]
+            name: test
+            mass: 20
+            radius: 7
+            maxHp: 100
+            dieOnConstruct: true
+            autoTriggerCheckWhileNotBuilt: true
+            isLockedIfGameModeNoNuke: true
+            extraBuildRangeWhenBuildingThis: 15
+            fogOfWarSightRangeWhileNotBuilt: 3
+            onNewMapSpawn: mapCenter_asNeutral
+            altNames: echo
+            [graphics]
+            image: unit.png
+            [movement]
+            movementType: LAND
+            moveSpeed: 1
+            [action_emit]
+            id: test
+            tags: unit
+            whenBuilding_cannotMove: true
+            whenBuilding_rotateTo: 12
+            whenBuilding_rotateTo_waitTillRotated: true
+            setBuilt: 1
+            addActionCooldownFor: 4s
+            addActionCooldownApplyToActions: test
+            addAllActionCooldownsFor: 1
+            resetToDefaultTags: true
+            offsetSelfAbsolute: 1,-1
+            setCustomTarget1: self
+            setCustomTarget2: customTarget1
+            alsoTriggerOrQueueActionWithTarget: self
+            addWaypoint_type: move
+            addWaypoint_unitType: test
+            addWaypoint_target_randomUnit_team: own
+            addWaypoint_target_mapMustBeReachable: true
+        """.trimIndent()
+        val json = """
+            {
+              "format": "rw-reforge.unit.v2",
+              "core": {
+                "name": "test",
+                "mass": 20,
+                "radius": 7,
+                "maxHp": 100,
+                "dieOnConstruct": true,
+                "autoTriggerCheckWhileNotBuilt": true,
+                "isLockedIfGameModeNoNuke": true,
+                "extraBuildRangeWhenBuildingThis": 15,
+                "fogOfWarSightRangeWhileNotBuilt": 3,
+                "onNewMapSpawn": "mapCenter_asNeutral",
+                "altNames": "echo"
+              },
+              "graphics": {
+                "image": "unit.png"
+              },
+              "movement": {
+                "movementType": "LAND",
+                "moveSpeed": 1
+              },
+              "actions": [
+                {
+                  "name": "emit",
+                  "id": "test",
+                  "tags": "unit",
+                  "whenBuilding_cannotMove": true,
+                  "whenBuilding_rotateTo": 12,
+                  "whenBuilding_rotateTo_waitTillRotated": true,
+                  "setBuilt": 1,
+                  "addActionCooldownFor": "4s",
+                  "addActionCooldownApplyToActions": "test",
+                  "addAllActionCooldownsFor": 1,
+                  "resetToDefaultTags": true,
+                  "offsetSelfAbsolute": "1,-1",
+                  "setCustomTarget1": "self",
+                  "setCustomTarget2": "customTarget1",
+                  "alsoTriggerOrQueueActionWithTarget": "self",
+                  "addWaypoint_type": "move",
+                  "addWaypoint_unitType": "test",
+                  "addWaypoint_target_randomUnit_team": "own",
+                  "addWaypoint_target_mapMustBeReachable": true
+                }
+              ]
+            }
+        """.trimIndent()
+        for ((ext,text) in listOf("ini" to ini, "json" to json, "hjson" to "# unit\n$json")) {
+            val path = Files.writeString(root.resolve("sample.$ext"), text)
+            val type = com.rustedwarfare.reforge.core.content.internal.CoreUnitContentReader.readWithSources(path).definition
+            val action = assertNotNull(type.modActions).actions.getValue("emit")
+            assertEquals(240.0,action.cooldown)
+            assertTrue(action.control.wait)
+            assertTrue(action.waypoint!!.reachable)
+            verifyConstructionLimits(type)
+        }
+    }
+
+    private fun verifyConstructionLimits(type: UnitDefinition) {
+        val scene = CombatTestContent.scenario()
+        val builder = UnitDefinition("builder",type.className,7.0,7.0,1,type.imagePath,1.0,type.movement,emptySet(),
+            builder=BuilderProfile(listOf(type.id),range=50f,preparation=0f,independentNanoTurnSpeed=5f))
+        val site = MutableUnit("site","p1",type.id,type,Position(165.0,100.0),90.0)
+        site.constructionProgress = .5f
+        assertEquals(3,MatchRuleEngine.effectiveFogSightRange(site))
+        var approach: Double? = null
+        val access = object : BuildingWorkAccess {
+            override fun path(worker: MutableUnit, target: Position, range: Double, task: UnitTask, step: Long): BuildingRouteResolution {
+                approach = range
+                return BuildingRouteResolution.Pending
+            }
+            override fun construct(ownerPlayerId: String, typeId: String, position: Position, nonce: String,
+                                   paidLedger: ProductionLedger): ConstructionRegistration = error("existing site")
+        }
+        fun reaches(x: Double): Boolean {
+            val worker = MutableUnit("worker","p1","builder",builder,Position(x,100.0),90.0)
+            worker.taskQueue = worker.taskQueue.append(UnitTask(UnitTaskKind.BUILD,"job",site.position))
+            val frame = BuildingWorkFrame(scene,mapOf("site" to site,"worker" to worker),Step(0,1.0,"sim-tick"),null,access)
+            return BuildingWork.initial().prepareTarget(worker,site,false,frame).ready
+        }
+        assertTrue(reaches(100.0))
+        assertNull(approach)
+        assertFalse(reaches(99.99))
+        assertEquals(65.0,approach)
+        site.constructionProgress = 1f
+        assertEquals(type.fogOfWarSightRange,MatchRuleEngine.effectiveFogSightRange(site))
+    }
+
+    @Test fun aliasesBindBuildAndSpawnToOneCanonicalType() = pack { root ->
+        Files.writeString(root.resolve("bot.ini"),"""
+            [core]
+            name: scoutOne
+            altNames: patrol,oldScout
+            mass: 20
+            maxHp: 100
+            radius: 7
+            price: 25
+            buildSpeed: 0.2
+            [graphics]
+            image: unit.png
+            [movement]
+            movementType: LAND
+            moveSpeed: 1
+        """.trimIndent())
+        Files.writeString(root.resolve("factory.ini"),"""
+            [core]
+            name: yard
+            isPickableStartingUnit: true
+            mass: 100
+            maxHp: 100
+            radius: 10
+            isBuilding: true
+            [graphics]
+            image: unit.png
+            [canBuild_crew]
+            name: patrol
+            isLockedAlt: if self.hp < 10
+            [action_raise]
+            spawnUnits: oldScout*2
+        """.trimIndent())
+        val raw = ContentLoader.loadContentPacks(listOf(root))
+        val set = assertIs<ContentResult.Success<LoadedContentSet>>(raw,raw.toString()).value
+        assertEquals("scoutOne", set.resolveUnitId("PATROL"))
+        assertSame(set.units["scoutOne"], set.resolveUnit("oldScout"))
+        val yard = set.units.getValue("yard")
+        assertNotNull(yard.buildOptions["scoutOne"])
+        assertEquals("scoutOne",yard.modActions!!.actions.getValue("raise").spawns.single().type)
     }
 
     @Test fun borrowedResourcesFollowFormAndReturnOnDeath() = pack { root ->

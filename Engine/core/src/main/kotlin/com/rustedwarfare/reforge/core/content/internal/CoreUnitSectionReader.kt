@@ -14,6 +14,7 @@ internal class CoreUnitSectionReader(
     val validatePath: (Path) -> Unit,
 ) {
     lateinit var symbols: CustomUnitSchema
+    var scriptedFire = false
     var triggers: Set<String> = emptySet()
     val sections: Map<String, Map<String, String>> = loaded.values
 
@@ -78,6 +79,12 @@ internal class CoreUnitSectionReader(
         val seconds = raw.endsWith('s')
         val parsed = (if (seconds) raw.dropLast(1) else raw).toDoubleOrNull()
         val ticks = parsed?.let { if (seconds) it * 60.0 else it }
+        if (native && key == "recoilOutTime" && ticks != null && ticks.isFinite() && ticks < 0.0) {
+            visualFallback(s,key,"A negative recoil extension starts directly in the return phase")
+            return 0.0
+        }
+        if (native && ticks == 0.0 && key == "life" && s.startsWith("projectile_")) return 0.0
+        if (native && ticks == 0.0 && key in setOf("delay","shootDelay","warmup","recoilOutTime","recoilReturnTime","onShoot_freezeBodyMovementFor")) return 0.0
         if (ticks == null || !ticks.isFinite() || ticks <= 0.0) {
             invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite positive time")
         }
@@ -101,8 +108,34 @@ internal class CoreUnitSectionReader(
         s.startsWith("arm_") && key == "image_end" && sections[s]?.get(key) == "SHARED:blank.png" &&
             ContentPackReadSession.current()?.nativeMod == true
 
+    fun visualFallback(section: String, key: String, note: String) {
+        val origin = loaded.origins[section to key]
+        ContentPackReadSession.current()?.degrade(origin?.path ?: path, origin?.section ?: section,
+            origin?.field ?: key, 1, note)
+    }
+
     fun resolveImage(s: String, key: String, optional: Boolean = false): Path? {
-        val raw = sections[s]?.get(key) ?: if (optional) return null else required(s, key)
+        val source = sections[s]?.get(key) ?: if (optional) return null else required(s, key)
+        val raw = if (native && source.startsWith("SHADOW:",true)) {
+            visualFallback(s,key,"Using source sprite without a shadow tint")
+            source.substringAfter(':')
+        } else source
+        if (native && optional && raw.isBlank()) {
+            visualFallback(s,key,"Empty optional sprite omitted.")
+            return null
+        }
+        if (native && s.startsWith("turret_") && key == "image" && raw in setOf(
+                "CORE:experimental_spider/spider_turret_base.png", "CORE:turrets/turret_top_l2.png","CORE:turrets/turret_top_l3.png",
+                "CORE:turrets/turret_top_lightning.png","CORE:turrets/anti_air_top_l3.png",
+                "CORE:turrets/anti_air_top_flakgun.png","CORE:experimental_spider/experimental_tank_turret2.png")) {
+            visualFallback(s,key,"Using the built-in turret silhouette in place of external artillery art.")
+            return SharedProceduralSprites.resolve("SHARED:large_turret.png")
+        }
+        if (native && raw in setOf("CORE:experimental_spider/foot.png","CORE:mech_factory/mechFactoryDoor.png") &&
+            s.substringBefore('_') in setOf("leg","arm")) {
+            visualFallback(s,key,"External limb art replaced with a built-in silhouette")
+            return SharedProceduralSprites.resolve("SHARED:turret_small.png")
+        }
         if (raw.equals("NONE", ignoreCase = true)) {
             if (optional) return null
             invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Required image field cannot be NONE")
@@ -113,7 +146,10 @@ internal class CoreUnitSectionReader(
         val originPath = loaded.origins[s to key]?.path ?: path
         return try {
             val resolved = ContentPackReadSession.current()?.resolveNativeRoot(originPath, raw, s, key)
-                ?: resolveReference(originPath, raw, s, key)
+                ?: if (native && originPath.parent != path.parent && '/' !in raw && '\\' !in raw &&
+                    ':' !in raw && !java.nio.file.Files.exists(originPath.parent.resolve(raw))) {
+                    resolveReference(path, raw, s, key)
+                } else resolveReference(originPath, raw, s, key)
             readPngMetadataInSession(resolved, validatePath, allowIndexed = true, allowGrayAlpha = true)
             resolved
         } catch (failure: ContentReadException) {
@@ -138,7 +174,11 @@ internal class CoreUnitSectionReader(
         val token = sections[s]?.get(eventKey) ?: sections[s]?.get(soundKey) ?: return null
         if (token.equals("NONE", ignoreCase = true)) return null
         val native = ContentPackReadSession.current()?.takeIf { it.nativeMod }
-        if (native == null && WorldSoundEvents.isClientOnlySound(token)) {
+        if (WorldSoundEvents.isClientOnlySound(token)) {
+            if (native != null && token.equals("message",true)) {
+                visualFallback(s,soundKey,"Notification sound omitted from world audio.")
+                return null
+            }
             invalid(ContentErrorCode.UNSUPPORTED_FEATURE, s, eventKey, token, "Client-only UI/alert sound cannot be used in world simulation")
         }
         val vol = sections[s]?.get(volKey)?.let { raw ->
