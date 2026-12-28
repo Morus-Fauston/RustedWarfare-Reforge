@@ -125,6 +125,42 @@ class LegacyTmxMissionTest {
     }
 
     @Test
+    fun mapSystemOwnersSurviveDirectAndConfiguredStartsWithoutPlayerSeats() = fixture("""
+        <objectgroup name="unitObjects">
+          <object x="90" y="90"><properties>
+            <property name="unit" value="tank"/><property name="team" value="0"/>
+          </properties></object>
+          <object x="270" y="290"><properties>
+            <property name="unit" value="tank"/><property name="team" value="-2"/>
+          </properties></object>
+          <object x="310" y="210"><properties>
+            <property name="unit" value="tank"/><property name="team" value="-3"/>
+          </properties></object>
+        </objectgroup>
+        <objectgroup name="Triggers">
+          <object name="map_info"><properties><property name="winCondition" value="none"/></properties></object>
+        </objectgroup>
+    """) { path ->
+        val pack = builtInSavePack()
+        val file = path.resolveSibling("seats.map")
+        MapPackageTranspiler.transpile(path,file,MapPackageOutputFormat.ZIP)
+        for (source in listOf(path,file)) {
+            val map = (ContentLoader.loadMap(source) as ContentResult.Success).value
+            val entry = OutGameMapCatalog.entryFromCustomTmx(path,"mission",map)
+            for (config in listOf(null,SkirmishLobbyState(entry,false).buildLaunchConfig())) {
+                val s = TmxSkirmishScenarioBuilder.build(source,pack.content.units,null,"mission",config).scenario
+                assertEquals(setOf("p1","neutral_hostile","neutral_passive"),s.units.map { it.ownerPlayerId }.toSet())
+                assertTrue(s.players.none { it.playerId.startsWith("neutral_") })
+                com.rustedwarfare.reforge.core.sim.OfflineSandboxHost(s,false).use { host ->
+                    host.advance(com.rustedwarfare.reforge.core.sim.Step(0,1.0,"sim-tick"))
+                }
+            }
+        }
+        Files.writeString(path,Files.readString(path).replace("-2","-9"))
+        assertTrue(ContentLoader.loadMap(path) is ContentResult.Failure)
+    }
+
+    @Test
     fun configuredMissionSaveEnvelopeResumesWithScript() = fixture("""
         <objectgroup name="unitObjects">
           <object x="90" y="90" rotation="90"><properties>

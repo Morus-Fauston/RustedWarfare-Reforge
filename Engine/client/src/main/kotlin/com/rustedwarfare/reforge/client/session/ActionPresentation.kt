@@ -606,13 +606,15 @@ internal class ActionCatalogue(
         val button = singleSelectionButtons[actionUnit.typeId]?.takeIf { it.action == action.name }
         val single = ownSingle?.unitId == actionUnit.unitId
         if (action.modAction) {
-            val label = action.title ?: action.name
+            val title = (if (UiStrings.currentLanguage == UiLanguage.ZH) action.titleZh else null)
+                ?: action.title ?: action.name
+            val label = title.substringBefore('\n').trim().ifBlank { action.name }
             return CustomUnitActionView(action.name, label, action.queueIndex != null, action.cooldownRemaining,
                 action.available, action.cancellable && action.queueIndex != null, action.progress,
                 groundTargeted = action.groundTargeted,
                 iconTypeId = definitions[actionUnit.typeId]?.visuals?.actionIcons?.get(action.name)?.let {
                     com.rustedwarfare.reforge.client.render.actionSpriteKey(actionUnit.typeId, action.name)
-                }).withLazyTooltip { action.lockMessage ?: label }
+                }).withLazyTooltip { action.lockMessage ?: title }
         }
         val unitDefinition = definitions.getValue(actionUnit.typeId)
         actionUnit.attachmentOverview?.let {

@@ -7,7 +7,10 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
         // Sparse timestamps retain single-precision visual timing without per-tick storage.
         private val MAX_POSE_TICK = Int.MAX_VALUE.toFloat()
         val actionKeys = setOf("playAnimation", "alsoPlayAnimation", "spawnEffectsOnQueue", "spawnEffects", "alsoPlayEffect")
-        val graphics = setOf("scaleImagesTo", "scaleTurretImagesTo") + listOf("idle","moving","attack").flatMap { mode ->
+        private const val DIRECTION = "animation_direction_"
+        private val sheetKeys = setOf("frame_width","frame_height","rotate_with_direction") +
+            listOf("units","strideX","strideY","starting","useMainTurret").map { DIRECTION + it }
+        val graphics = sheetKeys + setOf("scaleImagesTo", "scaleTurretImagesTo") + listOf("idle","moving","attack").flatMap { mode ->
             listOf("start","end","speed","pingPong").map { "animation_${mode}_$it" }
         }
         val jitter = setOf("dirOffsetRandom","lifeRandom","xOffsetRelativeRandom","yOffsetRelativeRandom",
@@ -275,6 +278,31 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
                 cues.maxOfOrNull { it.time } ?: 0f,1f), flag("pingPong"),time("blendIn"),time("blendOut"),cues.sortedBy { it.time })
         }
 
+        fun sheet(): BodySheet? {
+            if (row.keys.none(sheetKeys::contains)) return null
+            val count = parts.getValue("body")
+            val path = reader.resolveImage(if ("image" in row) s else "core","image")!!
+            val size = readPngMetadataInSession(path,reader.validatePath,allowIndexed = true,allowGrayAlpha = true)
+            val width = reader.integer(s,"frame_width",(size.width/count).coerceAtLeast(1),positive = true)
+            val height = reader.integer(s,"frame_height",size.height,positive = true)
+            val columns = size.width / width
+            val rows = size.height / height
+            if (columns.toLong()*rows !in 1..4096 || size.width % width != 0 || size.height % height != 0) {
+                fallback("frame_width","Inconsistent body grid, using the declared strip")
+                return null
+            }
+            val step = number(DIRECTION+"units")
+            val steps = if (step == 0f) 1 else (360f/kotlin.math.abs(step)).toInt()
+            fun stride(axis: String) = number(DIRECTION+"stride"+axis).toInt().coerceAtLeast(0)
+            val dx = stride("X")
+            val dy = stride("Y")
+            val fits = steps in 1..4096 && dx.toLong()*(steps-1) < columns && dy.toLong()*(steps-1) < rows
+            if (!fits) fallback(DIRECTION+"units","Direction offsets outside the grid, using the animation frame")
+            parts["body"] = columns*rows
+            return BodySheet(columns,rows,flag("rotate_with_direction",true),flag(DIRECTION+"useMainTurret"),
+                if (fits) step else 0f,number(DIRECTION+"starting"),dx,dy)
+        }
+
         fun ranges(): List<VisualClip> = listOf("idle", "moving", "attack").mapNotNull { state ->
             val key = "animation_${state}_"
             if (row.keys.none { it.startsWith(key) }) return@mapNotNull null
@@ -306,8 +334,9 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
 
     fun read(): UnitVisuals? {
         val arms = sections("arm") + sections("leg")
+        val sheet = if ("graphics" in rows) Row("graphics").sheet() else null
         val ranges = if ("graphics" in rows) Row("graphics").ranges() else emptyList()
-        val custom = ranges.isNotEmpty() || sections("animation").isNotEmpty() || sections("decal").isNotEmpty() || sections("effect").isNotEmpty()
+        val custom = sheet != null || ranges.isNotEmpty() || sections("animation").isNotEmpty() || sections("decal").isNotEmpty() || sections("effect").isNotEmpty()
         val actionRows = sections("action") + sections("hiddenAction")
         if (!native && !custom && actionRows.none { rows.getValue(it).keys.any(actionKeys::contains) }) return null
         val projectiles = mutableMapOf<String,String>()
@@ -362,8 +391,8 @@ internal class AnimationDecalEffectReader(private val reader: CoreUnitSectionRea
             rows.getValue(s).remove("iconImage")
         }
         val autoShadow = native && rows["graphics"]?.get("image_shadow")?.uppercase() in setOf("AUTO","AUTO_ANIMATED")
-        if (!autoShadow && icons.isEmpty() && limbs.isEmpty() && clips.isEmpty() && layers.isEmpty() &&
+        if (sheet == null && !autoShadow && icons.isEmpty() && limbs.isEmpty() && clips.isEmpty() && layers.isEmpty() &&
             effects.isEmpty() && hooks.isEmpty()) return null
-        return UnitVisuals(limbs,clips,layers.take(64),effects.toMap(),actions.toMap(),hooks.toMap(),projectiles.toMap(),icons,autoShadow)
+        return UnitVisuals(limbs,clips,layers.take(64),effects.toMap(),actions.toMap(),hooks.toMap(),projectiles.toMap(),icons,autoShadow,sheet)
     }
 }

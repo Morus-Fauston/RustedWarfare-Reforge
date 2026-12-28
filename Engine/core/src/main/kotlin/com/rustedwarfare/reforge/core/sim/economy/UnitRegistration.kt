@@ -812,7 +812,7 @@ internal object UnitRegistration {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
         unit.worldId = state.activeSubWorldId
         val rules = unit.definition.rules
-        if (unit.attachment == null && rules != null && (rules.neutral || rules.stay)) {
+        if (unit.attachment == null && rules?.neutral == true) {
             unit.ownerPlayerId = if (rules.bug || rules.aggressive) "neutral_hostile" else "neutral_passive"
             unit.ownerTeamId = null
             unit.clearOriginsForFork(clearProduction = true, clearScout = true)
@@ -839,7 +839,7 @@ internal object UnitRegistration {
         )
         state.units[unit.unitId] = unit
         state.slots.bind(unit, input.players)
-        if (unit.definition.modActions != null) state.enrollModUnit(unit)
+        if (unit.definition.modActions != null) state.enrollModUnit(unit, preplaced = identity == null)
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
         if (rules?.balances?.emptyEnergy == true) unit.energy = 0f

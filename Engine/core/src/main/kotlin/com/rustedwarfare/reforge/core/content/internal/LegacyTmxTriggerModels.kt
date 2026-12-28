@@ -73,7 +73,9 @@ internal class LegacyObjects(private val path: Path) {
         if (unit != null) {
             require(unit.isNotBlank())
             val team = requireNotNull(p["team"]) { "Missing unit team" }
-            rules["seat.${missionPlayer(team)}.present"] = "true"
+            if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(team)) {
+                rules["seat.${missionPlayer(team)}.present"] = "true"
+            }
             val props = linkedMapOf(
                 "unitType" to MapObjectPropValue.StringValue(unit),
                 "team" to MapObjectPropValue.StringValue(team),

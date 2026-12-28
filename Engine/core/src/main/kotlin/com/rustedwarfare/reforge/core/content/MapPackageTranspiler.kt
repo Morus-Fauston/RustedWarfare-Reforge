@@ -129,9 +129,13 @@ object MapPackageTranspiler {
             }
             val imgFileName = ts.imagePath.fileName?.toString()
                 ?: ts.imageSource.replace('\\', '/').substringAfterLast('/')
-            val isBuiltIn = imgFileName.lowercase(Locale.ROOT) in BUILTIN_TILESET_FILES &&
+            val isBuiltIn = !ts.hasEmbeddedImage && imgFileName.lowercase(Locale.ROOT) in BUILTIN_TILESET_FILES &&
                 isUnderAnyFallbackRoot(ts.imagePath, options.tilesetFallbackRoots)
-            val imageRef = if (isBuiltIn) {
+            val imageRef = if (ts.hasEmbeddedImage) {
+                val rel = "assets/embedded/${ts.firstGid}.png"
+                files[rel] = checkNotNull(ts.embeddedImageBytes())
+                rel
+            } else if (isBuiltIn) {
                 "reforge:base/${imgFileName.lowercase(Locale.ROOT)}"
             } else {
                 val absImg = ts.imagePath.toAbsolutePath().normalize()

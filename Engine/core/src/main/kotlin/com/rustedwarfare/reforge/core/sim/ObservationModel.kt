@@ -228,7 +228,7 @@ data class EnergyObservation(val current: Float, val maximum: Float, val recharg
 data class UnitActionObservation(val name: String, val queueIndex: Int?, val progress: Float?,
     val cooldownRemaining: Int, val available: Boolean,
     val lockMessage: String? = null, val groundTargeted: Boolean = false, val terrain: MovementType? = null,
-    val modAction: Boolean = false, val cancellable: Boolean = false, val title: String? = null)
+    val modAction: Boolean = false, val cancellable: Boolean = false, val title: String? = null, val titleZh: String? = null)
 data class QueuedUnitActionObservation(val name: String, val progress: Float, val target: Position?)
 data class UnitActionsObservation(val actions: List<UnitActionObservation>, val automaticCooldown: Float,
     val stockpile: Int? = null, val queue: List<QueuedUnitActionObservation> = emptyList(),

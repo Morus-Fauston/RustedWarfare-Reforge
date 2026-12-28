@@ -18,6 +18,69 @@ class ModVisualTest {
         }
     }
 
+    private fun inspectNative(extra: String, check: (SimulationContext) -> Unit) = pack { root ->
+        Files.writeString(root.resolve("unit.ini"),
+            "[core]\nname: beacon\nmass: 45\nmaxHp: 100\nradius: 5\nisPickableStartingUnit:true\n" + extra)
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val unit = assertNotNull(audit.content,audit.issues.toString()).units.getValue("beacon")
+        val scene = CombatTestContent.scenario().copy(unitDefinitions = mapOf("beacon" to unit),
+            units = listOf(UnitSpawn("a","p1","beacon",Position(110.0,210.0),0.0),
+                UnitSpawn("b","p2","beacon",Position(220.0,210.0),180.0)))
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try { check(ctx) } finally { ctx.close() }
+    }
+
+    @Test fun removedOverlayHasNoWreckButDeclaredWreckKeepsItsDecals() {
+        for (wreck in listOf("NONE","unit.png")) inspectNative("isUnselectable:true\n[graphics]\nimage:unit.png\nimage_wreak:$wreck\n" +
+            "[decal_notice]\nimage:unit.png\nlayer:beforeUI\n[hiddenAction_end]\nautoTrigger:if self.hp>0\ndeleteSelf:true") { ctx ->
+            fun mask() = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == "a" }.visibleDecals
+            assertEquals(1L, mask())
+            ctx.advance(Step(0,1.0,"sim-tick"))
+            assertFalse(ctx.units.getValue("a").alive)
+            assertEquals(if (wreck == "NONE") 0L else 1L, mask())
+        }
+    }
+
+    @Test fun captionUsesOwnStateAndNeverExposesRawExpressionsOrBlankIcons() =
+        inspectNative("[graphics]\nimage:unit.png\n[action_gain]\ntext:Charge\ntext_zh:充能[%{self.hp}]\\n%{select(self.hp>50,'OK','LOW')}\n" +
+            "addResources:ammo=1\n[action_cell]\ntext:\ndescription_zh:电池\\n详细\naddResources:ammo=2\n" +
+            "[action_safe]\ntext:%{self.shield/self.shield}\naddResources:ammo=3\n" +
+            "[action_opaque]\ntext:%{unknownDisplay()}\naddResources:ammo=4\n" +
+            "[action_random]\ntext:%{rnd(1,2)}\naddResources:ammo=5") { ctx ->
+            fun labels(zh: Boolean = true) = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == "a" }.unitActions!!.actions.associate { it.name to (if (zh) it.titleZh ?: it.title else it.title) }
+            assertEquals("充能[100]\nOK",labels()["gain"])
+            assertEquals("Charge",labels(false)["gain"])
+            assertEquals("电池",labels()["cell"])
+            assertEquals("safe",labels()["safe"])
+            assertEquals("opaque",labels()["opaque"])
+            assertEquals("random",labels()["random"])
+            ctx.units.getValue("a").health = 25.0
+            ctx.advance(Step(0,1.0,"sim-tick"))
+            assertEquals("充能[25]\nLOW",labels()["gain"])
+        }
+
+    @Test fun nativeFacingUsesOneCellOfTheBodySheet() = pack { root ->
+        Files.writeString(root.resolve("unit.ini"),
+            "[core]\nname: scout\nmass: 25\nmaxHp: 200\nradius: 7\nisPickableStartingUnit:true\n" +
+            "[graphics]\nimage:unit.png\nframe_width:2\nframe_height:8\nrotate_with_direction:false\n" +
+            "animation_direction_units:-90\nanimation_direction_strideX:1\nanimation_direction_starting:90\n[attachment_radar]\nx:0\ny:0\n")
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val unit = assertNotNull(audit.content,audit.issues.toString()).units.getValue("scout")
+        assertEquals(4,unit.totalFrames)
+        kotlin.test.assertNull(assertNotNull(unit.attachmentLayout).slotImagePath)
+        val grid = assertNotNull(unit.visuals?.sheet)
+        assertEquals(false,grid.rotate)
+        assertEquals(listOf(3,2,1,0), (0..3).map { grid.cell(0,it*90.0) })
+        val forward = grid.copy(interval=90f,start=0f)
+        assertEquals(listOf(0,1,2,3), (0..3).map { forward.cell(0,it*90.0) })
+        for (angle in -360..360) {
+            assertEquals(forward.cell(0,angle.toDouble()),forward.copy(start=360f).cell(0,angle.toDouble()))
+        }
+        val vertical = grid.copy(columns=2,rows=4,interval=90f,start=360f,strideX=0,strideY=1)
+        assertEquals(listOf(1,3,5,7), (0..3).map { vertical.cell(1,it*90.0) })
+    }
+
     @Test fun nativeFrameUsesObservationAndOptionalArtReportsFallback() = pack { root ->
         Files.writeString(root.resolve("unit.ini"),
             "[core]\nname: tower\nmass: 25\nmaxHp: 200\nradius: 7\nisPickableStartingUnit: true\n" +

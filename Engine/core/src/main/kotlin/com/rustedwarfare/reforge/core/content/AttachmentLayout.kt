@@ -21,7 +21,7 @@ data class MountPolicy(
 
 data class AttachmentOffsetAction(val slot: Int, val x: Double, val y: Double)
 
-class AttachmentLayout(slots: List<AttachmentSlotDefinition>, val slotImagePath: Path,
+class AttachmentLayout(slots: List<AttachmentSlotDefinition>, val slotImagePath: Path?,
                        offsetActions: Map<String, AttachmentOffsetAction> = emptyMap()) {
     val generic = slots.any { it.policy != null }
     val slots: List<AttachmentSlotDefinition> = Collections.unmodifiableList(ArrayList(slots))

@@ -7,6 +7,10 @@ import com.rustedwarfare.reforge.core.sim.UnitVisualObservation
 // Send only sampled visual values across the observation boundary, never unit memory.
 internal fun visualSample(state: StepState, input: Scenario, unit: MutableUnit, name: String?): UnitVisualObservation? {
     val layers = unit.definition.visuals?.decals.orEmpty()
+    // A retired, non-selectable native helper without wreck art stays in the death ledger only.
+    val def = unit.definition
+    if (!unit.alive && def.nativeIni && def.movement.unselectable && def.durability?.deadImagePath == null &&
+        def.combat?.deadImagePath == null) return name?.let { UnitVisualObservation(it, 0L) }
     if (layers.isEmpty()) return name?.let { UnitVisualObservation(it, 0L) }
     var mask = 0L
     var samples: MutableMap<Int, DecalSample>? = null

@@ -573,7 +573,9 @@ internal object BattlefieldAtlasLoader {
                         }
                     }
                 }
-                val body = SpriteStrip(definition.imagePath,definition.totalFrames)
+                val columns = definition.totalFrames
+                val rows = definition.visuals?.sheet?.takeIf { it.columns == columns }?.rows ?: 1
+                val body = SpriteStrip(definition.imagePath,columns*rows,columns)
                 bind(body)
                 pendingRegionBindings.add {
                     val frames = store.strips.getValue(body)

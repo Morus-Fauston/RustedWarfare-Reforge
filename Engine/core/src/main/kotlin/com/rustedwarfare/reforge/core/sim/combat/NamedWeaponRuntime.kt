@@ -143,6 +143,11 @@ internal object NamedWeaponRuntime {
         val actorId = checkNotNull(unit.objectId)
         val states = checkNotNull(unit.namedWeaponSlots)
         val mainNanoTurret = unit.definition.builder?.mainNanoTurret
+        // BuildingWork turns the arm before combat. Neither slave pass may undo that turn.
+        val workArm = if (mainNanoTurret == null) null else when (unit.headTask?.kind) {
+            UnitTaskKind.BUILD, UnitTaskKind.CONSTRUCT, UnitTaskKind.RECLAIM -> mainNanoTurret
+            else -> null
+        }
         val noTargetsAvailable = frame.primary == null && frame.pendingScan == null && frame.candidates.isEmpty()
         var anyTarget = false
         var anyWarmup = false
@@ -184,7 +189,7 @@ internal object NamedWeaponRuntime {
         if (!anyTarget) {
             if (anySlave) {
                 for (i in 0 until slotCount) {
-                    if (!slots[i].definition.slave) continue
+                    if (!slots[i].definition.slave || slots[i].definition.name == workArm) continue
                     val state = states[i]
                     state.targetId = null
                     state.turretHeading = states[parentIndices[i]].turretHeading
@@ -228,7 +233,7 @@ internal object NamedWeaponRuntime {
         // The aim pass completes for every independent weapon before any slave reads its parent.
         for (i in 0 until slotCount) {
             val definition = slots[i].definition
-            if (!definition.slave) continue
+            if (!definition.slave || definition.name == workArm) continue
             val state = states[i]
             val parentIdx = parentIndices[i]
             val parent = states[parentIdx]

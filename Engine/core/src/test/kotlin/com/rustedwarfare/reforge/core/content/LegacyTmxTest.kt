@@ -73,6 +73,36 @@ class LegacyTmxTest {
     }
 
     @Test
+    fun inlineAtlasTravelsWithBothMemoryAndExportedMaps() = fixture("") { path ->
+        val bytes = ByteArrayOutputStream().also {
+            val image = java.awt.image.BufferedImage(20,20,java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            check(javax.imageio.ImageIO.write(image,"png",it))
+        }.toByteArray()
+        val encoded = Base64.getEncoder().encodeToString(bytes).chunked(32).joinToString("\n")
+        val original = Files.readString(path).replace("sheet.png","missing.png")
+        fun save(property: String) {
+            Files.writeString(path,original.replace("<image ","<properties>$property</properties><image "))
+        }
+        val body = """<property name="embedded_png">$encoded</property>"""
+        for (property in listOf(body,"""<property name="embedded_png" value="$encoded"/>""")) {
+            save(property)
+            val plain = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(path)).value
+            assertContentEquals(bytes,plain.tileSets.single().embeddedImageBytes())
+            val memory = assertIs<ContentResult.Success<LoadedMapPackage>>(ContentLoader.loadMapPackage(path)).value
+            assertContentEquals(bytes,memory.defaultSubWorld.map.tileSets.single().embeddedImageBytes())
+        }
+        val dest = path.resolveSibling("export.map")
+        MapPackageTranspiler.transpile(path,dest,MapPackageOutputFormat.ZIP)
+        val packed = assertIs<ContentResult.Success<LoadedMapPackage>>(ContentLoader.loadMapPackage(dest)).value
+        assertContentEquals(bytes,packed.defaultSubWorld.map.tileSets.single().embeddedImageBytes())
+        assertTrue(Files.notExists(path.resolveSibling("missing.png")))
+        for (bad in listOf(body+body,body.replace(encoded,"!?"),body.replace(encoded,encoded.take(40)))) {
+            save(bad)
+            assertIs<ContentResult.Failure>(ContentLoader.loadMap(path))
+        }
+    }
+
+    @Test
     fun pointRotationGeometryAndPackageParity() = fixture("""
         <objectgroup name="unitObjects">
           <object x="100" y="100" width="20" height="20" rotation="45"><properties>

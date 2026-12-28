@@ -22,19 +22,47 @@ internal object LogicBoolean {
     }
 
 
+    // A score gate may run before its per-team census. Only a pure resource threshold
+    // can be guarded this way. No assignment, coordinate or random draw is rewritten.
+    private fun scoreGate(term: LogicNode, section: String, schema: CustomUnitSchema): LogicNode {
+        if (!section.startsWith("hiddenAction_") || term !is LogicNode.Operation ||
+            term.op !in setOf(">",">=","<","<=")) return term
+        fun LogicNode.local(key: String, teamScore: Boolean = false): Boolean {
+            if (this !is LogicNode.Property || this.key != key || type != LogicType.NUMBER) return false
+            if (receiver != null && !(receiver is LogicNode.Property && receiver.receiver == null && receiver.key == "self")) return false
+            if (key == "memory") return schema.memory[member] == LogicType.NUMBER
+            return member !in standardResources && (member in schema.local || teamScore && member in schema.global)
+        }
+        if (!term.left.local("resource",teamScore = true)) return term
+        val ratio = term.right as? LogicNode.Operation ?: return term
+        val divisor = ratio.right ?: return term
+        if (ratio.op != "ini/" || !divisor.local("memory")) return term
+        val product = ratio.left as? LogicNode.Operation ?: return term
+        if (product.op != "*") return term
+        val factor = (product.left as? LogicNode.Constant)?.value as? Double ?: return term
+        val quantity = product.right ?: return term
+        if (factor <= 0.0 || !quantity.local("resource")) return term
+        com.rustedwarfare.reforge.core.content.internal.ContentPackReadSession.current()?.noteTranslation(
+            section,"autoTrigger","Uninitialized score threshold (0/0) is false until the next trigger check.")
+        fun nonzero(value: LogicNode) = LogicNode.Operation(LogicType.BOOLEAN,"!=",value,
+            LogicNode.Constant(LogicType.NUMBER,0.0))
+        val initialized = LogicNode.Operation(LogicType.BOOLEAN,"or",nonzero(divisor),nonzero(product))
+        return LogicNode.Operation(LogicType.BOOLEAN,"and",initialized,term)
+    }
+
     // An inactive mode can leave the denominator of a team ratio at zero. Test independent
     // gates before ratios, preserving short-circuit groups and the order of random draws.
-    fun guardRatios(root: LogicNode, section: String): LogicNode {
+    fun guardRatios(root: LogicNode, section: String, schema: CustomUnitSchema): LogicNode {
         val session = com.rustedwarfare.reforge.core.content.internal.ContentPackReadSession.current()
             ?.takeIf { it.nativeMod } ?: return root
-        if (root !is LogicNode.Operation || root.op !in setOf("and","&&")) return root
+        if (root !is LogicNode.Operation || root.op !in setOf("and","&&")) return scoreGate(root,section,schema)
         fun LogicNode?.contains(key: String): Boolean = when (this) {
             is LogicNode.Call -> this.key == key || receiver.contains(key) || args.any { it.contains(key) }
             is LogicNode.Operation -> op == key || left.contains(key) || right.contains(key)
             is LogicNode.Property -> receiver.contains(key)
             else -> false
         }
-        if (!root.contains("ini/") || root.contains("rnd")) return root
+        if (!root.contains("ini/")) return root
         val terms = mutableListOf<LogicNode>()
         fun collect(node: LogicNode) {
             if (node is LogicNode.Operation && (node.op == "and" || node.op == "&&")) {
@@ -44,10 +72,9 @@ internal object LogicBoolean {
         }
         collect(root)
         val (ratios,gates) = terms.partition { it.contains("ini/") }
-        val ordered = gates + ratios
-        if (ordered == terms) return root
-        session.noteTranslation(section,"autoTrigger","Independent gates checked before ratios. Active 0/0 aborts the match.")
-        return ordered.reduce { left,right -> LogicNode.Operation(LogicType.BOOLEAN,"and",left,right) }
+        val ordered = if (root.contains("rnd")) terms else gates + ratios
+        if (ordered != terms) session.noteTranslation(section,"autoTrigger","Independent gates checked before ratios.")
+        return ordered.map { scoreGate(it,section,schema) }.reduce { left,right -> LogicNode.Operation(LogicType.BOOLEAN,"and",left,right) }
     }
 
     fun compile(source: String, schema: CustomUnitSchema, expected: LogicType = LogicType.BOOLEAN,

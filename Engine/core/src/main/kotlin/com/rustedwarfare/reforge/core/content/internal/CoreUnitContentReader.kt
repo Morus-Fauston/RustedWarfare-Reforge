@@ -398,7 +398,7 @@ internal object CoreUnitContentReader {
             .orEmpty()
 
         val (radius,displayRadius) = radii(reader)
-        val totalFrames = reader.integer("graphics", "total_frames", 1, positive = true)
+        val totalFrames = visuals?.sheet?.columns ?: reader.integer("graphics", "total_frames", 1, positive = true)
         val bodyImage = when {
             sections["graphics"]?.containsKey("image") == true -> reader.resolveImage("graphics", "image", optional = false)!!
             sections["core"]?.containsKey("image") == true -> reader.resolveImage("core", "image", optional = false)!!

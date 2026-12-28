@@ -37,6 +37,35 @@ class NativeDeclarationTest : NativeModFixture() {
         }
     }
 
+    @Test fun slavedWorkArmCanTurnAwayFromIdleOrFiringParent() = fixture {
+        write("start.ini",unit("crane","isPickableStartingUnit:true\nisBuilder:true\nnanoRange:90") +
+            "[movement]\nmovementType:LAND\nmoveSpeed:1\n[canBuild_outpost]\nname:yard\nforceNano:true\n" +
+            "[attack]\ncanAttack:true\nmaxAttackRange:180\nturretTurnSpeed:5\nshootDelay:90\n" +
+            "[turret_mount]\nx:0\ny:0\nprojectile:bolt\n" +
+            "[turret_arm]\nx:0\ny:0\nattachedTo:mount\nslave:true\ncanShoot:false\nisMainNanoTurret:true\n" +
+            "[turret_mirror]\nx:0\ny:0\nattachedTo:mount\nslave:true\ncanShoot:false\n" +
+            "[projectile_bolt]\ndirectDamage:1\nlife:50\nspeed:4\n")
+        write("yard.ini",unit("yard","isBuilding:true\nprice:10\nbuildSpeed:0.005") + "[movement]\nmovementType:NONE\n")
+        val base = CombatTestContent.scenario()
+        val defs = pack().units
+        for (owner in listOf("p2","p1")) {
+            val scene = base.copy(unitDefinitions=defs, units=listOf(
+                UnitSpawn("a","p1","crane",Position(110.0,210.0),90.0),
+                UnitSpawn("b",owner,"yard",Position(210.0,210.0),0.0)),
+                economyContract=EconomyContract(mapOf("p1" to 1000L,"p2" to 0L)))
+            track(scene,60,{ ctx ->
+                assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("site","p1","a","yard",Position(110.0,270.0),
+                    "a".repeat(32),ctx.world)))
+            }) { ctx,tick ->
+                val worker = ctx.units.getValue("a")
+                assertEquals(worker.requireNamedWeaponSlot("mount").turretHeading,worker.requireNamedWeaponSlot("mirror").turretHeading)
+                if (tick == 39) assertEquals(UnitTaskKind.CONSTRUCT,worker.headTask?.kind)
+                if (tick == 59) assertTrue(ctx.units.values.any { it.typeId=="yard" && it.unitId!="b" && it.constructionProgress>0f },
+                    "No site while facing $owner, arm at "+worker.requireNamedWeaponSlot("arm").turretHeading)
+            }
+        }
+    }
+
     @Test fun chainedNuclearLocksNeverStartOrBlockFollowingOrders() = fixture {
         write("start.ini",unit("ship","isPickableStartingUnit:true") +
             "[hiddenAction_init]\nautoTriggerOnEvent:created\nalsoQueueAction:charge,return\n" +
@@ -57,6 +86,36 @@ class NativeDeclarationTest : NativeModFixture() {
                     assertTrue(state.modBus!!.actors.getValue(a.worldId to a.unitId).queue.isEmpty())
                 }
             }
+        }
+    }
+
+    @Test fun placedUnitsDoNotFinishConstructionOrBecomeNeutralFromStayAlone() = fixture {
+        write("base.ini",unit("gate","isPickableStartingUnit:true\ndieOnConstruct:true\nstayNeutral:true") +
+            "[hiddenAction_notice]\nautoTriggerOnEvent:completeAndActive\naddResources:ammo=1\n")
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="gate") })
+        track(scene,4) { ctx,_ ->
+            val state = ctx.currentStepState
+            val gate = state.units.getValue("a")
+            assertEquals("p1",gate.ownerPlayerId)
+            assertTrue(gate.alive)
+            assertEquals(1.0,state.slots.overlay(gate)?.progress?.ammo)
+        }
+    }
+
+    @Test fun searchesResetTheirAccumulatorBeforePerTargetCallbacks() = fixture {
+        write("start.ini",unit("sensor","isPickableStartingUnit:true\n@memory count:number") +
+            "[hiddenAction_scan]\nautoTrigger:true\nsetUnitMemory:count=0\ntakeResources_searchOnly:true\n" +
+            "takeResources_includeUnitsWithinRange:500\ntakeResources_includeUnitsWithinRange_team:any\n" +
+            "takeResources_triggerActionForEach:found\n[hiddenAction_found]\nsetUnitMemory:count=memory.count+1\n" +
+            "[hiddenAction_read]\nautoTrigger:if memory.count>0\naddResources:ammo=1\n")
+        val base = CombatTestContent.scenario()
+        val scene = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="sensor") })
+        track(scene,4) { ctx,_ ->
+            val state = ctx.currentStepState
+            val data = assertNotNull(state.slots.overlay(state.units.getValue("a")))
+            assertEquals(UnitMemory.Number(1.0),data.memory["count"])
+            assertEquals(1.0,data.progress.ammo)
         }
     }
 
@@ -296,6 +355,42 @@ class NativeDeclarationTest : NativeModFixture() {
         write("isolated.ini",unit("unlinked")+mount)
         assertEquals(PackCompatibility.PLAYABLE_DEGRADED,report().compatibility)
         assertEquals(setOf("ship"),compare(listOf(this)).units.keys)
+    }
+
+    @Test fun nativeScoreThresholdWaitsForCountsAndKeepsOtherArithmeticStrict() = fixture {
+        val start = unit("judge","isPickableStartingUnit:true\n@memory teams:number\nautoTriggerCooldownTime:5") +
+            "[resource_score]\ndisplayName:Points\ninitialValue:8\n[resource_players]\ndisplayName:Players\n" +
+            "[hiddenAction_win]\nautoTrigger:if rnd(1,10)>=1 and not self.hasFlag(id=2) and self.resource.score>3*self.resource.players/memory.teams\n" +
+            "addResources:ammo=1\n[hiddenAction_count]\nautoTrigger:if memory.teams==0\nsetUnitMemory:teams=2\naddResources:players=4\n"
+        write("start.ini",start)
+        val base = CombatTestContent.scenario()
+        fun scene() = base.copy(unitDefinitions=pack().units,units=base.units.map { it.copy(typeId="judge") })
+        track(scene(),7) { ctx,tick ->
+            val state = ctx.currentStepState
+            val data = state.slots.overlay(state.units.getValue("a"))
+            assertEquals(if (tick < 5) 0.0 else 1.0,data?.progress?.ammo ?: 0.0)
+        }
+        assertTrue(report().issues.any { it.field=="autoTrigger" && "threshold" in it.reason })
+        write("start.ini",start.replace("3*self.resource.players","3*memory.teams"))
+        OfflineSandboxHost(scene()).use { host ->
+            assertFailsWith<ModExecutionFailure> { host.advance(Step(0,1.0,"sim-tick")) }
+        }
+    }
+
+    @Test fun scoreThresholdDoesNotMaskForeignCountsOrBalances() = fixture {
+        val config = unit("judge","isPickableStartingUnit:true\n@memory teams:number") +
+            "[global_resource_score]\ndisplayName:Points\n[resource_players]\ndisplayName:Players\n" +
+            "[hiddenAction_win]\nautoTrigger:if self.resource.score>3*self.resource.players/memory.teams\naddResources:ammo=1\n"
+        fun flagged(text: String): Boolean {
+            write("start.ini",text)
+            val audit = report()
+            assertNotNull(audit.content,audit.issues.toString())
+            return audit.issues.any { it.field=="autoTrigger" && "threshold" in it.reason }
+        }
+        assertTrue(flagged(config))
+        for (field in listOf("credits","score")) assertFalse(flagged(config.replace("resource.players","resource.$field")))
+        assertFalse(flagged(config.replace("self.resource.players","parent.self.resource.players")))
+        assertTrue(flagged(config.replace("if self.resource.","if rnd(0,1)>0 and self.resource.")))
     }
 
     @Test fun guardedTeamRatiosDoNotRunBeforeTheModeIsEnabled() = fixture {

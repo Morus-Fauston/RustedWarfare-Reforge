@@ -7,19 +7,26 @@ import com.rustedwarfare.reforge.core.sim.economy.CustomUnitActions
 import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
 import com.rustedwarfare.reforge.core.sim.tactics.ScreenPlane
 
-internal fun StepState.enrollModUnit(unit: MutableUnit) {
+internal fun StepState.enrollModUnit(unit: MutableUnit, preplaced: Boolean = false) {
     val bus = modBus ?: ModEventActionBus().also { modBus = it }
     if (unit.definition.initialActionTags.isNotEmpty()) slots.edit(unit).tags.addAll(unit.definition.initialActionTags)
-    bus.actors[unit.worldId to unit.unitId] = ModActor()
+    // A preplaced, fully built unit activates once but has not just finished construction.
+    bus.actors[unit.worldId to unit.unitId] = ModActor().apply {
+        constructing = !preplaced || unit.constructionProgress < 1f
+    }
     bus.emit(unit, "created")
 }
 
 internal data class ModOrder(val name: String, val time: Double, val point: Position?,
                              val started: Boolean = false, val target: String? = null)
 internal class ModActor(var ready: Boolean = false, var touching: String? = null) {
+    var constructing = false
+    var triggerRemaining = 0.0
     val cooldown = linkedMapOf<String, Double>()
     val queue = ArrayDeque<ModOrder>()
     fun fork() = ModActor(ready, touching).also {
+        it.constructing = constructing
+        it.triggerRemaining = triggerRemaining
         it.cooldown.putAll(cooldown)
         it.queue.addAll(queue)
     }
@@ -198,6 +205,7 @@ internal class ModEventActionBus {
             val construction = unit.definition.rules?.construction
             if (!BuildingWork.isReady(unit)) {
                 actor.ready = false
+                actor.constructing = true
                 if (construction != null && construction.selfRate > 0f) {
                     val next = minOf(1f,unit.constructionProgress + step.delta.toFloat() * construction.selfRate)
                     com.rustedwarfare.reforge.core.sim.economy.StreamedBuildPrice.advanceSite(state,unit,next)
@@ -292,11 +300,20 @@ internal class ModEventActionBus {
                 exec.stepOrder(unit, actor, set, action, order, step.delta) { restore(state, input, unit) }
             }
         }
+        // Trigger scans share a timer, independent of the manual queue and per-action locks.
+        val recheck = actor.triggerRemaining > 0.0
+        if (recheck) {
+            actor.triggerRemaining = (actor.triggerRemaining - step.delta).coerceAtLeast(0.0)
+            if (actor.triggerRemaining > 0.0) return
+        }
         for (action in set.periodic) {
             if (!unit.alive || set !== unit.definition.modActions) break
             if (!action.allowedIn(input,unit) || action.name in actor.cooldown) continue
-            if (action.name in expired || (step.stepIndex + unit.unitId.hashCode()) % action.rate == 0L)
-                if (exec.triggered(unit, action)) exec.execute(unit, actor, action)
+            if (!recheck && action.name !in expired && (step.stepIndex + unit.unitId.hashCode()) % action.rate != 0L) continue
+            if (exec.triggered(unit, action)) {
+                exec.execute(unit, actor, action)
+                actor.triggerRemaining = unit.definition.rules?.triggerDelay ?: 0.0
+            }
         }
     }
 
@@ -346,6 +363,7 @@ internal fun StepState.modMenu(unit: MutableUnit, input: Scenario, base: UnitAct
     val actor = bus.actors[unit.worldId to unit.unitId] ?: return base
     if (!unit.alive || set.actions.isEmpty()) return base
     val exec = ModActionExecutor(this, input, bus)
+    val captions = LogicBooleanEvaluator(this, input, unit)
     val menu = set.actions.values.filter { exec.visible(unit, it) }.map { action ->
         val index = actor.queue.indexOfFirst { it.name == action.name }.takeIf { it >= 0 }
         val cooldown = actor.cooldown[action.name]
@@ -357,7 +375,8 @@ internal fun StepState.modMenu(unit: MutableUnit, input: Scenario, base: UnitAct
             canQueue && cooldown == null && unit.definition.rules?.noOrders != true && BuildingWork.isReady(unit) &&
                 slots.overlay(unit)?.progress?.previousForm == null && exec.available(unit, action),
             exec.lock(unit, action)?.message, action.placement != null || action.control.aim || action.fire?.manual == true || action.waypoint?.usePoint == true,
-            action.fire?.terrain, true, action.cancel, action.title ?: action.placement)
+            action.fire?.terrain, true, action.cancel,
+            action.title?.sample(captions::evaluate) ?: action.placement ?: action.name, action.titleZh?.sample(captions::evaluate))
     }
     if (menu.isEmpty()) return base
     val prior = base ?: UnitActionsObservation(emptyList(), 0f)

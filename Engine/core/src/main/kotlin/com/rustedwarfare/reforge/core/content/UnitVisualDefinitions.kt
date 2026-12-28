@@ -41,4 +41,21 @@ data class VisualEffect(val image: SpriteStrip? = null, val life: Float = 30f, v
 class UnitVisuals internal constructor(val limbs: List<VisualLimb>, val animations: List<VisualClip>,
     val decals: List<VisualDecal>, val effects: Map<String, VisualEffect>, val actions: Map<String, String>,
     val hooks: Map<String, List<String>>, val projectiles: Map<String, String>,
-    val actionIcons: Map<String, java.nio.file.Path> = emptyMap(), val autoShadow: Boolean = false)
+    val actionIcons: Map<String, java.nio.file.Path> = emptyMap(), val autoShadow: Boolean = false,
+    val sheet: BodySheet? = null)
+
+/** Frame offsets are measured in whole cells, independently of world rotation. */
+data class BodySheet internal constructor(val columns: Int, val rows: Int, val rotate: Boolean,
+    val turret: Boolean, val interval: Float, val start: Float, val strideX: Int, val strideY: Int) {
+    fun cell(frame: Int, heading: Double): Int {
+        val base = frame.coerceIn(0, columns*rows - 1)
+        if (interval == 0f) return base
+        val step = kotlin.math.abs(interval)
+        val angle = if (interval < 0f) -heading.toFloat() else heading.toFloat()
+        val offset = (angle - start).mod(360f)
+        val index = ((offset + step*.5f) / step).toInt().mod((360f / step).toInt())
+        val x = base % columns + strideX*index
+        val y = base / columns + strideY*index
+        return if (x < columns && y < rows) y*columns + x else base
+    }
+}

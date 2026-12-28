@@ -171,7 +171,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         frame = channel(id,"frame").roundToInt()
     }
     private fun draw(batch: SpriteBatch, pose: Pose, region: TextureRegion, team: Boolean, width: Float = 0f,
-                     height: Float = 0f) {
+                     height: Float = 0f, angle: Float = pose.dir) {
         if (pose.opacity <= 0f || pose.scale <= 0f) return
         val a = pose.opacity.coerceAtMost(1f)
         if (team) {
@@ -180,7 +180,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         } else batch.setColor(1f,1f,1f,a)
         val w = if (width != 0f) width else region.regionWidth * pose.scale
         val h = if (height != 0f) height else region.regionHeight * pose.scale
-        batch.draw(region,pose.x-w/2,pose.y-h/2,w/2,h/2,w,h,1f,1f,pose.dir)
+        batch.draw(region,pose.x-w/2,pose.y-h/2,w/2,h/2,w,h,1f,1f,angle)
     }
     private fun image(strip: SpriteStrip, frame: Int) = store.strips.getValue(strip)[frame % strip.frames]
     private fun limb(limb: VisualLimb) {
@@ -243,23 +243,32 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         }
     }
 
+    private fun bodyImage(p: UnitSceneProjector.ProjectedUnit): TextureRegion {
+        val frames = store.bodies.getValue(p.unit.typeId)
+        val sheet = p.definition.visuals?.sheet
+        if (sheet == null || sheet.rows*sheet.columns != frames.size) return frames[body.frame % frames.size]
+        return frames[sheet.cell(body.frame, if (sheet.turret) p.unit.turretHeading else p.unit.heading)]
+    }
+
+    private fun bodyAngle(p: UnitSceneProjector.ProjectedUnit) =
+        if (p.definition.visuals?.sheet?.rotate == false) 0f else body.dir
+
     // Reuse the same atlas cell, transform and alpha as the animated body.
     fun drawShadow(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit) {
         val position = p.shadows.firstOrNull() ?: return
-        val frames = store.bodies.getValue(p.unit.typeId)
         player = players[p.unit.unitId]
         body.set(position.x, position.y, position.rotation, (p.definition.imageScale * map.scale).toFloat(), p.unitAlpha)
         body.animate("body", body)
-        val cell = frames[body.frame % frames.size]
+        val cell = bodyImage(p)
         val w = cell.regionWidth * body.scale
         val h = cell.regionHeight * body.scale
         batch.setColor(0f, 0f, 0f, .45f * body.opacity)
-        batch.draw(cell, body.x-w/2, body.y-h/2, w/2, h/2, w, h, 1f, 1f, body.dir)
+        batch.draw(cell, body.x-w/2, body.y-h/2, w/2, h/2, w, h, 1f, 1f, bodyAngle(p))
     }
 
     fun drawUnit(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit): Boolean {
         val rig = rigs[p.unit.typeId] ?: return false
-        if (rig.data.limbs.isEmpty() && rig.data.animations.isEmpty() && rig.data.decals.isEmpty()) return false
+        if (rig.data.sheet == null && rig.data.limbs.isEmpty() && rig.data.animations.isEmpty() && rig.data.decals.isEmpty()) return false
         val key = p.unit.typeId
         player = players[p.unit.unitId]
         owner = p.ownerRgb
@@ -270,8 +279,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         if (p.unit.alive) limbs(batch,rig,true)
         decals(batch,p,rig,DecalLayer.BEFORE_BODY)
         if (p.unit.alive) {
-            val frames = store.bodies.getValue(key)
-            draw(batch,body,frames[body.frame % frames.size],true)
+            draw(batch,body,bodyImage(p),true,angle = bodyAngle(p))
             limbs(batch,rig,false)
         } else store.corpses[key]?.let { draw(batch,body,it,false) }
         decals(batch,p,rig,DecalLayer.AFTER_BODY)

@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.outgame.SeatPersonality
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
 import com.rustedwarfare.reforge.core.sim.script.RwcmdCompiler
 import com.rustedwarfare.reforge.core.sim.script.ScriptCompileResult
 import com.rustedwarfare.reforge.core.sim.script.ScriptWorldCatalog
@@ -170,6 +171,7 @@ internal object TmxSkirmishScenarioBuilder {
                     Player("neutral", PlayerControl.NONE, "neutral")
                 }.playerId
             }
+            if (NeutralSeats.isSystemNeutral(trimmed)) return NeutralSeats.normalizeOwnerId(trimmed)
             val parsedNum = trimmed.toIntOrNull()
             return if (parsedNum != null && parsedNum >= 0) {
                 val key = "team-$parsedNum"
@@ -234,7 +236,7 @@ internal object TmxSkirmishScenarioBuilder {
         if ("missionWin" !in map.mapProperties && spawns.none { it.ownerPlayerId == "p1" }) {
             spawnFallbackBase(map, definitions, "p1", fallbackAnchorForSeat(map, 0, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
-        if ("missionWin" !in map.mapProperties && spawns.none { it.ownerPlayerId != "p1" && it.ownerPlayerId != "neutral" }) {
+        if ("missionWin" !in map.mapProperties && spawns.none { it.ownerPlayerId != "p1" && !NeutralSeats.isAnyNeutral(it.ownerPlayerId) }) {
             spawnFallbackBase(map, definitions, "p2", fallbackAnchorForSeat(map, 1, 2), occupiedBuildingCells, spawns, includeBuilder = true) { "map-u${nextIndex++}" }
         }
 
@@ -352,6 +354,7 @@ internal object TmxSkirmishScenarioBuilder {
         fun mapOwnerForTeamRaw(teamRaw: String?): String? {
             val trimmed = teamRaw?.trim()?.lowercase()
             if (trimmed == null || trimmed.isEmpty() || trimmed == "none" || trimmed == "-1") return "neutral"
+            if (NeutralSeats.isSystemNeutral(trimmed)) return NeutralSeats.normalizeOwnerId(trimmed)
             val parsedNum = trimmed.toIntOrNull()
             return if (parsedNum != null && parsedNum >= 0) "p${parsedNum + 1}" else "neutral"
         }
@@ -375,7 +378,7 @@ internal object TmxSkirmishScenarioBuilder {
         if (fixed || selectedType == null && config.moreRules.startingUnits == SkirmishStartingUnits.MAP_DEFAULT) {
             for (declared in orderedDeclared) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
-                if (!fixed && ownerId != "neutral" && ownerId !in activeSeatsByPlayerId) continue
+                if (!fixed && !NeutralSeats.isAnyNeutral(ownerId) && ownerId !in activeSeatsByPlayerId) continue
                 val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
                 if (resolvedType == null) {
                     skippedCounts[declared.unitType] = (skippedCounts[declared.unitType] ?: 0) + 1
@@ -413,17 +416,17 @@ internal object TmxSkirmishScenarioBuilder {
             val declaredAnchorsByPlayer = LinkedHashMap<String, Position>()
             for (declared in map.startingUnits) {
                 val ownerId = mapOwnerForTeamRaw(declared.team) ?: continue
-                if (ownerId == "neutral") {
+                if (NeutralSeats.isAnyNeutral(ownerId)) {
                     val resolvedType = resolveUnitTypeId(declared.unitType, definitions) ?: continue
                     val def = definitions.getValue(resolvedType)
                     val position = findValidSpawnPosition(map, def, Position(declared.worldX, declared.worldY), occupiedBuildingCells, searchRadius)
                         ?: continue
-                    hasNeutralUnits = true
+                    if (ownerId == "neutral") hasNeutralUnits = true
                     def.building?.let { building ->
                         val geom = ConstructionPlacement.footprint(map.widthTiles, map.heightTiles, map.tileWidth, map.tileHeight, position, building.footprint, building.anchor)
                         if (geom.withinMap) occupiedBuildingCells.addAll(geom.cells)
                     }
-                    spawns.add(UnitSpawn("map-u${nextIndex++}", "neutral", resolvedType, position, 0.0))
+                    spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, orientations[declared] ?: 0.0))
                 } else if (ownerId in activeSeatsByPlayerId) {
                     val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
                     val isCommandCenter = resolvedType?.equals("commandCenter", ignoreCase = true) == true ||

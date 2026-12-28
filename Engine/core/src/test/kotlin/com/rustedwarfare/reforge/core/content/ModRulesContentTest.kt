@@ -6,6 +6,7 @@ import kotlin.test.*
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
 
 class ModRulesContentTest {
     private fun pack(test: (Path) -> Unit) {
@@ -17,6 +18,58 @@ class ModRulesContentTest {
             test(root)
         } finally {
             root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test fun nativeTriggerCooldownGatesOnlyFollowingScansAcrossSaveAndManualOrders() = pack { root ->
+        for ((config, period) in listOf("" to 60, "autoTriggerCooldownTime: 0.25s" to 15)) {
+            Files.writeString(root.resolve("clock.ini"),"""
+                [core]
+                name: clock
+                isPickableStartingUnit: true
+                mass: 20
+                radius: 7
+                maxHp: 100
+                $config
+                [graphics]
+                image: unit.png
+                [resource_counter]
+                displayName: Counter
+                [action_pulse]
+                autoTrigger: true
+                addResources: counter=1
+                [hiddenAction_second]
+                autoTrigger: true
+                addResources: counter=10
+                [hiddenAction_follow]
+                autoTrigger: if self.resource.counter >= 12
+                addResources: counter=100
+            """.trimIndent())
+            val report = ContentLoader.diagnoseContentPacks(listOf(root))
+            val scene = CombatTestContent.scenario().let { base ->
+                base.copy(unitDefinitions=assertNotNull(report.content,report.issues.toString()).units,
+                    units=base.units.map { it.copy(typeId="clock") })
+            }
+            fun SimulationContext.count() = currentStepState.balance(units.getValue("a"),"counter")
+            OfflineSandboxHost(scene,false).use { host ->
+                host.advance(Step(0,1.0,"sim-tick"))
+                assertEquals(11.0,host.context.count())
+                val ctx = host.context
+                assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("manual","p1","a","pulse",ctx.world)))
+                host.advance(Step(1,1.0,"sim-tick"))
+                assertEquals(12.0,ctx.count())
+                val bytes = java.io.ByteArrayOutputStream()
+                java.io.DataOutputStream(bytes).use { CheckpointWriter(it).writeWorld(ctx,host=host) }
+                val loaded = java.io.DataInputStream(bytes.toByteArray().inputStream()).use {
+                    CheckpointReader(it).readWorld(scene.map,scene.unitDefinitions)
+                }
+                assertNotNull(loaded.host).use { restored ->
+                    for (step in 2..period) {
+                        restored.advance(Step(step.toLong(),1.0,"sim-tick"))
+                        assertEquals(if (step == period) 123.0 else 12.0,restored.context.count())
+                    }
+                }
+            }
         }
     }
 

@@ -161,6 +161,8 @@ private fun StateWriter.writeModBus(value: ModEventActionBus?) = optional(value)
         string(key.second)
         boolean(actor.ready)
         optional(actor.touching) { string(it) }
+        boolean(actor.constructing)
+        double(actor.triggerRemaining)
         map(actor.cooldown) { name, duration -> string(name); double(duration) }
         list(actor.queue) { order ->
             string(order.name)
@@ -187,6 +189,8 @@ private fun StateReader.readModBus() = optional {
     bus.actors.putAll(stream.map {
         val key = string() to string()
         val actor = ModActor(boolean(), optional { stream.string() })
+        actor.constructing = boolean().also { require(!it || !actor.ready) }
+        actor.triggerRemaining = double().also { require(it.isFinite() && it >= 0.0) }
         actor.cooldown.putAll(map { string() to double().also { require(it.isFinite() && it > 0) } })
         actor.queue.addAll(list {
             ModOrder(string(), double().also { require(it.isFinite() && it >= 0) }, optional { readPosition() },

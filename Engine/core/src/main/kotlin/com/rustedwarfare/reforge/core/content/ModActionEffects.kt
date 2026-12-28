@@ -19,6 +19,7 @@ internal data class ModRules(
     val deathTurret: String? = null, val aggressive: Boolean = false,
     val balances: BalanceRules = BalanceRules(),
     val construction: ConstructionRules = ConstructionRules(), val baseDamage: Double = 1.0, val capture: Boolean = false,
+    val triggerDelay: Double = 0.0,
 )
 internal val UnitDefinition.rules get() = modActions?.rules
 
@@ -89,7 +90,7 @@ internal class ModAction(
     val keepTags: Boolean, val keepFields: Set<String>?, val cancel: Boolean, val multiple: Boolean,
     val set: List<ModAssignment>, val addLogic: List<ModAssignment>, val take: ModTake?, val timer: LogicNode?,
     val exclusive: Boolean, val temporary: String?, val locks: List<ModLock>, val chainGate: LogicNode?,
-    val teleport: LogicNode?, val team: LogicNode?, val fire: ModFire?, val title: String?,
+    val teleport: LogicNode?, val team: LogicNode?, val fire: ModFire?, val title: ActionCaption?, val titleZh: ActionCaption?,
     val rotation: LogicNode?, val height: LogicNode?, val priority: Boolean, val mounts: MountChange? = null,
     val stream: Map<String,Double> = emptyMap(), val scaled: List<ModAssignment> = emptyList(),
     val exchange: ResourceExchange? = null, val control: OrderControl, val invulnerable: Boolean = false, val stop: String? = null,

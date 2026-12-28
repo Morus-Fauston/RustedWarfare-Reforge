@@ -390,9 +390,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 y = reader.number(sec, "attachmentY", signed = true),
             )
         }
-        val slotUiImage = if (generic) reader.resolveImage("graphics", "image") ?: reader.resolveImage("core", "image", false)!!
-            else reader.resolveImage("graphics", "image_slotUi")
-            ?: reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image_slotUi", reason = "Attachment layout requires graphics.image_slotUi")
+        val slotUiImage = reader.resolveImage("graphics", "image_slotUi", optional = generic)
         return AttachmentLayout(slots, slotUiImage, offsetActions)
     }
 

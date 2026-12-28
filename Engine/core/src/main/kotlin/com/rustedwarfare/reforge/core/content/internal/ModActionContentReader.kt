@@ -42,7 +42,7 @@ internal object ModActionContentReader {
         "addWaypoint_triggerActionIfMatched", "addWaypoint_target_randomUnit_tagged", "addWaypoint_target_randomUnit_team",
         "addWaypoint_target_randomUnit_maxRange", "addWaypoint_type", "addWaypoint_target_fromReference", "addWaypoint_position_offsetFromSelf",
         "addWaypoint_position_relativeOffsetFromSelf", "addWaypoint_position_fromAction", "addWaypoint_prepend",
-        "clearAllWaypoints", "clearActiveWaypoint", "canPlayerCancel", "allowMultipleInQueue", "text", "description")
+        "clearAllWaypoints", "clearActiveWaypoint", "canPlayerCancel", "allowMultipleInQueue", "text", "description", "text_zh", "description_zh")
     private val actionLinks = setOf("alsoTriggerAction","alsoQueueAction","whenBuilding_triggerAction",
         "takeResources_triggerActionForEach","takeResources_triggerActionIfAnyCollected","takeResources_triggerActionIfNoneCollected",
         "addWaypoint_triggerActionIfFailed","addWaypoint_triggerActionIfMatched")
@@ -92,7 +92,9 @@ internal object ModActionContentReader {
                 if (core.getValue("selfBuildRate").endsWith('s')) reader.parseBuildRate("core","selfBuildRate")
                 else reader.number("core","selfBuildRate").toFloat().also { require(it.isFinite()) }
             } else 0f
-            rules.copy(baseDamage = reader.number("attack","shootDamageMultiplier",1.0),
+            val periodic = sections.values.any { "autoTrigger" in it }
+            rules.copy(triggerDelay = if (periodic) parser.triggerDelay(native) else 0.0,
+                baseDamage = reader.number("attack","shootDamageMultiplier",1.0),
                 construction = rules.construction.copy(selfRate=selfRate))
         } catch (bad: IllegalArgumentException) {
             reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", parser.field, core[parser.field], bad.message ?: "Invalid rules")
@@ -101,7 +103,6 @@ internal object ModActionContentReader {
         val linked = sections.filter { (name, row) -> name in dynamic || row.keys.all(fields::contains) }.mapValues { (_, row) ->
             if ("autoTrigger" !in row || !defaults) row else row.toMutableMap().also {
                 core["autoTriggerCheckRate"]?.let { rate -> it.putIfAbsent("autoTriggerCheckRate", rate) }
-                core["autoTriggerCooldownTime"]?.let { cooldown -> it.putIfAbsent("addActionCooldownTime", cooldown) }
             }
         }
         val neverRecharges = native && listOf("energyMax","energyRegen").all { (core[it] ?: "0").toDoubleOrNull() == 0.0 } &&
@@ -115,7 +116,7 @@ internal object ModActionContentReader {
 
     private val legacy = setOf("id", "tags", "setBuilt", "whenBuilding_cannotMove", "whenBuilding_rotateTo", "whenBuilding_rotateTo_orBackwards","resourceAmount_setValue", "highPriorityQueue", "takeResources", "takeResources_includeParent", "takeResources_discardCollected",
         "fireTurretXAtGround", "fireTurretXAtGround_withProjectile",
-        "fireTurretXAtGround_onlyOverPassableTileOf", "text", "description", "autoTrigger", "convertTo", "addResources", "price", "buildSpeed",
+        "fireTurretXAtGround_onlyOverPassableTileOf", "text", "description", "text_zh", "description_zh", "autoTrigger", "convertTo", "addResources", "price", "buildSpeed",
         "isVisible", "isActive", "isLocked", "sendMessageTo", "sendMessageWithTags", "sendMessageWithData",
         "canPlayerCancel", "allowMultipleInQueue", "addActionCooldownTime")
 
@@ -193,6 +194,20 @@ internal object ModActionContentReader {
             require(type == null || type == parsed.type) { "Expected $type" }
             return parsed
         }
+        private fun caption(suffix: String): ActionCaption? {
+            val key = "text$suffix"
+            val value = row[key]?.takeIf { it.isNotBlank() }
+            val label = value ?: row["description$suffix"]?.takeIf { row["text"].isNullOrBlank() }?.replace("\\n","\n")
+                ?.trim()?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+            return try {
+                ActionCaption.compile(label) { node(it) }
+            } catch (_: IllegalArgumentException) {
+                ContentPackReadSession.current()?.takeIf { it.nativeMod }?.noteTranslation(section,
+                    if (value != null) key else "description$suffix", "Unsupported button caption. Using fallback title.")
+                null
+            }
+        }
+
         private fun teamChange(): LogicNode? = listOfNotNull(
             expr("switchToTeam", LogicType.NUMBER),
             if (flag("switchToAggressiveTeam")) node("-2", LogicType.NUMBER) else null,
@@ -300,6 +315,9 @@ internal object ModActionContentReader {
             }
             listOf(ModAssignment(id, "=", value))
         }
+
+        fun triggerDelay(native: Boolean): Double =
+            get("autoTriggerCooldownTime")?.ticks()?.also { require(it >= 0.0) } ?: if (native) 60.0 else 0.0
 
         fun rules(native: Boolean): ModRules {
             flag("autoTriggerCooldownTime_allowDangerousHighCPU")
@@ -577,7 +595,7 @@ internal object ModActionContentReader {
                             "No temporary form, current state retained")
                 }
             }
-            val trigger = expr("autoTrigger")?.let { LogicBoolean.guardRatios(it, section) }
+            val trigger = expr("autoTrigger")?.let { LogicBoolean.guardRatios(it, section, schema) }
             val condition = expr("requireConditional")
             if (listOfNotNull(trigger,condition).any { it !is LogicNode.Constant }) guardedStat = section
             val protection = hidden && guardedStat != null && protectsInstance()
@@ -594,7 +612,7 @@ internal object ModActionContentReader {
                     get("addEnergy")?.let { listOf(ModAssignment("energy", "=", node(it, LogicType.NUMBER))) }.orEmpty(),
                 take(hidden,condition), expr("resetCustomTimer"), flag("onlyOneUnitAtATime"), get("whenBuilding_temporarilyConvertTo"),
                 locks(), expr("alsoTriggerOrQueueActionConditional"), expr("teleportTo", LogicType.UNIT),
-                teamChange(), fire(), get("text"),
+                teamChange(), fire(), caption(""), caption("_zh"),
                 expr("setBodyRotation",LogicType.NUMBER), expr("setHeight",LogicType.NUMBER), flag("highPriorityQueue"),mounts(),
                 resources("streamingCost").also { cost -> require(cost.values.all { it >= 0 }) },
                 changes("addResourcesScaledByAIHandicaps"), exchange(), control(name), protection,stop,

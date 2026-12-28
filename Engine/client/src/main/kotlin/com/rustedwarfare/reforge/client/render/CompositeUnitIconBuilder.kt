@@ -55,6 +55,13 @@ internal object CompositeUnitIconBuilder {
         val tintPlayerColor: Boolean = true,
     )
 
+    // The image loader has already selected the first column of the grid.
+    private fun RgbaBuffer.firstCell(rows: Int): RgbaBuffer {
+        if (rows <= 1) return this
+        val h = (height / rows).coerceAtLeast(1)
+        return RgbaBuffer(width,h,pixels.copyOf(width*h))
+    }
+
     private const val CANVAS_SUPERSAMPLE: Double = 2.0
     private const val MAX_OUTPUT_EDGE: Int = 128
     private const val PADDING_RATIO: Double = 0.08
@@ -93,7 +100,9 @@ internal object CompositeUnitIconBuilder {
         }
 
         // 2. BODY（第 0 帧主体，与战场 UnitSceneProjector 保持同一 imageOffsetY 渲染偏移语义）
-        loadImage(definition.imagePath, definition.totalFrames)?.let { buf ->
+        loadImage(definition.imagePath, definition.totalFrames)?.let { column ->
+            val sheet = definition.visuals?.sheet
+            val buf = column.firstCell(sheet?.takeIf { it.columns == definition.totalFrames }?.rows ?: 1)
             val size = definition.drawSize(UnitImageSlot.BODY, buf.width, buf.height)
             val bodyOffsetY = -definition.imageOffsetY * definition.imageScale
             layers += CompositeLayer(buf, 0.0, bodyOffsetY, size.width, size.height)
@@ -153,6 +162,28 @@ internal object CompositeUnitIconBuilder {
             }
         }
 
+        // Some native infantry use a fully transparent sprite and paint their body with decals.
+        // Use a representative first frame only for an empty thumbnail, never UI or shadow art.
+        val decals = definition.visuals?.decals.orEmpty()
+        if (decals.isNotEmpty() && layers.none { layer -> layer.buffer.pixels.any { it and 255 != 0 } }) {
+            // Inherited status badges can precede the actual body. Prefer the nearest resting anchor.
+            val limbs = definition.visuals?.limbs.orEmpty()
+            for (decal in decals.sortedBy { layer ->
+                val limb = limbs.firstOrNull { it.id == layer.anchor }
+                val x = (limb?.x ?: 0f) + layer.x + layer.dx
+                val y = (limb?.y ?: 0f) + layer.y + layer.dy
+                x*x + y*y
+            }) {
+                if (decal.layer != com.rustedwarfare.reforge.core.content.DecalLayer.AFTER_BODY ||
+                    decal.nonPreview || decal.alpha <= 0f) continue
+                val strip = decal.images.firstOrNull() ?: continue
+                val column = loadImage(strip.path, strip.columns) ?: continue
+                val image = column.firstCell(strip.frames / strip.columns)
+                if (image.pixels.any { it and 255 != 0 }) {
+                    return listOf(CompositeLayer(image, 0.0, 0.0, image.width.toDouble(), image.height.toDouble(), decal.teamColors))
+                }
+            }
+        }
         return layers
     }
 

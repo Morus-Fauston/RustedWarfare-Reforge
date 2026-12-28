@@ -268,11 +268,12 @@ internal class ModActionExecutor(
     fun complete(unit: MutableUnit, actor: ModActor): Boolean {
         if (!unit.alive) return false
         if (actor.ready) return true
-        if (unit.definition.rules?.construction?.die == true) {
+        if (actor.constructing && unit.definition.rules?.construction?.die == true) {
             if (unit.health != null) unit.health = 0.0 else unit.destroyedWithoutHealth = true
             checkNotNull(context).combat.processDeath(unit)
             return false
         }
+        actor.constructing = false
         actor.ready = true
         bus.emit(unit, "completeAndActive")
         return true
@@ -342,7 +343,11 @@ internal class ModActionExecutor(
             }
         }
         if (eval(unit, action.timer) == true) slots.edit(unit).timerStart = state.simulationTime
-        action.take?.let { take(unit, actor, it, depth) }
+        action.take?.let {
+            // The parent can clear an accumulator before each target updates it.
+            for (item in action.memory) assign(unit,item,slots.edit(unit))
+            take(unit, actor, it, depth)
+        }
         if (unit.alive) action.mounts?.let { change ->
             MountActions.apply(state,input,unit,change,{ eval(unit,it).marker() },{ size -> (births >= size).also { if (it) births -= size } },{ victim ->
                 if (victim.health != null) victim.health = 0.0 else victim.destroyedWithoutHealth = true
@@ -378,7 +383,7 @@ internal class ModActionExecutor(
             throw ModStatFailure(unit.typeId,action.name,failure)
         }
         if (action.stats.isNotEmpty() || action.reset) refresh(unit, data)
-        for (item in action.memory) assign(unit,item,data)
+        if (action.take == null) for (item in action.memory) assign(unit,item,data)
         for (array in control.shrink) data.compact(array,slots)
         if (control.resetTags) {
             data.tags.clear()
@@ -390,8 +395,10 @@ internal class ModActionExecutor(
             val incomplete = unit.constructionProgress < 1f
             unit.constructionProgress = control.built
             state.reserveResources(unit)
-            if (control.built < 1) actor.ready = false
-            else if (incomplete && !complete(unit,actor)) return
+            if (control.built < 1) {
+                actor.ready = false
+                actor.constructing = true
+            } else if (incomplete && !complete(unit,actor)) return
         }
         data.tags.addAll(action.add)
         data.tags.removeAll(action.remove)
