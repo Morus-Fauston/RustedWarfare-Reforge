@@ -19,6 +19,16 @@ internal class RwcmdSemanticChecker(
     private val resolvedCallTargets: RwcmdCompiler.IdentityHashMapWrapper<StmtAst.ProcCallStmt, String>,
     private val errors: MutableList<ScriptCompileError>,
 ) {
+    // Collect key types across aliases and triggers independent of source order. A local assignment
+    // or a typed use site disambiguates keys used with different scalar types on separate instances.
+    private val unitKeys = mutableMapOf<String, MutableSet<ScriptType>>()
+    private var collecting = true
+
+    fun finishInference(): Boolean {
+        collecting = false
+        return unitKeys.isNotEmpty()
+    }
+
     fun checkProc(proc: ProcDeclAst) {
         val locals = LinkedHashMap<String, ScriptType>()
         for (p in proc.params) locals[p.name] = p.type
@@ -70,7 +80,7 @@ internal class RwcmdSemanticChecker(
     }
 
     private fun checkLet(stmt: StmtAst.LetStmt, locals: MutableMap<String, ScriptType>) {
-        val initType = checkExpr(stmt.initializer, locals) ?: return
+        val initType = checkExpr(stmt.initializer, locals, stmt.explicitType) ?: return
         if (initType == ScriptType.VOID) {
             errors.add(ScriptCompileError("type-mismatch", "Cannot assign void expression to '${stmt.name}'", stmt.pos))
             return
@@ -87,7 +97,7 @@ internal class RwcmdSemanticChecker(
         locals[stmt.name] = stmt.explicitType ?: initType
     }
 
-    private fun checkSet(stmt: StmtAst.SetStmt, locals: Map<String, ScriptType>) {
+    private fun checkSet(stmt: StmtAst.SetStmt, locals: MutableMap<String, ScriptType>) {
         val targetType = if (stmt.isState) {
             stateByName[stmt.targetName]?.type ?: run {
                 errors.add(ScriptCompileError("unknown-state-var", "Undeclared state variable 'state.${stmt.targetName}'", stmt.pos))
@@ -99,7 +109,23 @@ internal class RwcmdSemanticChecker(
                 null
             }
         } ?: return
-        val rhsType = checkExpr(stmt.value, locals) ?: return
+        val rhsType = checkExpr(stmt.value, locals, targetType.takeIf { stmt.unitKey == null }) ?: return
+        if (stmt.unitKey != null) {
+            val name = "${stmt.targetName}.var.${stmt.unitKey}"
+            val previous = locals[name] ?: inferredKeyType(stmt.unitKey)
+            if (targetType != ScriptType.UNIT || !rhsType.isNumeric && rhsType != ScriptType.STRING && rhsType != ScriptType.BOOL ||
+                stmt.op != AssignOp.SET && (!rhsType.isNumeric || previous?.isNumeric == false)) {
+                errors.add(ScriptCompileError("type-mismatch", "Expected unit and scalar value for $name", stmt.pos))
+            } else {
+                val type = if (stmt.op != AssignOp.SET && previous == ScriptType.FLOAT) previous else rhsType
+                locals[name] = type
+                // Adding an integer to an unknown key cannot establish its storage type.
+                if (collecting && (stmt.op == AssignOp.SET || rhsType == ScriptType.FLOAT)) {
+                    unitKeys.getOrPut(stmt.unitKey) { mutableSetOf() }.add(type)
+                }
+            }
+            return
+        }
         if (stmt.op == AssignOp.ADD_ASSIGN || stmt.op == AssignOp.SUB_ASSIGN) {
             if (!targetType.isNumeric || !rhsType.isNumeric) {
                 errors.add(
@@ -202,10 +228,10 @@ internal class RwcmdSemanticChecker(
         if (allStatic) {
             val reconstructed = buildString {
                 append(cmd.verb)
-                for (a in cmd.args) {
+                for ((index, a) in cmd.args.withIndex()) {
                     val lit = a as CommandArgAst.RawLiteral
                     append(' ')
-                    if (lit.wasQuoted) {
+                    if (worldCatalog.isPlacedTarget(cmd,index,lit)) append("placed") else if (lit.wasQuoted) {
                         append('"')
                         append(
                             lit.text
@@ -324,7 +350,13 @@ internal class RwcmdSemanticChecker(
         return obj
     }
 
-    private fun checkExpr(expr: ExprAst, locals: Map<String, ScriptType>): ScriptType? = when (expr) {
+    private fun inferredKeyType(key: String): ScriptType? {
+        if (collecting) return null
+        val types = unitKeys[key] ?: return null
+        return types.singleOrNull() ?: ScriptType.FLOAT.takeIf { types.all { it.isNumeric } }
+    }
+
+    private fun checkExpr(expr: ExprAst, locals: Map<String, ScriptType>, expected: ScriptType? = null): ScriptType? = when (expr) {
         is ExprAst.LiteralExpr -> expr.literal.type
         is ExprAst.VarExpr -> {
             locals[expr.name] ?: run {
@@ -339,8 +371,8 @@ internal class RwcmdSemanticChecker(
             }
         }
         is ExprAst.ObjectRefExpr -> {
-            validateObjectRef(expr.rawRef, expr.pos, requireRegion = false, requireZonePolygon = false)
-            ScriptType.OBJECT
+            val obj = validateObjectRef(expr.rawRef, expr.pos, requireRegion = false, requireZonePolygon = false)
+            if (obj?.preplaced == true) ScriptType.UNIT else ScriptType.OBJECT
         }
         is ExprAst.SelectorExpr -> {
             validateSelector(expr.rawSelector, expr.pos)
@@ -366,7 +398,21 @@ internal class RwcmdSemanticChecker(
             }
         }
         is ExprAst.MemberAccessExpr -> {
+            val namespace = expr.receiver as? ExprAst.MemberAccessExpr
+            if (namespace?.member == "var") {
+                if (checkExpr(namespace.receiver, locals) != ScriptType.UNIT) {
+                    errors.add(ScriptCompileError("type-mismatch", "Expected unit before .var", expr.pos))
+                    return null
+                }
+                val receiver = (namespace.receiver as? ExprAst.VarExpr)?.name
+                val inferred = locals["$receiver.var.${expr.member}"] ?: inferredKeyType(expr.member)
+                val type = if (expected == ScriptType.FLOAT && inferred == ScriptType.INT) expected else inferred ?:
+                    expected?.takeIf { it.isNumeric || it == ScriptType.BOOL || it == ScriptType.STRING } ?: ScriptType.INT
+                expr.unitVarType = type
+                return type
+            }
             val recType = checkExpr(expr.receiver, locals) ?: return null
+            expr.unitProperty = recType == ScriptType.UNIT
             val map = when (recType) {
                 ScriptType.UNIT -> UNIT_PROP_TYPES
                 ScriptType.POINT -> POINT_PROP_TYPES
@@ -466,6 +512,17 @@ internal class RwcmdSemanticChecker(
         }
         val argTypes = expr.positionalArgs.map { checkExpr(it, locals) ?: return null }
         return when (builtin) {
+            ScriptBuiltinKind.SPAWN -> {
+                val coords = argTypes[1].isNumeric
+                val owner = if (coords) 3 else 2
+                if (argTypes[0] != ScriptType.STRING || (coords && !argTypes[2].isNumeric) ||
+                    (!coords && argTypes[1] != ScriptType.OBJECT && argTypes[1] != ScriptType.POINT) ||
+                    argTypes.getOrNull(owner) != ScriptType.STRING || argTypes.size > owner + 2 ||
+                    (argTypes.size > owner + 1 && argTypes.last() != ScriptType.INT)) {
+                    errors.add(ScriptCompileError("type-mismatch", builtin.syntax, expr.pos))
+                    null
+                } else ScriptType.UNIT
+            }
             ScriptBuiltinKind.IS_ALIVE -> if (argTypes[0] != ScriptType.UNIT) {
                 errors.add(ScriptCompileError("type-mismatch", "is_alive() requires unit handle", expr.pos))
                 null

@@ -209,6 +209,7 @@ data class UnitObservation(
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     val visualOverrides: UnitVisualObservation? = null,
+    val modifiedStats: UnitPanelStats? = null,
     val buildGates: Map<String, BuildGate> = emptyMap(),
     val placementTags: Set<String>? = null,
     val sitePaidCredits: Long? = null,
@@ -228,6 +229,11 @@ class UnsafeModSpawn internal constructor(unit: String, action: String, field: S
 
 data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float, val frame: Int? = null,
     val x: Float? = null, val y: Float? = null, val dx: Float? = null, val dy: Float? = null)
+data class UnitPanelStats(
+    val armor: Double, val incomingFactor: Double, val damageFactor: Double, val reloadTicks: Double?,
+    val range: Double?, val speed: Double, val sight: Int,
+)
+
 data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long,
     val decals: Map<Int, DecalSample> = emptyMap())
 

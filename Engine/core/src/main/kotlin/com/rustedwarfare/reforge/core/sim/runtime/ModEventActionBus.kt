@@ -205,7 +205,7 @@ internal class ModEventActionBus {
         state.releaseMissingAccounts(unit,form)
         CustomUnitActions.convert(unit, form)
         state.reserveResources(unit)
-        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
+        unit.bindInstanceStats(state.slots.overlay(unit))
         state.spatialIndex.relocate(unit)
     }
 
@@ -223,7 +223,7 @@ internal class ModEventActionBus {
             state.slots.install(unit,overlay)
         }
         progress.previousForm = null
-        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
+        unit.bindInstanceStats(state.slots.overlay(unit))
         state.spatialIndex.relocate(unit)
     }
 

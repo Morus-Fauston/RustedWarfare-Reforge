@@ -55,13 +55,15 @@ internal data class StatPatch(
     val untilStep: Long = Long.MAX_VALUE,
     val attackRange: Double? = null,
     val extra: Map<String,Double> = emptyMap(),
+    val taken: Double = 1.0,
+    val traits: UnitTraits? = null,
 ) {
     init {
         require(extra.values.all { it.isFinite() && it in -1e12..1e12 })
         require(attackRange == null || attackRange in 0.0..1e9)
         require(maxShield == null || maxShield <= Float.MAX_VALUE)
         require(maxHp == null || maxHp.isFinite() && maxHp > 0)
-        require(listOfNotNull(maxShield, armour, damage, fireRate, range, speed).all { it.isFinite() && it >= 0 })
+        require(listOfNotNull(maxShield, armour, damage, fireRate, range, speed, taken).all { it.isFinite() && it >= 0 })
         require((sight == null || sight >= 0) && untilStep >= 0)
     }
 
@@ -77,10 +79,12 @@ internal data class StatPatch(
 
     fun followedBy(next: StatPatch) = StatPatch(
         next.maxHp ?: maxHp, next.maxShield ?: maxShield, next.armour ?: armour,
-        damage * next.damage, fireRate * next.fireRate, range * next.range, speed * next.speed,
+        product(damage, next.damage), product(fireRate, next.fireRate), product(range, next.range), product(speed, next.speed),
         next.sight ?: sight, next.displayName ?: displayName, attackRange = next.attackRange ?: attackRange,
-        extra = if (next.extra.isEmpty()) extra else extra + next.extra,
+        extra = if (next.extra.isEmpty()) extra else extra + next.extra, taken = product(taken, next.taken),
     )
+
+    private fun product(a: Double, b: Double) = (a * b).coerceIn(0.0, 1e12)
 }
 
 internal data class ModProgress(
@@ -90,8 +94,15 @@ internal data class ModProgress(
 
 internal class UnitInstanceOverlay(val originalType: String) {
     var suspended: StatPatch? = null
+    var traits: UnitTraits? = null
+    var hitStep: Long? = null
+    var variables: MutableMap<String, com.rustedwarfare.reforge.core.sim.script.ScriptValue>? = null
+    var expires: Long = Long.MAX_VALUE
+        private set
     val patches = sortedMapOf<String, StatPatch>()
     val tags = sortedSetOf<String>()
+    // Script tags have their own lifetime. The global lookup index shares this immutable value.
+    var scriptTags: Set<String> = emptySet()
     val memory = sortedMapOf<String, UnitMemory>()
     val resources = sortedMapOf<String, Double>()
     var reserved: Map<String,Double> = emptyMap()
@@ -109,7 +120,12 @@ internal class UnitInstanceOverlay(val originalType: String) {
     fun patch(id: String, value: StatPatch?) {
         require(id.isNotBlank())
         if (value == null) patches.remove(id) else patches[id] = value
+        recompute()
+    }
+
+    fun recompute() {
         stats = patches.values.fold(StatPatch(), StatPatch::followedBy)
+        expires = patches.minOfOrNull { if (it.key == "weapon:hold") Long.MAX_VALUE else it.value.untilStep } ?: Long.MAX_VALUE
     }
 
     fun arraySize(name: String): Double = (memory.keys.asSequence().filter { it.startsWith("$name[") }
@@ -133,9 +149,14 @@ internal class UnitInstanceOverlay(val originalType: String) {
 
     fun fork() = UnitInstanceOverlay(originalType).also {
         it.suspended = suspended
+        it.traits = traits
+        it.hitStep = hitStep
+        it.expires = expires
+        it.variables = variables?.toSortedMap()
         it.patches.putAll(patches)
         it.stats = stats
         it.tags.addAll(tags)
+        it.scriptTags = scriptTags
         it.memory.putAll(memory)
         it.resources.putAll(resources)
         it.progress = progress.copy()
@@ -202,7 +223,7 @@ internal fun UnitSlots.setLocal(unit: MutableUnit, name: String, amount: Double)
 
 internal fun UnitSlots.maxHp(unit: MutableUnit) = overlay(unit)?.stats?.maxHp ?: unit.definition.maximumHealth
 internal fun UnitSlots.hasTag(unit: MutableUnit, tag: String) =
-    tag in unit.definition.customSchema.tags || overlay(unit)?.tags?.contains(tag) == true
+    tag in unit.definition.customSchema.tags || overlay(unit)?.let { tag in it.tags || tag in it.scriptTags } == true
 
 internal fun StepState.resourceObservations(player: String): List<CustomResourceObservation> {
     if (customResources.isEmpty()) return emptyList()

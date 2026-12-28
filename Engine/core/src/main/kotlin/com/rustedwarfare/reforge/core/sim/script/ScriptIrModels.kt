@@ -134,6 +134,8 @@ enum class ScriptBuiltinKind(
     val maxArgs: Int,
     val summary: String,
 ) {
+    SPAWN("spawn", "spawn(typeId: string, x, y, owner: string [,count]) -> unit", ScriptType.UNIT, 3, 5,
+        "Spawn at coordinates, point or @region and return the first born handle."),
     IS_ALIVE("is_alive", "is_alive(u: unit) -> bool", ScriptType.BOOL, 1, 1, "True if generational unit handle is still alive."),
     COUNT("count", "count(@e[...]) -> int", ScriptType.INT, 1, 1, "Count alive units matching a deterministic entity selector."),
     CREDITS_OF("credits_of", "credits_of(playerId: string) -> int", ScriptType.INT, 1, 1, "Current credits of a player seat."),
@@ -192,6 +194,9 @@ enum class BytecodeOp {
     RETURN,
     CALL_BUILTIN,
     GET_UNIT_PROP,
+    GET_UNIT_VAR,
+    SET_UNIT_VAR,
+    PUSH_PREPLACED,
     GET_OBJECT_PROP,
     SELECT_UNITS,
     ITER_INIT,

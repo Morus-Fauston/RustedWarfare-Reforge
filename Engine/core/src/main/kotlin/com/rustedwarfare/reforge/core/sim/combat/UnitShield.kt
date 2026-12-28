@@ -26,7 +26,8 @@ internal object UnitShield {
             else (unit.shield + amount).coerceIn(0f, profile.maximum)
     }
 
-    fun afterConversion(unit: MutableUnit, next: ShieldProfile?): Float = next?.let {
+    fun afterConversion(unit: MutableUnit, next: ShieldProfile?): Float =
+        unit.effectiveStats?.maxShield?.let { unit.shield.coerceIn(0f, it.toFloat()) } ?: next?.let {
         if (it.startAtZero) unit.shield.coerceIn(0f, it.maximum)
         else unit.definition.shield?.let { previous -> unit.shield / previous.maximum * it.maximum } ?: it.maximum
     } ?: 0f

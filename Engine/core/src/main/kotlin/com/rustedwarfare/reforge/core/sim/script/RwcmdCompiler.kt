@@ -8,6 +8,20 @@ data class ScriptWorldCatalog(
     val defaultWorldId: String,
     val objectsByWorldId: Map<String, List<MapObjectDefinition>>,
 ) {
+    internal fun isPlacedTarget(cmd: StmtAst.CommandStmt, index: Int, arg: CommandArgAst.RawLiteral): Boolean {
+        if (!arg.isObjectRef) return false
+        val first = (cmd.args.firstOrNull() as? CommandArgAst.RawLiteral)?.text
+        val target = when (cmd.verb) {
+            "stat", "trait", "uvar", "tag" -> 1
+            "damage", "heal", "health", "destroy", "remove", "owner", "tp", "order" -> 0
+            "marker", "text" -> if (first == "unit") 3 else -1
+            else -> -1
+        }
+        if (index != target) return false
+        val ref = com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveParser.parseObjectRef(arg.text) ?: return false
+        return objectsByWorldId[ref.worldId ?: defaultWorldId]?.any { it.name == ref.objectName && it.preplaced } == true
+    }
+
     companion object {
         fun fromMapPackage(pkg: LoadedMapPackage): ScriptWorldCatalog = ScriptWorldCatalog(
             defaultWorldId = pkg.defaultWorldId,
@@ -347,10 +361,18 @@ object RwcmdCompiler {
             resolvedCallTargets = resolvedCallTargets,
             errors = errors,
         )
-        for (modPath in moduleOrder) {
-            val mod = parsedModules.getValue(modPath)
-            for (p in mod.procs) checker.checkProc(p)
-            for (t in mod.triggers) checker.checkTrigger(t)
+        fun checkModules() {
+            for (modPath in moduleOrder) {
+                val mod = parsedModules.getValue(modPath)
+                for (p in mod.procs) checker.checkProc(p)
+                for (t in mod.triggers) checker.checkTrigger(t)
+            }
+        }
+        checkModules()
+        if (checker.finishInference()) {
+            // Phase 4 started with no errors. Recheck every statement with the completed type index.
+            errors.clear()
+            checkModules()
         }
         if (errors.isNotEmpty()) return ScriptCompileResult.Err(errors)
 

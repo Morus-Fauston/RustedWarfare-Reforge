@@ -5,6 +5,7 @@ import com.rustedwarfare.reforge.core.sim.Player
 /** A candidate owns its table. Never use cell order for simulation or serialization. */
 internal class UnitSlots {
     private var cells = arrayOfNulls<MutableUnit>(16)
+    val passive = UnitTraitRuntime(this)
     private var overlays = arrayOfNulls<UnitInstanceOverlay>(16)
     fun overlay(unit: MutableUnit): UnitInstanceOverlay? =
         if (this[unit.slotIndex] === unit) overlays[unit.slotIndex] else null
@@ -32,8 +33,8 @@ internal class UnitSlots {
             if (records.isEmpty()) restoredProgress = null
         }
         overlays[unit.slotIndex] = overlay
-        unit.combat?.rangeOverride = overlay?.stats?.attackRange
-        unit.effectiveStats = overlay?.stats?.takeIf { it.extra.isNotEmpty() || it.sight != null }
+        passive.track(unit.slotIndex, overlay)
+        unit.bindInstanceStats(overlay)
     }
 
     fun attached(): Map<String, UnitInstanceOverlay> {
@@ -139,6 +140,7 @@ internal class UnitSlots {
         if (this[i] !== unit) return
         cells[i] = null
         overlays[i] = null
+        passive.track(i, null)
         taskGroups.release(i)
         beams[i] = null
         generations[i]++
@@ -149,6 +151,7 @@ internal class UnitSlots {
     fun rebuild(units: Collection<MutableUnit>, players: List<Player>) {
         cells.fill(null, 0, limit)
         overlays.fill(null, 0, limit)
+        passive.clear()
         beams.fill(null, 0, limit)
         generations.fill(0L, 0, limit)
         freeCount = 0
@@ -162,6 +165,7 @@ internal class UnitSlots {
     fun forkInto(recycled: UnitSlots?, shareUnits: Boolean = false): UnitSlots {
         val dst = recycled ?: UnitSlots()
         dst.grow(limit)
+        passive.copyInto(dst.passive)
         if (dst.limit > limit) dst.overlays.fill(null, limit, dst.limit)
         for (i in 0 until limit) dst.overlays[i] = overlays[i]?.fork()
         if (shareUnits && dst.limit > limit) {

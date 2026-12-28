@@ -477,6 +477,15 @@ internal class RwcmdParser private constructor(
             isState = false
             targetName = first.text
         }
+        val unitKey = if (!isState && cursor.match(RwcmdTokenKind.DOT)) {
+            val field = cursor.expect(RwcmdTokenKind.IDENT, "expected-var", "Expected var") ?: return null
+            if (field.text != "var") {
+                errors.add(ScriptCompileError("expected-var", "Only unit.var keys can be written", field.pos))
+                return null
+            }
+            cursor.expect(RwcmdTokenKind.DOT, "expected-key", "Expected .key") ?: return null
+            cursor.expect(RwcmdTokenKind.IDENT, "expected-key", "Expected key")?.text ?: return null
+        } else null
         val opTok = cursor.peek()
         val op = when (opTok.kind) {
             RwcmdTokenKind.ASSIGN -> { cursor.advance(); AssignOp.SET }
@@ -489,7 +498,7 @@ internal class RwcmdParser private constructor(
             }
         }
         val valueExpr = exprParser.parseExpression() ?: run { cursor.syncToNextStatement(); return null }
-        return StmtAst.SetStmt(isState, targetName, op, valueExpr, start.pos)
+        return StmtAst.SetStmt(isState, targetName, op, unitKey, valueExpr, start.pos)
     }
 
     private fun parseIfStmt(): StmtAst.IfStmt? {

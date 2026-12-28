@@ -356,6 +356,23 @@ class RepairBayWorkTest {
         } finally { context.close() }
     }
 
+    @Test fun repairsRespectBothLargerAndSmallerInstanceCaps() {
+        val scene = scene().let { it.copy(units = it.units.filter { unit -> unit.unitId != "enemy" },
+            combatContract = CombatContract(12345, -1, mapOf("bay" to 8L, "worker" to 9L), 10L)) }
+        for (max in listOf(240.0, 90.125)) {
+            OfflineSandboxHost(scene, deploymentEnabled = true).use { host ->
+                val c = host.context
+                assertEquals(SandboxCommandStatus.QUEUED,host.submit(SandboxCommandRequest(1,c.world,host.generation,
+                    "/stat set worker max_hp=$max")).status)
+                host.advance(Step(0L,1.0,"sim-tick"))
+                c.units.getValue("worker").health = max - .1
+                assertIs<ActionResult.Accepted>(c.submit(RepairUnitAction("repair", "p1", "bay", "worker", c.world)))
+                host.advance(Step(1L,1.0,"sim-tick"))
+                assertEquals(max,c.units.getValue("worker").health)
+            }
+        }
+    }
+
     private fun scene(): Scenario {
         val root = System.getProperty("public.fixtures.dir")?.let(Path::of)
             ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }

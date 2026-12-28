@@ -629,7 +629,7 @@ internal object TmxSkirmishScenarioBuilder {
     private fun orientations(map: MapDefinition): Map<MapStartingUnit, Double> {
         if (map.mapObjects.none { it.kind == MapObjectKind.UNIT }) return emptyMap()
         val result = java.util.IdentityHashMap<MapStartingUnit, Double>()
-        val objects = map.mapObjects.filter { it.kind == MapObjectKind.UNIT || it.kind == MapObjectKind.SPAWN }
+        val objects = map.mapObjects.filter { it.kind == MapObjectKind.UNIT && !it.preplaced || it.kind == MapObjectKind.SPAWN }
         for ((index, u) in map.startingUnits.withIndex()) {
             result[u] = (objects.getOrNull(index)?.shape as? MapObjectShape.Point)?.rotation ?: 0.0
         }

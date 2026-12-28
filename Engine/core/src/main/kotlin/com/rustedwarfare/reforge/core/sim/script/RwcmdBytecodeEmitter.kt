@@ -97,15 +97,26 @@ internal object RwcmdBytecodeEmitter {
                 }
                 is ExprAst.VarExpr -> emitInstr(BytecodeOp.LOAD_LOCAL, locals.resolve(expr.name), pos = expr.pos)
                 is ExprAst.StateVarExpr -> emitInstr(BytecodeOp.LOAD_STATE, stateSlotByName.getValue(expr.name), pos = expr.pos)
-                is ExprAst.ObjectRefExpr -> emitInstr(BytecodeOp.PUSH_OBJECT, internObject(expr.rawRef), pos = expr.pos)
+                is ExprAst.ObjectRefExpr -> {
+                    val index = internObject(expr.rawRef)
+                    val ref = objectPool[index]
+                    val unit = worldCatalog.objectsByWorldId[ref.worldId]?.any { it.name == ref.objectName && it.preplaced } == true
+                    emitInstr(if (unit) BytecodeOp.PUSH_PREPLACED else BytecodeOp.PUSH_OBJECT, index, pos = expr.pos)
+                }
                 is ExprAst.SelectorExpr -> emitInstr(BytecodeOp.PUSH_STRING, internString(expr.rawSelector), pos = expr.pos)
                 is ExprAst.ObjectPropExpr -> {
                     emitInstr(BytecodeOp.GET_OBJECT_PROP, internObject(expr.rawRef), internString(expr.propKey), pos = expr.pos)
                 }
                 is ExprAst.MemberAccessExpr -> {
+                    val namespace = expr.receiver as? ExprAst.MemberAccessExpr
+                    if (namespace?.member == "var") {
+                        emitExpr(namespace.receiver, locals)
+                        emitInstr(BytecodeOp.GET_UNIT_VAR, internString(expr.member), checkNotNull(expr.unitVarType).ordinal, pos = expr.pos)
+                        return
+                    }
                     emitExpr(expr.receiver, locals)
                     val propId = SCRIPT_UNIT_PROP_IDS[expr.member] ?: internString(expr.member)
-                    emitInstr(BytecodeOp.GET_UNIT_PROP, propId, pos = expr.pos)
+                    emitInstr(BytecodeOp.GET_UNIT_PROP, propId, if (expr.unitProperty) 1 else 0, pos = expr.pos)
                 }
                 is ExprAst.UnaryExpr -> {
                     emitExpr(expr.operand, locals)
@@ -179,6 +190,19 @@ internal object RwcmdBytecodeEmitter {
                     }
                     is StmtAst.SetStmt -> {
                         val slot = if (stmt.isState) stateSlotByName.getValue(stmt.targetName) else locals.resolve(stmt.targetName)
+                        if (stmt.unitKey != null) {
+                            val key = internString(stmt.unitKey)
+                            if (stmt.op != AssignOp.SET) {
+                                emitInstr(BytecodeOp.LOAD_LOCAL, slot, pos = stmt.pos)
+                                emitInstr(BytecodeOp.GET_UNIT_VAR, key, -1, pos = stmt.pos)
+                            }
+                            emitExpr(stmt.value, locals)
+                            if (stmt.op != AssignOp.SET) {
+                                emitInstr(if (stmt.op == AssignOp.ADD_ASSIGN) BytecodeOp.ADD else BytecodeOp.SUB, pos = stmt.pos)
+                            }
+                            emitInstr(BytecodeOp.SET_UNIT_VAR, slot, key, pos = stmt.pos)
+                            continue
+                        }
                         if (stmt.op == AssignOp.SET) {
                             emitExpr(stmt.value, locals)
                         } else {
@@ -237,7 +261,10 @@ internal object RwcmdBytecodeEmitter {
                         for (arg in stmt.args) {
                             when (arg) {
                                 is CommandArgAst.RawLiteral -> {
-                                    parts.add(CommandArgPart.Literal(arg.text, arg.wasQuoted))
+                                    if (worldCatalog.isPlacedTarget(stmt, parts.size, arg)) {
+                                        emitExpr(ExprAst.ObjectRefExpr(arg.text, arg.pos), locals)
+                                        parts.add(CommandArgPart.ExprSlot(exprSlot++))
+                                    } else parts.add(CommandArgPart.Literal(arg.text, arg.wasQuoted))
                                 }
                                 is CommandArgAst.VarRef -> {
                                     emitExpr(arg.expr, locals)

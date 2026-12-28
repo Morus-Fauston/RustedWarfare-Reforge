@@ -354,7 +354,7 @@ internal object EmbeddedTerrain {
                 }
                 o.add("props", pObj)
             }
-            if (obj.kind == MapObjectKind.SPAWN || obj.kind == MapObjectKind.UNIT) {
+            if (obj.kind == MapObjectKind.SPAWN || obj.kind == MapObjectKind.UNIT && !obj.preplaced) {
                 val c = obj.shape.center()
                 val unitProp = (obj.props["unitType"] as? MapObjectPropValue.StringValue)?.value?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "commandCenter"

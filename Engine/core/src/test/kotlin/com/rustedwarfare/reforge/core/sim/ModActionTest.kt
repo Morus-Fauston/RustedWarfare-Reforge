@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.core.sim.replay.*
 import java.io.*
+import com.rustedwarfare.reforge.core.sim.primitives.*
 import kotlin.test.*
 
 class ModActionTest {
@@ -33,6 +34,183 @@ class ModActionTest {
 
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
+
+    private fun SimulationContext.command(line: String, step: Long = 0L): WorldPrimitiveReceipt {
+        val cmd = assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse(line, false), line).command
+        return worldPrimitives.execute(cmd, step).also { assertEquals(SandboxCommandStatus.APPLIED, it.status, "$line $it") }
+    }
+
+    @Test fun timedPatchesRecomputeFromSlotsAndPreserveRatioOrAbsoluteHealth() = run(CombatTestContent.scenario()) { ctx ->
+        val unit = ctx.units.getValue("a")
+        val hp = checkNotNull(unit.definition.maximumHealth)
+        unit.health = hp / 2
+        ctx.command("stat set a max_hp=200 damage_mul=1.3 attack_range_mul=2 move_speed_mul=0.6 display_name=\"First Captain\"")
+        assertEquals(100.0, unit.health)
+        val baseline = ctx.data().stats
+        assertEquals("First Captain", baseline.displayName)
+        repeat(1000) {
+            ctx.command("stat set a patch=temp damage_mul=0.7 move_speed_mul=1.3")
+            ctx.command("stat clear a patch=temp")
+            assertEquals(baseline, ctx.data().stats)
+        }
+        ctx.command("stat set a patch=temp max_hp=75 keep_hp=true damage_taken_mul=0 duration=1t")
+        ctx.command("damage a 80")
+        assertEquals(75.0, unit.health)
+        ctx.command("trait set @e[limit=2] hold_fire=true")
+        ctx.tick(0)
+        assertEquals(75.0, ctx.units.getValue("a").health)
+        ctx.tick(1)
+        assertEquals(baseline, ctx.data().stats)
+        assertEquals("First Captain",ctx.observe().units.first { it.unitId == "a" }.customDisplayName)
+        assertEquals(200.0, ctx.units.getValue("a").health)
+        ctx.command("stat clear a patch=*", 2)
+        assertEquals(hp, ctx.units.getValue("a").health)
+    }
+
+    @Test fun passiveTraitsGateAutomaticCombatAndApplyOnlyAfterTheDelay() = run(CombatTestContent.scenario()) { ctx ->
+        ctx.command("stat set a max_hp=300 max_shield=50 damage_taken_mul=0.5")
+        ctx.command("trait set a regen_hp=60/s regen_shield=30/s combat_delay=2t invulnerable=true untargetable=true hold_fire=true")
+        ctx.command("damage a 20")
+        assertEquals(290.0, ctx.units.getValue("a").health)
+        ctx.tick(0)
+        assertTrue(ctx.observe().events.none { it.kind == "projectile-fired" })
+        ctx.tick(1)
+        assertEquals(290.0, ctx.units.getValue("a").health)
+        ctx.tick(2)
+        assertEquals(291.0, ctx.units.getValue("a").health)
+        assertEquals(.5f, ctx.units.getValue("a").shield)
+        ctx.command("damage a 100000", 3)
+        assertEquals(1.0, ctx.units.getValue("a").health)
+        ctx.command("remove a", 3)
+        assertTrue(ctx.units["a"]?.alive != true)
+    }
+
+    @Test fun automaticTargetImmunityDoesNotForbidExplicitAttack() = run(CombatTestContent.scenario()) { ctx ->
+        ctx.command("trait set b untargetable=true hold_fire=true")
+        ctx.command("trait set a hold_fire=true")
+        assertIs<ActionResult.Accepted>(ctx.submit(AttackAction("manual", "p1", "a", "b", ctx.world)))
+        assertEquals("b",ctx.units.getValue("a").attackCommand?.targetUnitId)
+    }
+
+    @Test fun holdFireHonorsOnlyTheOrderedTarget() = run(CombatTestContent.scenario()) { ctx ->
+        val id = checkNotNull(ctx.command("spawn c_tank 180 210 p2").unitId)
+        val shooter = ctx.units.getValue("a")
+        ctx.command("trait set a hold_fire=true")
+        assertIs<ActionResult.Accepted>(ctx.submit(AttackAction("attack", "p1", "a", "b", ctx.world)))
+        ctx.combat.updateWeapon(shooter,1.0)
+        assertNull(shooter.primaryCombatTargetId)
+        assertIs<ActionResult.Accepted>(ctx.submit(AttackAction("near", "p1", "a", id, ctx.world)))
+        ctx.combat.updateWeapon(shooter,1.0)
+        assertEquals(id, shooter.primaryCombatTargetId)
+    }
+
+    @Test fun spawnSharesNamedPatchAndExpiry() = run(CombatTestContent.scenario()) { ctx ->
+        val id = checkNotNull(ctx.command("spawn c_tank 180 210 p1 hp_ratio=0.5 patch=boost max_hp=250 duration=1t display_name=\"Black Wing\"").unitId)
+        assertEquals(125.0,ctx.units.getValue(id).health)
+        assertEquals("Black Wing",ctx.data(id).stats.displayName)
+        ctx.tick(0)
+        ctx.tick(1)
+        assertNull(ctx.data(id).stats.maxHp)
+    }
+
+    @Test fun scriptTagsAreVisibleToNativeCombatAndRemovalDoesNotEraseModTags() = run(CombatTestContent.scenario()) { ctx ->
+        ctx.command("tag add a veteran")
+        val slots = ctx.currentStepState.slots
+        val unit = ctx.units.getValue("a")
+        assertTrue(slots.hasTag(unit,"veteran"))
+        slots.edit(unit).tags.add("veteran")
+        ctx.command("tag remove a veteran")
+        assertTrue(slots.hasTag(unit,"veteran"))
+        slots.edit(unit).tags.remove("veteran")
+        assertFalse(slots.hasTag(unit,"veteran"))
+    }
+
+    @Test fun simultaneousBleedingDeathsReleaseSlotsWithoutSkippingSurvivors() = run(CombatTestContent.scenario()) { ctx ->
+        ctx.command("trait set a regen_hp=-90000/s")
+        ctx.command("trait set b regen_hp=-60/s")
+        val hp = checkNotNull(ctx.units.getValue("b").health)
+        ctx.tick(0)
+        assertEquals(1,ctx.currentStepState.slots.passive.size)
+        ctx.tick(1)
+        assertEquals(hp - 2,ctx.units.getValue("b").health)
+    }
+
+    @Test fun ordinarySlotsDoNotAllocateAtTheNativePassiveStage() = run(CombatTestContent.scenario()) { ctx ->
+        val passive = ctx.currentStepState.slots.passive
+        assertEquals(0, passive.size)
+        val step = Step(0L,1.0,"sim-tick")
+        val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val id = Thread.currentThread().threadId()
+        repeat(20000) { passive.advance(ctx,step) }
+        val before = bean.getThreadAllocatedBytes(id)
+        repeat(20000) { passive.advance(ctx,step) }
+        val bytes = bean.getThreadAllocatedBytes(id) - before
+        assertEquals(0L, bytes)
+        ctx.command("trait set a regen_hp=-60/s")
+        ctx.command("trait set b hold_fire=true")
+        assertEquals(2,passive.size)
+        val hp = checkNotNull(ctx.units.getValue("a").health)
+        ctx.tick(0)
+        assertEquals(hp - 1,ctx.units.getValue("a").health)
+        ctx.command("trait clear a")
+        ctx.command("trait clear b")
+        assertEquals(0,ctx.currentStepState.slots.passive.size)
+    }
+
+    @Test fun promotionAndConversionKeepInstanceStateAcrossRestoresAndReplay() {
+        val conversion = scene("action_convert" to mapOf("autoTriggerOnEvent" to "created", "convertTo" to "next"))
+        val stock = conversion.unitDefinitions.getValue("c_tank")
+        val target = UnitDefinition("next", stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            durability = stock.durability, mass = stock.mass, customSchema = schema)
+        val upgrade = UpgradeTestContent.scenario().copy(economyContract = EconomyContract(mapOf("p1" to 3000L, "p2" to 0L)))
+        checkForm(impacted = "t", scenario = upgrade, expected = "c_turret_t2_gun")
+        checkForm("a", conversion.copy(unitDefinitions = conversion.unitDefinitions + ("next" to target)), "next")
+    }
+
+    private fun checkForm(impacted: String, scenario: Scenario, expected: String) {
+        fun bytes(ctx: SimulationContext): ByteArray {
+            val buffer = ByteArrayOutputStream()
+            CheckpointWriter(DataOutputStream(buffer)).writeWorld(ctx)
+            return buffer.toByteArray()
+        }
+        OfflineSandboxHost(scenario, deploymentEnabled = true).use { host ->
+            val ctx = host.context
+            val before = ctx.units.getValue(impacted).objectId
+            val recorder = ReplayRecorder(host, ReplayIdentity("test","a".repeat(64),"map:test.map"), interval = 100, seed = 1L)
+            val commands = listOf("/stat set $impacted max_hp=2000 max_shield=100 attack_range_mul=2",
+                "/trait set $impacted regen_shield=30/s hold_fire=true", "/tag add $impacted veteran", "/uvar set $impacted xp 12")
+            for ((i,cmd) in commands.withIndex()) assertEquals(SandboxCommandStatus.QUEUED,
+                host.submit(SandboxCommandRequest(i+1L,ctx.world,host.generation,cmd)).status)
+            if (impacted == "t") assertIs<ActionResult.Accepted>(ctx.submit(UpgradeAction("queue","p1","t","upgrade_gun",ctx.world)))
+            var step = 0L
+            lateinit var mid: ByteArray
+            do {
+                host.advance(Step(step++, 1.0, "sim-tick"))
+                recorder.committed()
+                if (step == 1L) mid = bytes(ctx)
+            } while ((step < 5L || ctx.units.getValue(impacted).typeId != expected) && step < 2600)
+            val unit = ctx.units.getValue(impacted)
+            assertEquals(expected,unit.typeId)
+            assertEquals(before,unit.objectId)
+            assertEquals(2000.0,unit.health)
+            assertTrue(unit.shield > 0f)
+            assertTrue(unit.effectiveStats?.traits?.holdFire == true)
+            assertTrue(ctx.currentStepState.scriptSidecar.hasTag(impacted,"veteran"))
+            assertEquals("12",ctx.data(impacted).variables?.get("xp")?.formatForText())
+            val last = bytes(ctx)
+            val restored = CheckpointReader(DataInputStream(mid.inputStream())).readWorld(scenario.map, scenario.unitDefinitions)
+            try {
+                for (n in 1L until step) restored.context.tick(n.toInt())
+                assertContentEquals(last,bytes(restored.context))
+            } finally { restored.context.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape,scenario.map,scenario.unitDefinitions,-1L).use { driver ->
+                repeat(step.toInt()) { driver.advance() }
+                assertContentEquals(last,bytes(driver.host.context))
+            }
+        }
+    }
 
     @Test fun savedMarkerRetainsAbsoluteCoordinatesAndDrivesWaypoints() {
         val scenario = scene("action_store" to mapOf("setUnitMemory" to "buddy=createMarker(x=self.x+30,y=self.y,height=4,dir=90)"),

@@ -91,6 +91,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.Button -> com.rustedwarfare.reforge.core.sim.runtime.ButtonDisplayState.update(
                 context, command, stepIndex, defaultSubWorldId,
             )
+            is WorldPrimitiveCommand.Modify -> UnitModifiers.execute(context, command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.WorldControl -> SubWorldLifecycleManager.execute(context, command, stepIndex)
             is WorldPrimitiveCommand.TriggerDebug -> context.scriptBus.executeTriggerDebug(context, command, stepIndex)
             is WorldPrimitiveCommand.SpawnBatch,
@@ -336,15 +337,16 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             val born = UnitRegistration.sandbox(context.currentStepState, checkNotNull(context.currentScenario), legacySpawn, id)
             if (command.height != 0.0) {
                 born.height += command.height
-                if (command.height > 0) context.currentStepState.ensureMutableScriptSidecar().addTag(id, "physics:descending")
+                if (command.height > 0) context.currentStepState.ensureMutableScriptSidecar().changeTag(context.currentStepState.slots, born, "physics:descending", true)
             }
             if (command.hpRatio != null) {
                 val maxHp = checkNotNull(born.definition.maximumHealth)
                 born.health = (maxHp * command.hpRatio).coerceIn(0.0, maxHp)
             }
+            if (command.stats.isNotEmpty()) UnitModifiers.apply(context.currentStepState.slots, born, "stat", false, command.stats, stepIndex)
             if (command.tags.isNotEmpty() || command.neutralGroup != null) {
                 val sidecar = context.currentStepState.ensureMutableScriptSidecar()
-                for (tag in command.tags) sidecar.addTag(born.unitId, tag)
+                for (tag in command.tags) sidecar.changeTag(context.currentStepState.slots, born, tag, true)
                 if (command.neutralGroup != null) sidecar.setNeutralGroup(born.unitId, command.neutralGroup)
             }
             SubWorldStateMount.syncMounted(context.currentStepState)
@@ -651,7 +653,8 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                     }
                 }
                 val before = unit.health ?: return@withMountedSubWorld "health-unavailable"
-                val after = (before + delta).coerceIn(0.0, checkNotNull(unit.definition.maximumHealth))
+                val floor = if (unit.effectiveStats?.traits?.invulnerable == true) minOf(before, 1.0) else 0.0
+                val after = (before + delta).coerceIn(floor, checkNotNull(unit.effectiveStats?.maxHp ?: unit.definition.maximumHealth))
                 unit.health = after
                 val destroyed = after == 0.0
                 unit.sandboxPreservesPositiveAttachmentHealth = binding != null && after > 0.0 && after < 1.0
@@ -733,15 +736,17 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         }
         val affected = ArrayList<String>(resolved.size)
         val isSingleUnit = command.target is TargetSpec.UnitId
-        for ((_, targetUnit) in resolved) {
+        for ((wid, targetUnit) in resolved) {
             if (!targetUnit.alive || targetUnit.deathPending || targetUnit.reclaimed) {
                 if (isSingleUnit) return rejected("inactive-unit")
                 continue
             }
-            if (command.add) {
-                context.currentStepState.ensureMutableScriptSidecar().addTag(targetUnit.unitId, command.tagName)
-            } else if (!context.currentStepState.scriptSidecar.isEmpty()) {
-                context.currentStepState.ensureMutableScriptSidecar().removeTag(targetUnit.unitId, command.tagName)
+            context.subWorldCoordinator.withMountedSubWorld(wid) {
+                context.subWorldCoordinator.ensureSlotMutableAndMounted(wid, wake = false)
+                val state = context.currentStepState
+                state.ensureMutableScriptSidecar().changeTag(state.slots, state.units.getValue(targetUnit.unitId),
+                    command.tagName, command.add)
+                SubWorldStateMount.syncMounted(state)
             }
             affected.add(targetUnit.unitId)
         }

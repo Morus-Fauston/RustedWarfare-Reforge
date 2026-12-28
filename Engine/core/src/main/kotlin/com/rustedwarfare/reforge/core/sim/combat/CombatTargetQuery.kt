@@ -55,7 +55,8 @@ internal object CombatTargetQuery {
         return (rules.include.isEmpty() || rules.include.any { has(it) }) && rules.exclude.none { has(it) }
     }
 
-    fun tagsAllow(actor: MutableUnit, target: MutableUnit, slots: UnitSlots?): Boolean {
+    fun tagsAllow(actor: MutableUnit, target: MutableUnit, slots: UnitSlots?, manual: Boolean = false): Boolean {
+        if (!manual && target.effectiveStats?.traits?.untargetable == true && actor.attackCommand?.targetUnitId != target.unitId) return false
         val policy = target.attachment?.slot?.policy
         if (policy?.untargetable == true || target.definition.movement.untargetable || actor.attachment?.slot?.policy?.canAttack == false) return false
         val weapons = actor.definition.combat?.namedWeapons?.ordered
@@ -67,8 +68,8 @@ internal object CombatTargetQuery {
         }
     }
 
-    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition, slots: UnitSlots? = null): Boolean {
-        if (!tagsAllow(actor, target, slots)) return false
+    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition, slots: UnitSlots? = null, manual: Boolean = false): Boolean {
+        if (!tagsAllow(actor, target, slots, manual)) return false
         if (target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
         if (actor.definition.attachmentLayout?.generic == false) return !isUnderwater(target)
         if (actor.attachment != null && actor.attachment?.slot?.policy == null) return actor.definition.combat?.namedWeapons?.ordered?.any {
@@ -182,9 +183,10 @@ internal object CombatTargetQuery {
         map: MapDefinition,
         vision: VisionSnapshot? = null,
         slots: UnitSlots? = null,
+        manual: Boolean = false,
     ): Boolean = isEnemy(actor, target, players) &&
         isVisibleInVision(target, map, vision) &&
-        canAttackAirCategory(actor, target, map, slots)
+        canAttackAirCategory(actor, target, map, slots, manual)
 
     fun filterWeaponCandidates(
         actor: MutableUnit,

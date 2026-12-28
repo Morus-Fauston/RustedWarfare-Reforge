@@ -720,7 +720,9 @@ internal class CombatProjectileSettlement(
             remainder
         } else damage
         val before = checkNotNull(target.health)
-        val targetDamage = incoming * if (target.definition.building != null ||
+        val data = runtime.currentStepState.slots.overlay(target)
+        val shieldBefore = target.shield
+        val targetDamage = incoming * (data?.stats?.taken ?: 1.0) * if (target.definition.building != null ||
             target.definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING
         ) modifiers.building else 1.0
         val armor = target.definition.durability?.armor
@@ -732,10 +734,15 @@ internal class CombatProjectileSettlement(
         require(constructionDamage.isFinite()) { "Construction damage must remain finite" }
         val applied = target.definition.durability?.maxDamagePerHit?.let { minOf(constructionDamage, it) } ?: constructionDamage
         val rawAfter = maxOf(0.0, before - damageAfterShield(target, applied, modifiers) * (modifiers.effects?.flight?.course?.hull ?: 1.0))
-        val after = if (target.immortalTarget) {
+        val after = if (data?.traits?.invulnerable == true) {
+            maxOf(minOf(1.0, before), rawAfter)
+        } else if (target.immortalTarget) {
             maxOf(maxOf(1.0, checkNotNull(target.definition.maximumHealth) * 0.35), rawAfter)
         } else {
             rawAfter
+        }
+        if (data?.traits != null && (after < before || target.shield < shieldBefore)) {
+            data.hitStep = runtime.currentRecordingStepIndex.coerceAtLeast(0L)
         }
         target.health = if (rules?.immortal == true && after == 0.0) Double.MIN_VALUE else after
         runtime.currentStepState.modBus?.let { bus ->

@@ -28,7 +28,7 @@ internal data class MutableUnit(
     /** Packed per-unit boolean state flags (`bodyReversing`, `overLiquid`, `deathPending`, `holdPosition`, `centrifugalEjecting`, `factoryExitPhasing`). */
     var stateFlags: Int = 0,
     /** Custom instance j; retained when the normal locomotion-aim gate is closed. */
-    var terrainSpeedMultiplier: Double = 1.0,
+    var terrainFactor: Double = 1.0,
     var lastAttackPathAttemptStep: Long? = null,
     var taskQueue: UnitTaskQueue = UnitTaskQueue(),
     var attackCommand: ManualAttackCommand? = null,
@@ -374,7 +374,7 @@ internal data class MutableUnit(
         updateKey = source.updateKey
         birthRemaining = source.birthRemaining
         stateFlags = source.stateFlags
-        terrainSpeedMultiplier = source.terrainSpeedMultiplier
+        terrainFactor = source.terrainFactor
         lastAttackPathAttemptStep = source.lastAttackPathAttemptStep
         taskQueue = source.taskQueue
         attackCommand = source.attackCommand
@@ -670,6 +670,10 @@ internal data class MutableUnit(
     var shieldDisplayDamage: Float
         get() = specialRuntime?.shieldDisplayDamage ?: 0f
         set(v) { if (specialRuntime == null && v == 0f) return; ensureSpecial().shieldDisplayDamage = v }
+
+    internal var terrainSpeedMultiplier: Double
+        get() = terrainFactor * (effectiveStats?.speed ?: 1.0)
+        set(value) { terrainFactor = value }
 
     internal var effectiveStats: StatPatch?
         get() = specialRuntime?.effectiveStats

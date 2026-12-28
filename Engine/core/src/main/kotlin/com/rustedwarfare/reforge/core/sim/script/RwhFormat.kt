@@ -243,7 +243,7 @@ object RwhExporter {
                     is MapObjectShape.Polyline -> "polyline"
                 }
                 val ref = if (world.id == pkg.defaultWorldId) "@${obj.name}" else "@${world.id}:${obj.name}"
-                sb.append("    object ").append(ref)
+                sb.append(if (obj.preplaced) "    unit " else "    object ").append(ref)
                     .append(" : ").append(obj.kind.wireName).append("/").append(shapeName)
                 if (obj.props.isNotEmpty()) {
                     val propPairs = obj.props.entries.sortedBy { it.key }.joinToString(", ") { (k, v) ->

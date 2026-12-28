@@ -107,9 +107,10 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
         val nextMaximum = checkNotNull(definition.maximumHealth).toFloat()
         // Native sea/air tier setters change their menu/appearance without scaling current HP.
         val nativeTier = FactoryExit.supportsSeaFactory(unit.definition) || FactoryExit.supportsAirFactory(unit.definition)
-        val health = if (nativeTier) minOf(checkNotNull(unit.health), nextMaximum.toDouble())
+        val override = unit.effectiveStats?.maxHp
+        val health = if (override != null) minOf(checkNotNull(unit.health), override) else if (nativeTier) minOf(checkNotNull(unit.health), nextMaximum.toDouble())
             else (checkNotNull(unit.health).toFloat() / oldMaximum * nextMaximum).toDouble()
-        require(health.isFinite() && health in 0.0..nextMaximum.toDouble()) { "Converted health must remain finite and bounded" }
+        require(health.isFinite() && health in 0.0..(override ?: nextMaximum.toDouble())) { "Converted health must remain finite and bounded" }
         val oldDefinition = unit.definition
         unit.typeId = definition.id
         unit.definition = definition

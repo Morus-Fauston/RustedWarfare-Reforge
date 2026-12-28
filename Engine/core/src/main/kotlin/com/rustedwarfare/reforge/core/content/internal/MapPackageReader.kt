@@ -340,7 +340,7 @@ internal object MapPackageReader {
             cliffCells[i] = (sem and TilesBinCodec.SEM_CLIFF_CELL) != 0
         }
 
-        val spawnObjects = objects.map {
+        val spawnObjects = objects.filterNot { it.preplaced }.map {
             if (it.kind != MapObjectKind.UNIT) it
             else MapObjectDefinition(it.uid, it.name, MapObjectKind.SPAWN, it.tags, it.shape, it.props)
         }

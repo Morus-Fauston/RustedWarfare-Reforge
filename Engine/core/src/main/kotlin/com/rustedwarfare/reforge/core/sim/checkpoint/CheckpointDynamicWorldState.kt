@@ -192,11 +192,10 @@ private fun StateReader.readOptionalTileLayerSpec(): TileLayerValueSpec? = optio
 }
 
 private fun StateWriter.writeScriptSidecar(state: StepState) {
-    val entries = state.scriptSidecar.exportEntries()
+    val entries = state.scriptSidecar.exportEntries().filter { it.neutralGroup != null || it.firedDamageThresholds.isNotEmpty() }
     stream.int(entries.size)
-    for ((uid, tags, group, thresholds) in entries) {
+    for ((uid, _, group, thresholds) in entries) {
         stream.string(uid)
-        stream.list(tags) { string(it) }
         optional(group) { stream.string(it) }
         stream.list(thresholds) { int(it) }
     }
@@ -208,10 +207,8 @@ private fun StateReader.readScriptSidecar(state: StepState) {
     val sidecar = state.ensureMutableScriptSidecar()
     repeat(count) {
         val uid = stream.string()
-        val tags = stream.list { string() }
         val group = optional { stream.string() }
         val thresholds = stream.list { int() }
-        for (t in tags) sidecar.addTag(uid, t)
         if (group != null) sidecar.setNeutralGroup(uid, group)
         for (th in thresholds) sidecar.markDamageThresholdFired(uid, th)
     }
@@ -614,7 +611,7 @@ internal fun StateReader.readAudienceSpec(): AudienceSpec = when (stream.int()) 
     else -> throw IllegalArgumentException("Invalid AudienceSpec tag")
 }
 
-private fun StateWriter.writeScriptValue(v: ScriptValue) {
+internal fun StateWriter.writeScriptValue(v: ScriptValue) {
     when (v) {
         ScriptValue.NullVal -> stream.int(0)
         is ScriptValue.IntVal -> { stream.int(1); stream.long(v.value) }
@@ -641,7 +638,7 @@ private fun StateWriter.writeScriptValue(v: ScriptValue) {
     }
 }
 
-private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue = when (stream.int()) {
+internal fun StateReader.readScriptValue(context: SimulationContext?): ScriptValue = when (stream.int()) {
     0 -> ScriptValue.NullVal
     1 -> ScriptValue.IntVal(stream.long())
     2 -> ScriptValue.FloatVal(stream.double().also { require(it.isFinite()) { "Non-finite ScriptValue.FloatVal: $it" } })
@@ -653,7 +650,7 @@ private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue
         val oid = stream.long()
         // Rebind stable `(unitId, objectId)` onto fresh post-`rebuildSlots` generational slot!
         val probe = ScriptUnitHandle(wid, -1, -1L, uid, oid)
-        val alive = ScriptUnitHandleResolver.resolveAlive(context, probe)
+        val alive = ScriptUnitHandleResolver.resolveAlive(requireNotNull(context), probe)
         val bound = if (alive != null) ScriptUnitHandleResolver.capture(context, alive.first, alive.second) else probe
         ScriptValue.UnitVal(bound)
     }

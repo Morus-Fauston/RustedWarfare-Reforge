@@ -72,6 +72,7 @@ internal sealed interface StmtAst {
         val isState: Boolean,
         val targetName: String,
         val op: AssignOp,
+        val unitKey: String?,
         val value: ExprAst,
         override val pos: ScriptSourcePos,
     ) : StmtAst
@@ -141,7 +142,10 @@ internal sealed interface ExprAst {
     data class StateVarExpr(val name: String, override val pos: ScriptSourcePos) : ExprAst
     data class ObjectRefExpr(val rawRef: String, override val pos: ScriptSourcePos) : ExprAst
     data class SelectorExpr(val rawSelector: String, override val pos: ScriptSourcePos) : ExprAst
-    data class MemberAccessExpr(val receiver: ExprAst, val member: String, override val pos: ScriptSourcePos) : ExprAst
+    data class MemberAccessExpr(val receiver: ExprAst, val member: String, override val pos: ScriptSourcePos) : ExprAst {
+        var unitVarType: ScriptType? = null
+        var unitProperty = false
+    }
     data class ObjectPropExpr(val rawRef: String, val propKey: String, override val pos: ScriptSourcePos) : ExprAst
     data class UnaryExpr(val op: UnaryOp, val operand: ExprAst, override val pos: ScriptSourcePos) : ExprAst
     data class BinaryExpr(val op: BinaryOp, val left: ExprAst, val right: ExprAst, override val pos: ScriptSourcePos) : ExprAst

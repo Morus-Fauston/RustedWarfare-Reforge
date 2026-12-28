@@ -760,6 +760,15 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 health = if (unit.health == Double.MIN_VALUE) 0.0 else unit.health,
                 maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
                 sitePaidCredits = unitState.buildingWork.payments[unit.unitId]?.credits,
+                modifiedStats = if (unit.effectiveStats == null || stats == null ||
+                    unitState.slots.overlay(unit)?.patches?.isEmpty() != false) null else UnitPanelStats(
+                    stats.armour ?: unit.definition.durability?.armor?.reduction ?: 0.0,
+                    stats.taken, unitState.slots.damageFactor(unit),
+                    unit.definition.combat?.shootDelay?.times(stats.fireRate),
+                    unit.definition.combat?.let { UnitCombat.range(unit) },
+                    UnitLocomotion.effectiveMaximumSpeed(unit, UnitLocomotion.movement(unit)),
+                    stats.sight ?: unit.definition.fogOfWarSightRange,
+                ),
                 visualOverrides = visualSample(unitState, currentScenario, unit, stats?.displayName),
                 buildGates = ModBuildOrders.gates(unitState, currentScenario, unit),
                 placementTags = if (placementTags.isEmpty()) null else unitState.slots.overlay(unit)?.tags?.let {

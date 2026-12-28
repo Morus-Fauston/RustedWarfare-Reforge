@@ -126,6 +126,10 @@ internal class SandboxCheatsBridge(
                 result.command is SandboxCommand.Teleport ->
                     "Teleported ${result.generated.size.takeIf { it > 0 } ?: if (result.unitId != null) 1 else 0} unit(s)"
                 result.command == null && result.primitiveCommand != null -> when (val prim = result.primitiveCommand) {
+                    is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Modify ->
+                        if (prim.kind == "uvar") result.generated.entries.joinToString { (id,value) ->
+                            "$id ${prim.options.getValue("name")}=$value"
+                        } else "${prim.kind} (${result.affectedUnitIds.size} affected)"
                     is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Remove ->
                         "Removed ${result.affectedUnitIds.size} unit(s)" +
                             if (result.protectedSkippedCount > 0) " (${result.protectedSkippedCount} protected)" else ""

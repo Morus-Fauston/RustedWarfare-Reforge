@@ -12,6 +12,26 @@ import com.rustedwarfare.reforge.client.session.*
  */
 internal object HudActionTooltipBuilder {
 
+    fun instancePanel(unit: com.rustedwarfare.reforge.core.sim.UnitObservation, title: String,
+                      language: UiLanguage): HudActionTooltipModel? {
+        val stats = unit.modifiedStats ?: return null
+        val zh = language == UiLanguage.ZH
+        fun num(n: Double) = if (n == n.toLong().toDouble()) n.toLong().toString() else String.format(Locale.ROOT, "%.3g", n)
+        val rows = buildList {
+            unit.maxHealth?.let { add(HudTooltipRow(UiStrings.get("hp",language), "${num(unit.health ?: 0.0)} / ${num(it)}")) }
+            unit.shield?.let { add(HudTooltipRow(UiStrings.get("shield",language),
+                "${num(it.current.toDouble())} / ${num(it.maximum.toDouble())}")) }
+            add(HudTooltipRow(if (zh) "护甲" else "Armor", num(stats.armor)))
+            add(HudTooltipRow(if (zh) "承伤" else "Taken", "×${num(stats.incomingFactor)}"))
+            add(HudTooltipRow(if (zh) "伤害" else "Damage", "×${num(stats.damageFactor)}"))
+            stats.reloadTicks?.let { add(HudTooltipRow(if (zh) "装填" else "Reload", "${num(it / 60)} s")) }
+            stats.range?.let { add(HudTooltipRow(UiStrings.get("range",language), num(it))) }
+            add(HudTooltipRow(UiStrings.get("speed",language), num(stats.speed)))
+            add(HudTooltipRow(if (zh) "视野" else "Sight", stats.sight.toString()))
+        }
+        return HudActionTooltipModel(title, null, "", rows, "")
+    }
+
     fun formatSeconds(seconds: Double, language: UiLanguage): String {
         val formatted = String.format(Locale.ROOT, "%.1f", seconds)
         return UiStrings.format("secUnit", "S" to formatted, language = language)

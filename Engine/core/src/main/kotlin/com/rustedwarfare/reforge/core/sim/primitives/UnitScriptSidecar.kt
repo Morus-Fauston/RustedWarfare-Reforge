@@ -18,12 +18,12 @@ internal data class SidecarExportEntry(
  * with 0 bytes allocated for unscripted units (`ADR-031` / `ENG-P040-001`).
  */
 internal data class UnitScriptMeta(
-    var tags: LinkedHashSet<String>? = null,
+    var tags: Set<String>? = null,
     var neutralGroup: String? = null,
     var firedDamageThresholds: LinkedHashSet<Int>? = null,
 ) {
     fun copyDeep(): UnitScriptMeta = UnitScriptMeta(
-        tags = tags?.let { LinkedHashSet(it) },
+        tags = tags,
         neutralGroup = neutralGroup,
         firedDamageThresholds = firedDamageThresholds?.let { LinkedHashSet(it) },
     )
@@ -60,21 +60,21 @@ internal class UnitScriptSidecar private constructor(
     fun hasTag(unitId: String, tag: String): Boolean =
         byUnitId[unitId]?.tags?.contains(tag) == true
 
-    fun addTag(unitId: String, tag: String): Boolean {
-        check(!readOnlyEmpty) { "Cannot mutate EMPTY UnitScriptSidecar" }
+    /** Secondary lookup by script ID, sharing one immutable snapshot with the slot and death events. */
+    fun indexTags(unitId: String, tags: Set<String>) {
+        check(!readOnlyEmpty)
         val meta = byUnitId.getOrPut(unitId) { UnitScriptMeta() }
-        val set = meta.tags ?: LinkedHashSet<String>(4).also { meta.tags = it }
-        return set.add(tag)
+        meta.tags = tags.takeIf { it.isNotEmpty() }
+        if (meta.isEmpty()) byUnitId.remove(unitId)
     }
 
-    fun removeTag(unitId: String, tag: String): Boolean {
-        check(!readOnlyEmpty) { "Cannot mutate EMPTY UnitScriptSidecar" }
-        val meta = byUnitId[unitId] ?: return false
-        val removed = meta.tags?.remove(tag) == true
-        if (removed && meta.isEmpty()) {
-            byUnitId.remove(unitId)
-        }
-        return removed
+    fun changeTag(slots: com.rustedwarfare.reforge.core.sim.runtime.UnitSlots, unit: MutableUnit,
+                  tag: String, add: Boolean) {
+        val old = slots.overlay(unit)?.scriptTags.orEmpty()
+        if (add == (tag in old)) return
+        val next = Collections.unmodifiableSet(if (add) old + tag else old - tag)
+        slots.edit(unit).scriptTags = next
+        indexTags(unit.unitId, next)
     }
 
     fun neutralGroupOf(unitId: String): String? = byUnitId[unitId]?.neutralGroup

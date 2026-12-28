@@ -2,13 +2,11 @@ package com.rustedwarfare.reforge.core.sim.script
 
 import com.rustedwarfare.reforge.core.content.ContentLoader
 import com.rustedwarfare.reforge.core.content.ContentResult
-import com.rustedwarfare.reforge.core.content.LoadedMapPackage
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MapObjectDefinition
 import com.rustedwarfare.reforge.core.content.MapObjectKind
 import com.rustedwarfare.reforge.core.content.MapObjectShape
 import com.rustedwarfare.reforge.core.content.MapObjectVertex
-import com.rustedwarfare.reforge.core.content.TilesBinCodec
 import com.rustedwarfare.reforge.core.sim.CombatContract
 import com.rustedwarfare.reforge.core.sim.CoordinateModel
 import com.rustedwarfare.reforge.core.sim.EconomyContract
@@ -86,121 +84,6 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
             unitObjectIds = units.withIndex().associate { (i, u) -> u.unitId to (i + 1L) },
             nextObjectId = units.size + 1L,
         )
-
-    private fun writeDualWorldMapPackageDir(
-        dir: Path,
-        entryScript: String?,
-        scripts: Map<String, String>,
-        includeDummyPngAssets: Boolean = false,
-        singleWorldOnly: Boolean = false,
-    ): LoadedMapPackage {
-        val pkgDir = dir.resolve("test_scripted.map")
-        Files.createDirectories(pkgDir.resolve("worlds/main"))
-        if (!singleWorldOnly) Files.createDirectories(pkgDir.resolve("worlds/sub"))
-
-        val w = 32
-        val h = 32
-        val ground = IntArray(w * h) { 1 }
-        val sem = ShortArray(w * h) { 0 }
-        val tilesBytes = TilesBinCodec.encode(
-            w, h,
-            listOf(
-                com.rustedwarfare.reforge.core.content.MapVisualLayer(
-                    "Ground", com.rustedwarfare.reforge.core.content.MapVisualLayerKind.GROUND, ground,
-                ),
-            ),
-            sem,
-        )
-        Files.write(pkgDir.resolve("worlds/main/tiles.bin"), tilesBytes)
-        if (!singleWorldOnly) Files.write(pkgDir.resolve("worlds/sub/tiles.bin"), tilesBytes)
-
-        val mainObjects = """
-            {
-              "formatVersion": 1,
-              "objects": [
-                {"uid": 1, "name": "west_zone", "kind": "region", "shape": {"type": "rect", "x": 0, "y": 0, "width": 440, "height": 640}},
-                {"uid": 2, "name": "east_zone", "kind": "region", "shape": {"type": "rect", "x": 440, "y": 0, "width": 200, "height": 640}},
-                {"uid": 3, "name": "gate_a", "kind": "region", "shape": {"type": "rect", "x": 140, "y": 140, "width": 60, "height": 60}},
-                {"uid": 4, "name": "hold_circle", "kind": "region", "shape": {"type": "circle", "x": 240, "y": 240, "radius": 45}},
-                {"uid": 5, "name": "bridge_patch", "kind": "region", "shape": {"type": "rect", "x": 180, "y": 60, "width": 40, "height": 20}},
-                {"uid": 6, "name": "poly_arena", "kind": "region", "shape": {"type": "polygon", "points": [[40, 40], [420, 40], [420, 420], [40, 420]]}},
-                {"uid": 7, "name": "spawn_pt", "kind": "waypoint", "shape": {"type": "point", "x": 100, "y": 100}},
-                {"uid": 8, "name": "sign_1", "kind": "text", "shape": {"type": "point", "x": 80, "y": 80}, "props": {"text": "Initial Sign", "visibility": "always"}}
-              ]
-            }
-        """.trimIndent()
-        Files.write(pkgDir.resolve("worlds/main/objects.json"), mainObjects.toByteArray(StandardCharsets.UTF_8))
-
-        if (!singleWorldOnly) {
-            val subObjects = """
-                {
-                  "formatVersion": 1,
-                  "objects": [
-                    {"uid": 11, "name": "landing", "kind": "region", "shape": {"type": "rect", "x": 100, "y": 100, "width": 80, "height": 80}},
-                    {"uid": 12, "name": "sub_spawn", "kind": "waypoint", "shape": {"type": "point", "x": 260, "y": 260}}
-                  ]
-                }
-            """.trimIndent()
-            Files.write(pkgDir.resolve("worlds/sub/objects.json"), subObjects.toByteArray(StandardCharsets.UTF_8))
-        }
-
-        val worldsJson = if (singleWorldOnly) {
-            """
-            [
-              {"id": "main", "width": $w, "height": $h, "tileSize": 20, "tilesFile": "worlds/main/tiles.bin", "objectsFile": "worlds/main/objects.json", "initialZones": ["west_zone"]}
-            ]
-            """.trimIndent()
-        } else {
-            """
-            [
-              {"id": "main", "width": $w, "height": $h, "tileSize": 20, "tilesFile": "worlds/main/tiles.bin", "objectsFile": "worlds/main/objects.json", "initialZones": ["west_zone"]},
-              {"id": "sub", "width": $w, "height": $h, "tileSize": 20, "tilesFile": "worlds/sub/tiles.bin", "objectsFile": "worlds/sub/objects.json", "wakeOnEnter": true}
-            ]
-            """.trimIndent()
-        }
-        val entryLine = if (entryScript != null) """"entryScript": "$entryScript",""" else ""
-        val manifest = """
-            {
-              "formatVersion": 1,
-              "id": "reforge:test_p040_006",
-              "title": "P040-006 Test Map",
-              "dependencies": ["reforge:core"],
-              "defaultWorld": "main",
-              $entryLine
-              "tilesets": [
-                {"firstGid": 1, "name": "terrain", "image": "reforge:base/terrain.png", "tileWidth": 20, "tileHeight": 20, "margin": 0, "spacing": 0, "columns": 8, "tileCount": 64}
-              ],
-              "worlds": $worldsJson
-            }
-        """.trimIndent()
-        Files.write(pkgDir.resolve("map.json"), manifest.toByteArray(StandardCharsets.UTF_8))
-
-        for ((rel, src) in scripts) {
-            val out = pkgDir.resolve(rel)
-            Files.createDirectories(out.parent)
-            Files.write(out, src.toByteArray(StandardCharsets.UTF_8))
-        }
-        if (includeDummyPngAssets) {
-            // Minimal valid 1x1 RGBA PNG so MapPackageReader IHDR header validation succeeds
-            val dummyPng = byteArrayOf(
-                0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-                0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-                0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte(),
-                0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
-                0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
-                0x0D, 0x0A, 0x2D, 0xB4.toByte(),
-                0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
-                0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
-            )
-            Files.write(pkgDir.resolve("preview.png"), dummyPng)
-            Files.createDirectories(pkgDir.resolve("assets"))
-            Files.write(pkgDir.resolve("assets/secret_decal.png"), dummyPng)
-        }
-        val res = ContentLoader.loadMapPackage(pkgDir)
-        assertTrue(res is ContentResult.Success, "Failed loading .map package: $res")
-        return (res as ContentResult.Success).value
-    }
 
     @Test
     fun zeroFrontierStubsRemainingForPhase13B() {
@@ -570,6 +453,22 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
             state gate_events: int = 0
 
             on start {
+                let captain: unit = @sub:captain
+                set captain.var.kills += 5
+                set captain.var.kills -= 2
+                set captain.var.rank = "Captain"
+                let alias: unit = captain
+                let title: string = alias.var.rank
+                set captain.var.score = 0.5
+                set alias.var.score += 1
+                let v: float = alias.var.score
+                set captain.var.copy = v
+                let missing: unit = spawn("c_tank", 260, 160, "unknownOwner")
+                set captain.var.missingHp = missing.hp
+                stat set @sub:captain patch=morale damage_mul=1.5 duration=10t
+                let born: unit = spawn("c_tank", 260, 160, "p1", 2)
+                set born.var.kills = captain.var.kills + 1
+                tag add ${'$'}born tracked
                 spawn c_tank @main:spawn_pt p1 tag=hero_unit
                 spawn c_tank 120 260 -3 neutral_group=guard_squad tag=guard
                 spawn c_tank 150 260 -3 neutral_group=guard_squad tag=guard
@@ -584,6 +483,12 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
             }
 
             after 2t {
+                let owner: unit = @sub:captain
+                let inherited: string = owner.var.rank
+                set owner.var.confirmed = inherited
+                set owner.var.score += 1
+                let promoted: float = owner.var.score
+                set owner.var.after = promoted
                 zone unlock @main:east_zone
                 tile set @main:bridge_patch ground=terrain:2 details=terrain:3 semantics=water on_conflict=push
                 damage @e[tag=guard, limit=1] 10 source=p1
@@ -614,6 +519,11 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
             tempDir,
             entryScript = "scripts/main.rwcmd",
             scripts = scriptsMap,
+            unitObject = """
+              {"uid": 20, "name":"captain","kind":"unit","shape":{"type":"point","x":240,"y":180},
+                "typeId":"c_tank","owner":"p1","heading":90,"hpRatio":0.5,"tags":["officer"],
+                "displayName":"Captain Lee","stats":{"max_hp":800,"damage_taken_mul":0.5},"traits":{"hold_fire":true}},
+            """.trimIndent(),
             includeDummyPngAssets = true,
         )
         // Verify single-world scripted map hash differs from raw terrain digest & changes on 1-char script edit
@@ -672,6 +582,8 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
                         .append(':').append(u.ownerPlayerId)
                         .append(':').append(u.position.x.toRawBits()).append(',').append(u.position.y.toRawBits())
                         .append(':').append((u.health ?: -1.0).toRawBits())
+                        .append(":vars=").append(swSt.slots.overlay(u)?.variables)
+                        .append(":stats=").append(u.effectiveStats)
                         .append(":tags=").append(st.scriptSidecar.tagsOf(u.unitId).sorted().joinToString("+"))
                 }
                 sb.append('|')
@@ -706,6 +618,19 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
                     midSaveBytes = out.toByteArray()
                 }
             }
+            val sub = ctx.currentStepState.subWorlds!!.getValue("sub").state
+            val leader = sub.units.values.single { it.effectiveStats?.displayName == "Captain Lee" }
+            assertTrue(ctx.currentStepState.scriptSidecar.hasTag(leader.unitId, "officer"))
+            val vars = checkNotNull(sub.slots.overlay(leader)?.variables)
+            assertEquals(ScriptValue.FloatVal(1.5), vars["copy"])
+            assertEquals(ScriptValue.FloatVal(2.5), vars["after"])
+            assertEquals(ScriptValue.FloatVal(0.0), vars["missingHp"])
+            assertEquals(ScriptValue.StrVal("Captain"), sub.slots.overlay(leader)?.variables?.get("confirmed"))
+            assertEquals(ScriptValue.IntVal(3L), sub.slots.overlay(leader)?.variables?.get("kills"))
+            assertEquals(ScriptValue.StrVal("Captain"), sub.slots.overlay(leader)?.variables?.get("rank"))
+            val main = ctx.currentStepState.subWorlds!!.getValue("main").state
+            val tracked = main.units.values.single { ctx.currentStepState.scriptSidecar.hasTag(it.unitId, "tracked") }
+            assertEquals(ScriptValue.IntVal(4L), main.slots.overlay(tracked)?.variables?.get("kills"))
             // Verify rich gameplay state actually happened
             val finalMain = ctx.currentStepState.subWorlds!!["main"]!!.state
             assertTrue(finalMain.tileDeltaTable.revision >= 1L, "Tile Delta must be applied")

@@ -263,7 +263,7 @@ internal object CandidateStepValidation {
     private fun validateUnitLifeAndWeapons(unit: MutableUnit) {
         unit.health?.let {
             require(
-                (it >= 0.0 || it == -1.0) && it <= checkNotNull(unit.definition.maximumHealth) &&
+                (it >= 0.0 || it == -1.0) && it <= checkNotNull(unit.effectiveStats?.maxHp ?: unit.definition.maximumHealth) &&
                     (!unit.deathPending || it == -1.0 && unit.carriedBy == null) &&
                     unit.alive == (it > 0.0 || unit.deathPending),
             ) { "Invalid unit life state" }

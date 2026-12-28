@@ -30,7 +30,7 @@ object WorldPrimitiveParser {
     val PARSER_VERBS: Set<String> = setOf(
         "help", "spawn-batch", "credits", "spawn", "destroy", "remove", "damage", "heal",
         "health", "owner", "tag", "tp", "zone", "rule", "order", "ally", "tile",
-        "camera", "msg", "objective", "outcome", "text", "marker", "sfx", "button", "world", "trigger",
+        "camera", "msg", "objective", "outcome", "text", "stat", "trait", "uvar", "marker", "sfx", "button", "world", "trigger",
     )
 
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
@@ -82,6 +82,7 @@ object WorldPrimitiveParser {
             "outcome" -> WorldPrimitiveParserAdvanced.parseOutcome(text, tokens)
             "text" -> if (tokens.getOrNull(1)?.text == "unit") CampaignCommandParser.display(tokens, true)
                 else WorldPrimitiveParserAdvanced.parseText(text, tokens)
+            "stat", "trait", "uvar" -> UnitModifiers.parse(verb, tokens)
             "marker" -> CampaignCommandParser.display(tokens, false)
             "sfx" -> CampaignCommandParser.sound(tokens)
             "button" -> CampaignCommandParser.button(tokens)
@@ -328,13 +329,13 @@ object WorldPrimitiveParser {
         var hpRatio: Double? = null
         val tags = ArrayList<String>()
         var neutralGroup: String? = null
+        val stats = linkedMapOf<String,String>()
         val seen = HashSet<String>()
         for (index in (ownerIndex + 1) until tokens.size) {
             val option = tokens[index].text
             val eq = option.indexOf('=')
             val key = if (eq >= 0) option.substring(0, eq) else option
             val value = if (eq >= 0) option.substring(eq + 1) else ""
-            if (key !in SPAWN_OPTION_KEYS) return reject("unknown-field", at(index))
             if (key != "tag" && !seen.add(key)) return reject("duplicate-field", at(index))
             when (key) {
                 "height" -> height = parseFiniteDouble(value) ?: return reject("invalid-number", at(index))
@@ -360,6 +361,10 @@ object WorldPrimitiveParser {
                     if (value.isEmpty() || !TAG_NAME.matches(value)) return reject("invalid-neutral-group", at(index))
                     neutralGroup = value
                 }
+                else -> {
+                    stats[key] = value
+                    if (!UnitModifiers.valid("stat", stats)) return reject("unknown-field", at(index))
+                }
             }
         }
         return WorldPrimitiveParseResult.Parsed(
@@ -371,7 +376,7 @@ object WorldPrimitiveParser {
                 state = state,
                 hpRatio = hpRatio,
                 tags = tags.toList(),
-                neutralGroup = neutralGroup,
+                neutralGroup = neutralGroup, stats = stats.toMap(),
             ),
         )
     }
@@ -620,7 +625,7 @@ object WorldPrimitiveParser {
             while (i < n && text[i].isWhitespace()) i++
             if (i >= n) break
             val start = i
-            val prefix = if (text.startsWith("label=\"", i) || text.startsWith("disabled_hint=\"", i)) {
+            val prefix = if (text.startsWith("display_name=\"", i) || text.startsWith("label=\"", i) || text.startsWith("disabled_hint=\"", i)) {
                 text.substring(i, text.indexOf('=', i) + 1)
             } else ""
             i += prefix.length
@@ -683,5 +688,4 @@ object WorldPrimitiveParser {
         "building", "main", "base", "command", "complete", "builder", "idle", "empty", "resource", "air",
         "armed", "antiair", "queued", "unqueued",
     )
-    private val SPAWN_OPTION_KEYS = setOf("height", "heading", "state", "hp_ratio", "tag", "neutral_group")
 }

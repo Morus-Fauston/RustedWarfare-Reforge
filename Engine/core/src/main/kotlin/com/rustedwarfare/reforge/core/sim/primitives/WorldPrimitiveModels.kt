@@ -81,6 +81,7 @@ sealed interface WorldPrimitiveCommand {
         val tags: List<String> = emptyList(),
         val neutralGroup: String? = null,
         val height: Double = 0.0,
+        val stats: Map<String, String> = emptyMap(),
     ) : WorldPrimitiveCommand
 
     data class SpawnBatch(val legacy: SandboxCommand.SpawnBatch) : WorldPrimitiveCommand
@@ -215,6 +216,10 @@ sealed interface WorldPrimitiveCommand {
 
     data class ScreenTextClear(
         val idOrWildcard: String,
+    ) : WorldPrimitiveCommand
+
+    data class Modify(
+        val kind: String, val target: TargetSpec, val clear: Boolean, val options: Map<String, String>,
     ) : WorldPrimitiveCommand
 
     data class Display(

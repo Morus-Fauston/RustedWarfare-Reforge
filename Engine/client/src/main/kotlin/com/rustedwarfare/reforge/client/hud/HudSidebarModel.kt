@@ -81,6 +81,7 @@ internal data class HudSelectionCardModel(
     val isEnemyOrNeutral: Boolean,
     val ownerStripeRgb: Int?,
     val statBars: List<HudStatBar>,
+    val modified: HudActionTooltipModel? = null,
 )
 
 internal data class HudSpectatorSeatRow(
@@ -311,7 +312,7 @@ internal object HudSidebarProjection {
             hasMultipleTypes -> UiStrings.format("selected", "N" to selectedUnits.size, language = language)
             else -> "×${selectedUnits.size}"
         }
-        val displayName = session.localizedUnitTitle(primary.typeId, language, panel = false)
+        val displayName = primary.customDisplayName ?: session.localizedUnitTitle(primary.typeId, language, panel = false)
 
         // Resolve attached shield/energy states generically when chassis mounts modules (zero unit-ID hardcoding)
         val attachedUnits = primary.attachmentOverview?.slots?.mapNotNull { slot ->
@@ -364,7 +365,80 @@ internal object HudSidebarProjection {
             }
         }
 
-        val bars = buildList {
+        val bars = selectionBars(primary, effectiveShield, effectiveEnergy, effectivePointDefense)
+
+        val card = HudSelectionCardModel(
+            unitId = primary.unitId,
+            typeId = primary.typeId,
+            displayName = displayName,
+            modified = HudActionTooltipBuilder.instancePanel(primary, displayName, language),
+            countText = countText,
+            subtitleText = subtitle,
+            subtitleIsWarning = subWarn,
+            subtitleIsIncome = subIncome,
+            isEnemyOrNeutral = !isOwn,
+            ownerStripeRgb = if (!isOwn) session.playerColorRgb(primary.ownerPlayerId) else null,
+            statBars = bars,
+        )
+
+        val cargoSection = if (canInspectDetails) {
+            buildCargoSection(primary) { typeId -> session.localizedUnitTitle(typeId, language, panel = true) }
+        } else null
+        val stockpileSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
+            buildStockpileSection(primary, session)
+        } else null
+        val queueSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
+            buildQueueSection(menu, primary, unitsById, observation = obs, isSpectator = isSpectator)
+        } else null
+        val hasActions = isOwn && !isSpectator && (
+            session.canPatrol ||
+                session.canCancelConstruction() ||
+                primary.attachmentOverview != null ||
+                menu.production.isNotEmpty() ||
+                menu.construction.isNotEmpty() ||
+                menu.upgrades.isNotEmpty() ||
+                menu.unitActions.isNotEmpty() ||
+                menu.canMaintain ||
+                menu.canRepair ||
+                menu.depthAction != null ||
+                menu.flightAction != null ||
+                menu.transportAction != null
+            )
+
+        return HudSnapshot(
+            creditsText = creditsLabel,
+            resources = obs.customResources,
+            incomePerSecond = incomeRate,
+            incomeText = incomeLabel,
+            typeChips = typeChips,
+            selectionCard = card,
+            cargoSection = cargoSection,
+            stockpileSection = stockpileSection,
+            queueSection = queueSection,
+            showActionsSection = hasActions,
+            menuOpen = menuOpen,
+            simPaused = simPaused,
+            activeRate = activeRate,
+            language = language,
+            canSurrender = session.canSurrender,
+            idleBuilderCount = if (isSpectator) 0 else idleBuilders,
+            showIdleBuilderBadge = !isSpectator && showIdleBuilderBadge,
+            hasAliveBuilder = !isSpectator && hasBuilder,
+            globalBuildPanelOpen = false,
+            selectedBlueprintId = null,
+            isAllAiSpectator = isSpectator,
+            spectatorViewPlayerId = spectatorViewId,
+            spectatorSeats = spectatorRows,
+        )
+    }
+
+    private fun selectionBars(
+        primary: UnitObservation,
+        effectiveShield: com.rustedwarfare.reforge.core.sim.ShieldObservation?,
+        effectiveEnergy: com.rustedwarfare.reforge.core.sim.EnergyObservation?,
+        effectivePointDefense: com.rustedwarfare.reforge.core.sim.PointDefenseObservation?,
+    ): List<HudStatBar> {
+        return buildList {
             val hp = primary.health
             val maxHp = primary.maxHealth
             if (hp != null && maxHp != null && maxHp > 0.0) {
@@ -426,69 +500,6 @@ internal object HudSidebarProjection {
                 ))
             }
         }
-
-        val card = HudSelectionCardModel(
-            unitId = primary.unitId,
-            typeId = primary.typeId,
-            displayName = displayName,
-            countText = countText,
-            subtitleText = subtitle,
-            subtitleIsWarning = subWarn,
-            subtitleIsIncome = subIncome,
-            isEnemyOrNeutral = !isOwn,
-            ownerStripeRgb = if (!isOwn) session.playerColorRgb(primary.ownerPlayerId) else null,
-            statBars = bars,
-        )
-
-        val cargoSection = if (canInspectDetails) {
-            buildCargoSection(primary) { typeId -> session.localizedUnitTitle(typeId, language, panel = true) }
-        } else null
-        val stockpileSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
-            buildStockpileSection(primary, session)
-        } else null
-        val queueSection = if (canInspectDetails && primary.constructionProgress >= 1f) {
-            buildQueueSection(menu, primary, unitsById, observation = obs, isSpectator = isSpectator)
-        } else null
-        val hasActions = isOwn && !isSpectator && (
-            session.canPatrol ||
-                session.canCancelConstruction() ||
-                primary.attachmentOverview != null ||
-                menu.production.isNotEmpty() ||
-                menu.construction.isNotEmpty() ||
-                menu.upgrades.isNotEmpty() ||
-                menu.unitActions.isNotEmpty() ||
-                menu.canMaintain ||
-                menu.canRepair ||
-                menu.depthAction != null ||
-                menu.flightAction != null ||
-                menu.transportAction != null
-            )
-
-        return HudSnapshot(
-            creditsText = creditsLabel,
-            resources = obs.customResources,
-            incomePerSecond = incomeRate,
-            incomeText = incomeLabel,
-            typeChips = typeChips,
-            selectionCard = card,
-            cargoSection = cargoSection,
-            stockpileSection = stockpileSection,
-            queueSection = queueSection,
-            showActionsSection = hasActions,
-            menuOpen = menuOpen,
-            simPaused = simPaused,
-            activeRate = activeRate,
-            language = language,
-            canSurrender = session.canSurrender,
-            idleBuilderCount = if (isSpectator) 0 else idleBuilders,
-            showIdleBuilderBadge = !isSpectator && showIdleBuilderBadge,
-            hasAliveBuilder = !isSpectator && hasBuilder,
-            globalBuildPanelOpen = false,
-            selectedBlueprintId = null,
-            isAllAiSpectator = isSpectator,
-            spectatorViewPlayerId = spectatorViewId,
-            spectatorSeats = spectatorRows,
-        )
     }
 
     private fun buildSpectatorSeatRows(

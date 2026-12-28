@@ -805,6 +805,7 @@ class SimulationContext internal constructor(
             revision = 0
             actionIds.clear()
             try {
+                PreplacedUnitMaterializer.install(this, normalizedScenario)?.let { close(); return InitResult.Rejected(it) }
                 subWorldCoordinator.initializeMultiWorldVisionAndBuildings(world, normalizedScenario.automaticVision)
             } catch (failure: Exception) {
                 close()
@@ -834,6 +835,7 @@ class SimulationContext internal constructor(
             hasAdvanced = false
             revision = 0
             actionIds.clear()
+            PreplacedUnitMaterializer.install(this, normalizedScenario)?.let { close(); return InitResult.Rejected(it) }
             normalizedScenario.automaticVision?.let { rules ->
                 try {
                     enableKnowledge(world, rules)

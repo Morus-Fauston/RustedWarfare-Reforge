@@ -88,7 +88,7 @@ object SandboxCommands {
         is com.rustedwarfare.reforge.core.sim.primitives.WorldPrimitiveCommand.Spawn -> {
             val placement = cmd.placement
             if (placement is com.rustedwarfare.reforge.core.sim.primitives.SpawnPlacement.Coordinates &&
-                placement.worldId == null && cmd.hpRatio == null && cmd.tags.isEmpty() && cmd.neutralGroup == null
+                placement.worldId == null && cmd.hpRatio == null && cmd.tags.isEmpty() && cmd.neutralGroup == null && cmd.stats.isEmpty()
             ) {
                 SandboxCommand.Spawn(cmd.typeId, placement.position, cmd.ownerPlayerId, cmd.heading, cmd.state)
             } else {

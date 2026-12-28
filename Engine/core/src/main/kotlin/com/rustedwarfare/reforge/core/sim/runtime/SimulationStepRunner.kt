@@ -303,6 +303,7 @@ internal class SimulationStepRunner(
         evaluateGlobalMatchRules: Boolean,
     ) {
         var phaseMark = if (prof != null) System.nanoTime() else 0L
+        context.currentStepState.slots.passive.advance(context, step)
         val executed = BooleanArray(actions.size)
         for (idx in 0 until actions.size) {
             if (executed[idx]) continue

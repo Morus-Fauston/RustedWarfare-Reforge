@@ -542,10 +542,8 @@ internal class ModActionExecutor(
     }
 
     private fun refresh(unit: MutableUnit, data: UnitInstanceOverlay) {
-        unit.effectiveStats = data.stats.takeIf { it.extra.isNotEmpty() || it.sight != null }
+        unit.bindInstanceStats(data)
         unit.energy = unit.energy.coerceAtMost(unit.energyLimit)
-        unit.terrainSpeedMultiplier = data.stats.speed
-        unit.combat?.rangeOverride = data.stats.attackRange
         slots.maxHp(unit)?.let { max -> unit.health = unit.health?.coerceAtMost(max) }
         unit.shield = unit.shield.coerceAtMost(data.stats.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
     }

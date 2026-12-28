@@ -96,7 +96,6 @@ private fun MutableCombat.copyFrom(source: MutableCombat): MutableCombat {
     patrolDispatchTimer = source.patrolDispatchTimer
     warmup = source.warmup
     aimReady = source.aimReady
-    rangeOverride = source.rangeOverride
     return this
 }
 

@@ -249,6 +249,27 @@ class RwcmdVirtualMachine {
                     }
                     pc++
                 }
+                BytecodeOp.PUSH_PREPLACED -> {
+                    val value = ScriptUnits.placed(context, program.objectPool[instr.a])
+                    if (!push(value)) return fault(context, program, runtime, pc, stepIndex, "stack-overflow", "Operand stack overflow", executed)
+                    pc++
+                }
+                BytecodeOp.GET_UNIT_VAR -> {
+                    val value = ScriptUnits.read(context, pop(), program.stringPool[instr.a], instr.b)
+                        ?: return fault(context, program, runtime, pc, stepIndex, "type-error", "Unexpected unit variable type", executed)
+                    push(value)
+                    pc++
+                }
+                BytecodeOp.SET_UNIT_VAR -> {
+                    val value = pop()
+                    if (!ScriptUnits.scalar(value)) {
+                        return fault(context, program, runtime, pc, stepIndex, "type-error", "Invalid unit variable", executed)
+                    }
+                    if (!ScriptUnits.write(context, locals[currentLocalBase + instr.a], program.stringPool[instr.b], value)) {
+                        runtime.staleHandleNoopCount++
+                    }
+                    pc++
+                }
                 BytecodeOp.PUSH_OBJECT -> {
                     if (!push(ScriptValue.ObjVal(program.objectPool[instr.a]))) {
                         return fault(context, program, runtime, pc, stepIndex, "stack-overflow", "Operand stack overflow", executed)
@@ -364,7 +385,7 @@ class RwcmdVirtualMachine {
                 BytecodeOp.CALL_BUILTIN -> {
                     val builtin = ScriptBuiltinKind.entries[instr.a]
                     val argCount = instr.b
-                    val (res, errCode) = evalBuiltin(context, rng, builtin, argCount)
+                    val (res, errCode) = evalBuiltin(context, rng, builtin, argCount, stepIndex)
                     if (errCode != null || res == null) {
                         return fault(context, program, runtime, pc, stepIndex, errCode ?: "builtin-error", "Built-in '${builtin.wireName}' failed ($errCode)", executed)
                     }
@@ -373,7 +394,8 @@ class RwcmdVirtualMachine {
                 }
                 BytecodeOp.GET_UNIT_PROP -> {
                     val recv = pop()
-                    val value = evalMemberProp(context, recv, instr.a, program)
+                    val value = if (recv === ScriptValue.NullVal && instr.b == 0) ScriptValue.NullVal
+                        else evalMemberProp(context, recv, instr.a, program)
                     push(value)
                     pc++
                 }
@@ -498,12 +520,14 @@ class RwcmdVirtualMachine {
         rng: MapLogicRng,
         builtin: ScriptBuiltinKind,
         argCount: Int,
+        stepIndex: Long,
     ): Pair<ScriptValue?, String?> {
         commandArgsScratch.clear()
         for (i in 0 until argCount) commandArgsScratch.add(pop())
         commandArgsScratch.reverse()
 
         return when (builtin) {
+            ScriptBuiltinKind.SPAWN -> ScriptUnits.spawn(context, commandArgsScratch, stepIndex)
             ScriptBuiltinKind.IS_ALIVE -> {
                 val h = (commandArgsScratch[0] as? ScriptValue.UnitVal)?.handle
                 ScriptValue.BoolVal(h != null && ScriptUnitHandleResolver.isAlive(context, h)) to null
@@ -603,8 +627,8 @@ class RwcmdVirtualMachine {
                 else -> ScriptValue.NullVal
             }
         }
-        val handle = (recv as? ScriptValue.UnitVal)?.handle ?: return ScriptValue.NullVal
-        val resolved = ScriptUnitHandleResolver.resolveAlive(context, handle)
+        val handle = (recv as? ScriptValue.UnitVal)?.handle
+        val resolved = handle?.let { ScriptUnitHandleResolver.resolveAlive(context, it) }
         if (propId == 9) return ScriptValue.BoolVal(resolved != null) // alive
         if (resolved == null) {
             return when (propId) {
@@ -613,7 +637,7 @@ class RwcmdVirtualMachine {
             }
         }
         val (wid, unit) = resolved
-        val maxHp = unit.definition.combat?.maxHp ?: unit.definition.durability?.maxHp ?: 0.0
+        val maxHp = unit.effectiveStats?.maxHp ?: unit.definition.combat?.maxHp ?: unit.definition.durability?.maxHp ?: 0.0
         val hp = unit.health ?: maxHp
         return when (propId) {
             0 -> ScriptValue.StrVal(unit.unitId)

@@ -85,7 +85,7 @@ internal class ScriptStepBus {
                 val unit = unitsState.slots[slot] ?: continue
                 if (!unitsState.scriptSidecar.hasTag(unit.unitId, "physics:descending")) continue
                 unit.height = (unit.height - 1.5).coerceAtLeast(0.0)
-                if (unit.height == 0.0) unitsState.ensureMutableScriptSidecar().removeTag(unit.unitId, "physics:descending")
+                if (unit.height == 0.0) unitsState.ensureMutableScriptSidecar().changeTag(unitsState.slots, unit, "physics:descending", false)
             }
         }
         val program = rootScenario.compiledScript ?: return
@@ -545,7 +545,7 @@ internal class ScriptStepBus {
                         if (objId > maxSeenObjId) maxSeenObjId = objId
                     }
                     if (prevHpMap != null) {
-                        val maxHp = u.definition.maximumHealth ?: 0.0
+                        val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
                         val curHp = u.health ?: maxHp
                         val prevHp = prevHpMap[objId]
                         if (prevHp != null && curHp < prevHp) {
@@ -717,7 +717,7 @@ internal class ScriptStepBus {
                 val objId = u.objectId ?: continue
                 if (objId > maxObj) maxObj = objId
                 if (bus.prevUnitHealthByObjId != null) {
-                    val maxHp = u.definition.maximumHealth ?: 0.0
+                    val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
                     bus.prevUnitHealthByObjId[objId] = u.health ?: maxHp
                 }
             }
@@ -737,7 +737,7 @@ internal class ScriptStepBus {
                 val objId = u.objectId ?: continue
                 if (objId > maxObj) maxObj = objId
                 if (bus.prevUnitHealthByObjId != null && objId !in bus.prevUnitHealthByObjId) {
-                    val maxHp = u.definition.maximumHealth ?: 0.0
+                    val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
                     bus.prevUnitHealthByObjId[objId] = u.health ?: maxHp
                 }
             }

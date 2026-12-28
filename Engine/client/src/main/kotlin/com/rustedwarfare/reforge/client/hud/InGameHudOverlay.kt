@@ -216,6 +216,8 @@ internal class InGameHudOverlay(
 
     private val drawPrimitives = HudDrawPrimitives()
     internal var suppressPauseModal: Boolean = false
+    private val instanceHover = UnitPanelHover(HudActionKeyRenderer(drawPrimitives, fontsProvider,
+        fallbackFontProvider, unitIconProvider, commandIconProvider, themeProvider))
     private val sidebarRenderer = HudSidebarRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, unitIconProvider, themeProvider, commandIconProvider)
     private val modalRenderer = HudInMatchModalRenderer(drawPrimitives, fontsProvider, fallbackFontProvider, commandIconProvider, themeProvider)
     private val systemBarActors = HudInMatchModalRenderer.SystemBarActors(btnMenu, btnPause, btnRate1, btnRate2, btnRate4, btnRate8, btnDebug, btnConsole)
@@ -789,6 +791,8 @@ internal class InGameHudOverlay(
                 spectatorChrome.draw(modalRenderer, batch, white, snap, parentAlpha, stage)
             }
             val bold = fontsProvider()?.keyBold
+            if (!touchControlsProvider()) instanceHover.draw(this, snapshot = snap, card = layout.cardRect,
+                batch = batch, white = white, alpha = parentAlpha)
             val bannerOffset = tacticalBannerOverlay.draw(
                 batch, white, bodyFont(), bold, themeProvider.currentTheme(),
                 stageW, stageH, activeSafeInsets, tacticalBannerMultiWorld, parentAlpha,

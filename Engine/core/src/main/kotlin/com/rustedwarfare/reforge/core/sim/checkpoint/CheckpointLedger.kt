@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.combat.*
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
+import com.rustedwarfare.reforge.core.sim.script.ScriptValue
 import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.units.*
 
@@ -125,6 +126,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
             double(overlay.timerStart)
             map(overlay.reserved) { name, amount -> string(name); double(amount) }
             list(overlay.tags) { string(it) }
+            list(overlay.scriptTags.sorted()) { string(it) }
             map(overlay.resources) { key, amount -> string(key); double(amount) }
             fun writePatch(patch: StatPatch) {
                 optional(patch.maxHp) { double(it) }
@@ -134,6 +136,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
                 double(patch.fireRate)
                 double(patch.range)
                 double(patch.speed)
+                double(patch.taken)
                 optional(patch.sight) { int(it) }
                 optional(patch.displayName) { string(it) }
                 long(patch.untilStep)
@@ -154,7 +157,17 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
             optional(overlay.convertedAt) { double(it) }
             boolean(overlay.invulnerable)
             optional(overlay.damagedAt) { double(it) }
-            map(overlay.memory) { key, cell ->
+            optional(overlay.traits) {
+                double(it.hp)
+                double(it.shield)
+                int(it.delay)
+                boolean(it.invulnerable)
+                boolean(it.stunImmune)
+                boolean(it.untargetable)
+                boolean(it.holdFire)
+            }
+            optional(overlay.hitStep) { long(it) }
+            fun writeCell(key: String, cell: UnitMemory) {
                 string(key)
                 int(cell.type.ordinal)
                 when (cell) {
@@ -171,6 +184,8 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
                     }
                 }
             }
+            map(overlay.memory) { name, cell -> writeCell(name, cell) }
+            map(overlay.variables.orEmpty()) { name, cell -> string(name); writeScriptValue(cell) }
         }
     }
 }
@@ -183,6 +198,7 @@ private fun CheckpointReader.readBalances(registry: Map<String, CustomResourceDe
     }.toSortedMap()
 
 internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
+    state.scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY
     val families = conversionSchemas(input.unitDefinitions.values)
     state.customBalances.clear()
     state.customBalances.putAll(stream.map {
@@ -202,7 +218,9 @@ internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
             unit.unitId to readOverlay(current, unit, input, families)
         }
         for (unit in current.units.values) if (unit.slotIndex >= 0) {
-            current.slots.install(unit, records[unit.unitId])
+            val data = records[unit.unitId]
+            current.slots.install(unit, data)
+            if (data != null && data.scriptTags.isNotEmpty()) state.ensureMutableScriptSidecar().indexTags(unit.unitId, data.scriptTags)
         }
     }
 }
@@ -219,9 +237,13 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
         name to double().also { require(it.isFinite()) }
     }
     for (tag in stream.list { string() }) require(tag.isNotBlank() && overlay.tags.add(tag))
+    val tags = stream.list { string().also { require(it.isNotBlank()) } }
+    if (tags.isNotEmpty()) overlay.scriptTags = java.util.Collections.unmodifiableSet(tags.toSet())
     overlay.resources.putAll(stream.readBalances(schema.local + unit.definition.customSchema.local))
     fun CheckpointReader.readPatch() = StatPatch(optional { double() }, optional { double() }, optional { double() },
-            double(), double(), double(), double(), optional { int() }, optional { string() }, long(), optional { double() }, map { string() to double() })
+            double(), double(), double(), double(), taken = double(), sight = optional { int() },
+            displayName = optional { string() }, untilStep = long(), attackRange = optional { double() },
+            extra = map { string() to double() })
     val patches = stream.map { string() to readPatch() }
     overlay.suspended = optional { stream.readPatch() }
     for ((id, patch) in patches) overlay.patch(id, patch)
@@ -236,17 +258,29 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
     overlay.convertedAt = optional { stream.double().also { require(it.isFinite() && it >= 0.0) } }
     overlay.invulnerable = stream.boolean()
     overlay.damagedAt = optional { stream.double().also { require(it.isFinite() && it >= 0.0) } }
-    overlay.memory.putAll(stream.map {
+    overlay.traits = optional { with(stream) {
+        UnitTraits(double(), double(), int(), boolean(), boolean(), boolean(), boolean())
+    } }
+    overlay.hitStep = optional { stream.long() }
+    fun CheckpointReader.readCell(): Pair<String, UnitMemory> {
         val key = string()
         val type = LogicType.entries.getOrNull(int()) ?: error("Invalid memory type")
         require((unit.definition.customSchema.cellType(key) ?: schema.cellType(key)) == type)
-        key to when (type) {
+        return key to when (type) {
             LogicType.BOOLEAN -> UnitMemory.Flag(boolean())
             LogicType.NUMBER -> UnitMemory.Number(double())
             LogicType.STRING -> UnitMemory.Text(string())
             LogicType.UNIT -> if (boolean()) UnitMemory.Marker(UnitMarker(readPosition(),double(),double(),string()))
                 else UnitMemory.Target(handle())
         }
-    })
+    }
+    overlay.memory.putAll(stream.map { readCell() })
+    overlay.variables = stream.map {
+        val name = string()
+        val value = readScriptValue(null)
+        require(name.isNotBlank() && (value is ScriptValue.IntVal || value is ScriptValue.FloatVal ||
+            value is ScriptValue.BoolVal || value is ScriptValue.StrVal))
+        name to value
+    }.takeIf { it.isNotEmpty() }?.toSortedMap()
     return overlay
 }

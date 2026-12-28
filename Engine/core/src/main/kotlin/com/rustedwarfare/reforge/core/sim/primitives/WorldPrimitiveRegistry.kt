@@ -30,7 +30,7 @@ object WorldPrimitiveRegistry {
         WorldPrimitiveSignature(
             verb = "spawn",
             domain = DOMAIN_UNITS,
-            syntax = "spawn <typeId> <@[world:]obj|[world] x y> <owner> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<tag>...] [neutral_group=<id>]",
+            syntax = "spawn <typeId> <@[world:]obj|[world] x y> <owner> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<tag>...] [neutral_group=<id>] [stat options...]",
             summary = "Spawn at coordinates or inside a map object. Optional height=<offset> sets entry height.",
         ),
         WorldPrimitiveSignature(
@@ -154,6 +154,21 @@ object WorldPrimitiveRegistry {
             domain = DOMAIN_PRESENTATION,
             syntax = "text <world|screen|unit> <set|clear> ...",
             summary = "Create, update in-place, or clear map, screen or unit text.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "stat", domain = DOMAIN_UNITS,
+            syntax = "stat <set|clear> <target> [patch=<id>] [duration=<time>] [options]",
+            summary = "Replace or remove a named instance patch.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "trait", domain = DOMAIN_UNITS,
+            syntax = "trait <set|clear> <target> [options]",
+            summary = "Assign passive behavior to a unit.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "uvar", domain = DOMAIN_DEBUG,
+            syntax = "uvar <get|set> <target> <key> [value]",
+            summary = "Inspect or change an individual unit variable.",
         ),
         WorldPrimitiveSignature(
             verb = "marker",

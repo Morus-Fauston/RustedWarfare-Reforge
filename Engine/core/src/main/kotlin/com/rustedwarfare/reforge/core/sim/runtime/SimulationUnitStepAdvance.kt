@@ -44,7 +44,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
     private fun heldByShot(unit: MutableUnit, step: Long): Boolean {
         val overlay = context.currentStepState.slots.overlay(unit) ?: return false
         val hold = overlay.patches["weapon:hold"] ?: return false
-        if (step < hold.untilStep) return true
+        if (step < hold.untilStep && overlay.traits?.stunImmune != true) return true
         overlay.patch("weapon:hold", null)
         return false
     }
@@ -121,7 +121,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 return
             }
         }
-        val overlay = if (context.currentStepState.modBus != null) context.currentStepState.slots.overlay(unit) else null
+        val overlay = context.currentStepState.slots.overlay(unit)
         val limits = overlay?.stats
         val shieldBefore = unit.shield
         UnitShield.advance(unit, step.delta.toFloat())

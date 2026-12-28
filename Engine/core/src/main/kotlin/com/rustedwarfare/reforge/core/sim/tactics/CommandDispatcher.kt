@@ -423,7 +423,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         }
         val enemy = target != null && target.ownerPlayerId != attacker.ownerPlayerId &&
             (team == null || CombatTargetQuery.teamId(target, input.players) != team)
-        return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map, context.currentStepState.slots)) {
+        return if (target == null || !enemy || target.health == null || !CombatTargetQuery.canAttackAirCategory(attacker, target, input.map, context.currentStepState.slots, manual = true)) {
             SimulationError("invalid-attack-target", "Attack target is not available")
         } else null
     }

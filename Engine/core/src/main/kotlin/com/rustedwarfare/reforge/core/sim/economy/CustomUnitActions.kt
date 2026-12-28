@@ -394,7 +394,8 @@ internal object CustomUnitActions {
         val old = unit.definition
         val wasSubmergedForm = old.effectiveVerticalPose?.let { it.targetHeight < UnitLocomotion.SUBMERGED_DEPTH } == true ||
             SubmarineMotion.isSubmersible(old)
-        val health = (checkNotNull(unit.health).toFloat() / checkNotNull(unit.definition.maximumHealth).toFloat() *
+        val health = unit.effectiveStats?.maxHp?.let { minOf(checkNotNull(unit.health), it) }
+            ?: (checkNotNull(unit.health).toFloat() / checkNotNull(unit.definition.maximumHealth).toFloat() *
             checkNotNull(target.maximumHealth).toFloat()).toDouble()
         val energy = target.energy?.let { next ->
             old.energy?.takeIf { it.maximum > 0f }?.let { prev -> unit.energy / prev.maximum * next.maximum } ?: next.maximum

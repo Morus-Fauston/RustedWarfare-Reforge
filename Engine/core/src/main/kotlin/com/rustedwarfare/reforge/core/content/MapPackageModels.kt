@@ -220,6 +220,10 @@ class MapObjectDefinition(
     val tags: List<String> = Collections.unmodifiableList(ArrayList(tags))
     val props: Map<String, MapObjectPropValue> = Collections.unmodifiableMap(LinkedHashMap(props))
 
+    // The normalized property tree is also the canonical map hash and embedded replay representation.
+    val preplaced: Boolean get() = kind == MapObjectKind.UNIT && "typeId" in props
+    internal fun instanceId(worldId: String): String = "placed:$worldId:$uid"
+
     override fun equals(other: Any?): Boolean =
         this === other || (
             other is MapObjectDefinition &&

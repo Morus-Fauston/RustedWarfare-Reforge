@@ -248,7 +248,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         if (regeneration < 0f) {
             if (runtime.currentStepState.slots.overlay(unit)?.invulnerable == true) return
             val health = checkNotNull(unit.health) + regeneration * delta
-            unit.health = maxOf(if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 0.0,health)
+            val floor = if (unit.effectiveStats?.traits?.invulnerable == true) minOf(1.0, checkNotNull(unit.health))
+                else if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 0.0
+            unit.health = maxOf(floor,health)
             if (!unit.alive) processDeath(unit)
             return
         }
@@ -267,6 +269,10 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         preferredTarget: MutableUnit? = runtime.currentStepState.tacticalTarget(unit),
         hasAnyHostileOnMap: Boolean = true,
     ) {
+        if (unit.effectiveStats?.traits?.holdFire == true && unit.attackCommand == null) {
+            unit.clearWeaponTargets()
+            return
+        }
         if (unit.immortalTarget || unit.exhibitionPedestal || unit.pacifistShowcase) return
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(unit.ownerPlayerId)) return
         val attachmentParent = unit.attachment?.let { runtime.currentStepState.units[it.parentId] }
@@ -313,7 +319,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val manual = unit.attackCommand
         val manualTarget = manual?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf { candidate -> eligible(candidate) && inRange(candidate) } }
         val patrol = unit.tasks.firstOrNull()?.kind == UnitTaskKind.PATROL
-        val target = if (policy?.only == true) {
+        val target = if (unit.effectiveStats?.traits?.holdFire == true) manualTarget else if (policy?.only == true) {
             preferredTarget?.takeIf { eligible(it) && inRange(it) }
         } else if (patrol) {
             state.patrolSearchTimer = maxOf(0f, state.patrolSearchTimer - delta.toFloat())
@@ -413,8 +419,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             fun globalEligible(target: MutableUnit) =
                 CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, runtime.currentStepState.slots) &&
                     ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
-            val exclusive = unit.attachment?.slot?.policy?.only == true
-            val manual = if (exclusive) preferredTarget?.takeIf(::globalEligible)
+            val hold = unit.effectiveStats?.traits?.holdFire == true
+            val exclusive = unit.attachment?.slot?.policy?.only == true || hold
+            val manual = if (hold) unit.attackCommand?.let {
+                runtime.currentStepState.units[it.targetUnitId]?.takeIf(::globalEligible)
+            } else if (exclusive) preferredTarget?.takeIf(::globalEligible)
             else unit.attackCommand?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf(::globalEligible) }
                 ?: preferredTarget?.takeIf(::globalEligible)
             val primary = if (exclusive) {
@@ -551,7 +560,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             unit.attackCommand = null
             unit.clearWeaponTargets()
         } else if (rules.clear) state.targetId = null
-        if (rules.freeze > 0) {
+        if (rules.freeze > 0 && unit.effectiveStats?.traits?.stunImmune != true) {
             val overlay = step.slots.edit(unit)
             val end = runtime.currentRecordingStepIndex + StrictMath.ceil(rules.freeze).toLong()
             val until = maxOf(overlay.patches["weapon:hold"]?.untilStep ?: 0, end)
