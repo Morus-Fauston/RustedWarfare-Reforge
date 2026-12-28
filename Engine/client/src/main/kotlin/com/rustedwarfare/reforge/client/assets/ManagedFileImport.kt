@@ -58,6 +58,8 @@ internal object MissionMapNotice {
     fun current(): String? = (rejectedImport ?: rejectedEntry)?.let { UiStrings.get("mission.defaultWaves") + " · " + it }
 }
 
+internal class ImportCancelled : Exception()
+
 internal class DuplicatePack : IllegalArgumentException()
 
 internal class ManagedFileImport(
@@ -68,6 +70,7 @@ internal class ManagedFileImport(
     private val resourceIds: Set<String> = emptySet(),
     private val inspectResource: (Path) -> PreparedImagePack = checkResource,
     private val mapIds: Set<String> = emptySet(),
+    private val confirmHazards: (List<com.rustedwarfare.reforge.core.sim.script.ScriptHazard>) -> Boolean = { false },
 ) {
     fun receive(source: ExternalDocument): ManagedFile {
         ManagedArchive.checkName(source.name)
@@ -117,6 +120,12 @@ internal class ManagedFileImport(
                     ManagedFile(ManagedKind.REPLAY, file)
                 }
                 else -> error("Unsupported file type")
+            }
+            val hazards = checked.map?.scriptHazards.orEmpty()
+            if (hazards.isNotEmpty()) {
+                val sealed = snapshot(payload)
+                if (!confirmHazards(hazards)) throw ImportCancelled()
+                require(sealed == snapshot(payload)) { "Staged file changed during review" }
             }
             val parent = Files.createDirectories(root.resolve(checked.kind.folder))
             require(parent.toRealPath() == parent && Files.isDirectory(parent, NOFOLLOW_LINKS))
@@ -265,6 +274,25 @@ internal class ManagedFileImport(
                     left -= bytes
                     out.write(buffer, 0, bytes)
                 }
+            }
+        }
+    }
+
+    private fun snapshot(payload: Path): Map<String, List<Byte>> {
+        require(payload.toRealPath() == payload && Files.isDirectory(payload, NOFOLLOW_LINKS))
+        return Files.newDirectoryStream(payload).use { files ->
+            files.associate { file ->
+                require(Files.isRegularFile(file, NOFOLLOW_LINKS))
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                Files.newInputStream(file).use { stream ->
+                    val buffer = ByteArray(32768)
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        digest.update(buffer, 0, n)
+                    }
+                }
+                file.fileName.toString() to digest.digest().toList()
             }
         }
     }

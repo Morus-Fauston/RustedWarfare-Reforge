@@ -315,6 +315,7 @@ internal class SkirmishLobbyScreen(
     private val onConfigMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val warning: MapHazardConfirmModal? = null,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
@@ -443,6 +444,20 @@ internal class SkirmishLobbyScreen(
         isOnlineMultiplayer = false,
         soundSink = soundSink,
     )
+
+    private val warningBadge = object : Actor() {
+        init {
+            addListener(object : com.badlogic.gdx.scenes.scene2d.utils.ClickListener() {
+                override fun clicked(event: InputEvent, x: Float, y: Float) {
+                    warning?.details(lobbyState.selectedMap)
+                }
+            })
+        }
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            drawHazardBadge(batch, skin.getRegion("white"), fontsProvider()?.small ?: fallbackFontProvider(),
+                x, y, width, parentAlpha)
+        }
+    }
 
     val previewActor = TacticalBattlefieldPreviewActor(
         skin = skin,
@@ -608,6 +623,7 @@ internal class SkirmishLobbyScreen(
         panelShell.addActor(slotTableView)
         panelShell.addActor(spectatorToggleButton)
         panelShell.addActor(previewActor)
+        panelShell.addActor(warningBadge)
         panelShell.addActor(selectMapButton)
         panelShell.addActor(startMatchButton)
 
@@ -746,7 +762,9 @@ internal class SkirmishLobbyScreen(
         val selectMapBtnY = startBtnY + startBtnH + 10f
         selectMapButton.setBounds(rightPadX, selectMapBtnY, rightInnerW, selectMapBtnH)
 
-        val previewTopY = shellH - 42f
+        warningBadge.isVisible = lobbyState.selectedMap.hazards.isNotEmpty()
+        warningBadge.setBounds(rightPadX, shellH - 70f, rightInnerW, 28f)
+        val previewTopY = shellH - if (warningBadge.isVisible) 76f else 42f
         val previewBottomY = selectMapBtnY + selectMapBtnH + 12f
         previewActor.setBounds(rightPadX, previewBottomY, rightInnerW, max(120f, previewTopY - previewBottomY))
     }

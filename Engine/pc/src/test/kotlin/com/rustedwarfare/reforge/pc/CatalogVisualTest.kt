@@ -63,6 +63,7 @@ class CatalogVisualTest {
         capture: Path?,
         manifest: MutableList<String>,
         scene: String?,
+        hazard: Boolean = false,
     ) {
         val root = repoRoot()
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
@@ -103,7 +104,7 @@ class CatalogVisualTest {
                 setTitle("Catalog and match entry")
                 setWindowedMode(width, height)
                 setResizable(false)
-                setInitialVisible(capture != null)
+                setInitialVisible(capture != null && !hazard)
                 useVsync(false)
                 disableAudio(true)
             }
@@ -140,6 +141,88 @@ class CatalogVisualTest {
                     }
                     screen.setLanguage(UiLanguage.ZH, persist = false)
                     screen.render()
+                }
+
+                private fun importHazard() {
+                    val path = fixture.root.resolve("Storm.map")
+                    val original = root.resolve("SimulationTest/public/inputs/p040-official-maps/corridor_breakthrough.map")
+                    val module = "scripts/" + "relay_".repeat(13) + "events.rwcmd"
+                    java.util.zip.ZipFile(original.toFile()).use { zip ->
+                        java.util.zip.ZipOutputStream(Files.newOutputStream(path)).use { out ->
+                            fun write(name: String, bytes: ByteArray) {
+                                out.putNextEntry(java.util.zip.ZipEntry(name))
+                                out.write(bytes)
+                                out.closeEntry()
+                            }
+                            for (entry in zip.entries()) {
+                                if (entry.name.startsWith("scripts/")) continue
+                                val body = zip.getInputStream(entry).use { it.readBytes() }
+                                if (entry.name == "map.json") {
+                                    write(entry.name, String(body).replace("corridor_breakthrough", "signal_loop")
+                                        .replace("破障长廊 · Corridor Breakthrough", "信号中继站").toByteArray())
+                                } else write(entry.name, body)
+                            }
+                            write(module, "export proc route() {\nemit feedback\n}".toByteArray())
+                            write("scripts/main.rwcmd", """
+                                use "$module" as relay
+                                on signal pulse { relay.route() }
+                                on signal feedback { emit pulse }
+                                every 1t { let n = count(@e[owner=p1]) }
+                            """.trimIndent().toByteArray())
+                        }
+                    }
+                    fun await(condition: () -> Boolean) {
+                        val deadline = System.nanoTime() + 45_000_000_000L
+                        do {
+                            screen.render()
+                            Thread.sleep(3)
+                            check(System.nanoTime() < deadline) { "Import timeout: ${screen.imports.status}" }
+                        } while (!condition())
+                    }
+                    screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
+                    screen.render()
+                    val modal = screen.imports.modal
+                    for (key in listOf(Input.Keys.ENTER, Input.Keys.BUTTON_A, Input.Keys.ESCAPE, null)) {
+                        screen.receiveExternalFile { desktopDocument(path) }
+                        await { modal.active || screen.imports.status != "wait" }
+                        check(modal.active) { "Not prompted: ${screen.imports.status}" }
+                        check(!Files.exists(fixture.root.resolve("maps")))
+                        if (key != null) {
+                            check(Gdx.input.inputProcessor.keyDown(key))
+                            await { screen.imports.status == "cancelled" }
+                            check(Files.newDirectoryStream(fixture.root, ".incoming-*").use { it.none() })
+                        } else {
+                            if (capture != null) saveCurrentFramebufferPng(capture.resolve("01-confirm.png"), width, height)
+                            val viewport = screen.viewport
+                            val point = viewport.project(com.badlogic.gdx.math.Vector2(
+                                viewport.worldWidth / 2 + 135f, viewport.worldHeight / 2 - 187f,
+                            ))
+                            val x = point.x.toInt()
+                            val y = height - point.y.toInt()
+                            Gdx.input.inputProcessor.touchDown(x, y, 0, Input.Buttons.LEFT)
+                            Gdx.input.inputProcessor.touchUp(x, y, 0, Input.Buttons.LEFT)
+                            check(!modal.active)
+                            await { screen.imports.status == "MAP" }
+                        }
+                    }
+                    clickUiButton(screen, "skirmish-maps")
+                    val picker = screen.mapPickerScreen
+                    await { picker.visibleEntries().any { it.hazards.isNotEmpty() } && picker.uploads > 2 && screen.imports.status == null }
+                    val entry = picker.visibleEntries().single { it.hazards.isNotEmpty() }
+                    assertEquals(2, entry.hazards.size)
+                    if (capture != null) saveCurrentFramebufferPng(capture.resolve("02-picker.png"), width, height)
+                    val card = picker.drawnActions().first { it.actionId == "map-picker-card:${entry.id}" }.actor
+                    val point = card.localToStageCoordinates(com.badlogic.gdx.math.Vector2(card.width / 2, card.height - 18f))
+                    screen.stage.stageToScreenCoordinates(point)
+                    Gdx.input.inputProcessor.touchDown(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)
+                    Gdx.input.inputProcessor.touchUp(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)
+                    screen.render()
+                    check(modal.active && picker.isVisible)
+                    check(Gdx.input.inputProcessor.keyDown(Input.Keys.ESCAPE))
+                    check(picker.selectMap(entry.id))
+                    repeat(4) { screen.render() }
+                    if (capture != null) saveCurrentFramebufferPng(capture.resolve("03-lobby.png"), width, height)
+                    manifest += "cancel=ENTER,BUTTON_A,ESCAPE approved=left-click hazards=${entry.hazards.size}"
                 }
 
                 private fun menus() {
@@ -229,6 +312,12 @@ class CatalogVisualTest {
                         }
                         if (!started) {
                             if (frames < 6 || screen.automationStatus()["canStart"] != true) return
+                            if (hazard) {
+                                importHazard()
+                                done = true
+                                Gdx.app.exit()
+                                return
+                            }
                             if (scene == null) {
                                 menus()
                             } else {
@@ -261,6 +350,14 @@ class CatalogVisualTest {
         } finally {
             UiStrings.currentLanguage = saved
         }
+    }
+
+    @Test
+    fun stagedHazardApprovalAndCatalog() {
+        val dir = System.getenv("RWRE_HAZARD_CAPTURES")?.let { Path.of(it) }
+        val manifest = mutableListOf<String>()
+        ResourceImagePackApplicationFixture().use { fixture -> window(fixture, 1280, 720, dir, manifest, null, hazard = true) }
+        if (dir != null) Files.write(dir.resolve("capture.txt"), manifest)
     }
 
     @Test

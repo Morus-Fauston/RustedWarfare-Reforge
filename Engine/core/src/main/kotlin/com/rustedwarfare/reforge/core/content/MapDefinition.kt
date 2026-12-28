@@ -104,6 +104,8 @@ class MapDefinition private constructor(
     val scriptSources: Map<String, String> = emptyMap(),
     @Suppress("UNUSED_PARAMETER") sharedStaticMarker: Boolean,
 ) {
+    var scriptHazards: List<com.rustedwarfare.reforge.core.sim.script.ScriptHazard> = emptyList()
+        internal set
     private val cellCount: Long = widthTiles.toLong() * heightTiles.toLong()
 
     private val mapObjectsByName: Map<String, MapObjectDefinition> by lazy(LazyThreadSafetyMode.PUBLICATION) {

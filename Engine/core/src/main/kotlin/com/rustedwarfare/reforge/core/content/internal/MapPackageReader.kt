@@ -281,6 +281,8 @@ internal object MapPackageReader {
             }
         } else null
 
+        // loadMap projects the package to its default world for path selection and TMX imports.
+        loadedWorlds.first { it.id == defaultWorld }.map.scriptHazards = compiledScript?.hazards.orEmpty()
         return LoadedMapPackage(
             formatVersion = formatVersion,
             id = id,

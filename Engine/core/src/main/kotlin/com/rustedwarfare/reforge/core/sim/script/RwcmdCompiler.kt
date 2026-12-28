@@ -390,6 +390,8 @@ object RwcmdCompiler {
             worldCatalog = worldCatalog,
             maxCallDepth = maxCallDepth,
         )
+        val bodies = moduleOrder.flatMap { parsedModules.getValue(it).triggers }
+        program.hazards = RwcmdHazardAnalyzer(program, worldCatalog, procLookup, resolvedCallTargets).analyze(bodies)
         return ScriptCompileResult.Ok(program)
     }
 

@@ -32,6 +32,60 @@ class ManagedFileImportTest {
             ExternalDocument(name, { bytes.inputStream() }, image?.let { { it.inputStream() } }),
         )
 
+    @Test fun hazardApprovalIsBoundToStagingAndTranspiledMap() {
+        val original = requireNotNull(javaClass.getResourceAsStream("/maps/skirmish/river_crossing.tmx")).use { it.readBytes() }
+        val effect = """<objectgroup name="triggers">
+            <object id="899" name="spam" type="teamTags" x="10" y="10" width="20" height="20"><properties>
+            <property name="team" value="0"/><property name="delay" value="1s"/>
+            <property name="addTeamTags" value="${"abc,".repeat(12288)}"/>
+            </properties></object></objectgroup>"""
+        val tmx = String(original).replace("</map>", "$effect</map>").toByteArray()
+        val source = temp.resolve("legacy.tmx")
+        Files.write(source, tmx)
+        val zip = temp.resolve("legacy.map")
+        com.rustedwarfare.reforge.core.content.MapPackageTranspiler.transpile(
+            source, zip, com.rustedwarfare.reforge.core.content.MapPackageOutputFormat.ZIP,
+            com.rustedwarfare.reforge.core.content.MapTranspileOptions(packageId = "test:hazard", title = "Storm",
+                tilesetFallbackRoots = listOf(TilesetAtlasResolver.placeholderTilesetDir()),
+            ),
+        )
+        for ((name, data) in listOf("risk.tmx" to tmx, "risk.map" to Files.readAllBytes(zip))) {
+            val root = Files.createDirectory(temp.resolve("store-$name"))
+            fun staged() = Files.newDirectoryStream(root, ".incoming-*").use { it.toList() }
+            var prompted = 0
+            var allowed = false
+            val importer = ManagedFileImport(root, null, ::readManagedResources, confirmHazards = { hazards ->
+                prompted++
+                assertFalse(Files.exists(root.resolve("maps")))
+                assertTrue(Files.isDirectory(staged().single()))
+                assertEquals("BUDGET", hazards.single().kind.name)
+                assertTrue(hazards.single().chain.any { it.file == "scripts/effects.rwcmd" && it.line > 1 })
+                allowed
+            })
+            val document = ExternalDocument(name, { data.inputStream() })
+            assertFailsWith<ImportCancelled> { importer.receive(document) }
+            assertEquals(1, prompted)
+            assertTrue(staged().isEmpty())
+            assertFalse(Files.exists(root.resolve("maps")))
+            val swap = ManagedFileImport(root, null, ::readManagedResources, confirmHazards = {
+                Files.write(staged().single().resolve("payload").resolve(name), byteArrayOf(0))
+                true
+            })
+            assertFailsWith<IllegalArgumentException> { swap.receive(document) }
+            assertTrue(staged().isEmpty())
+            assertFalse(Files.exists(root.resolve("maps")))
+            allowed = true
+            val result = importer.receive(document)
+            assertEquals(2, prompted)
+            assertTrue(staged().isEmpty())
+            assertContentEquals(data, Files.readAllBytes(result.file))
+            val entry = com.rustedwarfare.reforge.client.outgame.OutGameMapCatalog.entryFromCustomTmx(
+                result.file, "Storm", checkNotNull(result.map),
+            )
+            assertEquals("BUDGET", entry.hazards.single().kind.name)
+        }
+    }
+
     @Test fun nativeSpriteTrailerOnBoundImageSurvivesClientComposition() {
         val sprite = png + "|1|10|2|i1\u0002n1w12h10sprite\u000e".toByteArray()
         val files = mapOf(

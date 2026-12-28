@@ -15,6 +15,7 @@ internal class BootstrapImports(
     private val screen: BootstrapScreen,
     private val visuals: VisualAssetSettings?,
 ) : AutoCloseable {
+    val modal = com.rustedwarfare.reforge.client.outgame.MapHazardConfirmModal(screen)
     private val requests = ConcurrentLinkedQueue<() -> ExternalDocument>()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "file-import").apply { isDaemon = true } }
     private var pending: Future<Result<ManagedFile>>? = null
@@ -27,6 +28,7 @@ internal class BootstrapImports(
     }
 
     fun poll() {
+        modal.poll()
         val job = pending
         if (job == null && requests.isEmpty()) return
         if (screen.visualState?.busy == true || screen.packState.busy || !screen.outGameShell.screensInitialized) return
@@ -39,6 +41,7 @@ internal class BootstrapImports(
                 store.effective.knownContentPackPaths.keys + screen.packState.packages.map { it.id },
                 screen.visualState?.selection?.packs?.catalog.orEmpty().map { it.id }.toSet(),
                 inspectResource = { requireNotNull(visuals).inspectSavedImagePack(it) },
+                confirmHazards = modal::awaitImport,
                 mapIds = screen.mapPickerScreen.knownManagedMapPackageIds(),
             )
             pending = worker.submit<Result<ManagedFile>> { runCatching { importer.receive(open()) } }
@@ -64,6 +67,8 @@ internal class BootstrapImports(
             screen.settingsScreen.refreshPackLists()
             screen.outGameShell.invalidate()
             result.kind.name
+        } catch (_: ImportCancelled) {
+            "cancelled"
         } catch (_: DuplicatePack) {
             "duplicate"
         } catch (_: java.util.zip.ZipException) {
@@ -81,6 +86,7 @@ internal class BootstrapImports(
     }
 
     fun draw() {
+        if (modal.draw()) return
         if (pending == null && remaining <= 0f) return
         remaining -= Gdx.graphics.deltaTime
         if (pending == null && remaining <= 0f) return
@@ -113,6 +119,7 @@ internal class BootstrapImports(
     }
 
     override fun close() {
+        modal.close()
         pending?.cancel(true)
         worker.shutdownNow()
         requests.clear()

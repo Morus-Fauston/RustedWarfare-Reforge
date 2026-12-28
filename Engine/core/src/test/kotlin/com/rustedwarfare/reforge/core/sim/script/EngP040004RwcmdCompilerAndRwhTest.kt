@@ -654,6 +654,87 @@ class EngP040004RwcmdCompilerAndRwhTest {
         assertEquals("unknown-named-arg", badNamed2.errors.first().code)
     }
 
+    @Test
+    fun reportsOnlyReachableUnprotectedCyclesAndHeavyPollingWithSourceLocations() {
+        fun analyze(script: String): List<ScriptHazard> {
+            val modules = mapOf(
+                "scripts/main.rwcmd" to "use \"scripts/actions.rwcmd\" as fx\n" + script,
+                "scripts/actions.rwcmd" to "export proc go() { relay() }\nproc relay() { emit beta }",
+            )
+            val result = RwcmdCompiler.compile("scripts/main.rwcmd", modules, sampleCatalog())
+            return assertIs<ScriptCompileResult.Ok>(result, result.toString()).program.hazards
+        }
+        val dense = analyze("on signal fan { emit fan }\n".repeat(1024))
+        assertEquals(ScriptHazardKind.SIGNAL, dense.single().kind)
+        val loop = analyze("on signal alpha { fx.go() }\non signal beta { emit alpha }").single()
+        assertEquals(ScriptHazardKind.SIGNAL, loop.kind)
+        assertEquals(loop.chain.first(), loop.chain.last())
+        assertTrue(loop.chain.any { it.file == "scripts/actions.rwcmd" && it.line == 2 })
+        assertTrue(loop.chain.any { it.file == "scripts/main.rwcmd" && it.line == 3 })
+        for (script in listOf(
+            "on unit_born type=c_tank { spawn tank @spawn_north p1 }",
+            "on unit_born owner=neutral_hostile { spawn tank @spawn_north -2 }",
+            "on unit_healed type=c_tank { heal @e[type=tank] 50 }",
+            "on unit_born { spawn tank @spawn_north p1 }",
+            "on unit_born type=tank { let u = spawn(\"tank\", 10, 20, \"p1\") }",
+            "on unit_damaged { damage @e[owner=p2] 25 }",
+            "on unit_healed { heal @e[type=tank] 50 }",
+            "on transfer_arrive @zone_west { tp @zone_west @zone_west deadzone=0 }",
+            "on enter @zone_west { tp @zone_west @bunker:entry_pad deadzone=0 }\n" +
+                "on enter @bunker:entry_pad { tp @bunker:entry_pad @zone_west deadzone=0 }",
+        )) assertEquals(ScriptHazardKind.FEEDBACK, analyze(script).single().kind, script)
+        for (command in listOf(
+            "tile SET @zone_west ground=terrain:1,0 on_conflict=push", "damage \"@e[owner=p1]\" 1",
+            "spawn tank @spawn_north p1", "tile set @zone_west ground=terrain:1,0 on_conflict=push",
+            "let n = count(@e[owner=p1])", "damage @e[owner=p1] 1", "for u in @e[limit=5] { emit next }",
+        )) {
+            val alarm = analyze("proc work() { $command }\nevery 5t { work() }").single()
+            assertEquals(ScriptHazardKind.POLL, alarm.kind)
+            assertEquals(3, alarm.chain.first().line)
+            assertEquals(2, alarm.chain.last().line)
+        }
+        for (safe in listOf(
+            "on signal alpha once=true { fx.go() }\non signal beta { emit alpha }",
+            "on unit_born owner=p2 { spawn-batch wave c_tank 190 130 p1 }",
+            "every 1t { msg all \"@e\" }",
+            "on unit_born type=scout { spawn tank @spawn_north p1 }",
+            "on unit_born owner=p2 { let u = spawn(\"tank\", 10, 20, \"p1\") }",
+            "on unit_born tag=elite { spawn tank @spawn_north p1 tag=basic }",
+            "on unit_damaged owner=p1 { damage @e[owner=p2] 25 }",
+            "on unit_healed type=tank { heal @e[type=scout] 50 }",
+            "on transfer_arrive @zone_west { tp @zone_west @zone_west deadzone=1 }",
+            "every 1t cooldown=1t { spawn tank @spawn_north p1 }",
+            "every 6t { let n = count(@e[owner=p1]) }",
+        )) assertTrue(analyze(safe).isEmpty(), safe)
+        // A shared procedure contributes one witness per effect, even with thousands of subscribers.
+        for ((event, effect, kind) in listOf(
+            Triple("signal burst", "emit burst", ScriptHazardKind.SIGNAL),
+            Triple("unit_born", "spawn tank @spawn_north p1", ScriptHazardKind.FEEDBACK),
+            Triple("transfer_arrive @zone_west", "tp @zone_west @zone_west deadzone=0", ScriptHazardKind.FEEDBACK),
+        )) {
+            val size = if (kind == ScriptHazardKind.SIGNAL) 4096 else 1024
+            val source = "proc shared() {\n" + "$effect\n".repeat(size) + "}\n" + "on $event { shared() }\n".repeat(size)
+            val cycle = analyze(source).single()
+            assertEquals(kind, cycle.kind)
+            assertEquals(cycle.chain.first(), cycle.chain.last())
+            assertTrue(cycle.chain.any { it.line == 3 })
+        }
+        val crowded = analyze("on transfer_arrive @zone_west { tp @zone_west @zone_west deadzone=0 }\n".repeat(1024))
+        assertEquals(1, crowded.size)
+        val short = analyze(
+            "proc unrelated() { emit other }\non start {\nfor u in @e[limit=4096] { emit tick }\nreturn\nunrelated()\n}",
+        ).single()
+        assertTrue(short.chain.all { it.line in 3..5 }, short.toString())
+        assertTrue(short.chain.any { it.line == 4 })
+        // Two iterator setup ops, 4094 * (next + emit + back edge), exhaustion, extra emits and HALT.
+        val source = "on start {\nfor u in @e[limit=4094] { emit tick }\nemit one\n"
+        assertTrue(analyze(source + "}").isEmpty())
+        assertEquals(ScriptHazardKind.BUDGET, analyze(source + "emit two\n}").single().kind)
+        assertEquals(ScriptHazardKind.BUDGET, analyze(
+            "proc heavy() { for u in @e[limit=100] { emit tick } }\non start { for v in @e[limit=50] { heavy() } }",
+        ).single().kind)
+    }
+
     private fun writeSampleMapDir(mapDir: Path, scriptContent: String): Path {
         Files.createDirectories(mapDir.resolve("worlds/main"))
         Files.createDirectories(mapDir.resolve("scripts"))

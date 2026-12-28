@@ -94,6 +94,8 @@ internal class MapPickerEntry private constructor(
     val mapDefinition: MapDefinition
         get() = eagerMapDefinition ?: lazyMap.value
 
+    val hazards get() = if (selectable) mapDefinition.scriptHazards else emptyList()
+
     internal val selectable: Boolean get() = eagerMapDefinition != null || lazyMap.isInitialized()
 
     val spawnPointsNormalized: List<Pair<Float, Float>>

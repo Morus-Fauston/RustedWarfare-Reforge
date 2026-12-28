@@ -351,6 +351,10 @@ class CompiledMapScript(
         exportedSignalsByModule.mapValuesTo(LinkedHashMap()) { Collections.unmodifiableSet(LinkedHashSet(it.value)) },
     )
 
+    /** Import diagnostics only. Never enter simulation identity or checkpoint state. */
+    var hazards: List<ScriptHazard> = emptyList()
+        internal set
+
     val intPoolSize: Int get() = _intPool.size
     val floatPoolSize: Int get() = _floatPool.size
     fun intConst(index: Int): Long = _intPool[index]

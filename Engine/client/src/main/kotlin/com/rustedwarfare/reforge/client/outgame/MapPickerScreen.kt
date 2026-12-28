@@ -46,6 +46,7 @@ internal class MapPickerScreen(
     private val customTmxErrorProvider: () -> String? = { null },
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val warning: MapHazardConfirmModal? = null,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
@@ -168,11 +169,14 @@ internal class MapPickerScreen(
         return if (loaded != null) {
             soundSink.play(ClientUiSoundCue.UI_CLICK)
             customTmxError = null
-            selectedMapId = loaded.id
-            val cb = selectionCallback
-            clearPendingSelectionCallback()
-            cb?.invoke(loaded)
-            onNavigateClose()
+            fun applyChoice() {
+                selectedMapId = loaded.id
+                val cb = selectionCallback
+                clearPendingSelectionCallback()
+                cb?.invoke(loaded)
+                onNavigateClose()
+            }
+            warning?.select(loaded, ::applyChoice) ?: applyChoice()
             true
         } else {
             soundSink.play(ClientUiSoundCue.UI_ERROR)
@@ -691,7 +695,8 @@ internal class MapPickerScreen(
                     pressed = false
                     if (wasPressed && entry.selectable && !event.isTouchFocusCancel && !moved(event) && x in 0f..width && y in 0f..height) {
                         soundSink.play(ClientUiSoundCue.UI_CLICK)
-                        selectMap(entry.id)
+                        if (entry.hazards.isNotEmpty() && y >= height - 38f) warning?.details(entry)
+                        else selectMap(entry.id)
                     }
                 }
             })
@@ -803,6 +808,10 @@ internal class MapPickerScreen(
             }
             setInk(title, theme.outGame.mapCardLabelFg, a)
             titleFont.draw(batch, title, tx, ty)
+            if (entry.hazards.isNotEmpty()) {
+                drawHazardBadge(batch, skin.getRegion("white"), fontsProvider()?.small ?: titleFont,
+                    left + 6f, bottom + height - 34f, width - 12f, a)
+            }
         }
     }
 
