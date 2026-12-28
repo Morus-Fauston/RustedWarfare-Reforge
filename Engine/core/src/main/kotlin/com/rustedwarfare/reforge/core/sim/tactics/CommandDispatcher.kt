@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.tactics
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -677,10 +678,12 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 context.isGroundTargetBlockedForPlayer(unit.ownerPlayerId, MovementType.HOVER, col, row)
             }
         } else if (unit.definition.nuclearSilo != null) {
+            val ammo = unit.ordnance.ammo
             val change = NuclearOrdnance.request(
                 unit, action.actionName, action.cancelQueued, checkNotNull(context.productionLedger),
                 action.target, nukesEnabled = currentScenario.nukesEnabled, map = currentScenario.map,
             )
+            stepState.scriptEdges?.ammunition(stepState, unit, ammo)
             context.productionLedger = change.ledger
             change.error
         } else context.matchRules.withUnitActionQueue(unit) {

@@ -796,7 +796,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map, context.currentStepState)
                     context.spatialIndex.relocate(child)
                 }
             }
@@ -829,7 +829,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map, context.currentStepState)
                     context.spatialIndex.relocate(child)
                 }
             }

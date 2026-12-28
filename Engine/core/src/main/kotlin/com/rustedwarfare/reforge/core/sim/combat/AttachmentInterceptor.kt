@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.navigation.*
 
@@ -98,6 +99,7 @@ internal object AttachmentInterceptor {
                 rounds = orders.rounds.drop(1),
                 roundsAheadOfReclaim = maxOf(0, orders.roundsAheadOfReclaim - 1),
             )
+            state.scriptEdges?.ammunition(state, child, orders.ammo)
         }
         state.pendingEvents += Event("unit-action-completed", child.unitId)
     }

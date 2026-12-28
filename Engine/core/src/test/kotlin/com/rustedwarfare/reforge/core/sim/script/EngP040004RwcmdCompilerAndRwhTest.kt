@@ -50,6 +50,44 @@ class EngP040004RwcmdCompilerAndRwhTest {
         }
     }
 
+    @Test
+    fun dualSubjectsThresholdFiltersAndPropertyContracts() {
+        fun compile(src: String) = RwcmdCompiler.compile("scripts/main.rwcmd", mapOf("scripts/main.rwcmd" to src), sampleCatalog())
+        val source = """
+            on unit_healed above_hp=75% once=true tag=elite owner=p1 type=tank (u, healer) {
+                let a: float = u.hp_pct + u.hp_ratio + u.hp + u.max_hp + u.shield + u.energy + u.x + u.y
+                let b: int = u.stockpile + u.cargo_count + u.tech_level
+                let c: bool = u.is_ready && is_alive(healer)
+            }
+            on unit_spotted by=team:1 (u, spotter) {}
+            on unit_ready (u) {}
+            on unit_upgraded to_tech=2 (u) {}
+            on unit_stockpile_reach count=3 (u) {}
+            on unit_loaded (u, carrier) {}
+            on unit_unloaded (u, carrier) {}
+            on unit_aggro (u, attacker) {}
+            on unit_owner_changed (u) {}
+            on unit_died (victim, killer) {}
+            on unit_damaged below_hp=50% (u, attacker) {}
+            on unit_kill cooldown=2t (killer, victim) {}
+            on signal burst once=true {}
+            every 5t cooldown=10t {}
+        """.trimIndent()
+        val result = compile(source)
+        val ok = assertIs<ScriptCompileResult.Ok>(result, result.toString()).program
+        assertEquals(14, ok.triggers.size)
+        val modified = assertIs<ScriptCompileResult.Ok>(compile(source.replace("75%", "76%"))).program
+        assertTrue(modified.contentHash != ok.contentHash)
+        for (bad in listOf("unit_ready (x,y)", "unit_loaded (x,x)", "unit_healed above_hp=101%",
+            "unit_born unit=@zone_west", "unit_spotted by=p1 by=p2", "unit_ready count=1", "unit_died (a) (b)",
+            "button b (a,b)", "signal s tag=x", "unit_ready cooldown=0", "unit_ready once=yes",
+            "unit_upgraded to_tech=0", "unit_stockpile_reach count=-1", "unit_died below_hp=25%")) {
+            assertIs<ScriptCompileResult.Err>(compile("on $bad {}"), bad)
+        }
+        val std = RwhExporter.exportStdRwh()
+        for (prop in SCRIPT_UNIT_PROP_IDS.keys) assertTrue("u.$prop :" in std, prop)
+    }
+
     private fun sampleCatalog(): ScriptWorldCatalog = ScriptWorldCatalog(
         defaultWorldId = "main",
         objectsByWorldId = mapOf(

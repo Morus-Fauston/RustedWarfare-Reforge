@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
@@ -465,6 +467,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                     checkNotNull(frame.billing),ledger,target.ownerPlayerId,target.definition,target.constructionProgress,next)
                     ?: return BuildingWorkChange(this,ledger,upgrades)
                 target.constructionProgress = next
+                if (isReady(target)) frame.billing?.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, frame.billing, target)
                 return BuildingWorkChange(this, paid, upgrades, events =
                     if (isReady(target)) listOf(Event("construction-completed", target.unitId)) else emptyList())
             }
@@ -476,6 +479,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 else (currentHealth.toFloat() + repair * delta.toFloat()).toDouble()
             val maximum = if (authored || target.effectiveStats?.maxHp != null) currentMaximum else currentMaximum.toFloat().toDouble()
             target.health = minOf(maximum, health)
+            frame.billing?.scriptEdges?.health(frame.billing, target, currentHealth, worker)
             if (health > maximum) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
@@ -665,6 +669,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             target.health = if (worker.definition.authoredMaintenance != null)
                 maxOf(0.0, current - rate * frame.step.delta)
             else maxOf(0f, current.toFloat() - rate.toFloat() * frame.step.delta.toFloat()).toDouble()
+            frame.billing?.scriptEdges?.health(frame.billing, target, current, worker)
             checkNotNull(target.health) <= 0.0
         }
         if (!finished) return BuildingWorkChange(this, ledger, upgrades)

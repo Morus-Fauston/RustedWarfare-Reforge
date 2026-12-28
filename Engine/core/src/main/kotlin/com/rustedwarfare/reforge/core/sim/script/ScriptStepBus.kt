@@ -41,8 +41,6 @@ internal class ScriptStepBus {
     private var leaveObjIdsScratch = LongArray(256)
     private val regionMatchedUnitsScratch = ArrayList<Pair<String, MutableUnit>>(16)
     private val bornScratch = ArrayList<Pair<String, MutableUnit>>(8)
-    private val damagedScratch = ArrayList<Triple<String, MutableUnit, Double>>(8)
-    private val diedScratch = ArrayList<AliveUnitDeathSnapshot>(8)
 
     /** Phase 1: Fires `on start` once before step 0 simulation begins. */
     fun onBeforeStepZero(context: SimulationContext, rootScenario: Scenario, stepIndex: Long) {
@@ -95,7 +93,8 @@ internal class ScriptStepBus {
         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
 
         vm.beginStepBudget()
-        for (click in unitsState.buttonClicks) {
+        for (ci in unitsState.buttonClicks.indices) {
+            val click = unitsState.buttonClicks[ci]
             for (index in program.triggers.indices) {
                 val trigger = program.triggers[index]
                 if (trigger.kind != TriggerKind.ON_BUTTON || trigger.signalName != click.buttonId || !bus.isTriggerEnabled(index)) continue
@@ -454,7 +453,7 @@ internal class ScriptStepBus {
                     if (bus.triggerToRegionIndex[tIdx] != rIdx || !bus.isTriggerEnabled(tIdx)) continue
                     val trig = program.triggers[tIdx]
                     if (trig.kind != TriggerKind.ON_LEAVE) continue
-                    val hasFilters = trig.ownerFilter != null || trig.typeFilter != null || trig.tagFilter != null
+                    val hasFilters = trig.unitFilter != null || trig.ownerFilter != null || trig.typeFilter != null || trig.tagFilter != null
                     for (k in 0 until leaveCount) {
                         val objId = leaveObjIdsScratch[k]
                         val u = findUnitByObjectId(state, rootScenario, r.worldId, objId)
@@ -466,7 +465,7 @@ internal class ScriptStepBus {
                         val bound = if (u != null) {
                             ScriptValue.UnitVal(ScriptUnitHandleResolver.capture(context, u.worldId, u))
                         } else ScriptValue.NullVal
-                        vm.executeTrigger(context, program, tIdx, bound, stepIndex)
+                        vm.executeTrigger(context, program, tIdx, bound, stepIndex, departedObjectId = objId)
                         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
                     }
                 }
@@ -520,16 +519,10 @@ internal class ScriptStepBus {
         runtime: ScriptRuntimeState,
         stepIndex: Long,
     ) {
-        if (!bus.hasUnitBornTriggers && !bus.hasUnitDamagedTriggers && bus.pendingUnitDeaths.isEmpty()) return
-        val state = context.currentStepState
-        SubWorldStateMount.syncMounted(state)
-
-        bornScratch.clear()
-        damagedScratch.clear()
-        diedScratch.clear()
-        val prevHpMap = bus.prevUnitHealthByObjId
-
-        if (bus.hasUnitBornTriggers || prevHpMap != null) {
+        if (bus.hasUnitBornTriggers) {
+            val state = context.currentStepState
+            SubWorldStateMount.syncMounted(state)
+            bornScratch.clear()
             var maxSeenObjId = bus.lastSeenBornObjectId
             for (sw in rootScenario.effectiveSubWorlds()) {
                 val wid = sw.worldId
@@ -540,35 +533,13 @@ internal class ScriptStepBus {
                     if (!u.alive || u.deathPending || u.reclaimed) continue
                     if (PlayableZoneRuntime.isUnitDormant(u, swState.units, swMap)) continue
                     val objId = u.objectId ?: continue
-                    if (bus.hasUnitBornTriggers && objId > bus.lastSeenBornObjectId) {
+                    if (objId > bus.lastSeenBornObjectId) {
                         bornScratch.add(wid to u)
                         if (objId > maxSeenObjId) maxSeenObjId = objId
-                    }
-                    if (prevHpMap != null) {
-                        val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
-                        val curHp = u.health ?: maxHp
-                        val prevHp = prevHpMap[objId]
-                        if (prevHp != null && curHp < prevHp) {
-                            val hpPct = if (maxHp > 0.0) (curHp / maxHp) * 100.0 else 0.0
-                            damagedScratch.add(Triple(wid, u, hpPct))
-                        }
-                        prevHpMap[objId] = curHp
                     }
                 }
             }
             bus.lastSeenBornObjectId = maxSeenObjId
-        }
-
-        if (bus.pendingUnitDeaths.isNotEmpty()) {
-            diedScratch.addAll(bus.pendingUnitDeaths)
-            bus.pendingUnitDeaths.clear()
-            if (prevHpMap != null) {
-                for (d in diedScratch) prevHpMap.remove(d.objectId)
-            }
-        }
-
-        // 1. `on unit_born`
-        if (bornScratch.isNotEmpty()) {
             if (bornScratch.size > 1) bornScratch.sortWith(ENTITY_PAIR_COMPARATOR)
             for (tIdx in program.triggers.indices) {
                 val trig = program.triggers[tIdx]
@@ -582,48 +553,7 @@ internal class ScriptStepBus {
             }
         }
 
-        // 2. `on unit_damaged [below_hp=<pct>%]` (first-edge crossing below threshold)
-        if (damagedScratch.isNotEmpty()) {
-            if (damagedScratch.size > 1) {
-                damagedScratch.sortWith(compareBy<Triple<String, MutableUnit, Double>>({ it.second.objectId ?: Long.MAX_VALUE }, { it.second.unitId }))
-            }
-            for (tIdx in program.triggers.indices) {
-                val trig = program.triggers[tIdx]
-                if (trig.kind != TriggerKind.ON_UNIT_DAMAGED || !bus.isTriggerEnabled(tIdx)) continue
-                for ((wid, u, hpPct) in damagedScratch) {
-                    if (!u.alive || u.reclaimed || !matchesUnitFilters(trig, u, state.scriptSidecar)) continue
-                    val threshold = trig.belowHpPercent
-                    if (threshold != null) {
-                        if (hpPct > threshold) continue
-                        val edgeKey = "$tIdx:${u.unitId}:${u.objectId}"
-                        if (!bus.damagedBelowHpFired.add(edgeKey)) continue
-                        state.ensureMutableScriptSidecar().markDamageThresholdFired(u.unitId, threshold.toInt())
-                    }
-                    val handle = ScriptUnitHandleResolver.capture(context, wid, u)
-                    vm.executeTrigger(context, program, tIdx, ScriptValue.UnitVal(handle), stepIndex)
-                    if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
-                }
-            }
-        }
-
-        // 3. `on unit_died`
-        if (diedScratch.isNotEmpty()) {
-            if (diedScratch.size > 1) {
-                diedScratch.sortWith(compareBy<AliveUnitDeathSnapshot>({ it.objectId }, { it.unitId }))
-            }
-            for (tIdx in program.triggers.indices) {
-                val trig = program.triggers[tIdx]
-                if (trig.kind != TriggerKind.ON_UNIT_DIED || !bus.isTriggerEnabled(tIdx)) continue
-                for (snap in diedScratch) {
-                    if (trig.ownerFilter != null && snap.ownerPlayerId != trig.ownerFilter) continue
-                    if (trig.typeFilter != null && snap.typeId != trig.typeFilter) continue
-                    if (trig.tagFilter != null && trig.tagFilter !in snap.tags) continue
-                    val deadHandle = ScriptUnitHandle(snap.worldId, -1, -1L, snap.unitId, snap.objectId)
-                    vm.executeTrigger(context, program, tIdx, ScriptValue.UnitVal(deadHandle), stepIndex)
-                    if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return
-                }
-            }
-        }
+        bus.edges.dispatch(context, vm, program, bus, runtime, stepIndex)
     }
 
     private fun dispatchEconomyAndElimination(
@@ -716,10 +646,6 @@ internal class ScriptStepBus {
                 if (!u.alive || u.deathPending || u.reclaimed) continue
                 val objId = u.objectId ?: continue
                 if (objId > maxObj) maxObj = objId
-                if (bus.prevUnitHealthByObjId != null) {
-                    val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
-                    bus.prevUnitHealthByObjId[objId] = u.health ?: maxHp
-                }
             }
         }
         bus.lastSeenBornObjectId = maxObj
@@ -736,10 +662,6 @@ internal class ScriptStepBus {
                 if (!u.alive || u.reclaimed) continue
                 val objId = u.objectId ?: continue
                 if (objId > maxObj) maxObj = objId
-                if (bus.prevUnitHealthByObjId != null && objId !in bus.prevUnitHealthByObjId) {
-                    val maxHp = u.effectiveStats?.maxHp ?: u.definition.maximumHealth ?: 0.0
-                    bus.prevUnitHealthByObjId[objId] = u.health ?: maxHp
-                }
             }
         }
         bus.lastSeenBornObjectId = maxObj
@@ -823,6 +745,7 @@ internal class ScriptStepBus {
     }
 
     private fun matchesUnitFilters(trig: TriggerSpec, unit: MutableUnit, sidecar: UnitScriptSidecar): Boolean {
+        if (trig.unitFilter != null && unit.unitId != trig.unitFilter) return false
         if (trig.ownerFilter != null && unit.ownerPlayerId != trig.ownerFilter) return false
         if (trig.typeFilter != null && unit.typeId != trig.typeFilter) return false
         if (trig.tagFilter != null && !sidecar.hasTag(unit.unitId, trig.tagFilter)) return false

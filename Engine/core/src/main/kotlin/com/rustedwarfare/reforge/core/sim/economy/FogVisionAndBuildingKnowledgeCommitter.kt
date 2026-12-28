@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.UnitDefinition
@@ -284,9 +285,12 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
             prevVisionState.players == input.players &&
             prevVisionState.sharing == rules.shareAlliedVision
         ) {
+            val sight = state.scriptEdges?.sightCaches?.get(state.activeSubWorldId)
+            var sameTargets = sight != null && sight.matches(state, input.map)
             var matchedOldCount = 0
             var anyDiff = false
             for (unit in stepRuntime.currentStepState.units.values) {
+                if (sameTargets) sameTargets = checkNotNull(sight).unchanged(unit, state)
                 if (!unit.alive || unit.carriedBy != null) continue
                 if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId) &&
                     unit.ownerPlayerId !in oldStores
@@ -306,7 +310,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
                 }
             }
             if (!anyDiff && matchedOldCount == prevById.size) {
-                return buildUnchangedKnowledgeCommit(input, rules, oldStores, prevSnapshots, prevVisionState, state)
+                return buildUnchangedKnowledgeCommit(input, rules, oldStores, prevSnapshots, prevVisionState, state, sameTargets)
             }
         }
         val expectedCount = stepRuntime.currentStepState.units.size + state.temporaryVision.size
@@ -442,7 +446,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
                 views = frozenViews,
                 scratch = fogGhostAdvanceScratch,
             )
-            return AutomaticKnowledgeCommit(nextStores, frozenViews, discoveries, vision.state, frozenChanged, nextGhosts)
+            return AutomaticKnowledgeCommit(nextStores, frozenViews, discoveries, vision.state, frozenChanged, nextGhosts, input.map)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure
@@ -456,6 +460,7 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
         prevSnapshots: Map<String, VisionSnapshot>,
         visionState: com.rustedwarfare.reforge.core.knowledge.AutomaticVisionState,
         state: StepState,
+        sameTargets: Boolean = false,
     ): AutomaticKnowledgeCommit {
         val nextStores = LinkedHashMap<String, PlayerTerrainKnowledge>(input.players.size * 2)
         try {
@@ -471,7 +476,8 @@ internal class FogVisionAndBuildingKnowledgeCommitter(private val stepRuntime: S
                 views = prevSnapshots,
                 scratch = fogGhostAdvanceScratch,
             )
-            return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), visionState, fogBuildingGhosts = nextGhosts)
+            return AutomaticKnowledgeCommit(nextStores, prevSnapshots, emptyMap(), visionState, fogBuildingGhosts = nextGhosts,
+                sightMap = if (sameTargets) null else input.map)
         } catch (failure: Exception) {
             nextStores.values.forEach { it.close() }
             throw failure

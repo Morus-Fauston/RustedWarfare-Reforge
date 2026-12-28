@@ -117,7 +117,7 @@ internal object CustomUnitActions {
             }
             for (id in unit.attachmentIds.values) {
                 val child = state.units.getValue(id)
-                UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot, authoritativeCollisionMap)
+                UnitAttachments.synchronize(unit, child, checkNotNull(child.attachment).slot, authoritativeCollisionMap, state)
                 state.spatialIndex.relocate(child)
             }
             if (!com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(unit.ownerPlayerId))

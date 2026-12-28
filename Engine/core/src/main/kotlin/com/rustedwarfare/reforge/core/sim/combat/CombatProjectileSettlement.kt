@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
@@ -706,7 +707,7 @@ internal class CombatProjectileSettlement(
         }
         val currentMap = runtime.currentScenario?.map
         if (currentMap != null && PlayableZoneRuntime.isUnitDormant(target, runtime.currentStepState.units, currentMap)) return 0.0
-        if (damage < 0 && modifiers.effects != null) return extended.heal(target,damage)
+        if (damage < 0 && modifiers.effects != null) return extended.heal(target, damage, sourceId)
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
         val attachment = target.attachment
         val policy = attachment?.slot?.policy
@@ -745,6 +746,7 @@ internal class CombatProjectileSettlement(
             data.hitStep = runtime.currentRecordingStepIndex.coerceAtLeast(0L)
         }
         target.health = if (rules?.immortal == true && after == 0.0) Double.MIN_VALUE else after
+        runtime.currentStepState.scriptEdges?.health(runtime.currentStepState, target, before, sourceId?.let(runtime.currentStepState.units::get))
         runtime.currentStepState.modBus?.let { bus ->
             val source = sourceId?.let(runtime.currentStepState.units::get)
             bus.damaged(runtime.currentStepState,target,source,modifiers.effects?.tags.orEmpty())
@@ -759,6 +761,7 @@ internal class CombatProjectileSettlement(
                     state = runtime.currentStepState,
                     target = target,
                     sourceOwnerId = killerPlayerId,
+                    attackerId = sourceId,
                     players = sc.players,
                     scenario = sc,
                 )
@@ -779,14 +782,8 @@ internal class CombatProjectileSettlement(
         val stepState = runtime.currentStepState
         target.definition.rules?.deathTurret?.let { combat.fireAtPoint(target, it, null, target.position) }
         stepState.returnResources(target)
+        if (target.attachment == null) stepState.scriptEdges?.death(stepState, target, sourceId)
         if (stepState.modBus?.deferRelease(target, sourceId?.let(stepState.units::get)) != true) stepState.slots.release(target)
-        val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
-        if (scriptBus != null) {
-            scriptBus.forgetUnitHealth(target.objectId)
-            if (scriptBus.hasUnitDiedTriggers && target.attachment == null) {
-                scriptBus.recordUnitDeath(target, stepState.scriptSidecar.tagsOf(target.unitId))
-            }
-        }
         stepState.scriptSidecar.removeUnit(target.unitId)
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)

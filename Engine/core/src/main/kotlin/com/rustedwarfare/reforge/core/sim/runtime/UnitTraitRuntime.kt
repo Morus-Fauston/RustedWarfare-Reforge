@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.runtime
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.sim.Step
@@ -135,6 +136,7 @@ internal class UnitTraitRuntime(private val owner: UnitSlots) {
             if (trait.hp == 0.0 || trait.hp < 0 && data.invulnerable) continue
             val floor = if (trait.invulnerable || unit.definition.rules?.immortal == true) minOf(1.0, hp) else 0.0
             unit.health = (hp + trait.hp * seconds).coerceIn(floor, checkNotNull(table.maxHp(unit)))
+            context.currentStepState.scriptEdges?.health(context.currentStepState, unit, hp)
             if (!unit.alive) context.combat.processDeath(unit)
         }
     }

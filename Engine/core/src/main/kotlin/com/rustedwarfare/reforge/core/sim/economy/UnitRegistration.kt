@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
@@ -45,7 +47,8 @@ internal object UnitRegistration {
                 heading = if (chassis) 90.0 else ScreenPlane.normalize(spawn.heading),
                 height = resolvedHeight,
             ),
-            input.combatContract?.unitObjectIds?.getValue(spawn.unitId),
+            input.combatContract?.unitObjectIds?.getValue(spawn.unitId)
+                ?: if (input.compiledScript != null) state.nextObjectId.also { state.nextObjectId = Math.incrementExact(it) } else null,
         ) { unit ->
             if (spawn.initialSubmarineSurfaced != null) {
                 if (definition.amphibiousJet != null) {
@@ -253,6 +256,7 @@ internal object UnitRegistration {
             factory.productionSide = !factory.productionSide
             if (factory.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.HOVER || birth.fallback) {
                 Transport.retainProduced(factory, born)
+                state.scriptEdges?.emit(TriggerKind.ON_UNIT_LOADED, state, born, factory)
                 state.modBus?.emit(factory,"transportingNewUnit",born)
                 state.modBus?.emit(born,"enteredTransport",factory)
                 state.spatialIndex.relocate(born)

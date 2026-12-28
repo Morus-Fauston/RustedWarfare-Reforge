@@ -15,6 +15,7 @@
       "com.rustedwarfare.reforge.core.sim.primitives.EngP040002OrderDiplomacyTileSetAndOutcomeTest",
       "com.rustedwarfare.reforge.core.sim.script.EngP040005RwcmdVmWatchdogHandlesAndRngTest",
       "com.rustedwarfare.reforge.core.sim.script.EngP040006ScriptBusAndFullStatePersistenceTest",
+      "com.rustedwarfare.reforge.core.sim.script.NativeScriptEdgeTest",
       "com.rustedwarfare.reforge.core.sim.script.EngP040007OfficialSampleMapsAndClosureTest",
       "com.rustedwarfare.reforge.core.content.CombatContentLoadTest",
       "com.rustedwarfare.reforge.core.content.CommandCenterContentLoadTest",

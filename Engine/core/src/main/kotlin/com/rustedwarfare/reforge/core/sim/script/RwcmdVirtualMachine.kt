@@ -67,10 +67,17 @@ class RwcmdVirtualMachine {
         triggerIndex: Int,
         boundParam: ScriptValue? = null,
         stepIndex: Long = context.currentStepState.stepIndex,
+        other: ScriptValue = ScriptValue.NullVal,
+        departedObjectId: Long? = null,
     ): ScriptExecutionOutcome {
         val runtime = context.currentStepState.ensureMutableDynamicRules().ensureScriptRuntimeState(program)
         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return ScriptExecutionOutcome.Suspended
         val trigger = program.triggers[triggerIndex]
+        if (trigger.once || trigger.cooldownTicks != null || trigger.belowHpPercent != null) {
+            val bus = context.currentStepState.dynamicRules.currentScriptBusStateOrNull()
+            val birth = (boundParam as? ScriptValue.UnitVal)?.handle?.objectId ?: departedObjectId
+            if (bus != null && !bus.editEdges().admit(triggerIndex, birth, stepIndex)) return ScriptExecutionOutcome.Completed(0)
+        }
         resetExecutionScratch()
         if (!pushFrame(returnPc = -1, localCount = trigger.localCount)) {
             return fault(
@@ -82,6 +89,7 @@ class RwcmdVirtualMachine {
         }
         if (trigger.paramName != null && trigger.localCount > 0) {
             locals[0] = boundParam ?: ScriptValue.NullVal
+            if (trigger.otherName != null) locals[1] = other
         }
         return runLoop(context, program, runtime, initialPc = trigger.entryPc, stepIndex = stepIndex)
     }
@@ -488,6 +496,8 @@ class RwcmdVirtualMachine {
     private fun evalComparison(op: BytecodeOp, lhs: ScriptValue, rhs: ScriptValue): Boolean {
         if (op == BytecodeOp.EQ || op == BytecodeOp.NEQ) {
             val eq = when {
+                lhs is ScriptValue.UnitVal && rhs is ScriptValue.UnitVal ->
+                    lhs.handle.unitId == rhs.handle.unitId && lhs.handle.objectId == rhs.handle.objectId
                 lhs is ScriptValue.IntVal && rhs is ScriptValue.IntVal -> lhs.value == rhs.value
                 (lhs is ScriptValue.IntVal || lhs is ScriptValue.FloatVal) &&
                     (rhs is ScriptValue.IntVal || rhs is ScriptValue.FloatVal) -> lhs.asDouble() == rhs.asDouble()
@@ -633,6 +643,8 @@ class RwcmdVirtualMachine {
         if (resolved == null) {
             return when (propId) {
                 0, 1, 2, 3 -> ScriptValue.StrVal("")
+                13, 14, 15 -> ScriptValue.IntVal(0L)
+                16 -> ScriptValue.BoolVal(false)
                 else -> ScriptValue.FloatVal(0.0)
             }
         }
@@ -649,6 +661,13 @@ class RwcmdVirtualMachine {
             6 -> ScriptValue.FloatVal(if (maxHp > 0.0) (hp / maxHp).coerceIn(0.0, 1.0) else 0.0)
             7 -> ScriptValue.FloatVal(unit.position.x)
             8 -> ScriptValue.FloatVal(unit.position.y)
+            10 -> ScriptValue.FloatVal(if (maxHp > 0.0) (hp / maxHp).coerceIn(0.0, 1.0) * 100.0 else 0.0)
+            11 -> ScriptValue.FloatVal(unit.shield.toDouble())
+            12 -> ScriptValue.FloatVal(unit.energy.toDouble())
+            13 -> ScriptValue.IntVal(ScriptBusState.subWorldState(context.currentStepState, wid)?.stockpile(unit)?.toLong() ?: 0L)
+            14 -> ScriptValue.IntVal((unit.transportState?.passengerIds?.size ?: 0).toLong())
+            15 -> ScriptValue.IntVal(unit.definition.techLevel.toLong())
+            16 -> ScriptValue.BoolVal(com.rustedwarfare.reforge.core.sim.economy.BuildingWork.isReady(unit))
             else -> ScriptValue.NullVal
         }
     }

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
 import com.rustedwarfare.reforge.core.content.AfterburnProfile
@@ -247,10 +248,12 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         if (regeneration == 0f || maximum == null || !unit.alive) return
         if (regeneration < 0f) {
             if (runtime.currentStepState.slots.overlay(unit)?.invulnerable == true) return
-            val health = checkNotNull(unit.health) + regeneration * delta
+            val before = checkNotNull(unit.health)
+            val health = before + regeneration * delta
             val floor = if (unit.effectiveStats?.traits?.invulnerable == true) minOf(1.0, checkNotNull(unit.health))
                 else if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 0.0
             unit.health = maxOf(floor,health)
+            runtime.currentStepState.scriptEdges?.health(runtime.currentStepState, unit, before)
             if (!unit.alive) processDeath(unit)
             return
         }
@@ -261,6 +264,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         require(restored.isFinite()) { "HP regeneration must remain finite" }
         unit.health = if (instanceLimit != null) minOf(instanceLimit, restored.toDouble())
             else minOf(checkedMax.toFloat(), restored).toDouble()
+        runtime.currentStepState.scriptEdges?.health(runtime.currentStepState, unit, health)
     }
 
     fun updateWeapon(

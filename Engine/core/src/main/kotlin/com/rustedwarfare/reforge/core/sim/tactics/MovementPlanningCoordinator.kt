@@ -846,7 +846,7 @@ internal class MovementPlanningCoordinator(private val context: SimulationContex
         ): Position = UnitAttachments.limitTranslation(context.units, unit, map, candidate)
 
         override fun synchronizeAttachmentChildren(unit: MutableUnit) =
-            UnitAttachments.synchronizeAdjustedChildren(context.units, unit).also { contacts.sync(unit) }
+            UnitAttachments.synchronizeAdjustedChildren(context.units, unit, context.currentStepState).also { contacts.sync(unit) }
 
         override fun recordSeparationIntervention() {
             context.currentStepState.separationInterventions++

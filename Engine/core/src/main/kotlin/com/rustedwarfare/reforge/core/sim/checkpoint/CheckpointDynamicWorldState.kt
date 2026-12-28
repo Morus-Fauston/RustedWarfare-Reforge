@@ -18,7 +18,8 @@ import com.rustedwarfare.reforge.core.sim.primitives.TileLayerValueSpec
 import com.rustedwarfare.reforge.core.sim.primitives.TileSetConflictPolicy
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
-import com.rustedwarfare.reforge.core.sim.script.AliveUnitDeathSnapshot
+import com.rustedwarfare.reforge.core.sim.script.ScriptEdge
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.sim.script.ScriptBusState
 import com.rustedwarfare.reforge.core.sim.script.ScriptFaultRecord
 import com.rustedwarfare.reforge.core.sim.script.ScriptPointValue
@@ -443,18 +444,20 @@ private fun StateWriter.writeScriptVmAndBusState(context: SimulationContext, sta
         stream.list(b.pendingDepartedObjectIds.toList()) { depList ->
             list(depList.sorted()) { oid -> long(oid) }
         }
-        stream.list(b.damagedBelowHpFired.sorted()) { string(it) }
         stream.list(b.eliminatedPlayersSeen.sorted()) { string(it) }
-        optional(b.prevUnitHealthByObjId) { map ->
-            stream.map(map.toSortedMap()) { oid, hp -> long(oid); double(hp) }
+        stream.list(b.edges.retired.sorted()) { long(it) }
+        stream.map(b.edges.lastFire.toSortedMap()) { index, times ->
+            int(index)
+            map(times.toSortedMap()) { id, step -> long(id); long(step) }
         }
-        stream.list(b.pendingUnitDeaths) { snap ->
-            string(snap.worldId)
-            string(snap.unitId)
-            long(snap.objectId)
-            string(snap.ownerPlayerId)
-            string(snap.typeId)
-            list(snap.tags.sorted()) { string(it) }
+        stream.map(b.edges.spotted.toSortedMap()) { wid, visible ->
+            string(wid)
+            map(visible.toSortedMap()) { index, ids -> int(index); list(ids.sorted()) { long(it) } }
+        }
+        stream.list(b.edges.pending) { edge ->
+            int(edge.trigger)
+            writeScriptValue(ScriptValue.UnitVal(edge.self))
+            optional(edge.other) { writeScriptValue(ScriptValue.UnitVal(it)) }
         }
     }
 }
@@ -511,26 +514,33 @@ private fun StateReader.readScriptVmAndBusState(
         val lastBornObj = stream.long().also { require(it >= 0L) { "Negative lastSeenBornObjectId: $it" } }
         val occupants = stream.list { list { string() to long() } }
         val departed = stream.list { list { long() } }
-        val dmgFired = stream.list { string() }
         val elimSeen = stream.list { string() }
-        val prevHp = optional {
-            stream.map {
-                val oid = long()
-                val hp = double().also { require(it.isFinite() && it >= 0.0) { "Invalid prevUnitHealth: $it" } }
-                oid to hp
-            }
-        }
-        val pendingDeaths = stream.list {
-            AliveUnitDeathSnapshot(
-                worldId = string(),
-                unitId = string(),
-                objectId = long(),
-                ownerPlayerId = string(),
-                typeId = string(),
-                tags = list { string() }.toSet(),
-            )
-        }
         val bus = state.ensureMutableDynamicRules().ensureScriptBusState(program, root)
+        val edges = bus.editEdges()
+        edges.retired.clear()
+        edges.retired.addAll(stream.list { long().also { require(it > 0) } })
+        edges.lastFire.clear()
+        edges.lastFire.putAll(stream.map {
+            val index = int()
+            val t = program.triggers[index]
+            require(t.once || t.cooldownTicks != null || t.belowHpPercent != null)
+            index to map { long() to long().also { require(it >= 0) } }
+        })
+        edges.spotted.clear()
+        edges.spotted.putAll(stream.map {
+            string() to map {
+                val index = int()
+                require(program.triggers[index].kind == TriggerKind.ON_UNIT_SPOTTED)
+                index to list { long() }.toSet()
+            }
+        })
+        fun subject() = (readScriptValue(context) as ScriptValue.UnitVal).handle
+        edges.pending.clear()
+        edges.pending.addAll(stream.list {
+            val index = int()
+            require(index in program.triggers.indices && program.triggers[index].kind.defaultParamType == ScriptType.UNIT)
+            ScriptEdge(index, subject(), optional { subject() })
+        })
         require(occupants.size == bus.watchedRegions.size) {
             "Watched region occupant count mismatch: ${occupants.size} != ${bus.watchedRegions.size}"
         }
@@ -551,16 +561,8 @@ private fun StateReader.readScriptVmAndBusState(
             bus.pendingDepartedObjectIds[ri].clear()
             bus.pendingDepartedObjectIds[ri].addAll(departed[ri])
         }
-        bus.damagedBelowHpFired.clear()
-        bus.damagedBelowHpFired.addAll(dmgFired)
         bus.eliminatedPlayersSeen.clear()
         bus.eliminatedPlayersSeen.addAll(elimSeen)
-        if (prevHp != null && bus.prevUnitHealthByObjId != null) {
-            bus.prevUnitHealthByObjId.clear()
-            bus.prevUnitHealthByObjId.putAll(prevHp)
-        }
-        bus.pendingUnitDeaths.clear()
-        bus.pendingUnitDeaths.addAll(pendingDeaths)
     }
 }
 

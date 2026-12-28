@@ -55,6 +55,21 @@ internal class RwcmdSemanticChecker(
                 locals[trig.paramName] = pType
             }
         }
+        if (trig.otherName != null) {
+            if (!trig.kind.supportsOther || trig.otherName == trig.paramName) {
+                errors.add(ScriptCompileError("invalid-second-binding", "Expected a distinct supported second subject", trig.pos))
+            }
+            locals[trig.otherName] = ScriptType.UNIT
+        }
+        if (trig.unitRef != null && validateObjectRef(trig.unitRef, trig.pos, false, false)?.preplaced != true) {
+            errors.add(ScriptCompileError("expected-unit", "Trigger unit must refer to a preplaced unit", trig.pos))
+        }
+        if (trig.kind.defaultParamType != ScriptType.UNIT && trig.kind != TriggerKind.ON_AREA_CLEAR &&
+            (trig.unitRef != null || trig.tagFilter != null || trig.typeFilter != null ||
+                trig.ownerFilter != null && trig.kind != TriggerKind.ON_PLAYER_ELIMINATED)
+        ) {
+            errors.add(ScriptCompileError("unexpected-unit-filter", "No unit to filter", trig.pos))
+        }
         checkBlock(trig.body, locals)
     }
 
@@ -414,7 +429,7 @@ internal class RwcmdSemanticChecker(
             val recType = checkExpr(expr.receiver, locals) ?: return null
             expr.unitProperty = recType == ScriptType.UNIT
             val map = when (recType) {
-                ScriptType.UNIT -> UNIT_PROP_TYPES
+                ScriptType.UNIT -> SCRIPT_UNIT_PROP_TYPES
                 ScriptType.POINT -> POINT_PROP_TYPES
                 else -> null
             }
@@ -591,18 +606,6 @@ internal class RwcmdSemanticChecker(
             TriggerKind.ON_LEAVE,
             TriggerKind.ON_AREA_HOLD,
             TriggerKind.ON_AREA_CLEAR,
-        )
-        private val UNIT_PROP_TYPES: Map<String, ScriptType> = mapOf(
-            "id" to ScriptType.STRING,
-            "owner" to ScriptType.STRING,
-            "type" to ScriptType.STRING,
-            "world" to ScriptType.STRING,
-            "hp" to ScriptType.FLOAT,
-            "max_hp" to ScriptType.FLOAT,
-            "hp_ratio" to ScriptType.FLOAT,
-            "x" to ScriptType.FLOAT,
-            "y" to ScriptType.FLOAT,
-            "alive" to ScriptType.BOOL,
         )
         private val POINT_PROP_TYPES: Map<String, ScriptType> = mapOf(
             "x" to ScriptType.FLOAT,

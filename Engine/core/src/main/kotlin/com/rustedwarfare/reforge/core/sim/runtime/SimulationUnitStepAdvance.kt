@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.runtime
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.MechKind
 import com.rustedwarfare.reforge.core.content.MovementType
 import com.rustedwarfare.reforge.core.content.TransportProfile
@@ -273,7 +275,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         if (!unit.alive) return
         val parent = context.units[attachment.parentId]?.takeIf { it.alive && it.carriedBy == null && !it.reclaimed } ?: return
         if (parent.deathPending && attachment.slot.number in parent.attachmentOffsets) return
-        UnitAttachments.synchronize(parent, unit, attachment.slot, currentScenario.map)
+        UnitAttachments.synchronize(parent, unit, attachment.slot, currentScenario.map, context.currentStepState)
         context.spatialIndex.relocate(unit)
         if (BuildingWork.isReady(unit)) {
             context.combat.updatePointDefense(unit, step.delta)
@@ -389,7 +391,9 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         val actionHeightBefore = unit.height
         context.combat.updateWeapon(unit, step.delta, hasAnyHostileOnMap = hasMultipleAliveOwners)
         if (unit.definition.nuclearSilo != null) {
+            val ammo = unit.ordnance.ammo
             NuclearOrdnance.advance(unit, step.delta)?.let { work ->
+                context.currentStepState.scriptEdges?.ammunition(context.currentStepState, unit, ammo)
                 context.pendingEvents += Event("unit-action-completed", unit.unitId)
                 if (work.action == OrdnanceAction.LAUNCH) {
                     val id = context.allocateObjectId()
@@ -407,6 +411,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             WeaponEnergy.advance(unit, step.delta)
         }
         if (actionForm.customActions == null) return
+        val ammoBefore = unit.ordnance.ammo
         val queueBeforeAction = context.matchRules.unitActionQueue(unit)
         val actionCompleted = (!factoryWork || factoryActionAtHead) && context.matchRules.withUnitActionQueue(unit) {
             CustomUnitActions.advanceQueue(
@@ -420,8 +425,10 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 context.combat.launchScoutPayload(unit, launch.turretName, target, launch.payloadUnitTypeId)
             }
         }
+        if (actionCompleted) context.currentStepState.scriptEdges?.ammunition(context.currentStepState, unit, ammoBefore)
         if (actionCompleted) context.pendingEvents += Event("unit-action-completed", unit.unitId)
         if (actionForm !== unit.definition) {
+            context.currentStepState.scriptEdges?.upgraded(context.currentStepState, unit, actionForm.techLevel)
             context.spatialIndex.relocate(unit)
             if (unit.factoryExitPhasing) {
                 BuildingOverlapEscape.refreshFactoryExitPhasing(
@@ -484,13 +491,16 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             if (!freezeVerticalPose) {
                 context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight,
-                    Transport.permitsUnload(unit,context.currentStepState,currentScenario))
+                    Transport.permitsUnload(unit,context.currentStepState,currentScenario), context.currentStepState)
             }
             if (unit.definition.attachmentLayout?.generic == true) UnitAttachments.bindCargo(context.currentStepState, unit, currentScenario.map)
             if (passengersBeforeUnload != null) {
                 val current = unit.transportState?.passengerIds.orEmpty()
                 if (current.size < passengersBeforeUnload.size) for (id in passengersBeforeUnload) {
-                    if (id !in current) context.currentStepState.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",context.units[id])
+                    if (id in current) continue
+                    val passenger = context.units[id] ?: continue
+                    context.currentStepState.scriptEdges?.emit(TriggerKind.ON_UNIT_UNLOADED, context.currentStepState, passenger, unit)
+                    context.currentStepState.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",passenger)
                 }
                 relocateUnloadedPassengers(passengersBeforeUnload, current)
             }
@@ -563,6 +573,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 }
             ) {
                 if (beforeAutomatic !== unit.definition) {
+                    context.currentStepState.scriptEdges?.upgraded(context.currentStepState, unit, beforeAutomatic.techLevel)
                     context.spatialIndex.relocate(unit)
                     if (unit.factoryExitPhasing) {
                         BuildingOverlapEscape.refreshFactoryExitPhasing(

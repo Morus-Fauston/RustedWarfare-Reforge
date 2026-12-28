@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.primitives
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MapObjectShape
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -499,7 +500,6 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             val target = state.units[id] ?: continue
             if (target.definition.building != null) hadBuilding = true
             state.releaseUnitSlot(target)
-            state.dynamicRules.currentScriptBusStateOrNull()?.forgetUnitHealth(target.objectId)
             state.movePlanning.cancel(id)
             state.pendingFlowStart.remove(id)
             state.spatialIndex.remove(id)
@@ -656,6 +656,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                 val floor = if (unit.effectiveStats?.traits?.invulnerable == true) minOf(before, 1.0) else 0.0
                 val after = (before + delta).coerceIn(floor, checkNotNull(unit.effectiveStats?.maxHp ?: unit.definition.maximumHealth))
                 unit.health = after
+                context.currentStepState.scriptEdges?.health(context.currentStepState, unit, before)
                 val destroyed = after == 0.0
                 unit.sandboxPreservesPositiveAttachmentHealth = binding != null && after > 0.0 && after < 1.0
                 if (binding == null && destroyed) context.combat.processDeath(unit)

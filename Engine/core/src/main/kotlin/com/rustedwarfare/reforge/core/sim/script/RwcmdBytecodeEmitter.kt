@@ -341,6 +341,7 @@ internal object RwcmdBytecodeEmitter {
                 val entryPc = instructions.size
                 val locals = LocalAllocator()
                 if (t.paramName != null) locals.alloc(t.paramName)
+                if (t.otherName != null) locals.alloc(t.otherName)
                 emitStmts(t.body, locals)
                 emitInstr(BytecodeOp.HALT, pos = t.pos)
 
@@ -364,6 +365,18 @@ internal object RwcmdBytecodeEmitter {
                         typeFilter = t.typeFilter,
                         tagFilter = t.tagFilter,
                         belowHpPercent = t.belowHpPercent,
+                        unitFilter = t.unitRef?.let { raw ->
+                            val ref = checkNotNull(WorldPrimitiveParser.parseObjectRef(raw, requireAtPrefix = true))
+                            val wid = ref.worldId ?: worldCatalog.defaultWorldId
+                            worldCatalog.objectsByWorldId.getValue(wid).single { it.name == ref.objectName }.instanceId(wid)
+                        },
+                        once = t.once,
+                        otherName = t.otherName,
+                        aboveHpPercent = t.aboveHpPercent,
+                        observer = t.observer,
+                        toTech = t.toTech,
+                        count = t.count,
+                        cooldownTicks = t.cooldownTicks,
                         creditsPlayerId = t.creditsPlayerId,
                         creditsThreshold = t.creditsThreshold,
                         signalName = t.signalName,
@@ -437,7 +450,9 @@ internal object RwcmdBytecodeEmitter {
                 "${t.id}:${t.kind.wireName}:${t.modulePath}:${t.entryPc}:${t.localCount}:" +
                     "${t.worldId}:${t.objectRef}:${t.delayTicks}:${t.intervalTicks}:${t.warmupTicks}:" +
                     "${t.ownerFilter}:${t.typeFilter}:${t.tagFilter}:${t.belowHpPercent?.toRawBits()}:" +
-                    "${t.creditsPlayerId}:${t.creditsThreshold}:${t.signalName}:${t.paramName}:${t.paramType?.wireName}",
+                    "${t.creditsPlayerId}:${t.creditsThreshold}:${t.signalName}:${t.paramName}:${t.paramType?.wireName}:" +
+                    "${t.unitFilter}:${t.otherName}:${t.aboveHpPercent?.toRawBits()}:${t.observer}:" +
+                    "${t.toTech}:${t.count}:${t.once}:${t.cooldownTicks}",
             )
         }
         for ((mod, sigs) in exportedSignalsByModule.entries.sortedBy { it.key }) {

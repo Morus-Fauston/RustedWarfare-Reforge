@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.combat
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.sim.*
@@ -71,11 +72,12 @@ internal class ProjectileMutatorAndPushSettlement(private val runtime: StepRunti
         return true
     }
 
-    fun heal(target: MutableUnit, damage: Double): Double {
+    fun heal(target: MutableUnit, damage: Double, sourceId: String?): Double {
         require(damage.isFinite())
         val before = checkNotNull(target.health)
         val after = minOf(checkNotNull(state.slots.maxHp(target)),before-damage)
         target.health = maxOf(before,after)
+        state.scriptEdges?.health(state, target, before, sourceId?.let(state.units::get))
         return before - checkNotNull(target.health)
     }
 
@@ -218,14 +220,22 @@ internal class ProjectileMutatorAndPushSettlement(private val runtime: StepRunti
             }
             "hp" -> if (unit.alive && unit.health != null) {
                 if (delta < 0) combat.applyPrimitiveDamage(unit, -delta, shot.sourceOwnerId, sourceId = shot.sourceUnitId)
-                else unit.health = minOf(checkNotNull(slots.maxHp(unit)), value)
+                else {
+                    val before = checkNotNull(unit.health)
+                    unit.health = minOf(checkNotNull(slots.maxHp(unit)), value)
+                    state.scriptEdges?.health(state, unit, before, state.units[shot.sourceUnitId])
+                }
             }
             "credits" -> state.productionLedger = state.productionLedger?.setModCredits(unit.ownerPlayerId, value)
             "shield" -> unit.shield = value.toFloat().coerceIn(0f,
                 slots.overlay(unit)?.stats?.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
             "energy" -> unit.energy = value.toFloat().coerceIn(0f, unit.energyLimit)
-            "ammo" -> if (unit.usesOrdnance()) unit.ordnance = unit.ordnance.copy(ammo=value.toInt().coerceAtLeast(0))
+            "ammo" -> {
+                val before = state.balance(unit, "ammo").toInt()
+                if (unit.usesOrdnance()) unit.ordnance = unit.ordnance.copy(ammo = value.toInt().coerceAtLeast(0))
                 else slots.edit(unit).progress.ammo = value.coerceAtLeast(0.0)
+                state.scriptEdges?.ammunition(state, unit, before)
+            }
             in unit.definition.customSchema.local -> slots.setLocal(unit, key, value)
             in state.customResources -> state.setGlobal(unit.ownerPlayerId, key, value)
         }

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.tactics
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MaintenanceProfile
@@ -149,6 +150,7 @@ internal class GuardAndUnloadTaskDriver(
         val nextHp = if (authored) curHp + rate.toDouble() * delta else (curHp.toFloat() + rate * delta.toFloat()).toDouble()
         val capHp = if (authored || target.effectiveStats?.maxHp != null) maxHp else maxHp.toFloat().toDouble()
         target.health = minOf(capHp, nextHp)
+        context.currentStepState.scriptEdges?.health(context.currentStepState, target, curHp, worker)
     }
 
     internal fun updateGuardRoute(unit: MutableUnit, input: Scenario, step: Step) {

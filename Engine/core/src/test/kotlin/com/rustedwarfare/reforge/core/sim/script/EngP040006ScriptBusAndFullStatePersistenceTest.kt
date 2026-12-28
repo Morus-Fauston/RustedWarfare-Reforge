@@ -478,6 +478,16 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
                 text world set w_intro @main:spawn_pt "[green]Boot" visibility=always
             }
 
+            every 2t cooldown=5t warmup=6t {
+                health @sub:captain -10
+            }
+            on unit_damaged unit=@sub:captain below_hp=49.5% (u, other) {
+                if u == @sub:captain { set u.var.once += 1 }
+                health @sub:captain +10
+            }
+            on unit_healed unit=@sub:captain above_hp=50% (u) { set u.var.returned += 1 }
+            on unit_damaged unit=@sub:captain cooldown=8t (u) { set u.var.hits += 1 }
+
             on enter @main:gate_a (u) {
                 set state.gate_events = state.gate_events + 1
             }
@@ -622,6 +632,9 @@ class EngP040006ScriptBusAndFullStatePersistenceTest {
             val leader = sub.units.values.single { it.effectiveStats?.displayName == "Captain Lee" }
             assertTrue(ctx.currentStepState.scriptSidecar.hasTag(leader.unitId, "officer"))
             val vars = checkNotNull(sub.slots.overlay(leader)?.variables)
+            assertEquals(ScriptValue.IntVal(1L), vars["returned"])
+            assertEquals(ScriptValue.IntVal(1L), vars["once"])
+            assertEquals(ScriptValue.IntVal(2L), vars["hits"])
             assertEquals(ScriptValue.FloatVal(1.5), vars["copy"])
             assertEquals(ScriptValue.FloatVal(2.5), vars["after"])
             assertEquals(ScriptValue.FloatVal(0.0), vars["missingHp"])

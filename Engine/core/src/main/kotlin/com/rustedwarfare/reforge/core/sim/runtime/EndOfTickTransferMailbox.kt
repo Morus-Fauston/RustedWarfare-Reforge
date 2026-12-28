@@ -344,7 +344,7 @@ internal object EndOfTickTransferMailbox {
             scrubTransferredEntity(c, targetWorldId, resolvedPos)
             val slot = c.attachment?.slot
             if (slot != null) {
-                UnitAttachments.synchronize(members.getValue(checkNotNull(c.attachment).parentId), c, slot)
+                UnitAttachments.synchronize(members.getValue(checkNotNull(c.attachment).parentId), c, slot, world = state)
             }
         }
 

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.runtime
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
@@ -14,6 +15,7 @@ import com.rustedwarfare.reforge.core.sim.combat.*
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.units.*
+import com.rustedwarfare.reforge.core.sim.script.committedSight
 
 internal data class AutomaticKnowledgeCommit(
     val stores: Map<String, PlayerTerrainKnowledge>,
@@ -22,6 +24,7 @@ internal data class AutomaticKnowledgeCommit(
     val visionState: AutomaticVisionState,
     val changedKnowledgePlayers: Set<String> = emptySet(),
     val fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
+    val sightMap: MapDefinition? = null,
 )
 
 internal class BuildingCommit(
@@ -790,6 +793,7 @@ internal class CandidateStep(
                 state.knowledgeStores = it.stores
                 state.automaticVisionSnapshots = it.views
                 state.automaticVisionState = it.visionState
+                state.scriptEdges?.committedSight(state, state, state.activeSubWorldId, it.sightMap)
                 state.fogBuildingGhosts = it.fogBuildingGhosts
                 state.pendingKnowledgeDiscoveries.putAll(it.discoveries)
             }
@@ -812,6 +816,7 @@ internal class CandidateStep(
                 inner.knowledgeStores = commit.stores
                 inner.automaticVisionSnapshots = commit.views
                 inner.automaticVisionState = commit.visionState
+                state.scriptEdges?.committedSight(state, inner, wid, commit.sightMap)
                 inner.fogBuildingGhosts = commit.fogBuildingGhosts
                 inner.pendingKnowledgeDiscoveries.putAll(commit.discoveries)
             }

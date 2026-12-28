@@ -104,9 +104,10 @@ internal object SubWorldLifecycleManager {
         slot.hideTab = destroy || hide
         if (destroy) {
             state.productionLedger = state.productionLedger?.retireStage(slot.state.units.keys)
-            val busState = state.dynamicRules.currentScriptBusStateOrNull()
+            val bus = state.dynamicRules.currentScriptBusStateOrNull()
+            bus?.destroyWorld(id)
             for ((unitId, unit) in slot.state.units) {
-                unit.objectId?.let { busState?.prevUnitHealthByObjId?.remove(it) }
+                unit.objectId?.let { bus?.edges?.retired?.add(it) }
                 state.scriptSidecar.removeUnit(unitId)
                 state.transferHysteresisLocks.remove(unitId)
             }
