@@ -165,7 +165,11 @@ internal object CoreUnitContentReader {
         "effect_1" to AnimationDecalEffectReader.effectsFields + setOf("image", "total_frames", "totalFrames", "life", "scaleFrom", "scaleTo", "alpha", "color",
             "fadeInTime", "fadeOut", "xOffsetRelative", "yOffsetRelative", "xSpeedRelative", "ySpeedRelative",
             "hSpeed", "dirOffset", "attachedToUnit", "drawUnderUnits", "alsoEmitEffects"),
-        "core" to coreFields + setOf("transportUnitsBlockOtherTransports","transportUnitsOnTeamChangeKeepCurrentTeam",
+        "core" to coreFields + setOf("borrowResourcesWhileAlive", "borrowResourcesWhileBuilt",
+            "startEnergyAtZero", "resourceRate", "canReclaimResourcesOnlyWithTags", "canReclaimResourcesNextSearchRange",
+            "resourceReclaimMultiplier", "resourceMaxConcurrentReclaimingThis",
+            "transportUnitsHealBy", "transportUnitsKeepWaypoints", "whileNeutralTransportAnyTeam",
+            "whileNeutralConvertToTransportedTeam", "convertToNeutralIfNotTransporting", "transportUnitsBlockOtherTransports","transportUnitsOnTeamChangeKeepCurrentTeam",
             "nanoRangeForReclaim","nanoRangeForRepair","nanoRangeForReclaimIsMelee",
             "nanoRangeForRepairIsMelee","nanoReclaimSpeed","canRepairUnitsOnlyWithTags","canReclaimUnitsOnlyWithTags",
             "transportUnitsEachUnitAlwaysUsesSingleSlot", "transportUnitsKillOnDeath",
@@ -179,7 +183,8 @@ internal object CoreUnitContentReader {
         "ai" to aiSectionFields,
         "action_1" to actionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys + "addUnitsIntoTransport",
         "hiddenAction_1" to hiddenActionFields + ModActionContentReader.fields + AnimationDecalEffectReader.actionKeys + "addUnitsIntoTransport",
-        "attachment_1" to attachmentFields + setOf("isUnselectable", "isUnselectableAsTarget", "canAttack",
+        "attachment_1" to attachmentFields + setOf("unloadInCurrentPosition","height","isVisible","lockDir",
+            "isUnselectable", "isUnselectableAsTarget", "canAttack",
             "setDrawLayerOnTop", "setDrawLayerOnBottom", "lockLegMovement", "deattachIfWantingToMove",
             "createIncompleteIfParentIs", "showAllActionsFrom", "alwaysAllowedToAttackParentsMainTarget",
             "onlyAttackParentsMainTarget", "onParentTeamChangeKeepCurrentTeam"),
@@ -193,6 +198,10 @@ internal object CoreUnitContentReader {
     )
 
     private val numericFields = setOf(
+        "resourceRate", "resourceReclaimMultiplier", "resourceMaxConcurrentReclaimingThis", "canReclaimResourcesNextSearchRange",
+        "transportUnitsHealBy", "transportUnitsUnloadDelayBetweenEachUnit", "maxTransportingUnits", "height",
+        "attachments_deleteNumUnits", "deleteNumUnitsFromTransport", "forceUnloadTransportNow_onlyOnSlot",
+        "unloadUpToXUnitsFromSource", "convertResource_multiplyAmountBy", "convertResource_maxAmount",
         "armour", "armor", "armourMinDamageToKeep", "armorMinDamageToKeep", "armourIgnoreAmount", "armorIgnoreAmount",
         "pos", "tech", "searchOffsetX", "searchOffsetY", "searchDistance", "minCount", "maxCount",
         "price", "reclaimPrice", "maxHp", "mass", "techLevel", "buildSpeed",
@@ -237,11 +246,15 @@ internal object CoreUnitContentReader {
         "fastVerticalRate", "fineVerticalRate", "verticalAcceleration",
         "buildPriority", "maxEachBase", "maxGlobal", "noneInBaseExtraPriority", "noneGlobalExtraPriority",
         "recommendedInEachBasePriorityIfUnmet", "recommendedInEachBaseNum", "addCredits",
-        "resourceAmount", "resourceAmount_setValue", "refundCredits", "setBuilt", "ammoLimit", "blinkDuration",
+        "resourceAmount_setValue", "refundCredits", "setBuilt", "ammoLimit", "blinkDuration",
         "slotNumber", "attachmentSlot", "attachmentX", "attachmentY",
     ) + MovementCollisionContent.dimensions + MovementCollisionContent.softContactNumericFields + AiHintContent.numericFields
 
     private val booleanFields = setOf(
+        "startEnergyAtZero", "switchToAggressiveTeam", "switchToNeutralTeam", "convertHitToSourceTeam", "lockDir",
+        "transportUnitsKeepWaypoints", "whileNeutralTransportAnyTeam", "whileNeutralConvertToTransportedTeam",
+        "convertToNeutralIfNotTransporting", "forceUnloadTransportNow", "startUnloadingTransport", "disconnectFromParent",
+        "attachments_disconnect", "attachments_unload", "unloadInCurrentPosition",
         "keepAliveWhenParentDies", "canBeAttackedAndDamaged", "rotateWithParent", "resetRotationWhenNotAttacking",
         "prioritizeParentsMainTarget", "addTransportedUnits", "isDrawLayerOnBottom", "excludeIncompleteBuildings", "blocksPlacement",
         "dont_load", "isBio", "isBuilding", "placeOnlyOnResPool", "startShieldAtZero", "shieldDirectional", "directionalShield",

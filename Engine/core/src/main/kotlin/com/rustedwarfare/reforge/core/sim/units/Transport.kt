@@ -6,6 +6,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.navigation.UnitLocomotion
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
 import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.economy.UnitRegistration
@@ -103,7 +104,7 @@ internal object Transport {
                     child.carriedBy = carrier.unitId
                     carrier.transportState = hold.copy(passengerIds = immutable(hold.passengerIds + child.unitId))
                     UnitAttachments.initialize(state, input, child)
-                    UnitAttachments.boarded(state, child.unitId, input.map)
+                    UnitAttachments.boarded(state, child.unitId, input)
                     events += Event("unit-loaded", child.unitId)
                 }
             }
@@ -155,7 +156,7 @@ internal object Transport {
                     val passenger = units.getValue(id)
                     require(seen.add(id) && passenger.carriedBy == carrier.unitId &&
                         (passenger.transportState == null || carrier.definition.transportSettings?.blockCarriers == false) &&
-                        (passenger.ownerPlayerId == carrier.ownerPlayerId || carrier.definition.transportSettings?.keepCargoTeam == true) &&
+                        (passenger.ownerPlayerId == carrier.ownerPlayerId || keepOwner(carrier)) &&
                         passenger.definition.transportSlots >= 0)
                     if (passenger.transportState != null) nested = true
                     slots += space(carrier, passenger)
@@ -307,7 +308,8 @@ internal object Transport {
                 else {
                     val negativeSide = state.passengerIds.size % 2 == 0
                     val heading = ScreenPlane.normalize(if (nautilus) unit.heading else unit.heading - 180.0)
-                    val point = landingPoint(unit, passenger, map, negativeSide) { candidate ->
+                    val point = if (passenger.attachment?.slot?.policy?.unloadHere == true) passenger.position
+                    else landingPoint(unit, passenger, map, negativeSide) { candidate ->
                         UnitAttachments.containsAdjustedSlots(units, passenger, map, candidate, heading)
                     }
                     if (point == null) events += Event("unload-blocked", unit.unitId)
@@ -319,36 +321,38 @@ internal object Transport {
                         passenger.nativeTransportPlacement = !MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                             map.heightTiles.toDouble() * map.tileHeight, point, passenger.definition.radius)
                         passenger.heading = heading
-                        if (nautilus) passenger.height = unit.height
+                        if (nautilus || passenger.attachment?.slot?.policy?.transported == true) passenger.height = unit.height
                         UnitAttachments.synchronizeAdjustedChildren(units, passenger)
                         passenger.transportExit = TransportExitObservation(unit.unitId, 45f)
                         passenger.attackCommand = null
                         passenger.clearWeaponTargets()
                         passenger.cancelRoute()
-                        val target = if (nautilus) {
-                            val angle = unit.heading.toFloat() - 90f + if (negativeSide) -7f else 7f
-                            Position((point.x.toFloat() + GroundMath.cos(angle) * 110f).toDouble(),
-                                (point.y.toFloat() + GroundMath.sin(angle) * 110f).toDouble())
-                        } else if (unit.definition.transport == TransportProfile.NATIVE_DROPSHIP) {
-                            val angle = unit.heading.toFloat() - 90f
-                            Position((unit.position.x.toFloat() + GroundMath.cos(angle) * -66f).toDouble(),
-                                (unit.position.y.toFloat() + GroundMath.sin(angle) * -66f).toDouble())
-                        } else {
-                            val angle = passenger.heading.toFloat() - 90f + if (negativeSide) -9f else 9f
-                            Position((point.x.toFloat() + GroundMath.cos(angle) * 70f).toDouble(),
-                                (point.y.toFloat() + GroundMath.sin(angle) * 70f).toDouble())
+                        if (unit.definition.transportSettings?.keepWaypoints != true || passenger.tasks.isEmpty()) {
+                            val target = if (nautilus) {
+                                val angle = unit.heading.toFloat() - 90f + if (negativeSide) -7f else 7f
+                                Position((point.x.toFloat() + GroundMath.cos(angle) * 110f).toDouble(),
+                                    (point.y.toFloat() + GroundMath.sin(angle) * 110f).toDouble())
+                            } else if (unit.definition.transport == TransportProfile.NATIVE_DROPSHIP) {
+                                val angle = unit.heading.toFloat() - 90f
+                                Position((unit.position.x.toFloat() + GroundMath.cos(angle) * -66f).toDouble(),
+                                    (unit.position.y.toFloat() + GroundMath.sin(angle) * -66f).toDouble())
+                            } else {
+                                val angle = passenger.heading.toFloat() - 90f + if (negativeSide) -9f else 9f
+                                Position((point.x.toFloat() + GroundMath.cos(angle) * 70f).toDouble(),
+                                    (point.y.toFloat() + GroundMath.sin(angle) * 70f).toDouble())
+                            }
+                            val exitActionId = "transport-exit:${unit.unitId}:${passenger.unitId}"
+                            passenger.taskQueue = UnitTaskQueue().append(UnitTask(UnitTaskKind.MOVE, exitActionId, target))
+                            passenger.updateNavigation {
+                                it.bindCommandTarget(
+                                    target = target,
+                                    originMoveId = exitActionId,
+                                    originAtStep = null,
+                                    contract = MotionContract.pointMove(target),
+                                )
+                            }
+                            passenger.adoptRoute(listOf(target), target, -1L)
                         }
-                        val exitActionId = "transport-exit:${unit.unitId}:${passenger.unitId}"
-                        passenger.taskQueue = UnitTaskQueue().append(UnitTask(UnitTaskKind.MOVE, exitActionId, target))
-                        passenger.updateNavigation {
-                            it.bindCommandTarget(
-                                target = target,
-                                originMoveId = exitActionId,
-                                originAtStep = null,
-                                contract = MotionContract.pointMove(target),
-                            )
-                        }
-                        passenger.adoptRoute(listOf(target), target, -1L)
                         if (state.passengerIds.isEmpty()) state = state.copy(unloading = false)
                         events += Event("unit-unloaded", passenger.unitId)
                     }
@@ -409,6 +413,39 @@ internal object Transport {
         }
     }
 
+    fun beginUnloading(carrier: MutableUnit) {
+        val cargo = carrier.transportState ?: return
+        if (!cargo.unloading && cargo.passengerIds.isNotEmpty())
+            carrier.transportState = cargo.copy(unloading = true, unloadRemaining = unloadTicks(carrier))
+    }
+
+    fun releaseNow(state: StepState, carrier: MutableUnit, passenger: MutableUnit, map: MapDefinition,
+                   at: Position? = null, discard: Boolean = false): Boolean {
+        val point = when {
+            discard || passenger.attachment?.slot?.policy?.unloadHere == true && at == null -> passenger.position
+            at != null -> UnitAttachments.bounded(at,passenger.definition,map)
+            else -> landingPoint(carrier,passenger,map,(carrier.transportState?.passengerIds?.size ?: 0) % 2 == 0) {
+                UnitAttachments.containsAdjustedSlots(state.units,passenger,map,it,carrier.heading)
+            } ?: return false
+        }
+        val carried = passenger.carriedBy == carrier.unitId
+        if (passenger.attachment != null) UnitAttachments.disconnect(state, passenger)
+        if (carried) {
+            val manifest = checkNotNull(carrier.transportState)
+            val ids = manifest.passengerIds - passenger.unitId
+            carrier.transportState = manifest.copy(passengerIds = immutable(ids), unloading = manifest.unloading && ids.isNotEmpty())
+            passenger.carriedBy = null
+            passenger.transportExit = TransportExitObservation(carrier.unitId,45f)
+        }
+        passenger.position = point
+        passenger.nativeTransportPlacement = true
+        state.hasVisibilityMetadataUnits = true
+        UnitAttachments.synchronizeAdjustedChildren(state.units,passenger)
+        state.spatialIndex.relocate(passenger)
+        if (!discard) state.pendingEvents += Event("unit-unloaded",passenger.unitId)
+        return true
+    }
+
     private fun landingPoint(carrier: MutableUnit, passenger: MutableUnit, map: MapDefinition, negativeSide: Boolean,
                              acceptsPosition: (Position) -> Boolean): Position? {
         val rear = carrier.heading.toFloat() - 270f
@@ -454,6 +491,8 @@ internal object Transport {
     ): SimulationError? {
         val carrier = if (action.direction == LoadDirection.INTO) target else actor
         val passenger = if (action.direction == LoadDirection.INTO) actor else target
+        if (action.direction != LoadDirection.INTO && carrier.ownerPlayerId != passenger.ownerPlayerId)
+            return SimulationError("invalid-passenger", "Carrier cannot take foreign passengers")
         return admission(carrier, passenger, units, checkRuntimeState = !queued)
     }
 
@@ -476,6 +515,8 @@ internal object Transport {
         val carrier = if (into) target else actor
         val passenger = if (into) actor else target
         val failure = if (carrier == null || passenger == null) SimulationError("target-unavailable", "Loading target is not available")
+            else if (!into && carrier.ownerPlayerId != passenger.ownerPlayerId)
+                SimulationError("invalid-passenger", "Carrier cannot take foreign passengers")
             else admission(carrier, passenger, units)
         if (failure != null) {
             finishOrder(actor)
@@ -535,6 +576,29 @@ internal object Transport {
         actor.cancelRoute(clearRequested = true)
     }
 
+    private fun openCarrier(unit: MutableUnit) = unit.definition.transportSettings?.neutralAny == true &&
+        NeutralSeats.isPassive(unit.ownerPlayerId)
+
+    fun keepOwner(unit: MutableUnit) = unit.definition.transportSettings?.keepCargoTeam == true || openCarrier(unit)
+
+    fun settleCarriers(state: StepState, input: Scenario, delta: Double) {
+        if (input.unitDefinitions.values.none { it.transportSettings?.let { cfg -> cfg.revert || cfg.heal > 0 } == true }) return
+        for (unit in state.units.values) {
+            val cfg = unit.definition.transportSettings ?: continue
+            val cargo = unit.transportState ?: continue
+            if (!unit.alive || unit.reclaimed) continue
+            if (cfg.revert && unit.carriedBy == null && unit.attachment == null && cargo.passengerIds.isEmpty() && !NeutralSeats.isPassive(unit.ownerPlayerId))
+                NeutralSeats.applyOwnerChangeInState(state,state,unit,NeutralSeats.PASSIVE_ID,input.players,input,true)
+            if (cfg.heal <= 0) continue
+            for (id in cargo.passengerIds) {
+                val passenger = state.units[id]?.takeIf { it.alive && !it.deathPending } ?: continue
+                val hp = passenger.health ?: continue
+                val max = state.slots.maxHp(passenger) ?: continue
+                if (hp < max) passenger.health = minOf(max, hp + cfg.heal * delta)
+            }
+        }
+    }
+
     private fun admission(
         carrier: MutableUnit,
         passenger: MutableUnit,
@@ -550,7 +614,7 @@ internal object Transport {
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
             carrier.carriedBy != null || passenger.carriedBy != null || passenger.attachment != null || carrier === passenger ||
-            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null && settings?.blockCarriers != false ||
+            carrier.ownerPlayerId != passenger.ownerPlayerId && !openCarrier(carrier) || passenger.transportState != null && settings?.blockCarriers != false ||
             passenger.definition.building != null ||
             (if (settings?.native == true) !eligible(settings, passenger.definition)
                 else if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement

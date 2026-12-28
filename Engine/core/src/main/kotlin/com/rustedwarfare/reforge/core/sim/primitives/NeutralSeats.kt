@@ -6,6 +6,9 @@ import com.rustedwarfare.reforge.core.sim.Player
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
+import com.rustedwarfare.reforge.core.sim.runtime.SearchForkStateScrubber
+import com.rustedwarfare.reforge.core.sim.runtime.returnResources
+import com.rustedwarfare.reforge.core.sim.runtime.reserveResources
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 import com.rustedwarfare.reforge.core.sim.tactics.UnitTaskQueue
 
@@ -148,8 +151,19 @@ object NeutralSeats {
         val canonicalOwner = normalizeOwnerId(newOwnerId)
         if (unit.definition.rules?.stay == true && !isAnyNeutral(canonicalOwner)) return
         val oldOwner = unit.ownerPlayerId
+        fun transfer(subject: MutableUnit) {
+            val ledger = outerState.productionLedger ?: return
+            val replacement = scenario?.takeIf { subject.alive && !subject.reclaimed }
+                ?.let { SearchForkStateScrubber.buildFactorySpecIfNeeded(subject,it) }
+            outerState.productionLedger = ledger.transferFactory(subject.unitId,replacement)
+        }
         val newTeam = resolveTeamId(canonicalOwner, players)
+        if (oldOwner != canonicalOwner) {
+            if (scenario != null) unitState.modBus?.revokeOrders(unitState,scenario,unit)
+            unitState.returnResources(unit)
+        }
         unit.ownerPlayerId = canonicalOwner
+        if (oldOwner != canonicalOwner) unitState.reserveResources(unit)
         unit.ownerTeamId = newTeam
         unit.ownerTeamResolved = true
         unitState.slots.updatePlayerIndex(unit, players)
@@ -186,7 +200,13 @@ object NeutralSeats {
                     val child = unitState.units[id] ?: return
                     if (child.attachment?.keptOwner != null || !visited.add(id)) return
                     val changed = child.ownerPlayerId != canonicalOwner
+                    if (changed) {
+                        if (scenario != null) unitState.modBus?.revokeOrders(unitState,scenario,child)
+                        unitState.returnResources(child)
+                    }
                     child.ownerPlayerId = canonicalOwner
+                    if (changed) unitState.reserveResources(child)
+                    if (changed) transfer(child)
                     child.ownerTeamId = newTeam
                     child.ownerTeamResolved = true
                     unitState.slots.updatePlayerIndex(child, players)
@@ -212,7 +232,13 @@ object NeutralSeats {
         // Scrub weapon/attack locks from other units in the same sub-world that are no longer hostile.
         if (oldOwner != canonicalOwner) {
             for (other in unitState.units.values) {
-                if (other === unit || !other.alive) continue
+                if (other === unit) continue
+                val producer = other.productionOrigin?.producerId?.let(unitState.units::get)
+                if (producer != null && producer.ownerPlayerId != other.ownerPlayerId) {
+                    other.clearOriginsForFork(clearProduction=true,clearScout=false)
+                    other.birthRemaining = 0f
+                }
+                if (!other.alive) continue
                 val becameFriendly = other.ownerPlayerId == canonicalOwner ||
                     (newTeam != null && other.ownerTeamId == newTeam)
                 if (!becameFriendly) continue
@@ -231,13 +257,7 @@ object NeutralSeats {
         if (unit.alive && !unit.reclaimed && unit.carriedBy == null) {
             unitState.spatialIndex.relocate(unit)
         }
-        // Destroy stale factory queue if a production building switched owners.
-        if (oldOwner != canonicalOwner) {
-            val ledger = outerState.productionLedger
-            if (ledger != null && ledger.isActive(unit.unitId)) {
-                outerState.productionLedger = ledger.destroyFactory(unit.unitId)
-            }
-        }
+        if (oldOwner != canonicalOwner) transfer(unit)
         // Ensure scenario reference is retained for future extension without unused-parameter warnings.
         if (scenario != null && unit.alive && unit.definition.building != null) {
             unitState.buildingTerrain?.let { prev ->

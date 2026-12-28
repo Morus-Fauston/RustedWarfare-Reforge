@@ -255,6 +255,33 @@ internal object ContentSetValidator {
         reason: String = "",
     ): Nothing = throw ContentReadException(ContentError(code, path.toString(), section, field, ref, reason))
 
+    private fun validateTransportLoads(
+        unit: UnitDefinition,
+        units: Map<String, UnitDefinition>,
+        bad: (String, String, String) -> Unit,
+    ) {
+        unit.transportSettings?.cargo?.values?.forEach { loads ->
+            for (load in loads) if (units[load.name]?.let { it.building == null &&
+                    (it.transport == null || unit.transportSettings?.blockCarriers == false) } != true)
+                bad(load.name, "addUnitsIntoTransport", "Unknown or invalid cargo")
+        }
+    }
+
+    private fun validateMountChange(unit: UnitDefinition, change: MountChange, units: Map<String,UnitDefinition>,
+                                    declaredGlobals: Set<String>, bad: (String,String,String) -> Unit) {
+        val slots = unit.attachmentLayout?.slots.orEmpty()
+        for (name in change.slots) if (slots.none { it.policy?.name.equals(name,true) })
+            bad(name,"attachments_onlyOnSlots","Unknown attachment slot")
+        for (add in change.add) {
+            val child = units[add.type]
+            if (child == null || child.maximumHealth == null || child.attachmentModule != null || child.building != null)
+                bad(add.type,"attachments_addNewUnits","Invalid attachment type")
+            else for (key in add.resources.keys) if (key !in child.customSchema.local && key !in declaredGlobals &&
+                key !in setOf("credits","ammo","energy","hp","shield"))
+                bad(key,"attachments_addNewUnits","Unknown resource")
+        }
+    }
+
     /**
      * Validates cross-unit closure for a composed content pack table and returns an unforgeable
      * [SealedUnitDefinitionMap] snapshot.
@@ -300,14 +327,11 @@ internal object ContentSetValidator {
                 if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
                     bad(name, field, "Unknown turret")
             }
-            unit.transportSettings?.cargo?.values?.forEach { loads ->
-                for (load in loads) if (units[load.name]?.let { it.building == null &&
-                        (it.transport == null || unit.transportSettings?.blockCarriers == false) } != true)
-                    bad(load.name, "addUnitsIntoTransport", "Unknown or invalid cargo")
-            }
+            validateTransportLoads(unit, units, ::bad)
             unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }
             unit.rules?.deathSpawns?.forEach { if (it.type !in units) bad(it.type, "unitsSpawnedOnDeath", "Unknown spawn type") }
             unit.modActions?.actions?.values?.forEach { action ->
+                action.mounts?.let { validateMountChange(unit,it,units,declaredGlobals.keys,::bad) }
                 action.temporary?.let { if (it !in units) bad(it, "whenBuilding_temporarilyConvertTo", "Unknown form") }
                 action.fire?.let { fire ->
                     turret(fire.turret, "fireTurretXAtGround")

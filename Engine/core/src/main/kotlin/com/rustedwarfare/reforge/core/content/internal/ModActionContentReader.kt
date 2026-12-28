@@ -3,7 +3,13 @@ package com.rustedwarfare.reforge.core.content.internal
 import com.rustedwarfare.reforge.core.content.*
 
 internal object ModActionContentReader {
-    val fields = setOf("setBodyRotation", "setHeight", "highPriorityQueue", "setResourcesWithLogic", "addResourcesWithLogic", "resetCustomTimer", "addEnergy",
+    private val mountKeys = setOf("attachments_onlyOnSlots","attachments_addNewUnits","attachments_deleteNumUnits",
+        "attachments_disconnect","attachments_unload","disconnectFromParent","forceUnloadTransportNow",
+        "forceUnloadTransportNow_onlyOnSlot","startUnloadingTransport","deleteNumUnitsFromTransport",
+        "deleteNumUnitsFromTransport_onlyWithTags")
+    val fields = mountKeys + setOf("resourceAmount", "resourceAmount_setValue", "addResourcesScaledByAIHandicaps",
+        "streamingCost", "convertResource_from", "convertResource_to", "convertResource_multiplyAmountBy", "convertResource_maxAmount",
+        "setBodyRotation", "setHeight", "highPriorityQueue", "setResourcesWithLogic", "addResourcesWithLogic", "resetCustomTimer", "addEnergy",
         "takeResources", "takeResources_includeUnitsWithinRange", "takeResources_includeUnitsWithinRange_team",
         "takeResources_excludeUnitsWithoutTags", "takeResources_includeReference", "takeResources_maxUnits",
         "takeResources_triggerActionForEach", "takeResources_searchOnly", "takeResources_saveFirstUnitToCustomTarget1",
@@ -11,7 +17,7 @@ internal object ModActionContentReader {
         "takeResources_discardCollected", "takeResources_keepResourcesOnTarget", "takeResources_excludeUnitsWithoutAllResources",
         "takeResources_directTransferStoppingAtZero", "takeResources_excludeUnitsWithTheseResources",
         "takeResources_excludeUnitsWithoutCustomTarget1EqualTo", "takeResources_triggerActionIfAnyCollected",
-        "takeResources_triggerActionIfNoneCollected", "alsoTriggerOrQueueActionConditional", "teleportTo", "switchToTeam",
+        "takeResources_triggerActionIfNoneCollected", "alsoTriggerOrQueueActionConditional", "teleportTo", "switchToTeam", "switchToAggressiveTeam", "switchToNeutralTeam",
         "whenBuilding_temporarilyConvertTo", "onlyOneUnitAtATime", "isLockedAlt", "isLockedAlt2", "isLockedMessage",
         "isLockedAltMessage", "isLockedAlt2Message", "addWaypoint_maxTime", "addWaypoint_target_nearestUnit_tagged",
         "addWaypoint_target_nearestUnit_team", "addWaypoint_target_nearestUnit_maxRange", "addWaypoint_position_fromReference",
@@ -39,7 +45,7 @@ internal object ModActionContentReader {
         val core = values["core"].orEmpty()
         val defaults = core.keys.any { it == "autoTriggerCheckRate" || it == "autoTriggerCooldownTime" }
         val dynamic = sections.filterValues { row ->
-            row.keys.any { it in fields && it !in legacy } ||
+            row.keys.any { it in fields && it !in legacy } || "resourceAmount_setValue" in row && "convertTo" !in row ||
                 defaults && "autoTrigger" in row ||
                 native && ("isVisible" in row || "isActive" in row || "highPriorityQueue" in row || "takeResources" in row || "fireTurretXAtGround" in row || "autoTrigger" in row || "addResources" in row || "convertTo" in row || "sendMessageTo" in row) &&
                 row.keys.all { it in fields }
@@ -66,7 +72,7 @@ internal object ModActionContentReader {
         return result
     }
 
-    private val legacy = setOf("highPriorityQueue", "takeResources", "takeResources_includeParent", "takeResources_discardCollected",
+    private val legacy = setOf("resourceAmount_setValue", "highPriorityQueue", "takeResources", "takeResources_includeParent", "takeResources_discardCollected",
         "fireTurretXAtGround", "fireTurretXAtGround_withProjectile",
         "fireTurretXAtGround_onlyOverPassableTileOf", "text", "description", "autoTrigger", "convertTo", "addResources", "price", "buildSpeed",
         "isVisible", "isActive", "isLocked", "sendMessageTo", "sendMessageWithTags", "sendMessageWithData",
@@ -112,6 +118,12 @@ internal object ModActionContentReader {
             require(type == null || type == parsed.type) { "Expected $type" }
             return parsed
         }
+        private fun teamChange(): LogicNode? = listOfNotNull(
+            expr("switchToTeam", LogicType.NUMBER),
+            if (flag("switchToAggressiveTeam")) node("-2", LogicType.NUMBER) else null,
+            if (flag("switchToNeutralTeam")) node("-1", LogicType.NUMBER) else null,
+        ).also { require(it.size <= 1) }.singleOrNull()
+
         fun expr(key: String, type: LogicType = LogicType.BOOLEAN) = get(key)?.let { node(it, type) }
         fun assignments(key: String) = items(key).map {
             val (name, op, raw) = requireNotNull(assignment.matchEntire(it)).destructured
@@ -157,7 +169,7 @@ internal object ModActionContentReader {
             flag("autoTriggerCooldownTime_allowDangerousHighCPU")
             val memory = assignments("updateUnitMemory")
             require(memory.isNotEmpty() || "updateUnitMemoryRate" !in row)
-            val custom = native || "generation_active" in row || "generation_free" in row ||
+            val custom = native || "resourceRate" in row || "generation_active" in row || "generation_free" in row ||
                 get("generation_resources")?.removePrefix("credits=")?.toDoubleOrNull() == null && "generation_resources" in row
             val generation = if (custom) changes("generation_resources") + changes("generation_credits") else emptyList()
             val delay = if (custom) get("generation_delay")?.ticks() ?: 40.0 else 40.0
@@ -176,7 +188,39 @@ internal object ModActionContentReader {
                 flag("ignoreInUnitCapCalculation"), flag("isUnrepairableUnit"), flag("canNotBeGivenOrdersByPlayer"),
                 tags("canOnlyBeAttackedByUnitsWithTags"), neutral || aggressive, flag("stayNeutral"), flag("isBug"),
                 flag("explodeOnDeath", true), spawns,
-                get("fireTurretXAtSelfOnDeath")?.takeUnless { it.equals("NONE", true) }, aggressive)
+                get("fireTurretXAtSelfOnDeath")?.takeUnless { it.equals("NONE", true) }, aggressive, balances())
+        }
+
+        private fun balances(): BalanceRules {
+            fun held(key: String) = resources(key).also { entries ->
+                require(entries.keys.all { it == "credits" || it in schema.local || it in schema.global })
+            }
+            fun positive(key: String, default: Double) = get(key)?.finite()?.also { require(it in 0.0..1e12) } ?: default
+            val count = get("resourceMaxConcurrentReclaimingThis")?.toInt()?.also { require(it > 0) }
+            return BalanceRules(held("borrowResourcesWhileAlive"),held("borrowResourcesWhileBuilt"),flag("startEnergyAtZero"),
+                positive("resourceRate",1.0),tags("canReclaimResourcesOnlyWithTags"),
+                positive("canReclaimResourcesNextSearchRange",0.0),positive("resourceReclaimMultiplier",1.0),count ?: Int.MAX_VALUE)
+        }
+
+        private fun resourceName(key: String) = requireNotNull(get(key)).also {
+            require(it in standardResources || it in schema.local || it in schema.global) { "Unknown resource $it" }
+        }
+
+        private fun amount(): List<ModAssignment> {
+            if ("resourceAmount" !in row && "resourceAmount_setValue" !in row) return emptyList()
+            val resource = resourceName("resourceAmount")
+            val value = requireNotNull(get("resourceAmount_setValue")).finite()
+            return listOf(ModAssignment(resource,"=",LogicNode.Constant(LogicType.NUMBER,value)))
+        }
+
+        private fun exchange(): ResourceExchange? {
+            if (row.keys.none { it.startsWith("convertResource_") }) return null
+            val from = resourceName("convertResource_from")
+            val to = resourceName("convertResource_to")
+            val scale = get("convertResource_multiplyAmountBy")?.finite() ?: 1.0
+            val limit = get("convertResource_maxAmount")?.finite() ?: Double.MAX_VALUE
+            require(from != to && limit >= 0 && scale >= 0)
+            return ResourceExchange(from,to,scale,limit)
         }
 
         fun take(): ModTake? {
@@ -263,6 +307,38 @@ internal object ModActionContentReader {
             return ModWaypoint(kind, target, offset.firstOrNull()?.finite() ?: 0.0, offset.lastOrNull()?.finite() ?: 0.0,
                 relative, flag("addWaypoint_prepend"), point, random, get("addWaypoint_maxTime")?.ticks()?.also { require(it >= 0.0) })
         }
+        private fun mounts(): MountChange? {
+            if (row.keys.none { it in mountKeys }) return null
+            fun count(key: String) = get(key)?.toInt()?.also { require(it >= 0) } ?: 0
+            fun enabled(key: String) = get(key)?.let {
+                when (it.lowercase()) {
+                    "1", "true" -> true
+                    "0", "false" -> false
+                    else -> throw IllegalArgumentException("Invalid boolean $key")
+                }
+            } ?: false
+            val selected = tags("attachments_onlyOnSlots")
+            val additions = get("attachments_addNewUnits")?.let { split(it,true) }.orEmpty().map { value ->
+                val (kind,args) = descriptor(value)
+                val type = kind.substringBefore('*').trim()
+                val qty = kind.substringAfter('*',"1").trim().toInt()
+                require(type.isNotEmpty() && qty in 1..10000 && args.keys.all { it == "addResources" })
+                val resources = args["addResources"]?.let { text ->
+                    val pair = text.split('=', ':',limit=2)
+                    require(pair.size == 2 && pair[0].isNotBlank())
+                    mapOf(pair[0].trim() to pair[1].trim().finite())
+                }.orEmpty()
+                MountAddition(type,qty,resources)
+            }
+            val force = enabled("forceUnloadTransportNow")
+            require("deleteNumUnitsFromTransport_onlyWithTags" !in row || "deleteNumUnitsFromTransport" in row)
+            val slot = get("forceUnloadTransportNow_onlyOnSlot")?.takeUnless { it == "IGNORE" }?.toInt()
+            require(slot == null || force && slot >= 0)
+            return MountChange(selected,additions,count("attachments_deleteNumUnits"),enabled("attachments_disconnect"),
+                enabled("attachments_unload"),enabled("disconnectFromParent"),force,slot,enabled("startUnloadingTransport"),
+                count("deleteNumUnitsFromTransport"),tags("deleteNumUnitsFromTransport_onlyWithTags"))
+        }
+
         fun parse(name: String, hidden: Boolean): ModAction {
             val rate = when (get("autoTriggerCheckRate")) {
                 null, "everyFrame" -> 1
@@ -295,12 +371,14 @@ internal object ModActionContentReader {
                 (items("spawnUnits") + items("produceUnits")).map(::spawn), waypoint(), flag("clearAllWaypoints"),
                 flag("clearActiveWaypoint"), flag("deleteSelf"), get("convertTo"), flag("convertTo_keepCurrentTags", true),
                 keep, flag("canPlayerCancel", true), flag("allowMultipleInQueue", true),
-                changes("setResourcesWithLogic", true), changes("addResourcesWithLogic", true) +
+                amount() + changes("setResourcesWithLogic", true), changes("addResourcesWithLogic", true) +
                     get("addEnergy")?.let { listOf(ModAssignment("energy", "=", node(it, LogicType.NUMBER))) }.orEmpty(),
                 take(), expr("resetCustomTimer"), flag("onlyOneUnitAtATime"), get("whenBuilding_temporarilyConvertTo"),
                 locks(), expr("alsoTriggerOrQueueActionConditional"), expr("teleportTo", LogicType.UNIT),
-                expr("switchToTeam", LogicType.NUMBER), fire(), get("text"),
-                expr("setBodyRotation",LogicType.NUMBER), expr("setHeight",LogicType.NUMBER), flag("highPriorityQueue"))
+                teamChange(), fire(), get("text"),
+                expr("setBodyRotation",LogicType.NUMBER), expr("setHeight",LogicType.NUMBER), flag("highPriorityQueue"),mounts(),
+                resources("streamingCost").also { cost -> require(cost.values.all { it >= 0 }) },
+                changes("addResourcesScaledByAIHandicaps"), exchange())
         }
     }
 

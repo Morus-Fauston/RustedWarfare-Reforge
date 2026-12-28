@@ -811,7 +811,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         stepState.pendingFlowStart.remove(unit.unitId)
         change.boardedUnitId?.let { id ->
             cancelBoardedMove(id)
-            UnitAttachments.boarded(stepState, id, checkNotNull(context.currentScenario).map)
+            UnitAttachments.boarded(stepState, id, checkNotNull(context.currentScenario))
         }
         return ActionResult.Accepted(action.actionId, listOfNotNull(change.event))
     }
@@ -879,9 +879,9 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                     return reject(action, "construction-already-complete", "Completed buildings cannot cancel construction")
                 val change = context.buildingWork.cancelSite(unit, context.units, currentScenario, context.productionLedger, context.ordinaryUpgrades)
                     ?: return reject(action, "cannot-cancel-construction", "Building construction cannot be cancelled")
-                context.currentStepState.slots.release(unit)
-                context.currentStepState.hasVisibilityMetadataUnits = true
                 context.productionLedger = change.ledger
+                context.currentStepState.releaseUnitSlot(unit)
+                context.currentStepState.hasVisibilityMetadataUnits = true
                 context.ordinaryUpgrades = change.upgrades
                 val cargoIds = unit.transportState?.passengerIds
                 Transport.onRemoved(unit, context.units, currentScenario.map)

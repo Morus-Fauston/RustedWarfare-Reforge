@@ -17,8 +17,16 @@ internal data class ModRules(
     val attackers: Set<String> = emptySet(), val neutral: Boolean = false, val stay: Boolean = false,
     val bug: Boolean = false, val explode: Boolean = true, val deathSpawns: List<ModSpawn> = emptyList(),
     val deathTurret: String? = null, val aggressive: Boolean = false,
+    val balances: BalanceRules = BalanceRules(),
 )
 internal val UnitDefinition.rules get() = modActions?.rules
+
+internal data class BalanceRules(
+    val alive: Map<String,Double> = emptyMap(), val built: Map<String,Double> = emptyMap(),
+    val emptyEnergy: Boolean = false, val rate: Double = 1.0, val salvageTags: Set<String> = emptySet(),
+    val nextRange: Double = 0.0, val multiplier: Double = 1.0, val concurrent: Int = Int.MAX_VALUE,
+)
+internal data class ResourceExchange(val from: String, val to: String, val scale: Double, val limit: Double)
 
 internal data class ModTake(
     val items: Map<String, Double>, val radius: Double?, val team: String, val tags: Set<String>,
@@ -41,6 +49,11 @@ internal data class ModSpawn(val type: String, val count: Int, val chance: Doubl
 internal data class ModWaypoint(val kind: String, val target: LogicNode?, val x: Double, val y: Double,
     val relative: Boolean, val prepend: Boolean, val usePoint: Boolean,
     val random: Boolean = false, val maxTime: Double? = null)
+internal data class MountAddition(val type: String, val count: Int, val resources: Map<String,Double>)
+internal data class MountChange(val slots: Set<String>, val add: List<MountAddition>, val delete: Int,
+    val disconnect: Boolean, val unload: Boolean, val detach: Boolean, val force: Boolean, val cargoSlot: Int?,
+    val start: Boolean, val discard: Int, val tags: Set<String>)
+
 internal class ModAction(
     val name: String, val hidden: Boolean, val trigger: LogicNode?, val rate: Int, val cooldown: Double,
     val events: List<ModEventFilter>, val condition: LogicNode?, val active: LogicNode?, val locked: LogicNode?,
@@ -54,8 +67,9 @@ internal class ModAction(
     val set: List<ModAssignment>, val addLogic: List<ModAssignment>, val take: ModTake?, val timer: LogicNode?,
     val exclusive: Boolean, val temporary: String?, val locks: List<ModLock>, val chainGate: LogicNode?,
     val teleport: LogicNode?, val team: LogicNode?, val fire: ModFire?, val title: String?,
-    val rotation: LogicNode?, val height: LogicNode?, val priority: Boolean,
-
+    val rotation: LogicNode?, val height: LogicNode?, val priority: Boolean, val mounts: MountChange? = null,
+    val stream: Map<String,Double> = emptyMap(), val scaled: List<ModAssignment> = emptyList(),
+    val exchange: ResourceExchange? = null,
 )
 
 /** Field-validation view only. Reuse the conversion-family walk for both declaration formats.

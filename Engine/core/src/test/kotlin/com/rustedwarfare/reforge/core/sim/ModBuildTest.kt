@@ -13,8 +13,11 @@ class ModBuildTest {
         1.0, "", "-", null, 0.0, 100.0, 8.0)
     private val schema = CustomUnitSchema(mapOf("fuel" to resource), mapOf("ore" to resource.copy(name = "ore")),
         tags = setOf("power"))
+    private var reward = false
+    private var debt = false
     private fun option(id: String) = BuildOption(id, 1.0, 1, false, mapOf("credits" to 30.0, "ore" to 2.0, "fuel" to 3.0),
-        LogicBoolean.compile("if self.hp > 10", schema), LogicBoolean.compile("if self.hp < 30", schema), "Low HP")
+        LogicBoolean.compile("if self.hp > 10", schema), LogicBoolean.compile("if self.hp < 30", schema), "Low HP",
+        reward=if (reward) mapOf("ore" to 4.0,"fuel" to 1.0) else emptyMap())
     private fun rule(tag: String, group: String?, team: String = "own", min: Int = 1, max: Int = 1) =
         PlacementRuleDefinition(group, team, setOf(tag), 0.0, 0.0, 112.0, min, max, true, true, "Need $tag")
     private val at = Position(190.0, 210.0)
@@ -38,6 +41,8 @@ class ModBuildTest {
             attachmentLayout = if (mounted) AttachmentLayout(listOf(
                 AttachmentSlotDefinition(1,2.0,0.0,0.0,if (incomplete) "holder" else "c_tank",MountPolicy(keep = true,incomplete = incomplete)),
                 AttachmentSlotDefinition(2,-2.0,0.0,0.0,"c_tank",MountPolicy())),base.imagePath) else null,
+            modActions = if (debt) ModActionSet(emptyMap(),ModRules(balances=BalanceRules(
+                built=mapOf("credits" to 25.0,"ore" to 1.0)))) else null,
             customSchema = schema, buildOptions = mapOf("c_tank" to option("c_tank")), placementRules = placement)
         val b = defs.getValue("builder")
         defs[b.id] = UnitDefinition(b.id, b.className, b.radius, b.displayRadius, b.totalFrames, b.imagePath, b.imageScale,
@@ -54,6 +59,33 @@ class ModBuildTest {
         val init = SimulationContext.initialize(input)
         val ctx = assertIs<InitResult.Accepted>(init, init.toString()).context
         try { body(ctx) } finally { ctx.close() }
+    }
+
+    @Test fun factoryOwnershipRevokesOldOrdersAndRebindsInSearch() {
+        val base = scenario(emptyList(),factory=true)
+        val input = base.copy(players=base.players.map { it.copy(control=PlayerControl.LOCAL) },
+            economyContract=EconomyContract(mapOf("p1" to 3000L,"p2" to 3000L)))
+        run(input) { ctx ->
+            val state = ctx.currentStepState
+            val factory = state.units.getValue("w")
+            val seats = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
+            fun move(owner: String) = seats.applyOwnerChangeInState(state,state,factory,owner,input.players,input,true)
+            val first = ProduceAction("first","p1","w","c_tank","a".repeat(32),ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(first))
+            move(seats.PASSIVE_ID)
+            assertFalse(state.productionLedger!!.isActive("w"))
+            move("p2")
+            assertEquals(3000L,state.productionLedger!!.balances.getValue("p1"))
+            assertIs<ActionResult.Rejected>(ctx.submit(first.copy(actionId="denied")))
+            val next = first.copy(actionId="next",actorPlayerId="p2",unitNonce="b".repeat(32))
+            val fork = ctx.forkForForwardSearch("p2",123)
+            try {
+                val result = fork.submit(next.copy(world=fork.world))
+                assertIs<ActionResult.Accepted>(result,result.toString())
+            } finally { fork.close() }
+            assertIs<ActionResult.Accepted>(ctx.submit(next))
+            assertEquals(2970L,state.productionLedger!!.balances.getValue("p2"))
+        }
     }
 
     @Test fun groupedRulesAreSharedAcrossBlueprintPreviewAndOrder() {
@@ -94,6 +126,50 @@ class ModBuildTest {
                 assertEquals(8.0, ctx.currentStepState.slots.overlay(w)?.resources?.get("fuel"))
                 assertEquals(3000L, ctx.observePlayer(ctx.world,"p1").balance)
             }
+        }
+    }
+
+    @Test fun finishedOrderPaysOnlyItsBuilderOnce() {
+        reward = true
+        for (wreck in listOf(false,true)) run(scenario(emptyList(),factory=true)) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(ProduceAction("build","p1","w","c_tank","c".repeat(32),ctx.world)))
+            assertEquals(6.0,ctx.currentStepState.global("p1","ore"))
+            var n = 0L
+            while (ctx.units.size == 1 && n < 1500) ctx.advance(Step(n++,1.0,"sim-tick"))
+            ctx.advance(Step(n,1.0,"sim-tick"))
+            assertEquals(10.0,ctx.currentStepState.global("p1","ore"))
+            assertEquals(6.0,ctx.currentStepState.balance(ctx.units.getValue("w"),"fuel"))
+            val state = ctx.currentStepState
+            val product = ctx.units.values.single { it.typeId == "c_tank" }
+            if (wreck) ctx.combat.applyPrimitiveDamage(product,5000.0)
+            val input = checkNotNull(ctx.currentScenario)
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.applyOwnerChangeInState(
+                state,state,ctx.units.getValue("w"),"p2",input.players,input,true)
+            ctx.advance(Step(n+1,1.0,"sim-tick"))
+            assertEquals("p1",ctx.units.getValue(product.unitId).ownerPlayerId)
+            assertNull(ctx.units.getValue(product.unitId).productionOrigin)
+        }
+    }
+
+    @Test fun temporaryConstructionReservationIsReturnedWithTheReceipt() {
+        debt = true
+        val input = scenario(emptyList())
+        run(input) { ctx ->
+            assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("place","p1","w","spfactory",at,"a".repeat(32),ctx.world)))
+            var n = 0L
+            while (ctx.units.size == 1 && n < 200) ctx.advance(Step(n++,1.0,"sim-tick"))
+            assertEquals(2945L,ctx.observePlayer(ctx.world,"p1").balance)
+            assertEquals(5.0,ctx.currentStepState.global("p1","ore"))
+            val buffer = ByteArrayOutputStream()
+            CheckpointWriter(DataOutputStream(buffer)).writeWorld(ctx)
+            val copy = CheckpointReader(DataInputStream(buffer.toByteArray().inputStream())).readWorld(input.map,input.unitDefinitions).context
+            try {
+                val site = copy.units.values.single { it.typeId == "spfactory" }
+                assertIs<ActionResult.Accepted>(copy.submit(CancelConstructionAction("cancel","p1",site.unitId,copy.world)))
+                copy.advance(Step(n,1.0,"sim-tick"))
+                assertEquals(3000L,copy.observePlayer(copy.world,"p1").balance)
+                assertEquals(8.0,copy.currentStepState.global("p1","ore"))
+            } finally { copy.close() }
         }
     }
 
@@ -150,6 +226,8 @@ class ModBuildTest {
     }
 
     @Test fun guardCompletionCreatesTheMountTreeOnce() {
+        debt = true
+        reward = true
         for (early in listOf(true,false)) run(scenario(emptyList(), mounted = true, incomplete = early)) { ctx ->
             assertIs<ActionResult.Accepted>(ctx.submit(BuildAction("site","p1","w","spfactory",at,"c".repeat(32),ctx.world)))
             var n = 0L
@@ -164,11 +242,14 @@ class ModBuildTest {
             assertIs<ActionResult.Accepted>(ctx.submit(GuardAction("assist","p1","w",targetUnitId = id,world = ctx.world)))
             while (ctx.units.getValue(id).constructionProgress < 1f && n < 2000) tick()
             assertEquals(1f,ctx.units.getValue(id).constructionProgress)
+            assertEquals(2970L,ctx.observePlayer(ctx.world,"p1").balance)
+            assertEquals(10.0,ctx.currentStepState.global("p1","ore"))
             val children = ctx.units.getValue(id).attachmentIds
             assertEquals(2,children.size)
             if (early) assertEquals(initial,children[1])
             assertEquals(1f,ctx.units.getValue(children.getValue(1)).constructionProgress)
             repeat(5) { tick() }
+            assertEquals(10.0,ctx.currentStepState.global("p1","ore"))
             assertEquals(children,ctx.units.getValue(id).attachmentIds)
             val descendants = ctx.units.getValue(children.getValue(1)).attachmentIds.values
             assertEquals(if (early) 1 else 0,descendants.size)

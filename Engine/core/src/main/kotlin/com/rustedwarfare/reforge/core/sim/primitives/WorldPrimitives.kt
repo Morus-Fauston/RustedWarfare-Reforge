@@ -26,6 +26,7 @@ import com.rustedwarfare.reforge.core.sim.runtime.PendingUnitTransfer
 import com.rustedwarfare.reforge.core.sim.runtime.PendingZoneMutation
 import com.rustedwarfare.reforge.core.sim.runtime.PlayableZoneRuntime
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
+import com.rustedwarfare.reforge.core.sim.runtime.releaseUnitSlot
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 import com.rustedwarfare.reforge.core.sim.units.Transport
 import java.util.Collections
@@ -481,7 +482,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         for (id in erasedIds) {
             val target = state.units[id] ?: continue
             if (target.definition.building != null) hadBuilding = true
-            state.slots.release(target)
+            state.releaseUnitSlot(target)
             state.dynamicRules.currentScriptBusStateOrNull()?.forgetUnitHealth(target.objectId)
             state.movePlanning.cancel(id)
             state.pendingFlowStart.remove(id)

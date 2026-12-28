@@ -833,6 +833,8 @@ internal object UnitRegistration {
         if (unit.definition.modActions != null) state.enrollModUnit(unit)
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
+        if (rules?.balances?.emptyEnergy == true) unit.energy = 0f
+        if (rules != null) state.reserveResources(unit)
         state.buildingTerrain = terrain
         identity?.let {
             state.nextObjectId = it.nextObjectId

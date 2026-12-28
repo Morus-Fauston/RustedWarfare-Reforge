@@ -447,6 +447,10 @@ internal fun StateWriter.writeAttachmentSlotDefinition(value: AttachmentSlotDefi
         stream.boolean(p.unselectable)
         stream.boolean(p.untargetable)
         stream.boolean(p.canAttack)
+        stream.string(p.name)
+        stream.boolean(p.visible)
+        stream.double(p.height)
+        stream.boolean(p.unloadHere)
     }
 }
 
@@ -459,7 +463,7 @@ internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinitio
     policy = optional { with(stream) {
         MountPolicy(boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(),
             boolean(), boolean(), boolean(), boolean(), boolean(), optional { stream.string() }, boolean(), boolean(),
-            boolean(), boolean(), boolean(), boolean())
+            boolean(), boolean(), boolean(), boolean(), string(), boolean(), double().also { require(it.isFinite()) }, boolean())
     } },
 )
 

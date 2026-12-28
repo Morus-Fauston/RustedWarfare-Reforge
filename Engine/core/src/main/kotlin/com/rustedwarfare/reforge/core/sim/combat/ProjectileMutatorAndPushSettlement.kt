@@ -3,6 +3,7 @@ package com.rustedwarfare.reforge.core.sim.combat
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
@@ -10,6 +11,25 @@ import com.rustedwarfare.reforge.core.sim.units.*
 
 internal class ProjectileMutatorAndPushSettlement(private val runtime: StepRuntimeAccess, private val combat: CombatSimulation) {
     private val state get() = runtime.currentStepState
+
+    fun deliver(shot: MutableProjectile, source: MutableUnit, target: MutableUnit?, pos: Position, effects: ImpactEffects) {
+        val input = runtime.currentScenario ?: return
+        if (effects.unload > 0 && source.alive && PlayableZoneRuntime.isPositionPlayable(pos, input.map)) {
+            val cargo = source.transportState?.passengerIds.orEmpty()
+            for (id in cargo.takeLast(effects.unload).asReversed())
+                Transport.releaseNow(state,source,state.units.getValue(id),input.map,at=pos)
+            UnitAttachments.bindCargo(state,source,input.map)
+        }
+        if (!effects.convert || target == null || !target.alive || target.deathPending || target.attachment != null ||
+            target.carriedBy != null || target.exhibitionPedestal || target.health == null ||
+            PlayableZoneRuntime.isUnitDormant(target,state.units,input.map)) return
+        val rules = target.definition.rules
+        if (rules?.immune == true || rules != null && rules.attackers.isNotEmpty() &&
+            rules.attackers.none { state.slots.hasTag(source, it) }) return
+        val owner = shot.sourceOwnerId ?: source.ownerPlayerId
+        if (owner != target.ownerPlayerId)
+            NeutralSeats.applyOwnerChangeInState(state,state,target,owner,input.players,input,true)
+    }
 
     fun follow(shot: MutableProjectile) {
         val anchor = shot.damageModifiers.parentAnchor ?: return

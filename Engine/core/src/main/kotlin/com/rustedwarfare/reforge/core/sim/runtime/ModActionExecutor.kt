@@ -62,6 +62,52 @@ internal class ModActionExecutor(
         }
     }
 
+    fun reward(unit: MutableUnit, amounts: Map<String,Double>) {
+        for ((key,value) in amounts) set(unit,key,state.balance(unit,key) + value)
+    }
+
+    // Bill the cumulative share, so the last slice absorbs all remaining rounding error.
+    fun advanceCost(unit: MutableUnit, action: ModAction, time: Double, delta: Double): Boolean {
+        if (action.stream.isEmpty()) return true
+        val duration = action.buildTime
+        fun accrued(key: String, total: Double, remaining: Double): Double {
+            if (remaining <= 0) return total
+            val fraction = (1.0 - remaining / duration).coerceIn(0.0,1.0)
+            val amount = total * fraction
+            return if (key == "credits" && state.productionLedger?.preciseBalances == null ||
+                key == "ammo" && unit.usesOrdnance()) StrictMath.ceil(amount) else amount
+        }
+        val finishing = time <= delta
+        if (finishing && !affordable(unit,action.price)) return false
+        val after = linkedMapOf<String,Double>()
+        for ((key,total) in action.stream) {
+            val before = state.balance(unit,key)
+            val floor = maxOf(0.0,unit.definition.customSchema.local[key]?.minimum ?: state.customResources[key]?.minimum ?: 0.0)
+            val required = floor + if (finishing) action.price[key] ?: 0.0 else 0.0
+            val prior = if (duration == 0.0) 0.0 else accrued(key,total,time)
+            val next = accrued(key,total,time-delta)
+            // Reconstruct funds before earlier slices at the storage precision of the wallet.
+            val funds = before + prior
+            val available = if (key == "energy" || key == "shield") funds.toFloat().toDouble() else funds
+            if (available < next + required) return false
+            after[key] = maxOf(required,available - next)
+        }
+        for ((key,value) in after) set(unit,key,value)
+        return true
+    }
+
+    fun cancelCost(unit: MutableUnit, action: ModAction, order: ModOrder) {
+        if (action.buildTime <= 0.0 || order.time >= action.buildTime) return
+        // Unstarted slices have not been withdrawn. Return any prepaid fraction of an indivisible resource.
+        for ((key,cost) in action.stream) {
+            if (key == "credits" && state.productionLedger?.preciseBalances == null || key == "ammo" && unit.usesOrdnance()) {
+                val used = (1.0 - order.time / action.buildTime) * cost
+                val refund = StrictMath.ceil(used) - StrictMath.floor(used)
+                if (refund > 0) set(unit,key,state.balance(unit,key) + refund)
+            }
+        }
+    }
+
     private fun apply(unit: MutableUnit, changes: List<ModAssignment>, replace: Boolean = false, scale: Double = 1.0) {
         for (item in changes) {
             val key = item.key
@@ -86,7 +132,7 @@ internal class ModActionExecutor(
         if (rules.generation.isNotEmpty()) {
             progress.generationTime += delta
             if (progress.generationTime >= rules.delay) {
-                val count = StrictMath.floor(progress.generationTime / rules.delay)
+                val count = StrictMath.floor(progress.generationTime / rules.delay) * rules.balances.rate
                 progress.generationTime %= rules.delay
                 if (eval(unit, rules.active) != false && (rules.free || rules.generation.all {
                     val amount = (it.value as LogicNode.Constant).value as Double
@@ -163,12 +209,13 @@ internal class ModActionExecutor(
         }
     }
 
-    fun execute(unit: MutableUnit, actor: ModActor, action: ModAction, point: Position? = null, depth: Int = 0) {
+    fun execute(unit: MutableUnit, actor: ModActor, action: ModAction, point: Position? = null, depth: Int = 0, streamed: Boolean = false) {
         if (depth >= 10 || slots[unit.slotIndex] !== unit) return
         if (depth == 0) remaining = 10000 else if (remaining-- <= 0) return
         val living = unit.alive
         if (action.name in actor.cooldown || eval(unit, action.condition) == false || eval(unit, action.active) == false ||
             lock(unit, action) != null || !affordable(unit, action.price)) return
+        if (!streamed && action.stream.isNotEmpty() && !advanceCost(unit,action,action.buildTime,action.buildTime)) return
         if (action.cooldown > 0) actor.cooldown[action.name] = action.cooldown
         val form = unit.definition
         val fire = action.fire
@@ -177,8 +224,28 @@ internal class ModActionExecutor(
         apply(unit, action.resources)
         apply(unit, action.set, replace = true)
         apply(unit, action.addLogic)
+        if (action.scaled.isNotEmpty()) {
+            val ai = input.players.any { it.playerId == unit.ownerPlayerId && it.control == PlayerControl.AI }
+            val scale = if (ai) input.matchRulesContract?.incomeMultiplier?.toDouble() ?: 1.0 else 1.0
+            apply(unit,action.scaled,scale=scale)
+        }
+        action.exchange?.let {
+            val floor = unit.definition.customSchema.local[it.from]?.minimum ?: state.customResources[it.from]?.minimum ?: 0.0
+            val amount = minOf(it.limit,(state.balance(unit,it.from) - maxOf(0.0,floor)).coerceAtLeast(0.0))
+            val after = state.balance(unit,it.to) + amount * it.scale
+            if (amount > 0 && after.isFinite()) {
+                set(unit,it.from,state.balance(unit,it.from) - amount)
+                set(unit,it.to,after)
+            }
+        }
         if (eval(unit, action.timer) == true) slots.edit(unit).timerStart = state.simulationTime
         action.take?.let { take(unit, actor, it, depth) }
+        if (unit.alive) action.mounts?.let { change ->
+            MountActions.apply(state,input,unit,change,{ size -> (births >= size).also { if (it) births -= size } },{ victim ->
+                if (victim.health != null) victim.health = 0.0 else victim.destroyedWithoutHealth = true
+                checkNotNull(context).combat.processDeath(victim)
+            }) { child, key, amount -> set(child,key,state.balance(child,key) + amount) }
+        }
         if (unit.definition !== form || unit.alive != living) return
         if (action.rotation != null) {
             val heading = eval(unit, action.rotation) as? Double
@@ -300,7 +367,9 @@ internal class ModActionExecutor(
         val before = unit.definition
         val queue = unit.customActionState.queue
         val target = input.unitDefinitions.getValue(checkNotNull(action.convert))
+        state.releaseMissingAccounts(unit,target)
         CustomUnitActions.convert(unit, target)
+        state.reserveResources(unit)
         if (before.id != target.id && unit.productionOrigin != null)
             unit.clearOriginsForFork(clearProduction = true, clearScout = false)
         state.productionLedger = CustomUnitActions.reconcilePostConversion(unit, before, input.unitDefinitions, queue,

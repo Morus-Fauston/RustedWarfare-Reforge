@@ -59,6 +59,7 @@ internal class UnitInstanceOverlay(val originalType: String) {
     val tags = sortedSetOf<String>()
     val memory = sortedMapOf<String, UnitMemory>()
     val resources = sortedMapOf<String, Double>()
+    var reserved: Map<String,Double> = emptyMap()
     var progress = ModProgress()
     var timerStart = 0.0
     var customTarget1: UnitReference? = null
@@ -84,6 +85,7 @@ internal class UnitInstanceOverlay(val originalType: String) {
         it.memory.putAll(memory)
         it.resources.putAll(resources)
         it.progress = progress.copy()
+        it.reserved = reserved
         it.timerStart = timerStart
         it.customTarget1 = customTarget1
         it.customTarget2 = customTarget2
@@ -91,6 +93,14 @@ internal class UnitInstanceOverlay(val originalType: String) {
 
     fun invalidateStale(slots: UnitSlots) = mapReferences { ref ->
         if (ref.resolve(slots) == null) null else ref
+    }
+
+    fun remapVisible(original: UnitSlots, fork: StepState, retained: Set<String>) {
+        mapReferences { ref ->
+            val target = fork.units[ref.id]
+            if (ref.id in retained && ref.resolve(original) != null && target != null && fork.slots[target.slotIndex] === target)
+                fork.slots.reference(target) else null
+        }
     }
 
     fun remap(slots: UnitSlots, units: Map<String, MutableUnit>) {

@@ -165,7 +165,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         change.reclaimedUnitId?.let { id ->
             stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
-            stepRuntime.currentStepState.slots.release(removed)
+            stepRuntime.currentStepState.releaseUnitSlot(removed)
             stepRuntime.currentStepState.scriptSidecar.removeUnit(id)
             val cargoIds = removed.transportState?.passengerIds
             Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
@@ -455,6 +455,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stepRuntime.currentStepState.productionLedger = tick.ledger
         tick.completed?.let { completed ->
             UnitRegistration.produced(stepRuntime.currentStepState, input, factory, completed, map, stepRuntime.world)
+            stepRuntime.currentStepState.rewardBuilder(input,factory,completed.typeId)
             recordUnitProduced(factory.ownerPlayerId)
         }
     }

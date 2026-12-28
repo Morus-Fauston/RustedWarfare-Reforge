@@ -386,6 +386,8 @@ data class TransportSettings(val capacity: Int, val passengerMovement: MovementT
     val kill: Boolean = true, val blockAirWater: Boolean = true, val movements: Set<MovementType> = emptySet(),
     val tags: Set<String> = emptySet(), val cargo: Map<String, List<SplitShot>> = emptyMap(),
     val blockCarriers: Boolean = true, val keepCargoTeam: Boolean = false,
+    val heal: Double = 0.0, val keepWaypoints: Boolean = false, val neutralAny: Boolean = false,
+    val takeTeam: Boolean = false, val revert: Boolean = false,
 ) {
     internal fun isValid() = capacity in 1..1000 && passengerMovement != MovementType.NONE && unloadTicks in 1..36000
 }

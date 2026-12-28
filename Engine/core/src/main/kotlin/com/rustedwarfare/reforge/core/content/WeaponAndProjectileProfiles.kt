@@ -290,7 +290,8 @@ data class ProjectileDamageModifiers(val shieldDamage: Double = 1.0, val shieldD
 data class SplitShot(val name: String, val count: Int)
 data class ImpactEffects(val ownerType: String, val name: String, val tags: Set<String>,
     val hit: List<SplitShot>, val explode: List<SplitShot>, val expiry: List<SplitShot>,
-    val teleport: Boolean, val reveal: Boolean, val flight: FlightRules = FlightRules())
+    val teleport: Boolean, val reveal: Boolean, val flight: FlightRules = FlightRules(),
+    val unload: Int = 0, val convert: Boolean = false)
 
 /** A verticalSpeed of -1 uses the current custom projectile speed. */
 data class CustomBallisticProfile(val delayMoveHeight: Float, val apex: Float, val verticalSpeed: Float = -1f)

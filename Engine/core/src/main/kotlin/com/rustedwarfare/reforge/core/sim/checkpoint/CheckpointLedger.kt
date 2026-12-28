@@ -122,6 +122,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
             string(id)
             string(overlay.originalType)
             double(overlay.timerStart)
+            map(overlay.reserved) { name, amount -> string(name); double(amount) }
             list(overlay.tags) { string(it) }
             map(overlay.resources) { key, amount -> string(key); double(amount) }
             map(overlay.patches) { key, patch ->
@@ -172,7 +173,8 @@ internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
     state.customBalances.clear()
     state.customBalances.putAll(stream.map {
         val player = string()
-        require(input.players.any { it.playerId == player })
+        require(input.players.any { it.playerId == player } ||
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(player))
         player to readBalances(state.customResources)
     })
     SubWorldStateMount.syncMounted(state)
@@ -196,6 +198,11 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
     val overlay = UnitInstanceOverlay(stream.string())
     val schema = families[overlay.originalType] ?: input.unitDefinitions.getValue(overlay.originalType).customSchema
     overlay.timerStart = stream.double().also { require(it.isFinite() && it >= 0.0) }
+    overlay.reserved = stream.map {
+        val name = string()
+        require(name == "credits" || name in state.customResources || name in unit.definition.customSchema.local)
+        name to double().also { require(it.isFinite()) }
+    }
     for (tag in stream.list { string() }) require(tag.isNotBlank() && overlay.tags.add(tag))
     overlay.resources.putAll(stream.readBalances(schema.local + unit.definition.customSchema.local))
     val patches = stream.map {

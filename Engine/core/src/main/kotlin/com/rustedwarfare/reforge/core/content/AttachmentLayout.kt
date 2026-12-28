@@ -14,6 +14,7 @@ data class MountPolicy(
     val detach: Boolean = false, val incomplete: Boolean = false, val show: String? = null,
     val always: Boolean = false, val only: Boolean = false, val keepTeam: Boolean = false,
     val unselectable: Boolean = true, val untargetable: Boolean = false, val canAttack: Boolean = true,
+    val name: String = "", val visible: Boolean = true, val height: Double = 0.0, val unloadHere: Boolean = false,
 )
 
 data class AttachmentOffsetAction(val slot: Int, val x: Double, val y: Double)
@@ -195,6 +196,11 @@ internal object ModularSpiderRules {
         return unit.attachmentLayout?.slots.orEmpty().all {
             it.policy?.transported == true || it.initialTypeId.equals("NONE", true) || validMount(it.initialTypeId, units, ancestors + id, budget)
         }
+    }
+
+    fun spawnSize(type: String, units: Map<String,UnitDefinition>): Int? {
+        val remaining = intArrayOf(256)
+        return if (validMount(type,units,emptySet(),remaining)) 256 - remaining[0] else null
     }
 
     fun missingReference(unit: UnitDefinition, units: Map<String, UnitDefinition>): Reference? {

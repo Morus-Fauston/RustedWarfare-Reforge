@@ -89,6 +89,7 @@ internal class ModEventActionBus {
             val index = actor.queue.indexOfLast { it.name == action.name }
             if (!action.cancel || index < 0) return false
             if (index == 0) restore(state, input, unit)
+            ModActionExecutor(state,input,this).cancelCost(unit,action,actor.queue[index])
             actor.queue.removeAt(index)
             emit(unit, "queueItemCancelled")
             return true
@@ -105,12 +106,24 @@ internal class ModEventActionBus {
         return true
     }
 
+    fun revokeOrders(state: StepState, input: Scenario, unit: MutableUnit) {
+        val actor = actors[unit.worldId to unit.unitId] ?: return
+        val order = actor.queue.firstOrNull() ?: return
+        val action = state.actionSet(unit,input)?.actions?.get(order.name)
+        restore(state,input,unit)
+        if (action != null) ModActionExecutor(state,input,this).cancelCost(unit,action,order)
+        actor.queue.clear()
+    }
+
     private fun start(state: StepState, input: Scenario, unit: MutableUnit, action: ModAction) {
         val target = action.temporary ?: return
         val progress = state.slots.edit(unit).progress
         if (progress.previousForm != null) return
         progress.previousForm = unit.typeId
-        CustomUnitActions.convert(unit, input.unitDefinitions.getValue(target))
+        val form = input.unitDefinitions.getValue(target)
+        state.releaseMissingAccounts(unit,form)
+        CustomUnitActions.convert(unit, form)
+        state.reserveResources(unit)
         unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
         state.spatialIndex.relocate(unit)
     }
@@ -118,7 +131,10 @@ internal class ModEventActionBus {
     private fun restore(state: StepState, input: Scenario, unit: MutableUnit) {
         val progress = state.slots.overlay(unit)?.progress ?: return
         val original = progress.previousForm ?: return
-        CustomUnitActions.convert(unit, input.unitDefinitions.getValue(original))
+        val form = input.unitDefinitions.getValue(original)
+        state.releaseMissingAccounts(unit,form)
+        CustomUnitActions.convert(unit, form)
+        state.reserveResources(unit)
         progress.previousForm = null
         unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
         state.spatialIndex.relocate(unit)
@@ -220,11 +236,14 @@ internal class ModEventActionBus {
         if (order != null) {
             set.actions[order.name]?.let { start(state, input, unit, it) }
             emit(unit, "queuedUpdate")
-            if (order.time <= step.delta) {
-                restore(state, input, unit)
-                actor.queue.removeFirst()
-                set.actions[order.name]?.let { exec.execute(unit, actor, it, order.point) }
-            } else actor.queue[0] = order.copy(time = order.time - step.delta)
+            val action = set.actions[order.name]
+            if (action == null || exec.advanceCost(unit,action,order.time,step.delta)) {
+                if (order.time <= step.delta) {
+                    restore(state, input, unit)
+                    actor.queue.removeFirst()
+                    if (action != null) exec.execute(unit, actor, action, order.point, streamed=true)
+                } else actor.queue[0] = order.copy(time = order.time - step.delta)
+            }
         }
         for (action in set.periodic) {
             if (!unit.alive || set !== unit.definition.modActions) break

@@ -5,7 +5,7 @@ import com.rustedwarfare.reforge.core.content.*
 internal object CanBuildSectionReader {
     val placementFields = setOf("anyRuleGroup", "searchTeam", "searchTags", "searchOffsetX", "searchOffsetY", "searchDistance",
         "minCount", "maxCount", "excludeIncompleteBuildings", "blocksPlacement", "cannotPlaceMessage", "cannotPlaceMessage_zh")
-    val fields = setOf("name", "pos", "tech", "price", "forceNano", "isVisible", "isLocked", "isLockedMessage", "isLockedMessage_zh")
+    val fields = setOf("addResources", "name", "pos", "tech", "price", "forceNano", "isVisible", "isLocked", "isLockedMessage", "isLockedMessage_zh")
 
     fun rules(reader: CoreUnitSectionReader) = reader.sections.keys.filter { it.startsWith("placementRule_") }.map { section ->
         val row = reader.sections.getValue(section)
@@ -57,6 +57,10 @@ internal object CanBuildSectionReader {
                 try { cost(text) { it in schema.local || it in schema.global } }
                 catch (error: IllegalArgumentException) { bad("price", error.message ?: "Invalid build cost") }
             }
+            val reward = row["addResources"]?.let { text ->
+                try { cost(text) { it in schema.local || it in schema.global || it in standardResources } }
+                catch (error: IllegalArgumentException) { bad("addResources", error.message ?: "Invalid build reward") }
+            }.orEmpty()
             for (entry in reader.required(section, "name").split(',')) {
                 val id = entry.trim()
                 if (id in options || !ContentPatterns.unitId(id, native || ContentPackReadSession.current()?.nativeMod == true)) bad("name", "Bad or duplicate build target $id")
@@ -64,7 +68,7 @@ internal object CanBuildSectionReader {
                     row["tech"]?.let { reader.integer(section, "tech", positive = true) },
                     reader.optionalBoolean(section, "forceNano", false), price ?: ContentPackReadSession.current()?.productionCosts?.get(id),
                     expression("isVisible"), expression("isLocked"),
-                    row["isLockedMessage"] ?: row["isLockedMessage_zh"] ?: "Locked", row["isLockedMessage_zh"])
+                    row["isLockedMessage"] ?: row["isLockedMessage_zh"] ?: "Locked", row["isLockedMessage_zh"], reward)
             }
         }
         return options

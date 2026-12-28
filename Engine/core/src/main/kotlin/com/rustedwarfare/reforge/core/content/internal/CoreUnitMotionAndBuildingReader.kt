@@ -291,6 +291,8 @@ internal object CoreUnitMotionAndBuildingReader {
                     "rotateWithParent", "resetRotationWhenNotAttacking", "prioritizeParentsMainTarget",
                     "addTransportedUnits", "isDrawLayerOnBottom") }
             }
+        if (generic && attachmentSections.size > 256)
+            reader.invalid(ContentErrorCode.BAD_REFERENCE,attachmentSections[256],"slotNumber",reason="Too many slots")
         val slots = attachmentSections.mapIndexed { index, sec ->
             val rawNum = if (sections[sec]?.containsKey("slotNumber") == true) {
                 reader.integer(sec, "slotNumber", positive = true)

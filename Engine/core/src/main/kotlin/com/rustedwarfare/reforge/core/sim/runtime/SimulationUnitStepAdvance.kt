@@ -323,7 +323,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         loading?.event?.let { context.pendingEvents += it }
         loading?.boardedUnitId?.let { id ->
             context.commands.cancelBoardedMove(id)
-            UnitAttachments.boarded(context.currentStepState, id, currentScenario.map)
+            UnitAttachments.boarded(context.currentStepState, id, currentScenario)
         }
         val target = loading?.approach ?: return
         unit.requestMovement(target)

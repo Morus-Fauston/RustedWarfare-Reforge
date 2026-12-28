@@ -18,6 +18,204 @@ class ModCombatContentTest {
         }
     }
 
+    @Test fun aNeutralCarrierTransfersItsMountsAndReturnsAfterTheLastPassenger() = pack { root ->
+        val base = "[core]\nmaxHp: 80\nradius: 5\nmass: 150\nname: "
+        val tail = "\n[graphics]\nimage: unit.png\n[movement]\nmovementType: LAND\nmoveSpeed: 1\n"
+        Files.writeString(root.resolve("crew.ini"),base+"crew\ntags: worker"+tail)
+        Files.writeString(root.resolve("vehicle.ini"),base+"vehicle\nisPickableStartingUnit: true\n"+"""
+            createNeutral: true
+            maxTransportingUnits: 3
+            whileNeutralTransportAnyTeam: true
+            whileNeutralConvertToTransportedTeam: true
+            convertToNeutralIfNotTransporting: true
+            transportUnitsHealBy: 3
+            transportUnitsKeepWaypoints: true
+            transportUnitsUnloadDelayBetweenEachUnit: 2
+            [attachment_light]
+            onCreateSpawnUnitOf: crew
+            [action_fill]
+            addUnitsIntoTransport: crew*2
+            [action_release]
+            forceUnloadTransportNow: true
+            forceUnloadTransportNow_onlyOnSlot: 0
+            [action_cycle]
+            startUnloadingTransport: true
+            [action_prune]
+            deleteNumUnitsFromTransport: 1
+            deleteNumUnitsFromTransport_onlyWithTags: worker
+            [projectile_1]
+            directDamage: 1
+            life: 30
+            speed: 1
+            unloadUpToXUnitsFromSource: 2
+            convertHitToSourceTeam: true
+        """.trimIndent()+tail)
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val defs = assertNotNull(audit.content,audit.issues.toString()).units
+        val baseScene = CombatTestContent.scenario()
+        val scene = baseScene.copy(unitDefinitions=defs,
+            combatContract=CombatContract(12345,-1,mapOf("a" to 8L,"b" to 9L,"v" to 10L),11L),units=listOf(
+            UnitSpawn("a","p1","crew",Position(110.0,210.0),0.0),
+            UnitSpawn("b","p2","crew",Position(234.0,210.0),0.0),
+            UnitSpawn("v","p2","vehicle",Position(124.0,210.0),0.0)))
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            val neutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.PASSIVE_ID
+            fun verify(owner: String) {
+                val parent = ctx.units.getValue("v")
+                assertEquals(owner,parent.ownerPlayerId)
+                assertEquals(owner,ctx.units.getValue(parent.attachmentIds.getValue(1)).ownerPlayerId)
+            }
+            verify(neutral)
+            ctx.units.getValue("a").health = 30.0
+            val load = LoadAction("enter","p1","a","v",LoadDirection.INTO,ctx.world)
+            val accepted = ctx.submit(load)
+            assertIs<ActionResult.Accepted>(accepted,accepted.toString())
+            verify("p1")
+            val fork = ctx.forkForForwardSearch("p1",42)
+            try { assertEquals("p1",fork.units.getValue("v").ownerPlayerId) } finally { fork.close() }
+            assertIs<ActionResult.Rejected>(ctx.submit(load.copy(actionId="other",actorPlayerId="p2",unitId="b")))
+            ctx.advance(Step(0,1.0,"sim-tick"))
+            assertEquals(33.0,ctx.units.getValue("a").health)
+            val release = UnitAction("drop","p1","v","release",ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(release))
+            ctx.advance(Step(1,1.0,"sim-tick"))
+            assertNull(ctx.units.getValue("a").carriedBy)
+            verify(neutral)
+            assertIs<ActionResult.Rejected>(ctx.submit(release.copy(actionId="stale")))
+            val v = ctx.units.getValue("v")
+            val a = ctx.units.getValue("a")
+            a.position = Position(v.position.x + 13, v.position.y)
+            assertIs<ActionResult.Accepted>(ctx.submit(load.copy(actionId="again")))
+            var tick = 2L
+            fun step() { ctx.advance(Step(tick++,1.0,"sim-tick")) }
+            fun act(name: String) {
+                assertIs<ActionResult.Accepted>(ctx.submit(release.copy(actionId=name,actionName=name)))
+                step()
+            }
+            fun cargo() = ctx.units.getValue("v").transportState!!.passengerIds
+            act("fill")
+            assertEquals(3,cargo().size)
+            val last = cargo().last()
+            act("prune")
+            assertTrue(ctx.units[last]?.alive != true)
+            assertEquals(2,cargo().size)
+            act("cycle")
+            repeat(2) { step() }
+            assertEquals(1,cargo().size)
+            verify("p1")
+            repeat(2) { step() }
+            assertTrue(cargo().isEmpty())
+            verify(neutral)
+        } finally { ctx.close() }
+    }
+
+    @Test fun namedMountOperationsAreScopedAndKeepReleasedUnitsAlive() = pack { root ->
+        val base = "[core]\nmaxHp: 70\nmass: 100\nradius: 6\nname: "
+        val skin = "\n[graphics]\nimage: unit.png\n[movement]\nmovementType: LAND\nmoveSpeed: 0.5\n"
+        Files.writeString(root.resolve("pod.ini"),base+"pod"+skin+"[action_eject]\ndisconnectFromParent: true")
+        Files.writeString(root.resolve("ship.ini"),base+"ship\nisPickableStartingUnit: true"+skin+"""
+            [attachment_a]
+            onCreateSpawnUnitOf: NONE
+            x: 5
+            height: 7
+            lockDir: true
+            isVisible: false
+            unloadInCurrentPosition: true
+            showAllActionsFrom: true
+            [attachment_b]
+            onCreateSpawnUnitOf: pod
+            [action_fit]
+            attachments_onlyOnSlots: a
+            attachments_addNewUnits: pod*2
+            [action_drop]
+            attachments_onlyOnSlots: a
+            attachments_unload: true
+            [action_cut]
+            attachments_onlyOnSlots: b
+            attachments_disconnect: true
+            [action_scrap]
+            attachments_onlyOnSlots: a
+            attachments_deleteNumUnits: 2
+        """.trimIndent())
+        val report = ContentLoader.diagnoseContentPacks(listOf(root))
+        val defs = assertNotNull(report.content,report.issues.toString()).units
+        val input = CombatTestContent.scenario().let { scene ->
+            scene.copy(unitDefinitions=defs,units=listOf(scene.units[0].copy(typeId="ship"),scene.units[1].copy(typeId="pod")))
+        }
+        val init = SimulationContext.initialize(input)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            fun main() = ctx.units.getValue("a")
+            var tick = 0L
+            fun act(name: String) {
+                val req = UnitAction("action$tick","p1","a",name,ctx.world)
+                assertIs<ActionResult.Accepted>(ctx.submit(req))
+                ctx.advance(Step(tick++,1.0,"sim-tick"))
+            }
+            val permanent = main().attachmentIds.getValue(2)
+            act("fit")
+            assertEquals(2,main().attachmentIds.size)
+            val first = main().attachmentIds.getValue(1)
+            val child = ctx.units.getValue(first)
+            assertEquals(main().height + 7,child.height)
+            assertEquals(main().heading,child.heading)
+            assertFalse(assertNotNull(ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == first }.attachment).visible)
+            val point = child.position
+            act("drop")
+            assertEquals(mapOf(2 to permanent),main().attachmentIds)
+            assertEquals(point,ctx.units.getValue(first).position)
+            assertNull(ctx.units.getValue(first).attachment)
+            act("fit")
+            val replaced = main().attachmentIds.getValue(1)
+            act("fit")
+            val second = main().attachmentIds.getValue(1)
+            assertNotEquals(replaced,second)
+            assertTrue(ctx.units[replaced]?.alive != true)
+            act("scrap")
+            assertTrue(ctx.units[second]?.alive != true)
+            assertEquals(mapOf(2 to permanent),main().attachmentIds)
+            act("cut")
+            assertNull(ctx.units.getValue(permanent).attachment)
+            assertTrue(main().attachmentIds.isEmpty())
+            act("fit")
+            val last = main().attachmentIds.getValue(1)
+            val menu = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId=="a" }.unitActions!!
+            act(menu.actions.single { it.name.contains("eject") }.name)
+            assertNull(ctx.units.getValue(last).attachment)
+            assertTrue(main().attachmentIds.isEmpty())
+        } finally { ctx.close() }
+    }
+
+    @Test fun aSpawnBudgetIncludesDescendantsAndNeverRemovesTheUnfundedSlot() = pack { root ->
+        val graphics = "[graphics]\nimage: unit.png\n"
+        fun unit(name: String, extra: String) {
+            val base = "[core]\nname: $name\nmass: 100\nradius: 6\nmaxHp: 100\n"
+            Files.writeString(root.resolve("$name.ini"),base+extra+graphics)
+        }
+        fun slots(count: Int) = (1..count).joinToString("") { "[attachment_$it]\nonCreateSpawnUnitOf: leaf\n" }
+        unit("leaf","")
+        unit("rack",slots(128))
+        unit("host","isPickableStartingUnit: true\n"+slots(2)+
+            "[action_fit]\nattachments_onlyOnSlots: 1,2\nattachments_addNewUnits: rack*2\n")
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val defs = assertNotNull(audit.content,audit.issues.toString()).units
+        val scene = CombatTestContent.scenario().let { base ->
+            base.copy(unitDefinitions=defs,units=listOf(base.units[0].copy(typeId="host"),base.units[1].copy(typeId="leaf")))
+        }
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            val kept = ctx.units.getValue("a").attachmentIds.getValue(2)
+            assertIs<ActionResult.Accepted>(ctx.submit(UnitAction("fit","p1","a","fit",ctx.world)))
+            ctx.advance(Step(0,1.0,"sim-tick"))
+            assertEquals(1,ctx.units.values.count { it.typeId=="rack" })
+            assertEquals(kept,ctx.units.getValue("a").attachmentIds[2])
+            assertTrue(ctx.units.getValue(kept).alive)
+        } finally { ctx.close() }
+    }
+
     @Test fun namedRulesSlotsAndShots() = pack { root ->
         val core = "[core]\nname: child\nmaxHp: 200\nmass: 250\nradius: 6\n[graphics]\nimage: unit.png"
         Files.write(root.resolve("child.ini"), core.toByteArray())

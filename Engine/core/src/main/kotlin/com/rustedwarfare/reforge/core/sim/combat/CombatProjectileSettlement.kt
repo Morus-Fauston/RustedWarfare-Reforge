@@ -323,6 +323,7 @@ internal class CombatProjectileSettlement(
             parent.instant && target != null && parent.ground == null -> target.position
             else -> parent.position
         }
+        if (hit && !expiry) extended.deliver(parent, source, target, pos, effects)
         if (hit && effects.reveal && input.players.any { it.playerId == source.ownerPlayerId })
             state.temporaryVision = state.temporaryVision + TemporaryVision(source.ownerPlayerId, pos)
         if (hit && effects.teleport && source.alive && source.attachment == null && source.carriedBy == null &&
@@ -787,6 +788,7 @@ internal class CombatProjectileSettlement(
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
         target.definition.rules?.deathTurret?.let { combat.fireAtPoint(target, it, null, target.position) }
+        stepState.returnResources(target)
         if (stepState.modBus?.deferRelease(target, sourceId?.let(stepState.units::get)) != true) stepState.slots.release(target)
         val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
         if (scriptBus != null) {

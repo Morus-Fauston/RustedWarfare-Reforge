@@ -10,7 +10,8 @@ internal object OrdnanceReader {
         "onShoot_freezeBodyMovementFor", "unloadUpToXUnitsAndGiveAttackOrder")
     val mutator = Regex("mutator[^_]+_(ifUnitWithTags|ifUnitWithoutTags|directDamageMultiplier|areaDamageMultiplier|" +
         "changedExplodeEffect|addResourcesDirectHit|addResourcesAreaHit)")
-    val projectile = setOf("explodeOnEndOfLife", "areaDamageNoFalloff", "areaRadiusFromEdge",
+    val projectile = setOf("unloadUpToXUnitsFromSource", "convertHitToSourceTeam",
+        "explodeOnEndOfLife", "areaDamageNoFalloff", "areaRadiusFromEdge",
         "areaHitAirAndLandAtSameTime", "areaHitUnderwaterAlways", "spawnProjectilesOnCreate",
         "autoTargetingOnDeadTargetRange", "autoTargetingOnDeadTargetLead", "retargetingInFlight",
         "retargetingInFlightSearchRange", "retargetingInFlightSearchDelay", "retargetingInFlightSearchLead",

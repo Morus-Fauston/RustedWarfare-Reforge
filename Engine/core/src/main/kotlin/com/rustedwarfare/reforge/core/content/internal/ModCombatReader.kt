@@ -40,14 +40,18 @@ internal object ModCombatReader {
             row["tags"]?.split(',')?.map { it.trim().lowercase() }?.toSet().orEmpty(),
             children("spawnProjectilesOnHit"), children("spawnProjectilesOnExplode"), children("spawnProjectilesOnEndOfLife"),
             reader.optionalBoolean(section, "teleportSource", false), reader.optionalBoolean(section, "shouldRevealFog", false),
-            OrdnanceReader.flight(reader, section, children("spawnProjectilesOnCreate")))
+            OrdnanceReader.flight(reader, section, children("spawnProjectilesOnCreate")),
+            reader.integer(section, "unloadUpToXUnitsFromSource", 0).also {
+                if (it !in 0..1000) reader.invalid(ContentErrorCode.BAD_REFERENCE, section,
+                    "unloadUpToXUnitsFromSource", reason = "Expected a cargo count in 0..1000")
+            }, reader.optionalBoolean(section, "convertHitToSourceTeam", false))
     }
 
     fun policy(reader: CoreUnitSectionReader, section: String): MountPolicy {
         fun flag(key: String, default: Boolean = false) = reader.optionalBoolean(section, key, default)
         val shield = flag("redirectDamageToParent_shieldOnly")
         return MountPolicy(flag("keepAliveWhenParentDies"), flag("canBeAttackedAndDamaged"),
-            flag("redirectDamageToParent") || shield, shield, flag("lockRotation"), flag("rotateWithParent", true),
+            flag("redirectDamageToParent") || shield, shield, flag("lockDir", flag("lockRotation")), flag("rotateWithParent", true),
             flag("resetRotationWhenNotAttacking"), flag("prioritizeParentsMainTarget"), flag("addTransportedUnits"),
             flag("setDrawLayerOnBottom", flag("isDrawLayerOnBottom")), flag("setDrawLayerOnTop"),
             flag("lockLegMovement"), flag("deattachIfWantingToMove"), flag("createIncompleteIfParentIs"),
@@ -55,6 +59,7 @@ internal object ModCombatReader {
                 OrdnanceReader.condition(reader, section, "showAllActionsFrom")
             }, flag("alwaysAllowedToAttackParentsMainTarget"), flag("onlyAttackParentsMainTarget"),
             flag("onParentTeamChangeKeepCurrentTeam"), flag("isUnselectable", true), flag("isUnselectableAsTarget"),
-            flag("canAttack", true))
+            flag("canAttack", true), section.substringAfter('_'), flag("isVisible",true),
+            reader.number(section,"height",0.0,signed=true),flag("unloadInCurrentPosition"))
     }
 }

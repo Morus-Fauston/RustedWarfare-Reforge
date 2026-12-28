@@ -390,6 +390,7 @@ internal object FogSafeSearchFork {
         )
 
         forkedState.rebuildSlots(scrubbedScenario.players)
+        SearchForkStateScrubber.copyModState(parentState, forkedState, scrubbedScenario, authorizedOwners, retainedIds)
         val singleThreadConfig = parent.kinematicsConfig.copy(avoidanceThreads = 1)
         val forkContext = SimulationContext(
             movePlanningBudgetPerStep = parent.movePlanningBudgetPerStep,

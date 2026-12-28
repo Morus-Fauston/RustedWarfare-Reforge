@@ -34,6 +34,18 @@ class ModActionTest {
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
 
+    @Test fun controlActionsRevokeThePreviousOwner() {
+        val seats = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats
+        for ((flag,owner) in listOf("switchToAggressiveTeam" to seats.HOSTILE_ID,"switchToNeutralTeam" to seats.PASSIVE_ID))
+            run(scene("action_switch" to mapOf(flag to "true"))) { ctx ->
+                val req = UnitAction("switch","p1","a","switch",ctx.world)
+                assertIs<ActionResult.Accepted>(ctx.submit(req))
+                ctx.tick(0)
+                assertEquals(owner,ctx.units.getValue("a").ownerPlayerId)
+                assertIs<ActionResult.Rejected>(ctx.submit(req.copy(actionId="again")))
+            }
+    }
+
     @Test fun prioritySpinChangesHeadingBeforeRegularQueueTail() {
         val input = scene(
             "action_wait" to mapOf("buildSpeed" to "0.1","addResources" to "ammo=1"),

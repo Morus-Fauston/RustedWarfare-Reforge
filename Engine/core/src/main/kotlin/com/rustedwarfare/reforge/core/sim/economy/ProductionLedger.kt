@@ -518,6 +518,16 @@ internal class ProductionLedger(
     }
 
     /** Pending work is refunded before the returned factory becomes inactive. */
+    fun transferFactory(id: String, spec: FactoryProductionSpec?): ProductionLedger {
+        val retired = destroyFactory(id)
+        if (spec == null) return retired
+        if (id !in factories) return retired.register(id,spec)
+        require(spec.valid() && spec.ownerPlayerId in balances)
+        return retired.withTrustedState(
+            factories = Collections.unmodifiableMap(LinkedHashMap(retired.factories).also { it[id] = spec }),
+            inactive = Collections.unmodifiableSet(LinkedHashSet(retired.inactive).also { it.remove(id) }))
+    }
+
     fun destroyFactory(factoryId: String): ProductionLedger {
         if (!isActive(factoryId)) return this
         val factory = factories.getValue(factoryId)

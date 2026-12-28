@@ -28,6 +28,7 @@ internal fun isolateMissingTargets(
         unit.modActions?.actions?.values?.forEach { action ->
             action.temporary?.let { link(id,it) }
             action.convert?.let { link(id,it) }
+            action.mounts?.add?.forEach { link(id,it.type) }
             action.spawns.forEach { link(id,it.type) }
         }
     }

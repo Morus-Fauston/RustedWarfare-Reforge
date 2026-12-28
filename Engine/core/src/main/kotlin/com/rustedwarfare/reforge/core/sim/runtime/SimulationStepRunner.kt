@@ -850,6 +850,7 @@ internal class SimulationStepRunner(
         UnitAttachments.settleLifecycle(context.currentStepState, currentScenario)
         context.currentStepState.modBus?.settle(context, currentScenario, step)
         if (context.currentStepState.modBus != null) Transport.loadRequestedCargo(context.currentStepState, currentScenario)
+        Transport.settleCarriers(context.currentStepState, currentScenario, step.delta)
         UnitAttachments.settleTeams(context.currentStepState, currentScenario)
         val work = context.buildingWork
         if (work.payments.isNotEmpty()) {

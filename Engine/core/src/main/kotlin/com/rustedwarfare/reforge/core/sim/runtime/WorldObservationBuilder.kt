@@ -741,7 +741,8 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     val empty = unit.definition.attachmentModule?.empty == true
                     AttachedUnitObservation(it.parentId, it.slot.number, empty, it.slot.policy?.bottom == true,
                         (it.slot.policy?.attackable ?: !empty) && it.slot.policy?.untargetable != true,
-                        it.slot.policy?.unselectable == false, it.slot.policy?.lockLegs == true, it.slot.policy?.top == true)
+                        it.slot.policy?.unselectable == false, it.slot.policy?.lockLegs == true, it.slot.policy?.top == true,
+                        it.slot.policy?.visible != false)
                 },
                 attachmentOverview = attachments,
                 factoryRally = unit.factoryRally.takeIf { unit.definition.production?.rallyEnabled == true && unit.alive },

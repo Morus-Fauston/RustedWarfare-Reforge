@@ -400,7 +400,7 @@ internal object UnitSceneProjector {
         for (i in 0 until units.size) {
             val unit = units[i]
             val definition = resources.units.getValue(unit.typeId)
-            if (!definition.isDrawn(unit)) continue
+            if (unit.attachment?.visible == false || !definition.isDrawn(unit)) continue
             if (cullContext != null) {
                 val anchorUnit = unit.attachment?.let { unitsById[it.parentUnitId] } ?: unit
                 val anchorDef = if (anchorUnit === unit) definition else resources.units.getValue(anchorUnit.typeId)

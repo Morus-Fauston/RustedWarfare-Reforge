@@ -22,10 +22,14 @@ internal object TransportContent {
     }
 
     fun native(reader: CoreUnitSectionReader, cargo: Map<String, List<SplitShot>>): TransportSettings? {
-        if (ContentPackReadSession.current()?.nativeMod != true) return null
+        if (ContentPackReadSession.current()?.nativeMod != true &&
+            ("maxTransportingUnits" !in reader.sections["core"].orEmpty() || "transportProfile" in reader.sections["core"].orEmpty())) return null
         val core = reader.sections.getValue("core")
         val capacity = reader.integer("core", "maxTransportingUnits", 0)
         if (capacity == 0 && cargo.isEmpty()) {
+            for (key in listOf("transportUnitsHealBy", "transportUnitsKeepWaypoints", "whileNeutralTransportAnyTeam",
+            "whileNeutralConvertToTransportedTeam", "convertToNeutralIfNotTransporting", )) if (key in core)
+                reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,core[key],"Missing transport capacity")
             for (key in listOf("transportUnitsBlockOtherTransports","transportUnitsOnTeamChangeKeepCurrentTeam")) {
                 if (key !in core) continue
                 reader.optionalBoolean("core",key,false)
@@ -46,7 +50,11 @@ internal object TransportContent {
         return TransportSettings(capacity, movements.firstOrNull() ?: MovementType.LAND, terrain, StrictMath.ceil(ticks).toInt(),
             true, flag("AddUnloadOption", true), flag("EachUnitAlwaysUsesSingleSlot", false), flag("KillOnDeath", true),
             flag("BlockAirAndWaterUnits", true), movements, tags, cargo,
-            flag("BlockOtherTransports",true), flag("OnTeamChangeKeepCurrentTeam",false))
+            flag("BlockOtherTransports",true), flag("OnTeamChangeKeepCurrentTeam",false),
+            reader.number("core","transportUnitsHealBy",0.0), flag("KeepWaypoints",false),
+            reader.optionalBoolean("core","whileNeutralTransportAnyTeam",false),
+            reader.optionalBoolean("core","whileNeutralConvertToTransportedTeam",false),
+            reader.optionalBoolean("core","convertToNeutralIfNotTransporting",false))
     }
 
     fun read(path: Path, loaded: UnitSourceReader.EffectiveSections): TransportSettings? {

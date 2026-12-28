@@ -35,6 +35,143 @@ class ModEconomyTest {
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
 
+    @Test fun streamPausesOnTheFirstUnfundedSliceAndCancelsOnlyUnspentWork() {
+        val input = scene("action_pay" to mapOf("buildSpeed" to "0.25", "streamingCost" to "fuel=12,ore=8",
+            "resourceAmount" to "fuel","resourceAmount_setValue" to "14", "convertResource_from" to "fuel",
+            "convertResource_to" to "ore","convertResource_maxAmount" to "5","convertResource_multiplyAmountBy" to "3",
+            "addResourcesScaledByAIHandicaps" to "x=1"))
+        run(input) { ctx ->
+            val order = UnitAction("request","p1","a","pay",ctx.world)
+            fun balance(key: String) = ctx.currentStepState.balance(ctx.units.getValue("a"),key)
+            assertIs<ActionResult.Accepted>(ctx.submit(order))
+            repeat(3) { ctx.tick(it) }
+            assertEquals(2.0,balance("fuel"))
+            assertEquals(4.0,balance("ore"))
+            assertIs<ActionResult.Accepted>(ctx.submit(order.copy(actionId="cancel",cancelQueued=true)))
+            assertEquals(2.0,balance("fuel"))
+            assertEquals(4.0,balance("ore"))
+            ctx.currentStepState.slots.setLocal(ctx.units.getValue("a"),"fuel",12.0)
+            ctx.currentStepState.setGlobal("p1","ore",8.0)
+            assertIs<ActionResult.Accepted>(ctx.submit(order.copy(actionId="next")))
+            repeat(4) { ctx.tick(it+3) }
+            assertEquals(9.0,balance("fuel"))
+            assertEquals(15.0,balance("ore"))
+            assertEquals(9.0,balance("x"))
+        }
+    }
+
+    @Test fun passiveOwnerBalancesSurviveReplayInitialization() {
+        rules = ModRules(neutral=true,balances=BalanceRules(alive=mapOf("ore" to -2.0)))
+        val input = scene()
+        val owner = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.PASSIVE_ID
+        OfflineSandboxHost(input).use { host ->
+            val recorder = ReplayRecorder(host,ReplayIdentity("test","c".repeat(64),"map:test.map"),interval=3,seed=1L)
+            host.advance(Step(0L,1.0,"sim-tick"))
+            recorder.committed()
+            assertEquals(4.0,host.context.currentStepState.global(owner,"ore"))
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape,input.map,input.unitDefinitions,-1L).use { driver ->
+                driver.advance()
+                assertEquals(4.0,driver.host.context.currentStepState.global(owner,"ore"))
+            }
+        }
+    }
+
+    @Test fun debtStreamAndExchangePreserveEveryCheckpointAndReplayTick() {
+        rules = ModRules(balances=BalanceRules(alive=mapOf("ore" to 2.0)))
+        val input = scene("action_start" to mapOf("autoTriggerOnEvent" to "created","alsoQueueAction" to "job"),
+            "hiddenAction_job" to mapOf("buildSpeed" to "0.25", "streamingCost" to "fuel=6",
+                "convertResource_from" to "fuel","convertResource_to" to "ore","convertResource_multiplyAmountBy" to "3"))
+        fun bytes(ctx: SimulationContext): ByteArray {
+            val out = ByteArrayOutputStream()
+            CheckpointWriter(DataOutputStream(out)).writeWorld(ctx)
+            return out.toByteArray()
+        }
+        OfflineSandboxHost(input).use { host ->
+            val recorder = ReplayRecorder(host, ReplayIdentity("test","c".repeat(64),"map:test.map"),interval=3,seed=1L)
+            val reference = (0..6).map { i ->
+                host.advance(Step(i.toLong(),1.0,"sim-tick"))
+                recorder.committed()
+                if (i==1) assertEquals(6.5,host.context.data().resources["fuel"])
+                bytes(host.context)
+            }
+            assertEquals(12.0,host.context.currentStepState.global("p1","ore"))
+            val restored = CheckpointReader(DataInputStream(reference[1].inputStream())).readWorld(input.map,input.unitDefinitions).context
+            try {
+                for (i in 2..6) {
+                    restored.tick(i)
+                    assertContentEquals(reference[i],bytes(restored),"save $i")
+                }
+                restored.combat.applyPrimitiveDamage(restored.units.getValue("a"),5000.0)
+                assertEquals(14.0,restored.currentStepState.global("p1","ore"))
+            } finally { restored.close() }
+            val tape = ReplayTape.decode(recorder.snapshot().encode())
+            ReplayDriver(tape,input.map,input.unitDefinitions,-1L).use { driver ->
+                for (i in reference.indices) {
+                    driver.advance()
+                    assertContentEquals(reference[i],bytes(driver.host.context),"replay $i")
+                }
+            }
+        }
+    }
+
+    @Test fun finalSliceAndPriceMustFitTogetherAndNeverFollowACapturedUnit() {
+        val input = scene("action_work" to mapOf("price" to "fuel=4","streamingCost" to "fuel=4",
+            "addResources" to "x=1"), "action_next" to mapOf("streamingCost" to "ore=5","deleteSelf" to "true"))
+        run(input) { ctx ->
+            val first = UnitAction("work","p1","a","work",ctx.world)
+            ctx.currentStepState.slots.setLocal(ctx.units.getValue("a"),"fuel",7.0)
+            assertIs<ActionResult.Accepted>(ctx.submit(first))
+            ctx.tick(0)
+            assertEquals(7.0,ctx.data().resources["fuel"])
+            assertEquals(8.0,ctx.data().resources["x"])
+            ctx.currentStepState.slots.setLocal(ctx.units.getValue("a"),"fuel",8.0)
+            ctx.tick(1)
+            assertEquals(0.0,ctx.data().resources["fuel"])
+            assertEquals(9.0,ctx.data().resources["x"])
+            assertIs<ActionResult.Accepted>(ctx.submit(first.copy(actionId="next",actionName="next")))
+            val state = ctx.currentStepState
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.applyOwnerChangeInState(
+                state,state,ctx.units.getValue("a"),"p2",input.players,input,true)
+            ctx.tick(2)
+            assertTrue(ctx.units.getValue("a").alive)
+            assertEquals(8.0,ctx.currentStepState.global("p2","ore"))
+        }
+    }
+
+    @Test fun exactFundingCoversEveryThirdDespiteBinaryRounding() {
+        val input = scene("action_work" to mapOf("buildSpeed" to "0.3333333333333333",
+            "streamingCost" to "fuel=7","addResources" to "x=1"))
+        for (initial in listOf(7.0,6.999)) run(input) { ctx ->
+            ctx.currentStepState.slots.setLocal(ctx.units.getValue("a"),"fuel",initial)
+            val req = UnitAction("pay","p1","a","work",ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(req))
+            repeat(4) { ctx.tick(it) }
+            if (initial == 7.0) {
+                assertEquals(0.0,ctx.data().resources["fuel"])
+                assertEquals(9.0,ctx.data().resources["x"])
+            } else {
+                assertEquals(8.0,ctx.data().resources["x"])
+                assertTrue(ctx.data().resources.getValue("fuel") > 2.0)
+            }
+        }
+    }
+
+    @Test fun cancellationReturnsTheUnconsumedPartOfRoundedCreditPayments() {
+        val input = scene("action_work" to mapOf("buildSpeed" to "0.25","streamingCost" to "credits=7"))
+            .copy(economyContract=EconomyContract(mapOf("p1" to 100L,"p2" to 50L)))
+        for (precise in listOf(false,true)) run(input) { ctx ->
+            if (!precise) ctx.currentStepState.productionLedger =
+                com.rustedwarfare.reforge.core.sim.economy.ProductionLedger.initial(input.economyContract!!.initialBalances,emptyMap())
+            val req = UnitAction("pay","p1","a","work",ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(req))
+            ctx.tick(0)
+            assertEquals(98L,ctx.observePlayer(ctx.world,"p1").balance)
+            assertIs<ActionResult.Accepted>(ctx.submit(req.copy(actionId="cancel",cancelQueued=true)))
+            assertEquals(if (precise) 98.25 else 99.0,ctx.currentStepState.balance(ctx.units.getValue("a"),"credits"))
+        }
+    }
+
     @Test fun resourceNamespaceDoesNotAliasCoordinateProperties() {
         val input = scene("action_bump" to mapOf("autoTriggerOnEvent" to "created",
             "setResourcesWithLogic" to "x=self.resource.x+1"))

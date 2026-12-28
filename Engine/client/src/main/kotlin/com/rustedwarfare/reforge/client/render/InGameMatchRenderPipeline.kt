@@ -101,7 +101,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             val defs = current.scenario.unitDefinitions
             for (ui in 0 until units.size) {
                 val u = units[ui]
-                if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true) continue
+                if (!u.alive || u.unitId !in effectiveSelectedIds || u.attachment?.empty == true || u.attachment?.visible == false) continue
                 val def = defs[u.typeId] ?: continue
                 val center = u.displayedBodyPosition()
                 val ux = g.projection.x(center.x)
