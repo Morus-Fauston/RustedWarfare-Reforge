@@ -713,11 +713,12 @@ class SimulationContext internal constructor(
         checkKnowledgeWorld(world)
         val input = checkNotNull(scenario)
         require(input.players.any { it.playerId == playerId }) { "SOUND_AUDIENCE_INVALID: Unknown match player" }
-        listener.validate(
-            input.map.widthTiles.toDouble() * input.map.tileWidth,
-            input.map.heightTiles.toDouble() * input.map.tileHeight,
-        )
-        return soundAuthority.consume(world, playerId, committedObservation, listener)
+        val root = checkNotNull(rootScenario)
+        val wid = listener.worldId ?: root.defaultWorldId
+        val map = root.mapForWorld(wid)
+        listener.validate(map.widthTiles.toDouble() * map.tileWidth, map.heightTiles.toDouble() * map.tileHeight)
+        return soundAuthority.consume(world, playerId, committedObservation,
+            if (listener.worldId != null) listener else listener.copy(worldId = wid))
     }
 
     private fun initializeInternal(nextScenario: Scenario): InitResult {

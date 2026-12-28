@@ -232,7 +232,7 @@ internal object EndOfTickTransferMailbox {
                 rejected.add(req.unitId)
                 continue
             }
-            executeAtomicTransfer(
+            val applied = executeAtomicTransfer(
                 context = context,
                 state = state,
                 rootScenario = rootScenario,
@@ -248,6 +248,10 @@ internal object EndOfTickTransferMailbox {
                 deadzoneTiles = req.deadzoneTiles,
                 currentStep = currentStep,
             )
+            if (!applied) {
+                rejected.add(req.unitId)
+                continue
+            }
             transferred.add(unit.unitId)
             arrivals.add(TransferArrivalRecord(unit.unitId, req.targetWorldId, dstObj?.name ?: req.targetObjectName))
             affectedWorlds.add(currentWorldId)
@@ -280,7 +284,7 @@ internal object EndOfTickTransferMailbox {
         dstObj: MapObjectDefinition?,
         deadzoneTiles: Double,
         currentStep: Long,
-    ) {
+    ): Boolean {
         // Visit each member once, including occupied mount slots and carriers inside carriers.
         val members = linkedMapOf(unit.unitId to unit)
         val pending = ArrayDeque<MutableUnit>()
@@ -295,6 +299,8 @@ internal object EndOfTickTransferMailbox {
             for (id in parent.attachmentIds.values) include(id)
         }
         val movedIds = members.keys
+        MarkerDisplayState.prune(state, currentStep)
+        if (!MarkerDisplayState.canTransfer(state, rootScenario, sourceWorldId, targetWorldId, movedIds)) return false
         val passengers = members.values.filter { it !== unit && it.attachment == null }
         val children = members.values.filter { it.attachment != null }
         val hasBuildingMoved = unit.definition.building != null ||
@@ -366,6 +372,7 @@ internal object EndOfTickTransferMailbox {
             val movedOverlays = srcState.slots.attached().filterKeys { it in movedIds }
             srcState.rebuildSlots(rootScenario.players)
             dstState.rebuildSlots(rootScenario.players)
+            MarkerDisplayState.transfer(state, sourceWorldId, targetWorldId, movedIds, srcState, dstState)
             for ((id, overlay) in movedOverlays) {
                 overlay.remap(dstState.slots, dstState.units)
                 dstState.slots.install(dstState.units.getValue(id), overlay)
@@ -428,6 +435,7 @@ internal object EndOfTickTransferMailbox {
                 registerLock(state, p.unitId, lock)
             }
         }
+        return true
     }
 
     private fun registerLock(state: StepState, unitId: String, lock: HysteresisLock) {

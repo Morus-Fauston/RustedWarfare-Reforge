@@ -122,7 +122,7 @@ internal class PlayerObservationProjector(
         extrasSignature: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
-        if (cachedExtrasSignature != extrasSignature) return null
+        if (cachedExtrasSignature != extrasSignature || cached.key.extras.displays.isNotEmpty()) return null
         val keyEpoch = cached.key.epoch
         val keyKnowledgeRev = cached.key.knowledgeRevision
         val epochMatches = if (hasVision) (keyEpoch != null && keyEpoch == visionEpoch) else (keyEpoch == null)
@@ -625,6 +625,7 @@ internal class PlayerObservationProjector(
             forbiddenBuildTypes = frame.extras.forbiddenBuildTypes,
             worldTexts = worldTexts,
             screenTexts = frame.extras.screenTexts, stages = frame.extras.stages, buttons = frame.extras.buttons,
+            displays = frame.extras.displays,
             customResources = frame.customResources,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed, observation.matchOutcome)

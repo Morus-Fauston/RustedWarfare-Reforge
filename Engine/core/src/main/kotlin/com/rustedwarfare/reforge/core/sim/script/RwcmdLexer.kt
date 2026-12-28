@@ -128,6 +128,13 @@ internal object RwcmdLexer {
                         advance()
                         tokens.add(RwcmdToken(RwcmdTokenKind.NEWLINE, "\n", p, start, i))
                     }
+                    c == '#' && i >= 6 && source.startsWith("color=", i - 6) -> {
+                        val start = i
+                        val p = pos()
+                        advance()
+                        while (i < n && source[i].digitToIntOrNull(16) != null) advance()
+                        tokens.add(RwcmdToken(RwcmdTokenKind.IDENT, source.substring(start, i), p, start, i))
+                    }
                     c == '#' || (c == '/' && i + 1 < n && source[i + 1] == '/') -> skipLineComment()
                     c == '"' -> readString()
                     c == '@' -> readAtToken()

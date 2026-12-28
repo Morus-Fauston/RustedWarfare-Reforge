@@ -30,6 +30,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
         specialVisuals = specialVisuals,
         nuclearPresentation = nuclearPresentation,
     )
+    val overhead = UnitOverheadStackLayout()
     private val selectedSlotsScratch = HashMap<String, Int?>()
 
     fun clear() {
@@ -89,7 +90,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
             val barW = (radius * 2f).coerceIn(18f, 68f)
             val barH = 4f
             val bx = x - barW * 0.5f
-            val by = y + radius + 3.5f
+            val by = overhead.barBase(unit.unitId, y + radius)
 
             if (drawHp && health != null && maximum != null && maximum > 0.0) {
                 val ratio = (health / maximum).toFloat().coerceIn(0f, 1f)
@@ -216,7 +217,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
                 val barW = (radius * 2f).coerceIn(18f, 68f)
                 val barH = 4f
                 val bx = x - barW * 0.5f
-                val by = y + radius + 3.5f
+                val by = overhead.barBase(unit.unitId, y + radius)
                 shapes.setColor(0.02f, 0.03f, 0.04f, 0.92f)
                 shapes.rect(bx, by, barW, barH)
             }
@@ -225,7 +226,7 @@ internal class BattlefieldOverlayRenderer internal constructor(
                     if (MatchPlayerColors.shouldDrawShieldBar(unit.alive, shield.current, shield.maximum, isSelected)) {
                         val barW = (radius * 2f).coerceIn(18f, 68f)
                         val bx = x - barW * 0.5f
-                        val sy = y + radius + 9f
+                        val sy = overhead.barBase(unit.unitId, y + radius) + 5.5f
                         shapes.setColor(0.05f, 0.14f, 0.18f, 0.90f)
                         shapes.rect(bx, sy, barW, 3f)
                     }

@@ -152,8 +152,20 @@ object WorldPrimitiveRegistry {
         WorldPrimitiveSignature(
             verb = "text",
             domain = DOMAIN_PRESENTATION,
-            syntax = "text <world|screen> <set|clear> ...",
-            summary = "Create, update in-place, or clear World or Screen Text Display slots.",
+            syntax = "text <world|screen|unit> <set|clear> ...",
+            summary = "Create, update in-place, or clear map, screen or unit text.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "marker",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "marker <area|unit> set <id> <target> <rect|circle|arrow> [options] | marker clear <id|*>",
+            summary = "Highlight a region or track a unit with optional edge and minimap indicators.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "sfx",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "sfx play <sound> [at=<target|x y>] [audience=...] [volume=0..2]",
+            summary = "Play a global or spatial cue for authorized listeners.",
         ),
         WorldPrimitiveSignature(
             verb = "button",

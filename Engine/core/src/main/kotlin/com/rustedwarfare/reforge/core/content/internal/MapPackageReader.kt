@@ -152,6 +152,7 @@ internal object MapPackageReader {
             ?: MapPackageScriptScanner.collectScripts(root, manifestPath)
 
         val privateAssets = LinkedHashMap<String, MapPackageBinaryAsset>()
+        readSoundAssets(root, generated, privateAssets)
         val (tilesetSpecs, tilesetDefinitions) = parseTilesets(root, fields["tilesets"], manifestPath, privateAssets, generated)
 
         val worldsVal = fields["worlds"]
@@ -608,6 +609,50 @@ internal object MapPackageReader {
             }
         }
         return ParsedTilesetProps(blocked, hoverBlocked, overCliffBlocked, resourcePools, water, bridges, lava, buildingBlocked, trees, unitTiles)
+    }
+
+    private fun readSoundAssets(
+        root: Path,
+        generated: Map<String, ByteArray>?,
+        assets: MutableMap<String, MapPackageBinaryAsset>,
+    ) {
+        val limit = 1024 * 1024
+        val prefix = "assets/sounds/"
+        val accepted = Regex("assets/sounds/[A-Za-z0-9_-][A-Za-z0-9_.-]*[.]ogg")
+        var total = 0L
+        fun accept(rel: String) {
+            if (".." in rel || !accepted.matches(rel)) {
+                reject(ContentErrorCode.BAD_REFERENCE, root, ref = rel, reason = "Expected a flat .ogg sound name")
+            }
+            val bytes = if (generated != null) generated.getValue(rel) else {
+                val file = resolveContainedRegularFile(root, rel, root, "assets", "sounds")
+                readContainedFile(root, rel, file, limit.toLong())
+            }
+            total += bytes.size
+            if (bytes.size > limit || total > 8L * limit) {
+                reject(ContentErrorCode.MALFORMED_SYNTAX, root, ref = rel, reason = "Map sound size limit exceeded")
+            }
+            if (bytes.size < 27 || String(bytes, 0, 4, Charsets.US_ASCII) != "OggS" || bytes[4].toInt() != 0 ||
+                bytes.size < 27 + (bytes[26].toInt() and 255)) {
+                reject(ContentErrorCode.MALFORMED_SYNTAX, root, ref = rel, reason = "Expected an OggS page header")
+            }
+            assets[rel] = MapPackageBinaryAsset(bytes)
+        }
+        if (generated != null) {
+            generated.keys.filter { it.startsWith(prefix) }.sorted().forEach(::accept)
+            return
+        }
+        val dir = root.resolve("assets").resolve("sounds")
+        if (Files.isSymbolicLink(dir.parent) || Files.isSymbolicLink(dir)) {
+            reject(ContentErrorCode.BAD_REFERENCE, dir, reason = "Linked map sound directory")
+        }
+        if (!Files.exists(dir, NOFOLLOW_LINKS)) return
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS) || !dir.toRealPath().startsWith(root)) {
+            reject(ContentErrorCode.BAD_REFERENCE, dir, reason = "Invalid map sound directory")
+        }
+        Files.newDirectoryStream(dir).use { files ->
+            for (file in files) accept(prefix + file.fileName)
+        }
     }
 
     private fun readOptionalPreview(root: Path, rawPreview: JsonValue?, manifestPath: Path): MapPackageBinaryAsset? {

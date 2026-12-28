@@ -178,6 +178,8 @@ internal class MinimapRenderer(
         return tex
     }
 
+    private val markers = MarkerGeometry()
+
     fun drawMinimap(
         shapes: ShapeRenderer,
         frame: SandboxFrame,
@@ -248,6 +250,7 @@ internal class MinimapRenderer(
                 }
                 batch.draw(white, minimap.x(unit.position.x) - 2f, minimap.y(unit.position.y) - 2f, 4f, 4f)
             }
+            if (frame.observation.markers.isNotEmpty()) markers.minimap(batch, white, frame.observation, minimap)
             batch.color = Color.WHITE
             batch.end()
         } else {

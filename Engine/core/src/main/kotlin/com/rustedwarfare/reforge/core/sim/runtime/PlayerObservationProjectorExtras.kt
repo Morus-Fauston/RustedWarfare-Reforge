@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.sim.runtime
 
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
+import com.rustedwarfare.reforge.core.sim.TacticalDisplay
 import com.rustedwarfare.reforge.core.sim.CustomResourceObservation
 import com.rustedwarfare.reforge.core.sim.ActionResult
 import com.rustedwarfare.reforge.core.sim.AuthoritativeMessageObservation
@@ -76,6 +77,7 @@ internal object PlayerObservationProjectorExtras {
         val alliedPlayerIds: Set<String>,
         val forbiddenBuildTypes: Set<String>,
         val buttons: List<ButtonObservation> = emptyList(),
+        val displays: List<TacticalDisplay> = emptyList(),
         val stages: StageDirectory = StageDirectory.EMPTY,
         val screenTexts: List<ScreenTextObservation> = emptyList(),
         val textDisplayRevision: Long = 0L,
@@ -91,7 +93,7 @@ internal object PlayerObservationProjectorExtras {
                 objectives == other.objectives &&
                 alliedPlayerIds == other.alliedPlayerIds &&
                 forbiddenBuildTypes == other.forbiddenBuildTypes &&
-                buttons == other.buttons && stages == other.stages && screenTexts == other.screenTexts
+                displays == other.displays && buttons == other.buttons && stages == other.stages && screenTexts == other.screenTexts
         }
 
         override fun hashCode(): Int {
@@ -102,6 +104,7 @@ internal object PlayerObservationProjectorExtras {
             r = 31 * r + objectives.hashCode()
             r = 31 * r + alliedPlayerIds.hashCode()
             r = 31 * r + forbiddenBuildTypes.hashCode()
+            r = 31 * r + displays.hashCode()
             r = 31 * r + buttons.hashCode()
             r = 31 * r + stages.hashCode()
             r = 31 * r + screenTexts.hashCode()
@@ -144,6 +147,7 @@ internal object PlayerObservationProjectorExtras {
         dynamicRules: DynamicMatchRulesState,
         pendingMessages: List<ScopedAuthoritativeMessage>,
         buttons: List<ButtonObservation> = emptyList(),
+        displays: List<TacticalDisplay> = emptyList(),
         stages: StageDirectory = StageDirectory.EMPTY,
     ): ProjectedExtras {
         val rev = tileDeltaTable?.revision ?: 0L
@@ -215,7 +219,7 @@ internal object PlayerObservationProjectorExtras {
         val textRev = dynamicRules.textDisplayRevision
         if (rev == 0L && deltas.isEmpty() && messages.isEmpty() && objectives.isEmpty() &&
             allied.isEmpty() && forbidden.isEmpty() && screenTexts.isEmpty() &&
-            buttons.isEmpty() && stages === StageDirectory.EMPTY && textRev == 0L && worldTextTables.isEmpty()
+            displays.isEmpty() && buttons.isEmpty() && stages === StageDirectory.EMPTY && textRev == 0L && worldTextTables.isEmpty()
         ) {
             return EMPTY
         }
@@ -226,7 +230,7 @@ internal object PlayerObservationProjectorExtras {
             objectives = objectives,
             alliedPlayerIds = allied,
             forbiddenBuildTypes = forbidden,
-            buttons = buttons, stages = stages,
+            displays = displays, buttons = buttons, stages = stages,
             screenTexts = screenTexts,
             textDisplayRevision = textRev,
             worldTextTables = worldTextTables,

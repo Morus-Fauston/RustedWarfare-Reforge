@@ -210,7 +210,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val existingProjector = playerObservationProjectors[projectorKey]?.takeIf {
             it.bakedTileDeltaRevision == input.map.tileDeltaRevision
         }
-        if (existingProjector != null && !filterBySubWorld && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
+        if (existingProjector != null && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
             existingProjector.cachedIfUnchanged(
                 observation = observation,
                 committed = committed,
@@ -245,6 +245,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         }
         val extras = PlayerObservationProjectorExtras.project(
             input = input,
+            displays = MarkerDisplayState.project(context, playerId, subWorldId),
             buttons = ButtonDisplayState.project(context, playerId, subWorldId),
             stages = if (filterBySubWorld) context.observeStages(world, playerId) else StageDirectory.EMPTY,
             viewerPlayerId = playerId,
@@ -519,7 +520,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         )
         val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
-        if (reuseSpectatorCache && !filterBySubWorld && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
+        if (reuseSpectatorCache && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
             val existing = spectatorFullMapProjectors[cacheKey]?.takeIf {
                 it.bakedTileDeltaRevision == input.map.tileDeltaRevision
             }
@@ -548,6 +549,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val extras = PlayerObservationProjectorExtras.project(
             input = input,
             viewerPlayerId = viewerIdOrNull,
+            displays = MarkerDisplayState.project(context, null, subWorldId),
             buttons = ButtonDisplayState.project(context, null, subWorldId),
             stages = if (filterBySubWorld) context.observeStages(world, null) else StageDirectory.EMPTY,
             knowledge = null,

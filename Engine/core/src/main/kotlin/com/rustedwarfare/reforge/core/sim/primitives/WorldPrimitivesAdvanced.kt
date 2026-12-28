@@ -426,7 +426,17 @@ internal object WorldPrimitivesAdvanced {
             offsetY = command.offsetY,
         )
         val map = context.subWorldCoordinator.scenarioViewFor(worldId).map
-        val err = context.currentStepState.ensureMutableDynamicRules().putWorldText(worldId, entry, map)
+        val state = context.currentStepState
+        if (state.subWorlds?.get(worldId)?.frozen == true) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "inactive-sub-world")
+        }
+        com.rustedwarfare.reforge.core.sim.runtime.MarkerDisplayState.prune(state, stepIndex)
+        val existing = state.dynamicRules.worldTextTableFor(worldId).effectiveEntries(map)
+        if (existing.none { it.id == entry.id } &&
+            existing.size + state.displays.count { it.world == worldId && it.text } >= 256) {
+            return WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = "world-text-limit")
+        }
+        val err = state.ensureMutableDynamicRules().putWorldText(worldId, entry, map)
         return if (err != null) {
             WorldPrimitiveReceipt(SandboxCommandStatus.REJECTED, command, stepIndex, code = err)
         } else {

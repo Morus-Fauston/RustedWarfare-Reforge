@@ -93,6 +93,7 @@ internal fun StateWriter.writeDynamicWorldAndScriptState(context: SimulationCont
     writeScriptSidecar(state)
     writeRemoveProtectionRules(state)
     writeDynamicRulesAndText(state)
+    writeDisplays(state)
     writeScriptVmAndBusState(context, state)
     writeMatchTimeline(state.matchTimeline)
 }
@@ -111,6 +112,7 @@ internal fun StateReader.readDynamicWorldAndScriptState(
     readScriptSidecar(state)
     readRemoveProtectionRules(state)
     readDynamicRulesAndText(state)
+    readDisplays(state, root)
     readScriptVmAndBusState(context, state, root)
     state.matchTimeline = readMatchTimeline(state, root)
     if (state.dynamicRules.diplomacyRevision > 0L) {
@@ -579,7 +581,7 @@ private fun validateScriptStateSlotType(expected: ScriptType, value: ScriptValue
     require(valid) { "Checkpoint script state slot type mismatch: expected ${expected.wireName}, got $value" }
 }
 
-private fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
+internal fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
     stream.list(spans) { s ->
         string(s.text)
         optional(s.colorRgb) { int(it) }
@@ -588,7 +590,7 @@ private fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
     }
 }
 
-private fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
+internal fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
     StyledTextSpan(
         text = string(),
         colorRgb = optional { int() },
@@ -597,7 +599,7 @@ private fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
     )
 }
 
-private fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
+internal fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
     when (a) {
         AudienceSpec.All -> stream.int(0)
         is AudienceSpec.Team -> { stream.int(1); stream.string(a.teamId) }
@@ -605,7 +607,7 @@ private fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
     }
 }
 
-private fun StateReader.readAudienceSpec(): AudienceSpec = when (stream.int()) {
+internal fun StateReader.readAudienceSpec(): AudienceSpec = when (stream.int()) {
     0 -> AudienceSpec.All
     1 -> AudienceSpec.Team(stream.string())
     2 -> AudienceSpec.PlayerId(stream.string())

@@ -48,6 +48,33 @@ import kotlin.test.*
  * 4. Zero offscreen `FrameBuffer` (FBO) static guard on battlefield rendering sources.
  */
 class MultiWorldHudAndControlGroupChaseTest {
+    @Test fun animatedPoseAndRotatedTurretReserveTheWholeStackAboveTheSprite() {
+        val stack = com.rustedwarfare.reforge.client.overlay.UnitOverheadStackLayout()
+        stack.track("animated")
+        stack.recordSprite("animated", 120f, 30f, 100f, 0f)
+        assertEquals(173.5f, stack.barBase("animated", 130f))
+        stack.recordSprite("animated", 136f, 100f, 20f, 90f)
+        val base = stack.barBase("animated", 130f)
+        assertEquals(189.5f, base)
+        val bars = stack.bars("animated", 50f, 130f, 20f, shield = true)
+        assertTrue(bars.y > 186f && bars.y + bars.height > base + 8f)
+        val text = Rectangle(10f, stack.next(bars), 80f, 30f)
+        val arrow = Rectangle(35f, stack.next(text) + 6f, 30f, 24f)
+        val button = Rectangle(0f, stack.next(arrow), 100f, 44f)
+        for ((lower, upper) in listOf(bars, text, arrow, button).zipWithNext()) {
+            assertTrue(lower.y + lower.height < upper.y && !lower.overlaps(upper))
+        }
+    }
+
+    @Test fun sameIdReplacementWithEqualHashRefreshesTheDisplayedSpans() {
+        val cache = com.rustedwarfare.reforge.client.hud.RichTextRenderer.SlotLayoutCache()
+        val font = BitmapFont(BitmapFont.BitmapFontData(), TextureRegion(), true)
+        fun text(value: String) = cache.getOrMeasure("tip", "",
+            listOf(com.rustedwarfare.reforge.core.sim.text.StyledTextSpan(value)), font, null).lines.single().spans.single().text
+        assertEquals("Aa", text("Aa"))
+        assertEquals("BB", text("BB"))
+    }
+
 
     private fun corePack(): LoadedContentPack =
         assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadBuiltInCorePack()).value

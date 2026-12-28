@@ -150,13 +150,15 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         loadedGraphics.retireStages(pendingSession.observation.stages.destroyed)
         pendingSession.onStagesDestroyed = { screen.graphics?.retireStages(it) }
         val camera = if (cameraCues.isEmpty() || !followScriptedCamera) null else OfflineCameraController(loadedGraphics.projection, generationEvidence)
-        val pendingSounds = loaded.visuals?.resolvedSounds?.let { resources ->
+        pendingSession.mapSounds = loaded.mapSounds
+        val pendingSounds = soundBank(loaded.visuals?.resolvedSounds).let { resources ->
             own(SoundPlayback(
                 pendingSession.consumeSounds(loadedGraphics.projection.soundListener()),
                 resources,
                 screen.soundFactory,
                 screen.evidence.withGeneration(generation),
             )).also {
+                it.mapSounds = pendingSession.mapSounds
                 it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
             }
         }
@@ -339,6 +341,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                         }
                     }
                 }
+                for ((path, src) in scenario.scriptSources) {
+                    if (path.endsWith(".rwcmd", ignoreCase = true)) {
+                        addAll(com.rustedwarfare.reforge.core.sim.text.RichTextParser.extractRwcmdStringLiterals(src))
+                    }
+                }
                 scanMap(scenario.map)
                 for (m in mapsToScan) scanMap(m)
             }
@@ -388,13 +395,14 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
         val current = screen.session ?: return
         screen.uiAudio.bindResolvedSounds(screen.activeVisuals?.resolvedSounds)
         if (screen.sounds == null) {
-            screen.sounds = screen.activeVisuals?.resolvedSounds?.let { resources ->
+            screen.sounds = soundBank(screen.activeVisuals?.resolvedSounds).let { resources ->
                 SoundPlayback(
                     current.consumeSounds(checkNotNull(screen.graphics).projection.soundListener()),
                     resources,
                     screen.soundFactory,
                     screen.evidence.withGeneration(generation),
                 ).also {
+                    it.mapSounds = current.mapSounds
                     it.volumeMultiplierProvider = screen.effectiveAudioVolumeProvider
                 }
             }
@@ -729,3 +737,7 @@ internal fun themedActivation(
     preloadFonts()
     announce()
 }
+
+// Advance the same publication cursor even when all presentation assets are absent.
+internal fun soundBank(resources: ResolvedResourceSounds?): ResolvedResourceSounds =
+    resources ?: ResolvedResourceSounds(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap())

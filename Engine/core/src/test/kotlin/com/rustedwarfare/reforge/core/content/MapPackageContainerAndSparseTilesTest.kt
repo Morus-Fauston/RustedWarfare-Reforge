@@ -324,6 +324,42 @@ class MapPackageContainerAndSparseTilesTest {
     }
 
     @Test
+    fun cueAssetsAreBoundedAndNeverInlineIntoReplays() {
+        val temp = Files.createTempDirectory("reforge-map-sound-")
+        try {
+            val map = Files.createDirectory(temp.resolve("sounds.map"))
+            createSampleMapDirectory(map)
+            val withoutAudio = assertIs<ContentResult.Success<LoadedMapPackage>>(ContentLoader.loadMapPackage(map)).value
+            val sounds = Files.createDirectories(map.resolve("assets/sounds"))
+            val limit = 1024 * 1024
+            fun sample(index: Int, size: Int) {
+                Files.write(sounds.resolve("sample$index.ogg"), "OggS".toByteArray() + ByteArray(size - 4))
+            }
+            fun reject() = assertIs<ContentResult.Failure>(ContentLoader.loadMapPackage(map))
+            Files.write(sounds.resolve("sample1.ogg"), ByteArray(40))
+            reject()
+            sample(1, limit + 1)
+            reject()
+            for (n in 1..8) sample(n, limit)
+            val dir = assertIs<ContentResult.Success<LoadedMapPackage>>(ContentLoader.loadMapPackage(map)).value
+            val zip = temp.resolve("archive.map")
+            zipDirectory(map, zip)
+            val pkg = assertIs<ContentResult.Success<LoadedMapPackage>>(ContentLoader.loadMapPackage(zip)).value
+            assertEquals(dir.privateAssets, pkg.privateAssets)
+            assertEquals(limit, pkg.privateAssets.getValue("assets/sounds/sample1.ogg").sizeBytes)
+            val codec = com.rustedwarfare.reforge.core.sim.replay.EmbeddedTerrain
+            val payload = codec.encodeMapPackage(pkg)
+            assertTrue(payload.size < limit)
+            assertTrue(codec.encodeMapPackage(withoutAudio).contentEquals(payload))
+            val embedded = codec.decodeMapPackage(payload)
+            assertTrue(embedded.privateAssets.keys.none { it.endsWith(".ogg") })
+            assertEquals(pkg.scripts, embedded.scripts)
+            sample(9, 28)
+            reject()
+        } finally { temp.toFile().deleteRecursively() }
+    }
+
+    @Test
     fun rejectsMalformedManifestsTraversalAndZipBombsWithZeroTempLeak() {
         val temp = Files.createTempDirectory("reforge-map-pkg-red-")
         val stageCountBefore = countTempMapStages()

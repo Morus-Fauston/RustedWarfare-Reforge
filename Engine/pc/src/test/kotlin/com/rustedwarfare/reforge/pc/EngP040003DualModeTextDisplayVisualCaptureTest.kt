@@ -117,6 +117,8 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
               "objects": [
                 {"uid": 1, "name": "p1_hq", "kind": "spawn", "shape": {"type": "point", "x": 180.0, "y": 320.0}, "props": {"unitType": "commandCenter", "team": 0}},
                 {"uid": 2, "name": "p2_hq", "kind": "spawn", "shape": {"type": "point", "x": 820.0, "y": 320.0}, "props": {"unitType": "commandCenter", "team": 1}},
+                {"uid": 6, "name": "gate", "kind": "region", "shape": {"type": "rect", "x": 274, "y": 145, "width": 124, "height": 88}},
+                {"uid": 7, "name": "relay", "kind": "region", "shape": {"type": "circle", "x": 340, "y": 414, "radius": 60}},
                 {"uid": 3, "name": "sign_base_fog", "kind": "text", "shape": {"type": "point", "x": 200.0, "y": 240.0}, "props": {"text": "[#FFAA00][b][i]饕餮枢纽 · 前线基地", "visibility": "fog", "scale": 1.15}},
                 {"uid": 4, "name": "sign_fog_beacon", "kind": "text", "shape": {"type": "point", "x": 480.0, "y": 280.0}, "props": {"text": "[cyan][b]穹顶航标[/] [white]全图常显", "visibility": "always", "scale": 1.1}},
                 {"uid": 5, "name": "sign_hidden_in_fog", "kind": "text", "shape": {"type": "point", "x": 820.0, "y": 180.0}, "props": {"text": "[red]未探索黑雾不可见", "visibility": "fog"}}
@@ -171,6 +173,9 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
             StandardCharsets.UTF_8,
         )
         if (campaign) {
+            // Header-only sample for the recording backend. No device decoder is used by this fixture.
+            val sounds = Files.createDirectories(mapDir.resolve("assets/sounds"))
+            Files.write(sounds.resolve("ready.ogg"), "OggS".toByteArray() + ByteArray(23))
             val manifest = mapDir.resolve("map.json")
             Files.writeString(manifest, Files.readString(manifest).replace(
                 "\"id\": \"outpost\"", "\"id\": \"outpost\", \"initiallySelectable\": false",
@@ -185,6 +190,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                 }
                 on button wave (clicker) {
                     world select allow outpost label="前哨站"
+                    sfx play assets/sounds/ready.ogg
                 }
             """.trimIndent())
         }
@@ -243,9 +249,19 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                     } else listOf(UserSettings.BASE_RESOURCE_PACK_ID),
                 )
             }
-            val noopSoundFactory = PlaybackSoundFactory {
-                object : PlaybackSound {
-                    override fun play(volume: Float, pitch: Float): Long = 1L
+            var mapSampleRequests = 0
+            val noopSoundFactory = object : PlaybackSoundFactory {
+                override fun load(sound: PreparedResourceSound) = sink(false)
+                override fun loadMapSound(path: Path): PlaybackSound {
+                    assertTrue(Files.readAllBytes(path).contentEquals("OggS".toByteArray() + ByteArray(23)))
+                    return sink(true)
+                }
+
+                private fun sink(mapSample: Boolean): PlaybackSound = object : PlaybackSound {
+                    override fun play(volume: Float, pitch: Float): Long {
+                        if (mapSample) mapSampleRequests++
+                        return 1L
+                    }
                     override fun stop() = Unit
                     override fun close() = Unit
                 }
@@ -367,6 +383,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                             assertFalse(buttons.bounds.any { (key, other) -> key != id && rect.overlaps(other) })
                                         }
                                     }
+                                    if (phase == 2 && session.observation.buttons.single { it.id == "wave" }.cooldownUntilStep == 0L) return
                                     when (phase++) {
                                         0 -> {
                                             session.submitSandboxCommand("/camera locate main 360 320 zoom=1.15")
@@ -376,7 +393,9 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                             captureButtons("01-ready", false, false)
                                             assertTrue(screen.mapInput.keyDown(Input.Keys.K))
                                             screen.mapInput.keyUp(Input.Keys.K)
-                                            session.tick()
+                                            // Let the normal presentation loop drain the click tick's audio.
+                                            assertTrue("assets/sounds/ready.ogg" in session.mapSounds)
+                                            assertNotNull(screen.sounds)
                                         }
                                         2 -> {
                                             captureButtons("02-cooldown", true, false)
@@ -386,16 +405,57 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                         }
                                         3 -> {
                                             captureButtons("03-far", true, true)
-                                            screen.toggleCinemaModeInternal()
+                                            assertEquals(1, mapSampleRequests)
+                                            val boss = session.observation.units.first { it.ownerPlayerId == "p1" }.unitId
+                                            for (line in listOf(
+                                                "button clear *",
+                                                "damage $boss 400",
+                                                "button world set defend $boss \"[b]部署守卫[r]\" hotkey=G",
+                                                "text unit set post $boss \"[#57EBFF][b]前线基地[r] · 坚守阵地\"",
+                                                "marker unit set watch $boss arrow minimap=icon offscreen=true",
+                                                "marker area set box @gate rect color=#50EFFF minimap=pulse pulse=true visibility=always",
+                                                "marker area set ring @relay circle color=#FFD246 minimap=pulse pulse=true visibility=always",
+                                                "camera locate main 360 320 zoom=1.12",
+                                            )) {
+                                                session.submitSandboxCommand("/$line")
+                                                session.tick()
+                                            }
                                         }
-                                        4 -> {
+                                        4, 5, 6 -> {
+                                            val marks = screen.renderPipeline.tacticalDisplays
+                                            val name = listOf("04-perimeters", "05-overhead", "06-bearing")[phase - 5]
+                                            captureDir?.let {
+                                                saveFramebufferPng(it.resolve("$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
+                                                manifestLines += "$name | $visualSummary | ${Gdx.gl.glGetString(GL20.GL_RENDERER)} | " +
+                                                    "${marks.layers} ${buttons.bounds} ${marks.bearings}"
+                                                Files.writeString(it.resolve("manifest.txt"), manifestLines.joinToString("\n"))
+                                            }
+                                            assertEquals(3, session.observation.markers.size)
+                                            if (phase == 7) {
+                                                assertEquals(1, marks.bearings.size)
+                                                assertTrue(buttons.bounds.isEmpty())
+                                                screen.toggleCinemaModeInternal()
+                                            } else {
+                                                val unit = session.observation.units.first { it.ownerPlayerId == "p1" }
+                                                assertTrue(checkNotNull(unit.health) < checkNotNull(unit.maxHealth))
+                                                val layers = listOf("bars:${unit.unitId}", "text:post", "arrow:watch").map { marks.layers.getValue(it) } +
+                                                    buttons.bounds.getValue("defend")
+                                                for ((a, b) in layers.zipWithNext()) {
+                                                    assertTrue(a.y + a.height < b.y && !a.overlaps(b), "stack $layers")
+                                                }
+                                                val camera = if (phase == 5) "195 300 zoom=2.2" else "760 330 zoom=2.2"
+                                                session.submitSandboxCommand("/camera locate main $camera")
+                                                session.tick()
+                                            }
+                                        }
+                                        7 -> {
                                             assertTrue(screen.cinemaModeEnabled)
                                             assertTrue(buttons.bounds.isEmpty())
                                             screen.toggleCinemaModeInternal()
                                             session.submitSandboxCommand("/world destroy main fallback=outpost")
                                             session.tick()
                                         }
-                                        5 -> {
+                                        8 -> {
                                             assertEquals("outpost", session.activeWorldId)
                                             assertFalse(screen.hudSubWorldBar.isVisible)
                                             Gdx.app.exit()

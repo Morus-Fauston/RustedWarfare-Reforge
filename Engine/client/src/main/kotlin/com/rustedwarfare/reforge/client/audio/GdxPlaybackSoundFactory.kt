@@ -18,13 +18,15 @@ object GdxPlaybackSoundFactory : PlaybackSoundFactory {
         return object : FileHandle(file.file()) { override fun extension(): String = format }
     }
 
-    override fun load(sound: PreparedResourceSound): PlaybackSound = open(sound, false)
+    override fun load(sound: PreparedResourceSound): PlaybackSound = open(sound.path, false)
 
-    override fun loadNative(sound: PreparedResourceSound): PlaybackSound = open(sound, true)
+    override fun loadNative(sound: PreparedResourceSound): PlaybackSound = open(sound.path, true)
 
-    private fun open(sound: PreparedResourceSound, native: Boolean): PlaybackSound {
+    override fun loadMapSound(path: java.nio.file.Path): PlaybackSound = open(path, false)
+
+    private fun open(path: java.nio.file.Path, native: Boolean): PlaybackSound {
         val backend = checkNotNull(Gdx.audio) { "Audio backend is unavailable" }
-        val normalized = sound.path.toAbsolutePath().normalize()
+        val normalized = path.toAbsolutePath().normalize()
         val handle = Gdx.files?.absolute(normalized.toString()) ?: FileHandle(normalized.toFile())
         // Desktop chooses a decoder by extension. Android requires its own platform handle.
         val desktop = native && Gdx.app?.type == com.badlogic.gdx.Application.ApplicationType.Desktop

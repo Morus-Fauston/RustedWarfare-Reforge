@@ -136,7 +136,7 @@ internal class RwcmdExprAndCmdParser(
             if ((cur.startOffset != prevEnd && pieces.isNotEmpty()) || (curLit.isNotEmpty() && cur.startOffset != prevEnd)) {
                 break
             }
-            if (cur.kind == RwcmdTokenKind.STRING && curLit.toString() in setOf("label=", "disabled_hint=")) {
+            if (cur.kind == RwcmdTokenKind.STRING && curLit.toString() in setOf("label=", "disabled_hint=", "color=")) {
                 cursor.advance()
                 return CommandArgAst.RawLiteral(curLit.toString() + cur.text, wasQuoted = true, pos = start.pos)
             }

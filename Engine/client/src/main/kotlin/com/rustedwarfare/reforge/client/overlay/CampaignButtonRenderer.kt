@@ -32,7 +32,7 @@ internal class CampaignButtonRenderer {
         batch: SpriteBatch, white: TextureRegion, font: BitmapFont, bold: BitmapFont?,
         projection: MapProjection, view: PlayerObservation, input: CampaignButtonInput,
         safe: Rectangle, hud: List<Rectangle>, units: List<Rectangle>, labels: Collection<Rectangle>,
-        banner: Rectangle?, pixel: Float,
+        banner: Rectangle?, pixel: Float, stack: MarkerDisplayOverlayRenderer,
     ) {
         bounds.clear()
         collapsed.clear()
@@ -40,6 +40,8 @@ internal class CampaignButtonRenderer {
         obstacles.addAll(hud)
         obstacles.addAll(units)
         obstacles.addAll(labels)
+        obstacles.addAll(stack.layers.values)
+        obstacles.addAll(stack.bearings)
         if (banner != null) obstacles.add(banner)
         val oldColor = batch.packedColor
         try {
@@ -59,7 +61,7 @@ internal class CampaignButtonRenderer {
                 val w = if (compact) minSize else maxOf(minSize, layout.width + 40f, 104f).coerceAtMost(safe.width)
                 val h = if (compact) minSize else maxOf(minSize, layout.height + 18f)
                 if (w < minSize || h > safe.height) continue
-                val rect = locate(button.anchor, x, y, w, h, safe) ?: continue
+                val rect = locate(button.anchor, x, y, w, h, safe, stack.buttonBottom(button.unitId)) ?: continue
                 bounds[button.id] = rect
                 if (compact) collapsed.add(button.id)
                 obstacles.add(Rectangle(rect.x - 5f, rect.y - 5f, rect.width + 10f, rect.height + 10f))
@@ -76,7 +78,7 @@ internal class CampaignButtonRenderer {
         } finally { batch.packedColor = oldColor }
     }
 
-    private fun locate(anchor: ScreenTextAnchor?, px: Float?, py: Float?, w: Float, h: Float, safe: Rectangle): Rectangle? {
+    private fun locate(anchor: ScreenTextAnchor?, px: Float?, py: Float?, w: Float, h: Float, safe: Rectangle, floor: Float?): Rectangle? {
         if (w > safe.width || h > safe.height) return null
         val left = when (anchor) {
             ScreenTextAnchor.TOP_LEFT -> safe.x + 6f
@@ -84,7 +86,7 @@ internal class CampaignButtonRenderer {
             else -> (px ?: (safe.x + safe.width / 2f)) - w / 2f
         }
         val bottom = when (anchor) {
-            null -> checkNotNull(py) + 36f
+            null -> floor ?: (checkNotNull(py) + 36f)
             ScreenTextAnchor.BOTTOM_CENTER -> safe.y + 12f
             ScreenTextAnchor.CENTER -> safe.y + (safe.height - h) / 2f
             else -> safe.y + safe.height - h - 8f
@@ -99,6 +101,7 @@ internal class CampaignButtonRenderer {
                 for (direction in 0..1) {
                     val sign = if (up == (direction == 0)) 1f else -1f
                     test.y = bottom + sign * i * 6f
+                    if (floor != null && test.y < floor) continue
                     if (test.y < safe.y || test.y + h > safe.y + safe.height) continue
                     if (obstacles.none { it.overlaps(test) }) return test
                 }

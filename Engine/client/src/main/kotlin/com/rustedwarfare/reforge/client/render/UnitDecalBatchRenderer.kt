@@ -8,6 +8,7 @@ import com.rustedwarfare.reforge.client.session.MatchPlayerColors
 import com.rustedwarfare.reforge.client.session.SandboxFrame
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.UnitObservation
+import com.rustedwarfare.reforge.client.overlay.UnitOverheadStackLayout
 import kotlin.math.roundToInt
 
 internal fun animationPulse(unitId: String, events: List<com.rustedwarfare.reforge.core.sim.Event>,
@@ -171,7 +172,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         frame = channel(id,"frame").roundToInt()
     }
     private fun draw(batch: SpriteBatch, pose: Pose, region: TextureRegion, team: Boolean, width: Float = 0f,
-                     height: Float = 0f, angle: Float = pose.dir) {
+                     height: Float = 0f, angle: Float = pose.dir, stack: UnitOverheadStackLayout? = null, unitId: String = "") {
         if (pose.opacity <= 0f || pose.scale <= 0f) return
         val a = pose.opacity.coerceAtMost(1f)
         if (team) {
@@ -180,6 +181,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         } else batch.setColor(1f,1f,1f,a)
         val w = if (width != 0f) width else region.regionWidth * pose.scale
         val h = if (height != 0f) height else region.regionHeight * pose.scale
+        stack?.recordSprite(unitId, pose.y, w, h, angle)
         batch.draw(region,pose.x-w/2,pose.y-h/2,w/2,h/2,w,h,1f,1f,angle)
     }
     private fun image(strip: SpriteStrip, frame: Int) = store.strips.getValue(strip)[frame % strip.frames]
@@ -266,7 +268,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         batch.draw(cell, body.x-w/2, body.y-h/2, w/2, h/2, w, h, 1f, 1f, bodyAngle(p))
     }
 
-    fun drawUnit(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit): Boolean {
+    fun drawUnit(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit, stack: UnitOverheadStackLayout?): Boolean {
         val rig = rigs[p.unit.typeId] ?: return false
         if (rig.data.sheet == null && rig.data.limbs.isEmpty() && rig.data.animations.isEmpty() && rig.data.decals.isEmpty()) return false
         val key = p.unit.typeId
@@ -279,7 +281,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         if (p.unit.alive) limbs(batch,rig,true)
         decals(batch,p,rig,DecalLayer.BEFORE_BODY)
         if (p.unit.alive) {
-            draw(batch,body,bodyImage(p),true,angle = bodyAngle(p))
+            draw(batch, body, bodyImage(p), true, angle = bodyAngle(p), stack = stack, unitId = p.unit.unitId)
             limbs(batch,rig,false)
         } else store.corpses[key]?.let { draw(batch,body,it,false) }
         decals(batch,p,rig,DecalLayer.AFTER_BODY)
@@ -290,7 +292,8 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
             if (region == null) continue
             turret(p,i,"turret" + (name ?: rig.weapons.keys.firstOrNull() ?: "1"))
             val size = t.drawSize(region.regionWidth,region.regionHeight)
-            draw(batch,part,region,true,(size.width*map.scale*part.scale).toFloat(),(size.height*map.scale*part.scale).toFloat())
+            draw(batch, part, region, true, (size.width*map.scale*part.scale).toFloat(),
+                (size.height*map.scale*part.scale).toFloat(), stack = stack, unitId = p.unit.unitId)
         }
         decals(batch,p,rig,DecalLayer.BEFORE_UI)
         decals(batch,p,rig,DecalLayer.ON_TOP)

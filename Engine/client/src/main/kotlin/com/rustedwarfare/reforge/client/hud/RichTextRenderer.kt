@@ -388,7 +388,7 @@ internal object RichTextRenderer {
     internal class SlotLayoutCache(private val maxEntries: Int = 128) {
         private data class CacheKey(
             val rawText: String,
-            val spansHash: Int,
+            val spans: List<StyledTextSpan>,
             val bodyFontId: Int,
             val boldFontId: Int,
             val scaleBucket: Int,
@@ -408,7 +408,7 @@ internal object RichTextRenderer {
         ): BlockLayout {
             val key = CacheKey(
                 rawText = rawText,
-                spansHash = spans.hashCode(),
+                spans = spans,
                 bodyFontId = System.identityHashCode(bodyFont),
                 boldFontId = if (boldFont != null) System.identityHashCode(boldFont) else 0,
                 scaleBucket = (scale * 100f).roundToInt(),
@@ -422,7 +422,7 @@ internal object RichTextRenderer {
                 if (firstKey != null) entries.remove(firstKey)
             }
             val measured = measure(spans, bodyFont, boldFont, scale)
-            entries[slotId] = key to measured
+            entries[slotId] = key.copy(spans = spans.toList()) to measured
             recomputeCountForTest++
             return measured
         }

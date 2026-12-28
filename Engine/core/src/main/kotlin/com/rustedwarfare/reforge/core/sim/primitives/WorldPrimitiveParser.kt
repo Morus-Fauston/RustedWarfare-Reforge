@@ -30,7 +30,7 @@ object WorldPrimitiveParser {
     val PARSER_VERBS: Set<String> = setOf(
         "help", "spawn-batch", "credits", "spawn", "destroy", "remove", "damage", "heal",
         "health", "owner", "tag", "tp", "zone", "rule", "order", "ally", "tile",
-        "camera", "msg", "objective", "outcome", "text", "button", "world", "trigger",
+        "camera", "msg", "objective", "outcome", "text", "marker", "sfx", "button", "world", "trigger",
     )
 
     fun parse(text: String, requireLeadingSlash: Boolean = true): WorldPrimitiveParseResult {
@@ -80,7 +80,10 @@ object WorldPrimitiveParser {
             "msg" -> WorldPrimitiveParserAdvanced.parseMessage(text, tokens)
             "objective" -> WorldPrimitiveParserAdvanced.parseObjective(text, tokens)
             "outcome" -> WorldPrimitiveParserAdvanced.parseOutcome(text, tokens)
-            "text" -> WorldPrimitiveParserAdvanced.parseText(text, tokens)
+            "text" -> if (tokens.getOrNull(1)?.text == "unit") CampaignCommandParser.display(tokens, true)
+                else WorldPrimitiveParserAdvanced.parseText(text, tokens)
+            "marker" -> CampaignCommandParser.display(tokens, false)
+            "sfx" -> CampaignCommandParser.sound(tokens)
             "button" -> CampaignCommandParser.button(tokens)
             "world" -> CampaignCommandParser.world(tokens)
             "trigger" -> parseTrigger(text, tokens)

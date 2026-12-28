@@ -217,6 +217,31 @@ sealed interface WorldPrimitiveCommand {
         val idOrWildcard: String,
     ) : WorldPrimitiveCommand
 
+    data class Display(
+        val id: String,
+        val kind: String,
+        val target: String? = null,
+        val shape: String = "",
+        val color: Int = 0xffbe42,
+        val pulse: Boolean = true,
+        val offscreen: Boolean = false,
+        val minimap: String = "none",
+        val fog: Boolean = true,
+        val audience: AudienceSpec = AudienceSpec.All,
+        val text: String = "",
+        val ttl: Int? = null,
+        val offsetY: Double = 0.0,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
+    ) : WorldPrimitiveCommand
+
+    data class Sound(
+        val event: String,
+        val at: String?,
+        val point: Position?,
+        val volume: Float,
+        val audience: AudienceSpec,
+    ) : WorldPrimitiveCommand
+
     data class Button(
         val operation: String,
         val id: String,

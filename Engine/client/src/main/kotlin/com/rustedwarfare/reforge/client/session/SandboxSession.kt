@@ -80,6 +80,7 @@ class SandboxSession(
     val activeWorldRevision: Long get() = multiWorldState.activeWorldRevision
     val ownUnitsPresenceRevision: Long get() = multiWorldState.ownUnitsPresenceRevision
     val activeMapDefinition: com.rustedwarfare.reforge.core.content.MapDefinition get() = multiWorldState.activeMap()
+    internal var mapSounds = emptyMap<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset>()
     internal var onStagesDestroyed: ((Set<String>) -> Unit)? = null
     internal var onActiveWorldChanged: ((previousWorldId: String, targetWorldId: String, focusPosition: Position?) -> Unit)? = null
     internal val refreshFrameAfterWorldSwitch: () -> Unit = {
@@ -670,7 +671,7 @@ class SandboxSession(
             !isAllAiSpectator -> localPlayerId
             else -> spectatorParticipantIds.firstOrNull() ?: scenario.players.first().playerId
         }
-        return context.consumeSounds(context.world, audienceId, listener).withLocalSamples(nativeSounds)
+        return context.consumeSounds(context.world, audienceId, listener.copy(worldId = activeWorldId)).withLocalSamples(nativeSounds)
     }
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =

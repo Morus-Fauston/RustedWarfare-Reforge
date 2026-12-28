@@ -99,6 +99,7 @@ internal class SimulationStepRunner(
                             deploy = deploy,
                         )
                     }
+                    MarkerDisplayState.prune(candidate.state, step.stepIndex)
                 } finally {
                     context.activeAdvancingStepIndex = null
                     context.activeCandidateRollback = null

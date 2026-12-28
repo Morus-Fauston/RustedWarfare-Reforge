@@ -730,7 +730,13 @@ class RwcmdVirtualMachine {
                 }
                 is CommandArgPart.InterpolatedString -> {
                     val values = Array(part.exprSlotIndices.size) { idx ->
-                        commandArgsScratch[part.exprSlotIndices[idx]].formatForText().replace("\r", "")
+                        val value = commandArgsScratch[part.exprSlotIndices[idx]]
+                        if (tmpl.verb == "sfx" && value is ScriptValue.UnitVal &&
+                            ScriptUnitHandleResolver.resolveAlive(context, value.handle) == null) {
+                            runtime.staleHandleNoopCount++
+                            return
+                        }
+                        value.formatForText().replace("\r", "")
                     }
                     val rendered = buildString {
                         for (i in part.literalPieces.indices) {
@@ -785,7 +791,7 @@ class RwcmdVirtualMachine {
             "msg" -> 1
             "objective" -> if (p0 == "set") 3 else Int.MAX_VALUE
             "text" -> when {
-                p0 == "screen" && p1 == "set" -> 4
+                (p0 == "screen" || p0 == "unit") && p1 == "set" -> 4
                 p0 == "world" && p1 == "set" -> {
                     val loc = tmpl.parts.getOrNull(3)
                     val locText = (loc as? CommandArgPart.Literal)?.text
@@ -808,7 +814,7 @@ class RwcmdVirtualMachine {
         val k = raw.substring(0, eq).lowercase()
         return when (verb) {
             "msg" -> k == "channel" || k == "duration"
-            "text" -> k in setOf("audience", "color", "priority", "visibility", "scale", "offsety", "offset_y")
+            "text" -> k in setOf("audience", "color", "priority", "visibility", "scale", "offsety", "offset_y", "ttl")
             else -> false
         }
     }
@@ -847,6 +853,7 @@ class RwcmdVirtualMachine {
     ): WorldPrimitiveCommand {
         if (spans == null) return command
         return when (command) {
+            is WorldPrimitiveCommand.Display -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Button -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Message -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Objective -> command.copy(preParsedSpans = spans)

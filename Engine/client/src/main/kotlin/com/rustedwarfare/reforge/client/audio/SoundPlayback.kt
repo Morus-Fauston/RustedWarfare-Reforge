@@ -17,6 +17,7 @@ interface PlaybackSound : AutoCloseable {
 fun interface PlaybackSoundFactory {
     fun load(sound: PreparedResourceSound): PlaybackSound
     fun loadNative(sound: PreparedResourceSound): PlaybackSound = load(sound)
+    fun loadMapSound(path: Path): PlaybackSound? = null
 }
 
 internal fun MapProjection.soundListener(): SoundListener {
@@ -63,6 +64,8 @@ class SoundPlayback internal constructor(
     private var world = initial.world
     private var serial = initial.serial
     private var step = initial.stepIndex
+    internal var mapSounds = emptyMap<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset>()
+    private val mapFiles = mutableMapOf<String, Path>()
     private val sounds = linkedMapOf<Path, PlaybackSound>()
     private val played = mutableSetOf<Path>()
     private val lastPlayedFrameByPath = HashMap<Path, Long>()
@@ -107,9 +110,18 @@ class SoundPlayback internal constructor(
         if (closed || batch.world !== world || batch.serial <= serial || batch.stepIndex <= step) return
         serial = batch.serial; step = batch.stepIndex
         for (request in batch.sounds) {
+            if (request.eventId.startsWith("assets/sounds/")) {
+                playMapCue(request)
+                continue
+            }
             val choices = batch.candidates(request.eventId)
             val candidate = if (choices.isEmpty()) null else choices[drawTicket(choices.size.toLong()).toInt()]
-            val event = ResourceId.parse(candidate?.event ?: request.eventId)
+            val name = candidate?.event ?: request.eventId
+            val event = try {
+                ResourceId.parse(if (':' in name) name else "reforge:events/$name")
+            } catch (_: IllegalArgumentException) {
+                continue
+            }
             val file = candidate?.file
             val resource: ResourceId
             val prepared: PreparedResourceSound
@@ -180,6 +192,31 @@ class SoundPlayback internal constructor(
         }
     }
 
+    private fun playMapCue(request: com.rustedwarfare.reforge.core.sim.AuthorizedSound) {
+        val asset = mapSounds[request.eventId] ?: return
+        try {
+            // Only the backend sees the private file. The archive path is never a host filename.
+            val path = mapFiles.getOrPut(request.eventId) {
+                val temp = java.nio.file.Files.createTempFile("map-sample-", ".ogg")
+                try {
+                    java.nio.file.Files.write(temp, asset.bytes())
+                } catch (failure: Exception) {
+                    java.nio.file.Files.deleteIfExists(temp)
+                    throw failure
+                }
+            }
+            if (!played.add(path)) return
+            if (frame - (lastPlayedFrameByPath[path] ?: -minReplayCooldownFrames) < minReplayCooldownFrames) return
+            val clip = sounds.getOrPut(path) { factory.loadMapSound(path) ?: return }
+            val gain = volumeMultiplierProvider().takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: 1f
+            val voice = clip.play((request.volume * gain).coerceIn(0f, 1f), request.pitch)
+            check(voice >= 0)
+            lastPlayedFrameByPath[path] = frame
+        } catch (failure: Exception) {
+            evidence.record("map-sound-failed") { mapOf("event" to request.eventId, "reason" to failure.javaClass.simpleName) }
+        }
+    }
+
     internal fun resolveEffectivePitch(event: ResourceId, basePitch: Float): Float {
         if (isPitchJitterExempt(event)) {
             return 1.0f
@@ -218,6 +255,13 @@ class SoundPlayback internal constructor(
             try { cleanup() } catch (failure: Exception) { if (first == null) first = failure else first.addSuppressed(failure) }
         }
         sounds.clear()
+        for (path in mapFiles.values) {
+            try { java.nio.file.Files.deleteIfExists(path) } catch (failure: Exception) {
+                if (first == null) first = failure else first.addSuppressed(failure)
+            }
+        }
+        mapFiles.clear()
+        mapSounds = emptyMap()
         lastPlayedFrameByPath.clear()
         lastPlayedStepByPath.clear()
         lastPlayedNanosByPath.clear()

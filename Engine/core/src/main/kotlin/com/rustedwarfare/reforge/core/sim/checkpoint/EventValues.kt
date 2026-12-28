@@ -63,6 +63,8 @@ internal fun StateWriter.writeSoundTriggerObservation(value: SoundTriggerObserva
     writePosition(value.position)
     stream.float(value.volume)
     stream.float(value.pitch)
+    optional(value.recipients) { seats -> stream.list(seats) { string(it) } }
+    optional(value.worldId) { stream.string(it) }
 }
 
 internal fun StateReader.readSoundTriggerObservation(): SoundTriggerObservation = SoundTriggerObservation(
@@ -70,6 +72,8 @@ internal fun StateReader.readSoundTriggerObservation(): SoundTriggerObservation 
     position = readPosition(),
     volume = stream.float(),
     pitch = stream.float(),
+    recipients = optional { stream.list { string() }.toSet() },
+    worldId = optional { stream.string() },
 )
 
 internal fun StateWriter.writeCohortMissionEvent(value: CohortMissionEvent) {

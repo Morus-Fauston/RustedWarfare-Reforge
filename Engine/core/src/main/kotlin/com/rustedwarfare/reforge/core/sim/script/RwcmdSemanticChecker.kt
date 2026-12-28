@@ -177,7 +177,10 @@ internal class RwcmdSemanticChecker(
             when (arg) {
                 is CommandArgAst.RawLiteral -> {
                     if (arg.isObjectRef) {
-                        validateObjectRef(arg.text, arg.pos, requireRegion = isZoneCmd, requireZonePolygon = isZoneCmd)
+                        val markerArea = cmd.verb == "marker" && (cmd.args.firstOrNull() as? CommandArgAst.RawLiteral)?.text == "area"
+                        validateObjectRef(arg.text, arg.pos, requireRegion = isZoneCmd || markerArea, requireZonePolygon = isZoneCmd)
+                    } else if (cmd.verb == "sfx" && arg.text.startsWith("at=@")) {
+                        validateObjectRef(arg.text.substringAfter('='), arg.pos, requireRegion = false, requireZonePolygon = false)
                     } else if (arg.isSelector) {
                         validateSelector(arg.text, arg.pos)
                     }

@@ -34,6 +34,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
     private val unitObstaclePool = ArrayList<Rectangle>(32)
     private var unitObstaclePoolUsed = 0
     private val unitObstaclesScratch = ArrayList<Rectangle>(32)
+    internal val tacticalDisplays = MarkerDisplayOverlayRenderer()
     internal val campaignButtons = CampaignButtonRenderer()
     internal val worldTextOverlay = WorldTextOverlayRenderer()
 
@@ -114,7 +115,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                 val barW = (radius * 2f).coerceIn(18f, 68f)
                 val halfW = maxOf(ringR, barW * 0.5f) + 3f
                 val bottomExt = ringR + if (u.constructionProgress < 1f) 11f else 2f
-                val topExt = radius + if (u.shield != null && u.shield!!.maximum > 0f) 15f else 10.5f
+                val topExt = maxOf(radius, (g.overhead.spriteTops[u.unitId] ?: uy) - uy) + if (u.shield != null && u.shield!!.maximum > 0f) 15f else 10.5f
                 val rx = ux - halfW
                 val ry = uy - bottomExt
                 val rw = halfW * 2f
@@ -414,7 +415,9 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             screen.mapInput.campaign.beginFrame(current.takeIf { drawButtons })
             campaignButtons.bounds.clear()
             campaignButtons.collapsed.clear()
-            if ((worldTexts.isNotEmpty() || drawButtons) && screen.actorsInitialized && !suppressWorldText) {
+            tacticalDisplays.clear()
+            val drawCues = current.observation.markers.isNotEmpty() || current.observation.unitTexts.isNotEmpty()
+            if ((worldTexts.isNotEmpty() || drawButtons || drawCues) && screen.actorsInitialized && !suppressWorldText) {
                 val bodyFont = screen.fontsProvider()?.body ?: screen.fallbackFontProvider()
                 val boldFont = screen.fontsProvider()?.keyBold
                 val white = screen.hudOverlay.skin.getRegion("white")
@@ -474,12 +477,18 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
                     hudObstacleRects = hudObstaclesScratch,
                     unitObstacleRects = unitObstaclesScratch,
                 )
+                if (drawCues) {
+                    tacticalDisplays.draw(
+                        batch, g.atlases.white, bodyFont, boldFont, g.projection, current.frame, g.overhead,
+                        worldTextSafeBoundsScratch, hudObstaclesScratch, reservedBannerRect, if (simFrozen) 0f else frameDt,
+                    )
+                }
                 if (drawButtons && hudChromeActive) {
                     val dp = Gdx.graphics.density * battlefieldHeight / viewport.screenHeight.coerceAtLeast(1)
                     campaignButtons.draw(
                         batch, g.atlases.white, bodyFont, boldFont, g.projection, current.observation, screen.mapInput.campaign,
                         worldTextSafeBoundsScratch, hudObstaclesScratch, unitObstaclesScratch,
-                        worldTextOverlay.lastDrawnBoundsForTest.values, reservedBannerRect, dp.coerceAtLeast(1f),
+                        worldTextOverlay.lastDrawnBoundsForTest.values, reservedBannerRect, dp.coerceAtLeast(1f), tacticalDisplays,
                     )
                 }
                 batch.end()

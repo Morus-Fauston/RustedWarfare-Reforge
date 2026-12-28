@@ -402,6 +402,8 @@ internal class SandboxGraphics private constructor(
         }
     }
 
+    internal val overhead get() = overlayRenderer.overhead
+
     fun drawEntities(
         batch: SpriteBatch,
         frame: SandboxFrame,
@@ -409,6 +411,8 @@ internal class SandboxGraphics private constructor(
         selectedIds: Set<String> = emptySet(),
     ) {
         val ctx = frameContext(frame)
+        overhead.beginOverheads(frame.observation)
+        val stacked = overhead.spriteTops.isNotEmpty()
         batch.color = Color.WHITE
         if (atlases.loadMissing != null) {
             for (unit in frame.observation.units) atlases.ensure(unit.typeId,batch)
@@ -510,7 +514,7 @@ internal class SandboxGraphics private constructor(
                 }
             }
             val baseColor = batch.packedColor
-            val animated = modRenderer?.drawUnit(batch,projected) == true
+            val animated = modRenderer?.drawUnit(batch, projected, if (stacked) overhead else null) == true
             if (animated) {
                 batch.packedColor = baseColor
             } else {
@@ -520,6 +524,7 @@ internal class SandboxGraphics private constructor(
                 val size = definition.drawSize(slot, region.regionWidth, region.regionHeight)
                 val w = (size.width * projection.scale).toFloat()
                 val h = (size.height * projection.scale).toFloat()
+                if (stacked) overhead.recordSprite(unit.unitId, projected.bodyY, w, h, projected.bodyRotation)
                 batch.draw(region, projected.bodyX - w / 2f, projected.bodyY - h / 2f, w / 2f, h / 2f, w, h, 1f, 1f, projected.bodyRotation)
             }
             val wingsAndDoors = projected.wingsAndDoors
@@ -556,6 +561,7 @@ internal class SandboxGraphics private constructor(
                 val turretSize = drawing.drawSize(turret.regionWidth, turret.regionHeight)
                 val tw = (turretSize.width * projection.scale).toFloat()
                 val th = (turretSize.height * projection.scale).toFloat()
+                if (stacked) overhead.recordSprite(unit.unitId, drawing.y, tw, th, drawing.rotation)
                 batch.draw(turret, drawing.x - tw / 2f, drawing.y - th / 2f, tw / 2f, th / 2f, tw, th, 1f, 1f, drawing.rotation)
             }
         }

@@ -413,6 +413,7 @@ class PlayerObservation internal constructor(
     screenTexts: List<ScreenTextObservation> = emptyList(),
     val stages: StageDirectory = StageDirectory.EMPTY,
     buttons: List<ButtonObservation> = emptyList(),
+    displays: List<TacticalDisplay> = emptyList(),
     customResources: List<CustomResourceObservation> = emptyList(),
 ) {
     val tileDeltas: List<TileCellDeltaObservation> =
@@ -427,6 +428,8 @@ class PlayerObservation internal constructor(
         if (forbiddenBuildTypes.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(forbiddenBuildTypes))
     val worldTexts: List<WorldTextObservation> =
         if (worldTexts.isEmpty()) emptyList() else immutable(worldTexts)
+    val markers = if (displays.isEmpty()) emptyList() else immutable(displays.filter { it.shape != "text" })
+    val unitTexts = if (displays.isEmpty()) emptyList() else immutable(displays.filter { it.shape == "text" })
     val buttons = if (buttons.isEmpty()) emptyList() else immutable(buttons)
     val customResources = if (customResources.isEmpty()) emptyList() else immutable(customResources)
     val screenTexts: List<ScreenTextObservation> =
@@ -766,3 +769,19 @@ class PlayerObservation internal constructor(
         )
     }
 }
+
+data class TacticalDisplay(
+    val id: String,
+    val unitId: String?,
+    val position: Position,
+    val width: Double,
+    val height: Double,
+    val shape: String,
+    val color: Int,
+    val pulse: Boolean,
+    val offscreen: Boolean,
+    val minimap: String,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>,
+    val offsetY: Double,
+    val expires: Long?,
+)

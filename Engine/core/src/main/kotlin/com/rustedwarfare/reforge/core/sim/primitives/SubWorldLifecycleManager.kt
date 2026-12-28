@@ -110,6 +110,7 @@ internal object SubWorldLifecycleManager {
                 state.scriptSidecar.removeUnit(unitId)
                 state.transferHysteresisLocks.remove(unitId)
             }
+            state.displays = state.displays.filterNot { it.world == id }
             state.buttons = state.buttons.filterValues { it.worldId != id }
             state.modBus?.retireStage(id)
             state.regionTransferLinks.removeAll { it.sourceWorldId == id || it.targetWorldId == id }

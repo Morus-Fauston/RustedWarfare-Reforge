@@ -120,6 +120,7 @@ internal data class StepState(
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
     var activeSubWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    var displays: List<DisplayBinding> = emptyList(),
     var buttons: Map<String, ButtonBinding> = emptyMap(),
     var buttonClicks: List<ScriptButtonAction> = emptyList(),
     var stageAccess: Map<String, StageAccess> = emptyMap(),
@@ -253,6 +254,7 @@ internal data class StepState(
         dst.customBalances.clear()
         if (customBalances.isNotEmpty()) for ((player, balances) in customBalances) dst.customBalances[player] = balances.toSortedMap()
         dst.stageAccess = stageAccess
+        dst.displays = displays
         dst.buttons = buttons
         dst.buttonClicks = emptyList()
         val mySubWorlds = subWorlds
@@ -774,6 +776,7 @@ internal class CandidateStep(
             profiler.addNanos(SimHotspotStage.SIM_CONTACT, now - contactStart)
             now
         } else 0L
+        MarkerDisplayState.authorizeSpatialSounds(this, input)
         state.validate(input)
         val nextRevision = state.revision + 1L
         val committedMotion = motionSamples?.let { checkNotNull(state.motionDiagnostics) }

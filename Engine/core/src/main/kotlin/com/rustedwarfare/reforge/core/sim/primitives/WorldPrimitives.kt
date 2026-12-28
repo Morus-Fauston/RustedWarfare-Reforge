@@ -82,6 +82,12 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.WorldTextClear -> WorldPrimitivesAdvanced.executeWorldTextClear(context, command, stepIndex, defaultSubWorldId)
             is WorldPrimitiveCommand.ScreenTextSet -> WorldPrimitivesAdvanced.executeScreenTextSet(context, command, stepIndex)
             is WorldPrimitiveCommand.ScreenTextClear -> WorldPrimitivesAdvanced.executeScreenTextClear(context, command, stepIndex)
+            is WorldPrimitiveCommand.Display -> com.rustedwarfare.reforge.core.sim.runtime.MarkerDisplayState.update(
+                context, command, stepIndex, defaultSubWorldId,
+            )
+            is WorldPrimitiveCommand.Sound -> com.rustedwarfare.reforge.core.sim.runtime.MarkerDisplayState.play(
+                context, command, stepIndex, defaultSubWorldId,
+            )
             is WorldPrimitiveCommand.Button -> com.rustedwarfare.reforge.core.sim.runtime.ButtonDisplayState.update(
                 context, command, stepIndex, defaultSubWorldId,
             )

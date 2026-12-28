@@ -253,6 +253,8 @@ class MultiWorldIsolationAndDormancyTest {
         }
         try {
             run(ctx, "button world set move tank \"Go\"")
+            run(ctx, "marker unit set ring tank circle")
+            run(ctx, "text unit set line tank 移动")
             run(ctx, "tp tank b 180 180")
             ctx.advance(Step(0, 1.0, "sim-tick"))
             assertEquals("move", ctx.observePlayer(ctx.world, "p1", "b").buttons.single().id)
@@ -263,7 +265,12 @@ class MultiWorldIsolationAndDormancyTest {
                 CheckpointReader(it).readWorld(worlds.associate { sw -> sw.worldId to sw.map }, "a", coreDefinitions)
             }.context
             try {
+                assertEquals(2, restored.currentStepState.displays.size)
+                val clear = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse("marker clear ring", false))
+                restored.worldPrimitives.execute(clear.command, 1L, defaultSubWorldId = "a")
+                assertEquals("line", restored.currentStepState.displays.single().display.id)
                 run(restored, "world destroy b")
+                assertTrue(restored.currentStepState.displays.isEmpty())
                 assertTrue(restored.currentStepState.buttons.isEmpty())
             } finally { restored.close() }
             run(ctx, "world destroy a")
@@ -353,6 +360,139 @@ class MultiWorldIsolationAndDormancyTest {
                 kotlin.test.assertContentEquals(save(ctx), save(loaded))
             } finally { loaded.close() }
         } finally { ctx.close() }
+    }
+
+    @Test
+    fun markerAndTextBudgetsApplyAcrossKindsAndSurviveReplacements() {
+        val worlds = listOf("a", "b").map { ScenarioSubWorld(it, openMap()) }
+        val scene = multiWorldScenario("limits", worlds, listOf(Player("p1", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("tank", "p1", "c_tank", Position(120.0, 120.0), 0.0)))
+        val ctx = kotlin.test.assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        var step = 0L
+        fun run(line: String, expected: SandboxCommandStatus = SandboxCommandStatus.APPLIED) {
+            val parsed = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse(line, false), line)
+            assertEquals(expected, ctx.worldPrimitives.execute(parsed.command, step).status, line)
+        }
+        try {
+            repeat(128) { run("marker unit set m$it tank rect") }
+            run("marker unit set overflow tank circle", SandboxCommandStatus.REJECTED)
+            run("marker unit set m1 tank circle")
+            run("text world set tag a 120 120 \"HQ\"")
+            repeat(255) { run("text unit set t$it tank \"HQ\"") }
+            run("text unit set overflow tank \"!\"", SandboxCommandStatus.REJECTED)
+            run("text world set extra a 120 120 \"!\"", SandboxCommandStatus.REJECTED)
+            run("text unit clear *")
+            assertEquals(128, ctx.currentStepState.displays.size)
+            run("marker clear *")
+            assertTrue(ctx.currentStepState.displays.isEmpty())
+            repeat(254) { run("text world set w$it a 120 120 A") }
+            run("text unit set title tank A ttl=1t")
+            step++
+            run("text world set extra a 120 120 A")
+        } finally { ctx.close() }
+    }
+
+    @Test
+    fun tacticalCuesMigrateFilterAndExpireAcrossReplayAndSave() {
+        val region = MapObjectDefinition(1, "gate", MapObjectKind.REGION, shape = MapObjectShape.Rect(80.0, 80.0, 80.0, 80.0))
+        val worlds = listOf(ScenarioSubWorld("a", openMap(mapObjects = listOf(region))), ScenarioSubWorld("b", openMap()))
+        val base = multiWorldScenario("cues", worlds, listOf(Player("p1", PlayerControl.LOCAL), Player("p2", PlayerControl.LOCAL)),
+            listOf(UnitSpawn("scout", "p1", "c_tank", Position(120.0, 120.0), 0.0),
+                UnitSpawn("visitor", "p2", "c_tank", Position(500.0, 300.0), 0.0, worldId = "b")))
+        val entry = "scripts/main.rwcmd"
+        val scripts = mapOf(entry to """
+            on start {
+                marker area set gate @a:gate rect color="#44CCFF" pulse=true minimap=pulse
+                marker area set rally @a:gate circle color=#AAFFFF visibility=always audience=player:p1
+                marker unit set rescue scout arrow offscreen=true minimap=icon
+                text unit set orders scout "[b]Hold[r]" ttl=4t offsetY=3
+                sfx play assets/sounds/alert.ogg audience=player:p2 volume=2
+                sfx play bell at=scout
+                sfx play buzzer at=@a:gate
+                sfx play chime at=120 120
+                button screen set go top_center "Go"
+                button screen set stop top_center "Stop"
+            }
+            on button go {
+                tp scout b 180 180
+                tp visitor @a:gate
+            }
+            on transfer_arrive @a:gate (u) {
+                sfx play arrival at=@a:gate
+            }
+            on button stop {
+                destroy scout
+            }
+        """.trimIndent())
+        val catalog = ScriptWorldCatalog("a", worlds.associate { it.worldId to it.map.mapObjects })
+        val result = RwcmdCompiler.compile(entry, scripts, catalog)
+        val scene = base.copy(scriptEntry = entry, scriptSources = scripts,
+            compiledScript = kotlin.test.assertIs<ScriptCompileResult.Ok>(result, result.toString()).program)
+        val maps = worlds.associate { it.worldId to it.map }
+        fun save(context: SimulationContext) = ByteArrayOutputStream().also { out ->
+            DataOutputStream(out).use { CheckpointWriter(it).writeWorld(context) }
+        }.toByteArray()
+        val golden = linkedMapOf<Long, ByteArray>()
+        val tape = OfflineSandboxHost(scene, false).use { host ->
+            val ctx = host.context
+            val recorder = ReplayRecorder(host, ReplayIdentity("test", "a".repeat(64), "map:cues.map"), interval = 2)
+            fun tick(step: Long) {
+                host.advance(Step(step, 1.0, "sim-tick"))
+                recorder.committed()
+                golden[step] = save(ctx)
+            }
+            tick(0)
+            fun view(w: String, player: String = "p1") = ctx.observePlayer(ctx.world, player, w)
+            assertEquals(listOf("gate", "rally", "rescue"), view("a").markers.map { it.id })
+            assertEquals(0x44ccff, view("a").markers.first().color)
+            assertTrue(view("a", "p2").markers.isEmpty())
+            assertTrue(view("a", "p2").unitTexts.isEmpty())
+            assertTrue(view("a").unitTexts.single().spans.first().bold)
+            val listener = SoundListener(Position(120.0, 120.0), 80f)
+            assertEquals(listOf("bell", "buzzer", "chime"), ctx.consumeSounds(ctx.world, "p1", listener).sounds.map { it.eventId })
+            assertEquals(listOf("assets/sounds/alert.ogg"), ctx.consumeSounds(ctx.world, "p2", listener).sounds.map { it.eventId })
+            fun press(id: String, step: Long, w: String) {
+                kotlin.test.assertIs<ActionResult.Accepted>(ctx.submit(ScriptButtonAction(id, "p1", id, ctx.world, step, w)))
+            }
+            press("go", 1L, "a")
+            tick(1)
+            assertTrue(view("a").markers.none { it.id == "gate" })
+            assertTrue(ctx.consumeSounds(ctx.world, "p1", listener).sounds.none { it.eventId == "arrival" })
+            assertTrue(ctx.consumeSounds(ctx.world, "p2", listener).sounds.any { it.eventId == "arrival" })
+            tick(2)
+            assertEquals("rescue", view("b").markers.single().id)
+            assertTrue(view("a").unitTexts.isEmpty())
+            assertEquals("orders", view("b").unitTexts.single().id)
+            assertTrue(view("b", "p2").markers.isEmpty())
+            press("stop", 5L, "b")
+            tick(3)
+            val loaded = DataInputStream(save(ctx).inputStream()).use { CheckpointReader(it).readWorld(maps, "a", coreDefinitions) }.context
+            try {
+                for (step in 4L..5L) {
+                    tick(step)
+                    loaded.advance(Step(step, 1.0, "sim-tick"))
+                    assertTrue(view("b").unitTexts.isEmpty())
+                    assertEquals(step == 5L, view("b").markers.isEmpty())
+                    kotlin.test.assertContentEquals(save(ctx), save(loaded))
+                }
+            } finally { loaded.close() }
+            ReplayTape.decode(recorder.snapshot().encode())
+        }
+        for (start in listOf(-1L, 1L)) {
+            ReplayDriver(tape, maps, "a", coreDefinitions, targetStep = start, entryScript = entry,
+                scriptSources = scripts, compiledScript = scene.compiledScript).use { driver ->
+                if (start == -1L) driver.advance()
+                while (true) {
+                    val ctx = driver.host.context
+                    kotlin.test.assertContentEquals(golden.getValue(ctx.stepIndex), save(ctx))
+                    if (ctx.stepIndex in 0L..1L) for (seat in listOf("p1","p2")) {
+                        ctx.consumeSounds(ctx.world, seat, SoundListener(Position(120.0,120.0), 80f))
+                    }
+                    if (driver.ended) break
+                    driver.advance()
+                }
+            }
+        }
     }
 
     @Test

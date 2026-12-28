@@ -375,7 +375,7 @@ internal object CandidateStepValidation {
         for (sound in state.pendingSoundTriggers) {
             require(
                 sound.position.x.isFinite() && sound.position.y.isFinite() &&
-                    sound.volume.isFinite() && sound.volume > 0f && sound.volume <= 1f && sound.eventId.isNotBlank(),
+                    sound.volume.isFinite() && sound.volume > 0f && sound.volume <= (if (sound.recipients == null) 1f else 2f) && sound.eventId.isNotBlank(),
             ) {
                 "Sound trigger candidate must remain finite and bounded"
             }
