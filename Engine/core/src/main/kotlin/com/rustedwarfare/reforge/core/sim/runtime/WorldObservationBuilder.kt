@@ -725,22 +725,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 health = if (unit.health == Double.MIN_VALUE) 0.0 else unit.health,
                 maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
                 sitePaidCredits = unitState.buildingWork.payments[unit.unitId]?.credits,
-                visualOverrides = if (stats?.displayName == null && unit.definition.visuals?.decals.isNullOrEmpty()) null
-                else UnitVisualObservation(stats?.displayName, unit.definition.visuals?.decals?.let { layers ->
-                    var mask = 0L
-                    for (index in layers.indices) {
-                        val layer = layers[index]
-                        if (layer.aliveOnly && !unit.alive) continue
-                        val visible = try {
-                            layer.condition?.test(unitState, currentScenario, unit) != false
-                        } catch (_: IllegalArgumentException) {
-                            // A non-finite arithmetic result hides this decorative layer for this sample only.
-                            false
-                        }
-                        if (visible) mask = mask or (1L shl index)
-                    }
-                    mask
-                } ?: 0L),
+                visualOverrides = visualSample(unitState, currentScenario, unit, stats?.displayName),
                 buildGates = ModBuildOrders.gates(unitState, currentScenario, unit),
                 placementTags = if (placementTags.isEmpty()) null else unitState.slots.overlay(unit)?.tags?.let {
                     java.util.Collections.unmodifiableSet(it.intersect(placementTags))

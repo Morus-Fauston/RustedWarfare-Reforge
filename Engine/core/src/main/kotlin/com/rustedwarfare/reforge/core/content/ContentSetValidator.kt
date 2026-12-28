@@ -275,7 +275,7 @@ internal object ContentSetValidator {
         fun report(code: ContentErrorCode, path: Path, section: String? = null, field: String, ref: String, reason: String) {
             collect(ContentReadException(ContentError(code, path.toString(), section, field, ref, reason)))
         }
-        try {
+        val declaredGlobals = try {
             globalResources(units.conversionFieldView().values)
         } catch (conflict: IllegalArgumentException) {
             reject(ContentErrorCode.IDENTITY_CONFLICT, provenance.values.first().entryPath,
@@ -288,15 +288,21 @@ internal object ContentSetValidator {
                     field = field, objectRef = target, reason = reason)
                 collect(ContentReadException(error))
             }
-            for (target in unit.buildOptions.keys) if (target !in units)
-                bad(target, "name", "Unknown build option")
+            for ((target, option) in unit.buildOptions) {
+                if (target !in units) bad(target, "name", "Unknown build option")
+                for (currency in option.price.orEmpty().keys) {
+                    if (currency != "credits" && currency !in unit.customSchema.local && currency !in declaredGlobals)
+                        bad(currency, "price", "Resource unavailable to this builder")
+                }
+            }
             fun turret(name: String, field: String) {
                 val combat = unit.combat
                 if (combat == null || name !in combat.weaponAssembly.byName && !(name == "1" && combat.namedWeapons == null))
                     bad(name, field, "Unknown turret")
             }
             unit.transportSettings?.cargo?.values?.forEach { loads ->
-                for (load in loads) if (units[load.name]?.let { it.building == null && it.transport == null } != true)
+                for (load in loads) if (units[load.name]?.let { it.building == null &&
+                        (it.transport == null || unit.transportSettings?.blockCarriers == false) } != true)
                     bad(load.name, "addUnitsIntoTransport", "Unknown or invalid cargo")
             }
             unit.rules?.deathTurret?.let { turret(it, "fireTurretXAtSelfOnDeath") }

@@ -148,7 +148,7 @@ internal class ModActionExecutor(
         "+=" -> old + amount
         "-=" -> old - amount
         "*=" -> old * amount
-        "/=" -> old / amount
+        "/=" -> com.rustedwarfare.reforge.core.content.internal.iniQuotient(old, amount)
         else -> amount
     }.also { require(it.isFinite()) }
 
@@ -180,6 +180,22 @@ internal class ModActionExecutor(
         if (eval(unit, action.timer) == true) slots.edit(unit).timerStart = state.simulationTime
         action.take?.let { take(unit, actor, it, depth) }
         if (unit.definition !== form || unit.alive != living) return
+        if (action.rotation != null) {
+            val heading = eval(unit, action.rotation) as? Double
+            if (heading != null && heading.isFinite()) unit.heading = ScreenPlane.normalize(heading)
+        }
+        if (action.height != null) {
+            val height = eval(unit, action.height) as? Double
+            if (height != null && height.toFloat().isFinite() &&
+                com.rustedwarfare.reforge.core.navigation.UnitContact.canChangeHeight(
+                    unit,height,state.spatialIndex,input.map,state.buildingTerrain)) {
+                unit.height = height
+                state.spatialIndex.relocate(unit)
+            } else {
+                val blocked = Event("movement-blocked",unit.unitId)
+                if (blocked !in state.pendingEvents) state.pendingEvents += blocked
+            }
+        }
         val data = slots.edit(unit)
         if (action.reset) data.patch("action", null)
         for (item in action.stats) stat(unit, data, item)
@@ -251,6 +267,8 @@ internal class ModActionExecutor(
         val amount = eval(unit, item.value) as Double
         fun change(old: Double) = compute(old, item.op, amount).coerceIn(0.0, 1e12)
         val next = when (item.key) {
+            "maxattackrange" -> patch.copy(attackRange = change(patch.attackRange
+                ?: unit.definition.combat?.attackRange ?: 0.0).coerceAtMost(1e9))
             "maxhp" -> patch.copy(maxHp = change(patch.maxHp ?: unit.definition.maximumHealth ?: 1.0).coerceAtLeast(1.0))
             "maxshield" -> patch.copy(maxShield = change(patch.maxShield ?: unit.definition.shield?.maximum?.toDouble() ?: 0.0))
             "armour" -> patch.copy(armour = change(patch.armour ?: unit.definition.durability?.armor?.reduction ?: 0.0))
@@ -273,6 +291,7 @@ internal class ModActionExecutor(
 
     private fun refresh(unit: MutableUnit, data: UnitInstanceOverlay) {
         unit.terrainSpeedMultiplier = data.stats.speed
+        unit.combat?.rangeOverride = data.stats.attackRange
         slots.maxHp(unit)?.let { max -> unit.health = unit.health?.coerceAtMost(max) }
         unit.shield = unit.shield.coerceAtMost(data.stats.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
     }
@@ -295,6 +314,7 @@ internal class ModActionExecutor(
             data.patch("action", StatPatch(p.maxHp.takeIf { "maxhp" in keep }, p.maxShield.takeIf { "maxshield" in keep },
                 p.armour.takeIf { "armour" in keep }, if ("damage" in keep || "shootdamagemultiplier" in keep) p.damage else 1.0,
                 if ("firerate" in keep || "shootdelaymultiplier" in keep) p.fireRate else 1.0,
+                attackRange = p.attackRange.takeIf { "maxattackrange" in keep },
                 speed = if ("movespeed" in keep) p.speed else 1.0, sight = p.sight.takeIf { "fogofwarsightrange" in keep }))
         }
         val names = target.modActions?.actions.orEmpty()

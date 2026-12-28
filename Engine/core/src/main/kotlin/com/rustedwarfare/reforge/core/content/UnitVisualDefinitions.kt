@@ -3,7 +3,7 @@ package com.rustedwarfare.reforge.core.content
 import java.nio.file.Path
 
 data class SpriteStrip(val path: Path, val frames: Int, val columns: Int = frames)
-data class VisualLimb(val id: String, val image: SpriteStrip, val joint: SpriteStrip?, val x: Float, val y: Float,
+data class VisualLimb(val id: String, val image: SpriteStrip?, val joint: SpriteStrip?, val x: Float, val y: Float,
     val mountX: Float, val mountY: Float, val dir: Float, val scale: Float, val alpha: Float,
     val under: Boolean, val teamColors: Boolean)
 data class KeyPoint(val time: Float, val value: Float)
@@ -17,7 +17,8 @@ enum class DecalLayer { SHADOW, BEFORE_BODY, AFTER_BODY, BEFORE_UI, ON_TOP }
 class VisualDecal internal constructor(val images: List<SpriteStrip>, val layer: DecalLayer, val order: Float,
     internal val condition: LogicNode?, val aliveOnly: Boolean, val nonPreview: Boolean, val anchor: String,
     val x: Float, val y: Float, val dx: Float, val dy: Float, val dir: Float, val scale: Float, val alpha: Float,
-    val teamColors: Boolean, val frame: Int?, val scaleX: Float = 1f, val scaleY: Float = 1f)
+    val teamColors: Boolean, val frame: Int?, val scaleX: Float = 1f, val scaleY: Float = 1f,
+    internal val expressions: Map<String, LogicNode> = emptyMap())
 
 data class EffectFrames(val strip: String?, val start: Int, val end: Int, val rate: Float,
     val pingPong: Boolean, val loop: Boolean, val jitter: Map<String,Float>) {
@@ -39,4 +40,5 @@ data class VisualEffect(val image: SpriteStrip? = null, val life: Float = 30f, v
 
 class UnitVisuals internal constructor(val limbs: List<VisualLimb>, val animations: List<VisualClip>,
     val decals: List<VisualDecal>, val effects: Map<String, VisualEffect>, val actions: Map<String, String>,
-    val hooks: Map<String, List<String>>, val projectiles: Map<String, String>)
+    val hooks: Map<String, List<String>>, val projectiles: Map<String, String>,
+    val actionIcons: Map<String, java.nio.file.Path> = emptyMap(), val autoShadow: Boolean = false)

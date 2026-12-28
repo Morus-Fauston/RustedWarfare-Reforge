@@ -18,9 +18,11 @@ object ResourceImagePreparation {
             .associateBy { it.resource }
         val images = prepared.resourcePack.resources.mapValues { (id, path) ->
             val limit = if (path in nativeSources) 64 else 16
-            val bytes = Files.newInputStream(path).use { it.readUpToBytes(limit * 1024 * 1024 + 1) }
-            val dimensions = if (path in nativeSources) PngImages.inspectNativeSprite(bytes)
+            val dimensions = PngImages.sharedDimensions(path) ?: run {
+                val bytes = Files.newInputStream(path).use { it.readUpToBytes(limit * 1024 * 1024 + 1) }
+                if (path in nativeSources) PngImages.inspectNativeSprite(bytes)
                 else PngImages.inspect(bytes, allowRgb = true)
+            }
             val count = bindings[id]?.totalFrames ?: 1
             require(dimensions.width % count == 0) { "RESOURCE_PACK_BINDING_INVALID: $id / $path: Invalid base frames" }
             val logical = bindings[id]?.logicalSize

@@ -14,8 +14,8 @@ import kotlin.test.*
 class ModMissionTest {
     @TempDir lateinit var directory: Path
 
-    private class Mission(fixture: Path, stage: Path) {
-        val manifest = ManagedArchive.extract(fixture.resolve("relay.rwmod"), Files.createDirectory(stage))
+    private class Mission(fixture: Path, stage: Path, val extended: Boolean) {
+        val manifest = ManagedArchive.extract(fixture.resolve(if (extended) "prism.rwmod" else "relay.rwmod"), Files.createDirectory(stage))
         val report = ContentLoader.diagnoseContentPacks(listOf(manifest))
         val content = assertNotNull(report.content, report.issues.toString())
         val pack = content.packages.single()
@@ -38,7 +38,22 @@ class ModMissionTest {
 
         init {
             assertContentEquals(Files.readAllBytes(fixture.resolve("relay.tmx")), Files.readAllBytes(info.maps.single()))
-            assertEquals(PackCompatibility.PERFECT, report.compatibility)
+            if (extended) {
+                assertEquals(PackCompatibility.PLAYABLE_DEGRADED,report.compatibility)
+                assertTrue(report.issues.any { it.file=="draft.ini" && it.severity==PackSeverity.WARNING })
+                assertFalse("retired" in pack.units)
+                assertTrue(report.issues.any { it.file == "lance.ini" && it.field == "takeResources_includeUnitsWithinRange" })
+                assertTrue(report.issues.any { it.file == "lance.ini" && it.field == "setUnitMemory" })
+                assertTrue("星翼" in pack.units.getValue("dock").buildOptions)
+                assertEquals(20.0,pack.units.getValue("lance").radius)
+                assertEquals(1.2,pack.units.getValue("lance").projectileTable.getValue("1").damageModifiers.effects!!.flight.mutators.single().direct)
+            } else {
+                assertEquals(PackCompatibility.PLAYABLE_DEGRADED,report.compatibility)
+                val tail = report.issues.single()
+                assertEquals(PackSeverity.WARNING,tail.severity)
+                assertEquals("lance.png",tail.file)
+                assertTrue(tail.reason.contains("26 bytes after PNG IEND"))
+            }
             assertNotNull(pkg.compiledScript)
             assertTrue(com.rustedwarfare.reforge.core.sim.text.SubWorldTextDisplayTable
                 .staticEntriesFromMap(pkg.defaultSubWorld.map).isEmpty(), "Trigger labels must not be visible before activation")
@@ -61,7 +76,7 @@ class ModMissionTest {
 
         @JvmStatic fun main(args: Array<String>) {
             val root = Path.of(args[0])
-            val mission = Mission(Path.of(args[1]), root.resolve("child"))
+            val mission = Mission(Path.of(args[1]), root.resolve("child"),args[2].toBooleanStrict())
             val digest = mission.content.fingerprint
             OfflineSandboxHost(mission.scenario, false).use { host ->
                 val recording = ReplayRecorder(host, ReplayIdentity(ENGINE, digest, MAP), interval = 120)
@@ -79,14 +94,14 @@ class ModMissionTest {
         }
     }
 
-    private fun record(fixture: Path) {
+    private fun record(fixture: Path, extended: Boolean) {
         val java = File(System.getProperty("java.home"), if (File.separatorChar == '/') "bin/java" else "bin/java.exe")
         val classpath = generateSequence(javaClass.classLoader) { it.parent }.filterIsInstance<java.net.URLClassLoader>()
             .flatMap { it.urLs.asSequence() }.filter { it.protocol == "file" }.map { File(it.toURI()).path }
             .distinct().joinToString(File.pathSeparator).ifBlank { System.getProperty("java.class.path") }
         val log = directory.resolve("record.log").toFile()
         val proc = ProcessBuilder(java.absolutePath, "-Xmx512m", "-cp", classpath, javaClass.name, directory.toString(),
-            fixture.toString()).redirectErrorStream(true).redirectOutput(log).start()
+            fixture.toString(),extended.toString()).redirectErrorStream(true).redirectOutput(log).start()
         try {
             assertTrue(proc.waitFor(180, TimeUnit.SECONDS))
             assertEquals(0, proc.exitValue(), log.readText().takeLast(3000))
@@ -99,10 +114,14 @@ class ModMissionTest {
         DataOutputStream(out).use { CheckpointWriter(it).writeWorld(host.context, host = host) }
     }.toByteArray()
 
-    @Test fun missionSurvivesProcessAndReplaySeek() {
+    @Test fun missionSurvivesProcessAndReplaySeek() = verifyMission(false)
+
+    @Test fun extendedMissionSurvivesProcessAndReplaySeek() = verifyMission(true)
+
+    private fun verifyMission(extended: Boolean) {
         val fixture = (System.getProperty("public.fixtures.dir")?.let(Path::of) ?: Path.of("../../SimulationTest/public/inputs"))
             .resolve("mod-mission").toRealPath()
-        val mission = Mission(fixture, directory.resolve("local"))
+        val mission = Mission(fixture, directory.resolve("local"), extended)
         val expected = mutableMapOf<Long, ByteArray>()
         OfflineSandboxHost(mission.scenario, false).use { host ->
             for (tick in 0L..END) {
@@ -115,7 +134,12 @@ class ModMissionTest {
                     assertEquals(1500.0, overlay.stats.maxHp)
                     assertTrue("hot" in overlay.tags)
                     assertTrue((overlay.memory["charge"] as UnitMemory.Number).value > 1)
-                    assertEquals(9.0, overlay.resources["fuel"])
+                    assertEquals(if (extended) 11.0 else 9.0, overlay.resources["fuel"])
+                    if (extended) {
+                        assertEquals(768,overlay.progress.flags and 768)
+                        assertEquals(280.0, com.rustedwarfare.reforge.core.sim.combat.UnitCombat.range(arena.units.getValue("u1")))
+                        assertEquals(-1e9, (overlay.memory["peak"] as UnitMemory.Number).value)
+                    }
                     assertTrue(state.global("p1", "ore") > 37.0)
                     check(state.nextCameraCueSeq > 1) { "credits=${state.productionLedger?.balances}, tags=${state.modBus?.teamTags}" }
                     assertTrue(state.dynamicRules.isAiDisabled("p2", false))
@@ -124,7 +148,16 @@ class ModMissionTest {
             assertEquals(1551L, host.context.currentStepState.productionLedger!!.balances["p1"])
         }
 
-        record(fixture)
+        if (extended) {
+            val stage = Files.createDirectory(directory.resolve("reachable"))
+            val manifest = ManagedArchive.extract(fixture.resolve("prism.rwmod"),stage)
+            val start = stage.resolve("lance.ini")
+            Files.writeString(start,Files.readString(start)+"\n[hiddenAction_call]\nspawnUnits: retired\n")
+            val active = ContentLoader.diagnoseContentPacks(listOf(manifest))
+            assertEquals(PackCompatibility.BLOCKED_ERROR,active.compatibility)
+            assertTrue(active.issues.any { it.file=="draft.ini" && it.field=="unimplementedDamage" && it.severity==PackSeverity.ERROR })
+        }
+        record(fixture,extended)
         val saves = directory.resolve("saves")
         DataInputStream(Files.newInputStream(saves.resolve("slot-1.sav"))).use {
             assertEquals(0x5257524553415645L, it.readLong())
@@ -135,6 +168,11 @@ class ModMissionTest {
         assertNotNull(assertNotNull(load.value, load.status.toString()).host).use { host ->
             for (tick in CUT..END) {
                 if (tick > CUT) host.advance(Step(tick, 1.0, "sim-tick"))
+                if (extended) {
+                    val state = host.context.currentStepState
+                    val arena = state.subWorlds?.get("main")?.state ?: state
+                    assertEquals(280.0, com.rustedwarfare.reforge.core.sim.combat.UnitCombat.range(arena.units.getValue("u1")))
+                }
                 assertContentEquals(expected.getValue(tick), snapshot(host), "save $tick")
             }
         }

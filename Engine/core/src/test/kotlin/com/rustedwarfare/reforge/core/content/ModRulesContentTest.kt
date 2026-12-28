@@ -26,7 +26,9 @@ class ModRulesContentTest {
         }
         val ok = load("generation_delay: 5")
         assertIs<ContentResult.Success<LoadedContentPack>>(ok, ok.toString())
-        for (bad in listOf("generation_delay: 0","[action_go]\naddResources: setFlag=32",
+        val instant = assertIs<ContentResult.Success<LoadedContentPack>>(load("generation_delay: 0"))
+        assertEquals(1.0, instant.value.units.getValue("probe").rules?.delay)
+        for (bad in listOf("generation_delay: -1","[action_go]\naddResources: setFlag=32",
             "[action_go]\nsetResourcesWithLogic: nope=1","[action_go]\ntakeResources_includeReference: self\n" +
                 "takeResources_searchOnly: true\ntakeResources_triggerActionForEach: missing"))
             assertIs<ContentResult.Failure>(load(bad), bad)

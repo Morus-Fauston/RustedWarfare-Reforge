@@ -74,6 +74,7 @@ internal fun StateWriter.writeEntities(state: StepState) {
         double(progress.memoryTime)
         double(progress.generationTime)
         optional(progress.previousForm) { string(it) }
+        int(progress.kills)
     }
     stream.list(state.projectiles) { projectile(it) }
     stream.map(state.activeBeamsBySource) { source, beams ->
@@ -98,7 +99,8 @@ internal fun StateReader.readEntities(state: StepState) {
         val id = string()
         require(state.units.getValue(id).alive && !state.units.getValue(id).reclaimed)
         fun clock() = double().also { require(it.isFinite() && it >= 0.0) }
-        id to ModProgress(int(), clock(), clock(), clock(), clock(), optional { string().also { require(it in definitions) } })
+        id to ModProgress(int(), clock(), clock(), clock(), clock(), optional { string().also { require(it in definitions) } },
+            int().also { require(it >= 0) })
     })
     state.projectiles = stream.list { projectile() }.toMutableList()
     state.activeBeamsBySource = stream.map {

@@ -60,9 +60,16 @@ internal object ContentPackComposer {
                     reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between declarations")
             }
         }
-        for (pack in ordered) for (build in pack.reverseBuilds) build.applyTo(units, unitAliases)
+        val selected = isolateMissingTargets(ordered, units, provenance, unitAliases).map { pack ->
+            if (pack.reverseBuilds.isEmpty()) return@map pack
+            val session = ContentPackReadSession(pack.root).apply { nativeMod = true; packId = pack.id }
+            for (build in pack.reverseBuilds) build.applyTo(units, unitAliases, session)
+            if (session.degraded.isEmpty()) pack else pack.excluding(emptySet(), session.degraded.toList())
+        }
+        if (selected.any { it.modInfo != null }) for (entry in units.entries)
+            entry.setValue(entry.value.inheritCosts(units))
         val sealedUnits = ContentSetValidator.validateCompositionAndSeal(units, provenance, byId, onFailure)
-        return LoadedContentSet(ordered, sealedUnits, provenance, sources.values.toList(), unitAliases)
+        return LoadedContentSet(selected, sealedUnits, provenance, sources.values.toList(), unitAliases)
     }
 
     fun dependencyOrder(byId: Map<String, LoadedContentPack>): List<LoadedContentPack> {

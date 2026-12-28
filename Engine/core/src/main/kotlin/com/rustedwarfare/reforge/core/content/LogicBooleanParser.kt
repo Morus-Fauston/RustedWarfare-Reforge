@@ -1,19 +1,26 @@
 package com.rustedwarfare.reforge.core.content
 
 import com.rustedwarfare.reforge.core.content.LogicType.*
+import com.rustedwarfare.reforge.core.content.internal.ContentPackReadSession
+import com.rustedwarfare.reforge.core.content.internal.iniQuotient
 
 internal class LogicBooleanParser(
-    source: String,
+    private val source: String,
     private val schema: CustomUnitSchema,
     private val globals: Set<String>,
 ) {
+    private val native = ContentPackReadSession.current()?.takeIf { it.nativeMod }
     private val tokens = ArrayList<String>()
     private var index = 0
     private var depth = 0
 
     init {
         require(source.length <= 8192)
-        val expression = source.trim().removePrefix("if ").trim()
+        val expression = tagCall.replace(source.trim().removePrefix("if ").trim()) { call ->
+            val value = call.groupValues[1].trim('\'', '"')
+            require(value.isNotBlank() && '\'' !in value)
+            "tags(includes='@team/$value')"
+        }
         var cursor = 0
         while (cursor < expression.length) {
             if (expression[cursor].isWhitespace()) { cursor++; continue }
@@ -50,10 +57,44 @@ internal class LogicBooleanParser(
                 ">", ">=", "<", "<=" -> BOOLEAN.also { require(result.type == NUMBER) }
                 else -> NUMBER.also { require(result.type == NUMBER) }
             }
-            result = LogicNode.Operation(type, op, result, right)
+            result = if (native != null && type == NUMBER) arithmetic(op, result, right)
+                else if (native != null && result is LogicNode.Constant && right is LogicNode.Constant)
+                    comparison(op, result.value, right.value)
+                else LogicNode.Operation(type, op, result, right)
         }
         depth--
         return result
+    }
+
+    private fun comparison(op: String, a: Any?, b: Any?): LogicNode {
+        val same = if (a is Double && b is Double) a == b else a == b
+        val result = when (op) {
+            "==" -> same
+            "!=" -> !same
+            "and", "&&" -> a as Boolean && b as Boolean
+            "or", "||" -> a as Boolean || b as Boolean
+            ">" -> (a as Double) > (b as Double)
+            "<" -> (a as Double) < (b as Double)
+            ">=" -> (a as Double) >= (b as Double)
+            else -> (a as Double) <= (b as Double)
+        }
+        return LogicNode.Constant(BOOLEAN, result)
+    }
+
+    private fun arithmetic(op: String, left: LogicNode, right: LogicNode): LogicNode {
+        val a = (left as? LogicNode.Constant)?.value as? Double
+        val b = (right as? LogicNode.Constant)?.value as? Double
+        if (op == "/" && (b == null || b == 0.0)) native?.noteBoundedDivision(source)
+        if (a == null || b == null) return LogicNode.Operation(NUMBER, if (op == "/") "ini/" else op, left, right)
+        val value = when (op) {
+            "/" -> iniQuotient(a, b)
+            "*" -> a * b
+            "+" -> a + b
+            "-" -> a - b
+            else -> a % b
+        }
+        require(value.isFinite()) { "Non-finite arithmetic result" }
+        return LogicNode.Constant(NUMBER, value)
     }
 
     private fun primary(): LogicNode {
@@ -63,8 +104,17 @@ internal class LogicBooleanParser(
             token == "(" -> expression(0).also { require(take(")")) }
             token == "true" || token == "false" -> LogicNode.Constant(BOOLEAN, token == "true")
             token == "null" -> LogicNode.Constant(UNIT, null)
-            token == "not" || token == "!" -> LogicNode.Operation(BOOLEAN, "!", expression(6).also { require(it.type == BOOLEAN) })
-            token == "-" || token == "+" -> LogicNode.Operation(NUMBER, token, expression(6).also { require(it.type == NUMBER) })
+            token == "not" || token == "!" -> {
+                val operand = expression(6).also { require(it.type == BOOLEAN) }
+                if (native != null && operand is LogicNode.Constant) LogicNode.Constant(BOOLEAN, operand.value != true)
+                else LogicNode.Operation(BOOLEAN, "!", operand)
+            }
+            token == "-" || token == "+" -> {
+                val operand = expression(6).also { require(it.type == NUMBER) }
+                if (native != null && operand is LogicNode.Constant)
+                    LogicNode.Constant(NUMBER, if (token == "-") -(operand.value as Double) else operand.value)
+                else LogicNode.Operation(NUMBER, token, operand)
+            }
             raw[0] == '\'' || raw[0] == '"' -> LogicNode.Constant(STRING, unquote(raw))
             raw.toDoubleOrNull() != null -> LogicNode.Constant(NUMBER, raw.toDouble().also { require(it.isFinite()) })
             else -> property(null, token)
@@ -148,7 +198,15 @@ internal class LogicBooleanParser(
             val name: String
             val value: String
             if (take("=")) {
-                name = if (function == "hasresources") raw else raw.lowercase()
+                name = when (function) {
+                    "hasresources" -> raw
+                    "timealive", "customtimer" -> when (val arg = raw.lowercase()) {
+                        "laterthanseconds" -> "greaterthan"
+                        "withinseconds" -> "lessthan"
+                        else -> arg
+                    }
+                    else -> raw.lowercase()
+                }
                 value = (if (take("-")) "-" else "") + unquote(next())
             } else {
                 name = when (function) {
@@ -185,7 +243,7 @@ internal class LogicBooleanParser(
             "str" -> STRING.also { require(args.size == 1) }
             "substring" -> STRING.also { signature(STRING, NUMBER, NUMBER) }
             "distancebetween" -> NUMBER.also { signature(UNIT, UNIT) }
-            "int" -> NUMBER.also { signature(NUMBER) }
+            "int", "sin", "cos" -> NUMBER.also { signature(NUMBER) }
             "readunitmemory" -> {
                 require(args.size in 2..3)
                 require((args[0] as? LogicNode.Constant)?.value is String)
@@ -201,6 +259,10 @@ internal class LogicBooleanParser(
             }
             else -> NUMBER.also { signature(NUMBER, NUMBER) }
         }
+        if (native != null && name == "select" && args[0] is LogicNode.Constant)
+            return args[if ((args[0] as LogicNode.Constant).value == true) 1 else 2]
+        if (native != null && name in LogicBoolean.numeric && args.all { it is LogicNode.Constant })
+            return LogicNode.Constant(NUMBER, LogicBoolean.calculate(name) { (args[it] as LogicNode.Constant).value as Double })
         return LogicNode.Call(type, name, args, receiver)
     }
 
@@ -214,9 +276,10 @@ internal class LogicBooleanParser(
         val searches = setOf("numberofunitsinteam", "numberofunitsinenemyteam", "numberofunitsinallteams",
             "numberofunitsinneutralteam", "hasunitinteam")
         val quantities = setOf("resource", "height", "hp", "shield", "energy", "ammo", "maxhp", "maxenergy", "maxshield",
-            "timealive", "customtimer", "transportingcount", "queuesize", "ammoincludingqueued", "numberofattachedunits",
+            "timealive", "customtimer", "kills", "transportingcount", "queuesize", "ammoincludingqueued", "numberofattachedunits",
             "credits", "teamid", "x", "y", "dir")
-        val functions = setOf("select", "str", "int", "substring", "distancebetween", "readunitmemory", "rnd", "min", "max")
+        private val tagCall = Regex("""(?i)\b(?:globalTeamTags|teamTags)\s*\(\s*includes\s*=\s*('[^']*'|"[^"]*"|\w+)\s*\)""")
+        val functions = setOf("sin", "cos", "select", "str", "int", "substring", "distancebetween", "readunitmemory", "rnd", "min", "max")
         val relations = setOf("own", "ally", "allied", "allynotown", "enemy", "any", "neutral", "notown")
     }
 }

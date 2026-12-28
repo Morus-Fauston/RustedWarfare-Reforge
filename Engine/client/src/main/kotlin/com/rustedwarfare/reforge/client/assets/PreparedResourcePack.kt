@@ -1,7 +1,6 @@
 package com.rustedwarfare.reforge.client.assets
 import java.nio.file.Path
 import java.util.Collections
-import java.util.Locale
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.render.*
 
@@ -88,7 +87,8 @@ internal class PreparedResourcePack private constructor(val metadata: ResourcePa
                 return id
             }
             val unitBindings = units.mapValues { (unitId, images) ->
-                val prefix = "reforge:units/${unitId.lowercase(Locale.ROOT)}/"
+                val key = logicalImageName(unitId)
+                val prefix = "reforge:units/$key/"
                 require(images.totalFrames > 0) { "RESOURCE_PACK_BINDING_INVALID: ${metadata.id} / $unitId: Invalid frame count" }
                 images.bindings().map { part, image ->
                     BoundUnitImage(bind(prefix + part.suffix, image.resource), image.logicalSize, image.totalFrames)

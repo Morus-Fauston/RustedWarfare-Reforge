@@ -53,7 +53,7 @@ internal object CoreUnitWeaponAndCombatReader {
         val targetGround = reader.optionalBoolean(section, "targetGround", false)
         val isFlame = reader.optionalBoolean(section, "flameWeapon", false)
         val areaDamage = sections[section]?.get("areaDamage")?.let { reader.number(section, "areaDamage").toFloat() }
-        val areaRadius = sections[section]?.get("areaRadius")?.let { reader.number(section, "areaRadius", positive = true).toFloat() }
+        val areaRadius = sections[section]?.get("areaRadius")?.let { reader.number(section, "areaRadius", positive = !reader.native).toFloat() }
         val hasPayloadSpawnChain = reader.resolveSpawnPayloadUnit(projKey) != null
         val ground = if (targetGround && !isInterceptorProj && !hasPayloadSpawnChain && areaDamage != null && areaRadius != null) {
             GroundProjectileProfile(
@@ -193,7 +193,7 @@ internal object CoreUnitWeaponAndCombatReader {
         val attackDefaultSub = reader.optionalBoolean("attack", "canAttackUnderwaterUnits", false)
         val defaultTurretSize = reader.number("attack", "turretSize", 0.0)
         val defaultTurnSpeed = reader.number("attack", "turretTurnSpeed", 5.0)
-        val defaultRange = reader.number("attack", "maxAttackRange", 140.0, positive = true)
+        val defaultRange = reader.number("attack", "maxAttackRange", 140.0, positive = !reader.native)
         val defaultDelay = reader.parseTimeTicks("attack", "shootDelay", 60.0)
 
         val main = sections["attack"]?.get("setMainTurretAs")
@@ -486,7 +486,7 @@ internal object CoreUnitWeaponAndCombatReader {
             if (pdEnergyUsage > 0f && energy == null) {
                 reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, w, "energyUsage", sec["energyUsage"], "Point defense turret with energyUsage requires unit energy storage")
             }
-            val defaultRange = sections["attack"]?.get("maxAttackRange")?.let { reader.number("attack", "maxAttackRange", positive = true) } ?: 140.0
+            val defaultRange = sections["attack"]?.get("maxAttackRange")?.let { reader.number("attack", "maxAttackRange", positive = !reader.native) } ?: 140.0
             val recharge = if (defenseEnergySec != null) reader.number("defenseEnergy", "energyRegen", 0.01, positive = true).toFloat() else 0.01f
             val initialEnergy = if (defenseEnergySec != null) reader.number("defenseEnergy", "energyMax", 1.0, positive = true).toFloat() else 1f
             val isAttachedModulePd = isAttachmentModule && defenseEnergySec != null

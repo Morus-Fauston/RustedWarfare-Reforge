@@ -188,8 +188,16 @@ internal object FogSafeSearchFork {
 
         val forkEpoch = 1L
         val allCandidates = ArrayList<MutableUnit>(rawRetained.size + hypothesized.size)
-        for (i in 0 until rawRetained.size) {
-            allCandidates.add(rawRetained[i].forkCopy(forkEpoch))
+        // Prune before adding hypothetical identities, which may coincide with hidden IDs.
+        val retainedIds = rawRetained.mapTo(HashSet()) { it.unitId }
+        for (original in rawRetained) {
+            val copy = original.forkCopy(forkEpoch)
+            copy.transportState?.let { hold ->
+                copy.transportState = hold.copy(passengerIds = hold.passengerIds.filter { it in retainedIds })
+            }
+            if (copy.attachmentIds.isNotEmpty())
+                copy.attachmentIds = copy.attachmentIds.filterValues { it in retainedIds }
+            allCandidates.add(copy)
         }
         allCandidates.addAll(hypothesized)
 
@@ -448,12 +456,23 @@ internal object FogSafeSearchFork {
         }
 
         for (unit in allUnits.values) {
-            if (unit.ownerPlayerId in authorizedOwners || unit.attachment == null) continue
+            if (unit.ownerPlayerId in authorizedOwners || unit.attachment == null || unit.carriedBy != null) continue
             if (!unit.alive) continue
             val hostId = unit.attachment?.parentId ?: continue
             if (hostId in directlyRetained) {
                 directlyRetained[unit.unitId] = unit
             }
+        }
+        // Omit unavailable cargo with an unseen carrier. Never infer or inject its host.
+        val absent = ArrayDeque<String>()
+        for (unit in directlyRetained.values) {
+            val host = unit.carriedBy ?: unit.attachment?.parentId ?: continue
+            if (host !in directlyRetained) absent.addLast(unit.unitId)
+        }
+        while (absent.isNotEmpty()) {
+            val unit = directlyRetained.remove(absent.removeFirst()) ?: continue
+            absent.addAll(unit.transportState?.passengerIds.orEmpty())
+            absent.addAll(unit.attachmentIds.values)
         }
         return ArrayList(directlyRetained.values)
     }

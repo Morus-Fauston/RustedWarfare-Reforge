@@ -649,7 +649,8 @@ internal object UnitAttachments {
             val cargo = parent.transportState?.passengerIds.orEmpty().firstNotNullOfOrNull { id ->
                 state.units[id]?.takeIf { it.alive && it.attachment == null && it.carriedBy == parent.unitId }
             } ?: continue
-            cargo.attachment = AttachmentBinding(parent.unitId, slot, parent.heading)
+            cargo.attachment = AttachmentBinding(parent.unitId, slot, parent.heading,
+                cargo.ownerPlayerId.takeIf { parent.definition.transportSettings?.keepCargoTeam == true })
             parent.attachmentIds = parent.attachmentIds + (slot.number to cargo.unitId)
             state.attachedUnitIds.add(cargo.unitId)
             synchronize(parent, cargo, slot, map)
@@ -720,7 +721,9 @@ internal object UnitAttachments {
         if (binding != null) {
             val parent = state.units[binding.parentId]
             require(parent != null && parent.alive && !parent.reclaimed &&
-                (if (binding.keptOwner != null) binding.slot.policy?.keepTeam == true && binding.keptOwner == unit.ownerPlayerId
+                (if (binding.keptOwner != null) (binding.slot.policy?.keepTeam == true ||
+                    binding.slot.policy?.transported == true && parent.definition.transportSettings?.keepCargoTeam == true) &&
+                    binding.keptOwner == unit.ownerPlayerId
                  else parent.ownerPlayerId == unit.ownerPlayerId) &&
                 binding.slot in checkNotNull(parent.definition.attachmentLayout).slots &&
                 (if (binding.slot.policy?.transported == true) unit.carriedBy == parent.unitId else unit.carriedBy == null) &&

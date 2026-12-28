@@ -117,6 +117,9 @@ class ModCompatibilityVisualTest {
     @Test
     fun moduleMenuAndGrid() = capture(false, mission = true, modules = true)
 
+    @Test
+    fun extendedMissionProducesFromReverseBuild() = capture(false,mission = true,extended = true)
+
     private fun withModule(input: Path, output: Path): Path {
         val additions = """
             [attachment_console]
@@ -178,15 +181,16 @@ class ModCompatibilityVisualTest {
         return output
     }
 
-    private fun capture(resources: Boolean, mission: Boolean = false, modules: Boolean = false) {
-        val names = if (modules) listOf("08-grid.png","09-module.png") else if (mission) listOf("06-relay.png", "07-foundry.png")
+    private fun capture(resources: Boolean, mission: Boolean = false, modules: Boolean = false, extended: Boolean = false) {
+        val names = if (extended) listOf("10-prism.png","11-wing.png","12-diagnostics.png","13-trail.png","14-pulse.png")
+            else if (modules) listOf("08-grid.png","09-module.png") else if (mission) listOf("06-relay.png", "07-foundry.png")
             else if (resources) listOf("04-resources.png", "05-scaled.png") else compatibilityNames
         val root = repoRoot()
         val captureDir = System.getenv("RTS_MOD_CAPTURE_DIR")?.let { Paths.get(it) }
             ?: root.resolve("Engine/pc/build/mod-visual")
         val source = System.getenv("RTS_ORIGINAL_ASSETS")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
         val core = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
-        val rejected = if (mission && !modules) System.getenv("RTS_REJECTED_MOD_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        val rejected = if (mission && !modules && !extended) System.getenv("RTS_REJECTED_MOD_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
             ?.takeIf { Files.isDirectory(it) }?.let { dir ->
                 Files.list(dir).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".rwmod", true) }
@@ -247,6 +251,10 @@ class ModCompatibilityVisualTest {
                         private var step = 0
                         private var settleFrames = 0
                         private var importIndex = 0
+                        private var trailStep = -1L
+                        private var firstScale = 0f
+                        private var firstAlpha = 0f
+                        private var secondFrame = false
                         private var deadline = 0L
 
                         override fun create() {
@@ -278,7 +286,8 @@ class ModCompatibilityVisualTest {
                                 val lobby = screen.skirmishLobbyScreen
                                 val modal = lobby.moreSettingsModal
                                 if (mission) {
-                                    val bundle = root.resolve("SimulationTest/public/inputs/mod-mission/relay.rwmod")
+                                    val archive = if (extended) "prism.rwmod" else "relay.rwmod"
+                                    val bundle = root.resolve("SimulationTest/public/inputs/mod-mission/$archive")
                                     when (step) {
                                         0 -> {
                                             screen.appShell.push(OutGameRoute.SETTINGS)
@@ -319,6 +328,7 @@ class ModCompatibilityVisualTest {
                                                 return
                                             }
                                             checkNotNull(screen.packState.composition) { screen.packState.lastReport?.issues.toString() }
+                                            if (extended) savePng(captureDir.resolve(names[2]),width,height)
                                             screen.appShell.handleBackKey(requireMainMenuExitConfirm = false)
                                             screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)
                                             screen.appShell.popToOrPush(OutGameRoute.SKIRMISH_LOBBY)
@@ -350,6 +360,32 @@ class ModCompatibilityVisualTest {
                                                     projection.setCamera(center, 1.8)
                                                 }
                                                 6 -> {
+                                                    if (extended && !secondFrame) {
+                                                        val obs = active.observation
+                                                        val mark = checkNotNull(obs.units.first { it.typeId == "lance" }
+                                                            .visualOverrides?.decals?.get(0))
+                                                        if (trailStep < 0 && obs.projectiles.isNotEmpty()) {
+                                                            trailStep = obs.stepIndex
+                                                            firstScale = mark.scaleX
+                                                            firstAlpha = mark.alpha
+                                                        }
+                                                        if (trailStep >= 0 && obs.stepIndex >= trailStep + 3 &&
+                                                            obs.projectiles.isNotEmpty() && firstScale != 0f) {
+                                                            savePng(captureDir.resolve(names[3]), width, height)
+                                                            println("flying=${obs.projectiles.size} step=${obs.stepIndex} mark=$mark")
+                                                            firstScale = 0f
+                                                            firstAlpha = mark.alpha
+                                                            trailStep = obs.stepIndex
+                                                        } else if (firstScale == 0f && trailStep >= 0 &&
+                                                            obs.stepIndex >= trailStep + 16 && kotlin.math.abs(firstAlpha - mark.alpha) > 0.1f) {
+                                                            savePng(captureDir.resolve(names[4]), width, height)
+                                                            println("step=${obs.stepIndex} mark=$mark")
+                                                            secondFrame = true
+                                                        }
+                                                        check(obs.stepIndex < 240) { "Missing projectile or decal cycle" }
+                                                        Thread.sleep(4)
+                                                        return
+                                                    }
                                                     if (active.observation.stepIndex < 66) {
                                                         Thread.sleep(4)
                                                         return
@@ -362,9 +398,20 @@ class ModCompatibilityVisualTest {
                                                     savePng(captureDir.resolve(names[0]), width, height)
                                                     active.select(dock.position)
                                                     check(dock.unitId in active.selectedIds && "lance" in dock.buildGates)
+                                                    if (extended) {
+                                                        check("星翼" in dock.buildGates)
+                                                        check(active.produce("星翼") is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted)
+                                                    }
                                                     projection.setCamera(com.rustedwarfare.reforge.core.sim.Position(350.0, 320.0), 1.4)
                                                 }
                                                 7 -> {
+                                                    if (extended && active.observation.units.none {
+                                                            it.typeId == "星翼" && it.ownerPlayerId == active.localPlayerId
+                                                        }) {
+                                                        check(active.observation.stepIndex < 420) { "Production timed out" }
+                                                        Thread.sleep(4)
+                                                        return
+                                                    }
                                                     check(dock.unitId in active.selectedIds)
                                                     savePng(captureDir.resolve(names[1]), width, height)
                                                     if (modules) {

@@ -28,6 +28,8 @@ internal class CoreUnitSectionReader(
     fun required(s: String, key: String): String = sections[s]?.get(key)?.takeIf { it.isNotBlank() }
         ?: invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, s, key, reason = "Required unit field is absent or empty")
 
+    val native get() = ContentPackReadSession.current()?.nativeMod == true
+
     fun number(s: String, key: String, default: Double? = null, positive: Boolean = false, signed: Boolean = false): Double {
         val raw = sections[s]?.get(key) ?: return default ?: required(s, key).toDouble()
         val value = raw.toDoubleOrNull()
@@ -63,6 +65,7 @@ internal class CoreUnitSectionReader(
         val raw = required(s, key)
         val seconds = raw.endsWith('s')
         val parsed = (if (seconds) raw.dropLast(1) else raw).toDoubleOrNull()
+        if (native && parsed == 0.0) return 1f
         val rate = parsed?.let { if (seconds) 1.0 / (it * 60.0) else it }?.toFloat()
         if (rate == null || !rate.isFinite() || rate <= 0f) {
             invalid(ContentErrorCode.MALFORMED_SYNTAX, s, key, raw, "Expected finite positive buildSpeed")
@@ -94,12 +97,19 @@ internal class CoreUnitSectionReader(
         return millis
     }
 
+    fun isBlankArm(s: String, key: String) =
+        s.startsWith("arm_") && key == "image_end" && sections[s]?.get(key) == "SHARED:blank.png" &&
+            ContentPackReadSession.current()?.nativeMod == true
+
     fun resolveImage(s: String, key: String, optional: Boolean = false): Path? {
         val raw = sections[s]?.get(key) ?: if (optional) return null else required(s, key)
         if (raw.equals("NONE", ignoreCase = true)) {
             if (optional) return null
             invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Required image field cannot be NONE")
         }
+        if (optional && isBlankArm(s,key)) return null
+        if (native && raw.startsWith("SHARED:", true)) return SharedProceduralSprites.resolve(raw)
+            ?: invalid(ContentErrorCode.BAD_REFERENCE, s, key, raw, "Unknown built-in sprite")
         val originPath = loaded.origins[s to key]?.path ?: path
         return try {
             val resolved = ContentPackReadSession.current()?.resolveNativeRoot(originPath, raw, s, key)

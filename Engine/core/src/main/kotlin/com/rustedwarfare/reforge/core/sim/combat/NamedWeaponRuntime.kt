@@ -338,7 +338,7 @@ internal object NamedWeaponRuntime {
         }
         if (!checkRange) return true
         val globalRange = UnitCombat.range(unit)
-        val maximum = minOf(globalRange, weapon.maximumRange ?: DEFAULT_LIMITING_RANGE)
+        val maximum = minOf(globalRange, weapon.maximumRange ?: if (unit.definition.nativeIni) globalRange else DEFAULT_LIMITING_RANGE)
         val distance = ScreenPlane.distanceSquared(unit.position, target.position)
         return distance < globalRange * globalRange && distance <= maximum * maximum &&
             (weapon.minimumRange <= 0.0 || distance >= weapon.minimumRange * weapon.minimumRange)
@@ -368,7 +368,7 @@ internal object NamedWeaponRuntime {
             }
         }
         val globalRange = UnitCombat.range(unit)
-        val maximum = minOf(globalRange, weapon.maximumRange ?: DEFAULT_LIMITING_RANGE)
+        val maximum = minOf(globalRange, weapon.maximumRange ?: if (unit.definition.nativeIni) globalRange else DEFAULT_LIMITING_RANGE)
         var best = maximum * maximum + 1.0
         val minimum = if (weapon.minimumRange > 0.0) weapon.minimumRange * weapon.minimumRange else -1.0
         var chosen: MutableUnit? = null

@@ -166,8 +166,11 @@ class ModArchiveTest {
             }
             val amber = report(source)
             assertEquals(PackCompatibility.PLAYABLE_DEGRADED, amber.compatibility, amber.issues.toString())
-            assertEquals(setOf("showInEditor", "showQueueBar", "priority", "atmospheric", "dirOffsetRandom"),
+            assertEquals(setOf("showInEditor", "showQueueBar", "priority", "atmospheric"),
                 amber.issues.map { it.field }.toSet())
+            val scout = assertNotNull(amber.content).packages.single().units.getValue("scout")
+            val flash = assertNotNull(scout.visuals).effects.getValue("flash")
+            assertEquals(mapOf("dirOffsetRandom" to 90f), assertNotNull(flash.sequence).jitter)
             for (bad in listOf("showInEditor: 1", "showQueueBar: later", "priority: unknown", "atmospheric: 0",
                 "dirOffsetRandom: NaN", "dirOffsetRandom: 1e999")) {
                 val change = source.replace(Regex(bad.substringBefore(':') + ": .*"), bad)

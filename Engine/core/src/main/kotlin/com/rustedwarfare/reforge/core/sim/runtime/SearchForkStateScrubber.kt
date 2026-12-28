@@ -69,7 +69,8 @@ internal object SearchForkStateScrubber {
         unit.holdPosition = false
 
         unit.transportState?.let { ts ->
-            unit.transportState = ts.copy(passengerIds = emptyList(), unloading = false)
+            // Hidden passengers have already been removed. Keep links to authorized occupants.
+            unit.transportState = ts.copy(unloading = false)
         }
         unit.transportExit = null
 

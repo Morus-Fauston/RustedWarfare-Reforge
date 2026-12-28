@@ -252,6 +252,7 @@ internal object ContentPackReader {
                     reason = "Duplicate package entry")
                 if (reader == null) continue
                 candidate = input
+                session.currentDeclaration = input
                 val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
                 val definition = loaded.definition
                 for (source in loaded.sources) session.requireOrdinary(source.path)
@@ -306,7 +307,8 @@ internal object ContentPackReader {
             readSingleSelectionButton(declaration, manifest, units, ::string)
         }
         val loaded = LoadedContentPack(root, if (implicit) root else manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
-            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded, session.externalBuilds.toList())
+            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded, session.externalBuilds.toList(),
+            native?.reachability?.entryPoints().orEmpty())
         native?.orderDiagnostics()
         onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
         if (verifyFinalStability) {
@@ -362,6 +364,12 @@ internal object ContentPackReader {
             }
         for ((slot, image) in images) {
             if (image == null) continue
+            if (image is SharedProceduralSprites) {
+                if (slot == "image" && image.size % definition.totalFrames != 0)
+                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, definition.imagePath, "graphics", "total_frames",
+                        reason = "Body frame count must divide the shared image width")
+                continue
+            }
             val cachedPng = try {
                 session.readPng(image, allowIndexed = true, allowGrayAlpha = true)
             } catch (failure: CancellationException) {

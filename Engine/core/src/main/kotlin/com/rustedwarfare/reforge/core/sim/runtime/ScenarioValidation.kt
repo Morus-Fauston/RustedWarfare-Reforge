@@ -59,10 +59,16 @@ internal object ScenarioValidation {
         return validateInitialSpawns(input)
     }
 
+    // A type label comes from content. It is not a world object ID, player ID or path.
+    private fun validTypeName(name: String) = name.isNotBlank() && name == name.trim() &&
+        name.none { it.isISOControl() || it in ",[]" }
+
     private fun validateScenarioHeaderAndMap(input: Scenario, isSealed: Boolean): SimulationError? {
         val ids = listOf(input.scenarioId, input.coordinateModel.id, input.timeModel.id) +
             input.players.map { it.playerId } + input.players.mapNotNull { it.teamId } +
-            input.units.map { it.unitId } + input.unitDefinitions.keys
+            input.units.map { it.unitId }
+        if (input.unitDefinitions.keys.any { !validTypeName(it) })
+            return SimulationError("invalid-id", "Invalid unit type name")
         if (ids.any { !ASCII_ID_REGEX.matches(it) }) return SimulationError("invalid-id", "Identifiers must be nonempty ASCII IDs")
         if (input.players.map { it.playerId }.toSet().size != input.players.size) return SimulationError("duplicate-id", "Duplicate player id")
         if (input.units.map { it.unitId }.toSet().size != input.units.size) return SimulationError("duplicate-id", "Duplicate unit id")
@@ -542,7 +548,8 @@ internal object ScenarioValidation {
                     definition.upgrades != null && !com.rustedwarfare.reforge.core.content.AuthorFactoryRules.supports(definition, input.unitDefinitions) ||
                     definition.income != null && definition.production != null))
                 return SimulationError("unsupported-building", "Explicit author foundations require a finite plain construction body")
-            if (m.type != MovementType.NONE || definition.maximumHealth == null || definition.radius <= 0.0 ||
+            if (m.type != MovementType.NONE || definition.maximumHealth == null || definition.radius < 0.0 ||
+                definition.radius == 0.0 && !definition.nativeIni ||
                 shape.left > 0 || shape.top > 0 || shape.right < 0 || shape.bottom < 0 ||
                 shape.left > shape.right || shape.top > shape.bottom ||
                 building.placementFootprint.left > building.placementFootprint.right ||
@@ -565,7 +572,7 @@ internal object ScenarioValidation {
         val customMobileNaval = definition.className == "CustomUnitMetadata" &&
             definition.production?.exitProfile == com.rustedwarfare.reforge.core.content.FactoryExitProfile.AUTHORED_MOBILE
         if (authoredSurface && (m.type != MovementType.WATER || definition.combat == null ||
-                definition.className != "CustomUnitMetadata" && !roles || !ASCII_ID_REGEX.matches(definition.id) ||
+                definition.className != "CustomUnitMetadata" && !roles || !validTypeName(definition.id) ||
                 definition.radius <= 0.0 || !definition.displayRadius.isFinite() || definition.displayRadius <= 0.0 ||
                 !definition.imageScale.isFinite() || definition.imageScale <= 0.0 || definition.totalFrames <= 0 ||
                 definition.fixedUnderwaterTarget != null || definition.building != null ||
@@ -761,10 +768,11 @@ internal object ScenarioValidation {
     ): SimulationError? {
         val flame = combat.projectile.flame
         val zeroRecoil = m.type == MovementType.AIR && combat.recoil.offset == 0.0
-        val positive = listOf(combat.maxHp, combat.attackRange, combat.shootDelay, combat.projectile.life) +
+        val positive = listOf(combat.maxHp, combat.shootDelay, combat.projectile.life) +
+            (if (definition.nativeIni) emptyList() else listOf(combat.attackRange)) +
             (if (zeroRecoil) emptyList() else listOf(combat.recoil.outTime, combat.recoil.returnTime)) +
             if (combat.projectile.acceleration == null && !spiderLightning && !combat.projectile.instant) listOf(combat.projectile.speed) else emptyList()
-        val nonnegative = listOf(combat.turretSize, combat.turretTurnSpeed, combat.turretTurnAcceleration,
+        val nonnegative = listOf(combat.attackRange, combat.turretSize, combat.turretTurnSpeed, combat.turretTurnAcceleration,
             combat.projectile.directDamage, combat.projectile.speed) +
             (if (zeroRecoil) listOf(combat.recoil.outTime, combat.recoil.returnTime) else emptyList())
         val invalidAcceleration = combat.projectile.acceleration?.let {
@@ -786,14 +794,14 @@ internal object ScenarioValidation {
             combat.recoil.outTime + combat.recoil.returnTime, combat.barrelX, combat.oddShotOffset)
         val invalidGround = combat.projectile.ground?.let { ground ->
             !ground.areaDamage.isFinite() || ground.areaDamage < 0f ||
-            !ground.areaRadius.isFinite() || ground.areaRadius <= 0f || !(ground.areaRadius * ground.areaRadius).isFinite() ||
+            !ground.areaRadius.isFinite() || ground.areaRadius < 0f || ground.areaRadius == 0f && !definition.nativeIni || !(ground.areaRadius * ground.areaRadius).isFinite() ||
             !ground.spread.isFinite() || ground.spread < 0f || !ground.initialVerticalSpeed.isFinite() ||
             !ground.gravity.isFinite() || ground.gravity < 0f || !ground.trueGravity.isFinite() || ground.trueGravity < 0f ||
             !flame && (ground.speedSpread != 0f || ground.resolveAtSnapshot) ||
             listOf(combat.attackRange, combat.projectile.life, combat.projectile.speed).any { !it.toFloat().isFinite() }
         } == true
         val invalidSplash = combat.projectile.splash?.let { splash ->
-            !splash.damage.isFinite() || splash.damage < 0f || !splash.radius.isFinite() || splash.radius <= 0f ||
+            !splash.damage.isFinite() || splash.damage < 0f || !splash.radius.isFinite() || splash.radius < 0f || splash.radius == 0f && !definition.nativeIni ||
                 !(splash.radius * splash.radius).isFinite() || combat.projectile.ground != null ||
                 combat.projectile.missile != null || combat.projectile.instant
         } == true

@@ -159,11 +159,11 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
         }
         if (unit.definition.maintenance != null || unit.definition.authoredMaintenance != null || unit.definition.builder != null) {
-            context.buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
+            context.buildingWork.advanceAutomatic(unit, currentScenario, step.delta,context.currentStepState.slots) {
                 checkNotNull(context.missileTargets).repairCandidates(
                     unit.position.x.toFloat(),
                     unit.position.y.toFloat(),
-                    BuildingWork.automaticRange(unit),
+                    BuildingWork.automaticRange(unit,currentScenario),
                     context.units,
                 )
             }

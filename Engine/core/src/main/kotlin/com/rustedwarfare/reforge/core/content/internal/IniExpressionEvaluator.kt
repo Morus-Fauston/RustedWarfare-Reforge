@@ -16,6 +16,7 @@ internal object IniExpressionEvaluator {
         path: Path,
         target: MutableMap<String, MutableMap<String, String>>,
         origins: Map<Pair<String, String>, UnitSourceReader.Origin>,
+        defer: ((ContentReadException) -> Unit)? = null,
     ) {
         var hasExpression = false
         outer@ for (sectionMap in target.values) {
@@ -101,6 +102,12 @@ internal object IniExpressionEvaluator {
                 }
                 val parser = ArithmeticParser(
                     expr = inner,
+                    saturated = {
+                        val session = ContentPackReadSession.current()
+                        if (session?.nativeMod != true) fail(section, key, inner, "Division by zero in expression '$inner'")
+                        val origin = origins[section to key] ?: UnitSourceReader.Origin(path, section, key)
+                        session.degrade(origin.path, origin.section ?: section, origin.field, 1, SATURATION_NOTE)
+                    },
                     onError = { msg -> fail(section, key, inner, msg) },
                     onResolveRef = { refToken ->
                         if (refToken.count { it == '.' } > 1) fail(section, key, refToken, "Invalid property reference '$refToken'")
@@ -137,6 +144,9 @@ internal object IniExpressionEvaluator {
                     val value = expandText(sec, key, raw, 0)
                     resolved[sec to key] = value
                     target.getValue(sec)[key] = value
+                } catch (failure: ContentReadException) {
+                    if (defer == null) throw failure
+                    defer(failure)
                 } finally {
                     resolving.clear()
                 }
@@ -164,6 +174,7 @@ internal object IniExpressionEvaluator {
 
     private class ArithmeticParser(
         private val expr: String,
+        private val saturated: () -> Unit,
         private val onError: (String) -> Nothing,
         private val onResolveRef: (String) -> Double,
     ) {
@@ -188,6 +199,7 @@ internal object IniExpressionEvaluator {
                     pos++
                     val right = parseTerm()
                     left = if (op == '+') left + right else left - right
+                    if (!left.isFinite()) onError("Non-finite arithmetic result")
                 } else {
                     break
                 }
@@ -207,14 +219,18 @@ internal object IniExpressionEvaluator {
                     left = when (op) {
                         '*' -> left * right
                         '/' -> {
-                            if (right == 0.0) onError("Division by zero in expression '$expr'")
-                            left / right
+                            if (right != 0.0) left / right else {
+                                if (!left.isFinite() || left == 0.0) onError("Indeterminate quotient in '$expr'")
+                                saturated()
+                                iniQuotient(left, right)
+                            }
                         }
                         else -> {
                             if (right == 0.0) onError("Modulo by zero in expression '$expr'")
                             left % right
                         }
                     }
+                    if (!left.isFinite()) onError("Non-finite arithmetic result")
                 } else {
                     break
                 }
@@ -290,4 +306,14 @@ internal object IniExpressionEvaluator {
             while (pos < expr.length && expr[pos].isWhitespace()) pos++
         }
     }
+}
+
+internal const val MAX_FINITE_INI_VALUE = 1.0e9
+internal const val SATURATION_NOTE = "Nonzero division by zero saturates at +/-1000000000"
+
+internal fun iniQuotient(a: Double, b: Double): Double {
+    require(a.isFinite() && b.isFinite())
+    if (b != 0.0) return (a / b).also { require(it.isFinite()) }
+    require(a != 0.0) { "Indeterminate quotient 0/0" }
+    return if (a < 0) -MAX_FINITE_INI_VALUE else MAX_FINITE_INI_VALUE
 }

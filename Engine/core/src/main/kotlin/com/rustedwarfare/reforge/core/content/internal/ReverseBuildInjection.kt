@@ -16,6 +16,11 @@ internal fun UnitDefinition.addReverseBuild(option: BuildOption): UnitDefinition
             if (option.nano) base.nanoConstructionTypes + option.id else base.nanoConstructionTypes,
             base.independentNanoTurnSpeed, base.buildingRangeBonus)
     }
+    return withProductionOptions(nextProduction, nextBuilder, buildOptions + (option.id to option))
+}
+
+private fun UnitDefinition.withProductionOptions(nextProduction: ProductionProfile?, nextBuilder: BuilderProfile?,
+    options: Map<String,BuildOption>): UnitDefinition {
     return UnitDefinition(
         id = id,
         className = className,
@@ -87,15 +92,33 @@ internal fun UnitDefinition.addReverseBuild(option: BuildOption): UnitDefinition
         arms = arms,
         projectileTable = projectileTable,
         placementRules = placementRules,
-        buildOptions = buildOptions + (option.id to option),
+        buildOptions = options,
         visuals = visuals,
         modActions = modActions,
         customSchema = CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory, customSchema.tags + initialActionTags),
         imageOffsetY = imageOffsetY,
+        nativeIni = nativeIni,
+        resourcePrice = resourcePrice,
     )
 }
 
-internal fun ReverseBuild.applyTo(units: MutableMap<String, UnitDefinition>, aliases: Map<String, String>) {
+/** Resolve product prices against the final winners, including direct production and construction lists. */
+internal fun UnitDefinition.inheritCosts(units: Map<String, UnitDefinition>): UnitDefinition {
+    val options = linkedMapOf<String,BuildOption>()
+    val products = production?.unitTypeIds.orEmpty()
+    val construction = builder?.buildingTypeIds.orEmpty()
+    for (target in products + construction + buildOptions.keys) {
+        val cost = units[target]?.resourcePrice.orEmpty()
+        val base = buildOptions[target]
+        if (base?.price != null || cost.isEmpty()) continue
+        options[target] = if (base == null) BuildOption(target,0.0,null,target in construction,cost,null,null,"Locked")
+            else BuildOption(target,base.pos,base.tech,base.nano,cost,base.visible,base.locked,base.message,base.messageZh)
+    }
+    return if (options.isEmpty()) this else withProductionOptions(production,builder,buildOptions + options)
+}
+
+internal fun ReverseBuild.applyTo(units: MutableMap<String, UnitDefinition>, aliases: Map<String, String>,
+    session: ContentPackReadSession) {
     val id = CoreModCatalog.resolveUnitId(owner, units, aliases)
         ?: reject(ContentErrorCode.BAD_REFERENCE, source, "core", "builtFrom", owner, "Unknown builder")
     val builder = units.getValue(id)
@@ -104,6 +127,14 @@ internal fun ReverseBuild.applyTo(units: MutableMap<String, UnitDefinition>, ali
     val label = "canBuild_reverse"
     val data = UnitSourceReader.EffectiveSections(linkedMapOf(label to fields.toMutableMap().apply { put("name", product) }),
         linkedMapOf(), false, true)
-    val option = CanBuildSectionReader.read(CoreUnitSectionReader(source, data, {}), builder.customSchema, native = true)
-    units[id] = builder.addReverseBuild(option.getValue(product))
+    session.effective[source] = data
+    session.currentDeclaration = source
+    val option = ContentPackReadSession.withSession(session) {
+        CanBuildSectionReader.read(CoreUnitSectionReader(source, data, {}), builder.customSchema, native = true)
+    }
+    val base = option.getValue(product)
+    val cost = units.getValue(product).resourcePrice
+    val effective = if (base.price != null || cost.isEmpty()) base else
+        BuildOption(product, base.pos, base.tech, base.nano, cost, base.visible, base.locked, base.message, base.messageZh)
+    units[id] = builder.addReverseBuild(effective)
 }

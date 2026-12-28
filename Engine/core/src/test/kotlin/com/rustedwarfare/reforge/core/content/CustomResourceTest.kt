@@ -51,12 +51,12 @@ class CustomResourceTest {
         assertEquals("Ore", schema.global.getValue("ore").displayName)
         assertEquals(4, schema.memory.size)
         for (bad in listOf("~{oops", "~{missing}", "~{core.radius}")) {
-            write("broken.ini", "[core]\nname: broken\nmaxHp: 100\nradius: $bad")
+            write("broken.ini", "[core]\nname: broken\nisPickableStartingUnit: true\nmaxHp: 100\nradius: $bad")
             assertIs<ContentResult.Failure>(ContentLoader.loadContentPack(root))
         }
         for (index in 1..11) write("$index.inc", "[core]\ncopyFrom: ${index + 1}.inc")
         write("12.inc", "[core]\nradius: 4")
-        write("broken.ini", "[core]\nname: broken\nmaxHp: 100\ncopyFrom: 1.inc")
+        write("broken.ini", "[core]\nname: broken\nisPickableStartingUnit: true\nmaxHp: 100\ncopyFrom: 1.inc")
         assertIs<ContentResult.Failure>(ContentLoader.loadContentPack(root))
         write("2.inc", "[core]\ncopyFrom: 1.inc")
         assertIs<ContentResult.Failure>(ContentLoader.loadContentPack(root))

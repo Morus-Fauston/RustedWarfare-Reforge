@@ -43,7 +43,10 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val movSec = sections["movement"]
         val moveTypeName = movSec?.get("movementType") ?: if (isAttachmentModule) "OVER_CLIFF_WATER" else "NONE"
-        val movementType = MovementType.entries.singleOrNull { it.name == moveTypeName }
+        val movementType = MovementType.entries.singleOrNull {
+            it.name.equals(moveTypeName, ignoreCase = reader.native) ||
+                reader.native && it == MovementType.NONE && moveTypeName.equals("BUILDING", true)
+        }
             ?: reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "movementType", moveTypeName, "Unknown movementType")
         val reversePct = if (movSec?.containsKey("reverseSpeedPercentage") == true) {
             reader.number("movement", "reverseSpeedPercentage").also {
@@ -751,14 +754,40 @@ internal object CoreUnitMotionAndBuildingReader {
             builder != null && !isBuilding && (hasMaintenanceFlags || constructIds.isEmpty()) -> MaintenanceProfile.AUTHORED
             else -> null
         }
+        val repairKeys = setOf("nanoRangeForRepair","nanoRangeForRepairIsMelee","canRepairUnitsOnlyWithTags")
+        val reclaimKeys = setOf("nanoRangeForReclaim","nanoRangeForReclaimIsMelee","canReclaimUnitsOnlyWithTags","nanoReclaimSpeed")
+        fun range(key: String) = coreSec?.get(key)?.takeUnless { it == "-1" }?.let { reader.integer("core",key).toDouble() }
+        fun tags(key: String) = coreSec?.get(key)?.lowercase()?.split(',')?.map(String::trim)?.toSet()?.also { values ->
+            if ("" in values) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX,"core",key,reason="Empty maintenance tag")
+        }.orEmpty()
+        for (key in coreSec.orEmpty().keys) {
+            if (key !in repairKeys && key !in reclaimKeys) continue
+            if (maintenance != MaintenanceProfile.AUTHORED)
+                reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,coreSec?.get(key),"Missing maintenance capability")
+        }
         val authoredMaintenance = if (maintenance == MaintenanceProfile.AUTHORED) {
             AuthoredMaintenance(
                 canRepairUnits = reader.optionalBoolean("core", "canRepairUnits", constructIds.isEmpty()),
                 canRepairBuildings = reader.optionalBoolean("core", "canRepairBuildings", true),
                 canReclaim = reader.optionalBoolean("core", "canReclaimResources", constructIds.isNotEmpty()),
                 autoRepair = reader.optionalBoolean("core", "autoRepair", constructIds.isEmpty()),
+                repairRange = range("nanoRangeForRepair"), reclaimRange = range("nanoRangeForReclaim"),
+                nearRepair = reader.optionalBoolean("core","nanoRangeForRepairIsMelee",false),
+                nearReclaim = reader.optionalBoolean("core","nanoRangeForReclaimIsMelee",false),
+                reclaimRate = coreSec?.get("nanoReclaimSpeed")?.let {
+                    reader.number("core","nanoReclaimSpeed").toFloat().also { rate ->
+                        if (!rate.isFinite()) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX,"core","nanoReclaimSpeed",
+                            reason = "Invalid reclaim speed")
+                    }
+                },
+                repairTags = tags("canRepairUnitsOnlyWithTags"), reclaimTags = tags("canReclaimUnitsOnlyWithTags"),
             )
         } else null
+        if (authoredMaintenance != null) for (key in coreSec.orEmpty().keys) {
+            if (key in repairKeys && !authoredMaintenance.canRepairUnits && !authoredMaintenance.canRepairBuildings ||
+                key in reclaimKeys && !authoredMaintenance.canReclaim)
+                reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,coreSec?.get(key),"Disabled maintenance capability")
+        }
         return ParsedMaintenance(maintenance, authoredMaintenance)
     }
 }

@@ -25,6 +25,21 @@ class ModSpriteSamplingTest {
         assertEquals(1, SpriteSampling(2048, 512, 4, 2048).factor)
     }
 
+    @Test fun actionIconsNeverCollideWithNativeUnitNames() {
+        val icon = com.rustedwarfare.reforge.client.render.actionSpriteKey("x","mark")
+        assertTrue(icon.first().isISOControl())
+        assertNotEquals("@icon/1/x/mark",icon)
+    }
+
+    @Test fun packedEffectStripsDropTrailingColumnsAndKeepAtLeastOnePixelPerFrame() {
+        val cropped = SpriteSampling(11, 5, 3, 2048)
+        assertEquals(3, cropped.logicalFrame.width)
+        assertEquals(9, cropped.width)
+        val narrow = SpriteSampling(2, 3, 5, 2048)
+        assertEquals(1, narrow.logicalFrame.width)
+        assertEquals(5, narrow.width)
+    }
+
     @Test fun gifUsesPaletteAndFirstFrameRegardlessOfSuffix() {
         val gif = BufferedImage(64, 81, BufferedImage.TYPE_INT_RGB)
         for (y in 0 until gif.height) for (x in 0 until gif.width)

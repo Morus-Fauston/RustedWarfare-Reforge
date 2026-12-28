@@ -165,7 +165,10 @@ internal object CoreUnitContentReader {
         "effect_1" to AnimationDecalEffectReader.effectsFields + setOf("image", "total_frames", "totalFrames", "life", "scaleFrom", "scaleTo", "alpha", "color",
             "fadeInTime", "fadeOut", "xOffsetRelative", "yOffsetRelative", "xSpeedRelative", "ySpeedRelative",
             "hSpeed", "dirOffset", "attachedToUnit", "drawUnderUnits", "alsoEmitEffects"),
-        "core" to coreFields + setOf("transportUnitsEachUnitAlwaysUsesSingleSlot", "transportUnitsKillOnDeath",
+        "core" to coreFields + setOf("transportUnitsBlockOtherTransports","transportUnitsOnTeamChangeKeepCurrentTeam",
+            "nanoRangeForReclaim","nanoRangeForRepair","nanoRangeForReclaimIsMelee",
+            "nanoRangeForRepairIsMelee","nanoReclaimSpeed","canRepairUnitsOnlyWithTags","canReclaimUnitsOnlyWithTags",
+            "transportUnitsEachUnitAlwaysUsesSingleSlot", "transportUnitsKillOnDeath",
             "transportUnitsAddUnloadOption", "transportUnitsBlockAirAndWaterUnits", "transportUnitsUnloadDelayBetweenEachUnit",
             "isUnselectableAsTarget"),
         "graphics" to graphicsFields + AnimationDecalEffectReader.graphics,
@@ -332,8 +335,8 @@ internal object CoreUnitContentReader {
             ?.filter { it.isNotEmpty() && !it.equals("NONE", ignoreCase = true) }
             .orEmpty()
 
-        val radius = reader.number("core", "radius", positive = true)
-        val displayRadius = reader.number("core", "displayRadius", radius, positive = true)
+        val radius = reader.number("core", "radius", positive = !reader.native)
+        val displayRadius = reader.number("core", "displayRadius", radius, positive = !reader.native)
         val totalFrames = reader.integer("graphics", "total_frames", 1, positive = true)
         val bodyImage = when {
             sections["graphics"]?.containsKey("image") == true -> reader.resolveImage("graphics", "image", optional = false)!!
@@ -343,13 +346,19 @@ internal object CoreUnitContentReader {
         fun fit(key: String, path: Path?, frames: Int = 1): Double {
             if (path == null || key !in sections["graphics"].orEmpty()) return 1.0
             val width = readPngMetadataInSession(path, reader.validatePath, allowIndexed = true, allowGrayAlpha = true).width
-            return reader.number("graphics", key, positive = true) * frames / width
+            val size = reader.number("graphics", key, positive = ContentPackReadSession.current()?.nativeMod != true)
+            return if (size == 0.0) 1.0 else size * frames / width
         }
         val imageScale = reader.number("graphics", "imageScale", 1.0, positive = true) *
             fit("scaleImagesTo", bodyImage, totalFrames)
         val imageOffsetY = reader.number("graphics", "imageOffsetY", 0.0, signed = true)
         val sight = reader.integer("core", "fogOfWarSightRange", 15)
-        val maxHp = reader.number("core", "maxHp", positive = true)
+        val maxHp = reader.number("core", "maxHp", positive = !reader.native).let {
+            if (it > 0) it else {
+                ContentPackReadSession.current()?.degrade(path, "core", "maxHp", 1, "Zero starting health raised to one hit point")
+                1.0
+            }
+        }
         val techLevel = reader.integer("core", "techLevel", 1).also {
             if (it !in 1..3) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "techLevel", it.toString(), "Expected techLevel in 1..3")
         }
@@ -378,7 +387,8 @@ internal object CoreUnitContentReader {
         val building = CoreUnitMotionAndBuildingReader.readBuilding(reader, isBuilding)
 
         val price = sections["core"]?.get("price")?.let { raw ->
-            raw.toLongOrNull()?.takeIf { it >= 0L }
+            ContentPackReadSession.current()?.productionCosts?.get(id)?.let { it["credits"]?.toLong() ?: 0L }
+                ?: raw.toLongOrNull()?.takeIf { it >= 0L }
                 ?: reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "core", "price", raw, "Expected nonnegative integer price")
         }
         val buildRate = if (sections["core"]?.containsKey("buildSpeed") == true) reader.parseBuildRate("core", "buildSpeed") else null
@@ -484,6 +494,8 @@ internal object CoreUnitContentReader {
             durability = if (omitDurability) null else DurabilityProfile(maxHp, deadImage, armor = ModCombatReader.armour(reader)),
             placementRules = OrdnanceReader.placement(reader),
             buildOptions = buildOptions,
+            nativeIni = reader.native,
+            resourcePrice = ContentPackReadSession.current()?.productionCosts?.get(id).orEmpty(),
             projectileTable = projectiles.mapKeys { it.key.removePrefix("projectile_") },
             building = if (authoredLandFactory && building?.foundationMovementType == null)
                 checkNotNull(building).copy(foundationMovementType = MovementType.LAND) else building,
@@ -506,7 +518,8 @@ internal object CoreUnitContentReader {
             shield = shield,
             blink = blink,
             shieldImagePath = reader.resolveImage("graphics", "image_shield", optional = true),
-            shadowImagePath = reader.resolveImage("graphics", "image_shadow", optional = true),
+            shadowImagePath = if (visuals?.autoShadow == true) bodyImage
+                else reader.resolveImage("graphics", "image_shadow", optional = true),
             transport = transport,
             transportSettings = transportSettings,
             energy = energy,

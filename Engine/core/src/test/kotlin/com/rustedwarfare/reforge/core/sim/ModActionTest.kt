@@ -34,6 +34,28 @@ class ModActionTest {
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
 
+    @Test fun prioritySpinChangesHeadingBeforeRegularQueueTail() {
+        val input = scene(
+            "action_wait" to mapOf("buildSpeed" to "0.1","addResources" to "ammo=1"),
+            "action_tail" to mapOf("addResources" to "ammo=2"),
+            "action_spin" to mapOf("setBodyRotation" to "self.dir-30","highPriorityQueue" to "true","setHeight" to "4"))
+        run(input) { ctx ->
+            val unit = ctx.units.getValue("a")
+            for (id in listOf("wait","tail","spin")) assertIs<ActionResult.Accepted>(
+                ctx.submit(UnitAction(id,"p1","a",id,ctx.world)))
+            assertEquals(listOf("wait","spin","tail"),
+                ctx.observePlayer(ctx.world,"p1").units.first { it.unitId=="a" }.unitActions!!.actions
+                    .sortedBy { it.queueIndex }.map { it.name })
+            val state = ctx.currentStepState
+            val actor = ModActor()
+            val dir = unit.heading
+            ModActionExecutor(state,input,checkNotNull(state.modBus),ctx)
+                .execute(unit,actor,unit.definition.modActions!!.actions.getValue("spin"))
+            assertEquals((dir+330.0)%360.0,unit.heading)
+            assertEquals(4.0,unit.height)
+        }
+    }
+
     @Test fun staggerAndRecheckOnExpiry() {
         for (rate in listOf(1, 4, 8)) run(scene("action_go" to mapOf(
             "autoTrigger" to "if self.hp > 0", "autoTriggerCheckRate" to if (rate == 1) "everyFrame" else "every${rate}Frames",
@@ -81,6 +103,22 @@ class ModActionTest {
             assertNull(ctx.data().stats.maxHp)
             assertFalse("hot" in ctx.data().tags)
             assertEquals(2.0, ctx.n())
+        }
+    }
+
+    @Test fun temporaryDisarmAndCancelRestoresInstanceRange() {
+        val input = scene("action_start" to mapOf("autoTriggerOnEvent" to "created","setUnitStats" to "maxAttackRange=280"),
+            "action_later" to mapOf("buildSpeed" to "0.01","whenBuilding_temporarilyConvertTo" to "quiet"))
+        val tank = input.unitDefinitions.getValue("c_tank")
+        val quiet = UnitDefinition("quiet",tank.className,tank.radius,tank.displayRadius,tank.totalFrames,
+            tank.imagePath,tank.imageScale,tank.movement,emptySet(),durability=DurabilityProfile(210.0,null),mass=tank.mass,customSchema=schema)
+        run(input.copy(unitDefinitions = input.unitDefinitions + ("quiet" to quiet))) { ctx ->
+            ctx.tick(0)
+            val cmd = UnitAction("add", "p1", "a", "later", ctx.world)
+            assertIs<ActionResult.Accepted>(ctx.submit(cmd))
+            assertEquals("quiet",ctx.units.getValue("a").typeId)
+            assertIs<ActionResult.Accepted>(ctx.submit(cmd.copy(actionId = "cancel", cancelQueued = true)))
+            assertEquals(280.0,com.rustedwarfare.reforge.core.sim.combat.UnitCombat.range(ctx.units.getValue("a")))
         }
     }
 
@@ -336,6 +374,46 @@ class ModActionTest {
             assertNull(ctx.data().stats.maxHp)
             ctx.tick(5)
             assertEquals((25.1f + 1f).toDouble(), ctx.currentStepState.units.getValue("a").health)
+        }
+    }
+
+    @Test fun heightMustFitTheRenderingAndCombatCoordinates() {
+        val input = scene("action_warp" to mapOf("setHeight" to "1e100"))
+        run(input) { ctx ->
+            val unit = ctx.units.getValue("a")
+            val state = ctx.currentStepState
+            val prior = unit.height
+            ModActionExecutor(state,input,checkNotNull(state.modBus),ctx)
+                .execute(unit,ModActor(),unit.definition.modActions!!.actions.getValue("warp"))
+            assertEquals(prior,unit.height)
+            assertTrue(state.pendingEvents.any { it.kind=="movement-blocked" })
+        }
+    }
+
+
+    @Test fun heightActionDoesNotLandOnAnOccupiedSurface() {
+        val input = scene("action_land" to mapOf("setHeight" to "0"))
+        run(input) { ctx ->
+            val unit = ctx.units.getValue("a")
+            val state = ctx.currentStepState
+            val stock = unit.definition
+            val flight = FlightProfile(12.0,0.0,1.0,12.0)
+            unit.definition = UnitDefinition(stock.id,stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+                stock.imagePath,stock.imageScale,stock.movement.copy(type = MovementType.AIR,flight = flight),
+                emptySet(),modActions = stock.modActions,customSchema = schema)
+            val origin = unit.position
+            unit.height = 12.0
+            unit.position = ctx.units.getValue("b").position
+            state.spatialIndex.relocate(unit)
+            val fx = ModActionExecutor(state,input,checkNotNull(state.modBus),ctx)
+            val action = checkNotNull(stock.modActions).actions.getValue("land")
+            fx.execute(unit,ModActor(),action)
+            assertEquals(12.0,unit.height)
+            assertTrue(state.pendingEvents.any { it.kind=="movement-blocked" })
+            unit.position = origin
+            state.spatialIndex.relocate(unit)
+            fx.execute(unit,ModActor(),action)
+            assertEquals(0.0,unit.height)
         }
     }
 }

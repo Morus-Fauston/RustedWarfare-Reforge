@@ -180,7 +180,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 runtime.isVisibleTo(unit.ownerPlayerId, it.position, it.nativeTransportPlacement)
         }
         val range = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f)
-        if (target != null && CombatTargetQuery.patrolDistanceSquared(unit, target) < range * range) return target
+        if (target != null && UnitCombat.range(unit) > 0.0 && CombatTargetQuery.patrolDistanceSquared(unit, target) < range * range) return target
         unit.primaryCombatTargetId = null
         unit.cancelRoute()
         unit.lastAttackPathAttemptStep = null
@@ -189,6 +189,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
 
     fun acquirePatrolTarget(unit: MutableUnit): MutableUnit? {
         val input = checkNotNull(runtime.currentScenario)
+        if (UnitCombat.range(unit) <= 0.0) return null
         val searchRange = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f).toDouble() + 1.0
         val ownTeam = CombatTargetQuery.teamId(unit, input.players)
         if (!hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, searchRange + 64.0, input.players)) {
@@ -249,7 +250,8 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             return
         }
         val policy = unit.attachment?.slot?.policy
-        if (policy?.canAttack == false || policy?.only == true && preferredTarget == null) {
+        if (unit.definition.combat != null && UnitCombat.range(unit) <= 0.0 ||
+            policy?.canAttack == false || policy?.only == true && preferredTarget == null) {
             unit.clearWeaponTargets()
             return
         }

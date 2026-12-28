@@ -101,4 +101,22 @@ class ProductionAddressTest {
             assertTrue(context.advance(Step(0, 1.0, "sim-tick")).actionResults.any { it.actionId == "legacy-select" && it is ActionResult.Accepted })
         } finally { context.close() }
     }
+
+    @Test fun transferredProductionFollowsLiveControlWithoutChangingAddress() {
+        val base = BuildingTestContent.scenario()
+        val scene = base.copy(players = base.players.map { it.copy(control = PlayerControl.LOCAL) })
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val id = "produced:p1:$nonce"
+            assertIs<ActionResult.Accepted>(ctx.submit(ProduceAction("make","p1","f","c_tank",nonce,ctx.world)))
+            var step = 0L
+            while (id !in ctx.units && step < 1200) ctx.advance(Step(step++,1.0,"sim-tick"))
+            val state = ctx.currentStepState
+            com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.applyOwnerChangeInState(
+                state,state,ctx.units.getValue(id),"p2",scene.players,scene,true)
+            val denied = assertIs<ActionResult.Rejected>(ctx.submit(StopAction("old","p1",id,ctx.world)))
+            assertEquals("unit-unavailable",denied.error.code)
+            assertIs<ActionResult.Accepted>(ctx.submit(StopAction("new","p2",id,ctx.world)))
+        } finally { ctx.close() }
+    }
 }

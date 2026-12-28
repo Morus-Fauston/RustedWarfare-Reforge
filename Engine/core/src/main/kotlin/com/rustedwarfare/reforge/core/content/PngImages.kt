@@ -7,6 +7,11 @@ data class PngImageDimensions(val width: Int, val height: Int)
 
 /** Reuses the content PNG and JPEG validators on the exact bytes already captured by a caller. */
 object PngImages {
+    fun sharedDimensions(path: java.nio.file.Path): PngImageDimensions? =
+        (path as? com.rustedwarfare.reforge.core.content.internal.SharedProceduralSprites)?.let {
+            PngImageDimensions(it.size, it.size)
+        }
+
     fun isGif(bytes: ByteArray): Boolean = com.rustedwarfare.reforge.core.content.internal.GifContent.matches(bytes)
 
     fun decodeGif(bytes: ByteArray, draw: (Int, Int, Int) -> Unit) {

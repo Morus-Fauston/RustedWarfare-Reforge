@@ -54,6 +54,7 @@ internal class ModAction(
     val set: List<ModAssignment>, val addLogic: List<ModAssignment>, val take: ModTake?, val timer: LogicNode?,
     val exclusive: Boolean, val temporary: String?, val locks: List<ModLock>, val chainGate: LogicNode?,
     val teleport: LogicNode?, val team: LogicNode?, val fire: ModFire?, val title: String?,
+    val rotation: LogicNode?, val height: LogicNode?, val priority: Boolean,
 
 )
 

@@ -175,36 +175,37 @@ object NeutralSeats {
             unitState.pendingFlowStart.remove(unit.unitId)
         }
 
-        // Propagate owner change to attached child modules.
-        if (unit.attachmentIds.isNotEmpty()) {
-            for (childId in unit.attachmentIds.values) {
-                val child = unitState.units[childId] ?: continue
-                child.ownerPlayerId = canonicalOwner
-                child.ownerTeamId = newTeam
-                child.ownerTeamResolved = true
-                unitState.slots.updatePlayerIndex(child, players)
-                child.attackCommand = null
-                child.tacticalCombatTargetId = null
-                child.sharedWeaponTargetId = null
-                child.clearWeaponTargets()
-            }
-        }
-
-        // Propagate owner change to carried transport passengers so Transport.validate stays intact.
-        unit.transportState?.passengerIds?.let { passengerIds ->
-            for (pid in passengerIds) {
-                val passenger = unitState.units[pid] ?: continue
-                passenger.ownerPlayerId = canonicalOwner
-                passenger.ownerTeamId = newTeam
-                passenger.ownerTeamResolved = true
-                unitState.slots.updatePlayerIndex(passenger, players)
-                if (!isPassive(canonicalOwner) && outerState.scriptSidecar.neutralGroupOf(passenger.unitId) != null) {
-                    outerState.ensureMutableScriptSidecar().setNeutralGroup(passenger.unitId, null)
+        // Carried units can themselves own cargo and mounts. Follow each ownership edge once.
+        if (unit.attachmentIds.isNotEmpty() || !unit.transportState?.passengerIds.isNullOrEmpty()) {
+            val pending = ArrayDeque<MutableUnit>()
+            val visited = hashSetOf(unit.unitId)
+            pending.addLast(unit)
+            while (pending.isNotEmpty()) {
+                val parent = pending.removeFirst()
+                fun propagate(id: String, cargo: Boolean) {
+                    val child = unitState.units[id] ?: return
+                    if (child.attachment?.keptOwner != null || !visited.add(id)) return
+                    val changed = child.ownerPlayerId != canonicalOwner
+                    child.ownerPlayerId = canonicalOwner
+                    child.ownerTeamId = newTeam
+                    child.ownerTeamResolved = true
+                    unitState.slots.updatePlayerIndex(child, players)
+                    child.attackCommand = null
+                    child.tacticalCombatTargetId = null
+                    child.sharedWeaponTargetId = null
+                    child.clearWeaponTargets()
+                    if (cargo && !isPassive(canonicalOwner) && outerState.scriptSidecar.neutralGroupOf(id) != null)
+                        outerState.ensureMutableScriptSidecar().setNeutralGroup(id, null)
+                    if (cargo && changed) {
+                        child.clearOriginsForFork(clearProduction = true, clearScout = true)
+                        child.birthRemaining = 0f
+                    }
+                    pending.addLast(child)
                 }
-                if (oldOwner != canonicalOwner) {
-                    passenger.clearOriginsForFork(clearProduction = true, clearScout = true)
-                    passenger.birthRemaining = 0f
-                }
+                for (id in parent.attachmentIds.values)
+                    if (unitState.units[id]?.carriedBy != parent.unitId) propagate(id, false)
+                if (parent.definition.transportSettings?.keepCargoTeam != true)
+                    for (id in parent.transportState?.passengerIds.orEmpty()) propagate(id, true)
             }
         }
 

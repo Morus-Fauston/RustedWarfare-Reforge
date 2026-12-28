@@ -6,6 +6,13 @@ import java.util.Locale
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 
+private val plainImageName = Regex("[a-zA-Z0-9_.-]+")
+
+/** Keep native names out of logical paths. The extra segment separates encoded and literal IDs. */
+internal fun logicalImageName(name: String): String =
+    if (plainImageName.matches(name) && name != "." && name != "..") name.lowercase(Locale.ROOT)
+    else "encoded/" + name.toByteArray(Charsets.UTF_8).toHexString()
+
 /** One address space for ordinary parts and independently pictured named turrets. */
 internal data class UnitImagePart(val slot: UnitImageSlot, val weaponName: String? = null) {
     init {
@@ -16,7 +23,7 @@ internal data class UnitImagePart(val slot: UnitImageSlot, val weaponName: Strin
         get() = weaponName?.let { VisualSlotKey.NamedTurret(it) } ?: VisualSlotKey.UnitPart(slot)
 
     val suffix: String
-        get() = weaponName?.let { "weapons/${it.lowercase(Locale.ROOT)}/turret" }
+        get() = weaponName?.let { "weapons/${logicalImageName(it)}/turret" }
             ?: slot.name.lowercase(Locale.ROOT)
 }
 
@@ -206,3 +213,7 @@ internal fun UnitAppearance.withImages(images: UnitImageBindings<Path>): UnitApp
         }
     }),
 )
+
+internal const val ACTION_SPRITE_PREFIX = "\u0001icon/"
+
+internal fun actionSpriteKey(type: String, action: String) = "${ACTION_SPRITE_PREFIX}${type.length}/$type/$action"

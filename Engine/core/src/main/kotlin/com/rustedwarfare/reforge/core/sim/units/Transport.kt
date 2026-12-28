@@ -140,6 +140,7 @@ internal object Transport {
             checkNotNull(carrier.transportState).passengerIds.sumOf { units.getValue(it).definition.transportSlots.toLong() } <= 3L
 
     fun validate(units: Map<String, MutableUnit>) {
+        var nested = false
         var carried: HashSet<String>? = null
         for (carrier in units.values) carrier.transportState?.let { state ->
             require(carrier.definition.transport != null && state.unloadRemaining.isFinite() &&
@@ -152,12 +153,29 @@ internal object Transport {
                 for (i in 0 until pIds.size) {
                     val id = pIds[i]
                     val passenger = units.getValue(id)
-                    require(seen.add(id) && passenger.carriedBy == carrier.unitId && passenger.transportState == null &&
-                        passenger.ownerPlayerId == carrier.ownerPlayerId && passenger.definition.transportSlots >= 0)
+                    require(seen.add(id) && passenger.carriedBy == carrier.unitId &&
+                        (passenger.transportState == null || carrier.definition.transportSettings?.blockCarriers == false) &&
+                        (passenger.ownerPlayerId == carrier.ownerPlayerId || carrier.definition.transportSettings?.keepCargoTeam == true) &&
+                        passenger.definition.transportSlots >= 0)
+                    if (passenger.transportState != null) nested = true
                     slots += space(carrier, passenger)
                 }
                 require(carrier.definition.transport == TransportProfile.NAUTILUS_SUBMERGED || slots <= capacity(carrier).toLong())
             }
+        }
+        if (nested) {
+            // Each passenger has one parent. Removing rooted trees must leave no cycle.
+            val remaining = HashSet(checkNotNull(carried))
+            val todo = ArrayDeque<MutableUnit>()
+            for (unit in units.values) if (unit.transportState != null && unit.carriedBy == null) todo.addLast(unit)
+            while (todo.isNotEmpty()) {
+                for (id in todo.removeFirst().transportState?.passengerIds.orEmpty()) {
+                    require(remaining.remove(id))
+                    val passenger = units.getValue(id)
+                    if (passenger.transportState != null) todo.addLast(passenger)
+                }
+            }
+            require(remaining.isEmpty()) { "Cyclic transport graph" }
         }
         for (passenger in units.values) {
             val inCarried = carried != null && passenger.unitId in checkNotNull(carried)
@@ -532,7 +550,7 @@ internal object Transport {
             return SimulationError("invalid-passenger", "Passenger does not meet this form's ordinary load requirements")
         if (!carrier.alive || !passenger.alive || carrier.constructionProgress < 1f || passenger.constructionProgress < 1f ||
             carrier.carriedBy != null || passenger.carriedBy != null || passenger.attachment != null || carrier === passenger ||
-            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null ||
+            carrier.ownerPlayerId != passenger.ownerPlayerId || passenger.transportState != null && settings?.blockCarriers != false ||
             passenger.definition.building != null ||
             (if (settings?.native == true) !eligible(settings, passenger.definition)
                 else if (requiredMovement != null) UnitLocomotion.movement(passenger).type != requiredMovement

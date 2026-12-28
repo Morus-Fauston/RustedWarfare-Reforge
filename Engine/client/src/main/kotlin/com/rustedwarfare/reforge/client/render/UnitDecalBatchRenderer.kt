@@ -178,8 +178,8 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
             val code = if (a == 1f) 1 else 25 + (a*50f).roundToInt()*2
             batch.packedColor = Float.fromBits((Integer.reverseBytes(owner) ushr 8) or (code shl 24))
         } else batch.setColor(1f,1f,1f,a)
-        val w = if (width > 0f) width else region.regionWidth * pose.scale
-        val h = if (height > 0f) height else region.regionHeight * pose.scale
+        val w = if (width != 0f) width else region.regionWidth * pose.scale
+        val h = if (height != 0f) height else region.regionHeight * pose.scale
         batch.draw(region,pose.x-w/2,pose.y-h/2,w/2,h/2,w,h,1f,1f,pose.dir)
     }
     private fun image(strip: SpriteStrip, frame: Int) = store.strips.getValue(strip)[frame % strip.frames]
@@ -187,6 +187,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
         part.set(body.x,body.y,body.dir+limb.dir,body.scale*limb.scale,body.opacity*limb.alpha)
         if (lockLegs && limb.id.startsWith("leg")) part.offset(body,limb.x,limb.y)
         else part.animate(limb.id,body,limb.x,limb.y)
+        part.y += channel(limb.id,"height") * map.scale.toFloat()
     }
     private fun limbs(batch: SpriteBatch, rig: Rig, under: Boolean) {
         for (i in rig.data.limbs.indices) {
@@ -200,7 +201,7 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
                 layer.set(layer.x+dx/2,layer.y+dy/2,MathUtils.atan2Deg(dy,dx)-90f,part.scale,part.opacity)
                 draw(batch,layer,image(it,part.frame),limb.teamColors,height = kotlin.math.hypot(dx,dy))
             }
-            draw(batch,part,image(limb.image,part.frame),limb.teamColors)
+            limb.image?.let { draw(batch,part,image(it,part.frame),limb.teamColors) }
         }
     }
     private fun turret(p: UnitSceneProjector.ProjectedUnit, index: Int, id: String) {
@@ -225,16 +226,35 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
                 }
                 else -> { limb(rig.limbs.getValue(decal.anchor)); part }
             }
-            layer.set(anchor.x,anchor.y,anchor.dir+decal.dir,anchor.scale*decal.scale,anchor.opacity*decal.alpha)
+            val sample = p.unit.visualOverrides?.decals?.get(i)
+            val sx = sample?.scaleX ?: decal.scaleX
+            val sy = sample?.scaleY ?: decal.scaleY
+            val scale = sample?.scale ?: decal.scale
+            layer.set(anchor.x,anchor.y,anchor.dir+decal.dir,anchor.scale*kotlin.math.abs(scale),
+                anchor.opacity*(sample?.alpha ?: decal.alpha))
             layer.offset(anchor,decal.x,decal.y)
             layer.x += decal.dx * map.scale.toFloat()
             layer.y -= decal.dy * map.scale.toFloat()
             for (k in decal.images.indices) {
                 val cell = image(decal.images[k],decal.frame ?: anchor.frame)
-                if (decal.scaleX > 0f && decal.scaleY > 0f) draw(batch,layer,cell,decal.teamColors,
-                    cell.regionWidth*layer.scale*decal.scaleX,cell.regionHeight*layer.scale*decal.scaleY)
+                if (sx != 0f && sy != 0f) draw(batch,layer,cell,decal.teamColors,
+                    cell.regionWidth*anchor.scale*scale*sx,cell.regionHeight*anchor.scale*scale*sy)
             }
         }
+    }
+
+    // Reuse the same atlas cell, transform and alpha as the animated body.
+    fun drawShadow(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit) {
+        val position = p.shadows.firstOrNull() ?: return
+        val frames = store.bodies.getValue(p.unit.typeId)
+        player = players[p.unit.unitId]
+        body.set(position.x, position.y, position.rotation, (p.definition.imageScale * map.scale).toFloat(), p.unitAlpha)
+        body.animate("body", body)
+        val cell = frames[body.frame % frames.size]
+        val w = cell.regionWidth * body.scale
+        val h = cell.regionHeight * body.scale
+        batch.setColor(0f, 0f, 0f, .45f * body.opacity)
+        batch.draw(cell, body.x-w/2, body.y-h/2, w/2, h/2, w, h, 1f, 1f, body.dir)
     }
 
     fun drawUnit(batch: SpriteBatch, p: UnitSceneProjector.ProjectedUnit): Boolean {

@@ -85,7 +85,10 @@ class UnitDefinition(
     val modActions: ModActionSet? = null,
     customSchema: CustomUnitSchema = CustomUnitSchema(),
     val imageOffsetY: Double = 0.0,
+    internal val nativeIni: Boolean = false,
+    resourcePrice: Map<String, Double> = emptyMap(),
 ) {
+    internal val resourcePrice = if (resourcePrice.isEmpty()) emptyMap() else Collections.unmodifiableMap(LinkedHashMap(resourcePrice))
     // Action hosts seed mutable tags at registration. All tag readers then see removals
     // through the same sparse overlay, including proximity and team-count filters.
     val projectileTable: Map<String, ProjectileProfile> = Collections.unmodifiableMap(LinkedHashMap(projectileTable))
@@ -382,6 +385,7 @@ data class TransportSettings(val capacity: Int, val passengerMovement: MovementT
     val native: Boolean = false, val option: Boolean = true, val single: Boolean = false,
     val kill: Boolean = true, val blockAirWater: Boolean = true, val movements: Set<MovementType> = emptySet(),
     val tags: Set<String> = emptySet(), val cargo: Map<String, List<SplitShot>> = emptyMap(),
+    val blockCarriers: Boolean = true, val keepCargoTeam: Boolean = false,
 ) {
     internal fun isValid() = capacity in 1..1000 && passengerMovement != MovementType.NONE && unloadTicks in 1..36000
 }
@@ -390,7 +394,14 @@ data class TransportSettings(val capacity: Int, val passengerMovement: MovementT
 enum class MaintenanceProfile { NATIVE_REPAIR_BAY, MECH_ENGINEER, SCOUT_BOT, MODULAR_SPIDER, AUTHORED }
 
 data class AuthoredMaintenance(val canRepairUnits: Boolean, val canRepairBuildings: Boolean,
-    val canReclaim: Boolean, val autoRepair: Boolean) {
+    val canReclaim: Boolean, val autoRepair: Boolean,
+    val repairRange: Double? = null, val reclaimRange: Double? = null,
+    val nearRepair: Boolean = false, val nearReclaim: Boolean = false, val reclaimRate: Float? = null,
+    val repairTags: Set<String> = emptySet(), val reclaimTags: Set<String> = emptySet()) {
+    internal fun range(reclaim: Boolean, reach: Double, normal: Double): Double =
+        if (if (reclaim) nearReclaim else nearRepair)
+            ((if (reclaim) reclaimRange else repairRange) ?: 5.0) + reach
+        else (if (reclaim) reclaimRange else repairRange) ?: normal
     internal fun isValid(): Boolean = (canRepairUnits || canRepairBuildings || canReclaim) &&
         (!autoRepair || canRepairUnits || canRepairBuildings)
 

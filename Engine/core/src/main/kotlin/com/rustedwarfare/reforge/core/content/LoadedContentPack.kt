@@ -18,6 +18,7 @@ class LoadedContentPack internal constructor(
     val modInfo: ModInfo? = null,
     degraded: Collection<PackIssue> = emptyList(),
     internal val reverseBuilds: List<com.rustedwarfare.reforge.core.content.internal.ReverseBuild> = emptyList(),
+    internal val entryPoints: Set<String> = emptySet(),
 ) {
     val degradation: List<PackIssue> = Collections.unmodifiableList(ArrayList(degraded))
     val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))
@@ -27,6 +28,12 @@ class LoadedContentPack internal constructor(
     val unitFiles: Map<String, Path> = Collections.unmodifiableMap(LinkedHashMap(unitFiles))
     internal val unitFieldOrigins: Map<String, Map<Pair<String, String>, Origin>> =
         Collections.unmodifiableMap(LinkedHashMap(unitFieldOrigins))
+
+    internal fun excluding(skipped: Set<String>, warnings: List<PackIssue>) = LoadedContentPack(
+        root, manifest, id, name, units - skipped, sources, dependencies, replacements, unitFiles - skipped,
+        unitFieldOrigins - skipped, opening, singleSelectionButton, modInfo, degradation + warnings,
+        reverseBuilds.filterNot { it.product in skipped }, entryPoints,
+    )
 
     fun verifyStable(): ContentResult<Unit> {
         val verifiedDirs = HashSet<Path>()

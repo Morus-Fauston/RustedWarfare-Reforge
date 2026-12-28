@@ -14,10 +14,10 @@ internal object UnitCombat {
         else range
     }
 
-    fun range(unit: MutableUnit): Double = if (unit.amphibiousState != null) {
+    fun range(unit: MutableUnit): Double = unit.combat?.rangeOverride ?: if (unit.amphibiousState != null) {
         if (UnitLocomotion.movement(unit).type == MovementType.WATER) 100.0 else 170.0
     } else SubmarineCombat.range(unit)
 
     fun profile(unit: MutableUnit): CombatProfile? =
-        SubmarineCombat.profile(unit)?.let { if (unit.amphibiousState == null) it else it.copy(attackRange = range(unit)) }
+        SubmarineCombat.profile(unit)?.let { if (unit.amphibiousState == null && unit.combat?.rangeOverride == null) it else it.copy(attackRange = range(unit)) }
 }

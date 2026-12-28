@@ -32,8 +32,10 @@ internal data class StatPatch(
     val sight: Int? = null,
     val displayName: String? = null,
     val untilStep: Long = Long.MAX_VALUE,
+    val attackRange: Double? = null,
 ) {
     init {
+        require(attackRange == null || attackRange in 0.0..1e9)
         require(maxShield == null || maxShield <= Float.MAX_VALUE)
         require(maxHp == null || maxHp.isFinite() && maxHp > 0)
         require(listOfNotNull(maxShield, armour, damage, fireRate, range, speed).all { it.isFinite() && it >= 0 })
@@ -43,13 +45,13 @@ internal data class StatPatch(
     fun followedBy(next: StatPatch) = StatPatch(
         next.maxHp ?: maxHp, next.maxShield ?: maxShield, next.armour ?: armour,
         damage * next.damage, fireRate * next.fireRate, range * next.range, speed * next.speed,
-        next.sight ?: sight, next.displayName ?: displayName,
+        next.sight ?: sight, next.displayName ?: displayName, attackRange = next.attackRange ?: attackRange,
     )
 }
 
 internal data class ModProgress(
     var flags: Int = 0, var ammo: Double = 0.0, var age: Double = 0.0, var memoryTime: Double = 0.0, var generationTime: Double = 0.0,
-    var previousForm: String? = null,
+    var previousForm: String? = null, var kills: Int = 0,
 )
 
 internal class UnitInstanceOverlay(val originalType: String) {

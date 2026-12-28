@@ -32,6 +32,7 @@ internal class UnitSlots {
             if (records.isEmpty()) restoredProgress = null
         }
         overlays[unit.slotIndex] = overlay
+        unit.combat?.rangeOverride = overlay?.stats?.attackRange
     }
 
     fun attached(): Map<String, UnitInstanceOverlay> {

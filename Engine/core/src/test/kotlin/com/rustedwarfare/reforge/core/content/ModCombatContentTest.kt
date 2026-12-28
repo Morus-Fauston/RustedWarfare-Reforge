@@ -23,7 +23,7 @@ class ModCombatContentTest {
         Files.write(root.resolve("child.ini"), core.toByteArray())
         val file = root.resolve("parent.ini")
         fun load(extra: String): ContentResult<LoadedContentPack> {
-            val text = core.replace("child", "parent").replace("mass:", "armor: 8\narmourMinDamageToKeep: 2\nmass:")
+            val text = core.replace("child", "parent").replace("mass:", "isPickableStartingUnit: true\narmor: 8\narmourMinDamageToKeep: 2\nmass:")
             Files.write(file, (text + "\n" + extra).toByteArray())
             return ContentLoader.loadContentPack(root)
         }

@@ -637,7 +637,7 @@ internal class CombatProjectileSettlement(
                 val squared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
                 val distance = GroundMath.sqrt(squared)
                 if (distance > profile.radius) continue
-                val falloff = minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
+                val falloff = if (profile.radius == 0f) 1f else minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
                 applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner, sourceId = projectile.sourceUnitId)
             }
         } finally {
@@ -696,7 +696,7 @@ internal class CombatProjectileSettlement(
                 val distanceSquared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
                 val distance = GroundMath.sqrt(distanceSquared)
                 if (distance > currentRadius) continue
-                val falloff = minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
+                val falloff = if (radius == 0f) 1f else minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
                 applyDamage(target, (damage * falloff).toDouble(), modifiers, killerPlayerId = owner, sourceId = sourceId)
             }
         } finally {
@@ -757,7 +757,7 @@ internal class CombatProjectileSettlement(
         runtime.currentStepState.modBus?.let { bus ->
             val source = sourceId?.let(runtime.currentStepState.units::get)
             bus.emit(target, "tookDamage", source)
-            if (!target.alive && source != null) bus.emit(source, "killedAnyUnit", target)
+            if (!target.alive && source != null) bus.killed(runtime.currentStepState.slots, source, target)
         }
         if (after < before) target.sandboxPreservesPositiveAttachmentHealth = false
         runtime.currentStepState.pendingEvents += Event("unit-damaged", target.unitId)

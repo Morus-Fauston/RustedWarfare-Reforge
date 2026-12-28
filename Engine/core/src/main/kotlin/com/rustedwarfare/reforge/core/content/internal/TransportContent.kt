@@ -25,7 +25,14 @@ internal object TransportContent {
         if (ContentPackReadSession.current()?.nativeMod != true) return null
         val core = reader.sections.getValue("core")
         val capacity = reader.integer("core", "maxTransportingUnits", 0)
-        if (capacity == 0 && cargo.isEmpty()) return null
+        if (capacity == 0 && cargo.isEmpty()) {
+            for (key in listOf("transportUnitsBlockOtherTransports","transportUnitsOnTeamChangeKeepCurrentTeam")) {
+                if (key !in core) continue
+                reader.optionalBoolean("core",key,false)
+                reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,core[key],"Missing transport capacity")
+            }
+            return null
+        }
         if (capacity !in 1..1000) reader.invalid(ContentErrorCode.BAD_REFERENCE, "core",
             "maxTransportingUnits", reason = "Expected capacity in 1..1000")
         fun flag(key: String, default: Boolean) = reader.optionalBoolean("core", "transportUnits$key", default)
@@ -38,7 +45,8 @@ internal object TransportContent {
         val terrain = if (flag("CanUnloadUnits", true)) TransportUnloadTerrain.EITHER else TransportUnloadTerrain.NEVER
         return TransportSettings(capacity, movements.firstOrNull() ?: MovementType.LAND, terrain, StrictMath.ceil(ticks).toInt(),
             true, flag("AddUnloadOption", true), flag("EachUnitAlwaysUsesSingleSlot", false), flag("KillOnDeath", true),
-            flag("BlockAirAndWaterUnits", true), movements, tags, cargo)
+            flag("BlockAirAndWaterUnits", true), movements, tags, cargo,
+            flag("BlockOtherTransports",true), flag("OnTeamChangeKeepCurrentTeam",false))
     }
 
     fun read(path: Path, loaded: UnitSourceReader.EffectiveSections): TransportSettings? {

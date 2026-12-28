@@ -40,7 +40,17 @@ class ManagedFileImportTest {
             "fox.png" to sprite,
         )
         assertFails { com.rustedwarfare.reforge.core.content.PngImages.inspect(sprite) }
-        assertFails { receive("invalid.rwmod", archive(files + ("fox.png" to png + "bad".toByteArray()))) }
+        val incomplete = png.copyOf(png.size - 1)
+        assertFails { receive("invalid.rwmod",archive(files + ("fox.png" to incomplete))) }
+        val annotated = png + "bad".toByteArray()
+        val extra = receive("annotated.rwmod",archive(files + ("fox.png" to annotated)))
+        val diagnostics = com.rustedwarfare.reforge.core.content.ContentLoader.diagnoseContentPacks(listOf(extra.file))
+        assertEquals(com.rustedwarfare.reforge.core.content.PackCompatibility.PLAYABLE_DEGRADED,diagnostics.compatibility)
+        val note = diagnostics.issues.single()
+        assertEquals(com.rustedwarfare.reforge.core.content.PackSeverity.WARNING,note.severity)
+        assertEquals("fox.png",note.file)
+        assertEquals("Ignored 3 bytes after PNG IEND",note.reason)
+        assertContentEquals(annotated,Files.readAllBytes(extra.file.parent.resolve("fox.png")))
         val entry = receive("fox.rwmod", archive(files))
         val report = com.rustedwarfare.reforge.core.content.ContentLoader.diagnoseContentPacks(listOf(entry.file))
         val choice = ContentPackChoice(assertNotNull(report.content), "fox")

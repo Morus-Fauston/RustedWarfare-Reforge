@@ -19,9 +19,23 @@ import java.nio.file.Path
  */
 internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
     var nativeMod = false
+    var currentDeclaration: Path? = null
+
+    fun noteBoundedDivision(source: String) {
+        val path = currentDeclaration ?: return
+        val rows = effective[path] ?: return
+        for ((section, row) in rows.values) for ((key, value) in row) {
+            if (source !in value) continue
+            val at = rows.origins[section to key] ?: UnitSourceReader.Origin(path, section, key)
+            degrade(at.path, at.section ?: section, at.field, 1, SATURATION_NOTE)
+            return
+        }
+    }
+
     val sounds by lazy { NativeSounds(this) }
     val nativeParents = mutableSetOf<Path>()
     val nativeIni by lazy { NativeIniPreprocessor(this) }
+    val productionCosts = mutableMapOf<String, Map<String, Double>>()
     val externalBuilds = mutableListOf<ReverseBuild>()
     val effective = mutableMapOf<Path, UnitSourceReader.EffectiveSections>()
     fun capturedTextIdentities() = utf8Cache.values.map { it.identity }
@@ -192,6 +206,7 @@ internal fun readPngMetadataInSession(
     allowGrayAlpha: Boolean = false,
     allowRgb: Boolean = false,
 ): PngMetadata {
+    if (path is SharedProceduralSprites) return PngMetadata(path.size, path.size)
     val session = (validatePath as? ContentPackReadSession) ?: ContentPackReadSession.current()
     return if (session != null) {
         session.readPng(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha, allowRgb = allowRgb)

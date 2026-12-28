@@ -72,7 +72,7 @@ internal class ProjectileMutatorAndPushSettlement(private val runtime: StepRunti
             if (!unit.alive) continue
             val distance = StrictMath.sqrt(ScreenPlane.distanceSquared(point, unit.position))
             val edge = if (flight.edge) maxOf(0.0, distance - unit.definition.radius) else distance
-            val scale = if (flight.full) 1.0 else (1.1 - edge / radius).coerceIn(0.0, 1.0)
+            val scale = if (flight.full || radius == 0f) 1.0 else (1.1 - edge / radius).coerceIn(0.0, 1.0)
             hit(unit, damage * scale)
         }
     }

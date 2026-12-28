@@ -204,7 +204,9 @@ data class UnitObservation(
 }
 
 /** Reuse the optional name slot so vanilla units pay no per-observation mask allocation. */
-data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long)
+data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float)
+data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long,
+    val decals: Map<Int, DecalSample> = emptyMap())
 
 data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean,
     val drawOnBottom: Boolean = false, val attackable: Boolean = !empty,

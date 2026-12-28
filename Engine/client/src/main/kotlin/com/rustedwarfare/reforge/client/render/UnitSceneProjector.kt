@@ -483,6 +483,10 @@ internal object UnitSceneProjector {
                 if (mech?.drawShadow == true) {
                     list.add(ProjectedShadow(mech.shadowX, mech.shadowY, mech.rotation))
                 }
+                if (list.isEmpty() && definition.visuals?.autoShadow == true && unit.alive) {
+                    val offset = (projection.scale * 3).toFloat()
+                    list.add(ProjectedShadow(bodyX + offset, bodyY - offset, bodyRotation))
+                }
                 list
             } else emptyList()
 

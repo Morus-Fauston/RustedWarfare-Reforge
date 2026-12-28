@@ -141,6 +141,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             buildingWorkAccess,
             stepRuntime.steeringFaultHook,
             buildingTerrain = currentBuildingTerrain,
+            slots = stepRuntime.currentStepState.slots,
             spatialIndex = stepRuntime.currentStepState.spatialIndex,
             touchdownBlockerCheck = { w, bpId, pos, def, cells, stepIdx ->
                 stepRuntime.checkTouchdownBlockers(w, bpId, pos, def, cells, stepIdx)

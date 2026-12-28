@@ -258,6 +258,8 @@ internal data class MutableCombat(
     var patrolDispatchTimer: Float = 0f,
     var warmup: Double = 0.0,
     var aimReady: Boolean = false,
+    // Derived from the instance overlay on refresh and restore for slot-free weapon queries.
+    var rangeOverride: Double? = null,
 )
 
 internal data class MutableProjectile(

@@ -38,7 +38,7 @@ class ModVisualTest {
         val limbs = assertNotNull(unit.visuals).limbs
         assertEquals(4,limbs.size)
         for (limb in limbs) {
-            assertEquals(root.resolve("foot.png"),limb.image.path)
+            assertEquals(root.resolve("foot.png"),limb.image?.path)
             assertEquals(root.resolve("shaft.png"),limb.joint?.path)
         }
         val scene = CombatTestContent.scenario().copy(unitDefinitions = mapOf("sentinel" to unit),
@@ -48,12 +48,50 @@ class ModVisualTest {
         val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
         try {
             val sample = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == "a" }
-            assertEquals(2L,sample.visibleDecals)
+            assertEquals(3L,sample.visibleDecals)
             assertEquals("Atlas",sample.copy(visualOverrides = UnitVisualObservation("Atlas",2L)).customDisplayName)
         } finally { ctx.close() }
         val plain = assertIs<InitResult.Accepted>(SimulationContext.initialize(CombatTestContent.scenario())).context
         try { assertNull(plain.observePlayer(plain.world,"p1").units.first().visualOverrides) }
         finally { plain.close() }
+    }
+
+    @Test fun nativeVisualParametersAreSampledFromEachObservation() = pack { root ->
+        fun read(expression: String) = Files.writeString(root.resolve("unit.ini"),
+            "[core]\nname: sentinel\nmass: 21\nmaxHp: 180\nradius: 8\nisPickableStartingUnit: true\n" +
+            "[graphics]\nimage: unit.png\nimage_shadow: AUTO\n[leg_1]\nx: 2\ny: 0\nhidden: true\n" +
+            "[decal_mark]\nimage: SHARED:area_guide.png\nalpha: 0.2+cos(self.dir)*0.2\n" +
+            "imageScaleX: $expression\nimageScaleY: self.hp/90\nimageScale: max(1,self.hp/120)\n" +
+            "[animation_wave]\nonActions: idle\nleg1_2: {height: 3}\n" +
+            "[effect_flare]\nimage: unit.png\ntotal_frames: 3\nlife: -2\nalpha: 4\ndirOffsetRandom: -6\n" +
+            "[action_flash]\nspawnEffects: CUSTOM: FlAre ")
+        read("sin(self.dir+90)/0.5")
+        val audit = ContentLoader.diagnoseContentPacks(listOf(root))
+        val unit = assertNotNull(audit.content,audit.issues.toString()).units.getValue("sentinel")
+        val rig = assertNotNull(unit.visuals)
+        val effect = rig.effects.getValue("flare")
+        assertTrue(rig.autoShadow)
+        assertEquals(1f,effect.alpha)
+        assertEquals(1f,effect.life)
+        assertEquals(6f,effect.sequence?.jitter?.get("dirOffsetRandom"))
+        assertEquals(listOf("flare"),rig.hooks["mod-action:flash"])
+        assertEquals("height",rig.animations.single().tracks.single().channel)
+        val scene = CombatTestContent.scenario().copy(unitDefinitions = mapOf("sentinel" to unit),
+            units = listOf(UnitSpawn("a","p1","sentinel",Position(110.0,210.0),0.0),
+                UnitSpawn("b","p2","sentinel",Position(220.0,210.0),180.0)))
+        val init = SimulationContext.initialize(scene)
+        val ctx = assertIs<InitResult.Accepted>(init,init.toString()).context
+        try {
+            val sample = ctx.observePlayer(ctx.world,"p1").units.first { it.unitId == "a" }
+            assertEquals(1L,sample.visibleDecals)
+            val mark = assertNotNull(sample.visualOverrides?.decals?.get(0))
+            assertEquals(1.5f,mark.scale)
+            assertEquals(2f,mark.scaleX)
+            assertEquals(2f,mark.scaleY)
+            assertEquals(0.4f,mark.alpha)
+        } finally { ctx.close() }
+        read("self.unknown")
+        assertNull(ContentLoader.diagnoseContentPacks(listOf(root)).content)
     }
 
     @Test fun rigAndReferences() = pack { root ->
@@ -112,7 +150,7 @@ class ModVisualTest {
         assertEquals(60f,rig.animations.single().duration)
         for ((from,to) in listOf("arm1_" to "arm3_", "End: arm1" to "End: leg4", "CUSTOM:pulse" to "CUSTOM:bad",
             "frame:1" to "frame:3", "playAnimation: stride" to "playAnimation: missing", "self.hp" to "self.ghost",
-            "unit.png," to "missing.png,", "onActions: move" to "onActions: missingAction", "life: 30" to "life: -1")) {
+            "unit.png," to "missing.png,", "onActions: move" to "onActions: missingAction", "life: 30" to "life: NaN")) {
             assertIs<ContentResult.Failure>(load(text.replace(from,to)),from)
         }
     }

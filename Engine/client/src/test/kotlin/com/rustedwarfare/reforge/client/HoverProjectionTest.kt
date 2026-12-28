@@ -32,7 +32,10 @@ class HoverProjectionTest {
         val visual = parts.visualImages()
         assertEquals(parts.images, visual.bindings().images)
         val resources = PreparedResourcePack.fromBindings(BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER),
-            mapOf("hoverTank" to visual), emptyMap())
+            mapOf("hoverTank" to visual,"星翼" to visual,"../星翼" to visual,"encoded" to visual), emptyMap())
+        assertEquals(4,resources.unitBindings.values.map { it.body }.distinct().size)
+        val turret = UnitImagePart(UnitImageSlot.TURRET,"双联/炮")
+        assertNotNull(ResourceId.parse("reforge:units/hovertank/${turret.suffix}"))
         assertEquals(setOf("body", "dead", "shadow"), resources.unitBindings.getValue("hoverTank").bindings().images.keys.map { it.suffix }.toSet())
     }
 

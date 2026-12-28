@@ -136,6 +136,7 @@ internal fun StateWriter.writeCustomState(state: StepState, input: Scenario) {
                 optional(patch.sight) { int(it) }
                 optional(patch.displayName) { string(it) }
                 long(patch.untilStep)
+                optional(patch.attackRange) { double(it) }
             }
             fun handle(ref: UnitReference?) {
                 optional(ref?.resolve(current.slots)) { unit ->
@@ -199,7 +200,7 @@ private fun StateReader.readOverlay(state: StepState, unit: MutableUnit, input: 
     overlay.resources.putAll(stream.readBalances(schema.local + unit.definition.customSchema.local))
     val patches = stream.map {
         string() to StatPatch(optional { double() }, optional { double() }, optional { double() },
-            double(), double(), double(), double(), optional { int() }, optional { string() }, long())
+            double(), double(), double(), double(), optional { int() }, optional { string() }, long(), optional { double() })
     }
     for ((id, patch) in patches) overlay.patch(id, patch)
     fun handle() = optional {

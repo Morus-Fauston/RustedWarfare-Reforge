@@ -59,6 +59,7 @@ internal class PackAudit(paths: List<Path>) {
             null
         }
         if (content != null) {
+            for (pack in content.packages) index.getValue(pack.id).issues.addAll(pack.degradation)
             val stable = content.verifyStable()
             if (stable is ContentResult.Failure) failures += stable.error
         }

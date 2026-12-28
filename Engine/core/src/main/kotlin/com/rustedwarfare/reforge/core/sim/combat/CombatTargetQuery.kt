@@ -210,6 +210,7 @@ internal object CombatTargetQuery {
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
         val range = UnitCombat.range(actor)
+        if (range <= 0.0) return null
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
         var chosenDistance = 0.0
@@ -250,6 +251,7 @@ internal object CombatTargetQuery {
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
         val range = UnitCombat.range(actor)
+        if (range <= 0.0) return null
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
         var chosenDistance = 0.0
@@ -286,6 +288,7 @@ internal object CombatTargetQuery {
         val weapon = actor.definition.combat ?: return null
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
+        if (UnitCombat.range(actor) <= 0.0) return null
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         var anyDistance = range * range + 1f
         var armedDistance = anyDistance
@@ -301,7 +304,7 @@ internal object CombatTargetQuery {
             val distance = patrolDistanceSquared(actor, candidate)
             if (distance < anyDistance) { anyDistance = distance; any = candidate }
             val combat = candidate.definition.combat
-            if (combat != null && combat.attackRange > 0.0 &&
+            if (combat != null && UnitCombat.range(candidate) > 0.0 &&
                 (combat.projectile.directDamage > 0.0 || (combat.projectile.ground?.areaDamage ?: 0f) > 0f) &&
                 distance < armedDistance) {
                 armedDistance = distance
@@ -328,6 +331,7 @@ internal object CombatTargetQuery {
         val actorOwner = actor.ownerPlayerId
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
+        if (UnitCombat.range(actor) <= 0.0) return null
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         val searchRange = range.toDouble() + 1.0
         var anyDistance = range * range + 1f
@@ -362,7 +366,7 @@ internal object CombatTargetQuery {
                 any = candidate
             }
             val combat = candidate.definition.combat
-            if (combat != null && combat.attackRange > 0.0 &&
+            if (combat != null && UnitCombat.range(candidate) > 0.0 &&
                 (combat.projectile.directDamage > 0.0 || (combat.projectile.ground?.areaDamage ?: 0f) > 0f)
             ) {
                 val curArmed = armed

@@ -11,8 +11,8 @@ import java.nio.file.Path
 
 /** Round each frame independently. Never blend a neighbour into the frame boundary. */
 internal class SpriteSampling(originalWidth: Int, originalHeight: Int, val frames: Int, deviceLimit: Int) {
-    init { require(frames > 0 && originalWidth % frames == 0) }
-    val logicalFrame = ImageLogicalSize(originalWidth / frames, originalHeight)
+    init { require(frames in 1..16384 && originalWidth > 0) }
+    val logicalFrame = ImageLogicalSize((originalWidth / frames).coerceAtLeast(1), originalHeight)
     private val limit = minOf(2048, deviceLimit)
     val factor = when {
         maxOf(originalWidth, originalHeight) <= limit -> 1
@@ -29,14 +29,14 @@ internal class SpriteSampling(originalWidth: Int, originalHeight: Int, val frame
     }
 
     fun reduce(source: Pixmap): Pixmap {
-        if (factor == 1) return source
+        if (factor == 1 && width == source.width) return source
         try {
             val result = Pixmap(width, height, Pixmap.Format.RGBA8888)
             result.blending = Pixmap.Blending.None
             result.setFilter(Pixmap.Filter.NearestNeighbour)
             val step = width / frames
             repeat(frames) { frame ->
-                result.drawPixmap(source, frame * logicalFrame.width, 0, logicalFrame.width, logicalFrame.height,
+                result.drawPixmap(source, minOf(frame * logicalFrame.width, source.width - 1), 0, logicalFrame.width, logicalFrame.height,
                     frame * step, 0, step, height)
             }
             return result
@@ -54,6 +54,11 @@ internal class SpriteDecoder {
     }
     val sizes = mutableMapOf<Pair<Path, Int>, SpriteSampling>()
     fun load(path: Path, frames: Int = 1): Pixmap {
+        PngImages.sharedDimensions(path)?.let { size ->
+            val layout = SpriteSampling(size.width, size.height, frames, limit)
+            sizes[path to frames] = layout
+            return layout.reduce(SharedSpriteDrawing.draw(path.fileName.toString(), size.width))
+        }
         val head = ByteArray(6)
         java.io.DataInputStream(Files.newInputStream(path)).use { it.readFully(head) }
         if (PngImages.isGif(head)) {
@@ -68,7 +73,10 @@ internal class SpriteDecoder {
             val step = layout.width / frames
             PngImages.decodeGif(bytes) { x, y, color ->
                 val dx = x / frame * step + (x % frame) * step / frame
-                result.drawPixel(dx, y * layout.height / dimensions.height, color)
+                val dy = y * layout.height / dimensions.height
+                if (dx < layout.width) result.drawPixel(dx, dy, color)
+                if (x == dimensions.width - 1 && dimensions.width < frames)
+                    for (extra in dimensions.width until frames) result.drawPixel(extra, dy, color)
             }
             return result
         }

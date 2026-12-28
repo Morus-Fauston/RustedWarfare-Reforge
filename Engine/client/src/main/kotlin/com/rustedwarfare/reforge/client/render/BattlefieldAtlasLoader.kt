@@ -581,7 +581,7 @@ internal object BattlefieldAtlasLoader {
                     store.units[id] = frames[0]
                 }
                 definition.visuals?.let { rig ->
-                    rig.limbs.forEach { bind(it.image); it.joint?.let(::bind) }
+                    rig.limbs.forEach { it.image?.let(::bind); it.joint?.let(::bind) }
                     rig.decals.forEach { layer -> layer.images.forEach(::bind) }
                     rig.effects.values.forEach { it.image?.let(::bind) }
                 }
@@ -628,7 +628,11 @@ internal object BattlefieldAtlasLoader {
                     val k = ensurePackedKey(path)
                     pendingRegionBindings.add { store.rotors[id] = resolvePacked(k) }
                 }
-                definition.shadowImagePath?.let { path ->
+                definition.visuals?.actionIcons?.forEach { (name, path) ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { store.compositeUnitIcons[actionSpriteKey(id, name)] = resolvePacked(k) }
+                }
+                definition.shadowImagePath?.takeUnless { definition.visuals?.autoShadow == true }?.let { path ->
                     val k = ensurePackedKey(path, computeShadow = true)
                     val np = k.first
                     store.shadowAlphas[id] = shadowAlphaByPath.getValue(np)

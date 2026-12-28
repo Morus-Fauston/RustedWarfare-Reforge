@@ -277,12 +277,22 @@ internal object EndOfTickTransferMailbox {
         deadzoneTiles: Double,
         currentStep: Long,
     ) {
-        val passengers = collectPassengers(unit, srcState.units)
-        val children = collectAttachmentChildren(unit, srcState.units)
-        val movedIds = HashSet<String>(1 + passengers.size + children.size)
-        movedIds.add(unit.unitId)
-        for (p in passengers) movedIds.add(p.unitId)
-        for (c in children) movedIds.add(c.unitId)
+        // Visit each member once, including occupied mount slots and carriers inside carriers.
+        val members = linkedMapOf(unit.unitId to unit)
+        val pending = ArrayDeque<MutableUnit>()
+        pending.addLast(unit)
+        while (pending.isNotEmpty()) {
+            val parent = pending.removeFirst()
+            fun include(id: String) {
+                val member = srcState.units.getValue(id)
+                if (members.putIfAbsent(id,member) == null) pending.addLast(member)
+            }
+            for (id in parent.transportState?.passengerIds.orEmpty()) include(id)
+            for (id in parent.attachmentIds.values) include(id)
+        }
+        val movedIds = members.keys
+        val passengers = members.values.filter { it !== unit && it.attachment == null }
+        val children = members.values.filter { it.attachment != null }
         val hasBuildingMoved = unit.definition.building != null ||
             passengers.any { it.definition.building != null } ||
             children.any { it.definition.building != null }
@@ -324,7 +334,7 @@ internal object EndOfTickTransferMailbox {
             scrubTransferredEntity(c, targetWorldId, resolvedPos)
             val slot = c.attachment?.slot
             if (slot != null) {
-                UnitAttachments.synchronize(unit, c, slot)
+                UnitAttachments.synchronize(members.getValue(checkNotNull(c.attachment).parentId), c, slot)
             }
         }
 
@@ -498,25 +508,6 @@ internal object EndOfTickTransferMailbox {
         for (u in ordered) {
             units[u.unitId] = u
         }
-    }
-
-    private fun collectPassengers(carrier: MutableUnit, units: Map<String, MutableUnit>): List<MutableUnit> {
-        val ids = carrier.transportState?.passengerIds ?: return emptyList()
-        if (ids.isEmpty()) return emptyList()
-        val out = ArrayList<MutableUnit>(ids.size)
-        for (i in ids.indices) {
-            units[ids[i]]?.let { out.add(it) }
-        }
-        return out
-    }
-
-    private fun collectAttachmentChildren(parent: MutableUnit, units: Map<String, MutableUnit>): List<MutableUnit> {
-        if (parent.attachmentIds.isEmpty()) return emptyList()
-        val out = ArrayList<MutableUnit>(parent.attachmentIds.size)
-        for (cid in parent.attachmentIds.values) {
-            units[cid]?.let { out.add(it) }
-        }
-        return out
     }
 
     private fun isEligiblePrimaryTransferUnit(unit: MutableUnit): Boolean =

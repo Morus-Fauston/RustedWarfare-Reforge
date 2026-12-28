@@ -18,6 +18,24 @@ class ModCombatTest {
             durability = DurabilityProfile(210.0, null, armor = armour), mass = stock.mass,
             attachmentLayout = layout, projectileTable = shots, modActions = actions)
 
+    @Test fun killThresholdsTrackConfirmedDeathsAcrossCheckpoints() {
+        val fighter = body(stock.id, actions = ModActionSet(emptyMap()))
+        val scene = base.copy(unitDefinitions = mapOf(fighter.id to fighter))
+        val predicate = LogicBoolean.compile("self.kills(greaterThan=0, lessThan=2)", fighter.customSchema)
+        fun earned(ctx: SimulationContext) = predicate.test(ctx.currentStepState,scene,ctx.units.getValue("a"))
+        val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(scene)).context
+        try {
+            val target = ctx.units.getValue("b")
+            ctx.combat.applyPrimitiveDamage(target, 5.0, "p1", sourceId = "a")
+            assertFalse(earned(ctx))
+            ctx.combat.applyPrimitiveDamage(target, 500.0, "p1", sourceId = "a")
+            assertTrue(earned(ctx))
+            ctx.advance(Step(0, 1.0, "sim-tick"))
+            val restored = CheckpointReader(DataInputStream(bytes(ctx).inputStream())).readWorld(scene.map,scene.unitDefinitions).context
+            try { assertTrue(earned(restored)) } finally { restored.close() }
+        } finally { ctx.close() }
+    }
+
     @Test fun effectiveArmourAndMinimum() {
         val input = base.copy(unitDefinitions = mapOf(stock.id to body(stock.id, ArmorProfile(10.0, 2.0))))
         val ctx = assertIs<InitResult.Accepted>(SimulationContext.initialize(input)).context
@@ -507,4 +525,123 @@ class ModCombatTest {
             assertTrue(victim.position.x > 174 && victim.position.x < 200, victim.position.toString())
         } finally { ctx.close() }
     }
+
+    @Test fun nestedTransportSharesTeamUnlessHoldOptsOutAndRejectsCycles() {
+        for (keep in listOf(false,true)) {
+            val hold = TransportSettings(3,MovementType.LAND,TransportUnloadTerrain.EITHER,2,
+                native = true,blockCarriers = false,keepCargoTeam = keep)
+            val carrier = UnitDefinition("carrier",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+                stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability = DurabilityProfile(210.0,null),
+                mass = stock.mass,transport = TransportProfile.AUTHORED,transportSettings = hold)
+            val scene = base.copy(unitDefinitions = mapOf("carrier" to carrier,stock.id to stock),
+                units = listOf(base.units[0].copy(typeId = "carrier"),
+                    base.units[1].copy(typeId = "carrier",ownerPlayerId = "p1",position = Position(126.0,210.0)),
+                    UnitSpawn("c","p1",stock.id,Position(142.0,210.0),0.0)),
+                combatContract = CombatContract(123,-1,mapOf("a" to 1L,"b" to 2L,"c" to 3L),4L))
+            OfflineSandboxHost(scene).use { host ->
+                val ctx = host.context
+                val state = ctx.currentStepState
+                val outer = state.units.getValue("a")
+                val inner = state.units.getValue("b")
+                val passenger = state.units.getValue("c")
+                for ((from,to) in listOf("b" to "c","a" to "b")) {
+                    assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load-$to","p1",from,to,LoadDirection.UP,ctx.world)))
+                    assertEquals(from,state.units.getValue(to).carriedBy)
+                }
+                Transport.validate(state.units)
+                com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.applyOwnerChangeInState(
+                    state,state,outer,"p2",scene.players,scene,true)
+                assertEquals("p2",outer.ownerPlayerId)
+                assertEquals(if (keep) "p1" else "p2",inner.ownerPlayerId)
+                assertEquals(inner.ownerPlayerId,passenger.ownerPlayerId)
+                Transport.validate(state.units)
+                if (keep) for (viewer in listOf("p1","p2")) {
+                    val fork = ctx.forkForForwardSearch(viewer,searchSeed = 19)
+                    try {
+                        Transport.validate(fork.units)
+                        if (viewer == "p2") assertTrue("c" !in fork.units)
+                        fork.advance(Step(0L,1.0,"sim-tick"))
+                        Transport.validate(fork.units)
+                    } finally { fork.close() }
+                }
+                outer.carriedBy = "b"
+                inner.transportState = checkNotNull(inner.transportState).copy(passengerIds = listOf("a","c"))
+                assertFailsWith<IllegalArgumentException> { Transport.validate(state.units) }
+            }
+        }
+    }
+
+    @Test fun maintenanceUsesLiveTagsAndItsOwnReach() {
+        val worker = UnitDefinition("repair",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability = DurabilityProfile(210.0,null),
+            mass = stock.mass,builder = BuilderProfile(emptyList(),range = 30f),maintenance = MaintenanceProfile.AUTHORED,
+            authoredMaintenance = AuthoredMaintenance(true,false,false,true,repairRange = 140.0,repairTags = setOf("ready")))
+        val scene = base.copy(unitDefinitions = mapOf(worker.id to worker,stock.id to stock),
+            units = listOf(base.units[0].copy(typeId = worker.id),base.units[1].copy(ownerPlayerId = "p1",
+                position = Position(220.0,210.0))), economyContract = EconomyContract(mapOf("p1" to 100L,"p2" to 0L)))
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            val target = ctx.units.getValue("b")
+            target.health = 50.0
+            assertIs<ActionResult.Rejected>(ctx.submit(RepairUnitAction("deny","p1","a","b",ctx.world)))
+            ctx.currentStepState.slots.edit(target).tags += "ready"
+            repeat(41) { host.advance(Step(it.toLong(),1.0,"sim-tick")) }
+            assertEquals("b",ctx.units.getValue("a").tasks.firstOrNull()?.targetUnitId)
+            ctx.currentStepState.slots.edit(ctx.units.getValue("b")).tags.clear()
+            host.advance(Step(41L,1.0,"sim-tick"))
+            assertTrue(ctx.units.getValue("a").tasks.isEmpty())
+            ctx.currentStepState.slots.edit(ctx.units.getValue("b")).tags += "ready"
+            assertIs<ActionResult.Accepted>(ctx.submit(RepairUnitAction("allow","p1","a","b",ctx.world)))
+        }
+    }
+
+    @Test fun explicitReclaimRateAndMeleeRangeAreIndependentOfRepairBase() {
+        val settings = AuthoredMaintenance(true,false,true,false,repairRange = 30.0,nearRepair = true,
+            nearReclaim = true,reclaimRate = 1f)
+        assertEquals(50.0,settings.range(false,20.0,85.0))
+        assertEquals(25.0,settings.range(true,20.0,85.0))
+        val worker = UnitDefinition("salvage",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability = DurabilityProfile(210.0,null),
+            mass = stock.mass,builder = BuilderProfile(emptyList(),range = 85f),maintenance = MaintenanceProfile.AUTHORED,
+            authoredMaintenance = settings.copy(nearReclaim = false))
+        val target = UnitDefinition("crate",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability = DurabilityProfile(120.0,null),
+            mass = stock.mass,reclaimPrice = 80)
+        val scene = base.copy(unitDefinitions = mapOf(worker.id to worker,target.id to target),
+            units = listOf(base.units[0].copy(typeId = worker.id),base.units[1].copy(typeId = target.id,ownerPlayerId = "p1",
+                position = Position(165.0,210.0))),economyContract = EconomyContract(mapOf("p1" to 100L,"p2" to 0L)))
+        OfflineSandboxHost(scene).use { host ->
+            val ctx = host.context
+            assertIs<ActionResult.Accepted>(ctx.submit(ReclaimUnitAction("take","p1","a","b",ctx.world)))
+            var t = 0L
+            while (ctx.units.getValue("b").health == 120.0 && t < 120) host.advance(Step(t++,1.0,"sim-tick"))
+            assertEquals(119.0,ctx.units.getValue("b").health)
+        }
+    }
+
+
+    @Test fun loadedCarrierMovesWithItsOwnCargoAcrossWorlds() {
+        val hold = TransportSettings(3,MovementType.LAND,TransportUnloadTerrain.EITHER,2,
+            native = true,blockCarriers = false)
+        val ship = UnitDefinition("ship",stock.className,stock.radius,stock.displayRadius,stock.totalFrames,
+            stock.imagePath,stock.imageScale,stock.movement,emptySet(),durability = DurabilityProfile(210.0,null),
+            mass = stock.mass,transport = TransportProfile.AUTHORED,transportSettings = hold)
+        val scene = base.copy(unitDefinitions = mapOf("ship" to ship,stock.id to stock),
+            units = listOf(base.units[0].copy(typeId = "ship",worldId = "main"),
+                base.units[1].copy(typeId = "ship",ownerPlayerId = "p1",position = Position(126.0,210.0),worldId = "main"),
+                UnitSpawn("c","p1",stock.id,Position(142.0,210.0),0.0,worldId = "main")),
+            combatContract = CombatContract(123,-1,mapOf("a" to 1L,"b" to 2L,"c" to 3L),4L),
+            subWorlds = listOf(ScenarioSubWorld("main",base.map),ScenarioSubWorld("annex",base.map)),defaultWorldId = "main")
+        OfflineSandboxHost(scene,deploymentEnabled = true).use { host ->
+            val ctx = host.context
+            for ((from,to) in listOf("b" to "c","a" to "b"))
+                assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load-$to","p1",from,to,LoadDirection.UP,ctx.world)))
+            host.submit(SandboxCommandRequest(1L,ctx.world,host.generation,"/tp a annex 220 200"))
+            host.advance(Step(0L,1.0,"sim-tick"))
+            val units = ctx.observe().units.associateBy { it.unitId }
+            for (id in listOf("a","b","c")) assertEquals("annex",units.getValue(id).worldId)
+            assertEquals("b",units.getValue("c").carriedBy)
+        }
+    }
+
 }

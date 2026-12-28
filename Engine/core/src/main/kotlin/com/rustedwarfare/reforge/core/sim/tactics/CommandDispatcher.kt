@@ -343,7 +343,6 @@ internal class CommandDispatcher(private val context: SimulationContext) {
         fun denied(code: String, message: String) = CommandActor.Denied(SimulationError(code, message))
         fun unavailable() = denied("unit-unavailable", "Unit is not available")
         val input = checkNotNull(context.currentScenario)
-        if (action !is SelectAction && context.units[action.unitId]?.definition?.rules?.noOrders == true) return unavailable()
         val prefix = when {
             action.unitId.startsWith(SimulationContext.PRODUCED_UNIT_PREFIX) && MatchRuleEngine.productionNamespaceEnabled(input) ->
                 SimulationContext.PRODUCED_UNIT_PREFIX
@@ -365,11 +364,15 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 } ?: return unavailable()
                 return CommandActor.Available(unit)
             }
-            if (!actor.control.isCommandCapable) return denied("actor-not-controlled", "Player has no local control")
-            val unit = context.units[action.unitId]?.takeIf { it.ownerPlayerId == actor.playerId } ?: return unavailable()
+            // Before lookup, a controller-less seat may only address its own namespace.
+            if (!actor.control.isCommandCapable) return if (owner != actor.playerId) unavailable()
+                else denied("actor-not-controlled", "Player has no local control")
+            val unit = context.units[action.unitId]?.takeIf { it.ownerPlayerId == actor.playerId && it.definition.rules?.noOrders != true }
+                ?: return unavailable()
             return CommandActor.Available(unit)
         }
         val unit = context.units[action.unitId] ?: return denied("unknown-unit", "Unknown unit '${action.unitId}'")
+        if (action !is SelectAction && unit.definition.rules?.noOrders == true) return unavailable()
         if (action !is SelectAction && unit.ownerPlayerId != actor.playerId)
             return denied("not-owner", "Player '${action.actorPlayerId}' does not own '${action.unitId}'")
         if (action !is SelectAction && !actor.control.isCommandCapable)
@@ -861,7 +864,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                     unit,
                     currentScenario,
                     context.units,
-                    context.matchRules.visionFor(unit.ownerPlayerId),
+                    context.matchRules.visionFor(unit.ownerPlayerId), context.currentStepState.slots,
                 )?.let { return reject(action, it.code, it.message) }
                 ActionResult.Accepted(action.actionId)
             }

@@ -606,7 +606,10 @@ internal class ActionCatalogue(
             val label = action.title ?: action.name
             return CustomUnitActionView(action.name, label, action.queueIndex != null, action.cooldownRemaining,
                 action.available, action.cancellable && action.queueIndex != null, action.progress,
-                groundTargeted = action.groundTargeted).withLazyTooltip { action.lockMessage ?: label }
+                groundTargeted = action.groundTargeted,
+                iconTypeId = definitions[actionUnit.typeId]?.visuals?.actionIcons?.get(action.name)?.let {
+                    com.rustedwarfare.reforge.client.render.actionSpriteKey(actionUnit.typeId, action.name)
+                }).withLazyTooltip { action.lockMessage ?: label }
         }
         val unitDefinition = definitions.getValue(actionUnit.typeId)
         actionUnit.attachmentOverview?.let {

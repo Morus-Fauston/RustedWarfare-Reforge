@@ -209,9 +209,16 @@ internal class SandboxGraphics private constructor(
         return BattlefieldFrameContext(frame, bounds).also { cachedFrameContext = it }
     }
 
-    fun unitIcon(typeId: String): TextureRegion? = atlases.apply { ensure(typeId) }.compositeUnitIcons[typeId]
-        ?: resources.units[typeId]?.iconWeaponName?.let { atlases.namedTurrets[typeId to it] }
-        ?: atlases.units[typeId]
+    fun unitIcon(typeId: String): TextureRegion? {
+        val id = if (typeId.startsWith(ACTION_SPRITE_PREFIX)) {
+            val token = typeId.removePrefix(ACTION_SPRITE_PREFIX)
+            token.substringAfter('/').take(token.substringBefore('/').toIntOrNull()?.takeIf { it > 0 } ?: return null)
+        } else typeId
+        atlases.ensure(id)
+        return atlases.compositeUnitIcons[typeId]
+            ?: resources.units[typeId]?.iconWeaponName?.let { atlases.namedTurrets[typeId to it] }
+            ?: atlases.units[typeId]
+    }
 
     internal fun unitBodyRegion(typeId: String): TextureRegion? = atlases.apply { ensure(typeId) }.units[typeId]
 
@@ -605,6 +612,10 @@ internal class SandboxGraphics private constructor(
                         val p = layerUnits[i]
                         val shadowList = p.shadows
                         if (shadowList.isEmpty()) continue
+                        if (p.definition.visuals?.autoShadow == true) {
+                            modRenderer?.drawShadow(batch, p)
+                            continue
+                        }
                         val shadow = atlases.shadows[p.unit.typeId] ?: continue
                         val shadowTint = atlases.shadowAlphas[p.unit.typeId] ?: 1f
                         if (shadowTint < 1f) {

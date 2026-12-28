@@ -116,8 +116,11 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
         return UnitSourceReader.Input(sections, parents)
     }
 
+    val unrecognized = mutableListOf<ContentError>()
+
     fun filter(path: Path, data: UnitSourceReader.EffectiveSections, known: (String) -> Boolean,
         accepts: (String, String) -> Boolean, optional: (String, String, String) -> Boolean) {
+        unrecognized.clear()
         val rows = data.values
         val templates = rows.values.flatMap { it["@copyFromSection"].orEmpty().split(',').map(String::trim) }.toSet()
         for ((section, row) in rows.toMap()) {
@@ -133,27 +136,66 @@ internal class NativeIniPreprocessor(private val session: ContentPackReadSession
                     continue
                 }
                 if (key == "@copyFrom_skipThisSection" || section == "core" && key == "dont_load") continue
+                if (section == "core" && key == "strictLevel" && value in setOf("0","1")) {
+                    row.remove(key)
+                    session.degrade(path,section,key,1,"Source lint setting does not override gameplay validation")
+                    continue
+                }
+                if (key == "iconImage" && section.substringBefore('_') in setOf("action", "hiddenAction")) continue
                 if (accepts(section, key) && !hint(section, key)) continue
                 val source = data.origins[section to key]?.path ?: path
-                if (!optional(section, key, value) && !cosmetic(section, key))
-                    reject(ContentErrorCode.UNSUPPORTED_FIELD, source, section, key, reason = "Unsupported unit field")
+                if (!optional(section, key, value) && !cosmetic(section, key)) {
+                    if (unrecognized.size < 32) unrecognized += ContentError(ContentErrorCode.UNSUPPORTED_FIELD,
+                        source.toString(), section, key, reason = "Unsupported unit field")
+                    continue
+                }
                 session.degrade(source, section, key, positions[Triple(source, section, key)] ?: 1, "Optional presentation or AI metadata")
                 row.remove(key)
             }
         }
+        unrecognized.firstOrNull()?.let { throw ContentReadException(it) }
     }
 
     private fun hint(section: String, key: String) = section == "ai" || key.startsWith("ai_") ||
-        key.startsWith("recommendedInEachBase") || key == "useAsBuilder"
+        key.startsWith("recommendedInEachBase") || key == "useAsBuilder" ||
+        section.substringBefore('_') in setOf("action","hiddenAction") && key in actionFormatting
 
     private fun cosmetic(section: String, key: String): Boolean {
         if (key.startsWith('@') || key in typedHints || key.startsWith("damage", true)) return false
         if (section == "graphics" || section.substringBefore('_') in visual) return true
-        return hint(section, key) || key in metadata || lang.matches(key) ||
+        val hints = when (section.substringBefore('_')) {
+            "attack" -> key == "showRangeUIGuide"
+            "turret" -> key in turretHints
+            "attachment" -> key in attachmentHints
+            "projectile" -> key in shotHints
+            "core" -> key in unitHints
+            "action", "hiddenAction" -> key in actionHints || key in messageKeys || key.matches(localMessage)
+            "resource", "global" -> key in resourceHints || key.substringBefore('_') in resourceHints
+            "movement" -> key in setOf("slowDeathFallSmoke", "fallingAcceleration", "fallingAccelerationDead", "moveYAxisScaling")
+            else -> false
+        }
+        return hints || hint(section, key) || key in metadata || lang.matches(key) ||
             key.startsWith("showOnMinimap") || key.startsWith("descriptionAdd") ||
             key in audioHints
     }
 
+    private val unitHints = setOf("soundOnDeath","soundOnMoveOrder","soundOnAttackOrder","soundOnNewSelection",
+        "explodeOnDeathGroundCollosion","explodeOnDeathGroundCollision","effectOnDeathGroundCollosion",
+        "effectOnDeathGroundCollision","displayFootprint","logIfCreditResourceUsed")
+    private val turretHints = setOf("showRangeUIGuide","onShoot_playAnimation","image_applyTeamColors","warmupStartEffect")
+    private val attachmentHints = setOf("smoothlyBlendPositionWhenExistingUnitAdded","showMiniHp","hideHp")
+    private val shotHints = setOf("drawUnderUnits","shadowFrame","lightCastOnGround","trailEffectRate","explodeEffectOnShield","beamImageStart","beamImageEnd",
+        "beamImageOffsetRate","beamImageStartRotated","teamColorRatio","teamColorRatio_sourceRatio","shadowImage","invisible")
+    private val actionFormatting = setOf("displayType","pos","iconImage","iconExtraImage","iconExtraColor",
+        "isGuiBlinking","alwaysSinglePress","unitShownInUI","textAddUnitName","iconExtraIsVisible")
+    private val actionHints = setOf("displayRemainingStockpile","whenBuilding_playAnimation","isAlsoViewableByAllies",
+        "isAlsoViewableByEnemies","fireTurretXAtGround_showGuideDecals","finishPlayingLastAnimation","aiUse",
+        "textPostFix","stopLastAnimation","playAnimationIfNotPlaying","debugMessage")
+    private val localMessage = Regex("""(?:showMessageToPlayer|showMessageToAllPlayers|showMessageToAllEnemyPlayers|showQuickWarLogToPlayer)_[a-zA-Z]{2,3}(?:_[a-zA-Z]{2})?""")
+    private val messageKeys = setOf("showMessageToPlayer","showMessageToAllPlayers","showMessageToAllEnemyPlayers","showQuickWarLogToPlayer")
+    private val resourceHints = setOf("displayPos","displayTextPrefix","displayPrefixInHUD","appendResourceInHUD",
+        "displayTextPostfix","displayPostfixInHUD","displayDigitGrouping","displayTextAppendResourceWithGap",
+        "stackHorizontal","displayTextAppendResource")
     private val audioHints = setOf("hitSound", "alsoPlaySound", "playSoundAtUnit", "playSoundToPlayer",
         "playSoundGlobally", "playSoundToPlayerOnQueue", "playSoundAtUnitOnQueue", "playSoundOnQueue")
     private val typedHints = setOf("showInEditor", "showQueueBar", "showTransportBar", "icon_zoomed_out_neverShow",

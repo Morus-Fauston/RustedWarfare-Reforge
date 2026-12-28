@@ -80,7 +80,8 @@ internal object CustomResourceReader {
         fun flag(key: String) = values[key]?.let { it.toBooleanStrictOrNull() ?: bad(key) } ?: false
         fun number(key: String, default: Double = 0.0) = values[key]?.let { it.toDoubleOrNull()?.takeIf(Double::isFinite) ?: bad(key) } ?: default
         val color = values["displayColor"]?.let {
-            val hex = it.removePrefix("#")
+            val hex = if (ContentPackReadSession.current()?.nativeMod == true && it.equals("white",true))
+                "ffffff" else it.removePrefix("#")
             if (hex.length !in setOf(6, 8) || !hex.all { c -> c.digitToIntOrNull(16) != null }) bad("displayColor")
             hex.takeLast(6).toInt(16)
         } ?: 0xffffff
@@ -92,7 +93,9 @@ internal object CustomResourceReader {
         if (short.isBlank() || label.isBlank()) bad("displayName")
         return CustomResourceDefinition(name, label, short, color, flag("displayRoundedDown"), flag("displayWhenZero"),
             flag("hidden"), number("priority"), values["displayPrefix"].orEmpty(), values["displayPrefixWhenNegative"] ?: "-",
-            values["iconImage"]?.let { resolveReference(iconSource, it, section, "iconImage") },
+            values["iconImage"]?.let { SharedProceduralSprites.resolve(it)?.takeIf { ContentPackReadSession.current()?.nativeMod == true }
+                ?: ContentPackReadSession.current()?.resolveNativeRoot(iconSource,it,section,"iconImage")
+                ?: resolveReference(iconSource, it, section, "iconImage") },
             min, max, number("initialValue").coerceIn(min, max))
     }
 }

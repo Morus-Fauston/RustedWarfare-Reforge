@@ -62,6 +62,7 @@ internal class LogicBooleanEvaluator(
         "+" -> a + b
         "-" -> a - b
         "*" -> a * b
+        "ini/" -> com.rustedwarfare.reforge.core.content.internal.iniQuotient(a, b)
         "/" -> a / b
         "%" -> a % b
         else -> error("Invalid operation")
@@ -94,9 +95,7 @@ internal class LogicBooleanEvaluator(
                 val b = arg(1) as? MutableUnit
                 if (a == null || b == null) 0.0 else StrictMath.hypot(a.position.x - b.position.x, a.position.y - b.position.y)
             }
-            "int" -> num(0).toInt().toDouble()
-            "min" -> minOf(num(0), num(1))
-            "max" -> maxOf(num(0), num(1))
+            in LogicBoolean.numeric -> LogicBoolean.calculate(node.key) { num(it) }
             "rnd" -> {
                 val low = num(0)
                 val high = num(1)
@@ -138,6 +137,7 @@ internal class LogicBooleanEvaluator(
             "resource" -> quantity(unit, node, args["type"] ?: node.member)
             "global_resource" -> state.global(unit.ownerPlayerId, node.member)
             "customtimer" -> compare((state.simulationTime - (data?.timerStart ?: 0.0)) / 60.0, node)
+            "kills" -> compare(progress?.kills?.toDouble() ?: 0.0, node)
             "timealive" -> compare((progress?.age ?: state.simulationTime) / 60.0, node)
             "nearestunit", "numberofunitsinteam", "numberofunitsinenemyteam", "numberofunitsinallteams",
             "numberofunitsinneutralteam", "hasunitinteam" -> search(unit, node)

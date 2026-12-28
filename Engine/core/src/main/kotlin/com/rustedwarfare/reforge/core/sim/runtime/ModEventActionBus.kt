@@ -48,6 +48,14 @@ internal class ModEventActionBus {
         return (randomState ushr 11).toDouble() / 9007199254740992.0
     }
 
+    fun killed(slots: UnitSlots, source: MutableUnit, target: MutableUnit) {
+        if (source.alive && slots[source.slotIndex] === source) {
+            val progress = slots.edit(source).progress
+            if (progress.kills < Int.MAX_VALUE) progress.kills++
+        }
+        emit(source, "killedAnyUnit", target)
+    }
+
     fun emit(unit: MutableUnit, kind: String, source: MutableUnit? = null,
              tags: Set<String> = emptySet(), data: Map<String, UnitMemory> = emptyMap()) {
         if (pending.size >= MAX_DISPATCH) return
@@ -103,6 +111,7 @@ internal class ModEventActionBus {
         if (progress.previousForm != null) return
         progress.previousForm = unit.typeId
         CustomUnitActions.convert(unit, input.unitDefinitions.getValue(target))
+        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
         state.spatialIndex.relocate(unit)
     }
 
@@ -111,13 +120,20 @@ internal class ModEventActionBus {
         val original = progress.previousForm ?: return
         CustomUnitActions.convert(unit, input.unitDefinitions.getValue(original))
         progress.previousForm = null
+        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
         state.spatialIndex.relocate(unit)
     }
 
     fun enqueue(unit: MutableUnit, actor: ModActor, action: ModAction, point: Position?): Boolean {
         if (actor.queue.size >= MAX_DISPATCH || action.exclusive && actor.queue.isNotEmpty() ||
             actor.queue.any { unit.definition.modActions?.actions?.get(it.name)?.exclusive == true } || !action.multiple && actor.queue.any { it.name == action.name }) return false
-        actor.queue.addLast(ModOrder(action.name, action.buildTime, point))
+        val order = ModOrder(action.name, action.buildTime, point)
+        if (action.priority && actor.queue.isNotEmpty()) {
+            val catalog = unit.definition.modActions?.actions
+            var index = 1
+            while (index < actor.queue.size && catalog?.get(actor.queue[index].name)?.priority == true) index++
+            actor.queue.add(index, order)
+        } else actor.queue.addLast(order)
         emit(unit, "queueItemAdded")
         return true
     }
