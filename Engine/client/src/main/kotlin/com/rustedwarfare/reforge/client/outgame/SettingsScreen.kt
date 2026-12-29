@@ -151,6 +151,7 @@ internal class SettingsScreen(
     )
 
     // Exposed section controls (delegated to sectionControls to keep stable public API).
+    val languageDropdown get() = sectionControls.languageDropdown
     val languageSegmented: SegmentedControl<UiLanguage> get() = sectionControls.languageSegmented
     val masterVolumeSlider: OutGameSlider get() = sectionControls.masterVolumeSlider
     val sfxVolumeSlider: OutGameSlider get() = sectionControls.sfxVolumeSlider

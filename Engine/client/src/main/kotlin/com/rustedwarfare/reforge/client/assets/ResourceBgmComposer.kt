@@ -23,6 +23,8 @@ internal data class ResolvedBgmTrack(
     val loopStartSec: Double = 0.0,
     val providerPackId: String,
     val stems: Map<String, String> = emptyMap(),
+    val title: String? = null,
+    val artist: String? = null,
 )
 
 /**
@@ -106,6 +108,8 @@ internal object ResourceBgmComposer {
                             loopStartSec = t.loopStartSec,
                             providerPackId = layer.packId,
                             stems = t.stems,
+                            title = t.title,
+                            artist = t.artist,
                         ),
                     )
                 }

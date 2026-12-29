@@ -314,7 +314,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     screen.appShell.handleBackKey(requireMainMenuExitConfirm = false)
                 }
             },
-            onLanguageChanged = { lang -> screen.setLanguage(lang, persist = false) },
+            onLanguageChanged = { screen.refreshLanguage(screen.effectiveSettingsStore.languagePacks.isNotEmpty()) },
             onThemeChanged = { themeId -> screen.setBuiltInTheme(themeId, persist = false) },
             onPreviewUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },

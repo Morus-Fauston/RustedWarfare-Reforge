@@ -444,9 +444,15 @@ class BootstrapScreen(
     }
 
     fun setLanguage(language: UiLanguage, persist: Boolean = true) {
+        if (persist) userSettingsStore?.update { it.copy(language = language, externalLanguageCode = null) }
+        val hadPack = UiStrings.activePack != null
         UiStrings.currentLanguage = language
-        if (persist) {
-            userSettingsStore?.update { it.copy(language = language) }
+        refreshLanguage(hadPack)
+    }
+
+    internal fun refreshLanguage(rebuild: Boolean = true) {
+        if (rebuild && presentationReady) {
+            themeController.rebuildFontsForScale(uiMetrics.scale, stage, skin, collectFontPreloadStrings())
         }
         outGameShell.invalidate()
         if (presentationReady) updateHud()

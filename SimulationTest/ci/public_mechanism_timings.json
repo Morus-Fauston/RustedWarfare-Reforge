@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.26",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.27",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -147,6 +147,7 @@
       "com.rustedwarfare.reforge.client.HoverProjectionTest": 0.196,
       "com.rustedwarfare.reforge.client.KnowledgeSandboxSessionTest": 0.042,
       "com.rustedwarfare.reforge.client.LandingCraftClientAndSandboxTest": 1.489,
+      "com.rustedwarfare.reforge.client.LanguageAndPlaylistTest": 0.284,
       "com.rustedwarfare.reforge.client.LegacyTmxMissionTest": 0.67,
       "com.rustedwarfare.reforge.client.LiveHotspotProfilerTest": 0.251,
       "com.rustedwarfare.reforge.client.LoadingAndProjectionTest": 0.064,
@@ -850,6 +851,7 @@
       "com.rustedwarfare.reforge.pc.HoverOriginalProfileTest": 0.148,
       "com.rustedwarfare.reforge.pc.JsonlEvidenceTest": 4.814,
       "com.rustedwarfare.reforge.pc.LandingCraftOriginalProfileTest": 3.974,
+      "com.rustedwarfare.reforge.pc.LanguageSwitchVisualTest": 9.041,
       "com.rustedwarfare.reforge.pc.ManagedResourcePackTest": 20.78,
       "com.rustedwarfare.reforge.pc.MechEngineerOriginalProfileTest": 0.006,
       "com.rustedwarfare.reforge.pc.MechFlameOriginalProfileTest": 0.006,

@@ -8,6 +8,7 @@
       "com.rustedwarfare.reforge.android.DiagnosticAccessTest"
     ],
     "client": [
+      "com.rustedwarfare.reforge.client.LanguageAndPlaylistTest",
       "com.rustedwarfare.reforge.client.ModRecoveryTest",
       "com.rustedwarfare.reforge.client.FramePolicyTest",
       "com.rustedwarfare.reforge.client.SeaBenchmarkTest",
@@ -140,6 +141,7 @@
       "com.rustedwarfare.reforge.client.EngP041006PolishAccessibilityAndFinalGuardsTest"
     ],
     "pc": [
+      "com.rustedwarfare.reforge.pc.LanguageSwitchVisualTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest",
