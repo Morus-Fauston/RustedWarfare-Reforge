@@ -14,6 +14,31 @@ def result(uid=NODE,parent='',case='',status='SUCCESSFUL',run='run'):
     return f'{run}\t{DIGEST}\t{uid}\t{parent}\t{case}\t{status}\t25'
 
 class LedgerTest(unittest.TestCase):
+    def test_public_timings_cover_registered_sources(self):
+        from refresh_public_timings import check_timings, load, TIMINGS
+        check_timings(load(TIMINGS))
+
+    def test_public_timings_reject_missing_stale_and_invalid_weights(self):
+        from refresh_public_timings import check_timings, load, TIMINGS
+        table = load(TIMINGS)
+        module = next(iter(table['jvmSeconds']))
+        owners = table['jvmSeconds'][module]
+        with self.assertRaisesRegex(ValueError, 'missing .* JVM'):
+            check_timings(dict(table, jvmSeconds={}))
+        with self.assertRaisesRegex(ValueError, 'missing Python'):
+            check_timings(dict(table, pythonSeconds={}))
+        stale = dict(table['pythonSeconds'], **{'SimulationTest/tools/test_removed.py': 1})
+        with self.assertRaisesRegex(ValueError, 'extra'):
+            check_timings(dict(table, pythonSeconds=stale))
+        for times in (table['pythonSeconds'], owners):
+            key = next(iter(times))
+            original = times[key]
+            for invalid in (0, -1, float('nan'), float('inf'), True, '2'):
+                with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, 'invalid duration'):
+                    times[key] = invalid
+                    check_timings(table)
+            times[key] = original
+
     def test_local_fingerprint_reuses_only_an_unchanged_tree(self):
         import os
         from pathlib import Path
