@@ -447,6 +447,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         screen.outGameShell.packPanel = ContentPackPanel(screen.packState, screen.skin) {
             screen.packSettings.onContentPackPanelChanged(screen.clientEvidence)
         }.also { it.setBounds(150f, 114f, 660f, 440f); screen.stage.addActor(it) }
+        screen.outGameShell.packPanel?.onEncyclopedia = screen.encyclopedia::open
+        screen.skirmishLobbyScreen.onEncyclopedia = screen.encyclopedia::open
+        screen.settingsScreen.onEncyclopedia = screen.encyclopedia::open
         val discoveredSandboxSeeds = buildList {
             screen.testScenarioSeedPath?.let { add("Command Center" to it) }
             screen.alternateStartSeedPath?.let { add("Modular Spider" to it) }

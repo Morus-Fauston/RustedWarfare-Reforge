@@ -140,6 +140,9 @@
       "com.rustedwarfare.reforge.client.EngP041006PolishAccessibilityAndFinalGuardsTest"
     ],
     "pc": [
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest",
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest",
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest",
       "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest",
       "com.rustedwarfare.reforge.pc.ModTextureBudgetVisualTest",
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

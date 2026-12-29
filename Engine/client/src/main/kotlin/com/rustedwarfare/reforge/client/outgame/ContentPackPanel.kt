@@ -13,6 +13,8 @@ import com.rustedwarfare.reforge.client.hud.*
 /** Menu-only, independent of the fixed sandbox folder and visual-source settings. */
 internal class ContentPackPanel(private val state: ContentPackSelectionSession, skin: Skin,
     private val changed: () -> Unit) : Group(), AutoCloseable {
+    var onEncyclopedia: () -> Unit = {}
+    private val encyclopedia: TextButton
     private val directory: TextField
     private val inspect: TextButton
     private val cancel: TextButton
@@ -48,6 +50,13 @@ internal class ContentPackPanel(private val state: ContentPackSelectionSession, 
             it.addListener(object : ChangeListener() { override fun changed(event: ChangeEvent, actor: Actor) {
                 if (editable) { action(); availability(); changed() }
             } })
+            addActor(it)
+        }
+        encyclopedia = TextButton(book("title"),skin).also {
+            it.setBounds(390f,393f,250f,38f)
+            it.addListener(object : ChangeListener() {
+                override fun changed(event: ChangeEvent, actor: Actor) { closeLists(); onEncyclopedia() }
+            })
             addActor(it)
         }
         inspect = button("Check package", 20f, 168f) {
@@ -106,6 +115,7 @@ internal class ContentPackPanel(private val state: ContentPackSelectionSession, 
     /** Read the same actors and labels as the menu; input still goes through the platform. */
     internal fun drawnActions(): List<DrawnAction> {
         val actions = mutableListOf(
+        DrawnAction("content-encyclopedia", encyclopedia, book("title"), enabled = true),
         DrawnAction("content-directory", directory, directory.text, enabled = !directory.isDisabled),
         DrawnAction("content-check", inspect, inspect.text.toString(), enabled = !inspect.isDisabled),
         DrawnAction("content-enable", enabled, enabled.text.toString(), enabled = !enabled.isDisabled),

@@ -3,7 +3,7 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
-internal val uiStringTableEn: Map<String, String> = mapOf(
+internal val uiStringTableEn: Map<String, String> = encyclopediaEn + mapOf(
     "recovery.title" to "Safe recovery mode",
     "recovery.detail" to "Pack loading was interrupted. Only the built-in core is active.",
     "recovery.hint" to "Selections kept. Disable suspect packs, then run a full reload.",

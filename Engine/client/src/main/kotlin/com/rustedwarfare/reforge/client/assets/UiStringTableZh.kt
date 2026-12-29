@@ -2,7 +2,7 @@ package com.rustedwarfare.reforge.client.assets
 
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
-internal val uiStringTableZh: Map<String, String> = mapOf(
+internal val uiStringTableZh: Map<String, String> = encyclopediaZh + mapOf(
     "recovery.title" to "安全恢复模式",
     "recovery.detail" to "上次加载内容包时中断，本次仅启用内置核心。",
     "recovery.hint" to "原勾选已保留。请取消可疑包，再点击「完整重载」。",

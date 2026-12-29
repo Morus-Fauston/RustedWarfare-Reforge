@@ -126,6 +126,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             )
             Gdx.input.inputProcessor = InputMultiplexer(
                 screen.safeRecovery,
+                screen.encyclopedia,
                 screen.imports.modal,
                 screen.benchmark.overlay,
                 screen.saveControls,
@@ -459,6 +460,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
     fun releasePresentation() {
         if (!screen.presentationReady) return
         screen.cancelInput()
+        screen.encyclopedia.close()
         screen.presentationReady = false
         Gdx.input.inputProcessor = null
         val closingGraphics = screen.inGameScreen.releaseGraphicsAndSoundsForPresentationDispose()

@@ -138,6 +138,7 @@ class BootstrapScreen(
     )
     fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
 
+    internal val encyclopedia = UnitEncyclopediaScreen(this)
     internal val safeRecovery = SafeRecoveryModal(this)
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
@@ -684,6 +685,7 @@ class BootstrapScreen(
         imports.draw()
         benchmark.afterFrame()
         benchmark.overlay.draw()
+        encyclopedia.draw()
         safeRecovery.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())

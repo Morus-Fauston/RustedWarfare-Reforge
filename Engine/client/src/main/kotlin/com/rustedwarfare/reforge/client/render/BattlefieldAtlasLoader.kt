@@ -500,6 +500,10 @@ internal object BattlefieldAtlasLoader {
         }
     }
 
+    fun loadPreview(resources: SandboxRenderResources, projection: MapProjection, store: BattlefieldAtlasStore) {
+        loadEntityAtlas(resources, UnitSpecialVisualRenderer(projection), store, dynamic = true)
+    }
+
     private fun loadEntityAtlas(
         resources: SandboxRenderResources,
         specialVisuals: UnitSpecialVisualRenderer,

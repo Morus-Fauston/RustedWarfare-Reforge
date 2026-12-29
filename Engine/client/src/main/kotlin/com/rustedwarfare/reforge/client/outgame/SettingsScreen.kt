@@ -90,12 +90,19 @@ internal class SettingsScreen(
             contentPackManager.inMatchMode = value
             packOptionsModal.inMatchMode = value
             openFolderButton.enabled = !value
+            encyclopedia.isVisible = currentCategory == SettingsCategory.CONTENT_PACKS && !value
         }
 
     private var committedScaleBaseline: Float = settingsStore.effective.uiScaleMultiplier
     private var folderFeedbackNotice: String? = null
     private var aboutDocModalTitleKey: String? = null
     private var aboutDocModalBodyKey: String? = null
+
+    var onEncyclopedia: () -> Unit = {}
+    private val encyclopedia = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { book("title") },
+        OutGameButton.Variant.PRIMARY, soundSink = soundSink, onClick = { onEncyclopedia() },
+    )
 
     val topBar = SubPageTopBar(
         skin = skin,
@@ -489,6 +496,7 @@ internal class SettingsScreen(
         addActor(inMatchBackdropActor)
         addActor(panelShell)
         addActor(topBar)
+        addActor(encyclopedia)
         addActor(aboutDocModalActor)
         addActor(closeAboutDocButton)
         addActor(packOptionsModal)
@@ -590,6 +598,7 @@ internal class SettingsScreen(
         openFolderButton.isVisible = false
         keyBindingsPanel.isVisible = false
         resourcePackManager.isVisible = false
+        encyclopedia.isVisible = currentCategory == SettingsCategory.CONTENT_PACKS && !inMatchMode
         contentPackManager.isVisible = false
         viewLicenseButton.isVisible = false
         viewThirdPartyButton.isVisible = false
@@ -629,6 +638,7 @@ internal class SettingsScreen(
         inMatchBackdropActor.setBounds(0f, 0f, stageWidth, stageHeight)
 
         topBar.updateBounds(stageWidth, stageHeight)
+        encyclopedia.setBounds(topBar.x + topBar.backButtonActor.width + 10f, topBar.y + 2f, 192f, 32f)
         panelShell.updateShellBounds(stageWidth, stageHeight)
         packOptionsModal.updateModalBounds(stageWidth, stageHeight)
         uiScaleModal.updateModalBounds(stageWidth, stageHeight)
@@ -719,6 +729,7 @@ internal class SettingsScreen(
         }
         val out = ArrayList<DrawnAction>(36)
         out += topBar.drawnBackAction()
+        if (encyclopedia.isVisible) out += DrawnAction("settings-encyclopedia", encyclopedia, book("title"), enabled = true)
         for (nav in navActors) {
             out += DrawnAction(nav.category.navActionId, nav, nav.category.localizedLabel(), enabled = true)
         }

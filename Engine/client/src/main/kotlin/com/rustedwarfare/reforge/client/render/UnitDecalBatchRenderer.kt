@@ -11,6 +11,16 @@ import com.rustedwarfare.reforge.core.sim.UnitObservation
 import com.rustedwarfare.reforge.client.overlay.UnitOverheadStackLayout
 import kotlin.math.roundToInt
 
+private fun VisualClip.onFire() = "attack" in states || "shoot" in states || "fire" in states
+
+internal fun previewClip(clips: List<VisualClip>, pose: String) = clips.firstOrNull {
+    when (pose) {
+        "attack" -> it.onFire()
+        "move" -> "move" in it.states || "moving" in it.states
+        else -> pose in it.states
+    }
+} ?: clips.firstOrNull { "idle" in it.states }
+
 internal fun animationPulse(unitId: String, events: List<com.rustedwarfare.reforge.core.sim.Event>,
                             clips: List<VisualClip>, bindings: Map<String,String>): VisualClip? {
     var requested: VisualClip? = null
@@ -26,7 +36,7 @@ internal fun animationPulse(unitId: String, events: List<com.rustedwarfare.refor
         if (match != null) requested = match
     }
     return requested ?: if (fired) clips.firstOrNull {
-        "attack" in it.states || "shoot" in it.states || "fire" in it.states
+        it.onFire()
     } else null
 }
 
@@ -76,6 +86,13 @@ internal class UnitDecalBatchRenderer(private val store: BattlefieldAtlasStore, 
                 else "idle" in it.states },time)
         }
         if (enabled) player.emit(rig.data,pool,unit,time)
+    }
+
+    fun preview(unit: UnitObservation, pose: String, ticks: Float) {
+        time = ticks
+        val clips = rigs[unit.typeId]?.data?.animations ?: return
+        val clip = previewClip(clips,pose)
+        players.getOrPut(unit.unitId) { KeyframeAnimationPlayer() }.select(clip, time)
     }
 
     fun reset() {

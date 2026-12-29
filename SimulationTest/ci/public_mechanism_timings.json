@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.25",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.26",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -892,6 +892,9 @@
       "com.rustedwarfare.reforge.pc.ThreeFormatInputEvidenceTest": 0.187,
       "com.rustedwarfare.reforge.pc.ThreeFormatProductionEvidenceTest": 1.085,
       "com.rustedwarfare.reforge.pc.TypedObservationEvidenceTest": 0.556,
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest": 3.619,
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest": 11.17,
+      "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest": 30.237,
       "com.rustedwarfare.reforge.pc.UpgradeJsonlPairingTest": 0.653,
       "com.rustedwarfare.reforge.pc.VisualAssetCacheTest": 0.895,
       "com.rustedwarfare.reforge.pc.VisualAssetPlaceholderTest": 0.32,
