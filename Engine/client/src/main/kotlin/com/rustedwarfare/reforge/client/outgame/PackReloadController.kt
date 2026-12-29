@@ -14,12 +14,15 @@ internal class PackReloadController(
     private val save: (List<LoadedContentPack>) -> Unit = {},
     private val editable: () -> Boolean,
 ) {
+    var startLoading: (List<Path>) -> Boolean = { true }
+    var stopLoading: () -> Unit = {}
     private var generation: Long? = null
     private var onLaunch: (() -> Unit)? = null
     val pending get() = generation != null
 
     fun request(paths: List<Path>, launch: ((TestScenarioChoice) -> Unit)? = null): Boolean {
         if (!editable() || state.busy || pending || paths.isEmpty()) return false
+        if (!startLoading(paths)) return false
         var prepared: TestScenarioChoice? = null
         state.reload(paths, save = ::persist) { choice ->
             check(choice.content.packages.none { it.id == DefaultBaseContentPack.ID }) { "reserved" }
@@ -44,6 +47,7 @@ internal class PackReloadController(
         if (!config.isFreeSandbox || !editable() || !stillHere() || state.busy || pending) return false
         val coreOnly = paths.isEmpty()
         if (coreOnly && state.enabledPackages.isNotEmpty()) return false
+        if (!coreOnly && !startLoading(paths)) return false
         var prepared: ContentPackChoice? = null
         val publish: (List<LoadedContentPack>) -> Unit = { packs ->
             check(stillHere()) { "cancelled" }
@@ -115,6 +119,7 @@ internal class PackReloadController(
     fun finish(publish: (List<LoadedContentPack>) -> Unit = {}) {
         val expected = generation ?: return
         if (state.busy) return
+        stopLoading()
         val launch = onLaunch
         generation = null
         keepPage = null

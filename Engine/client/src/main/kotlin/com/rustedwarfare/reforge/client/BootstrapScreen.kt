@@ -138,6 +138,7 @@ class BootstrapScreen(
     )
     fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
 
+    internal val safeRecovery = SafeRecoveryModal(this)
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
@@ -683,6 +684,7 @@ class BootstrapScreen(
         imports.draw()
         benchmark.afterFrame()
         benchmark.overlay.draw()
+        safeRecovery.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
@@ -906,7 +908,7 @@ class BootstrapScreen(
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },
-            { packState.close(); OutGameMapCatalog.mountContent(null) },
+            { packState.close(); packSettings.stopLoading(); OutGameMapCatalog.mountContent(null) },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
             { bgmController.close() },

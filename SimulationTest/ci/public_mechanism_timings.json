@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.24",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.25",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -171,6 +171,7 @@
       "com.rustedwarfare.reforge.client.MissileEvidencePairTest": 0.019,
       "com.rustedwarfare.reforge.client.ModAnimationTest": 0.001,
       "com.rustedwarfare.reforge.client.ModBuildMenuTest": 0.008,
+      "com.rustedwarfare.reforge.client.ModRecoveryTest": 0.042,
       "com.rustedwarfare.reforge.client.ModSelectionButtonTest": 0.463,
       "com.rustedwarfare.reforge.client.ModSpriteSamplingTest": 0.147,
       "com.rustedwarfare.reforge.client.ModularSpiderSandboxTest": 6.031,
@@ -856,6 +857,7 @@
       "com.rustedwarfare.reforge.pc.MechSessionEvidenceTest": 0.316,
       "com.rustedwarfare.reforge.pc.ModBattlefieldVisualTest": 3.868,
       "com.rustedwarfare.reforge.pc.ModCompatibilityVisualTest": 51.986,
+      "com.rustedwarfare.reforge.pc.ModTextureBudgetVisualTest": 5.68,
       "com.rustedwarfare.reforge.pc.ModularSpiderOriginalProfileTest": 0.126,
       "com.rustedwarfare.reforge.pc.NautilusOriginalProfileTest": 0.022,
       "com.rustedwarfare.reforge.pc.NavalBaseSoundTest": 0.251,
@@ -883,6 +885,7 @@
       "com.rustedwarfare.reforge.pc.ResourcePackPreparationTest": 15.462,
       "com.rustedwarfare.reforge.pc.ResourcePackStackSettingsTest": 0.407,
       "com.rustedwarfare.reforge.pc.ResourceSoundPackImportTest": 7.451,
+      "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest": 16.897,
       "com.rustedwarfare.reforge.pc.ShieldOriginalProfileTest": 0.019,
       "com.rustedwarfare.reforge.pc.SubmarineOriginalProfileTest": 0.01,
       "com.rustedwarfare.reforge.pc.ThreeFormatEconomyEvidenceTest": 2.902,

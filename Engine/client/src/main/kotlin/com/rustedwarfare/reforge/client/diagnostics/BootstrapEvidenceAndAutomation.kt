@@ -22,6 +22,8 @@ import com.rustedwarfare.reforge.client.outgame.*
  * extracted from [BootstrapScreen].
  */
 internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScreen) {
+    private var firstPresentation = true
+
     fun createPresentation() {
         screen.packSettings.syncOutGameMapCatalogDirectories()
         screen.outGameShell.invalidate()
@@ -123,6 +125,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                 },
             )
             Gdx.input.inputProcessor = InputMultiplexer(
+                screen.safeRecovery,
                 screen.imports.modal,
                 screen.benchmark.overlay,
                 screen.saveControls,
@@ -149,7 +152,12 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
             )
             if (screen.isAndroidPlatform) Gdx.input.setCatchKey(Input.Keys.BACK, true)
             if (screen.userSettingsStore != null && !screen.initialContentFlag && !screen.selectDefaultTestScenarioFlag) {
-                screen.packSettings.syncPrimaryContentPackFromSettingsStack()
+                if (firstPresentation) {
+                    firstPresentation = false
+                    val interrupted = screen.packSettings.recoverInterrupted()
+                    if (interrupted == null) screen.packSettings.syncPrimaryContentPackFromSettingsStack()
+                    else screen.safeRecovery.show(interrupted)
+                }
                 screen.packSettings.reconcileSavedResourcePacksOnStartup()
             }
             screen.resize(Gdx.graphics.width, Gdx.graphics.height)
@@ -454,6 +462,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
         screen.presentationReady = false
         Gdx.input.inputProcessor = null
         val closingGraphics = screen.inGameScreen.releaseGraphicsAndSoundsForPresentationDispose()
+        closingGraphics?.let { screen.inGameScreen.session?.renderResources?.rememberOwnership(it) }
         val closingThemeRes = screen.themeController.detachPresentationResources()
         val closingControlIcons = screen.outGameControlIcons
         screen.outGameControlIcons = null

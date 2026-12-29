@@ -8,6 +8,7 @@
       "com.rustedwarfare.reforge.android.DiagnosticAccessTest"
     ],
     "client": [
+      "com.rustedwarfare.reforge.client.ModRecoveryTest",
       "com.rustedwarfare.reforge.client.FramePolicyTest",
       "com.rustedwarfare.reforge.client.SeaBenchmarkTest",
       "com.rustedwarfare.reforge.client.replay.ManagedFileImportTest",
@@ -139,6 +140,8 @@
       "com.rustedwarfare.reforge.client.EngP041006PolishAccessibilityAndFinalGuardsTest"
     ],
     "pc": [
+      "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest",
+      "com.rustedwarfare.reforge.pc.ModTextureBudgetVisualTest",
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",
       "com.rustedwarfare.reforge.pc.EngP041001ReplayManagerAndBarVisualCaptureTest",
       "com.rustedwarfare.reforge.pc.EngP041002TimelineChartVisualCaptureTest",

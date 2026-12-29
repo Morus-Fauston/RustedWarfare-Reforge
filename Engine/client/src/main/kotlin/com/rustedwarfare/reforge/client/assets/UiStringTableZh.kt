@@ -3,6 +3,13 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 internal val uiStringTableZh: Map<String, String> = mapOf(
+    "recovery.title" to "安全恢复模式",
+    "recovery.detail" to "上次加载内容包时中断，本次仅启用内置核心。",
+    "recovery.hint" to "原勾选已保留。请取消可疑包，再点击「完整重载」。",
+    "recovery.list" to "上次尝试加载",
+    "recovery.open" to "前往内容包管理器排雷",
+    "recovery.close" to "我知道了",
+    "recovery.empty" to "无法读取中断清单",
     "mission.defaultWaves" to "survivalWaves 默认生存波次暂不支持，请使用显式刷兵地图",
     "mission.firstSeat" to "任务地图需要本地玩家使用第 1 席。",
     "maps.all" to "全部",

@@ -42,7 +42,42 @@ internal class PackSettingsController(
     private fun canEditPacks() = launch.canEdit && !inGameScreen.inMatchSettingsOpen &&
         (!outGameShell.screensInitialized || !outGameShell.settingsScreen.inMatchMode)
 
-    val reload = PackReloadController(packState, initialRoot, ::saveStack, ::canEditPacks)
+    private val journal by lazy { ModLoadJournal(effectiveSettingsStoreProvider().file.toAbsolutePath().parent) }
+    private var recoverySelection: List<String>? = null
+    val reload = PackReloadController(packState, initialRoot, ::saveStack, ::canEditPacks).also {
+        it.startLoading = ::startLoading
+        it.stopLoading = ::stopLoading
+    }
+
+    private fun startLoading(paths: List<Path>): Boolean {
+        val known = effectiveSettingsStoreProvider().effective.knownContentPackPaths
+        return try {
+            val entries = paths.map { path ->
+                val loaded = packState.packages.firstOrNull { it.root == path || it.manifest == path }
+                val id = loaded?.id ?: known.entries.firstOrNull {
+                    runCatching { Paths.get(it.value).toAbsolutePath().normalize() == path }.getOrDefault(false)
+                }?.key ?: path.fileName.toString()
+                val title = LocalizedMetadata.contentPackName(id, loaded?.name ?: id, path)
+                ModLoadJournal.Item(id, title, path.toString())
+            }
+            journal.begin(entries)
+            true
+        } catch (_: Exception) {
+            packState.rejectReload("saveFailed")
+            false
+        }
+    }
+
+    fun stopLoading() {
+        try { journal.finish() } catch (_: java.io.IOException) { packState.rejectReload("saveFailed") }
+    }
+
+    fun recoverInterrupted(): List<ModLoadJournal.Item>? {
+        val interrupted = journal.consume() ?: return null
+        val ids = selectedIds()
+        recoverySelection = ids
+        return interrupted.items.ifEmpty { ids.map { ModLoadJournal.Item(it, it, "") } }
+    }
 
     private fun saveStack(packs: List<com.rustedwarfare.reforge.core.content.LoadedContentPack>) {
         val store = effectiveSettingsStoreProvider()
@@ -68,6 +103,8 @@ internal class PackSettingsController(
     fun contentNotice(): Pair<String, Boolean> = when {
         pathError -> PackReloadStrings["invalid"] to true
         packState.error != null || packState.compositionError != null -> PackReloadStrings["hint"] to true
+        recoverySelection != null && !packState.busy && packState.reloadError == null ->
+            UiStrings.get("recovery.hint") to false
         else -> reload.summary() to (packState.reloadError != null)
     }
 
@@ -448,7 +485,10 @@ internal class PackSettingsController(
     fun onContentPackPanelChanged(evidence: ClientEvidence) {
         publishModOptions()
         if (reload.pending) {
-            reload.finish { packs -> packs.firstOrNull()?.let { selectRoot(it.root) } }
+            reload.finish { packs ->
+                recoverySelection = null
+                packs.firstOrNull()?.let { selectRoot(it.root) }
+            }
         } else if (!packState.busy && packState.error == null) {
             packState.checked?.let { pack ->
                 runCatching {
@@ -504,6 +544,9 @@ internal class PackSettingsController(
     }
 
     fun buildSettingsContentPackEntries(): List<DualColumnPackEntry> {
+        if (outGameShell.screensInitialized) {
+            outGameShell.settingsScreen.contentPackManager.allowEmptyReload = recoverySelection != null
+        }
         val lang = UiStrings.currentLanguage
         val eff = effectiveSettingsStoreProvider().effective
         val baseId = DefaultBaseContentPack.ID
@@ -516,9 +559,9 @@ internal class PackSettingsController(
             eff.knownContentPackPaths.keys.filter { it != baseId }.forEach(::add)
             if (sixARoot != null) add(sixAId)
         }
-        val enabledSet = eff.enabledContentPacks.filter { it != baseId }.toSet()
+        val enabledSet = selectedIds().toSet()
         val result = ArrayList<DualColumnPackEntry>()
-        for (id in eff.enabledContentPacks) {
+        for (id in enabledSet) {
             if (id == baseId) continue
             val pkg = checkedById[id]
             val root = pkg?.root ?: eff.knownContentPackPaths[id]?.let { runCatching { Paths.get(it) }.getOrNull() } ?: (if (id == sixAId) sixARoot else null)
@@ -550,7 +593,7 @@ internal class PackSettingsController(
         return contentCards(result, checkedById, packState.lastReport)
     }
 
-    private fun selectedIds() = effectiveSettingsStoreProvider().effective.enabledContentPacks
+    private fun selectedIds() = recoverySelection ?: effectiveSettingsStoreProvider().effective.enabledContentPacks
         .filter { it != DefaultBaseContentPack.ID }
 
     private fun selectedPaths(ids: List<String>): List<Path>? {
@@ -573,6 +616,7 @@ internal class PackSettingsController(
 
     fun rebuildFree(config: SkirmishLaunchConfig, start: (com.rustedwarfare.reforge.client.assets.ContentPackChoice, SkirmishLaunchConfig) -> Unit) {
         pathError = false
+        if (recoverySelection != null) return packState.rejectReload("invalid")
         val paths = selectedPaths(selectedIds()) ?: return packState.rejectReload("invalid")
         reload.requestFree(paths, config, currentOriginalDirectory(), {
             val screen = outGameShell.testAndSandboxScreen
@@ -584,7 +628,10 @@ internal class PackSettingsController(
     fun setSettingsContentPackEnabled(packId: String, enabled: Boolean) {
         if (packId == DefaultBaseContentPack.ID) return
         val ids = selectedIds().filter { it != packId }
-        changeStack(if (enabled) listOf(packId) + ids else ids)
+        val selected = if (enabled) listOf(packId) + ids else ids
+        if (recoverySelection != null) {
+            if (canEditPacks() && !packState.busy) recoverySelection = selected
+        } else changeStack(selected)
     }
 
     fun syncPrimaryContentPackFromSettingsStack() = changeStack(selectedIds())
@@ -593,7 +640,8 @@ internal class PackSettingsController(
         if (!canEditPacks() || packState.busy) return
         pathError = false
         val paths = selectedPaths(selectedIds()) ?: return
-        reload.request(paths, launchPack)
+        if (paths.isEmpty() && recoverySelection != null) changeStack(emptyList())
+        else reload.request(paths, launchPack)
     }
 
     private fun changeStack(ids: List<String>) {
@@ -604,6 +652,7 @@ internal class PackSettingsController(
             return
         }
         if (reload.clear()) {
+            recoverySelection = null
             selectRoot(initialRoot, initialContent)
             publishModOptions()
             onInvalidateAndRefreshHud()
