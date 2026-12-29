@@ -33,15 +33,23 @@ enum class UiLanguage(val code: String) {
  * - Raw rejection / unsupported codes are exposed ONLY in development mode or when F3 debug overlay is active.
  */
 internal object UiStrings {
-    @Volatile
-    var currentLanguage: UiLanguage = UiLanguage.DEFAULT
+    private data class Selection(val base: UiLanguage, val pack: ExternalLanguagePack?)
+    @Volatile private var selection = Selection(UiLanguage.DEFAULT, null)
+    var currentLanguage: UiLanguage
+        get() = selection.base
+        set(value) { selection = Selection(value, null) }
+    val activePack: ExternalLanguagePack? get() = selection.pack
+
+    fun activate(pack: ExternalLanguagePack) {
+        selection = Selection(pack.base, pack)
+    }
 
     private val tableZh: Map<String, String> get() = uiStringTableZh
     private val tableEn: Map<String, String> get() = uiStringTableEn
 
     fun getOrNull(key: String, language: UiLanguage = currentLanguage): String? {
         val table = if (language == UiLanguage.ZH) tableZh else tableEn
-        return table[key]
+        return activePack?.takeIf { it.base == language }?.translations?.get(key) ?: table[key]
     }
 
     /**
@@ -50,7 +58,7 @@ internal object UiStrings {
      */
     fun get(key: String, language: UiLanguage = currentLanguage): String {
         val table = if (language == UiLanguage.ZH) tableZh else tableEn
-        return table[key] ?: table.getValue("fallback.unknown")
+        return getOrNull(key, language) ?: table.getValue("fallback.unknown")
     }
 
     /** Formats a fixed UI template with placeholder replacements (e.g. `"N" to 3`, `"NAME" to contentName`). */
@@ -101,6 +109,10 @@ internal object UiStrings {
         for (c in "≡×✓−·▲▼◀▶←©◆●○—…“”‘’：，。！？（）【】《》＋－＄％°、；") chars.add(c)
         for (v in tableZh.values) for (c in v) if (!c.isISOControl()) chars.add(c)
         for (v in tableEn.values) for (c in v) if (!c.isISOControl()) chars.add(c)
+        activePack?.let { pack ->
+            chars.addAll(pack.name.toList())
+            for (text in pack.translations.values) for (c in text) if (!c.isISOControl()) chars.add(c)
+        }
         for (extra in extraContentStrings) for (c in extra) if (!c.isISOControl()) chars.add(c)
         return String(chars.toCharArray())
     }

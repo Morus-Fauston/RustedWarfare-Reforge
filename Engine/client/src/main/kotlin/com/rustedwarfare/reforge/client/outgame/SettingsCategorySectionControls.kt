@@ -41,12 +41,26 @@ internal class SettingsCategorySectionControls(
         labelOf = { lang -> UiStrings.get(if (lang == UiLanguage.ZH) "settings.lang.zh" else "settings.lang.en") },
         soundSink = soundSink,
         onSelected = { lang ->
-            UiStrings.currentLanguage = lang
-            settingsStore.update { it.copy(language = lang) }
-            onLanguageChanged(lang)
+            settingsStore.chooseLanguage(lang.code)
+            onLanguageChanged(settingsStore.effective.language)
             onRefreshPackLists()
         },
     )
+
+    private fun languageOptions() = listOf("zh", "en") + settingsStore.languagePacks.keys
+    private fun selectedLanguage() = settingsStore.effective.run { externalLanguageCode ?: language.code }
+    val languageDropdown = UnifiedDropdown(
+        skin, themeProvider, { null }, fontsProvider, fallbackFontProvider, languageOptions(), selectedLanguage(),
+        labelOf = { code -> settingsStore.languagePacks[code]?.name ?: UiStrings.get("settings.lang.$code") },
+        soundSink = soundSink,
+        onSelected = { code ->
+            settingsStore.chooseLanguage(code)
+            onLanguageChanged(settingsStore.effective.language)
+            onRefreshPackLists()
+        },
+    )
+    private val languageControl: Actor
+        get() = if (settingsStore.languagePacks.isEmpty()) languageSegmented else languageDropdown
 
     // 2. AUDIO
     val masterVolumeSlider = OutGameSlider(
@@ -371,6 +385,7 @@ internal class SettingsCategorySectionControls(
 
     fun attachTo(parent: Group, uiScaleSegmented: Actor) {
         parent.addActor(languageSegmented)
+        parent.addActor(languageDropdown)
         parent.addActor(masterVolumeSlider)
         parent.addActor(sfxVolumeSlider)
         parent.addActor(bgmVolumeSlider)
@@ -396,6 +411,7 @@ internal class SettingsCategorySectionControls(
 
     fun hideAll() {
         languageSegmented.isVisible = false
+        languageDropdown.isVisible = false
         masterVolumeSlider.isVisible = false
         sfxVolumeSlider.isVisible = false
         bgmVolumeSlider.isVisible = false
@@ -420,6 +436,7 @@ internal class SettingsCategorySectionControls(
 
     fun syncFromStore(eff: UserSettings, activeFormFactor: DeviceFormFactor) {
         languageSegmented.setOptionsAndSelection(listOf(UiLanguage.ZH, UiLanguage.EN), eff.language)
+        languageDropdown.setOptionsAndSelection(languageOptions(), selectedLanguage())
         masterVolumeSlider.setValueSilently(eff.masterVolume)
         sfxVolumeSlider.setValueSilently(eff.sfxVolume)
         bgmVolumeSlider.setValueSilently(eff.bgmVolume)
@@ -449,8 +466,8 @@ internal class SettingsCategorySectionControls(
     ) {
         when (category) {
             SettingsCategory.GENERAL -> {
-                languageSegmented.isVisible = true
-                outRows += "settings.language" to languageSegmented
+                languageControl.isVisible = true
+                outRows += "settings.language" to languageControl
             }
             SettingsCategory.AUDIO -> {
                 masterVolumeSlider.isVisible = true
@@ -511,7 +528,7 @@ internal class SettingsCategorySectionControls(
     ) {
         when (category) {
             SettingsCategory.GENERAL -> {
-                out += DrawnAction("settings-language", languageSegmented, settingsStore.effective.language.code, enabled = true)
+                out += DrawnAction("settings-language", languageControl, selectedLanguage(), enabled = true)
             }
             SettingsCategory.AUDIO -> {
                 out += DrawnAction("settings-master-volume", masterVolumeSlider, "${(masterVolumeSlider.value * 100f).roundToInt()}%", enabled = true)

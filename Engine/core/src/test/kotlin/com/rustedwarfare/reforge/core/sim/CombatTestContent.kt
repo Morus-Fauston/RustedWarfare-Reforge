@@ -13,8 +13,8 @@ import kotlin.test.assertIs
 /** Actual frozen content through public loaders; scenario variations are explicit trusted-host inputs. */
 internal object CombatTestContent {
     private fun root(): Path = System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/combat") }
-        ?: Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent.resolve(
-        ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-input-01/input")
+        ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
+        "SimulationTest/public/inputs/production-combat/combat")
 
     fun scenario(mapName: String = "p001-controlled.tmx", sight: Int = 15, rules: KnowledgeRules? = null): Scenario {
         val original = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("combat", root().resolve("units/tank.ini"))).value

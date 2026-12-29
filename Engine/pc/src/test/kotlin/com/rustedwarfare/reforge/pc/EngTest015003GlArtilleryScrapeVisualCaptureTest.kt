@@ -146,7 +146,7 @@ class EngTest015003GlArtilleryScrapeVisualCaptureTest {
 
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
-                val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+                val steamRoot = steamOriginalTestRoot()
                 val desertTmx = sequenceOf(
                     steamRoot.resolve("assets/maps/skirmish/[p2]Lake (2p).tmx"),
                     steamRoot.resolve("assets/maps/skirmish/[p4]Desert (4p).tmx"),

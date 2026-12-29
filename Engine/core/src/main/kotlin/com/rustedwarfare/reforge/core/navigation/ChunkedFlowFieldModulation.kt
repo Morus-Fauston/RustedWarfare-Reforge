@@ -130,10 +130,8 @@ private class ChunkedFlowFieldModulationHostImpl(
         val req = field.requiredRings
         if (cCut <= 1e-3f) {
             field.cost.fill(ChunkedFlowFieldAdapter.INF_COST_F)
-            field.dirX.fill(0f)
-            field.dirY.fill(0f)
             field.hasReusedMask = false
-            field.reusedMask = ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY
+            field.cost.clearReused()
             field.clearHeap()
             field.completed = false
             adapter.seedGoalCells(field, intoShadow = false)
@@ -143,8 +141,7 @@ private class ChunkedFlowFieldModulationHostImpl(
         for (i in 0 until field.cellCount) {
             if (costArr[i] >= cCut) {
                 costArr[i] = ChunkedFlowFieldAdapter.INF_COST_F
-                field.dirX[i] = 0f
-                field.dirY[i] = 0f
+                costArr.putPacked(i, 0)
             }
         }
         field.clearHeap()

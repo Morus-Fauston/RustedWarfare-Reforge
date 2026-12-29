@@ -285,6 +285,10 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         screen.lastObservedTouchControls = screen.effectiveTouchControls
         screen.outGameShell.settingsScreen = SettingsScreen(
             environment = screen.environment,
+            mobile = screen.isAndroidPlatform,
+            credits = { screen.bgmController.credits },
+            copySummary = screen.offline::copy,
+            openDirectory = screen.offline::openLogs,
             skin = screen.skin,
             appShell = screen.appShell,
             settingsStore = screen.effectiveSettingsStore,
@@ -314,7 +318,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                     screen.appShell.handleBackKey(requireMainMenuExitConfirm = false)
                 }
             },
-            onLanguageChanged = { lang -> screen.setLanguage(lang, persist = false) },
+            onLanguageChanged = { screen.refreshLanguage(screen.effectiveSettingsStore.languagePacks.isNotEmpty()) },
             onThemeChanged = { themeId -> screen.setBuiltInTheme(themeId, persist = false) },
             onPreviewUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
             onCommitUiScale = { mult -> screen.setUserScaleMultiplier(mult, persist = false) },
@@ -447,6 +451,9 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
         screen.outGameShell.packPanel = ContentPackPanel(screen.packState, screen.skin) {
             screen.packSettings.onContentPackPanelChanged(screen.clientEvidence)
         }.also { it.setBounds(150f, 114f, 660f, 440f); screen.stage.addActor(it) }
+        screen.outGameShell.packPanel?.onEncyclopedia = screen.encyclopedia::open
+        screen.skirmishLobbyScreen.onEncyclopedia = screen.encyclopedia::open
+        screen.settingsScreen.onEncyclopedia = screen.encyclopedia::open
         val discoveredSandboxSeeds = buildList {
             screen.testScenarioSeedPath?.let { add("Command Center" to it) }
             screen.alternateStartSeedPath?.let { add("Modular Spider" to it) }

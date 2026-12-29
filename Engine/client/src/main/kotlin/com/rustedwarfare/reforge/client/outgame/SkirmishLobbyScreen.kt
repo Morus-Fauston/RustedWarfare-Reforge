@@ -336,6 +336,12 @@ internal class SkirmishLobbyScreen(
 
     private val glyphLayout = GlyphLayout()
 
+    var onEncyclopedia: () -> Unit = {}
+    private val encyclopedia = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { book("title") },
+        OutGameButton.Variant.PRIMARY, soundSink = soundSink, onClick = { onEncyclopedia() },
+    )
+
     val topBar = SubPageTopBar(
         skin = skin,
         titleKey = "lobby.title",
@@ -654,6 +660,7 @@ internal class SkirmishLobbyScreen(
 
         addActor(panelShell)
         addActor(topBar)
+        addActor(encyclopedia)
         addActor(replaysButton)
         addActor(loadMatchButton)
         addActor(moreSettingsModal)
@@ -679,6 +686,7 @@ internal class SkirmishLobbyScreen(
     fun updateLayout(stageWidth: Float, stageHeight: Float) {
         setBounds(0f, 0f, stageWidth, stageHeight)
         topBar.updateBounds(stageWidth, stageHeight)
+        encyclopedia.setBounds(topBar.x + topBar.backButtonActor.width + 10f, topBar.y + 2f, 192f, 32f)
         val topBtnW = 128f
         loadMatchButton.setBounds(topBar.x + topBar.width - topBtnW, topBar.y + 2f, topBtnW, 32f)
         replaysButton.setBounds(loadMatchButton.x - 8f - topBtnW, topBar.y + 2f, topBtnW, 32f)
@@ -808,6 +816,7 @@ internal class SkirmishLobbyScreen(
         }
         val out = ArrayList<DrawnAction>(48)
         out += topBar.drawnBackAction()
+        if (encyclopedia.isVisible) out += DrawnAction("lobby-encyclopedia", encyclopedia, book("title"), enabled = true)
         out += DrawnAction("lobby-replays", replaysButton, UiStrings.get("replay.lobby"), enabled = true)
         out += DrawnAction("lobby-load", loadMatchButton, UiStrings.get("save.lobby"), enabled = true)
         out += DrawnAction("lobby-win-mode", winModeSegmented, lobbyState.winMode.localizedLabel(), enabled = winModeSegmented.enabled)

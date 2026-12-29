@@ -1,3 +1,61 @@
+v0.12.31 (2026-12-29 22:50)
+  修复: 沙盒和测试改用公开输入，Android 包内目录统一为 sandbox-inputs，旧沙盒缓存不自动迁移。
+  调整: 桌面测试与打包工具支持环境变量和 Steam 库发现，离线展示默认写入 Engine/build/showcase。
+  - 归档核验须指定迁移与修复清单，音效构建须提供原始录音目录，外部证据目录须在计划中声明。
+  技术: 清理当前版本文件中的本机路径，新增跟踪文本与 APK 路径检查。
+
+====
+
+v0.12.30 (2026-12-29 17:54)
+  修复: 仅启用核心包时，七个内置单位恢复图集常驻，第三方覆盖仍按动态预算处理。
+  技术: 新增核心包常驻检查，桌面跨海绘制与纹理切换峰值恢复，模组纹理回收与重传测试通过。
+
+====
+
+v0.12.29 (2026-12-29 16:54)
+  技术: 桌面 OpenGL 组合测试验证模组图鉴进出保留大厅设置、1024×1024 战区分路交火与过幕页池上限，跨进程读档、回放和跳转的检查点哈希一致。版本检查限定在 v0.12.x。
+
+====
+
+v0.12.28 (2026-12-29 16:43)
+  新增: 双端本地运行日志保留七个自然日，每日最多 16 MiB。队列饱和时丢弃多余消息，用户主目录脱敏。
+  新增: 「关于」页展示版本、制作与配乐署名、可滚动的许可正文，支持离线复制诊断摘要和桌面端打开日志目录。未增加 Android 权限。
+  技术: 校验两端运行时依赖与许可清单双向一致。已在桌面端核对界面、复制内容及目录目标，未在真机验证系统操作。
+
+====
+
+v0.12.27 (2026-12-29 16:24)
+  新增: 在设置中切换用户数据目录 lang 下的外置词典，支持同目录伴生字体和缺词回退。桌面端已验证语言与字形切换。
+  新增: 配乐支持曲名与作者，多曲每轮随机播放并防连播。能读取时长时尾段交叉淡化，未知时长或错过尾段时直接接续。已验证模拟播放与短样本，未在移动设备试听。
+
+====
+
+v0.12.26 (2026-12-29 16:09)
+  新增: 从遭遇战大厅或内容包页查阅单位图鉴，支持筛选、造价与武器详情、隐藏衍生单位跳转和逐级后退，退出保留大厅配置。
+  新增: 可旋转的十色三姿态预览，贴花按初始状态取样。列表按需加载缩略图，切包或关闭时释放预览纹理。桌面端已验证千单位合成包，移动设备未实测。
+
+====
+
+v0.12.25 (2026-12-29 15:41)
+  新增: 加载内容包意外中断后，下次启动只启用内置核心并保留勾选，可取消可疑包后完整重载。
+  技术: 帧尾回收冷门模组纹理，桌面端和 Android 软预算为 256 和 128 MiB，在用贴图可暂时超限。
+  - 桌面端验证恢复和纹理重传，系统强杀用残余标记模拟，未实测 Android 真机强杀。
+
+====
+
+v0.12.24 (2026-12-29 15:20)
+  架构改进: 大地图寻路按需分配流场页，多世界共用最多 512 个空闲页，压缩方向保留精确八向。
+  - 存档仅写已分配页。存档和回放格式号不变，含旧式流场的开发版数据不兼容。
+  技术: 验证跨页寻路、回滚、子世界释放与跨进程存读连续性。
+
+====
+
+v0.12.23 (2026-12-29 14:57)
+  技术: 按实测耗时更新公开测试分片，检查权重与测试路径，拆分场景和工作流测试并保留锁互斥。两项回放画面采集只计至投降断言失败处。
+  文档: 明确同一任务可追加修复提交，补充安全恢复模式定义。
+
+====
+
 v0.12.22 (2026-12-29 01:43)
   技术: 沙盒重载测试固定选用可换位的对战地图，避免战役席位锁干扰出生点交换检查。
 
@@ -1494,7 +1552,7 @@ v0.8.44 (2026-12-08 19:55)
 ====
 
 v0.8.43 (2026-12-08 02:02)
-  体验优化: 完成全仓 CC0 战术音效换装与全域界面音频收口专项（UI-P005）期末双端构建、双轨实窗核验与离线初验展示板实装：实窗验证纯自有默认包轨全链路音频（0 错误）与本机 Steam 原版完整资源包轨（实证局外 ui-match-start 走 bundled-fallback、局内 #25 ui-click/#29 alert-warning 走原版包覆盖、#32 ui-modal-open/#36 ui-match-defeat 事件级回退 reforge:base，退回大厅释放 66 项句柄恢复 bundled-fallback）；抓取 5 张 1280x720 代表界面实窗截图并原地刷新维护者固定初验入口 TestLab/local/showcase/index.html（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 #22~#36 全 15 条界面音效完整联动，missingAssets=[]）
+  体验优化: 完成全仓 CC0 战术音效换装与全域界面音频收口专项（UI-P005）期末双端构建、双轨实窗核验与离线初验展示板实装：实窗验证纯自有默认包轨全链路音频（0 错误）与本机 Steam 原版完整资源包轨（实证局外 ui-match-start 走 bundled-fallback、局内 #25 ui-click/#29 alert-warning 走原版包覆盖、#32 ui-modal-open/#36 ui-match-defeat 事件级回退 reforge:base，退回大厅释放 66 项句柄恢复 bundled-fallback）；抓取 5 张 1280x720 代表界面实窗截图并原地刷新维护者固定初验入口 本地离线展示输出目录中的 index.html（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 #22~#36 全 15 条界面音效完整联动，missingAssets=[]）
   技术: ReforgeVersion.DISPLAY_VERSION 及两处版本断言升至 v0.8.43；BootstrapScreen.automationStatus() 补齐 OutGameRoute.SETTINGS 路由 uiButtons 暴露；新增 @Tag("gl-visual") 双轨实窗音频与抓图测试 UiP005004GlDualTrackAudioAndShowcaseCaptureTest；固定候选全矩阵通过 Engine/core 零改动、Python 工具单测 6/6（-W error）、Android 编译/单测/verifySandboxHostChecks/verify_apk.py（36 份 44100 Hz WAV 与 THIRD_PARTY_AUDIO.md 完整入包，对 886 份原版受保护资源 0 哈希碰撞）、Windows 便携 .exe 公开打包与中文空格异地真 GL 冒烟（104.99 MiB，0 C 盘泄漏）、public_batch.py --kind pr 7 套件（含 45 份 Python 393 项及全量 JVM/PR 场景）、双根 workspace_layout.py 及独立非作者期末整审首轮 APPROVE（0 Blocking）
 
 ====
@@ -1595,7 +1653,7 @@ v0.8.28 (2026-12-05 09:24)
 ====
 
 v0.8.27 (2026-12-05 09:05)
-  新增: 落地纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（Decompile/tools/generate_showcase_html.py，默认输出至 .gitignore 私有目录 TestLab/local/showcase/index.html，零第三方依赖/零外链）：Tab 1 展示全部 115 单位（含 core.image 兜底与下潜识别）可开关碰撞箱/缓冲圈/动态朝向箭头/十字线/网格/高度偏移、原版与自有双轨切换、实时滑块微调（单次 imageScale 与引擎严格对齐）与一键复制修正 JSON；Tab 2 展示全部 30 项世界/界面音效双轨试听；Tab 3/4 预留 data/{movement,ui}-showcase.json 可扩展槽位与按 soundIds 联动试听，全量采用 DOM textContent 与 safeMediaSrc 守卫防 XSS；新增配套单测 test_generate_showcase_html.py 并登记入 public_check.py 与 tooling.json
+  新增: 落地纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（Decompile/tools/generate_showcase_html.py，默认输出至 .gitignore 私有目录 本地离线展示输出目录中的 index.html，零第三方依赖/零外链）：Tab 1 展示全部 115 单位（含 core.image 兜底与下潜识别）可开关碰撞箱/缓冲圈/动态朝向箭头/十字线/网格/高度偏移、原版与自有双轨切换、实时滑块微调（单次 imageScale 与引擎严格对齐）与一键复制修正 JSON；Tab 2 展示全部 30 项世界/界面音效双轨试听；Tab 3/4 预留 data/{movement,ui}-showcase.json 可扩展槽位与按 soundIds 联动试听，全量采用 DOM textContent 与 safeMediaSrc 守卫防 XSS；新增配套单测 test_generate_showcase_html.py 并登记入 public_check.py 与 tooling.json
   修复: host_memory_limits.allocate_module_test_forks 新增 max_concurrent_tasks（由 public_check/quick_test 透传 Gradle BuildService 并发上限 eco=1/balanced=2/full=3），按精确 Top-k 并发常驻 JVM 上界分配消除 balanced 档 :core:test 单 fork 900s 超时（public_batch 默认超时调至 1200s）；workflow.py 区分 _read_lock_record 的 missing 与 locked、对 Windows 瞬态 WinError 32 做有界重试且不掩盖永久 PermissionError、释放失败输出诊断告警，test_public_check.py 隔离合成锁目录并补齐回归单测
   技术: ReforgeVersion.DISPLAY_VERSION 与版本断言升至 v0.8.27；重打桌面便携 .exe（v0.8.27-win64-internal，132.98 MiB）通过真 GL 冒烟与 modularSpider 零崩溃复测；完成全矩阵实测对照（balanced-pr 1306.77s/CPU均值33.0%/P95 62.4% vs full-pr 1054.18s/-19.3%，balanced-long 119.77s vs full-long 103.20s/-13.8% 全绿）、quick_test --dev-ab 15/15、:android:compileDebugKotlin :android:testDebugUnitTest、双根 workspace_layout.py 及独立非作者代码整审定向复核 APPROVE（0 Blocking / 0 Advisory）
 

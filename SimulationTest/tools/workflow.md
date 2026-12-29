@@ -2,16 +2,10 @@
 
 `workflow.py` 消费一份有类型的 JSON 计划，执行准备、构建、所选回归、固定包检查和结果保全。默认快速；`full` 是声明范围内全量功能；`performance` 独立调用既有性能执行器。计划不接受任意 shell 命令。
 
-本机 TEST-P003-001 的冻结计划位于：
-
-```text
-D:/Git/RustedWarfare-Reforge/.scratch/开发票据/测试系统/P003-工作流整合改进/evidence/TEST-P003-001/delivery/default-plan.json
-```
-
-从任意目录调用下面入口即可；省略 `--output` 时自动在登记的 evidence 根建立唯一新批，不需手填 UUID、SHA、ADB 端口或 PID。
+以仓库根路径替换 `<repo>`，以计划文件的绝对路径替换 `<plan.json>`。省略 `--output` 时自动在 `SimulationTest/build` 或计划显式登记的 `evidenceRoot` 下建立唯一新批。票据目录须位于含 `AGENTS.md` 的工作区根下第六层，末两层为 `evidence/<票号>`，例如 `evidence/TEST-P123-456`。
 
 ```powershell
-python -B C:/Users/46348/.codex/worktrees/test-p003-workflow/RustedWarfare-Reforge/SimulationTest/tools/workflow.py run --plan D:/Git/RustedWarfare-Reforge/.scratch/开发票据/测试系统/P003-工作流整合改进/evidence/TEST-P003-001/delivery/default-plan.json
+python -B "<repo>/SimulationTest/tools/workflow.py" run --plan "<plan.json>"
 ```
 
 同一命令的选项：
@@ -38,7 +32,7 @@ python -B C:/Users/46348/.codex/worktrees/test-p003-workflow/RustedWarfare-Refor
 
 已有固定包可继续使用，不因无关工作区 WIP 自动失效；关联输入/实际依赖变化必须核对。`reuse` 对旧收据缺原始索引、未验证的平台聚合复用保守拒绝，只显示可证明的层。比较器变化先重判合格冻结记录；导航变化不要求产品重跑。资格 37 与正式 576 不共享覆盖资格。
 
-公开克隆没有 Docs/.scratch/TestLab、原版素材/APK、私有目录守卫或用户缓存。缺件会明确拒绝，不能据此声称公开克隆可完整复现。本票输入快照含 98 个文件，另 104 项固定历史引用仍依赖本机原位置，并非异机完整备份。不要将这些材料 force-add、提交或公开。
+公开克隆没有 内部协作目录、原版素材/APK、私有目录守卫或用户缓存。缺件会明确拒绝，不能据此声称公开克隆可完整复现。本票输入快照含 98 个文件，另 104 项固定历史引用仍依赖本机原位置，并非异机完整备份。不要将这些材料 force-add、提交或公开。
 
 后续范围：新 PC 原版采集后端、场景快对拍扩展/图形增强、性能工具提速、完整 O.v2/36 批和手机适配。当前有限 Windows/MuMu 证据不代表全面兼容、物理手机、真实性能达标或整期接收。
 

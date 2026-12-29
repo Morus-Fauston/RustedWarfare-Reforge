@@ -25,8 +25,8 @@ public final class SandboxAssetFiles {
             for (String name : new String[] {"maps/p001-controlled.tmx", "tilesets/p001-ground.tsx",
                     "tilesets/p001-rock.tsx", "units/weaponless_tank.ini", "assets/ground.png",
                     "assets/rock.png", "assets/unit.png"})
-                names.add("TestLab/local/" + phase + "/" + name);
-        names.add("TestLab/local/P002-知识沙盒输入/sandbox.properties");
+                names.add("sandbox-inputs/" + phase + "/" + name);
+        names.add("sandbox-inputs/P002-知识沙盒输入/sandbox.properties");
         return Collections.unmodifiableSet(names);
     }
 

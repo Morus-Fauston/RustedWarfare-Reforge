@@ -83,8 +83,8 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
         assertEquals(expectedDisplayVersion, researchVersion, "Tournament results must identify the same engine build")
         val expectedGradleVersion = expectedDisplayVersion.removePrefix("v")
         assertTrue(
-            Regex("""^v\d+\.\d+\.\d+$""").matches(expectedDisplayVersion),
-            "ReforgeVersion.DISPLAY_VERSION must match vX.Y.Z, got '$expectedDisplayVersion'",
+            Regex("""^v0\.12\.(0|[1-9]\d*)$""").matches(expectedDisplayVersion),
+            "ReforgeVersion.DISPLAY_VERSION must stay in the authorized v0.12.x development series, got '$expectedDisplayVersion'",
         )
 
         val engineBuildFile = root.resolve("Engine/build.gradle.kts")
@@ -164,6 +164,37 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
             "@" in citationText,
             "CITATION.cff must not contain any '@' email character",
         )
+    }
+
+    @Test
+    fun trackedTextHasNoLocalPaths() {
+        val root = findRepoRoot()
+        val files = ProcessBuilder("git", "ls-files", "-z").directory(root.toFile())
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val paths = files.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            .split('\u0000').filter(String::isNotEmpty)
+        assertEquals(0, files.waitFor(), "Cannot enumerate tracked files")
+        val declarations = setOf(
+            ".gitignore", "AGENTS.md",
+            "Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008007StorefrontAndVersionSyncGuardTest.kt",
+        )
+        assertTrue(paths.containsAll(declarations))
+        val local = Regex("""46[3]48|\.codex[\\/]|RustedWarfare-Reforge-P\d+|[DEF]:[\\/]SteamLibrary""")
+        val internalPath = Regex("""(?<![\w-])(?:Docs|\.scratch|TestLab)[\\/]""")
+        val failures = mutableListOf<String>()
+        for (path in paths) {
+            val bytes = Files.readAllBytes(root.resolve(path))
+            val text = when {
+                bytes.size >= 2 && ((bytes[0] == (-2).toByte() && bytes[1] == (-1).toByte()) ||
+                    (bytes[0] == (-1).toByte() && bytes[1] == (-2).toByte())) -> String(bytes, Charsets.UTF_16)
+                bytes.contains(0.toByte()) -> continue
+                else -> String(bytes, Charsets.UTF_8)
+            }
+            if (local.containsMatchIn(text) || (path !in declarations && internalPath.containsMatchIn(text))) {
+                failures.add(path)
+            }
+        }
+        assertTrue(failures.isEmpty(), "Local references in " + failures.size + " tracked files:\n" + failures.joinToString("\n"))
     }
 
     @Test

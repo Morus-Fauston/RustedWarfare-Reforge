@@ -30,8 +30,10 @@ internal fun StateReader.readNavigation(state: StepState) {
     plan = state.movePlanning
     readRoutes(state)
     val lastStep = stream.long()
-    val fields = stream.list { readChunkedField() }
-    state.flowFields = ChunkedFlowFieldAdapter(fields.associateByTo(linkedMapOf()) { it.key }, lastStep)
+    val pool = state.flowFields.pagePool
+    val fields = stream.list { readChunkedField(pool) }
+    state.flowFields.clear()
+    state.flowFields = ChunkedFlowFieldAdapter(fields.associateByTo(linkedMapOf()) { it.key }, lastStep, pool)
     stream.list {
         val order = readOrder()
         plan.add(order)

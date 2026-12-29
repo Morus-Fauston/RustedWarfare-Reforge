@@ -86,7 +86,7 @@ class UiP006006GlEightStateFinalVisualGateTest {
         val winH = 720
 
         ResourceImagePackApplicationFixture().use { fixture ->
-            val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+            val steamRoot = steamOriginalTestRoot()
             val steamTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Two Sides Remake (10p).tmx")
             val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) && Files.isRegularFile(steamTmx)
 

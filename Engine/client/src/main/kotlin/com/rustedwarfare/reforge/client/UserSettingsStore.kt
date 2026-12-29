@@ -217,6 +217,7 @@ data class UserSettings internal constructor(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     /** First-launch default is Simplified Chinese, never system locale (UI Supplement §8.1). */
     val language: UiLanguage = UiLanguage.ZH,
+    val externalLanguageCode: String? = null,
     val masterVolume: Float = 1.0f,
     val sfxVolume: Float = 1.0f,
     val bgmVolume: Float = DEFAULT_BGM_VOLUME,
@@ -440,6 +441,7 @@ class UserSettingsStore(
 
         fun applyTo(base: UserSettings): UserSettings = base.copy(
             language = language ?: base.language,
+            externalLanguageCode = base.externalLanguageCode.takeIf { language == null },
             muted = muted ?: base.muted,
             uiScaleMultiplier = uiScaleMultiplier ?: base.uiScaleMultiplier,
             touchCameraJoystick = touchCameraJoystick ?: base.touchCameraJoystick,
@@ -461,6 +463,22 @@ class UserSettingsStore(
     val effective: UserSettings
         get() = cliOverrides.applyTo(saved)
 
+    internal var languagePacks: Map<String, ExternalLanguagePack> = emptyMap()
+        private set
+
+    internal fun activateLanguage() {
+        val value = effective
+        val pack = value.externalLanguageCode?.let(languagePacks::get)
+        if (pack == null) UiStrings.currentLanguage = value.language else UiStrings.activate(pack)
+    }
+
+    internal fun chooseLanguage(code: String) {
+        val pack = languagePacks[code]
+        val base = pack?.base ?: requireNotNull(UiLanguage.fromCodeOrNull(code))
+        update { it.copy(language = base, externalLanguageCode = pack?.code) }
+        activateLanguage()
+    }
+
     init {
         reload()
     }
@@ -469,6 +487,7 @@ class UserSettingsStore(
     fun reload(): UserSettings {
         lastLoadWarning = null
         val target = file.toAbsolutePath().normalize()
+        languagePacks = ExternalLanguagePackLoader.discover(target.resolveSibling("lang"))
         if (Files.notExists(target)) {
             saved = UserSettings().normalized()
             return effective
@@ -476,7 +495,17 @@ class UserSettingsStore(
         saved = try {
             val bytes = Files.newInputStream(target).use { it.readUpToBytes(MAX_SETTINGS_BYTES + 1) }
             require(bytes.size <= MAX_SETTINGS_BYTES) { "settings.json exceeds $MAX_SETTINGS_BYTES bytes" }
-            parseJson(bytes)
+            val parsed = parseJson(bytes)
+            val code = parsed.externalLanguageCode
+            val pack = code?.let(languagePacks::get)
+            when {
+                code == null -> parsed
+                pack != null -> parsed.copy(language = pack.base)
+                else -> {
+                    lastLoadWarning = "LANGUAGE_PACK_UNAVAILABLE: falling back to ${parsed.language.code}"
+                    parsed.copy(externalLanguageCode = null)
+                }
+            }
         } catch (failure: Exception) {
             lastLoadWarning = "SETTINGS_FALLBACK_DEFAULT: $target: ${failure.message ?: failure.javaClass.simpleName}"
             UserSettings().normalized()
@@ -496,6 +525,7 @@ class UserSettingsStore(
             nextPackOpts[UserSettings.BASE_RESOURCE_PACK_ID] = baseInner
         }
         val toPersist = proposed.copy(
+            externalLanguageCode = if (cliOverrides.language != null) currentSaved.externalLanguageCode else proposed.externalLanguageCode,
             language = if (cliOverrides.language != null) currentSaved.language else proposed.language,
             muted = if (cliOverrides.muted != null) currentSaved.muted else proposed.muted,
             uiScaleMultiplier = if (cliOverrides.uiScaleMultiplier != null) currentSaved.uiScaleMultiplier else proposed.uiScaleMultiplier,
@@ -556,6 +586,7 @@ class UserSettingsStore(
             val obj = JsonObject()
                 .add("schemaVersion", UserSettings.CURRENT_SCHEMA_VERSION)
                 .add("language", s.language.code)
+                .apply { s.externalLanguageCode?.let { add("externalLanguageCode", it) } }
                 .add("masterVolume", roundFloat(s.masterVolume))
                 .add("sfxVolume", roundFloat(s.sfxVolume))
                 .add("bgmVolume", roundFloat(s.bgmVolume))
@@ -688,6 +719,7 @@ class UserSettingsStore(
             return UserSettings(
                 schemaVersion = UserSettings.CURRENT_SCHEMA_VERSION,
                 language = language,
+                externalLanguageCode = root.get("externalLanguageCode")?.takeIf { it.isString }?.asString(),
                 masterVolume = optFloat("masterVolume", 1.0f),
                 sfxVolume = optFloat("sfxVolume", 1.0f),
                 bgmVolume = optFloat("bgmVolume", UserSettings.DEFAULT_BGM_VOLUME),

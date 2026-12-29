@@ -40,6 +40,8 @@ internal class ResourceBgmManifest private constructor(
         val gain: Float = 1.0f,
         val loopStartSec: Double = 0.0,
         val stems: Map<String, String> = emptyMap(),
+        val title: String? = null,
+        val artist: String? = null,
     ) {
         init {
             require(gain.isFinite() && gain in 0.0f..MAX_TRACK_GAIN) {
@@ -129,9 +131,9 @@ internal class ResourceBgmManifest private constructor(
             fun parseTrack(value: JsonValue, where: String): TrackDeclaration {
                 val obj = requireObject(
                     value = value,
-                    allowed = setOf("id", "file", "gain", "loopStartSec", "stems"),
+                    allowed = setOf("id", "file", "gain", "loopStartSec", "stems", "title", "artist"),
                     where = where,
-                    optional = setOf("gain", "loopStartSec", "stems"),
+                    optional = setOf("gain", "loopStartSec", "stems", "title", "artist"),
                 )
                 val idVal = obj.get("id")
                 if (!idVal.isString) bad("$where.id", "Expected a namespaced resource ID string")
@@ -174,7 +176,17 @@ internal class ResourceBgmManifest private constructor(
                     Collections.unmodifiableMap(out)
                 } ?: emptyMap()
 
-                return TrackDeclaration(id = id, file = file, gain = gain, loopStartSec = loopStartSec, stems = stems)
+                fun credit(key: String): String? {
+                    val raw = obj.get(key) ?: return null
+                    if (!raw.isString) bad("$where.$key", "Expected a string")
+                    val label = raw.asString()
+                    if (label.isBlank()) return null
+                    if (label.length > 128 || label.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
+                        bad("$where.$key", "Expected a single line of up to 128 characters")
+                    }
+                    return label.trim()
+                }
+                return TrackDeclaration(id, file, gain, loopStartSec, stems, credit("title"), credit("artist"))
             }
 
             fun parseTrackArray(arrayVal: JsonValue, where: String): List<TrackDeclaration> {

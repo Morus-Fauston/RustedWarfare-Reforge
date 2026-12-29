@@ -2,7 +2,14 @@ package com.rustedwarfare.reforge.client.assets
 
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
-internal val uiStringTableZh: Map<String, String> = mapOf(
+internal val uiStringTableZh: Map<String, String> = aboutZh + encyclopediaZh + mapOf(
+    "recovery.title" to "安全恢复模式",
+    "recovery.detail" to "上次加载内容包时中断，本次仅启用内置核心。",
+    "recovery.hint" to "原勾选已保留。请取消可疑包，再点击「完整重载」。",
+    "recovery.list" to "上次尝试加载",
+    "recovery.open" to "前往内容包管理器排雷",
+    "recovery.close" to "我知道了",
+    "recovery.empty" to "无法读取中断清单",
     "mission.defaultWaves" to "survivalWaves 默认生存波次暂不支持，请使用显式刷兵地图",
     "mission.firstSeat" to "任务地图需要本地玩家使用第 1 席。",
     "maps.all" to "全部",
@@ -279,7 +286,7 @@ internal val uiStringTableZh: Map<String, String> = mapOf(
     "settings.about.license" to "开源许可证",
     "settings.about.licenseBody" to "本项目自有源码与工具遵循仓库根目录 LICENSE 声明的开源许可条款；原版游戏安装目录内的受版权保护内容不在本仓库再分发范围内。",
     "settings.about.thirdParty" to "第三方开源组件与素材声明",
-    "settings.about.thirdPartyBody" to "客户端运行基于 LibGDX / LWJGL3（Apache-2.0）与 Hjson（MIT）；界面字体采用思源黑体 Noto Sans SC 与 JetBrains Mono（SIL Open Font License 1.1）；内置占位贴图与合成音效均为项目自有生成资产。",
+    "settings.about.thirdPartyBody" to "第三方组件、字体与音效采样的许可、版本及署名请查看清单。",
     "settings.about.unofficialTitle" to "非官方项目声明",
     "settings.about.unofficialBody" to "RustedWarfare-Reforge 是《铁锈战争》（Rusted Warfare）的社区独立重写项目，与原作者 Corroding Games 无官方隶属或授权关系。",
     "settings.packs.dirPathFormat" to "目录：{PATH}",

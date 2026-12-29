@@ -185,7 +185,7 @@ class EngP022006GlSkirmishAiVisualCaptureTest {
         val islandTicks = if (captureDir != null) 10_500 else 600
         val settlementTicks = if (captureDir != null) 1_800 else 300
 
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         val steamLandTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Two Sides Remake (10p).tmx")
         val steamIslandTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Many Islands Large (10p).tmx")
         val hasSteamLand = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) && Files.isRegularFile(steamLandTmx)

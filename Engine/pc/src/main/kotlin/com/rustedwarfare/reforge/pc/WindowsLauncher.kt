@@ -261,6 +261,7 @@ fun main(args: Array<String>) {
                 PcWindowIcons.applyTo(config) { path ->
                     screen.receiveExternalFile { desktopDocument(path) }
                 }
+                screen.openLogDirectory = { dir -> java.awt.Desktop.getDesktop().open(dir.toFile()) }
                 screen.applyDesktopLimit = { limit ->
                     com.badlogic.gdx.Gdx.graphics.setForegroundFPS(limit)
                     com.badlogic.gdx.Gdx.graphics.setVSync(limit == 0)
@@ -284,7 +285,12 @@ fun main(args: Array<String>) {
                         automationStatus = screen::automationStatus,
                         setCamera = screen::setCameraForAutomation)
                 else client
-                Lwjgl3Application(application, config)
+                try {
+                    Lwjgl3Application(application, config)
+                } catch (failure: Throwable) {
+                    screen.logException(failure)
+                    throw failure
+                }
                 evidence.record("process-completed") { mapOf("status" to "normal") }
                 capture?.checkFailure()
             } catch (failure: Throwable) {

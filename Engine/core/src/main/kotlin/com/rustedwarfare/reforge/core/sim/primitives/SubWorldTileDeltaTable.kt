@@ -340,7 +340,7 @@ internal object TileDeltaRuntime {
 
         // Invalidate flow fields, rebuild building terrain, revalidate pending blueprints, and bump terrainRevision.
         state.terrainSpace = com.rustedwarfare.reforge.core.sim.tactics.AuthorizedTerrainSpace()
-        state.flowFields = com.rustedwarfare.reforge.core.navigation.ChunkedFlowFieldAdapter().also {
+        state.flowFields = state.flowFields.resetForWorld(context.activeCandidateRollback).also {
             it.flowCostModulator = context.flowCostModulator
         }
         state.buildingTerrain = BuildingTerrain.fromLive(

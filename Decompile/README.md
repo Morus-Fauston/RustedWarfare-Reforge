@@ -4,11 +4,9 @@
 
 ## 公开入口与内部历史入口
 
-公开克隆的操作入口在本页及 [reference-bridge 构建与主机测试](<reference-bridge/README.md>)，无需内部文档即可执行下方公测。下列既有路径保留用于内部维护追溯；Docs、.scratch、TestLab 按[根忽略规则](<../.gitignore>)不公开，公开克隆中缺失是预期，不应当作唯一操作说明：
+公开克隆的操作入口在本页及 [reference-bridge 构建与主机测试](<reference-bridge/README.md>)，无需内部文档即可执行下方公测。内部文档、任务记录和原始证据按[根忽略规则](<../.gitignore>)保存在本地。
 
-唯一落位规则见[三线代码与构建落位](../Docs/当前决策/三线代码与构建落位.md)。任务见[独立反编译开发线](../.scratch/开发票据/独立反编译/README.md)，研究仍在[Research](../Docs/Research/README.md)。
-
-既有归档入口： [DEC 只读归档复核工具](<tools/verify_dec_evidence.py>)及其[隔离测试](<tools/test_verify_dec_evidence.py>)。尚无完整反编译工程或原版运行工具。Python 3.11+ 从项目根执行 `python -B Decompile/tools/verify_dec_evidence.py`；覆盖归档身份、迁移/维护记录与导航，不执行采集器、不写回旧结果、不证明机制语义。**该默认命令依赖内部迁移清单与旧证据，公开克隆缺件时不可运行完整归档复核**；不是下方公开公测的前置条件。其隔离测试会清理自建夹具，禁止删除的验证轮次不要执行。原始证据按所属票据/研究的既有路径归档，不放入源码或自动分发。反编译线最终成果汇报单独放在 [Research-DEC](<../Docs/Research-DEC/README.md>)，不搬入底稿、脚本或日志。
+既有归档入口： [DEC 只读归档复核工具](<tools/verify_dec_evidence.py>)及其[隔离测试](<tools/test_verify_dec_evidence.py>)。尚无完整反编译工程或原版运行工具。Python 3.11+ 从项目根执行 `python -B Decompile/tools/verify_dec_evidence.py --migration <迁移清单> --repairs <修复清单> --report-dir <报告目录> --ticket-dir <票据目录>`，所有路径均在仓库内，后两项缺省为 `archive/reports` 和 `archive/tickets`；覆盖归档身份、迁移/维护记录与导航，不执行采集器、不写回旧结果、不证明机制语义。**该命令依赖内部迁移清单与旧证据，公开克隆缺件时不可运行完整归档复核**；不是下方公开公测的前置条件。其隔离测试会清理自建夹具，禁止删除的验证轮次不要执行。原始证据按所属票据/研究的既有路径归档，不放入源码或自动分发。反编译线最终成果汇报单独放在 内部研究报告目录，不搬入底稿、脚本或日志。
 
 ## 当前自有工具索引
 

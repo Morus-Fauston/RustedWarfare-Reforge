@@ -58,6 +58,7 @@ internal data class UnitAppearance(val displayRadius: Double, val imagePath: Pat
     val imageOffsetY: Double = 0.0,
     val hoverBodyUsesUnitHeading: Boolean = false,
     val visuals: com.rustedwarfare.reforge.core.content.UnitVisuals? = null,
+    val spawned: Boolean = false,
     val preload: Boolean = true) {
 
     data class ArmAttachmentAppearance(
@@ -161,6 +162,33 @@ class SandboxRenderResources private constructor(
     internal val subWorldResources: Map<String, SandboxRenderResources> = emptyMap(),
     internal val defaultWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
 ) {
+    // Android recreates GL resources from the session, without the initial LoadedSandbox wrapper.
+    private var dynamicOnResume: Set<String>? = null
+
+    internal fun rememberOwnership(graphics: SandboxGraphics) {
+        dynamicOnResume = graphics.dynamicUnitIds()
+    }
+
+    private fun resumeUnits(): Map<String, UnitAppearance> {
+        val dynamic = dynamicOnResume ?: return units
+        return Collections.unmodifiableMap(units.mapValues { (id, image) -> image.copy(preload = id !in dynamic) })
+    }
+
+    internal fun withPackOwnership(pack: ContentPackChoice?): SandboxRenderResources {
+        val provenance = pack?.content?.provenance ?: return this
+        // Built-in rigs can also have decals and scripted actions. Ownership overrides the scene heuristic.
+        return withUnits(units.mapValues { (id, image) ->
+            val source = provenance[id] ?: return@mapValues image
+            val resident = source.packageId == DefaultBaseContentPack.ID
+            if (image.preload == resident) image else image.copy(preload = resident)
+        })
+    }
+
+    internal fun withUnits(images: Map<String, UnitAppearance>) = SandboxRenderResources(
+        widthTiles, heightTiles, tileWidth, tileHeight, tileSets, images, playerTeams, visualLayers,
+        playerOrder, localPlayerId, playerColorOverrides, sharedEffects, subWorldResources, defaultWorldId,
+    )
+
     fun withVisuals(visuals: PreparedVisualAssets): SandboxRenderResources {
         visuals.verify()
         return bindVisuals(visuals)
@@ -192,7 +220,7 @@ class SandboxRenderResources private constructor(
         originalTilesetRoot: Path? = null,
         unitVisualAliases: Map<String, List<String>> = emptyMap(),
     ): SandboxRenderResources {
-        val mappedUnits = units.mapValues { (id, before) ->
+        val mappedUnits = resumeUnits().mapValues { (id, before) ->
             val neededSlots = before.imageBindings().images.keys
             val resolvedId = if (id in visuals.units) {
                 id
@@ -253,7 +281,7 @@ class SandboxRenderResources private constructor(
             subWorldResources.mapValues { (_, sub) -> sub.resolveTileAtlases(visuals, originalTilesetRoot) },
         )
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
-            Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), units, playerTeams, visualLayers, playerOrder,
+            Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), resumeUnits(), playerTeams, visualLayers, playerOrder,
             localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
             sharedEffects = visuals?.sharedEffects ?: sharedEffects,
             subWorldResources = mappedSubs, defaultWorldId = defaultWorldId)
@@ -357,12 +385,7 @@ class SandboxRenderResources private constructor(
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
         fun from(scenario: Scenario): SandboxRenderResources {
-            val initial = if (scenario.unitDefinitions.size <= 128) null else buildSet<String> {
-                for (spawn in scenario.units) {
-                    add(spawn.typeId)
-                    addAll(scenario.unitDefinitions[spawn.typeId]?.linkedAppearanceTypes().orEmpty())
-                }
-            }
+            val initial = scenario.units.mapTo(hashSetOf()) { it.typeId }
             val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (id, unit) ->
                 val images = unit.imageBindings().visualImages()
                 val mounts = unit.combat?.namedWeapons?.ordered.orEmpty()
@@ -435,7 +458,8 @@ class SandboxRenderResources private constructor(
                         unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.SIX_LEGGED -> ImageLogicalSize(10, 68)
                         else -> null
                     },
-                    visuals = unit.visuals, preload = initial == null || id in initial,
+                    visuals = unit.visuals, spawned = id in initial,
+                    preload = unit.visuals == null && unit.modActions == null && scenario.unitDefinitions.size <= 128,
                     imageOffsetY = unit.imageOffsetY,
                     hoverBodyUsesUnitHeading = unit.movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER && run {
                         val firstWeapon = unit.combat?.namedWeapons?.ordered?.firstOrNull()

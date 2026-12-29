@@ -172,6 +172,8 @@ internal class SandboxGraphics private constructor(
         true
     }
 
+    internal fun dynamicUnitIds() = resources.units.filterValues { !it.preload }.keys.toSet()
+
     val unitAtlasPageCount: Int get() = atlases.unitAtlasPageCount
     val iconAtlasPageCount: Int get() = atlases.iconAtlasPageCount
     val standaloneEntityTextureCount: Int get() = atlases.standaloneEntityTextureCount
@@ -235,7 +237,7 @@ internal class SandboxGraphics private constructor(
             fullBattlefield: Boolean = false,
             uiTheme: UiTheme? = null,
         ): SandboxGraphics = loadPrepared(
-            loaded.renderResources,
+            loaded.renderResources.withPackOwnership(loaded.contentPack),
             root,
             loaded.scenario.map.groundGids,
             fullBattlefield,
@@ -364,6 +366,7 @@ internal class SandboxGraphics private constructor(
                 val def = resources.units[ghost.typeId] ?: continue
                 val pad = kotlin.math.max(96.0, def.displayRadius * 4.0)
                 if (!ctx.viewportBounds.containsPoint(ghost.position.x, ghost.position.y, pad)) continue
+                atlases.ensure(ghost.typeId, batch)
                 fogGhostActiveTypeId = ghost.typeId
                 BuildingGhostProjection.projectLayersInto(
                     definition = def,
@@ -414,9 +417,10 @@ internal class SandboxGraphics private constructor(
         overhead.beginOverheads(frame.observation)
         val stacked = overhead.spriteTops.isNotEmpty()
         batch.color = Color.WHITE
+        val scene = UnitSceneProjector.projectScene(ctx, resources, projection, selectedIds, cullOffscreen = true)
         if (atlases.loadMissing != null) {
-            for (unit in frame.observation.units) atlases.ensure(unit.typeId,batch)
-            for (ghost in ctx.observation.fogBuildingGhosts) atlases.ensure(ghost.typeId,batch)
+            for (i in scene.allUnits.indices) atlases.ensure(scene.allUnits[i].unit.typeId, batch)
+            atlases.dynamic?.ensureProjectiles(frame, batch)
             if (construction != null) atlases.ensure(construction.typeId,batch)
         }
         drawFogBuildingGhosts(batch, ctx)
@@ -424,6 +428,7 @@ internal class SandboxGraphics private constructor(
         for (ti in 0 until trails.size) {
             val drawing = trails[ti]
             if (!ctx.viewportBounds.containsPoint(drawing.center.x, drawing.center.y, 96.0)) continue
+            atlases.dynamic?.ensureAppearance(drawing.images, batch)
             val region = atlases.trailImages.getValue(requireNotNull(drawing.images.afterburnTrailImagePath))
             val size = drawing.images.drawSize(UnitImageSlot.AFTERBURN_TRAIL, region.regionWidth, region.regionHeight)
             val width = (size.width * projection.scale * drawing.scale).toFloat()
@@ -443,7 +448,6 @@ internal class SandboxGraphics private constructor(
             )
         }
         batch.color = Color.WHITE
-        val scene = UnitSceneProjector.projectScene(ctx, resources, projection, selectedIds, cullOffscreen = true)
         fun drawUnitBodyParts(projected: UnitSceneProjector.ProjectedUnit) {
             val unit = projected.unit
             val definition = projected.definition
@@ -657,6 +661,7 @@ internal class SandboxGraphics private constructor(
                 }
             }
             modRenderer?.particles(batch,frame,false)
+            if (modRenderer?.enabled == true) atlases.dynamic?.particlesDrawn()
         } finally {
             batchOverlayScratch.clear()
             if (previous !== playerColorShader) batch.shader = previous
@@ -672,6 +677,7 @@ internal class SandboxGraphics private constructor(
             val length = kotlin.math.hypot(endX - x, endY - y)
             if (!x.isFinite() || !y.isFinite() || !endX.isFinite() || !endY.isFinite() || !length.isFinite() || length == 0f) return@inPasses
             val images = drawing.images
+            atlases.dynamic?.ensureAppearance(images, batch)
             if (!caps) {
                 val body = atlases.beamImages.getValue(requireNotNull(images.beamImagePath))
                 val size = images.drawSize(UnitImageSlot.BEAM, body.regionWidth, body.regionHeight)
@@ -731,6 +737,7 @@ internal class SandboxGraphics private constructor(
                 tint: BuildingGhostProjection.GhostTint,
             ): Boolean {
                 val definition = resources.units[typeId] ?: return false
+                atlases.ensure(typeId, batch)
                 val layers = BuildingGhostProjection.projectLayers(definition, worldPos, projection) { slot, weaponName ->
                     resolveRegion(typeId, slot, weaponName)?.let { it.regionWidth to it.regionHeight }
                 }

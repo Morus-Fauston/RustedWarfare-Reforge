@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic CC0 layered sound-effect builder for RustedWarfare-Reforge (UI-P005).
 
-Combines verified CC0 1.0 / Public Domain physical dry recordings (archived privately under
-`.scratch/.../evidence/UI-P005-002/raw`, `evidence/UI-P005-003/raw`, and `evidence/UI-P005-R2/raw`) with clean
+Combines verified CC0 1.0 / Public Domain physical dry recordings (supply each verified directory with --raw-dir) with clean
 procedural sub-bass / harmonic / transient layers into canonical 44100 Hz mono 16-bit PCM WAVs
 meeting all UI-P005 §3.3 acoustic and binary invariants:
   - 44-byte canonical RIFF/WAVE header (PCM16, 1 channel, 44100 Hz, zero extra chunks)
@@ -1233,19 +1232,6 @@ def build_scope(
     return results
 
 
-def default_raw_dirs(repo_root: Path) -> List[Path]:
-    # Support both main repo and sibling worktree locating private evidence raw samples
-    candidates = [
-        repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-R2" / "raw",
-        repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-002" / "raw",
-        repo_root / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-003" / "raw",
-        repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-R2" / "raw",
-        repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-002" / "raw",
-        repo_root.parent / "RustedWarfare-Reforge" / ".scratch" / "开发票据" / "界面专项" / "P005-全仓CC0音效与界面音频收口" / "evidence" / "UI-P005-003" / "raw",
-    ]
-    return [p for p in candidates if p.is_dir()]
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Build deterministic CC0 layered WAV sound effects (UI-P005)")
     ap.add_argument("--scope", choices=("world", "ui", "all"), default="all")
@@ -1279,7 +1265,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"ok": True, "mode": "verify-only", "count": len(records), "totalBytes": total}, indent=2))
         return 0
 
-    raw_dirs = [Path(d) for d in args.raw_dir] if args.raw_dir else default_raw_dirs(repo_root)
+    if not args.raw_dir:
+        ap.error("provide at least one --raw-dir to build sound effects")
+    raw_dirs = [Path(d) for d in args.raw_dir]
     bank = RawSampleBank(raw_dirs)
     records = build_scope(specs, bank, out_dir, dry_run=args.dry_run)
     total_bytes = sum(int(r["bytes"]) for r in records)

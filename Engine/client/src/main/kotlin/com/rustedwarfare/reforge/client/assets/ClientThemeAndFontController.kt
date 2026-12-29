@@ -59,7 +59,7 @@ internal class ClientThemeAndFontController(
 
     init {
         userSettingsStore?.effective?.let { effective ->
-            UiStrings.currentLanguage = effective.language
+            userSettingsStore.activateLanguage()
             visualState?.syncPackOptions(effective.allEffectivePackOptions())
         }
         activeUiTheme = composeUiThemeForBuiltIn(activeBuiltInThemeId, null)
@@ -288,7 +288,7 @@ internal class ClientThemeAndFontController(
             Gdx.app?.error("ui-p001-fonts", "Failed to create FreeType UiFontSet, falling back to default BitmapFont", err)
         }.getOrNull()
 
-    private fun rebuildFontsForScale(
+    fun rebuildFontsForScale(
         targetScale: Float,
         stage: Stage?,
         skin: Skin?,

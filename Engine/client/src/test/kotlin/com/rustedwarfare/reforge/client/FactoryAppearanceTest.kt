@@ -9,10 +9,10 @@ import com.rustedwarfare.reforge.client.session.*
 
 class FactoryAppearanceTest {
     private fun input(): Scenario {
-        val repo = Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent
-        val root = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/production") } ?: repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-002/20261025-e-input-01/input"))
+        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }
+        val root = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/production") } ?: repo.resolve("SimulationTest/public/inputs/production-combat/production"))
         val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/combat") } ?: repo.resolve(
-            ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-pc-representative-01/input")))
+            "SimulationTest/public/inputs/production-combat/combat")))
         val factory = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("factory", root.resolve("units/landFactory.properties"))).value
         return base.copy(unitDefinitions = base.unitDefinitions + (factory.id to factory))
     }

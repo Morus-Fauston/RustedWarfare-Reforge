@@ -88,7 +88,7 @@ abstract class StageSandboxAssets : DefaultTask() {
         val files = sources.associate { source ->
             checkPath(source)
             require(Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) { "Missing sandbox asset: $source" }
-            root.resolve("p001/TestLab/local").resolve(repository.resolve(fixtureRoot).relativize(source)) to Files.readAllBytes(source)
+            root.resolve("p001/sandbox-inputs").resolve(repository.resolve(fixtureRoot).relativize(source)) to Files.readAllBytes(source)
         }
         val directories = mutableSetOf(root)
         files.keys.forEach { target ->
@@ -310,7 +310,7 @@ val extractGdxAndroidNatives by tasks.registering(ExtractGdxAndroidNatives::clas
 // Use the same authored movement and knowledge fixtures as public host verification.
 val stageSandboxAssets by tasks.registering(StageSandboxAssets::class) {
     inputFiles.from(relativePaths.map { rootProject.projectDir.parentFile.resolve(it) })
-    outputDirectory.set(layout.buildDirectory.dir("owned-sandbox-assets"))
+    outputDirectory.set(layout.buildDirectory.dir("owned-sandbox-inputs"))
     outputs.upToDateWhen { false }
 }
 

@@ -23,11 +23,11 @@ class XmlSecurityInstrumentation : Instrumentation() {
         try {
             val fixtures = File(targetContext.cacheDir.canonicalFile, "xml-security-fixtures")
             SandboxAssets.copy(targetContext.assets, fixtures)
-            val root = File(fixtures, "TestLab/local/P001-移动沙盒输入")
+            val root = File(fixtures, "sandbox-inputs/P001-移动沙盒输入")
             check(ContentLoader.loadMap(File(root, "maps/p001-controlled.tmx").toPath()) is ContentResult.Success)
             check(ContentLoader.loadUnitVariant(File(root, "units/weaponless_tank.ini").toPath()) is ContentResult.Success)
             var count = 2
-            val knowledge = ControlledScenario.load(File(fixtures, "TestLab/local/P002-知识沙盒输入").toPath())
+            val knowledge = ControlledScenario.load(File(fixtures, "sandbox-inputs/P002-知识沙盒输入").toPath())
             check(knowledge.scenarioId == "p002-knowledge" && knowledge.players.map { it.playerId } == listOf("p1", "p2", "p3") &&
                 knowledge.players.map { it.teamId } == listOf("blue", "blue", "red") &&
                 knowledge.unitDefinitions.getValue("tank").fogOfWarSightRange == 3 &&

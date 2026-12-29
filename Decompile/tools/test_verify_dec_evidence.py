@@ -23,8 +23,8 @@ class VerificationTest(unittest.TestCase):
         self.put('evidence/manifest.json', json.dumps({'artifacts': [{'path': 'artifact.txt', 'sha256': hash_bytes(b'original bytecode\n')}]}).encode())
         self.put('backup.bin', b'# original report\n\nbody\n')
         self.current = b'# original report\n\nbody\n'
-        self.put('Docs/Research-DEC/DEC-P001-001-输出报告.md', self.current)
-        self.mapping = {'files': [{'old': 'evidence/review.md', 'new': 'Docs/Research-DEC/DEC-P001-001-输出报告.md',
+        self.put('archive/reports/DEC-P001-001-输出报告.md', self.current)
+        self.mapping = {'files': [{'old': 'evidence/review.md', 'new': 'archive/reports/DEC-P001-001-输出报告.md',
                                  'originalBytes': 'backup.bin', 'originalSha256': hash_bytes(self.current),
                                  'migratedSha256': hash_bytes(self.current)}]}
         self.put('mapping.json', json.dumps(self.mapping).encode())
@@ -45,6 +45,17 @@ class VerificationTest(unittest.TestCase):
     def result(self):
         return verifier.verify(self.root, 'mapping.json', 'repairs.json')
 
+    def test_protected_ticket_identity(self):
+        item = 'archive/tickets/example/record.csv'
+        self.put(item, b'original')
+        self.mapping['protected'] = [{'path': item, 'sha256': hash_bytes(b'original')}]
+        self.put('mapping.json', json.dumps(self.mapping).encode())
+        self.assertEqual(1, self.result()['checks']['baselineFiles'])
+        self.put(item, b'changed')
+        self.assertFalse(self.result()['passed'])
+        with self.assertRaises(ValueError):
+            verifier.verify(self.root, 'mapping.json', 'repairs.json', ticket_dir='../escape')
+
     def test_original_migration_passes(self):
         self.assertTrue(self.result()['passed'])
 
@@ -53,27 +64,27 @@ class VerificationTest(unittest.TestCase):
         self.assertFalse(self.result()['passed'])
 
     def test_tampered_body_rejected(self):
-        self.put('Docs/Research-DEC/DEC-P001-001-输出报告.md', b'new summary\n')
+        self.put('archive/reports/DEC-P001-001-输出报告.md', b'new summary\n')
         self.assertFalse(self.result()['passed'])
 
     def test_approved_block_keeps_original_body(self):
         first, rest = self.current.split(b'\n\n', 1)
         new = first + b'\n\n' + verifier.START.encode() + b'\nmaintenance\n' + verifier.END.encode() + b'\n\n' + rest
-        self.put('Docs/Research-DEC/DEC-P001-001-输出报告.md', new)
-        self.put('repairs.json', json.dumps({'reports': [{'path': 'Docs/Research-DEC/DEC-P001-001-输出报告.md', 'sha256': hash_bytes(new)}]}).encode())
+        self.put('archive/reports/DEC-P001-001-输出报告.md', new)
+        self.put('repairs.json', json.dumps({'reports': [{'path': 'archive/reports/DEC-P001-001-输出报告.md', 'sha256': hash_bytes(new)}]}).encode())
         self.assertTrue(self.result()['passed'])
         # 即使新哈希已登记，删除技术正文也必须失败。
         bad = new.replace(b'body', b'deleted')
-        self.put('Docs/Research-DEC/DEC-P001-001-输出报告.md', bad)
-        self.put('repairs.json', json.dumps({'reports': [{'path': 'Docs/Research-DEC/DEC-P001-001-输出报告.md', 'sha256': hash_bytes(bad)}]}).encode())
+        self.put('archive/reports/DEC-P001-001-输出报告.md', bad)
+        self.put('repairs.json', json.dumps({'reports': [{'path': 'archive/reports/DEC-P001-001-输出报告.md', 'sha256': hash_bytes(bad)}]}).encode())
         self.assertFalse(self.result()['passed'])
 
     def test_broken_link_rejected(self):
-        self.put('Docs/Research-DEC/README.md', b'[missing](missing.txt)\n')
+        self.put('archive/reports/README.md', b'[missing](missing.txt)\n')
         self.assertFalse(self.result()['passed'])
 
     def test_line_anchor_rejected(self):
-        self.put('Docs/Research-DEC/README.md', b'[bad](../../evidence/artifact.txt#L1-L99)\n')
+        self.put('archive/reports/README.md', b'[bad](../../evidence/artifact.txt#L1-L99)\n')
         self.assertFalse(self.result()['passed'])
 
     def test_empty_inventory_rejected(self):

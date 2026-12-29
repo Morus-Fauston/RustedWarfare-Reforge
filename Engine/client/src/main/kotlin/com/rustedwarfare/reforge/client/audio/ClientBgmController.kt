@@ -1,6 +1,13 @@
 package com.rustedwarfare.reforge.client.audio
 
 import com.rustedwarfare.reforge.client.UserSettings
+import com.rustedwarfare.reforge.client.assets.BgmAudioSource
+import java.io.DataInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.Collections
+import java.util.Random
 import com.rustedwarfare.reforge.client.assets.BgmSlot
 import com.rustedwarfare.reforge.client.assets.ResolvedBgmTrack
 import com.rustedwarfare.reforge.client.assets.ResourceBgmComposer
@@ -31,9 +38,8 @@ internal class ClientBgmController(
     private val musicFactory: PlaybackMusicFactory = GdxPlaybackMusicFactory,
     private val crossfadeSeconds: Float = DEFAULT_CROSSFADE_SEC,
     private val settlementDuckFactor: Float = SETTLEMENT_DUCKING_FACTOR,
-    private val nextTrackIndexPicker: (poolSize: Int, currentIndex: Int) -> Int = { size, cur ->
-        if (size <= 1) 0 else (cur + 1) % size
-    },
+    private val random: Random = Random(),
+    private val duration: (BgmAudioSource) -> Float? = ::vorbisSeconds,
 ) : AutoCloseable {
 
     private class GainRamp(initial: Float) {
@@ -83,12 +89,12 @@ internal class ClientBgmController(
     private class ActiveStream(
         val slot: BgmSlot,
         val track: ResolvedBgmTrack,
-        val poolIndex: Int,
+        val lengthSeconds: Float?,
         val music: PlaybackMusic,
         val singleTrackPool: Boolean,
         initialEnvelope: Float,
         initialTargetEnvelope: Float,
-        durationSec: Float,
+        var durationSec: Float,
         var activeCycle: Long,
     ) {
         val envelopeRamp = GainRamp(initialEnvelope).apply {
@@ -98,6 +104,12 @@ internal class ClientBgmController(
         val targetEnvelope: Float get() = envelopeRamp.target
     }
 
+    private class Bag {
+        val remaining = mutableListOf<Int>()
+        var last: Int = -1
+    }
+
+    private val bags = mutableMapOf<BgmSlot, Bag>()
     private val lock = Any()
     private var ownerThread: Thread = Thread.currentThread()
     private var nextCycleToken: Long = 0L
@@ -122,6 +134,9 @@ internal class ClientBgmController(
     val isHostPaused: Boolean get() = synchronized(lock) { hostPaused }
     val isSuspended: Boolean get() = synchronized(lock) { isSuspendedLocked() }
     val activeTrack: ResolvedBgmTrack? get() = synchronized(lock) { primary?.track }
+    val credits: List<ResolvedBgmTrack> get() = synchronized(lock) {
+        Collections.unmodifiableList(catalog.slots.values.flatten().distinct())
+    }
     val activeSlot: BgmSlot? get() = synchronized(lock) { primary?.slot }
     val currentDuckFactor: Float get() = synchronized(lock) { duckRamp.current }
     val currentPrimaryVolume: Float get() = synchronized(lock) { primary?.music?.volume ?: 0f }
@@ -150,6 +165,21 @@ internal class ClientBgmController(
             if (disposed) return
             ownerThread = Thread.currentThread()
             if (catalog == nextCatalog) return
+            for (slot in BgmSlot.entries) {
+                val next = nextCatalog.tracksFor(slot)
+                if (next != catalog.tracksFor(slot)) {
+                    bags.remove(slot)
+                    val current = primary?.takeIf { it.slot == slot }?.track
+                    val retained = next.indexOfFirst { it == current }
+                    if (retained >= 0 && next.size > 1) {
+                        bags[slot] = Bag().apply {
+                            last = retained
+                            remaining.addAll(next.indices.filter { it != retained })
+                            Collections.shuffle(remaining, random)
+                        }
+                    }
+                }
+            }
             catalog = nextCatalog
             outgoing?.let { out ->
                 if (nextCatalog.tracksFor(out.slot).none { it == out.track }) {
@@ -218,7 +248,7 @@ internal class ClientBgmController(
 
             primary?.let { stream ->
                 if (stream.envelope != stream.targetEnvelope) {
-                    stream.envelopeRamp.step(dt, crossfadeSeconds)
+                    stream.envelopeRamp.step(dt, stream.durationSec)
                 }
                 if (!stream.music.isPlaying && stream.targetEnvelope > 0f) {
                     handleTrackFinishedLocked(stream)
@@ -226,13 +256,22 @@ internal class ClientBgmController(
             }
 
             outgoing?.let { out ->
-                out.envelopeRamp.step(dt, crossfadeSeconds)
+                out.envelopeRamp.step(dt, out.durationSec)
                 if (out.envelope <= 0.0001f) {
                     closeStream(out)
                     outgoing = null
                 }
             }
 
+            // Start the next decoder before EOS. A late completion cannot overlap an ended stream.
+            primary?.let { active ->
+                val length = active.lengthSeconds
+                if (length != null && outgoing == null && active.music.isPlaying && active.envelope == 1f &&
+                    active.music.positionSeconds >= length - minOf(crossfadeSeconds, length / 2)
+                ) {
+                    startTrackFromPoolLocked(active.slot, catalog.tracksFor(active.slot), true, preserveDuckRamp = true)
+                }
+            }
             refreshStreamVolumesLocked()
         }
     }
@@ -282,7 +321,6 @@ internal class ClientBgmController(
                 startTrackFromPoolLocked(
                     slot = BgmSlot.MATCH,
                     pool = matchTracks,
-                    poolIndex = 0,
                     crossfade = true,
                     preserveDuckRamp = true,
                 )
@@ -337,15 +375,36 @@ internal class ClientBgmController(
         startTrackFromPoolLocked(
             slot = desiredSlot,
             pool = desiredTracks,
-            poolIndex = 0,
             crossfade = currentPrimary != null || outgoing != null,
         )
+    }
+
+    private fun openNext(slot: BgmSlot, pool: List<ResolvedBgmTrack>): Pair<ResolvedBgmTrack, PlaybackMusic>? {
+        if (pool.size == 1) return musicFactory.open(pool.first().source)?.let { pool.first() to it }
+        val bag = bags.getOrPut(slot) { Bag() }
+        val failed = mutableSetOf<Int>()
+        while (failed.size < pool.size) {
+            if (bag.remaining.isEmpty()) {
+                bag.remaining.addAll(pool.indices.filterNot { it in failed })
+                Collections.shuffle(bag.remaining, random)
+            }
+            // Recheck the boundary after *each* failed open, too.
+            val pick = bag.remaining.indexOfFirst { it != bag.last }.coerceAtLeast(0)
+            val index = bag.remaining.removeAt(pick)
+            val track = pool[index]
+            val music = musicFactory.open(track.source)
+            if (music != null) {
+                bag.last = index
+                return track to music
+            }
+            failed += index
+        }
+        return null
     }
 
     private fun startTrackFromPoolLocked(
         slot: BgmSlot,
         pool: List<ResolvedBgmTrack>,
-        poolIndex: Int,
         crossfade: Boolean,
         preserveDuckRamp: Boolean = false,
     ) {
@@ -354,23 +413,9 @@ internal class ClientBgmController(
             pendingTrackStart = false
             return
         }
-        val startIdx = poolIndex.coerceIn(0, pool.lastIndex)
-        var chosenIdx = -1
-        var chosenTrack: ResolvedBgmTrack? = null
-        var openedMusic: PlaybackMusic? = null
-        for (offset in pool.indices) {
-            val idx = (startIdx + offset) % pool.size
-            val candidate = pool[idx]
-            val opened = musicFactory.open(candidate.source)
-            if (opened != null) {
-                chosenIdx = idx
-                chosenTrack = candidate
-                openedMusic = opened
-                break
-            }
-        }
-        val track = chosenTrack
-        val music = openedMusic
+        val opened = openNext(slot, pool)
+        val track = opened?.first
+        val music = opened?.second
         if (track == null || music == null) {
             // Silent zero-warning no-op when every candidate in the pool is unavailable
             fadeOutPrimaryLocked(immediate = false)
@@ -382,16 +427,22 @@ internal class ClientBgmController(
         val useNativeLoop = singleTrackPool && track.loopStartSec <= 0.0
         music.isLooping = useNativeLoop
 
-        val initialEnv = if (crossfade && crossfadeSeconds > 0f) 0f else 1f
+        val length = if (singleTrackPool || crossfadeSeconds <= 0f) null else duration(track.source)
+        // Both envelopes must finish before EOS and before the next short track needs its own tail.
+        val remaining = primary?.let { old -> old.lengthSeconds?.minus(old.music.positionSeconds) }
+        val overlap = if (!crossfade) 0f else minOf(
+            crossfadeSeconds, remaining?.coerceAtLeast(0f) ?: crossfadeSeconds, length?.div(2f) ?: crossfadeSeconds,
+        )
+        val initialEnv = if (overlap > 0f) 0f else 1f
         val newStream = ActiveStream(
             slot = slot,
             track = track,
-            poolIndex = chosenIdx,
+            lengthSeconds = length,
             music = music,
             singleTrackPool = singleTrackPool,
             initialEnvelope = initialEnv,
             initialTargetEnvelope = 1f,
-            durationSec = if (crossfade) crossfadeSeconds else 0f,
+            durationSec = overlap,
             activeCycle = ++nextCycleToken,
         )
 
@@ -405,8 +456,9 @@ internal class ClientBgmController(
             val prevDuck = if (prev.slot == BgmSlot.MATCH) duckRamp.current else 1.0f
             val bakedStart = (prev.envelope * prevDuck).coerceIn(0f, 1f)
             prev.envelopeRamp.setImmediate(bakedStart)
-            prev.envelopeRamp.setTarget(0f, crossfadeSeconds)
-            if (crossfade && crossfadeSeconds > 0f && bakedStart > 0.001f) {
+            prev.durationSec = overlap
+            prev.envelopeRamp.setTarget(0f, overlap)
+            if (overlap > 0f && bakedStart > 0.001f) {
                 outgoing = prev
             } else {
                 closeStream(prev)
@@ -475,11 +527,10 @@ internal class ClientBgmController(
             stream.music.volume = computeStreamVolumeLocked(stream)
             return
         }
-        val nextIdx = nextTrackIndexPicker(pool.size, stream.poolIndex).coerceIn(0, pool.lastIndex)
+        // End-of-stream fallback for unreadable timing metadata or a delayed frame.
         startTrackFromPoolLocked(
             slot = stream.slot,
             pool = pool,
-            poolIndex = nextIdx,
             crossfade = false,
             preserveDuckRamp = true,
         )
@@ -500,14 +551,22 @@ internal class ClientBgmController(
         val activeDuck = if (active.slot == BgmSlot.MATCH) duckRamp.current else 1.0f
         val bakedStart = (active.envelope * activeDuck).coerceIn(0f, 1f)
         active.envelopeRamp.setImmediate(bakedStart)
+        active.durationSec = crossfadeSeconds
         active.envelopeRamp.setTarget(0f, crossfadeSeconds)
         outgoing = active
         duckRamp.setImmediate(1.0f)
     }
 
     private fun suspendAllStreamsLocked() {
-        outgoing?.let(::closeStream)
-        outgoing = null
+        outgoing?.let { stream ->
+            if (stream.music.isPlaying && primary != null) {
+                stream.music.pause()
+                stream.music.volume = 0f
+            } else {
+                closeStream(stream)
+                outgoing = null
+            }
+        }
         primary?.let { stream ->
             if (!stream.music.isPlaying && stream.targetEnvelope > 0f && deferredCompletionStream == null) {
                 deferredCompletionStream = stream
@@ -530,6 +589,7 @@ internal class ClientBgmController(
                 refreshStreamVolumesLocked()
                 return
             }
+            outgoing?.music?.play()
             active.music.volume = computeStreamVolumeLocked(active)
             active.music.play()
             refreshStreamVolumesLocked()
@@ -575,3 +635,44 @@ internal class ClientBgmController(
             if (settings.muted) 0f else (settings.masterVolume * settings.bgmVolume).coerceIn(0f, 1f)
     }
 }
+
+/** Read only Ogg page headers and the Vorbis identification packet. Never decode PCM here. */
+internal fun vorbisSeconds(source: BgmAudioSource): Float? = runCatching {
+    val stream = when (source) {
+        is BgmAudioSource.LocalFile -> Files.newInputStream(source.path)
+        is BgmAudioSource.Classpath -> ClientBgmController::class.java.classLoader?.getResourceAsStream(source.resourcePath)
+    } ?: return null
+    DataInputStream(stream).use { input ->
+        val header = ByteBuffer.allocate(27).order(ByteOrder.LITTLE_ENDIAN)
+        val sizes = ByteArray(255)
+        val ident = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        var rate = 0
+        var serial = 0
+        var total = 0L
+        repeat(16_384) { page ->
+            input.readFully(header.array())
+            if (header.getInt(0) != 0x5367674f || header.get(4).toInt() != 0) return null
+            val segments = header.get(26).toInt() and 255
+            input.readFully(sizes, 0, segments)
+            var payload = 0
+            for (i in 0 until segments) payload += sizes[i].toInt() and 255
+            total += 27 + segments + payload
+            if (total > 128L * 1024 * 1024) return null
+            if (page == 0) {
+                if (payload < 16) return null
+                input.readFully(ident.array())
+                if (ident.get(0).toInt() != 1 || String(ident.array(), 1, 6, Charsets.US_ASCII) != "vorbis") return null
+                payload -= 16
+                serial = header.getInt(14)
+                rate = ident.getInt(12)
+                if (rate <= 0) return null
+            }
+            if (header.getInt(14) != serial) return null
+            if (header.get(5).toInt() and 4 != 0) {
+                return (header.getLong(6).toFloat() / rate).takeIf { it > 0f }
+            }
+            if (input.skipBytes(payload) != payload) return null
+        }
+        null
+    }
+}.getOrNull()

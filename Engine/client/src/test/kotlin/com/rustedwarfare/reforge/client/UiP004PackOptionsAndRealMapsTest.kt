@@ -302,11 +302,10 @@ class UiP004PackOptionsAndRealMapsTest {
         }
 
         // 2. When local Steam Rusted Warfare is present on developer workstation, verify ALL 48 official skirmish `.tmx` maps!
-        val steamOrig = sequenceOf(
-            Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare"),
-            Path.of("C:/Program Files (x86)/Steam/steamapps/common/Rusted Warfare"),
-            Path.of("D:/SteamLibrary/steamapps/common/Rusted Warfare"),
-        ).firstOrNull { Files.isDirectory(it.resolve("assets/maps/skirmish")) }
+        val steamOrig = sequenceOf("RWRE_STEAM_ORIGINAL", "RWRE_SEA_ORIGINAL")
+            .mapNotNull { System.getenv(it)?.trim()?.takeIf(String::isNotEmpty) }
+            .firstOrNull()?.let { Path.of(it).toAbsolutePath().normalize() }
+            ?: PackSettingsController.discoverLocalSteamRustedWarfareDir()
         if (steamOrig != null) {
             val steamEntries = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = steamOrig, userMapsDirectory = null)
             assertTrue(steamEntries.size >= 40, "Expected official Steam skirmish maps, found ${steamEntries.size}")

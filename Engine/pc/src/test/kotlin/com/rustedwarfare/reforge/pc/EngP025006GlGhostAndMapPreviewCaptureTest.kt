@@ -148,7 +148,7 @@ class EngP025006GlGhostAndMapPreviewCaptureTest {
 
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
-                val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+                val steamRoot = steamOriginalTestRoot()
                 val shoreTmx = steamRoot.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")
                 val coldTmx = steamRoot.resolve("assets/maps/skirmish/[p2]Two_cold_sides (2p).tmx")
                 val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) &&

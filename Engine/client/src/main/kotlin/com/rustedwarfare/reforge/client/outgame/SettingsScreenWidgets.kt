@@ -171,10 +171,7 @@ internal class OutGameSlider(
  * Interior pane and About-document modal renderer extracted from [SettingsScreen].
  */
 internal object SettingsScreenRenderer {
-    fun aboutRowHeight(available: Float) = ((available - 122f) / 6f).coerceIn(26f, 46f)
-
     fun drawPanelInterior(
-        environment: BootstrapScreen.Environment,
         batch: Batch,
         skin: Skin,
         theme: UiTheme,
@@ -226,142 +223,7 @@ internal object SettingsScreenRenderer {
                 rowFont.color = prev
                 rowTopY = rowBottomY
             }
-        } else if (currentCategory == SettingsCategory.ABOUT) {
-            drawAboutPaneContent(
-                environment = environment,
-                batch = batch,
-                white = white,
-                theme = theme,
-                fontsProvider = fontsProvider,
-                fallbackFontProvider = fallbackFontProvider,
-                glyphLayout = glyphLayout,
-                rightStartX = rightStartX,
-                oy = oy,
-                paneHeaderBottomY = paneHeaderBottomY,
-                mainInnerW = mainInnerW,
-                parentAlpha = parentAlpha,
-            )
         }
-
-        batch.packedColor = saved
-    }
-
-    private fun drawAboutPaneContent(
-        environment: BootstrapScreen.Environment,
-        batch: Batch,
-        white: com.badlogic.gdx.graphics.g2d.TextureRegion,
-        theme: UiTheme,
-        fontsProvider: () -> UiFontSet?,
-        fallbackFontProvider: () -> BitmapFont,
-        glyphLayout: GlyphLayout,
-        rightStartX: Float,
-        oy: Float,
-        paneHeaderBottomY: Float,
-        mainInnerW: Float,
-        parentAlpha: Float,
-    ) {
-        val kvH = aboutRowHeight(paneHeaderBottomY)
-        val bodyFont = fontsProvider()?.body ?: fallbackFontProvider()
-        val monoFont = fontsProvider()?.creditsMono ?: fontsProvider()?.countMono ?: bodyFont
-        val prevB = bodyFont.color.cpy()
-        bodyFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-
-        val r1Bottom = oy + paneHeaderBottomY - kvH
-        OutGameDraw.fillRect(batch, white, rightStartX, r1Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-        val verLbl = UiStrings.get("settings.about.version")
-        glyphLayout.setText(bodyFont, verLbl)
-        bodyFont.draw(batch, verLbl, rightStartX, r1Bottom + (kvH + glyphLayout.height) * 0.5f)
-
-        val prevM = monoFont.color.cpy()
-        val strong = theme.outGame.textStrong
-        monoFont.setColor(strong.r, strong.g, strong.b, strong.a * parentAlpha)
-        glyphLayout.setText(monoFont, ReforgeVersion.DISPLAY_VERSION)
-        monoFont.draw(batch, ReforgeVersion.DISPLAY_VERSION, rightStartX + mainInnerW - glyphLayout.width, r1Bottom + (kvH + glyphLayout.height) * 0.5f)
-        monoFont.color = prevM
-
-        environment.rows().forEachIndexed { index, (label, value) ->
-            val y = r1Bottom - (index + 1) * kvH
-            OutGameDraw.fillRect(batch, white, rightStartX, y, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-            glyphLayout.setText(bodyFont, label)
-            bodyFont.draw(batch, label, rightStartX, y + (kvH + glyphLayout.height) * 0.5f)
-            val text = OutGameDraw.ellipsizeMiddle(bodyFont, value, mainInnerW - glyphLayout.width - 20f, glyphLayout)
-            glyphLayout.setText(bodyFont, text)
-            bodyFont.draw(batch, text, rightStartX + mainInnerW - glyphLayout.width, y + (kvH + glyphLayout.height) * 0.5f)
-        }
-        val r2Bottom = r1Bottom - kvH * 4f
-        OutGameDraw.fillRect(batch, white, rightStartX, r2Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-        val licLbl = UiStrings.get("settings.about.license")
-        glyphLayout.setText(bodyFont, licLbl)
-        bodyFont.draw(batch, licLbl, rightStartX, r2Bottom + (kvH + glyphLayout.height) * 0.5f)
-
-        val r3Bottom = r2Bottom - kvH
-        OutGameDraw.fillRect(batch, white, rightStartX, r3Bottom, mainInnerW, 1f, theme.colors.hair, parentAlpha)
-        val tpLbl = UiStrings.get("settings.about.thirdParty")
-        glyphLayout.setText(bodyFont, tpLbl)
-        bodyFont.draw(batch, tpLbl, rightStartX, r3Bottom + (kvH + glyphLayout.height) * 0.5f)
-        bodyFont.color = prevB
-
-        val boxTopY = r3Bottom - 16f
-        val boxH = 98f
-        val boxY = boxTopY - boxH
-        OutGameDraw.fillRect(batch, white, rightStartX, boxY, mainInnerW, boxH, theme.colors.well, parentAlpha)
-        OutGameDraw.strokeRect(batch, white, rightStartX, boxY, mainInnerW, boxH, 1f, theme.colors.line, parentAlpha)
-
-        val boldFont = fontsProvider()?.command ?: bodyFont
-        val prevBold = boldFont.color.cpy()
-        boldFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-        boldFont.draw(batch, UiStrings.get("settings.about.unofficialTitle"), rightStartX + 14f, boxY + boxH - 16f)
-        boldFont.color = prevBold
-
-        val prevDim = bodyFont.color.cpy()
-        bodyFont.setColor(theme.colors.dim.r, theme.colors.dim.g, theme.colors.dim.b, theme.colors.dim.a * parentAlpha)
-        val lines = OutGameDraw.wrapTextCjk(bodyFont, UiStrings.get("settings.about.unofficialBody"), mainInnerW - 28f, glyphLayout)
-        lines.take(3).forEachIndexed { idx, line ->
-            bodyFont.draw(batch, line, rightStartX + 14f, boxY + boxH - 42f - idx * 21f)
-        }
-        bodyFont.color = prevDim
-    }
-
-    fun drawAboutDocModal(
-        batch: Batch,
-        skin: Skin,
-        theme: UiTheme,
-        fontsProvider: () -> UiFontSet?,
-        fallbackFontProvider: () -> BitmapFont,
-        glyphLayout: GlyphLayout,
-        titleKey: String,
-        bodyKey: String,
-        width: Float,
-        height: Float,
-        parentAlpha: Float,
-    ) {
-        val saved = batch.packedColor
-        val white = skin.getRegion("white")
-
-        OutGameDraw.fillRect(batch, white, 0f, 0f, width, height, theme.outGame.modalScrim, parentAlpha)
-        val mw = min(560f, width - 64f)
-        val mh = 220f
-        val mx = ((width - mw) * 0.5f).roundToInt().toFloat()
-        val my = ((height - mh) * 0.5f).roundToInt().toFloat()
-        OutGameDraw.fillRect(batch, white, mx, my, mw, mh, theme.colors.solid, parentAlpha)
-        OutGameDraw.fillRect(batch, white, mx + 1f, my + mh - 42f, mw - 2f, 41f, theme.outGame.railSolid, parentAlpha)
-        OutGameDraw.fillRect(batch, white, mx + 1f, my + mh - 42f, mw - 2f, 1f, theme.colors.line, parentAlpha)
-        OutGameDraw.strokeRect(batch, white, mx, my, mw, mh, 1f, theme.colors.line, parentAlpha)
-
-        val hdFont = fontsProvider()?.sectionTitle ?: fallbackFontProvider()
-        val prevHd = hdFont.color.cpy()
-        hdFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
-        hdFont.draw(batch, UiStrings.get(titleKey), mx + 20f, my + mh - 14f)
-        hdFont.color = prevHd
-
-        val bodyFont = fontsProvider()?.body ?: fallbackFontProvider()
-        val prevB = bodyFont.color.cpy()
-        bodyFont.setColor(theme.colors.text.r, theme.colors.text.g, theme.colors.text.b, theme.colors.text.a * parentAlpha)
-        val lines = OutGameDraw.wrapTextCjk(bodyFont, UiStrings.get(bodyKey), mw - 40f, glyphLayout)
-        lines.take(4).forEachIndexed { idx, line ->
-            bodyFont.draw(batch, line, mx + 20f, my + mh - 64f - idx * 22f)
-        }
-        bodyFont.color = prevB
 
         batch.packedColor = saved
     }

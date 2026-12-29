@@ -12,7 +12,7 @@ class MaintenanceTransactionTest {
         val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("maintenance-defense/maintenance") }
         ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
-                ".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input")))
+                "SimulationTest/public/inputs/maintenance-defense/maintenance")))
         val spawns = listOf(UnitSpawn("a-worker", "p1", "builder", Position(120.0, 170.0), 90.0),
             UnitSpawn("b-worker", "p1", "builder", Position(120.0, 210.0), 90.0),
             UnitSpawn("c-worker", "p1", "builder", Position(380.0, 170.0), 90.0),
@@ -114,7 +114,7 @@ class MaintenanceTransactionTest {
         val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("maintenance-defense/maintenance") }
         ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
             .first { Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
-                ".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-005/20261029-implementation-01/input")))
+                "SimulationTest/public/inputs/maintenance-defense/maintenance")))
         val spawns = listOf(UnitSpawn("a-worker", "p1", "builder", Position(120.0, 170.0), 90.0),
             UnitSpawn("m-target", "p1", "landFactory", Position(190.0, 170.0), 0.0),
             UnitSpawn("z-factory", "p1", "landFactory", Position(450.0, 170.0), 0.0))

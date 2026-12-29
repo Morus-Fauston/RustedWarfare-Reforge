@@ -190,7 +190,7 @@ class EngP027005GlThreeTierWireframeVisualCaptureTest {
 
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
-                val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+                val steamRoot = steamOriginalTestRoot()
                 val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar"))
                 val repoRoot = sequenceOf(Path.of(""), Path.of(".."), Path.of("../.."))
                     .map { it.toAbsolutePath().normalize() }

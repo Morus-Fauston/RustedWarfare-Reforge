@@ -22,11 +22,7 @@ goto :parse_args
 :after_args
 set "ORIG_ARG="
 if "%FORCE_PUBLIC%"=="0" (
-  if defined REFORGE_ORIGINAL_ASSETS call :try_dir "%REFORGE_ORIGINAL_ASSETS%"
-  call :try_dir "%ProgramFiles(x86)%\Steam\steamapps\common\Rusted Warfare"
-  call :try_dir "%ProgramFiles%\Steam\steamapps\common\Rusted Warfare"
-  call :try_dir "D:\SteamLibrary\steamapps\common\Rusted Warfare"
-  call :try_dir "E:\SteamLibrary\steamapps\common\Rusted Warfare"
+  for /f "usebackq delims=" %%I in (`python -B "%SCRIPT_DIR%generate_showcase_html.py" --print-original-dir`) do call :try_dir "%%I"
 )
 
 echo [RustedWarfare-Reforge] Repo: %TARGET_REPO%

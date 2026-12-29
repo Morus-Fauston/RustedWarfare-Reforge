@@ -3,7 +3,14 @@ package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
-internal val uiStringTableEn: Map<String, String> = mapOf(
+internal val uiStringTableEn: Map<String, String> = aboutEn + encyclopediaEn + mapOf(
+    "recovery.title" to "Safe recovery mode",
+    "recovery.detail" to "Pack loading was interrupted. Only the built-in core is active.",
+    "recovery.hint" to "Selections kept. Disable suspect packs, then run a full reload.",
+    "recovery.list" to "Last attempted packs",
+    "recovery.open" to "Review content packs",
+    "recovery.close" to "Got it",
+    "recovery.empty" to "Pack list unavailable",
     "mission.defaultWaves" to "survivalWaves default waves are unsupported. Choose a map with explicit spawns.",
     "mission.firstSeat" to "Select seat 1 for the local player on a mission map.",
     "maps.all" to "All",
@@ -280,7 +287,7 @@ internal val uiStringTableEn: Map<String, String> = mapOf(
     "settings.about.license" to "Open-Source License",
     "settings.about.licenseBody" to "Self-owned source code and tools in this repository are distributed under the root LICENSE terms; copyrighted assets from original game installations are never redistributed.",
     "settings.about.thirdParty" to "Third-Party Notices",
-    "settings.about.thirdPartyBody" to "Powered by LibGDX / LWJGL3 (Apache-2.0) and Hjson (MIT). UI typography uses Noto Sans SC and JetBrains Mono (SIL Open Font License 1.1). Built-in placeholder sprites and synthesized WAVs are 100% self-owned.",
+    "settings.about.thirdPartyBody" to "See the catalog for component, font and sample licenses, versions and credits.",
     "settings.about.unofficialTitle" to "Unofficial Project Notice",
     "settings.about.unofficialBody" to "RustedWarfare-Reforge is an independent community rewrite inspired by Rusted Warfare, with no official affiliation or endorsement from Corroding Games.",
     "settings.packs.dirPathFormat" to "Folder: {PATH}",

@@ -95,6 +95,6 @@ class ConstructionReuseBoundaryTest {
     private fun UnitObservation.definitionFamily() = typeId.startsWith("extractor")
     private fun base(): Scenario {
         val repo = System.getProperty("repo.root")?.let { Path.of(it) } ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        return ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/queue") } ?: repo.resolve(".scratch/开发票据/引擎重写/P006-建造经济与原版操作/evidence/ENG-P006-006/20261029-implementation-01/input")))
+        return ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/queue") } ?: repo.resolve("SimulationTest/public/inputs/build-economy/queue")))
     }
 }

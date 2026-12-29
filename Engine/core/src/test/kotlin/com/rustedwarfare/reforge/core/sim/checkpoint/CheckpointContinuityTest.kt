@@ -2,6 +2,7 @@ package com.rustedwarfare.reforge.core.sim.checkpoint
 
 import com.rustedwarfare.reforge.core.ai.*
 import com.rustedwarfare.reforge.core.content.MovementType
+import com.rustedwarfare.reforge.core.navigation.FlowDirCodec
 import com.rustedwarfare.reforge.core.navigation.ChunkedField
 import com.rustedwarfare.reforge.core.navigation.ChunkedFlowFieldAdapter
 import com.rustedwarfare.reforge.core.navigation.PlanningTerrain
@@ -181,10 +182,9 @@ class CheckpointContinuityTest {
             field.liveHeap.cells[100] = 42
             field.ensureShadowBuffers()
             field.shadowCost[3] = 15.5f
-            field.shadowDirX[3] = -0.0f
-            field.shadowDirY[3] = 1f
+            field.shadowCost.putPacked(3, FlowDirCodec.encode(-0f, 1f))
             field.pushShadowHeap(3, 15.5f)
-            field.reusedMask = BooleanArray(w * h) { it == 7 }
+            field.reusedMask[7] = true
             if (column == 2) {
                 field.shadowActive = true
                 field.hasReusedMask = true
@@ -205,8 +205,8 @@ class CheckpointContinuityTest {
                 val (idle, active) = copy.currentStepState.flowFields.fields.values.toList().takeLast(2)
                 assertFalse(idle.shadowActive)
                 assertNull(idle.shadowHeap)
-                assertTrue(idle.shadowCost.isEmpty() && idle.shadowDirX.isEmpty() && idle.shadowDirY.isEmpty())
-                assertTrue(idle.reusedMask.isEmpty() && idle.congestionPenalty.all { it == 0.toShort() })
+                assertTrue(idle.shadowCost.isEmpty() && idle.shadowCost.pages.all { it == null })
+                assertTrue(idle.cost.pages.all { it?.reusedBits == null } && idle.congestionPenalty.toList().all { it == 0.toShort() })
                 assertEquals(0, idle.activeCongestionCount)
                 assertTrue(active.hasReusedMask && active.reusedMask[7])
                 assertEquals(7.toShort(), active.congestionPenalty[5])
@@ -219,8 +219,8 @@ class CheckpointContinuityTest {
                 assertTrue(active.shadowActive)
                 assertEquals(15.5f, active.peekShadowHeapKey())
                 assertEquals(15.5f, active.shadowCost[3])
-                assertEquals((-0.0f).toRawBits(), active.shadowDirX[3].toRawBits())
-                assertEquals(1f, active.shadowDirY[3])
+                assertEquals(0f.toRawBits(), active.shadowCost.x[3].toRawBits())
+                assertEquals(1f, active.shadowCost.y[3])
                 assertRoutes(routes(live), routes(copy), "restored field")
                 for (ctx in listOf(live, copy)) ctx.enableStepDiagnostics(ctx.world)
                 for (step in 181L..212) {

@@ -274,7 +274,7 @@
         "Linux"
       ],
       "documentation": "SimulationTest/README.md",
-      "boundary": "PathPerfBatchMain uses p002.dev.path-planning.v3 and the private TestLab/contracts/P002-perf/PR.development.center.v3.json contract for development-only fixed geometry",
+      "boundary": "PathPerfBatchMain uses p002.dev.path-planning.v3 and the private PR.development.center.v3.json contract for development-only fixed geometry",
       "commandTemplate": [
         "java",
         "-cp",
@@ -326,7 +326,7 @@
         "Windows"
       ],
       "documentation": "SimulationTest/public/README.md",
-      "boundary": "Private JVM control classes that retain private TestLab/.scratch/original inputs, helpers, standards, or optional legacy assumptions; whole classes run with all original assertions",
+      "boundary": "Private JVM control classes that retain private test or original inputs, helpers, standards, or optional legacy assumptions; whole classes run with all original assertions",
       "classes": {
         "pc": [
           "com.rustedwarfare.reforge.pc.JsonlEvidenceTest"

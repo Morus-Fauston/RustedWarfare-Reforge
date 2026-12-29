@@ -14,6 +14,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,6 @@ from typing import Any
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_STEAM_RW = Path(r"E:\SteamLibrary\steamapps\common\Rusted Warfare")
 DEFAULT_MAP_REL = Path("assets") / "maps" / "skirmish" / "[z;p10]Many Islands Large (10p).tmx"
 
 # LibGDX Input.Keys constants
@@ -257,7 +257,13 @@ def run_stress(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     summary_path = out_dir / "hotspot-summary.json"
 
-    map_path = Path(args.map).resolve() if args.map else (DEFAULT_STEAM_RW / DEFAULT_MAP_REL)
+    original_assets = Path(args.original_assets).resolve() if args.original_assets else None
+    if original_assets is None and (not args.map or not args.placeholder_visuals):
+        locator = runpy.run_path(str(REPO_ROOT / "Decompile/tools/generate_showcase_html.py"))
+        original_assets = locator["detect_original_assets_dir"]()
+    if not args.map and original_assets is None:
+        raise RuntimeError("No Steam installation found. Provide --map or --original-assets.")
+    map_path = Path(args.map).resolve() if args.map else (original_assets / DEFAULT_MAP_REL)
     if not map_path.is_file():
         raise RuntimeError(f"Skirmish map not found: {map_path}")
 
@@ -276,8 +282,7 @@ def run_stress(args: argparse.Namespace) -> int:
     if args.ai_seats is not None and not (min_ai_seats <= int(args.ai_seats) <= max_ai_seats):
         raise ValueError(f"--ai-seats must be between {min_ai_seats} and {max_ai_seats}, got {args.ai_seats}")
 
-    original_assets = Path(args.original_assets).resolve() if args.original_assets else DEFAULT_STEAM_RW
-    use_original = original_assets.is_dir() and not args.placeholder_visuals
+    use_original = original_assets is not None and original_assets.is_dir() and not args.placeholder_visuals
 
     hwnd_before = foreground_hwnd()
     java_exe = resolve_java_executable()

@@ -12,8 +12,8 @@ import kotlin.test.assertTrue
 class FactoryContentLoadTest {
     private data class BadFactoryValue(val from: String, val to: String, val field: String, val code: ContentErrorCode)
     private fun factoryPath(): Path = System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/production/units/landFactory.properties") }
-        ?: inputs().parent.parent.parent.resolve(
-        ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-002/20261025-e-input-01/input/units/landFactory.properties",
+        ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
+        "SimulationTest/public/inputs/production-combat/production/units/landFactory.properties",
     )
 
     @Test
@@ -41,7 +41,7 @@ class FactoryContentLoadTest {
         assertTrue("price" !in tank.retainedUnconsumed && "buildSpeed" !in tank.retainedUnconsumed)
         assertEquals(210.0, tank.maximumHealth)
         assertEquals(DirectHitTargetKind.ORDINARY, tank.directHitTargetKind)
-        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadUnitVariant(unitPath())).value
+        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadUnitVariant(weaponlessFixturePath())).value
         assertNull(legacy.maximumHealth)
         assertNull(legacy.build)
         assertNull(legacy.building)

@@ -6,8 +6,6 @@ import hashlib
 import json
 import re
 
-MIGRATION = 'Docs/迁移与记录/2026-10-17-完整报告实际迁移.files.json'
-REPAIRS = 'Docs/迁移与记录/2026-10-17-DEC报告修复.files.json'
 START = '<!-- DEC-MAINTENANCE-START -->'
 END = '<!-- DEC-MAINTENANCE-END -->'
 
@@ -27,8 +25,12 @@ def load(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
-def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
+def verify(root, migration_name, repairs_name, report_dir='archive/reports', ticket_dir='archive/tickets'):
     root = root.resolve()
+    reports = inside(root, report_dir)
+    tickets = inside(root, ticket_dir)
+    report_prefix = reports.relative_to(root).as_posix() + '/DEC-'
+    ticket_prefix = tickets.relative_to(root).as_posix() + '/'
     migration = load(inside(root, migration_name))
     repairs = load(inside(root, repairs_name)) if repairs_name else {'reports': []}
     report_updates = {row['path']: row for row in repairs.get('reports', [])}
@@ -48,7 +50,7 @@ def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
             return inside(root, references[path]['originalBytes'])
         return path
 
-    dec_rows = [row for row in migration['files'] if row['new'].startswith('Docs/Research-DEC/DEC-')]
+    dec_rows = [row for row in migration['files'] if row['new'].startswith(report_prefix)]
     check(bool(dec_rows), 'empty-dec-report-inventory', migration_name)
     for row in dec_rows:
         counts['reports'] += 1
@@ -75,7 +77,7 @@ def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
     # 迁移基线也固定了旧 manifest/CSV/脚本，防止被修改的清单自证通过。
     counts['baselineFiles'] = 0
     for row in migration.get('protected', []):
-        if not row['path'].startswith('.scratch/开发票据/独立反编译/'):
+        if not row['path'].startswith(ticket_prefix):
             continue
         counts['baselineFiles'] += 1
         path = inside(root, row['path'])
@@ -83,6 +85,9 @@ def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
         check(saved.is_file() and digest(saved) == row['sha256'].lower(), 'baseline-file-identity', path)
         if path in references:
             check(path.is_file() and digest(path) == references[path]['afterSha256'].lower(), 'baseline-current-reference', path)
+
+    if migration.get('protected'):
+        check(counts['baselineFiles'] > 0, 'empty-ticket-inventory', ticket_dir)
 
     batches = {inside(root, row['old']).parent for row in dec_rows}
     for batch in sorted(batches):
@@ -119,7 +124,7 @@ def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
                     lines = path.read_text(encoding='utf-8-sig').splitlines()
                     check(1 <= int(location[1]) <= int(location[2]) <= len(lines), 'method-range', path)
 
-    for path in sorted((root / 'Docs/Research-DEC').glob('*.md')):
+    for path in sorted(reports.glob('*.md')):
         for match in re.finditer(r'\]\((?:<([^>\n]+)>|([^\n)]+))\)', path.read_text(encoding='utf-8-sig')):
             url = match[1] or match[2]
             if re.match(r'^(https?:|mailto:|#)', url):
@@ -138,9 +143,13 @@ def verify(root, migration_name=MIGRATION, repairs_name=REPAIRS):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument('--migration', required=True)
+    parser.add_argument('--repairs', required=True)
+    parser.add_argument('--report-dir', default='archive/reports')
+    parser.add_argument('--ticket-dir', default='archive/tickets')
     args = parser.parse_args()
     try:
-        result = verify(args.root)
+        result = verify(args.root, args.migration, args.repairs, args.report_dir, args.ticket_dir)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result = {'passed': False, 'errors': [{'kind': 'verification-error', 'detail': str(exc)}]}
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -317,7 +317,7 @@ class EngP032006GlFinalVisualGateTest {
         val winH = 720
         val root = repoRoot()
         val coreRoot = root.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar"))
         val savedLang = UiStrings.currentLanguage
         try {

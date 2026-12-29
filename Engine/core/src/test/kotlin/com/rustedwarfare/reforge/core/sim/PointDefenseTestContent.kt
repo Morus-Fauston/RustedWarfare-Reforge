@@ -10,8 +10,8 @@ import kotlin.test.assertIs
 internal object PointDefenseTestContent {
     fun native(): UnitDefinition {
         val root = System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/defense") }
-            ?: Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent.resolve(
-            ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-005/20261026-e-defense-input-01/input")
+            ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
+            "SimulationTest/public/inputs/production-combat/defense")
         return assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadLegacyUnit("point-defense", root.resolve("units/laserDefence.properties"))).value
     }
 

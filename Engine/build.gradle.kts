@@ -226,3 +226,42 @@ tasks.register("verifyRuntimePurity") {
     dependsOn(runtimeChecks)
     dependsOn(":core:testFixturesJar", ":client:testFixturesJar")
 }
+
+// Capture actual selected coordinates (including transitives) for the packaged notice guard.
+val licenseSnapshots = mapOf(
+    "pc" to listOf("runtimeClasspath"),
+    "android" to listOf("debugRuntimeClasspath", "releaseRuntimeClasspath", "gdxAndroidNatives"),
+).map { (module, names) ->
+    val target = project(":$module")
+    val snapshot = target.layout.buildDirectory.file("reports/runtime-licenses.txt")
+    val task = target.tasks.register("snapshotRuntimeLicenses") {
+        group = "verification"
+        outputs.file(snapshot)
+        outputs.upToDateWhen { false }
+        doLast {
+            val rows = sortedSetOf<String>()
+            for (name in names) {
+                val graph = target.configurations.getByName(name).incoming.resolutionResult
+                val unresolved = graph.allDependencies.filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+                check(unresolved.isEmpty()) { "$module:$name unresolved: $unresolved" }
+                for (component in graph.allComponents) {
+                    val id = component.id
+                    if (id is org.gradle.api.artifacts.component.ProjectComponentIdentifier) continue
+                    check(id is org.gradle.api.artifacts.component.ModuleComponentIdentifier) { "Unregistered runtime $id" }
+                    rows += "$module:$name ${id.group}:${id.module}:${id.version}"
+                }
+            }
+            val file = snapshot.get().asFile
+            file.parentFile.mkdirs()
+            file.writeText(rows.joinToString("\n", postfix = "\n"))
+        }
+    }
+    task to snapshot
+}
+project(":pc").tasks.withType<Test>().configureEach {
+    licenseSnapshots.forEach { (task, snapshot) ->
+        dependsOn(task)
+        inputs.file(snapshot)
+    }
+    systemProperty("reforge.runtimeSnapshot", licenseSnapshots.joinToString(File.pathSeparator) { it.second.get().asFile.absolutePath })
+}

@@ -76,6 +76,10 @@ internal class SettingsScreen(
         if (touchControlsProvider()) DeviceFormFactor.PHONE else DeviceFormFactor.DESKTOP
     },
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
+    mobile: Boolean = false,
+    credits: () -> List<ResolvedBgmTrack> = { emptyList() },
+    copySummary: () -> Boolean = { false },
+    openDirectory: () -> Boolean = { false },
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Group(), AutoCloseable {
     private val glyphLayout = GlyphLayout()
@@ -90,12 +94,18 @@ internal class SettingsScreen(
             contentPackManager.inMatchMode = value
             packOptionsModal.inMatchMode = value
             openFolderButton.enabled = !value
+            encyclopedia.isVisible = currentCategory == SettingsCategory.CONTENT_PACKS && !value
         }
 
     private var committedScaleBaseline: Float = settingsStore.effective.uiScaleMultiplier
     private var folderFeedbackNotice: String? = null
     private var aboutDocModalTitleKey: String? = null
-    private var aboutDocModalBodyKey: String? = null
+
+    var onEncyclopedia: () -> Unit = {}
+    private val encyclopedia = OutGameButton(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, { book("title") },
+        OutGameButton.Variant.PRIMARY, soundSink = soundSink, onClick = { onEncyclopedia() },
+    )
 
     val topBar = SubPageTopBar(
         skin = skin,
@@ -144,6 +154,7 @@ internal class SettingsScreen(
     )
 
     // Exposed section controls (delegated to sectionControls to keep stable public API).
+    val languageDropdown get() = sectionControls.languageDropdown
     val languageSegmented: SegmentedControl<UiLanguage> get() = sectionControls.languageSegmented
     val masterVolumeSlider: OutGameSlider get() = sectionControls.masterVolumeSlider
     val sfxVolumeSlider: OutGameSlider get() = sectionControls.sfxVolumeSlider
@@ -346,13 +357,16 @@ internal class SettingsScreen(
         soundSink = soundSink,
     )
 
-    // ABOUT buttons & viewer modal.
+    val about = AboutSettingsPanel(
+        skin, themeProvider, fontsProvider, fallbackFontProvider, environment, mobile, credits,
+        copySummary, openDirectory, ::openAboutDocModal, clockMillis, soundSink,
+    )
     val viewLicenseButton = OutGameButton(
         skin = skin,
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
-        labelProvider = { UiStrings.get("common.view") },
+        labelProvider = { UiStrings.get("about.project") },
         variant = OutGameButton.Variant.SECONDARY,
         soundSink = soundSink,
         clickSound = null,
@@ -364,11 +378,11 @@ internal class SettingsScreen(
         themeProvider = themeProvider,
         fontsProvider = fontsProvider,
         fallbackFontProvider = fallbackFontProvider,
-        labelProvider = { UiStrings.get("common.view") },
+        labelProvider = { UiStrings.get("about.text") },
         variant = OutGameButton.Variant.SECONDARY,
         soundSink = soundSink,
         clickSound = null,
-        onClick = { openAboutDocModal("settings.about.thirdParty", "settings.about.thirdPartyBody") },
+        onClick = { openAboutDocModal("settings.about.thirdParty", about.offset.toString()) },
     )
 
     val closeAboutDocButton = OutGameButton(
@@ -421,7 +435,6 @@ internal class SettingsScreen(
 
         override fun draw(batch: Batch, parentAlpha: Float) {
             SettingsScreenRenderer.drawPanelInterior(
-                environment = environment,
                 batch = batch,
                 skin = skin,
                 theme = themeProvider.currentTheme(),
@@ -444,33 +457,7 @@ internal class SettingsScreen(
         }
     }
 
-    private val aboutDocModalActor = object : Actor() {
-        init {
-            touchable = Touchable.enabled
-            addListener(object : InputListener() {
-                override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean =
-                    aboutDocModalTitleKey != null
-            })
-        }
-
-        override fun draw(batch: Batch, parentAlpha: Float) {
-            val tKey = aboutDocModalTitleKey ?: return
-            val bKey = aboutDocModalBodyKey ?: return
-            SettingsScreenRenderer.drawAboutDocModal(
-                batch = batch,
-                skin = skin,
-                theme = themeProvider.currentTheme(),
-                fontsProvider = fontsProvider,
-                fallbackFontProvider = fallbackFontProvider,
-                glyphLayout = glyphLayout,
-                titleKey = tKey,
-                bodyKey = bKey,
-                width = width,
-                height = height,
-                parentAlpha = parentAlpha,
-            )
-        }
-    }
+    private val aboutDocModalActor = about.viewer
 
     init {
         setTransform(false)
@@ -483,12 +470,16 @@ internal class SettingsScreen(
         panelShell.addActor(keyBindingsPanel)
         panelShell.addActor(resourcePackManager)
         panelShell.addActor(contentPackManager)
+        panelShell.addActor(about)
+        panelShell.addActor(about.copy)
+        panelShell.addActor(about.open)
         panelShell.addActor(viewLicenseButton)
         panelShell.addActor(viewThirdPartyButton)
 
         addActor(inMatchBackdropActor)
         addActor(panelShell)
         addActor(topBar)
+        addActor(encyclopedia)
         addActor(aboutDocModalActor)
         addActor(closeAboutDocButton)
         addActor(packOptionsModal)
@@ -547,12 +538,12 @@ internal class SettingsScreen(
     private fun openAboutDocModal(titleKey: String, bodyKey: String) {
         val wasOpen = aboutDocModalTitleKey != null
         aboutDocModalTitleKey = titleKey
-        aboutDocModalBodyKey = bodyKey
+        aboutDocModalActor.prepare(titleKey, bodyKey)
         aboutDocModalActor.isVisible = true
         closeAboutDocButton.isVisible = true
         appShell.openModal("settings-about-doc") {
             aboutDocModalTitleKey = null
-            aboutDocModalBodyKey = null
+            stage?.scrollFocus = null
             aboutDocModalActor.isVisible = false
             closeAboutDocButton.isVisible = false
         }
@@ -590,7 +581,9 @@ internal class SettingsScreen(
         openFolderButton.isVisible = false
         keyBindingsPanel.isVisible = false
         resourcePackManager.isVisible = false
+        encyclopedia.isVisible = currentCategory == SettingsCategory.CONTENT_PACKS && !inMatchMode
         contentPackManager.isVisible = false
+        about.display(currentCategory == SettingsCategory.ABOUT)
         viewLicenseButton.isVisible = false
         viewThirdPartyButton.isVisible = false
         currentRowSpecs.clear()
@@ -629,17 +622,14 @@ internal class SettingsScreen(
         inMatchBackdropActor.setBounds(0f, 0f, stageWidth, stageHeight)
 
         topBar.updateBounds(stageWidth, stageHeight)
+        encyclopedia.setBounds(topBar.x + topBar.backButtonActor.width + 10f, topBar.y + 2f, 192f, 32f)
         panelShell.updateShellBounds(stageWidth, stageHeight)
         packOptionsModal.updateModalBounds(stageWidth, stageHeight)
         uiScaleModal.updateModalBounds(stageWidth, stageHeight)
 
         aboutDocModalActor.setBounds(0f, 0f, stageWidth, stageHeight)
         if (aboutDocModalTitleKey != null) {
-            val mw = min(560f, stageWidth - 64f)
-            val mh = 220f
-            val mx = ((stageWidth - mw) * 0.5f).roundToInt().toFloat()
-            val my = ((stageHeight - mh) * 0.5f).roundToInt().toFloat()
-            closeAboutDocButton.setBounds(mx + mw - 112f, my + 16f, 92f, 34f)
+            aboutDocModalActor.arrange(closeAboutDocButton)
         }
 
         val shW = panelShell.width
@@ -696,13 +686,7 @@ internal class SettingsScreen(
             }
         } else if (currentCategory == SettingsCategory.ABOUT) {
             benchmarkButton.setBounds(rightStartX + mainInnerW - 204f, paneHeaderBottomY + 8f, 204f, 32f)
-            val kvH = SettingsScreenRenderer.aboutRowHeight(paneHeaderBottomY)
-            val btnW = 72f
-            val btnH = min(30f, kvH - 2f)
-            val r2Bottom = paneHeaderBottomY - kvH * 5f
-            val r3Bottom = paneHeaderBottomY - kvH * 6f
-            viewLicenseButton.setBounds(rightStartX + mainInnerW - btnW, r2Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
-            viewThirdPartyButton.setBounds(rightStartX + mainInnerW - btnW, r3Bottom + (kvH - btnH) * 0.5f, btnW, btnH)
+            about.arrange(rightStartX, paneHeaderBottomY, mainInnerW, viewLicenseButton, viewThirdPartyButton)
         }
     }
 
@@ -719,6 +703,7 @@ internal class SettingsScreen(
         }
         val out = ArrayList<DrawnAction>(36)
         out += topBar.drawnBackAction()
+        if (encyclopedia.isVisible) out += DrawnAction("settings-encyclopedia", encyclopedia, book("title"), enabled = true)
         for (nav in navActors) {
             out += DrawnAction(nav.category.navActionId, nav, nav.category.localizedLabel(), enabled = true)
         }
@@ -742,9 +727,11 @@ internal class SettingsScreen(
                 out += contentPackManager.drawnActions()
             }
             SettingsCategory.ABOUT -> {
+                out += DrawnAction("settings-copy-diagnostics", about.copy, about.copy.labelProvider(), enabled = true)
+                if (about.open.isVisible) out += DrawnAction("settings-open-logs", about.open, about.open.labelProvider(), enabled = true)
                 if (benchmarkButton.isVisible) out += DrawnAction("settings-benchmark", benchmarkButton, benchmarkButton.labelProvider(), enabled = true)
-                out += DrawnAction("settings-view-license", viewLicenseButton, UiStrings.get("common.view"), enabled = true)
-                out += DrawnAction("settings-view-third-party", viewThirdPartyButton, UiStrings.get("common.view"), enabled = true)
+                out += DrawnAction("settings-view-license", viewLicenseButton, viewLicenseButton.labelProvider(), enabled = true)
+                out += DrawnAction("settings-view-third-party", viewThirdPartyButton, viewThirdPartyButton.labelProvider(), enabled = true)
             }
         }
         return out

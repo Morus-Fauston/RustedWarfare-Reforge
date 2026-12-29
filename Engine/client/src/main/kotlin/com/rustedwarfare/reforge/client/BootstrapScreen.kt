@@ -33,7 +33,7 @@ import com.rustedwarfare.reforge.client.session.*
  * asynchronous match launch ([MatchLaunchCoordinator]), and the in-game host ([InGameMatchScreen]).
  */
 class BootstrapScreen(
-    private val initialRoot: Path = Paths.get("TestLab/local/P001-移动沙盒输入"),
+    private val initialRoot: Path = Paths.get("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入"),
     private val evidence: ClientEvidence = ClientEvidence.NONE,
     private val touchControls: Boolean = false,
     private val visualSettings: VisualAssetSettings? = null,
@@ -138,6 +138,11 @@ class BootstrapScreen(
     )
     fun receiveExternalFile(open: () -> ExternalDocument) = imports.enqueue(open)
 
+    internal val encyclopedia = UnitEncyclopediaScreen(this)
+    internal val safeRecovery = SafeRecoveryModal(this)
+    internal val offline = OfflineDiagnostics(this)
+    var openLogDirectory: ((Path) -> Unit)? = null
+    fun logException(error: Throwable) = offline.failure(error)
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
@@ -328,7 +333,10 @@ class BootstrapScreen(
             )
             refreshBgmCatalog(force = true)
         },
-        onResetContentQualification = { launchCoordinator.resetContentQualification() },
+        onResetContentQualification = {
+            offline.stackPublished()
+            launchCoordinator.resetContentQualification()
+        },
         onClearLoadErrorAndRefreshHud = {
             launchCoordinator.loadError = null
             refreshBgmCatalog()
@@ -362,6 +370,7 @@ class BootstrapScreen(
         inGameScreen.deploymentReceipt(sequence)
 
     override fun create() {
+        offline.start()
         evidenceAndAutomation.createPresentation()
         refreshBgmCatalog(force = true)
         updateHud()
@@ -395,6 +404,7 @@ class BootstrapScreen(
         val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
         val content = packState.composition
         if (!force && sig == lastBgmCatalogSignature && content === lastMusicContent) return
+        offline.event("resources=$mergedEnabled content=${content?.packages?.map { it.id } ?: listOf("reforge:core")}")
         lastMusicContent = content
         lastBgmCatalogSignature = sig
         val base = ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap)
@@ -442,9 +452,15 @@ class BootstrapScreen(
     }
 
     fun setLanguage(language: UiLanguage, persist: Boolean = true) {
+        if (persist) userSettingsStore?.update { it.copy(language = language, externalLanguageCode = null) }
+        val hadPack = UiStrings.activePack != null
         UiStrings.currentLanguage = language
-        if (persist) {
-            userSettingsStore?.update { it.copy(language = language) }
+        refreshLanguage(hadPack)
+    }
+
+    internal fun refreshLanguage(rebuild: Boolean = true) {
+        if (rebuild && presentationReady) {
+            themeController.rebuildFontsForScale(uiMetrics.scale, stage, skin, collectFontPreloadStrings())
         }
         outGameShell.invalidate()
         if (presentationReady) updateHud()
@@ -630,6 +646,7 @@ class BootstrapScreen(
         if (!presentationReady || disposed) return
         imports.poll()
         packSettings.pollContent(clientEvidence)
+        offline.observe()
         initialReplay?.let {
             initialReplay = null
             replayAction(false, it)
@@ -683,6 +700,8 @@ class BootstrapScreen(
         imports.draw()
         benchmark.afterFrame()
         benchmark.overlay.draw()
+        encyclopedia.draw()
+        safeRecovery.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
@@ -861,6 +880,7 @@ class BootstrapScreen(
 
     override fun pause() {
         if (disposed) return
+        offline.event("pause")
         benchmark.cancel()
         paused = true
         bgmController.onHostPause()
@@ -874,6 +894,7 @@ class BootstrapScreen(
 
     override fun resume() {
         if (disposed) return
+        offline.event("resume")
         evidenceAndAutomation.resumeHost()
     }
 
@@ -906,7 +927,7 @@ class BootstrapScreen(
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },
-            { packState.close(); OutGameMapCatalog.mountContent(null) },
+            { packState.close(); packSettings.stopLoading(); OutGameMapCatalog.mountContent(null) },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
             { bgmController.close() },
@@ -917,9 +938,11 @@ class BootstrapScreen(
             try {
                 cleanup()
             } catch (failure: Exception) {
+                offline.failure(failure)
                 Gdx.app?.error("p001-dispose", "Cleanup failed", failure)
             }
         }
+        offline.close()
         evidence.record("application-disposed") { emptyMap() }
     }
 }

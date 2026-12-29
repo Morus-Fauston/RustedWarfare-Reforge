@@ -69,7 +69,7 @@ class EngP019005DualTrackVisualAssetsTest {
 
     @Test
     fun `when local Steam original assets exist, bundled PC profile extracts all charge effects and directional shield cleanly`() {
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         if (!Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) return
         ResourceImagePackApplicationFixture().use { fixture ->
             val options = WindowsLaunchOptions.parse(
@@ -114,7 +114,7 @@ class EngP019005DualTrackVisualAssetsTest {
                 phRoot.toFile().deleteRecursively()
             }
 
-            val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+            val steamRoot = steamOriginalTestRoot()
             if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
                 ResourceImagePackApplicationFixture().use { fixture ->
                     val options = WindowsLaunchOptions.parse(

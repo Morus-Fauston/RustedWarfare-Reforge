@@ -41,13 +41,14 @@ internal class ChunkedFlowFieldAdapter private constructor(
     internal val undo: PathSearchRollback?,
     internal val backedUpKeys: HashSet<FieldKey>?,
     internal var congestionStepBackedUp: Boolean = false,
-    internal val floatBufferPool: ArrayDeque<FloatArray> = ArrayDeque(12),
+    internal val pagePool: FlowPagePool,
 ) : NavigationGuidance {
 
     constructor(
         fields: LinkedHashMap<FieldKey, ChunkedField> = linkedMapOf(),
         lastCongestionStep: Long = -1L,
-    ) : this(fields, lastCongestionStep, undo = null, backedUpKeys = null)
+        pagePool: FlowPagePool = FlowPagePool(),
+    ) : this(fields, lastCongestionStep, undo = null, backedUpKeys = null, pagePool = pagePool)
 
     internal var fullTerrainScanCountForTest: Long = 0L
         internal set
@@ -69,36 +70,31 @@ internal class ChunkedFlowFieldAdapter private constructor(
     /** Standalone deep-copy fork (for unit tests and isolated snapshots). */
     fun fork(): ChunkedFlowFieldAdapter {
         val next = LinkedHashMap<FieldKey, ChunkedField>(fields.size)
-        for ((k, v) in fields) next[k] = v.copyForRollback()
-        return ChunkedFlowFieldAdapter(next, lastCongestionStep, undo = null, backedUpKeys = null).also {
+        val isolated = FlowPagePool()
+        for ((k, v) in fields) next[k] = v.copyForRollback(isolated)
+        return ChunkedFlowFieldAdapter(next, lastCongestionStep, pagePool = isolated).also {
             it.flowCostModulator = this.flowCostModulator
         }
     }
 
     /** Zero-allocation copy-on-write rollback fork for 60Hz [StepState.fork]. */
     fun fork(rollback: PathSearchRollback): ChunkedFlowFieldAdapter =
-        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4), floatBufferPool = floatBufferPool).also {
+        ChunkedFlowFieldAdapter(fields, lastCongestionStep, undo = rollback, backedUpKeys = HashSet(4), pagePool = pagePool).also {
             it.flowCostModulator = this.flowCostModulator
         }
 
-    internal fun acquireFloatBuffer(size: Int): FloatArray {
-        val iter = floatBufferPool.iterator()
-        while (iter.hasNext()) {
-            val buf = iter.next()
-            if (buf.size == size) {
-                iter.remove()
-                return buf
-            }
-        }
-        return FloatArray(size)
+    fun clear() {
+        for (field in fields.values) field.releasePages()
+        fields.clear()
     }
 
-    internal fun recycleFloatBuffer(buf: FloatArray) {
-        if (buf.isEmpty() || floatBufferPool.size >= 24) return
-        for (existing in floatBufferPool) {
-            if (existing === buf) return
+    /** The previous committed step still owns these pages until the candidate commits. */
+    fun resetForWorld(rollback: PathSearchRollback?): ChunkedFlowFieldAdapter {
+        if (rollback == null) clear() else rollback.onCommit { clear() }
+        return ChunkedFlowFieldAdapter(pagePool = pagePool).also { next ->
+            next.flowCostModulator = flowCostModulator
+            rollback?.record { next.clear() }
         }
-        floatBufferPool.addLast(buf)
     }
 
     internal fun recordFieldMutation(key: FieldKey) {
@@ -107,8 +103,10 @@ internal class ChunkedFlowFieldAdapter private constructor(
         if (!seen.add(key)) return
         val prior = fields[key]?.copyForRollback()
         rb.record {
-            if (prior == null) fields.remove(key) else fields[key] = prior
+            val current = if (prior == null) fields.remove(key) else fields.put(key, prior)
+            current?.releasePages()
         }
+        if (prior != null) rb.onCommit { prior.releasePages() }
     }
 
     internal fun recordCongestionStepMutation() {
@@ -309,34 +307,23 @@ internal class ChunkedFlowFieldAdapter private constructor(
             }
         }
         fun removeAndRecycle(targetKey: FieldKey) {
-            val removed = fields.remove(targetKey) ?: return
             val rb = undo
+            val position = if (rb == null) -1 else fields.keys.indexOf(targetKey)
+            val removed = fields.remove(targetKey) ?: return
             if (rb != null) {
-                if (backedUpKeys?.contains(targetKey) != true) {
-                    rb.record { fields[targetKey] = removed }
+                rb.record {
+                    // A re-click may have recreated this key. Preserve the exact reuse and LRU tie order.
+                    fields.remove(targetKey)?.releasePages()
+                    val suffix = fields.keys.drop(position)
+                    fields[targetKey] = removed
+                    for (key in suffix) fields[key] = checkNotNull(fields.remove(key))
                 }
-                rb.onCommit {
-                    if (fields[targetKey] !== removed) {
-                        recycleFloatBuffer(removed.cost)
-                        recycleFloatBuffer(removed.dirX)
-                        recycleFloatBuffer(removed.dirY)
-                        recycleFloatBuffer(removed.shadowCost)
-                        recycleFloatBuffer(removed.shadowDirX)
-                        recycleFloatBuffer(removed.shadowDirY)
-                    }
-                }
-            } else {
-                recycleFloatBuffer(removed.cost)
-                recycleFloatBuffer(removed.dirX)
-                recycleFloatBuffer(removed.dirY)
-                recycleFloatBuffer(removed.shadowCost)
-                recycleFloatBuffer(removed.shadowDirX)
-                recycleFloatBuffer(removed.shadowDirY)
+                rb.onCommit { removed.releasePages() }
+            } else if (removed !== reusableOld) {
+                removed.releasePages()
             }
         }
-        for (k in staleKeys) {
-            removeAndRecycle(k)
-        }
+        for (k in staleKeys) removeAndRecycle(k)
 
         // Elastic flow-field cache pool (ENG-P026-004 / ADR-022):
         // Raise steady-state baseline capacity to MAX_CACHED_FIELDS (32) and elastically grow up to
@@ -376,6 +363,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
             effectiveGoalWorld = goalWorld,
             goalWasNearestFallback = false,
             lastAccessStep = stepIndex,
+            pool = pagePool,
         )
 
         if (reusableOld != null && reusableOld.terrain === terrain && sourceComponentId == 0) {
@@ -398,9 +386,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
                     val centerCol = cx * CHUNK_SIZE + CHUNK_SIZE / 2
                     val centerRow = cy * CHUNK_SIZE + CHUNK_SIZE / 2
                     val dNew = hypot((centerCol - goalCol).toDouble(), (centerRow - goalRow).toDouble())
-                    if (dNew > shiftRadius * 1.5) {
-                        if (field.reusedMask.isEmpty()) field.reusedMask = BooleanArray(field.cellCount)
-                        copyChunkFrom(reusableOld, field, cx, cy, shiftBias)
+                    if (dNew > shiftRadius * 1.5 && copyChunkFrom(reusableOld, field, cx, cy, shiftBias)) {
                         field.chunkBuilt[cIdx] = true
                         field.chunkDirty[cIdx] = false
                         reused++
@@ -411,6 +397,7 @@ internal class ChunkedFlowFieldAdapter private constructor(
             field.hasReusedMask = reused > 0
         }
 
+        if (undo == null && reusableOld != null && fields[reusableOld.key] !== reusableOld) reusableOld.releasePages()
         seedGoalCells(field, intoShadow = false)
         recordFieldMutation(key)
         fields[key] = field
@@ -861,8 +848,6 @@ internal class ChunkedFlowFieldAdapter private constructor(
         internal const val TRUNK_REUSE_RADIUS_TILES: Double = 14.0
         internal const val TRUNK_REUSE_LOCAL_HALO_TILES: Int = 8
 
-        internal val EMPTY_BOOLEAN_ARRAY = BooleanArray(0)
-        internal val EMPTY_FLOAT_ARRAY = FloatArray(0)
         internal val EMPTY_INT_ARRAY = IntArray(0)
         internal var gateMaskComputeCount: Long
             get() = PlanningTerrain.gateMaskComputeCount

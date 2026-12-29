@@ -110,6 +110,7 @@ internal class DualColumnPackManagerView(
         }
 
     private val contentControls get() = kind == PackManagerKind.CONTENT_PACKS && !inMatchMode
+    var allowEmptyReload = false
     val reloadButton = OutGameButton(
         skin, themeProvider, fontsProvider, fallbackFontProvider, { PackReloadStrings[if (busy) "cancel" else "reload"] },
         soundSink = soundSink, onClick = { if (contentControls) onReload() },
@@ -442,7 +443,7 @@ internal class DualColumnPackManagerView(
         val allowEdit = !inMatchMode && !busy
         val showBar = showPathImportBar && !inMatchMode
         reloadButton.isVisible = contentControls
-        reloadButton.enabled = contentControls && (busy || enabledEntries.any { !it.lockedBottom })
+        reloadButton.enabled = contentControls && (busy || allowEmptyReload || enabledEntries.any { !it.lockedBottom })
         nextPage.isVisible = contentControls && noticePages.size > 1
         previousPage.isVisible = nextPage.isVisible
         advancedPathToggleButton.isVisible = !inMatchMode

@@ -330,6 +330,7 @@ class AndroidLauncher : AndroidApplication() {
                         screen.create()
                         screen.resize(Gdx.graphics.width, Gdx.graphics.height)
                     } catch (failure: Throwable) {
+                        screen.logException(failure)
                         screen.dispose()
                         throw failure
                     }
@@ -350,7 +351,12 @@ class AndroidLauncher : AndroidApplication() {
             sandbox?.let { screen ->
                 pendingImports.poll()?.let { input -> screen.receiveExternalFile { openDocument(input) } }
                 pollBenchmark(screen)
-                renderFrame(screen)
+                try {
+                    renderFrame(screen)
+                } catch (failure: Throwable) {
+                    screen.logException(failure)
+                    throw failure
+                }
             }
         }
 

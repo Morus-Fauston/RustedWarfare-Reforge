@@ -76,7 +76,7 @@ class EngP025007ShoreToShoreSpectatorRetest {
     fun shoreToShore4AiSpectatorLongMatchAnd8xGlVerification() {
         val captureDir = (System.getProperty("eng.p025.007.capture.dir") ?: System.getenv("ENG_P025_007_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         val shoreTmx = steamRoot.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")
         val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) && Files.isRegularFile(shoreTmx)
         val chosenTmx = if (hasSteam) shoreTmx else TilesetAtlasResolver.builtInSkirmishMaps().first().path

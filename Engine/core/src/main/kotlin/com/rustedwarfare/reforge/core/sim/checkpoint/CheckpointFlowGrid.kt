@@ -1,75 +1,74 @@
 package com.rustedwarfare.reforge.core.sim.checkpoint
 
-/** A lossless encoding of three equally sized grids. No terrain, simulation or solver state is consulted. */
-internal class FlowGrid(val cost: FloatArray, val x: FloatArray, val y: FloatArray)
+import com.rustedwarfare.reforge.core.navigation.FlowPagePool
+import com.rustedwarfare.reforge.core.navigation.FlowPages
 
-// Subtract the preceding horizontal difference from the one below it. Wraparound is intentional:
-// the predictor works on the raw 32-bit words, including signed zero and NaN payloads.
-private fun FloatArray.predictBits(i: Int, width: Int): Int {
-    val left = if (i % width == 0) 0 else this[i - 1].toRawBits()
-    if (i < width) return left
-    val above = this[i - width].toRawBits()
-    val corner = if (i % width == 0) 0 else this[i - width - 1].toRawBits()
-    return left + above - corner
+// Predict within one page, including padding at partial map edges. Integer wraparound is intentional.
+private fun FloatArray.predictBits(i: Int): Int {
+    val edge = i and 31 == 0
+    val left = if (edge) 0 else this[i - 1].toRawBits()
+    if (i < 32) return left
+    return left + this[i - 32].toRawBits() - if (edge) 0 else this[i - 33].toRawBits()
 }
 
-// A compression predictor only. Guess a unit vector from adjacent samples. A stale, partially
-// built or otherwise different vector is stored verbatim, even when just one bit differs.
-private inline fun predictVectors(cost: FloatArray, width: Int, emit: (Int, Int, Int) -> Unit) {
-    for (i in cost.indices) {
-        val value = cost[i]
-        val col = i % width
-        val left = if (col > 0) cost[i - 1] else value
-        val right = if (col + 1 < width) cost[i + 1] else value
-        val up = if (i >= width) cost[i - width] else value
-        val down = if (i + width < cost.size) cost[i + width] else value
-        val dx = slope(value, left, right)
-        val dy = slope(value, up, down)
-        val length = StrictMath.sqrt(dx * dx + dy * dy)
-        if (length > 0 && length.isFinite()) {
-            emit(i, (dx / length).toFloat().toRawBits(), (dy / length).toFloat().toRawBits())
-        } else emit(i, 0, 0)
-    }
-}
-
-private fun slope(center: Float, before: Float, after: Float): Double = when {
-    before < after && before < center -> before.toDouble() - center
-    after < center -> center.toDouble() - after
-    else -> 0.0
-}
-
-internal fun CheckpointWriter.flowGrid(width: Int, height: Int, cost: FloatArray, x: FloatArray, y: FloatArray) {
-    require(width > 0 && height > 0 && width.toLong() * height == cost.size.toLong())
-    require(cost.size <= 4_194_304 && cost.size == x.size && cost.size == y.size)
-    for (i in cost.indices) int(cost[i].toRawBits() - cost.predictBits(i, width))
-    predictVectors(cost, width) { i, a, b ->
-        if (a != x[i].toRawBits() || b != y[i].toRawBits()) {
-            int(i)
-            float(x[i])
-            float(y[i])
+internal fun CheckpointWriter.flowGrid(grid: FlowPages, congestion: Boolean = false, reused: Boolean = false) {
+    int(grid.count)
+    for (index in grid.pages.indices) {
+        val page = grid.pages[index] ?: continue
+        int(index)
+        val costs = page.cost
+        for (i in costs.indices) int(costs[i].toRawBits() - costs.predictBits(i))
+        val dirs = page.packedDir
+        for (i in dirs.indices step 2) int((dirs[i].toInt() shl 16) or (dirs[i + 1].toInt() and 65535))
+        if (congestion) {
+            val penalties = page.congestionPenalty
+            int(penalties.count { it.toInt() != 0 })
+            for (i in penalties.indices) {
+                val value = penalties[i].toInt()
+                if (value != 0) int((i shl 16) or (value and 65535))
+            }
         }
+        if (reused) for (i in 0 until 16) long(page.reusedBits?.get(i) ?: 0L)
     }
-    int(-1)
 }
 
-internal fun CheckpointReader.flowGrid(width: Int, height: Int): FlowGrid {
+internal fun CheckpointReader.flowGrid(
+    width: Int,
+    height: Int,
+    pool: FlowPagePool,
+    congestion: Boolean = false,
+    reused: Boolean = false,
+): FlowPages {
     require(width > 0 && height > 0 && width.toLong() * height <= 4_194_304)
-    val cost = FloatArray(width * height)
-    for (i in cost.indices) cost[i] = Float.fromBits(int() + cost.predictBits(i, width))
-    val x = FloatArray(cost.size)
-    val y = FloatArray(cost.size)
-    var correction = int()
-    predictVectors(cost, width) { i, a, b ->
-        if (i == correction) {
-            x[i] = float()
-            y[i] = float()
-            correction = int()
-            require(correction == -1 || correction > i)
-        } else {
-            x[i] = Float.fromBits(a)
-            y[i] = Float.fromBits(b)
+    val grid = FlowPages(width, height, pool)
+    var lastPage = -1
+    repeat(int().also { require(it in 0..grid.pages.size) }) {
+        val index = int()
+        require(index > lastPage && index < grid.pages.size)
+        lastPage = index
+        val page = grid.pageForWrite(index)
+        val costs = page.cost
+        for (i in costs.indices) costs[i] = Float.fromBits(int() + costs.predictBits(i))
+        val dirs = page.packedDir
+        for (i in dirs.indices step 2) {
+            val pair = int()
+            dirs[i] = (pair ushr 16).toShort()
+            dirs[i + 1] = pair.toShort()
+        }
+        if (congestion) {
+            var last = -1
+            repeat(int().also { require(it in 0..1024) }) {
+                val entry = int()
+                val i = entry ushr 16
+                require(i > last && i < 1024 && entry.toShort().toInt() != 0)
+                page.congestionPenalty[i] = entry.toShort()
+                last = i
+            }
+        }
+        if (reused) {
+            val bits = LongArray(16) { long() }
+            if (bits.any { it != 0L }) page.reusedBits = bits
         }
     }
-    require(correction == -1)
-    return FlowGrid(cost, x, y)
+    return grid
 }

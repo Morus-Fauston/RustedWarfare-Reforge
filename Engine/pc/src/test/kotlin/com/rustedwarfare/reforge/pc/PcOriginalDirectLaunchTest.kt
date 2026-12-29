@@ -70,7 +70,7 @@ class PcOriginalDirectLaunchTest {
 
     @Test
     fun `when local Steam Rusted Warfare is present on workstation, direct ORIGINAL resource pack prepares cleanly`() {
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         if (!Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) return
         ResourceImagePackApplicationFixture().use { fixture ->
             val options = WindowsLaunchOptions.parse(

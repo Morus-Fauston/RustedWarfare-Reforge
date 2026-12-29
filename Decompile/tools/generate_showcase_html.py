@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pure Python stdlib 4-Tab local offline HTML showcase generator for RustedWarfare-Reforge.
 
-Generates a self-contained offline interactive inspection board (default: TestLab/local/showcase/index.html)
+Generates a self-contained offline interactive inspection board (default: Engine/build/showcase/index.html)
 strictly isolated inside .gitignore so private original assets are never committed to Git:
   - Tab 1: All 115 built-in reforge:core units with toggleable F3+B collision shapes (Circle/Capsule),
            contact buffer, heading arrow (matching ENG-TEST015-002 mech arrow suppression), crosshair,
@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import itertools
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -68,12 +70,29 @@ SOUND_CATALOG_META: list[tuple[int, str, str, str, str]] = [
     (36, "reforge:events/ui-match-defeat", "ui", "终局战败/淘汰收束", "人类对局终局结算横幅首次弹出且判定战败或被淘汰"),
 ]
 
-DEFAULT_STEAM_CANDIDATES = (
-    Path(r"E:\SteamLibrary\steamapps\common\Rusted Warfare"),
-    Path(r"C:\Program Files (x86)\Steam\steamapps\common\Rusted Warfare"),
-    Path(r"D:\SteamLibrary\steamapps\common\Rusted Warfare"),
-    Path(r"F:\SteamLibrary\steamapps\common\Rusted Warfare"),
-)
+def steam_candidates():
+    for key in ("RWRE_STEAM_ORIGINAL", "RWRE_SEA_ORIGINAL", "REFORGE_ORIGINAL_ASSETS"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            yield Path(value)
+
+    roots = [Path(os.environ[key]) / "Steam" for key in ("ProgramFiles(x86)", "ProgramFiles") if os.environ.get(key)]
+    roots += [Path.home() / ".local/share/Steam", Path.home() / "Library/Application Support/Steam"]
+    if os.name == "nt":
+        # Include non-system drives even for standalone Steam libraries.
+        drives = os.listdrives() if hasattr(os, "listdrives") else (f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        roots.extend(Path(drive) / sub for drive in drives for sub in
+                     ("SteamLibrary", "Steam", "Program Files/Steam", "Program Files (x86)/Steam", "Games/Steam"))
+    for root in dict.fromkeys(roots):
+        yield root / "steamapps/common/Rusted Warfare"
+        try:
+            text = (root / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            continue
+        for value in re.findall(r'"path"\s+"([^"]+)"', text):
+            library = Path(value.replace("\\\\", "\\"))
+            if library.is_absolute():
+                yield library / "steamapps/common/Rusted Warfare"
 
 
 def read_png_dimensions(path: Path) -> tuple[int, int] | None:
@@ -96,11 +115,7 @@ def detect_original_assets_dir(explicit: Path | None = None, public_only: bool =
     candidates: list[Path] = []
     if explicit is not None:
         candidates.append(explicit)
-    env_val = os.environ.get("REFORGE_ORIGINAL_ASSETS", "").strip()
-    if env_val:
-        candidates.append(Path(env_val))
-    candidates.extend(DEFAULT_STEAM_CANDIDATES)
-    for cand in candidates:
+    for cand in itertools.chain(candidates, steam_candidates()):
         try:
             resolved = cand.resolve()
         except OSError:
@@ -2204,7 +2219,7 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         default=None,
-        help="Target directory (defaults to <repo>/TestLab/local/showcase, strictly gitignored).",
+        help="Target directory (defaults to <repo>/Engine/build/showcase, strictly gitignored).",
     )
     parser.add_argument(
         "--original-assets",
@@ -2217,9 +2232,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Export built-in placeholder assets only (never touch or reference local original assets).",
     )
+    parser.add_argument("--print-original-dir", action="store_true",
+                        help="Only print the first local packaging candidate containing game-lib.jar.")
     args = parser.parse_args(argv)
+    if args.print_original_dir:
+        if not args.public:
+            for path in steam_candidates():
+                if (path / "game-lib.jar").is_file():
+                    sys.stdout.reconfigure(encoding="utf-8")
+                    print(path.resolve())
+                    break
+        return 0
     repo = args.repo.resolve()
-    out_dir = args.output.resolve() if args.output else (repo / "TestLab" / "local" / "showcase")
+    out_dir = args.output.resolve() if args.output else (repo / "Engine" / "build" / "showcase")
     receipt = generate_showcase(
         repo=repo,
         output_dir=out_dir,

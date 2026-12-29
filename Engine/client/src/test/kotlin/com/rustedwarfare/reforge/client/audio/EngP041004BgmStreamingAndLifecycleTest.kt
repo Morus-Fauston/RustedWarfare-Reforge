@@ -15,6 +15,11 @@ import kotlin.test.*
 
 class EngP041004BgmStreamingAndLifecycleTest {
 
+    // Keep the original ordering assumptions in the lifecycle scenarios.
+    private val identityShuffle = object : java.util.Random() {
+        override fun nextInt(bound: Int): Int = bound - 1
+    }
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -425,7 +430,7 @@ class EngP041004BgmStreamingAndLifecycleTest {
         val catalog = ResourceBgmComposer.compose(
             listOf(ResourceBgmComposer.Layer("test:pack", manifest) { BgmAudioSource.Classpath("bgm-test/$it") }),
         )
-        ClientBgmController(musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(opened::add) }).use { ctrl ->
+        ClientBgmController(random = identityShuffle, musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(opened::add) }).use { ctrl ->
             ctrl.applySettings(UserSettings())
             ctrl.applyCatalog(catalog)
             ctrl.setScene(BgmScene.MATCH)
@@ -686,7 +691,7 @@ class EngP041004BgmStreamingAndLifecycleTest {
         // 1) Natural multi-track rotations at 0.2s, 0.6s, 1.0s (and all three in one settlement) must NOT reset duckRamp elapsed!
         for (switchSteps in listOf(setOf(1), setOf(3), setOf(5), setOf(1, 3, 5))) {
             val opened = ArrayList<FakePlaybackMusic>()
-            ClientBgmController(
+            ClientBgmController(random = identityShuffle,
                 musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(opened::add) },
                 crossfadeSeconds = 1.2f,
                 settlementDuckFactor = 0.55f,
@@ -773,7 +778,7 @@ class EngP041004BgmStreamingAndLifecycleTest {
 
         // 2d) Multi-track pool: completion queued before onHostPause -> onHostResume advances immediately to track 2!
         val poolOpened = ArrayList<FakePlaybackMusic>()
-        ClientBgmController(
+        ClientBgmController(random = identityShuffle,
             musicFactory = PlaybackMusicFactory { FakePlaybackMusic(it).also(poolOpened::add) },
         ).use { ctrl ->
             ctrl.applySettings(UserSettings(masterVolume = 1.0f, bgmVolume = 1.0f))

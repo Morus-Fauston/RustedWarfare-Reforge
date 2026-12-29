@@ -18,7 +18,7 @@ import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
 
 /**
- * Supersampled vector stencil rasterizer & drawable for `Docs/规格/八期界面演示稿/RWRE-logo.svg`
+ * Supersampled vector stencil rasterizer & drawable for the RWRE logo
  * (`viewBox="0 0 404 118"` — Ordnance Stencil / 军械喷涂蓝图).
  *
  * Strictly binds all four visual layers to [UiThemeOutGameColors]:

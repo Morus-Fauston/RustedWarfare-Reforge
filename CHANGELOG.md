@@ -1,5 +1,118 @@
 # Changelog
 
+## v0.12.31 (2026-12-29 22:50)
+
+### 修复
+
+- **公开沙盒输入**：桌面沙盒默认从仓库读取公开夹具。相关 JVM 测试即使脱离 Gradle 属性注入，也能找到地图、单位和图片。
+- **Android 沙盒目录**：打包和运行时提取统一使用 `sandbox-inputs`。新版本不迁移旧沙盒缓存，沿用旧目录可能触发未知文件保护。
+
+### 调整
+
+- **Steam 安装定位**：桌面测试和工具可通过 `RWRE_STEAM_ORIGINAL` 或 `RWRE_SEA_ORIGINAL` 指定安装位置，缺省时从常见安装目录和 Steam 库清单查找。离线展示默认生成到 `Engine/build/showcase`。
+- **工具输入与输出**：归档核验需传入 `--migration` 和 `--repairs`，构建音效用 `--raw-dir` 指定录音目录。工作流计划用 `evidenceRoot` 声明外部证据目录，省略时默认在 `SimulationTest/build` 下新建批次。
+
+### 技术
+
+- **路径检查**：清理跟踪文件和历史日志文本中的本机路径。新增测试扫描 Git 跟踪文本，APK 校验同时检查归档条目和内置清单。
+
+---
+
+## v0.12.30 (2026-12-29 17:54)
+
+### 修复
+
+- **内置单位图集** 仅启用核心包时，七个带贴花或脚本的单位仍会按模组处理，首次进入视口时可能触发额外纹理上传。现在按单位的实际来源决定常驻，第三方覆盖的单位继续使用动态纹理预算。
+
+### 技术
+
+- 新增六席跨海场景的核心包常驻检查。桌面 OpenGL 复测中，绘制和纹理切换峰值恢复到每帧 99 和 94 次，模组纹理回收与重传测试通过。
+
+---
+
+## v0.12.29 (2026-12-29 16:54)
+
+### 技术
+
+- **战役组合回归** 在桌面 OpenGL 测试中挂载自制模组，从大厅进入图鉴，切换三种姿态、查看隐藏衍生单位并返回，核对大厅设置保持原样。随后用同一组单位在 1024×1024 战区分路行军、交火和切换场景，检查休眠与销毁后的空闲页上限。独立进程重载内容后，存档恢复、整段回放及前后跳转的权威检查点哈希与原始记录一致。
+- **版本检查** 将五处版本一致性检查限定在 `v0.12.x` 开发序列，超出范围时测试失败。
+
+---
+
+## v0.12.28 (2026-12-29 16:43)
+
+### 新增
+
+- **本地运行日志**：桌面和 Android 在应用数据目录的 `logs` 下按自然日记录启动、内容加载、安全恢复和异常。保留今天与此前六天，单日文件上限 16 MiB，达到上限写入截断提示。后台队列满时会丢弃多余消息，避免阻塞画面。
+- **设置中的「关于」页**：可查看版本、制作人员和当前挂载的配乐署名，滚动查阅组件、字体与音效采样的许可正文。点击「复制诊断摘要」可将设备概况、包状态与近期日志复制到剪贴板，用户主目录会被遮蔽。桌面端还可打开日志目录。诊断功能不联网，未增加 Android 权限。
+
+### 技术
+
+- 将桌面和 Android 实际解析的运行时依赖与内置清单双向核对，漏登、版本不符或遗留条目会使测试失败。桌面端已验证中英文布局和滚动，在测试中核对了复制内容与目录目标，未在真机验证系统操作。
+
+---
+
+## v0.12.27 (2026-12-29 16:24)
+
+### 新增
+
+- **社区翻译**：将 UTF-8 格式的 `<语言代码>.json` 放进用户数据目录的 `lang` 子目录，启动后即可在「设置 → 常规」切换。可用 `name` 指定显示名，`translations` 存放扁平译文，缺词按 `base` 回退到中文或英文。可用 `font` 指定同目录的 TTF 或 OTF，切换时预热译文字形。移除或损坏已选词典后，下次加载设置会回退内置语言并保留其他偏好。
+- **配乐轮播与署名**：`sounds/bgm.json` 的曲目可选填 `title` 和 `artist`。多曲池每轮随机播放一遍，跨轮避开上一首。能读到 Vorbis 时长时从尾段开始交叉淡化，时长未知或错过尾段时在结束后直接接续。保留单曲循环、静音暂停和结算降音量。
+
+### 技术
+
+- 在桌面端实测外置字体热切、混合字形和内置语言恢复。轮播、淡化和暂停由模拟播放流及短音频样本验证，未在移动设备试听。
+
+---
+
+## v0.12.26 (2026-12-29 16:09)
+
+### 新增
+
+- **单位图鉴**：从遭遇战大厅或内容包页查阅当前生效的单位。可以按来源、类型、名称和标签筛选，查看造价、工期和各武器弹体参数。默认隐藏的衍生单位仍可通过关系按钮查看，支持逐级后退。关闭图鉴后保留原大厅配置。
+- **动态预览**：可切换十种阵营色和静止、移动、攻击姿态，拖动旋转。贴花条件按初始状态取样，姿态演示不推演整场战斗。列表按可见行复用缩略图，切换包筛选或关闭图鉴时释放预览纹理。已在桌面端验证千单位合成包，未在移动设备实测。
+
+---
+
+## v0.12.25 (2026-12-29 15:41)
+
+### 新增
+
+- **安全恢复模式**：加载内容包时若进程意外中断，下次启动只启用内置核心，并列出上次尝试加载的包。原有勾选和路径保持不变，可在管理器取消可疑包后点击「完整重载」。正常校验失败仍显示包诊断。
+
+### 技术
+
+- **模组纹理回收**：按上传后的 RGBA 等效字节计量，桌面端和 Android 的软预算分别为 256 MiB 和 128 MiB。超出时在帧尾优先释放最久未使用的贴图，重新入屏时按需上传。当前画面和在用特效可暂时超过预算，内置核心图集常驻。
+- **验证**：桌面 OpenGL 测试覆盖中英文恢复提示、勾选保留、淘汰后画面一致性与对局退出释放。通过预置中断标记模拟进程被杀，未在 Android 真机触发系统强杀。
+
+---
+
+## v0.12.24 (2026-12-29 15:20)
+
+### 架构改进
+
+- **大地图寻路**：共享流场按需分配 32×32 格页面，未触达的海域无需常驻方向和代价数组。每局最多保留 512 个空闲页供多个世界复用。方向压缩为 16 位，保留八个精确的轴向和对角方向。
+- **存档与回放**：只保存已分配的流场页，读取时校验页序并直接恢复。存档和回放的格式号仍为 4 和 3，含旧式流场的开发版数据不兼容。
+
+### 技术
+
+- **覆盖范围**：在 2048×2048 地图上，隔离远端海域、只沿 64 格宽通道寻路时，单张流场的活跃页与目录估算约 1.16 MB，旧全图数组约 58.72 MB。实际占用随可达范围增加。自动测试覆盖跨页寻路、候选步回滚、子世界释放与跨进程存读连续性。
+
+---
+
+## v0.12.23 (2026-12-29 14:57)
+
+### 技术
+
+- **测试分片**：公开套件按实测耗时分配测试任务。新增账本刷新工具和完整性检查，漏登记权重、无效耗时或失效的 Python 路径都会报错。两项回放画面采集在投降断言处中止，记录的耗时只覆盖已执行部分。
+- **测试拆分**：按职责拆分平台场景和工作流测试，保留原有断言。争用宿主锁的测试仍单独串行运行。
+
+### 文档
+
+- **协作约定**：明确同一任务可以追加修复提交，补充安全恢复模式保留内容包勾选的术语说明。
+
+---
+
 ## v0.12.22 (2026-12-29 01:43)
 
 ### 技术
@@ -3103,7 +3216,7 @@
 
 - **完成全仓 `CC0` 战术音效换装与全域界面音频收口专项（`UI-P005`）双端构建、双轨实窗验证与离线初验展示板实装**：
   - 实窗打通纯自有默认包轨（主菜单 $\to$ 设置音频滑条/资源包 $\to$ 遭遇战大厅/更多设置弹窗/出征确认 $\to$ 局内实战 HUD 与全局建造规划面板 $\to$ 投降终局战败结算横幅，0 错误）与本机 Steam 原版完整资源包轨（实证局外 `ui-match-start` 走 `bundled-fallback`、局内 `#25 ui-click` 与 `#29 alert-warning` 走原版资源包覆盖、`#32 ui-modal-open` 与 `#36 ui-match-defeat` 事件级静默回退至 `reforge:base`，退回大厅干净释放全部 66 项外部音频句柄并恢复 `bundled-fallback`）；
-  - 抓取 5 张 `1280x720` 代表界面实窗截图（主菜单、遭遇战大厅、设置页音频与资源包入口、局内实战 HUD 与全局建造面板、终局 8 列结算横幅），原地刷新维护者固定初验入口 `TestLab/local/showcase/index.html`（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 `#22~#36` 全 15 条界面音效完整联动，`missingAssets=[]`）。
+  - 抓取 5 张 `1280x720` 代表界面实窗截图（主菜单、遭遇战大厅、设置页音频与资源包入口、局内实战 HUD 与全局建造面板、终局 8 列结算横幅），原地刷新维护者固定初验入口 `本地离线展示输出目录中的 index.html`（Tab 2 全 36 音效双轨试听 + Tab 4 五大界面卡片与 `#22~#36` 全 15 条界面音效完整联动，`missingAssets=[]`）。
 
 ### 技术
 
@@ -3139,7 +3252,7 @@
 ### 技术
 
 - 新建公开合规溯源台账 `Engine/client/src/main/resources/sounds/THIRD_PARTY_AUDIO.md`（完整登记 `#1~#21` 全部 21 条外部 `CC0 1.0` 采样标题、作者、规范详情页 URL、核验日期、混音构成与成品 SHA-256），同步更新 `PcBaseSoundResources.kt` 全量哈希并将 `ReforgeVersion.DISPLAY_VERSION` 及两处版本断言升至 `v0.8.41`；
-- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、`test_build_cc0_sfx.py`（2/2）与 2× 逐字节确定性复现通过、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿、维护者固定展示板 `TestLab/local/showcase/index.html` 已原地预刷新，独立全新上下文非作者代码/合规与 21/21 全量原生听觉盲审 `APPROVE`（0 Blocking）。
+- 验证与审阅：`Engine/core` 零改动、双根 `workspace_layout.py` 全绿、`test_build_cc0_sfx.py`（2/2）与 2× 逐字节确定性复现通过、全量无头 `:client:test`（830 项）与 `:pc:test`（262 项）全绿、维护者固定展示板 `本地离线展示输出目录中的 index.html` 已原地预刷新，独立全新上下文非作者代码/合规与 21/21 全量原生听觉盲审 `APPROVE`（0 Blocking）。
 
 ---
 
@@ -3362,7 +3475,7 @@
 ### 修复
 
 - **收口水基建筑建造距离（移除外沿双重叠加）**：在 `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/sim/BuildingWork.kt` 移除 `waterFootprintBounds`、`effectiveWorkTargetPoint` 与 `routeWaterBuildingApproach` 的外沿额外延伸，使 `prepareTarget` 与 `dispatch(BUILD)` 统一以建筑中心测距并保留原有 `+110.0` 水基加成（`builder` 距 `seaFactory` 中心上限收口为 `85 + 110 = 195px`，施工滞回 `200px`），消除陆地建造者从约 14 格远隔空建水厂的现象。
-- **全部装饰性地图图块不再卡脚**：在 `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/internal/TsxReader.kt` 将 `"trees"`、`"large-rock"` 与 `"unit"="tree"` 转为非阻挡装饰性图块（保留 `trees` 元数据与视觉渲染层，不再写入 `blocked`/`hoverBlocked`/`overCliffBlocked`），仅保留真实地形硬障碍（`cliff`/`large-cliff`/`small-cliff`/`cliff-soft`/`lava`/`lava-cliff`/`block-land`/`water`）；按项目开发期约定同步将仓库内 419 份自有 `.tsx`/`.tmx` 测试夹具与内置 Demo 图集的障碍墙瓦片统一更新为 `block-land` 并同步刷新 7 份场景 JSON 哈希（不修改 `.scratch/` 历史保全证据）。
+- **全部装饰性地图图块不再卡脚**：在 `Engine/core/src/main/kotlin/com/rustedwarfare/reforge/core/content/internal/TsxReader.kt` 将 `"trees"`、`"large-rock"` 与 `"unit"="tree"` 转为非阻挡装饰性图块（保留 `trees` 元数据与视觉渲染层，不再写入 `blocked`/`hoverBlocked`/`overCliffBlocked`），仅保留真实地形硬障碍（`cliff`/`large-cliff`/`small-cliff`/`cliff-soft`/`lava`/`lava-cliff`/`block-land`/`water`）；按项目开发期约定同步将仓库内 419 份自有 `.tsx`/`.tmx` 测试夹具与内置 Demo 图集的障碍墙瓦片统一更新为 `block-land` 并同步刷新 7 份场景 JSON 哈希（不修改 票据目录 历史保全证据）。
 - **修复 `scout`、全锁定躯干机甲与部分空军移动时躯干/主炮塔卡死不转向**：
   - 在 `OrdinaryWeapon.kt`、`NamedWeaponRuntime.kt` 与 `CombatSimulation.kt` 统一解除空闲归位及 `idleHold` 对 `rotateWithBody == true` 的不当限制，对非建筑、非两栖变形体的可移动单位在 `resetTurret != false` 时平滑归位至 `unit.heading + idle`，同步在 `NamedWeaponRuntime.idleSlot` 补判 `slot.profile.idleSweep` 保护自带扫视的 `mechGun` 不重复转向；
   - 在 `MechDefinition.kt`、`CoreUnitContentReader.kt`、`MechState.kt` 与 `OrdinaryWeapon.kt` 显式解析 `graphics.lock_body_rotation_with_main_turret`（默认 `kind == TWO_LEGGED`），使四足 `mechLightning` 躯干跟随主炮塔转向而 `mechBunker`/`mechHeavyMissile`/`mechEngineer` 保持底盘对齐，解决 `scout`、`mechMinigun`/`mechMissile`/`mechArtillery`/`mechLaser`/`mechFlame`/`mechLightning` 及 `lightGunship`/`missileAirship` 移动时不转向的问题。
@@ -3404,7 +3517,7 @@
 
 ### 新增
 
-- **纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（`Decompile/tools/generate_showcase_html.py`）**：零第三方依赖、零外链请求，自动解析 `reforge-core` 全部 115 个单位（含 `core.image` 兜底与下潜动作识别）与全部 30 项核心音效（`#1~#21` 权威世界事件 + `#22~#30` 客户端界面/指令/警报音效），自动探测本地 Steam 原版资源并支持 `--public` 纯自有占位模式（覆盖旧目录时自动清理残留 `assets/original/`），默认输出至 `.gitignore` 私有目录 `TestLab/local/showcase/index.html`：
+- **纯 Python 标准库 4-Tab 本地离线 HTML 交互展示板生成器（`Decompile/tools/generate_showcase_html.py`）**：零第三方依赖、零外链请求，自动解析 `reforge-core` 全部 115 个单位（含 `core.image` 兜底与下潜动作识别）与全部 30 项核心音效（`#1~#21` 权威世界事件 + `#22~#30` 客户端界面/指令/警报音效），自动探测本地 Steam 原版资源并支持 `--public` 纯自有占位模式（覆盖旧目录时自动清理残留 `assets/original/`），默认输出至 `.gitignore` 私有目录 `本地离线展示输出目录中的 index.html`：
   1. **Tab 1（115 单位 & 碰撞箱检阅板）**：分类筛选、即时搜索、1×–4× 缩放、原版/自有双轨一键切换、全局与单卡碰撞箱/缓冲圈/方向箭头（动态遵循 `ENG-TEST015-002` 双足机甲规则）/中心十字线/10px·20px 网格/空军与潜艇高度偏移 6 项开关，以及点击弹窗实时微调（`collisionShape`/`radius`/`collisionLength`/`collisionWidth`/`imageOffsetY`，与引擎单次 `imageScale` 偏移严格一致）与一键复制修正 JSON / 意见摘要；
   2. **Tab 2（30 项世界/界面音效双轨试听板）**：按世界/界面分组提供原版与自有占位 `<audio>` 一键试听与音量调节；
   3. **Tab 3 & Tab 4（多向移动 & 界面音效联动可扩展数据槽位）**：由 `data/movement-showcase.json` 与 `data/ui-showcase.json` 驱动（支持外部 JSON 载入与重生成保留，Tab 4 界面卡片支持按 `soundIds` 联动试听），全部动态渲染采用纯 DOM `.textContent` 与 `safeMediaSrc()` 协议/路径穿越守卫杜绝 DOM XSS。
@@ -3658,7 +3771,7 @@
 - 新增 `Decompile/tools/test_package_portable_windows.py`（7/7 通过）：覆盖 `jpackage` 参数与便携属性、无 `.bat` 结构校验、桌面默认输出与回退、`一键打包绿色版.bat` 去默认 `--zip`、只读文件树清除与跨盘安全移动/覆写清理；实测真实 `C:` -> `D:` 跨盘 `jpackage` 移动零报错；
 - 新增 `Engine/pc/src/test/kotlin/com/rustedwarfare/reforge/pc/PcPortableModeTest.kt` 与 `EngP025002NavalAiAndIslandExtractorTest` 迷雾 `NORMAL` 船厂解锁单测；
 - 新增 `EngP025007ShoreToShoreSpectatorRetest`：真图 `[p6]Shore to Shore (6p).tmx` + 已核验原版表现资源包 `4 AI 2v2` `MEMORY` 迷雾 `36,000` 步 + `1920×1080` `8x` 真 GL 实窗复测全绿（`everBuiltSeaFactory=true`、`everBuiltShip=true`、`everClaimedMidSeaIslandExtractor=true`、`maxExtractors=9`、`peakWrecks=34 <= 150`、后期步耗 `mean=1.301ms` / `P95=3.662ms`、`glObservedRate=8.0`）；
-- 完成公版（`104.17 MiB`、`2,094` 文件）与桌面原版内置版（`C:\Users\46348\Desktop\RustedWarfare-Reforge-v0.8.18-win64-internal`、`132.89 MiB`、`3,283` 文件、零 `.bat`、桌面零 `.zip`）双版异地中文+空格路径真 `RustedWarfare-Reforge.exe` 冒烟，双版均 `passed: true`、`canaryLocalAppDataFiles: 0`、`portableUserdataPopulated: true`；
+- 完成公版（`104.17 MiB`、`2,094` 文件）与桌面原版内置版（`本地桌面私有构建目录中的 RustedWarfare-Reforge-v0.8.18-win64-internal`、`132.89 MiB`、`3,283` 文件、零 `.bat`、桌面零 `.zip`）双版异地中文+空格路径真 `RustedWarfare-Reforge.exe` 冒烟，双版均 `passed: true`、`canaryLocalAppDataFiles: 0`、`portableUserdataPopulated: true`；
 - 全矩阵验证全绿：Engine `:core:test`（475 套件 / 1,834 用例 / 0 失败）、`:client:test`（231 套件 / 818 用例 / 0 失败，零 `java.awt` 导入）、`:pc:test`（82 套件 / 278 用例 / 0 失败 / 3 跳过）、`:android:assembleDebug` + `:android:testDebugUnitTest`（2 套件 / 3 用例 / 0 失败）+ `:android:verifySandboxHostChecks` + `verify_apk.py`（`passed: true`）、`quick_test.py --dev-ab`（`15/15`）、`quick_test.py --suite tooling`、`public_batch.py --kind pr`（`passed`，`749.75s`，7/7 场景套件全过）、`public_batch.py --kind long`（`passed`，`196.10s`，4/4 长链套件全过）及双根 `workspace_layout.py`；
 - 通过全新上下文整期独立代码终审返修复核 **`APPROVE`（0 Blocking）** 与整期独立真 GL 视觉终审一次 **`APPROVE`（0 Blocking）**。
 
@@ -3957,7 +4070,7 @@
 
 - **`1.0 RC` 公开仓库门面与模块文档收口**：
   - 新建公开仓库根 `README.md`（中英导览）：清晰覆盖独立核心与 `1.0 RC` 单机离线边界、5 分钟 Windows/Android 构建与开箱 3 步开战/全 AI 观战指引、完整 RTS + MDT 全局蓝图 + 离线观战快捷键速查表、Android 触控与外接键鼠自动接管、默认占位素材与用户自备原版资源合规说明、低配机并发护栏（`REFORGE_HOST_MEMORY_GIB`）及仓库目录映射；
-  - 全面清理并更新 `Engine/README.md`、`Engine/pc/README.md`、`Engine/android/README.md`、`Engine/core/README.md`、`Engine/client/README.md` 与 `Engine/server/README.md`，彻底消除指向私有 `Docs/`、`.scratch/`、`Decompile/`、`TestLab/` 的 404 死链与早期阶段过时措辞；
+  - 全面清理并更新 `Engine/README.md`、`Engine/pc/README.md`、`Engine/android/README.md`、`Engine/core/README.md`、`Engine/client/README.md` 与 `Engine/server/README.md`，彻底消除指向私有 文档目录、票据目录、`Decompile/`、测试资料目录 的 404 死链与早期阶段过时措辞；
   - 将客户端 `ReforgeVersion.DISPLAY_VERSION` 升至 `"v0.8.9"` 并同步相关版本断言测试。
 - **低内存并发钳制 3 处缝隙收口（Python + Gradle 9 统一护栏）**：
   - 新增纯标准库共享模块 `SimulationTest/tools/host_memory_limits.py` 与回归测试 `test_host_memory_limits.py`（4/4 PASS），由 `quick_test.py` 与 `public_check.py` 统一复用，对齐 `cloud` 档位（`<= 18 GiB`：`maxTestForks=1 / maxBuildWorkers=4 / maxTestWorkers=4 / maxScenarioWorkers=2 / maxResidentJvms=8`）并支持 `REFORGE_HOST_MEMORY_GIB` 环境变量覆写；同步注册进 `_EXPLICIT_TOOL_NAMES`、`tooling.json` 及 `test_public_check.py` / `test_public_batch.py` 隔离仓白名单；
@@ -4749,7 +4862,7 @@ eforge:core 112 单位与 100% 虚构 ID 声明式 Mod 分类、标准记忆迷�
 
 - **上游遗留客户端单测与独立工作树私有证据测试对齐（`CollisionBoxViewTest`、`JsonlEvidenceTest`）**：
   - 修复 `CollisionBoxViewTest` 围堵停滞用例因 `ADR-018` 友军实体推挤拨开同质量阻挡船导致的失败（改为百万质量围栏船保持开阔水域路由与真实 120 拍停滞），`:client:test` 恢复 100% 全绿；
-  - 为 `JsonlEvidenceTest` 补齐经 linked worktree `.git` 回退主仓 `.scratch/` 定位及无私有目录时 JUnit `Assumptions` 跳过，并在临时副本中对齐历史保全证据格式（零修改历史原件、零产品旧版后门）与 `ADR-010` 步内寻路计数。
+  - 为 `JsonlEvidenceTest` 补齐经 linked worktree `.git` 回退主仓 票据目录 定位及无私有目录时 JUnit `Assumptions` 跳过，并在临时副本中对齐历史保全证据格式（零修改历史原件、零产品旧版后门）与 `ADR-010` 步内寻路计数。
 
 ### 技术
 
@@ -5831,7 +5944,7 @@ eforge:core 112 单位与 100% 虚构 ID 声明式 Mod 分类、标准记忆迷�
 
 ### 修复
 
-- **独立工作树 `:client:test` 与 `:pc:test` 夹具回退及 `-D` 透传**：针对独立 `git worktree` 缺少私有 `TestLab/` 与 `.scratch/` 导致直接运行 `:client:test` 或 `:pc:test` 报大量 `NoSuchFileException`，以及命令行 `-Dpublic.fixtures.dir` 仅作用于 Gradle Daemon 而未透传给测试子 JVM 的问题，将 `Engine/core/build.gradle.kts` 的 `p001.inputs.dir`（私有目录缺失时自动回退公开夹具）、`public.fixtures.dir`、`repo.root` 默认值与 `System.getProperty` 透传同步至 `Engine/client/build.gradle.kts` 和 `Engine/pc/build.gradle.kts`，同时为 `:client:test` 启用可配置多 fork 并行（`:pc:test` 保持串行 `1`）。
+- **独立工作树 `:client:test` 与 `:pc:test` 夹具回退及 `-D` 透传**：针对独立 `git worktree` 缺少私有 测试资料目录 与 票据目录 导致直接运行 `:client:test` 或 `:pc:test` 报大量 `NoSuchFileException`，以及命令行 `-Dpublic.fixtures.dir` 仅作用于 Gradle Daemon 而未透传给测试子 JVM 的问题，将 `Engine/core/build.gradle.kts` 的 `p001.inputs.dir`（私有目录缺失时自动回退公开夹具）、`public.fixtures.dir`、`repo.root` 默认值与 `System.getProperty` 透传同步至 `Engine/client/build.gradle.kts` 和 `Engine/pc/build.gradle.kts`，同时为 `:client:test` 启用可配置多 fork 并行（`:pc:test` 保持串行 `1`）。
 - **Gradle 并行任务日志钩子竞态修复**：在 `Engine/gradle.properties` 与 `SimulationTest/gradle.properties` 启用 `org.gradle.parallel=true`（不启用构建缓存）并实测发现并行子项目任务在 `afterTask` 回调中同时修改共享列表触发 `ConcurrentModificationException`，为 `SimulationTest/ci/development_tests.gradle` 与 `SimulationTest/tools/workflow_gradle.init.gradle` 的任务执行记录补充 `synchronized` 锁保护，消除并发竞态且保持既有收据契约不变。
 
 ### 新增
@@ -10349,7 +10462,7 @@ eforge:core 112 单位与 100% 虚构 ID 声明式 Mod 分类、标准记忆迷�
 
 - **依赖**：客户端新增 JUnit 平台测试入口；`pc` 引入 libGDX LWJGL3 后端与 desktop natives（1.13.1）；`SimulationTest` 固定 kotlinx-serialization-json 1.9.0，沿用既有 Wrapper 与 JDK 25 / Kotlin 2.3.20 / Gradle 9.3.1 工具链，Java 17 字节码。
 - **验证记录**：core 61 项、client 10 项、测试执行器 11 项工具测试与 57 项核心回归，均 0 失败/错误/跳过；36 个玩法批次、真实窗口操作与截图、失败与重跑批次均保留在内部证据目录。
-- **公开复现限制**：客户端、测试执行器与 DEC 复核脚本分别依赖被排除的 `TestLab` 样本、原版图像和 `Docs/` 归档；公开克隆只能编译，不能直接跑通上述验证，也不包含这些资产。
+- **公开复现限制**：客户端、测试执行器与 DEC 复核脚本分别依赖被排除的 `TestLab` 样本、原版图像和 文档目录 归档；公开克隆只能编译，不能直接跑通上述验证，也不包含这些资产。
 - **未覆盖边界**：不证明 Android/真机、其他 DPI/JDK、原版运行或行为兼容、动态单位避让、联网、性能与安全效果；`installDist` 不含 JRE 或受控素材。
 
 ### 文件变更表

@@ -565,6 +565,7 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             }
             batch.end()
         }
+        screen.graphics?.let { g -> g.atlases.dynamic?.endFrame((g.modRenderer?.pool?.count ?: 0) > 0) }
         if (profilingMatchFrame && current != null) {
             val endNs = System.nanoTime()
             screen.hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, endNs - hudDrawStartNanos)

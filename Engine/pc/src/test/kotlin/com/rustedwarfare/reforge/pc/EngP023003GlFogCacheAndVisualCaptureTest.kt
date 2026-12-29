@@ -138,7 +138,7 @@ class EngP023003GlFogCacheAndVisualCaptureTest {
         val stageH = 640.0
 
         ResourceImagePackApplicationFixture().use { fixture ->
-            val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+            val steamRoot = steamOriginalTestRoot()
             val steamTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Many Islands Large (10p).tmx")
             val (visuals, visualIdentity) = if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
                 val options = WindowsLaunchOptions.parse(

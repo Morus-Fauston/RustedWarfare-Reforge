@@ -274,7 +274,7 @@ class PackageAndroidApkTest(unittest.TestCase):
                 zf.writestr("assets/licenses/THIRD-PARTY-NOTICES.txt", b"notices")
                 for phase in ("P001-移动沙盒输入", "P002-知识沙盒输入"):
                     for asset in ("maps/p001-controlled.tmx", "assets/ground.png", "assets/rock.png", "assets/unit.png"):
-                        zf.writestr(f"assets/p001/TestLab/local/{phase}/{asset}", b"owned")
+                        zf.writestr(f"assets/p001/sandbox-inputs/{phase}/{asset}", b"owned")
                 for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
                     zf.writestr(f"lib/{abi}/libgdx.so", b"so")
                 _add_fake_launcher_icons(zf)
@@ -291,6 +291,12 @@ class PackageAndroidApkTest(unittest.TestCase):
                 self.assertTrue(res["checks"]["official_legacy_mipmap_icons"])
                 self.assertTrue(res["checks"]["zero_original_protected_hash_collisions"])
                 self.assertEqual(res["originalHashCollisions"], [])
+
+                with zipfile.ZipFile(apk, "a") as zf:
+                    zf.writestr("assets/manifest.json", ("TestLab" + "/legacy").encode("utf-16-le"))
+                rejected = verify_mod.verify(apk, Path("aapt2"), repo_root=repo_root)
+                self.assertFalse(rejected["checks"]["clean_package_paths"])
+                self.assertFalse(rejected["passed"])
 
             # Inject a fake collision entry whose hash matches a protected original asset
             sample_hash = next(iter(protected))
