@@ -170,6 +170,10 @@ object RwhExporter {
         sb.append("// Reforge World Header (std.rwh) - Single-Source Engine Standard Library\n")
         sb.append("// Format: rwh-v1 | Fixed Step Rate: ").append(SCRIPT_TICKS_PER_SECOND).append(" ticks/s\n\n")
 
+        sb.append("// All triggers: [once=true] [cooldown=<time>]. Unit events with a binding or filter throttle per instance.\n")
+        sb.append("// Unit filters: [unit=@placed] [owner=...] [type=...] [tag=...]. Second subjects optional.\n")
+        sb.append("// by=p1 or by=team:1; missing sources are null. hp_pct in 0..100; hp_ratio in 0..1.\n")
+        for ((name, type) in SCRIPT_UNIT_PROP_TYPES) sb.append("// u.$name : ${type.wireName}\n")
         sb.append("triggers {\n")
         for (tk in TriggerKind.entries) {
             sb.append("    event ").append(tk.wireName)
@@ -243,7 +247,7 @@ object RwhExporter {
                     is MapObjectShape.Polyline -> "polyline"
                 }
                 val ref = if (world.id == pkg.defaultWorldId) "@${obj.name}" else "@${world.id}:${obj.name}"
-                sb.append("    object ").append(ref)
+                sb.append(if (obj.preplaced) "    unit " else "    object ").append(ref)
                     .append(" : ").append(obj.kind.wireName).append("/").append(shapeName)
                 if (obj.props.isNotEmpty()) {
                     val propPairs = obj.props.entries.sortedBy { it.key }.joinToString(", ") { (k, v) ->

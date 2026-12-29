@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.runtime
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MapDefinition
@@ -14,6 +15,7 @@ import com.rustedwarfare.reforge.core.sim.combat.*
 import com.rustedwarfare.reforge.core.sim.economy.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
 import com.rustedwarfare.reforge.core.sim.units.*
+import com.rustedwarfare.reforge.core.sim.script.committedSight
 
 internal data class AutomaticKnowledgeCommit(
     val stores: Map<String, PlayerTerrainKnowledge>,
@@ -22,6 +24,7 @@ internal data class AutomaticKnowledgeCommit(
     val visionState: AutomaticVisionState,
     val changedKnowledgePlayers: Set<String> = emptySet(),
     val fogBuildingGhosts: FogBuildingGhostMemory = FogBuildingGhostMemory.EMPTY,
+    val sightMap: MapDefinition? = null,
 )
 
 internal class BuildingCommit(
@@ -120,6 +123,10 @@ internal data class StepState(
     var wreckDeathSteps: MutableMap<String, Long> = linkedMapOf(),
     var cohortMissions: CohortMissionRegistry = CohortMissionRegistry(),
     var activeSubWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    var displays: List<DisplayBinding> = emptyList(),
+    var buttons: Map<String, ButtonBinding> = emptyMap(),
+    var buttonClicks: List<ScriptButtonAction> = emptyList(),
+    var stageAccess: Map<String, StageAccess> = emptyMap(),
     var subWorlds: LinkedHashMap<String, SubWorldSlot>? = null,
     var playableZoneMask: com.rustedwarfare.reforge.core.content.PlayableZoneMask? = null,
     var pendingZoneMutations: MutableList<PendingZoneMutation> = mutableListOf(),
@@ -249,6 +256,10 @@ internal data class StepState(
         dst.customResources = customResources
         dst.customBalances.clear()
         if (customBalances.isNotEmpty()) for ((player, balances) in customBalances) dst.customBalances[player] = balances.toSortedMap()
+        dst.stageAccess = stageAccess
+        dst.displays = displays
+        dst.buttons = buttons
+        dst.buttonClicks = emptyList()
         val mySubWorlds = subWorlds
         if (mySubWorlds != null) {
             SubWorldStateMount.syncMounted(this)
@@ -505,8 +516,16 @@ internal data class StepState(
      * and [canSafelyRecycle] returns `true`.
      */
     fun prepareForRecycle() {
-        projectiles.clear()
-        recycleBeamMaps()
+        // The outer multi-world state aliases the mounted slot, which can still be shared.
+        // Each slot recycles its own local containers exactly once below.
+        if (subWorlds == null) {
+            projectiles.clear()
+            recycleBeamMaps()
+            queuedTaskGroups.clear()
+            pendingFlowStart.clear()
+            attachedUnitIds.clear()
+            pendingKnowledgeDiscoveries.clear()
+        }
         clearTemporaryVisionRollback()
         pendingEvents.clear()
         pendingCohortMissionEvents.clear()
@@ -517,12 +536,8 @@ internal data class StepState(
         scheduledActions.clear()
         scheduledActionGroups.clear()
         scheduledActionBatchTokens.clear()
-        queuedTaskGroups.clear()
-        pendingFlowStart.clear()
         pendingZoneMutations.clear()
         actionResultOwners.clear()
-        attachedUnitIds.clear()
-        pendingKnowledgeDiscoveries.clear()
         knowledgeStores = null
         automaticVisionSnapshots = null
         automaticVisionState = null
@@ -764,6 +779,7 @@ internal class CandidateStep(
             profiler.addNanos(SimHotspotStage.SIM_CONTACT, now - contactStart)
             now
         } else 0L
+        MarkerDisplayState.authorizeSpatialSounds(this, input)
         state.validate(input)
         val nextRevision = state.revision + 1L
         val committedMotion = motionSamples?.let { checkNotNull(state.motionDiagnostics) }
@@ -777,6 +793,7 @@ internal class CandidateStep(
                 state.knowledgeStores = it.stores
                 state.automaticVisionSnapshots = it.views
                 state.automaticVisionState = it.visionState
+                state.scriptEdges?.committedSight(state, state, state.activeSubWorldId, it.sightMap)
                 state.fogBuildingGhosts = it.fogBuildingGhosts
                 state.pendingKnowledgeDiscoveries.putAll(it.discoveries)
             }
@@ -791,16 +808,22 @@ internal class CandidateStep(
             multiWorldKnowledge?.forEach { (wid, commit) ->
                 val slot = swMap[wid] ?: return@forEach
                 val inner = slot.state
+                if (slot.destroyed) {
+                    commit.stores.values.forEach { it.close() }
+                    return@forEach
+                }
                 inner.pendingKnowledgeDiscoveries.clear()
                 inner.knowledgeStores = commit.stores
                 inner.automaticVisionSnapshots = commit.views
                 inner.automaticVisionState = commit.visionState
+                state.scriptEdges?.committedSight(state, inner, wid, commit.sightMap)
                 inner.fogBuildingGhosts = commit.fogBuildingGhosts
                 inner.pendingKnowledgeDiscoveries.putAll(commit.discoveries)
             }
             multiWorldBuildings?.forEach { (wid, commit) ->
                 val slot = swMap[wid] ?: return@forEach
                 val inner = slot.state
+                if (slot.destroyed) return@forEach
                 inner.buildingTerrain = commit.truth
                 inner.buildingKnowledge = commit.owners
                 inner.pendingBuildingDiscoveries = commit.discoveries
@@ -837,10 +860,11 @@ internal class CandidateStep(
 
     fun releasePreviousKnowledge(previous: StepState) {
         if (knowledge != null) previous.knowledgeStores?.values?.forEach { it.close() }
-        val mw = multiWorldKnowledge ?: return
         val prevSubs = previous.subWorlds ?: return
-        for (wid in mw.keys) {
-            prevSubs[wid]?.state?.knowledgeStores?.values?.forEach { it.close() }
+        for ((wid, slot) in prevSubs) {
+            if (multiWorldKnowledge?.containsKey(wid) == true || state.subWorlds?.get(wid)?.destroyed == true) {
+                slot.state.knowledgeStores?.values?.forEach { it.close() }
+            }
         }
     }
 

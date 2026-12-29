@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.tactics
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.MaintenanceProfile
@@ -36,7 +37,7 @@ internal class GuardAndUnloadTaskDriver(
         if (target.health == null || target.definition.maximumHealth == null) return false
         if (!context.commands.isFriendly(worker.ownerPlayerId, target.ownerPlayerId, input.players)) return false
         val unfinished = !BuildingWork.isReady(target)
-        val damaged = target.health!! < target.definition.maximumHealth!!
+        val damaged = target.health!! < (target.effectiveStats?.maxHp ?: target.definition.maximumHealth!!)
         if (!unfinished && !damaged) return false
         val builder = worker.definition.builder
         val authored = worker.definition.authoredMaintenance
@@ -138,7 +139,7 @@ internal class GuardAndUnloadTaskDriver(
             return
         }
         val curHp = target.health ?: return
-        val maxHp = target.definition.maximumHealth ?: return
+        val maxHp = target.effectiveStats?.maxHp ?: target.definition.maximumHealth ?: return
         if (curHp >= maxHp) return
         val rate = if (worker.definition.maintenance == MaintenanceProfile.NATIVE_REPAIR_BAY) {
             0.2f
@@ -147,8 +148,9 @@ internal class GuardAndUnloadTaskDriver(
         }
         val authored = worker.definition.authoredMaintenance != null
         val nextHp = if (authored) curHp + rate.toDouble() * delta else (curHp.toFloat() + rate * delta.toFloat()).toDouble()
-        val capHp = if (authored) maxHp else maxHp.toFloat().toDouble()
+        val capHp = if (authored || target.effectiveStats?.maxHp != null) maxHp else maxHp.toFloat().toDouble()
         target.health = minOf(capHp, nextHp)
+        context.currentStepState.scriptEdges?.health(context.currentStepState, target, curHp, worker)
     }
 
     internal fun updateGuardRoute(unit: MutableUnit, input: Scenario, step: Step) {

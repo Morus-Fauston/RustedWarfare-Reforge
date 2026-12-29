@@ -635,6 +635,15 @@ internal class SandboxInputReleaseHandler(
         if (resumedPan) input.notifyCameraTakeover("pan")
         val intent = input.gesture?.release(ui.x, ui.y)
         if (resumedPan) input.recordCamera("pan")
+        // A registered screen button can lie over the overscroll margin (no map click).
+        // A box remains a drag even if the pointer returns to its starting point.
+        if (button == Input.Buttons.LEFT && intent !is MapIntent.Box &&
+            input.isBattlefieldAt(screenX, screenY) && input.campaign.release(current, ui)
+        ) {
+            input.cancelGesture()
+            input.notifyChanged()
+            return true
+        }
         when (intent) {
             is MapIntent.Click -> {
                 if (input.isBattlefieldAt(screenX, screenY)) {

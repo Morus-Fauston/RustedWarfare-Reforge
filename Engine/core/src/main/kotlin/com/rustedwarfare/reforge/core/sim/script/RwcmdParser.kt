@@ -196,12 +196,18 @@ internal class RwcmdParser private constructor(
         val start = cursor.advance()
         val ticks = parseTicksToken() ?: run { cursor.syncToNextStatement(); return null }
         var warmupTicks: Long? = null
+        var once = false
+        var cooldown: Long? = null
+        val seen = HashSet<String>()
         var explicitId: String? = null
         while (cursor.peek().kind == RwcmdTokenKind.IDENT) {
             val k = cursor.advance()
             cursor.expect(RwcmdTokenKind.ASSIGN, "expected-assign", "Expected '=' after '${k.text}'")
                 ?: run { cursor.syncToNextStatement(); return null }
+            checkOption(k, kind, seen)
             when (k.text.lowercase()) {
+                "once" -> once = onceValue()
+                "cooldown" -> cooldown = parseTicksToken()
                 "warmup" -> {
                     if (kind != TriggerKind.EVERY) {
                         errors.add(ScriptCompileError("unexpected-option", "'warmup' is only valid on 'every' triggers", k.pos))
@@ -224,6 +230,8 @@ internal class RwcmdParser private constructor(
             delayTicks = if (kind == TriggerKind.AFTER) ticks else null,
             intervalTicks = if (kind == TriggerKind.EVERY) ticks else null,
             warmupTicks = warmupTicks,
+            once = once,
+            cooldownTicks = cooldown,
             body = body,
             pos = start.pos,
         )
@@ -250,6 +258,15 @@ internal class RwcmdParser private constructor(
         var typeFilter: String? = null
         var tagFilter: String? = null
         var belowHpPercent: Double? = null
+        var aboveHpPercent: Double? = null
+        var other: String? = null
+        var unit: String? = null
+        var observer: String? = null
+        var once = false
+        var cooldown: Long? = null
+        var tech: Int? = null
+        var count: Int? = null
+        val seen = HashSet<String>()
         var creditsPlayerId: String? = null
         var creditsThreshold: Long? = null
         var signalName: String? = null
@@ -287,7 +304,7 @@ internal class RwcmdParser private constructor(
                     return null
                 }
             }
-            TriggerKind.ON_SIGNAL -> {
+            TriggerKind.ON_BUTTON, TriggerKind.ON_SIGNAL -> {
                 signalName = cursor.parseIdentifierOrString() ?: run { cursor.syncToNextStatement(); return null }
             }
             TriggerKind.ON_TRANSFER_ARRIVE -> if (cursor.peek().kind == RwcmdTokenKind.OBJECT_REF) {
@@ -304,6 +321,10 @@ internal class RwcmdParser private constructor(
                 cursor.advance()
                 val pTok = cursor.expect(RwcmdTokenKind.IDENT, "expected-bind-param", "Expected trigger binding variable name")
                     ?: run { cursor.syncToNextStatement(); return null }
+                if (paramName != null) errors.add(ScriptCompileError("duplicate-binding", "Multiple binding lists", pTok.pos))
+                if (cursor.match(RwcmdTokenKind.COMMA)) {
+                    other = cursor.expect(RwcmdTokenKind.IDENT, "expected-bind-param", "Expected other subject")?.text
+                }
                 cursor.expect(RwcmdTokenKind.RPAREN, "expected-rparen", "Expected ')' after trigger binding variable")
                     ?: run { cursor.syncToNextStatement(); return null }
                 paramName = pTok.text
@@ -312,23 +333,31 @@ internal class RwcmdParser private constructor(
             if (cursor.peek().kind == RwcmdTokenKind.IDENT && cursor.peek(1).kind == RwcmdTokenKind.ASSIGN) {
                 val k = cursor.advance()
                 cursor.advance()
+                checkOption(k, kind, seen)
                 when (k.text.lowercase()) {
                     "id" -> explicitId = cursor.parseIdentifierOrString()
                     "owner" -> ownerFilter = parseOptionValueText()
                     "type" -> typeFilter = parseOptionValueText()
                     "tag" -> tagFilter = parseOptionValueText()
-                    "below_hp" -> {
+                    "once" -> once = onceValue()
+                    "cooldown" -> cooldown = parseTicksToken()
+                    "unit" -> unit = cursor.expect(RwcmdTokenKind.OBJECT_REF, "expected-unit", "Expected @unit")?.text
+                    "by" -> observer = parseOptionValueText()
+                    "to_tech" -> tech = positiveInt()
+                    "count" -> count = positiveInt()
+                    "below_hp", "above_hp" -> {
+                        val above = k.text.equals("above_hp", ignoreCase = true)
                         val numTok = cursor.peek()
                         val v = if (numTok.kind == RwcmdTokenKind.INT || numTok.kind == RwcmdTokenKind.FLOAT) {
                             cursor.advance().text.toDoubleOrNull()
                         } else null
                         cursor.match(RwcmdTokenKind.PERCENT)
-                        if (v == null || !v.isFinite() || v <= 0.0 || v >= 100.0) {
-                            errors.add(ScriptCompileError("invalid-below-hp", "below_hp must be strictly between 0 and 100", numTok.pos))
+                        if (v == null || !v.isFinite() || v <= 0.0 || v > 100.0 || v == 100.0 && !above) {
+                            errors.add(ScriptCompileError(if (above) "invalid-above-hp" else "invalid-below-hp", "Invalid health threshold", numTok.pos))
                             cursor.syncToNextStatement()
                             return null
                         }
-                        belowHpPercent = v
+                        if (above) aboveHpPercent = v else belowHpPercent = v
                     }
                     else -> {
                         errors.add(ScriptCompileError("unknown-trigger-option", "Unknown trigger option '${k.text}'", k.pos))
@@ -354,6 +383,14 @@ internal class RwcmdParser private constructor(
             typeFilter = typeFilter,
             tagFilter = tagFilter,
             belowHpPercent = belowHpPercent,
+            aboveHpPercent = aboveHpPercent,
+            unitRef = unit,
+            observer = observer,
+            toTech = tech,
+            count = count,
+            once = once,
+            cooldownTicks = cooldown,
+            otherName = other,
             creditsPlayerId = creditsPlayerId,
             creditsThreshold = creditsThreshold,
             signalName = signalName,
@@ -378,6 +415,36 @@ internal class RwcmdParser private constructor(
                 errors.add(ScriptCompileError("expected-time-literal", "Expected time literal (e.g. 10s, 0.5s, 150t)", tok.pos))
                 null
             }
+        }
+    }
+
+    private fun onceValue(): Boolean {
+        val tok = cursor.expect(RwcmdTokenKind.IDENT, "expected-bool", "Expected true or false") ?: return false
+        return tok.text.toBooleanStrictOrNull() ?: run {
+            errors.add(ScriptCompileError("expected-bool", "Expected true or false", tok.pos))
+            false
+        }
+    }
+
+    private fun positiveInt(): Int? {
+        val tok = cursor.expect(RwcmdTokenKind.INT, "expected-int", "Expected positive integer") ?: return null
+        val n = tok.text.toIntOrNull()?.takeIf { it > 0 }
+        if (n == null) errors.add(ScriptCompileError("invalid-int", "Expected positive integer", tok.pos))
+        return n
+    }
+
+    private fun checkOption(k: RwcmdToken, kind: TriggerKind, seen: MutableSet<String>) {
+        val key = k.text.lowercase()
+        val required = when (key) {
+            "by" -> TriggerKind.ON_UNIT_SPOTTED
+            "below_hp" -> TriggerKind.ON_UNIT_DAMAGED
+            "above_hp" -> TriggerKind.ON_UNIT_HEALED
+            "to_tech" -> TriggerKind.ON_UNIT_UPGRADED
+            "count" -> TriggerKind.ON_UNIT_STOCKPILE_REACH
+            else -> kind
+        }
+        if (required != kind || !seen.add(key)) {
+            errors.add(ScriptCompileError("invalid-option", "Unexpected or duplicate option $key", k.pos))
         }
     }
 
@@ -477,6 +544,15 @@ internal class RwcmdParser private constructor(
             isState = false
             targetName = first.text
         }
+        val unitKey = if (!isState && cursor.match(RwcmdTokenKind.DOT)) {
+            val field = cursor.expect(RwcmdTokenKind.IDENT, "expected-var", "Expected var") ?: return null
+            if (field.text != "var") {
+                errors.add(ScriptCompileError("expected-var", "Only unit.var keys can be written", field.pos))
+                return null
+            }
+            cursor.expect(RwcmdTokenKind.DOT, "expected-key", "Expected .key") ?: return null
+            cursor.expect(RwcmdTokenKind.IDENT, "expected-key", "Expected key")?.text ?: return null
+        } else null
         val opTok = cursor.peek()
         val op = when (opTok.kind) {
             RwcmdTokenKind.ASSIGN -> { cursor.advance(); AssignOp.SET }
@@ -489,7 +565,7 @@ internal class RwcmdParser private constructor(
             }
         }
         val valueExpr = exprParser.parseExpression() ?: run { cursor.syncToNextStatement(); return null }
-        return StmtAst.SetStmt(isState, targetName, op, valueExpr, start.pos)
+        return StmtAst.SetStmt(isState, targetName, op, unitKey, valueExpr, start.pos)
     }
 
     private fun parseIfStmt(): StmtAst.IfStmt? {

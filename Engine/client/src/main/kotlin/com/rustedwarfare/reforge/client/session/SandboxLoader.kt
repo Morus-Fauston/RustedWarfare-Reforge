@@ -73,6 +73,7 @@ data class LoadedSandbox internal constructor(val scenario: Scenario, val visual
                          internal val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot),
                          val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null,
     val inputs: ScenarioInputs = ScenarioInputs(),
+    internal val mapSounds: Map<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset> = emptyMap(),
 ) {
     internal fun effectiveOptions(baseOpts: SandboxOptions) = baseOpts.copy(
         localPlayerId = this.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
@@ -261,13 +262,16 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                     pkg.defaultWorldId != com.rustedwarfare.reforge.core.sim.Scenario.DEFAULT_SUB_WORLD_ID ||
                     pkg.worlds.any { it.wakeOnEnter }
             }
+            var mapSounds = emptyMap<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset>()
             fun attachMapPackage(base: Scenario, pkg: com.rustedwarfare.reforge.core.content.LoadedMapPackage): Scenario {
+                mapSounds = pkg.privateAssets.filterKeys { it.startsWith("assets/sounds/") }
                 val withWorlds = if (needsExplicitSubWorlds(pkg)) {
                     val subWorlds = pkg.worlds.map { sw ->
                         com.rustedwarfare.reforge.core.sim.ScenarioSubWorld(
                             worldId = sw.id,
                             map = if (sw.id == pkg.defaultWorldId) base.map else sw.map,
                             wakeOnEnter = sw.wakeOnEnter,
+                            initiallySelectable = sw.initiallySelectable,
                             displayName = sw.rulesOverride["title"],
                         )
                     }
@@ -312,6 +316,7 @@ class SandboxLoader internal constructor(private val load: ((Path) -> Scenario)?
                 inputRoot = root.toAbsolutePath().normalize(),
                 contentPack = effectivePack,
                 preparationTiming = SandboxPreparationTiming(startedNanos, scenarioPreparedNanos, visualsPreparedNanos, System.nanoTime()),
+                mapSounds = mapSounds,
                 inputs = if (effectiveEmbeddedMap == null) ScenarioInputs(listOf(mapPath)) else ScenarioInputs(),
             startupNotices = built.startupNotices,
                 resolvedLocalPlayerId = built.localPlayerId,

@@ -18,7 +18,8 @@ import com.rustedwarfare.reforge.core.sim.primitives.TileLayerValueSpec
 import com.rustedwarfare.reforge.core.sim.primitives.TileSetConflictPolicy
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
-import com.rustedwarfare.reforge.core.sim.script.AliveUnitDeathSnapshot
+import com.rustedwarfare.reforge.core.sim.script.ScriptEdge
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.sim.script.ScriptBusState
 import com.rustedwarfare.reforge.core.sim.script.ScriptFaultRecord
 import com.rustedwarfare.reforge.core.sim.script.ScriptPointValue
@@ -88,10 +89,12 @@ internal fun StateWriter.writeDynamicWorldAndScriptState(context: SimulationCont
     stream.long(state.nextOrderActionSeq)
     stream.long(state.nextCameraCueSeq)
     stream.long(state.scriptSpawnSequence)
+    writeButtons(state)
     writePendingTileMutations(state.pendingTileMutations)
     writeScriptSidecar(state)
     writeRemoveProtectionRules(state)
     writeDynamicRulesAndText(state)
+    writeDisplays(state)
     writeScriptVmAndBusState(context, state)
     writeMatchTimeline(state.matchTimeline)
 }
@@ -104,11 +107,13 @@ internal fun StateReader.readDynamicWorldAndScriptState(
     state.nextOrderActionSeq = stream.long().also { require(it >= 0L) { "Negative nextOrderActionSeq: $it" } }
     state.nextCameraCueSeq = stream.long().also { require(it >= 0L) { "Negative nextCameraCueSeq: $it" } }
     state.scriptSpawnSequence = stream.long().also { require(it >= 0L) { "Negative scriptSpawnSequence: $it" } }
+    readButtons(state, root)
     state.pendingTileMutations.clear()
     state.pendingTileMutations.addAll(readPendingTileMutations())
     readScriptSidecar(state)
     readRemoveProtectionRules(state)
     readDynamicRulesAndText(state)
+    readDisplays(state, root)
     readScriptVmAndBusState(context, state, root)
     state.matchTimeline = readMatchTimeline(state, root)
     if (state.dynamicRules.diplomacyRevision > 0L) {
@@ -188,11 +193,10 @@ private fun StateReader.readOptionalTileLayerSpec(): TileLayerValueSpec? = optio
 }
 
 private fun StateWriter.writeScriptSidecar(state: StepState) {
-    val entries = state.scriptSidecar.exportEntries()
+    val entries = state.scriptSidecar.exportEntries().filter { it.neutralGroup != null || it.firedDamageThresholds.isNotEmpty() }
     stream.int(entries.size)
-    for ((uid, tags, group, thresholds) in entries) {
+    for ((uid, _, group, thresholds) in entries) {
         stream.string(uid)
-        stream.list(tags) { string(it) }
         optional(group) { stream.string(it) }
         stream.list(thresholds) { int(it) }
     }
@@ -204,10 +208,8 @@ private fun StateReader.readScriptSidecar(state: StepState) {
     val sidecar = state.ensureMutableScriptSidecar()
     repeat(count) {
         val uid = stream.string()
-        val tags = stream.list { string() }
         val group = optional { stream.string() }
         val thresholds = stream.list { int() }
-        for (t in tags) sidecar.addTag(uid, t)
         if (group != null) sidecar.setNeutralGroup(uid, group)
         for (th in thresholds) sidecar.markDamageThresholdFired(uid, th)
     }
@@ -442,18 +444,20 @@ private fun StateWriter.writeScriptVmAndBusState(context: SimulationContext, sta
         stream.list(b.pendingDepartedObjectIds.toList()) { depList ->
             list(depList.sorted()) { oid -> long(oid) }
         }
-        stream.list(b.damagedBelowHpFired.sorted()) { string(it) }
         stream.list(b.eliminatedPlayersSeen.sorted()) { string(it) }
-        optional(b.prevUnitHealthByObjId) { map ->
-            stream.map(map.toSortedMap()) { oid, hp -> long(oid); double(hp) }
+        stream.list(b.edges.retired.sorted()) { long(it) }
+        stream.map(b.edges.lastFire.toSortedMap()) { index, times ->
+            int(index)
+            map(times.toSortedMap()) { id, step -> long(id); long(step) }
         }
-        stream.list(b.pendingUnitDeaths) { snap ->
-            string(snap.worldId)
-            string(snap.unitId)
-            long(snap.objectId)
-            string(snap.ownerPlayerId)
-            string(snap.typeId)
-            list(snap.tags.sorted()) { string(it) }
+        stream.map(b.edges.spotted.toSortedMap()) { wid, visible ->
+            string(wid)
+            map(visible.toSortedMap()) { index, ids -> int(index); list(ids.sorted()) { long(it) } }
+        }
+        stream.list(b.edges.pending) { edge ->
+            int(edge.trigger)
+            writeScriptValue(ScriptValue.UnitVal(edge.self))
+            optional(edge.other) { writeScriptValue(ScriptValue.UnitVal(it)) }
         }
     }
 }
@@ -510,26 +514,33 @@ private fun StateReader.readScriptVmAndBusState(
         val lastBornObj = stream.long().also { require(it >= 0L) { "Negative lastSeenBornObjectId: $it" } }
         val occupants = stream.list { list { string() to long() } }
         val departed = stream.list { list { long() } }
-        val dmgFired = stream.list { string() }
         val elimSeen = stream.list { string() }
-        val prevHp = optional {
-            stream.map {
-                val oid = long()
-                val hp = double().also { require(it.isFinite() && it >= 0.0) { "Invalid prevUnitHealth: $it" } }
-                oid to hp
-            }
-        }
-        val pendingDeaths = stream.list {
-            AliveUnitDeathSnapshot(
-                worldId = string(),
-                unitId = string(),
-                objectId = long(),
-                ownerPlayerId = string(),
-                typeId = string(),
-                tags = list { string() }.toSet(),
-            )
-        }
         val bus = state.ensureMutableDynamicRules().ensureScriptBusState(program, root)
+        val edges = bus.editEdges()
+        edges.retired.clear()
+        edges.retired.addAll(stream.list { long().also { require(it > 0) } })
+        edges.lastFire.clear()
+        edges.lastFire.putAll(stream.map {
+            val index = int()
+            val t = program.triggers[index]
+            require(t.once || t.cooldownTicks != null || t.belowHpPercent != null)
+            index to map { long() to long().also { require(it >= 0) } }
+        })
+        edges.spotted.clear()
+        edges.spotted.putAll(stream.map {
+            string() to map {
+                val index = int()
+                require(program.triggers[index].kind == TriggerKind.ON_UNIT_SPOTTED)
+                index to list { long() }.toSet()
+            }
+        })
+        fun subject() = (readScriptValue(context) as ScriptValue.UnitVal).handle
+        edges.pending.clear()
+        edges.pending.addAll(stream.list {
+            val index = int()
+            require(index in program.triggers.indices && program.triggers[index].kind.defaultParamType == ScriptType.UNIT)
+            ScriptEdge(index, subject(), optional { subject() })
+        })
         require(occupants.size == bus.watchedRegions.size) {
             "Watched region occupant count mismatch: ${occupants.size} != ${bus.watchedRegions.size}"
         }
@@ -550,16 +561,8 @@ private fun StateReader.readScriptVmAndBusState(
             bus.pendingDepartedObjectIds[ri].clear()
             bus.pendingDepartedObjectIds[ri].addAll(departed[ri])
         }
-        bus.damagedBelowHpFired.clear()
-        bus.damagedBelowHpFired.addAll(dmgFired)
         bus.eliminatedPlayersSeen.clear()
         bus.eliminatedPlayersSeen.addAll(elimSeen)
-        if (prevHp != null && bus.prevUnitHealthByObjId != null) {
-            bus.prevUnitHealthByObjId.clear()
-            bus.prevUnitHealthByObjId.putAll(prevHp)
-        }
-        bus.pendingUnitDeaths.clear()
-        bus.pendingUnitDeaths.addAll(pendingDeaths)
     }
 }
 
@@ -577,7 +580,7 @@ private fun validateScriptStateSlotType(expected: ScriptType, value: ScriptValue
     require(valid) { "Checkpoint script state slot type mismatch: expected ${expected.wireName}, got $value" }
 }
 
-private fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
+internal fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
     stream.list(spans) { s ->
         string(s.text)
         optional(s.colorRgb) { int(it) }
@@ -586,7 +589,7 @@ private fun StateWriter.writeStyledSpans(spans: List<StyledTextSpan>) {
     }
 }
 
-private fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
+internal fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
     StyledTextSpan(
         text = string(),
         colorRgb = optional { int() },
@@ -595,7 +598,7 @@ private fun StateReader.readStyledSpans(): List<StyledTextSpan> = stream.list {
     )
 }
 
-private fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
+internal fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
     when (a) {
         AudienceSpec.All -> stream.int(0)
         is AudienceSpec.Team -> { stream.int(1); stream.string(a.teamId) }
@@ -603,14 +606,14 @@ private fun StateWriter.writeAudienceSpec(a: AudienceSpec) {
     }
 }
 
-private fun StateReader.readAudienceSpec(): AudienceSpec = when (stream.int()) {
+internal fun StateReader.readAudienceSpec(): AudienceSpec = when (stream.int()) {
     0 -> AudienceSpec.All
     1 -> AudienceSpec.Team(stream.string())
     2 -> AudienceSpec.PlayerId(stream.string())
     else -> throw IllegalArgumentException("Invalid AudienceSpec tag")
 }
 
-private fun StateWriter.writeScriptValue(v: ScriptValue) {
+internal fun StateWriter.writeScriptValue(v: ScriptValue) {
     when (v) {
         ScriptValue.NullVal -> stream.int(0)
         is ScriptValue.IntVal -> { stream.int(1); stream.long(v.value) }
@@ -637,7 +640,7 @@ private fun StateWriter.writeScriptValue(v: ScriptValue) {
     }
 }
 
-private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue = when (stream.int()) {
+internal fun StateReader.readScriptValue(context: SimulationContext?): ScriptValue = when (stream.int()) {
     0 -> ScriptValue.NullVal
     1 -> ScriptValue.IntVal(stream.long())
     2 -> ScriptValue.FloatVal(stream.double().also { require(it.isFinite()) { "Non-finite ScriptValue.FloatVal: $it" } })
@@ -649,7 +652,7 @@ private fun StateReader.readScriptValue(context: SimulationContext): ScriptValue
         val oid = stream.long()
         // Rebind stable `(unitId, objectId)` onto fresh post-`rebuildSlots` generational slot!
         val probe = ScriptUnitHandle(wid, -1, -1L, uid, oid)
-        val alive = ScriptUnitHandleResolver.resolveAlive(context, probe)
+        val alive = ScriptUnitHandleResolver.resolveAlive(requireNotNull(context), probe)
         val bound = if (alive != null) ScriptUnitHandleResolver.capture(context, alive.first, alive.second) else probe
         ScriptValue.UnitVal(bound)
     }
@@ -861,4 +864,48 @@ private fun StateReader.readMatchTimeline(
         eliminatedIncomeCredits = elimIncome,
         eliminatedKillValueCredits = elimKill,
     )
+}
+
+private fun StateWriter.writeButtons(state: StepState) {
+    stream.list(state.buttons.values.toList()) { binding ->
+        val display = binding.display
+        string(display.id)
+        writeAudienceSpec(binding.audience)
+        optional(binding.worldId) { string(it) }
+        optional(binding.objectId) { long(it) }
+        optional(display.anchor) { int(it.ordinal) }
+        optional(display.position) { writePosition(it) }
+        optional(display.unitId) { string(it) }
+        writeStyledSpans(display.spans)
+        boolean(display.enabled)
+        int(display.cooldownTicks)
+        long(display.cooldownUntilStep)
+        optional(display.lastClickStep) { long(it) }
+        optional(display.hotkey) { string(it) }
+        optional(display.disabledHint) { string(it) }
+    }
+}
+
+private fun StateReader.readButtons(state: StepState, root: Scenario) {
+    val buttons = stream.list {
+        val id = string().also { require(it.isNotBlank()) }
+        val audience = readAudienceSpec()
+        val worldId = optional { string().also { require(root.subWorld(it) != null) } }
+        val objectId = optional { long() }
+        val anchor = optional { ordinal(ScreenTextAnchor.entries) }
+        val position = optional { readPosition() }
+        val unitId = optional { string() }
+        require(listOfNotNull(anchor, position, unitId).size == 1 && (anchor == null) == (worldId != null))
+        val spans = readStyledSpans()
+        val enabled = boolean()
+        val cooldown = int().also { require(it >= 0) }
+        val until = long().also { require(it >= 0) }
+        val clicked = optional { long().also { require(it in 0..state.stepIndex) } }
+        require(until == (clicked?.let { Math.addExact(it, cooldown.toLong()) } ?: 0L))
+        val display = com.rustedwarfare.reforge.core.sim.ButtonObservation(id, anchor, position, unitId, spans,
+            enabled, cooldown, until, clicked, optional { string() }, optional { string() })
+        id to com.rustedwarfare.reforge.core.sim.runtime.ButtonBinding(display, audience, worldId, objectId)
+    }
+    require(buttons.size <= com.rustedwarfare.reforge.core.sim.runtime.ButtonDisplayState.LIMIT)
+    state.buttons = buttons.toMap().also { require(it.size == buttons.size) }
 }

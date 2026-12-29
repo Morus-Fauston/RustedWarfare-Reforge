@@ -381,6 +381,18 @@ data class RallyWaitAction(
     override val worldId: String? = null,
 ) : Action
 
+/** A campaign interaction is always evaluated at the scheduled simulation boundary. */
+data class ScriptButtonAction(
+    override val actionId: String,
+    override val actorPlayerId: String,
+    val buttonId: String,
+    override val world: WorldHandle,
+    override val atStep: Long,
+    override val worldId: String? = null,
+) : Action {
+    override val unitId: String get() = ""
+}
+
 data class ReleaseRallyAction(
     override val actionId: String,
     override val actorPlayerId: String,

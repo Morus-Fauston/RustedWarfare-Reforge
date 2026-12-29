@@ -116,6 +116,20 @@ data class WorldTextObservation(
     val offsetY: Double = 0.0,
 )
 
+data class ButtonObservation(
+    val id: String,
+    val anchor: com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor?,
+    val position: Position?,
+    val unitId: String?,
+    val spans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>,
+    val enabled: Boolean,
+    val cooldownTicks: Int,
+    val cooldownUntilStep: Long,
+    val lastClickStep: Long?,
+    val hotkey: String?,
+    val disabledHint: String?,
+)
+
 data class ScreenTextObservation(
     val id: String,
     val anchor: com.rustedwarfare.reforge.core.sim.text.ScreenTextAnchor,
@@ -195,6 +209,7 @@ data class UnitObservation(
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
     val visualOverrides: UnitVisualObservation? = null,
+    val modifiedStats: UnitPanelStats? = null,
     val buildGates: Map<String, BuildGate> = emptyMap(),
     val placementTags: Set<String>? = null,
     val sitePaidCredits: Long? = null,
@@ -214,6 +229,11 @@ class UnsafeModSpawn internal constructor(unit: String, action: String, field: S
 
 data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float, val frame: Int? = null,
     val x: Float? = null, val y: Float? = null, val dx: Float? = null, val dy: Float? = null)
+data class UnitPanelStats(
+    val armor: Double, val incomingFactor: Double, val damageFactor: Double, val reloadTicks: Double?,
+    val range: Double?, val speed: Double, val sight: Int,
+)
+
 data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long,
     val decals: Map<Int, DecalSample> = emptyMap())
 
@@ -661,6 +681,12 @@ class Observation private constructor(
 
     internal val isMaterialized: Boolean
         get() = materializedPayload != null
+
+    internal fun withStagePayload(payload: LazyObservationPayload) = Observation(
+        sampleId, worldId, scenarioId, stepIndex, simulationTime, events, actionResults,
+        projectileEvents, soundTriggers, payload.combat, payload.economy, payload.production,
+        payload.upgrades, payload.construction, payload, null, timedSoundTriggers, matchOutcome, cohortMissionEvents,
+    )
 
     internal fun ensureMaterialized(): LazyObservationPayload {
         materializedPayload?.let { return it }

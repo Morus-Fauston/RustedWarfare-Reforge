@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
@@ -123,7 +125,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             if (!isReady(target)) return true
             val health = checkNotNull(target.health)
             return if (reclaim) health - reclaimRate(worker) < health
-                else health >= checkNotNull(target.definition.maximumHealth) || health + repairRate(worker) > health
+                else health >= checkNotNull(target.effectiveStats?.maxHp ?: target.definition.maximumHealth) || health + repairRate(worker) > health
         }
 
         fun validateEnvelope(action: Action): SimulationError? {
@@ -165,7 +167,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         for (target in candidates()) {
             if (PlayableZoneRuntime.isUnitDormant(target, input.map)) continue
             if (!canContinue(worker, target, input,slots) || !canRepairAuthored(worker, target, input,slots) || target.health == null ||
-                isReady(target) && target.health!! >= checkNotNull(target.definition.maximumHealth) ||
+                isReady(target) && target.health!! >= checkNotNull(target.effectiveStats?.maxHp ?: target.definition.maximumHealth) ||
                 !authoredHealthCanChange(worker, target, reclaim = false)) continue
             if (target.ownerPlayerId != worker.ownerPlayerId &&
                 (team == null || CombatTargetQuery.teamId(target, input.players) != team)) continue
@@ -448,7 +450,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 PlayableZoneRuntime.isUnitDormant(target, frame.units, input.map) ||
                 !unitMaintenance(worker) && target.ownerPlayerId != worker.ownerPlayerId ||
                 !canContinue(worker, target, input,frame.slots) || !authoredHealthCanChange(worker, target, reclaim = false) ||
-                isReady(target) && (autoConstructionAssistOnly || checkNotNull(target.health) >= checkNotNull(target.definition.maximumHealth))) {
+                isReady(target) && (autoConstructionAssistOnly || checkNotNull(target.health) >= checkNotNull(target.effectiveStats?.maxHp ?: target.definition.maximumHealth))) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
                 worker.cancelRoute()
@@ -465,17 +467,19 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                     checkNotNull(frame.billing),ledger,target.ownerPlayerId,target.definition,target.constructionProgress,next)
                     ?: return BuildingWorkChange(this,ledger,upgrades)
                 target.constructionProgress = next
+                if (isReady(target)) frame.billing?.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, frame.billing, target)
                 return BuildingWorkChange(this, paid, upgrades, events =
                     if (isReady(target)) listOf(Event("construction-completed", target.unitId)) else emptyList())
             }
             val currentHealth = checkNotNull(target.health)
-            val currentMaximum = checkNotNull(target.definition.maximumHealth)
+            val currentMaximum = checkNotNull(target.effectiveStats?.maxHp ?: target.definition.maximumHealth)
             val authored = worker.definition.authoredMaintenance != null
             val repair = repairRate(worker)
             val health = if (authored) currentHealth + repair.toDouble() * delta
                 else (currentHealth.toFloat() + repair * delta.toFloat()).toDouble()
-            val maximum = if (authored) currentMaximum else currentMaximum.toFloat().toDouble()
+            val maximum = if (authored || target.effectiveStats?.maxHp != null) currentMaximum else currentMaximum.toFloat().toDouble()
             target.health = minOf(maximum, health)
+            frame.billing?.scriptEdges?.health(frame.billing, target, currentHealth, worker)
             if (health > maximum) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
@@ -654,7 +658,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         if (!preparation.ready) return BuildingWorkChange(this, ledger, upgrades, events = preparation.events)
         if (worker.constructionElapsed < 100f &&
             (target.constructionProgress < .5f || target.constructionProgress >= .5f &&
-                checkNotNull(target.health).toFloat() / checkNotNull(target.definition.maximumHealth).toFloat() < .5f))
+                checkNotNull(target.health).toFloat() / checkNotNull(target.effectiveStats?.maxHp ?: target.definition.maximumHealth).toFloat() < .5f))
             return BuildingWorkChange(this, ledger, upgrades)
         val finished = if (!isReady(target)) {
             target.constructionProgress = maxOf(0f, target.constructionProgress - .001f * 5.1f * frame.step.delta.toFloat())
@@ -665,6 +669,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             target.health = if (worker.definition.authoredMaintenance != null)
                 maxOf(0.0, current - rate * frame.step.delta)
             else maxOf(0f, current.toFloat() - rate.toFloat() * frame.step.delta.toFloat()).toDouble()
+            frame.billing?.scriptEdges?.health(frame.billing, target, current, worker)
             checkNotNull(target.health) <= 0.0
         }
         if (!finished) return BuildingWorkChange(this, ledger, upgrades)

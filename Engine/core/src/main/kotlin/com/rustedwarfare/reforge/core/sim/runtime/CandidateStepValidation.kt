@@ -35,7 +35,7 @@ internal object CandidateStepValidation {
         val seenObjectIds = if (input.combatContract != null) HashSet<Long>() else null
         for ((wid, slot) in swMap) {
             val inner = slot.state
-            if (slot.sharedDormant && inner.units.isEmpty() && inner.projectiles.isEmpty()) continue
+            if (slot.sharedDormant) continue
             val subScenario = if (slot.map === input.map) input else input.copy(map = slot.map)
             SubWorldStateMount.copyGlobalCountersToInner(outer, inner)
             validateTemporaryVision(inner, subScenario)
@@ -263,7 +263,7 @@ internal object CandidateStepValidation {
     private fun validateUnitLifeAndWeapons(unit: MutableUnit) {
         unit.health?.let {
             require(
-                (it >= 0.0 || it == -1.0) && it <= checkNotNull(unit.definition.maximumHealth) &&
+                (it >= 0.0 || it == -1.0) && it <= checkNotNull(unit.effectiveStats?.maxHp ?: unit.definition.maximumHealth) &&
                     (!unit.deathPending || it == -1.0 && unit.carriedBy == null) &&
                     unit.alive == (it > 0.0 || unit.deathPending),
             ) { "Invalid unit life state" }
@@ -375,7 +375,7 @@ internal object CandidateStepValidation {
         for (sound in state.pendingSoundTriggers) {
             require(
                 sound.position.x.isFinite() && sound.position.y.isFinite() &&
-                    sound.volume.isFinite() && sound.volume > 0f && sound.volume <= 1f && sound.eventId.isNotBlank(),
+                    sound.volume.isFinite() && sound.volume > 0f && sound.volume <= (if (sound.recipients == null) 1f else 2f) && sound.eventId.isNotBlank(),
             ) {
                 "Sound trigger candidate must remain finite and bounded"
             }

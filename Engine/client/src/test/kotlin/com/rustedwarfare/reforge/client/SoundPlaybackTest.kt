@@ -395,6 +395,66 @@ class SoundPlaybackTest {
         }
     }
 
+    @Test fun replayAnchorsMatchWithoutAnOrdinarySoundBankWhenTheSampleIsStripped() {
+        val id = com.rustedwarfare.reforge.core.sim.replay.ReplayIdentity("test", "a".repeat(64), "map:cue.map")
+        val plan = com.rustedwarfare.reforge.client.replay.RecordingPlan(id, null, 1)
+        val file = "assets/sounds/call.ogg"
+        fun anchored(sample: Boolean): ByteArray {
+            SandboxSession(scene(), options = SandboxOptions(deploymentEnabled = true), recording = plan).use { session ->
+                if (sample) session.mapSounds = mapOf(file to com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset(
+                    "OggS".toByteArray() + ByteArray(23)))
+                val player = soundBank(null).let {
+                    SoundPlayback(session.consumeSounds(listener), it, PlaybackSoundFactory { Sink() }).apply { mapSounds = session.mapSounds }
+                }
+                player.use {
+                    session.submitSandboxCommand("/sfx play $file")
+                    repeat(3) {
+                        player.beginFrame()
+                        session.tick()
+                        player.consume(session.consumeSounds(listener))
+                    }
+                    return checkNotNull(session.recorder).snapshot().encode()
+                }
+            }
+        }
+        assertContentEquals(anchored(true), anchored(false))
+    }
+
+    @Test fun packagedCuesReachPlaybackOnceAndMissingReplaySamplesStaySilent() {
+        val bytes = "OggS".toByteArray() + ByteArray(26)
+        val file = "assets/sounds/call.ogg"
+        val sink = Sink()
+        val paths = mutableListOf<Path>()
+        val loader = object : PlaybackSoundFactory {
+            override fun load(sound: PreparedResourceSound): PlaybackSound = Sink()
+            override fun loadMapSound(path: Path): PlaybackSound {
+                paths.add(path)
+                assertContentEquals(bytes, java.nio.file.Files.readAllBytes(path))
+                return sink
+            }
+        }
+        SandboxSession(scene(), options = SandboxOptions(deploymentEnabled = true)).use { session ->
+            val baseline = session.consumeSounds(listener)
+            SoundPlayback(baseline, resources(), loader).use { player ->
+                player.mapSounds = mapOf(file to com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset(bytes))
+                SoundPlayback(baseline, resources(), loader).use { silent ->
+                    player.beginFrame()
+                    session.submitSandboxCommand("/sfx play $file volume=0.35")
+                    session.submitSandboxCommand("/sfx play $file")
+                    session.tick()
+                    val authorized = session.consumeSounds(listener)
+                    silent.consume(authorized)
+                    assertTrue(paths.isEmpty())
+                    player.consume(authorized)
+                    assertEquals(0.35f, sink.calls.single().first)
+                    assertEquals(1, paths.size)
+                }
+            }
+            assertEquals(1, sink.closed)
+            assertFalse(java.nio.file.Files.exists(paths.single()))
+        }
+    }
+
     @Test fun authorizedBatchSelectsLocalSamplesOnPresentationThread() {
         val path = java.nio.file.Files.createTempFile("local-clip", ".ogg")
         try {

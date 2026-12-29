@@ -97,15 +97,26 @@ internal object RwcmdBytecodeEmitter {
                 }
                 is ExprAst.VarExpr -> emitInstr(BytecodeOp.LOAD_LOCAL, locals.resolve(expr.name), pos = expr.pos)
                 is ExprAst.StateVarExpr -> emitInstr(BytecodeOp.LOAD_STATE, stateSlotByName.getValue(expr.name), pos = expr.pos)
-                is ExprAst.ObjectRefExpr -> emitInstr(BytecodeOp.PUSH_OBJECT, internObject(expr.rawRef), pos = expr.pos)
+                is ExprAst.ObjectRefExpr -> {
+                    val index = internObject(expr.rawRef)
+                    val ref = objectPool[index]
+                    val unit = worldCatalog.objectsByWorldId[ref.worldId]?.any { it.name == ref.objectName && it.preplaced } == true
+                    emitInstr(if (unit) BytecodeOp.PUSH_PREPLACED else BytecodeOp.PUSH_OBJECT, index, pos = expr.pos)
+                }
                 is ExprAst.SelectorExpr -> emitInstr(BytecodeOp.PUSH_STRING, internString(expr.rawSelector), pos = expr.pos)
                 is ExprAst.ObjectPropExpr -> {
                     emitInstr(BytecodeOp.GET_OBJECT_PROP, internObject(expr.rawRef), internString(expr.propKey), pos = expr.pos)
                 }
                 is ExprAst.MemberAccessExpr -> {
+                    val namespace = expr.receiver as? ExprAst.MemberAccessExpr
+                    if (namespace?.member == "var") {
+                        emitExpr(namespace.receiver, locals)
+                        emitInstr(BytecodeOp.GET_UNIT_VAR, internString(expr.member), checkNotNull(expr.unitVarType).ordinal, pos = expr.pos)
+                        return
+                    }
                     emitExpr(expr.receiver, locals)
                     val propId = SCRIPT_UNIT_PROP_IDS[expr.member] ?: internString(expr.member)
-                    emitInstr(BytecodeOp.GET_UNIT_PROP, propId, pos = expr.pos)
+                    emitInstr(BytecodeOp.GET_UNIT_PROP, propId, if (expr.unitProperty) 1 else 0, pos = expr.pos)
                 }
                 is ExprAst.UnaryExpr -> {
                     emitExpr(expr.operand, locals)
@@ -179,6 +190,19 @@ internal object RwcmdBytecodeEmitter {
                     }
                     is StmtAst.SetStmt -> {
                         val slot = if (stmt.isState) stateSlotByName.getValue(stmt.targetName) else locals.resolve(stmt.targetName)
+                        if (stmt.unitKey != null) {
+                            val key = internString(stmt.unitKey)
+                            if (stmt.op != AssignOp.SET) {
+                                emitInstr(BytecodeOp.LOAD_LOCAL, slot, pos = stmt.pos)
+                                emitInstr(BytecodeOp.GET_UNIT_VAR, key, -1, pos = stmt.pos)
+                            }
+                            emitExpr(stmt.value, locals)
+                            if (stmt.op != AssignOp.SET) {
+                                emitInstr(if (stmt.op == AssignOp.ADD_ASSIGN) BytecodeOp.ADD else BytecodeOp.SUB, pos = stmt.pos)
+                            }
+                            emitInstr(BytecodeOp.SET_UNIT_VAR, slot, key, pos = stmt.pos)
+                            continue
+                        }
                         if (stmt.op == AssignOp.SET) {
                             emitExpr(stmt.value, locals)
                         } else {
@@ -231,13 +255,16 @@ internal object RwcmdBytecodeEmitter {
                         emitInstr(BytecodeOp.RETURN, pos = stmt.pos)
                     }
                     is StmtAst.CommandStmt -> {
-                        val isRichCmd = stmt.verb == "msg" || stmt.verb == "objective" || stmt.verb == "text"
+                        val isRichCmd = stmt.verb == "msg" || stmt.verb == "objective" || stmt.verb == "text" || stmt.verb == "button"
                         val parts = ArrayList<CommandArgPart>(stmt.args.size)
                         var exprSlot = 0
                         for (arg in stmt.args) {
                             when (arg) {
                                 is CommandArgAst.RawLiteral -> {
-                                    parts.add(CommandArgPart.Literal(arg.text, arg.wasQuoted))
+                                    if (worldCatalog.isPlacedTarget(stmt, parts.size, arg)) {
+                                        emitExpr(ExprAst.ObjectRefExpr(arg.text, arg.pos), locals)
+                                        parts.add(CommandArgPart.ExprSlot(exprSlot++))
+                                    } else parts.add(CommandArgPart.Literal(arg.text, arg.wasQuoted))
                                 }
                                 is CommandArgAst.VarRef -> {
                                     emitExpr(arg.expr, locals)
@@ -314,6 +341,7 @@ internal object RwcmdBytecodeEmitter {
                 val entryPc = instructions.size
                 val locals = LocalAllocator()
                 if (t.paramName != null) locals.alloc(t.paramName)
+                if (t.otherName != null) locals.alloc(t.otherName)
                 emitStmts(t.body, locals)
                 emitInstr(BytecodeOp.HALT, pos = t.pos)
 
@@ -337,6 +365,18 @@ internal object RwcmdBytecodeEmitter {
                         typeFilter = t.typeFilter,
                         tagFilter = t.tagFilter,
                         belowHpPercent = t.belowHpPercent,
+                        unitFilter = t.unitRef?.let { raw ->
+                            val ref = checkNotNull(WorldPrimitiveParser.parseObjectRef(raw, requireAtPrefix = true))
+                            val wid = ref.worldId ?: worldCatalog.defaultWorldId
+                            worldCatalog.objectsByWorldId.getValue(wid).single { it.name == ref.objectName }.instanceId(wid)
+                        },
+                        once = t.once,
+                        otherName = t.otherName,
+                        aboveHpPercent = t.aboveHpPercent,
+                        observer = t.observer,
+                        toTech = t.toTech,
+                        count = t.count,
+                        cooldownTicks = t.cooldownTicks,
                         creditsPlayerId = t.creditsPlayerId,
                         creditsThreshold = t.creditsThreshold,
                         signalName = t.signalName,
@@ -410,7 +450,9 @@ internal object RwcmdBytecodeEmitter {
                 "${t.id}:${t.kind.wireName}:${t.modulePath}:${t.entryPc}:${t.localCount}:" +
                     "${t.worldId}:${t.objectRef}:${t.delayTicks}:${t.intervalTicks}:${t.warmupTicks}:" +
                     "${t.ownerFilter}:${t.typeFilter}:${t.tagFilter}:${t.belowHpPercent?.toRawBits()}:" +
-                    "${t.creditsPlayerId}:${t.creditsThreshold}:${t.signalName}:${t.paramName}:${t.paramType?.wireName}",
+                    "${t.creditsPlayerId}:${t.creditsThreshold}:${t.signalName}:${t.paramName}:${t.paramType?.wireName}:" +
+                    "${t.unitFilter}:${t.otherName}:${t.aboveHpPercent?.toRawBits()}:${t.observer}:" +
+                    "${t.toTech}:${t.count}:${t.once}:${t.cooldownTicks}",
             )
         }
         for ((mod, sigs) in exportedSignalsByModule.entries.sortedBy { it.key }) {

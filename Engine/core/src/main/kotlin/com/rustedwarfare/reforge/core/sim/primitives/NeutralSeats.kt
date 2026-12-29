@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.primitives
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.rules
 
 import com.rustedwarfare.reforge.core.sim.Event
@@ -78,6 +80,7 @@ object NeutralSeats {
         sourceOwnerId: String?,
         players: List<Player>,
         scenario: Scenario?,
+        attackerId: String? = null,
     ): List<String> {
         if (sourceOwnerId == null) return emptyList()
         val resolvedTarget = target.attachment?.let { binding ->
@@ -85,9 +88,13 @@ object NeutralSeats {
         } ?: target
         if (!isPassive(resolvedTarget.ownerPlayerId)) return emptyList()
         val groupId = state.scriptSidecar.neutralGroupOf(resolvedTarget.unitId)
+        fun provoke(unit: MutableUnit) {
+            convertPassiveUnitToHostile(state, unit, players, scenario)
+            state.scriptEdges?.emit(TriggerKind.ON_UNIT_AGGRO, state, unit, attackerId?.let(state.units::get))
+        }
         val converted = ArrayList<String>(if (groupId == null) 1 else 4)
         if (groupId == null) {
-            convertPassiveUnitToHostile(state, resolvedTarget, players, scenario)
+            provoke(resolvedTarget)
             converted.add(resolvedTarget.unitId)
             return converted
         }
@@ -95,7 +102,7 @@ object NeutralSeats {
         val seen = HashSet<String>(memberIds.size * 2 + 2)
         // Always include the struck target first (even if this hit is lethal).
         if (seen.add(resolvedTarget.unitId)) {
-            convertPassiveUnitToHostile(state, resolvedTarget, players, scenario)
+            provoke(resolvedTarget)
             converted.add(resolvedTarget.unitId)
         }
         for (i in memberIds.indices) {
@@ -104,7 +111,7 @@ object NeutralSeats {
             val member = SubWorldStateMount.findUnit(state, memberId) ?: continue
             if (!member.alive || member.reclaimed || member.deathPending) continue
             if (!isPassive(member.ownerPlayerId)) continue
-            convertPassiveUnitToHostile(state, member, players, scenario)
+            provoke(member)
             converted.add(memberId)
         }
         return converted
@@ -164,6 +171,7 @@ object NeutralSeats {
         }
         unit.ownerPlayerId = canonicalOwner
         if (oldOwner != canonicalOwner) {
+            outerState.scriptEdges?.emit(TriggerKind.ON_UNIT_OWNER_CHANGED, outerState, unit)
             unitState.reserveResources(unit)
             unitState.modBus?.emit(unit,"teamChanged")
         }
@@ -210,6 +218,7 @@ object NeutralSeats {
                     child.ownerPlayerId = canonicalOwner
                     if (changed) unitState.reserveResources(child)
                     if (changed) {
+                        outerState.scriptEdges?.emit(TriggerKind.ON_UNIT_OWNER_CHANGED, outerState, child)
                         transfer(child)
                         unitState.modBus?.emit(child,"teamChanged")
                     }

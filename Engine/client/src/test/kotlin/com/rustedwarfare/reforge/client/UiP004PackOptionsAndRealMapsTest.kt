@@ -243,7 +243,7 @@ class UiP004PackOptionsAndRealMapsTest {
             userMapsDirectory = userMapsDir,
         )
         val entries = allEntries.filter { !it.id.startsWith("official:") }
-        assertEquals(2, allEntries.count { it.id.startsWith("official:") }, "Both official sample .map levels must stay visible")
+        assertEquals(6, allEntries.count { it.id.startsWith("official:") }, "All official sample .map levels must stay visible")
 
         // Strictly 3 skirmish/user maps (`map2`, `map4User`, `map10`); `campaign` folder is 100% isolated!
         assertEquals(3, entries.size)
@@ -284,11 +284,16 @@ class UiP004PackOptionsAndRealMapsTest {
         assertTrue(loadedPack is com.rustedwarfare.reforge.core.content.ContentResult.Success)
         val unitDefs = (loadedPack as com.rustedwarfare.reforge.core.content.ContentResult.Success).value.units
 
-        // 1. All 3 packaged fallback `.tmx` maps + 2 packaged official `.map` levels MUST initialize SimulationContext cleanly
+        // Official .map packages declare reforge:core, including preplaced units outside the small TMX fixture.
+        val core = com.rustedwarfare.reforge.core.content.ContentLoader.loadBuiltInCorePack()
+        check(core is com.rustedwarfare.reforge.core.content.ContentResult.Success)
+        fun definitions(entry: MapPickerEntry) = if (entry.packageId != null) core.value.units else unitDefs
+
+        // 1. All 3 packaged fallback `.tmx` maps + 6 packaged official `.map` levels MUST initialize SimulationContext cleanly
         val fallbackEntries = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null)
-        assertEquals(5, fallbackEntries.size)
+        assertEquals(9, fallbackEntries.size)
         for (entry in fallbackEntries) {
-            val built = TmxSkirmishScenarioBuilder.build(requireNotNull(entry.tmxPath), unitDefs, null, entry.localizedTitle())
+            val built = TmxSkirmishScenarioBuilder.build(requireNotNull(entry.tmxPath), definitions(entry), null, entry.localizedTitle())
             when (val init = com.rustedwarfare.reforge.core.sim.SimulationContext.initialize(built.scenario)) {
                 is com.rustedwarfare.reforge.core.sim.InitResult.Accepted -> init.context.close()
                 is com.rustedwarfare.reforge.core.sim.InitResult.Rejected ->
@@ -308,7 +313,7 @@ class UiP004PackOptionsAndRealMapsTest {
             val failures = mutableListOf<String>()
             for (entry in steamEntries) {
                 val built = runCatching {
-                    TmxSkirmishScenarioBuilder.build(requireNotNull(entry.tmxPath), unitDefs, steamOrig, entry.localizedTitle())
+                    TmxSkirmishScenarioBuilder.build(requireNotNull(entry.tmxPath), definitions(entry), steamOrig, entry.localizedTitle())
                 }.getOrElse { err ->
                     failures += "${entry.id}: build failed (${err.message})"
                     continue

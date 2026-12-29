@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.core.sim.runtime
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.economy.*
@@ -68,7 +70,9 @@ internal class ModActionExecutor(
         when (key) {
             "credits" -> state.productionLedger = state.productionLedger?.setModCredits(unit.ownerPlayerId, value)
             "hp" -> if (unit.alive && unit.health != null) {
+                val before = checkNotNull(unit.health)
                 unit.health = value.coerceIn(0.0, checkNotNull(slots.maxHp(unit)))
+                state.scriptEdges?.health(state, unit, before)
                 if (!unit.alive) {
                     if (unit.definition.rules?.immortal == true) unit.health = Double.MIN_VALUE
                     else if (runtime != null) runtime.processDeath(unit) else checkNotNull(context).combat.processDeath(unit)
@@ -77,8 +81,12 @@ internal class ModActionExecutor(
             "energy" -> unit.energy = value.toFloat().coerceIn(0f, unit.energyLimit)
             "shield" -> unit.shield = value.toFloat().coerceIn(0f,
                 slots.overlay(unit)?.stats?.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
-            "ammo" -> if (unit.usesOrdnance()) unit.ordnance = unit.ordnance.copy(ammo = value.toInt().coerceAtLeast(0))
+            "ammo" -> {
+                val before = state.balance(unit, "ammo").toInt()
+                if (unit.usesOrdnance()) unit.ordnance = unit.ordnance.copy(ammo = value.toInt().coerceAtLeast(0))
                 else slots.edit(unit).progress.ammo = value.coerceAtLeast(0.0)
+                state.scriptEdges?.ammunition(state, unit, before)
+            }
             "setFlag", "unsetFlag", "@setFlag", "@unsetFlag" -> {
                 val progress = slots.edit(unit).progress
                 val bit = if (key.startsWith('@')) value.toInt() else 1 shl value.toInt()
@@ -394,6 +402,7 @@ internal class ModActionExecutor(
         if (control.built != null) {
             val incomplete = unit.constructionProgress < 1f
             unit.constructionProgress = control.built
+            if (incomplete && control.built >= 1) state.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, state, unit)
             state.reserveResources(unit)
             if (control.built < 1) {
                 actor.ready = false
@@ -514,8 +523,9 @@ internal class ModActionExecutor(
             }
             "fogofwarsightrange" -> patch.copy(sight = change((patch.sight ?: unit.definition.fogOfWarSightRange).toDouble()).toInt())
             "hp" -> patch.also {
-                if (unit.alive) unit.health = unit.health?.let {
-                    change(it).coerceAtLeast(if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 1.0)
+                if (unit.alive) unit.health?.let { hp ->
+                    unit.health = change(hp).coerceAtLeast(if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 1.0)
+                    state.scriptEdges?.health(state, unit, hp)
                 }
             }
             "shield" -> patch.also { unit.shield = change(unit.shield.toDouble()).toFloat() }
@@ -542,10 +552,8 @@ internal class ModActionExecutor(
     }
 
     private fun refresh(unit: MutableUnit, data: UnitInstanceOverlay) {
-        unit.effectiveStats = data.stats.takeIf { it.extra.isNotEmpty() || it.sight != null }
+        unit.bindInstanceStats(data)
         unit.energy = unit.energy.coerceAtMost(unit.energyLimit)
-        unit.terrainSpeedMultiplier = data.stats.speed
-        unit.combat?.rangeOverride = data.stats.attackRange
         slots.maxHp(unit)?.let { max -> unit.health = unit.health?.coerceAtMost(max) }
         unit.shield = unit.shield.coerceAtMost(data.stats.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f)
     }
@@ -558,6 +566,7 @@ internal class ModActionExecutor(
             ModBuildOrders.refundRemovedProducts(state,input,unit,target.production?.unitTypeIds.orEmpty())
         state.releaseMissingAccounts(unit,target)
         CustomUnitActions.convert(unit, target)
+        state.scriptEdges?.upgraded(state, unit, before.techLevel)
         data.convertedAt = state.simulationTime
         state.reserveResources(unit)
         if (before.id != target.id && unit.productionOrigin != null)

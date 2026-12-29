@@ -28,6 +28,16 @@ import com.rustedwarfare.reforge.client.assets.*
 /**
  * Filter modes for the shared fullscreen [MapPickerScreen] (UI Supplement §4.3 & §5).
  */
+internal enum class MapCategory(val labelKey: String) {
+    ALL("maps.all"), STANDARD("maps.standard"), CAMPAIGN("maps.campaign");
+
+    fun accepts(entry: MapPickerEntry): Boolean = when (this) {
+        ALL -> true
+        STANDARD -> !entry.campaign && entry.catalogSceneId == null
+        CAMPAIGN -> entry.campaign
+    }
+}
+
 internal enum class MapPickerFilter {
     SKIRMISH,
     FREE_SANDBOX,
@@ -93,6 +103,10 @@ internal class MapPickerEntry private constructor(
 
     val mapDefinition: MapDefinition
         get() = eagerMapDefinition ?: lazyMap.value
+
+    val campaign get() = packageId in OutGameMapCatalog.officialSamplePackageIds ||
+        (selectable && mapDefinition.lobby.category == "campaign_demo")
+    val hazards get() = if (selectable) mapDefinition.scriptHazards else emptyList()
 
     internal val selectable: Boolean get() = eagerMapDefinition != null || lazyMap.isInitialized()
 
@@ -261,10 +275,7 @@ internal object OutGameMapCatalog {
     private val trailingAuthorRegex = Regex("""\[by[_\s][^\]]+]""", RegexOption.IGNORE_CASE)
     private val leadingBracketTagRegex = Regex("""^\[[^\]]+]\s*""")
 
-    private val officialSampleMapFiles: List<String> = listOf(
-        "dual_front_transfer.map",
-        "corridor_breakthrough.map",
-    )
+    private val officialSampleMapFiles get() = TilesetAtlasResolver.scenarioPackages
 
     private val packagedFallbackFiles: List<Pair<String, List<Pair<Float, Float>>>> = listOf(
         "river_crossing.tmx" to listOf(0.19f to 0.24f, 0.81f to 0.76f, 0.81f to 0.24f, 0.19f to 0.76f),
@@ -338,10 +349,7 @@ internal object OutGameMapCatalog {
         }
     }
 
-    private val officialSamplePackageIds: Set<String> = setOf(
-        "reforge:dual_front_transfer",
-        "reforge:corridor_breakthrough",
-    )
+    internal val officialSamplePackageIds = officialSampleMapFiles.mapTo(HashSet()) { "reforge:" + it.removeSuffix(".map") }
 
     internal fun loadOfficialSampleMapEntriesLocked(cancelled: () -> Boolean = { false }): List<MapPickerEntry> {
         synchronized(lock) {

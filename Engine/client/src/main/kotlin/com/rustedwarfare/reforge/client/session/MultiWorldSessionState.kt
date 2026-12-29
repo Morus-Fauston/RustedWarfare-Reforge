@@ -7,6 +7,8 @@ import com.rustedwarfare.reforge.core.sim.OwnedUnitWorldLocator
 import com.rustedwarfare.reforge.core.sim.PlayerObservation
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.StageDirectory
+import com.rustedwarfare.reforge.core.sim.observeStages
 import java.util.Collections
 
 /**
@@ -26,13 +28,14 @@ internal data class RemoteGroupChaseTarget(
 internal class MultiWorldSessionState(private val scenario: Scenario) {
     private val effectiveWorlds = scenario.effectiveSubWorlds()
 
-    val worldOrder: List<String> = Collections.unmodifiableList(effectiveWorlds.map { it.worldId })
-    val isMultiWorld: Boolean = worldOrder.size > 1
-    private val labelsById: Map<String, String> = effectiveWorlds.associate { sw ->
+    var worldOrder: List<String> = Collections.unmodifiableList(effectiveWorlds.filter { it.initiallySelectable }.map { it.worldId })
+        private set
+    val isMultiWorld: Boolean get() = worldOrder.size > 1
+    private var labelsById: Map<String, String> = effectiveWorlds.filter { it.initiallySelectable }.associate { sw ->
         sw.worldId to (sw.displayName?.takeIf { it.isNotBlank() } ?: sw.worldId)
     }
 
-    var activeWorldId: String = scenario.defaultWorldId
+    var activeWorldId: String = scenario.defaultWorldId.takeIf { it in worldOrder } ?: worldOrder.first()
         private set
 
     var activeWorldRevision: Long = 0L
@@ -44,6 +47,22 @@ internal class MultiWorldSessionState(private val scenario: Scenario) {
     private val savedCameras = LinkedHashMap<String, MapCamera>(effectiveWorlds.size * 2)
     private var ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator> = emptyMap()
     private val worldsWithOwnAliveUnits = LinkedHashSet<String>()
+
+    private var directory: StageDirectory? = null
+
+    fun updateDirectory(next: StageDirectory) {
+        if (next == directory) return
+        val before = directory
+        directory = next
+        labelsById = next.choices.associate { it.worldId to (it.label?.takeIf(String::isNotBlank) ?: it.worldId) }
+        worldOrder = Collections.unmodifiableList(labelsById.keys.toList())
+        savedCameras.keys.removeAll(next.destroyed)
+        if (activeWorldId !in labelsById) {
+            switchActiveWorld(next.fallback ?: worldOrder.first())
+        } else if (before != null) {
+            activeWorldRevision++
+        }
+    }
 
     fun worldLabel(worldId: String): String = labelsById[worldId] ?: worldId
 
@@ -260,4 +279,15 @@ internal object MultiWorldSessionHelpers {
         }
         return null
     }
+}
+
+internal fun SandboxSession.syncStageDirectory() {
+    if (!scenario.isMultiWorld) return
+    val viewer = when {
+        isAllAiSpectator -> spectatorViewPlayerId
+        isPostMatchFullMapReplay -> null
+        else -> localPlayerId
+    }
+    val context = commandContextInternal
+    multiWorldState.updateDirectory(context.observeStages(context.world, viewer, activeWorldId))
 }

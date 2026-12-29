@@ -42,6 +42,7 @@ internal fun StateWriter.writeAction(value: Action) {
         is EraseDestroyedRecordAction -> { stream.int(26); writeEraseDestroyedRecordAction(value) }
         is HoldPositionAction -> { stream.int(27); writeHoldPositionAction(value) }
         is RallyWaitAction -> { stream.int(28); writeRallyWaitAction(value) }
+        is ScriptButtonAction -> { stream.int(30); writeScriptButtonAction(value) }
         is ReleaseRallyAction -> { stream.int(29); writeReleaseRallyAction(value) }
     }
 }
@@ -77,6 +78,7 @@ internal fun StateReader.readAction(): Action = when (stream.int()) {
     27 -> readHoldPositionAction()
     28 -> readRallyWaitAction()
     29 -> readReleaseRallyAction()
+    30 -> readScriptButtonAction()
     else -> error("Invalid Action tag")
 }
 
@@ -744,6 +746,19 @@ internal fun StateReader.readRallyWaitAction(): RallyWaitAction = RallyWaitActio
     cohortBatchId = optional { stream.string() },
     rallyApproachLinkId = optional { stream.string() },
     worldId = optional { stream.string() },
+)
+
+internal fun StateWriter.writeScriptButtonAction(value: ScriptButtonAction) {
+    require(value.world === world)
+    stream.string(value.actionId)
+    stream.string(value.actorPlayerId)
+    stream.string(value.buttonId)
+    stream.long(value.atStep)
+    optional(value.worldId) { stream.string(it) }
+}
+
+internal fun StateReader.readScriptButtonAction(): ScriptButtonAction = ScriptButtonAction(
+    stream.string(), stream.string(), stream.string(), world, stream.long(), optional { stream.string() },
 )
 
 internal fun StateWriter.writeReleaseRallyAction(value: ReleaseRallyAction) {

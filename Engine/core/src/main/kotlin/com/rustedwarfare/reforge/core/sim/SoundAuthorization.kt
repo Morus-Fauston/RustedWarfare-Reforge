@@ -7,10 +7,11 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** Frozen trusted-host event; never part of PlayerObservation or a playback packet. */
-data class SoundTriggerObservation(val eventId: String, val position: Position, val volume: Float, val pitch: Float = 1f)
+data class SoundTriggerObservation(val eventId: String, val position: Position, val volume: Float, val pitch: Float = 1f,
+    internal val recipients: Set<String>? = null, internal val worldId: String? = null)
 
 data class SoundListener(val center: Position, val halfWidth: Float, val zoom: Float = 1f,
-    val masterVolume: Float = 1f, val gameVolume: Float = 1f, val enabled: Boolean = true) {
+    val masterVolume: Float = 1f, val gameVolume: Float = 1f, val enabled: Boolean = true, val worldId: String? = null) {
     internal fun validate(width: Double, height: Double) {
         // A height-fitted portrait map can have a world viewport wider than the map itself.
         require(center.x.isFinite() && center.y.isFinite() && center.x in 0.0..width && center.y in 0.0..height &&
@@ -54,6 +55,14 @@ internal class SoundAuthority {
         } ?: committed.soundTriggers
         val sounds = if (!listener.enabled || listener.masterVolume * listener.gameVolume < .01f) emptyList() else
             rawTriggers.mapNotNull { trigger ->
+                if (trigger.recipients != null) {
+                    if (player !in trigger.recipients) return@mapNotNull null
+                    if (trigger.worldId == null) {
+                        return@mapNotNull AuthorizedSound(trigger.eventId,
+                            minOf(trigger.volume, 1f) * listener.masterVolume * listener.gameVolume, trigger.pitch)
+                    }
+                    if (trigger.worldId != listener.worldId) return@mapNotNull null
+                }
                 var base = trigger.volume
                 if (listener.zoom < .5f) base *= 4f * listener.zoom * listener.zoom
                 val centerX = listener.center.x.toFloat().toInt().toFloat()

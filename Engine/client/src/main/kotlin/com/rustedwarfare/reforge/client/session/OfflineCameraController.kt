@@ -67,7 +67,7 @@ internal class OfflineCameraController(private var map: MapProjection, private v
                 is OfflineCameraMotion.Locate -> {
                     val targetWid = motion.worldId
                     if (targetWid != null && targetWid != currentWorldId()) {
-                        onSwitchWorld(targetWid)
+                        if (!onSwitchWorld(targetWid) && currentWorldId().isNotEmpty()) continue
                     }
                     val z = motion.zoom ?: map.camera.zoom
                     map.setCamera(motion.center, z)
@@ -76,7 +76,7 @@ internal class OfflineCameraController(private var map: MapProjection, private v
                 is OfflineCameraMotion.Pan -> {
                     val targetWid = motion.worldId
                     if (targetWid != null && targetWid != currentWorldId()) {
-                        onSwitchWorld(targetWid)
+                        if (!onSwitchWorld(targetWid) && currentWorldId().isNotEmpty()) continue
                     }
                     val startZoom = map.camera.zoom
                     val targetZoom = (motion.zoom ?: startZoom).coerceIn(map.minZoom, map.maxZoom)
@@ -94,7 +94,7 @@ internal class OfflineCameraController(private var map: MapProjection, private v
                 is OfflineCameraMotion.Follow -> {
                     val targetWid = motion.worldId
                     if (targetWid != null && targetWid != currentWorldId()) {
-                        onSwitchWorld(targetWid)
+                        if (!onSwitchWorld(targetWid) && currentWorldId().isNotEmpty()) continue
                     }
                     val point = authorizedPosition(motion.unitId)
                     if (point == null) {

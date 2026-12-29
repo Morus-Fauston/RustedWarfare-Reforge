@@ -38,13 +38,17 @@ internal object PcWindowIcons {
         "icons/app-icon-256.png",
     )
 
-    fun applyTo(config: Lwjgl3ApplicationConfiguration) {
+    fun applyTo(config: Lwjgl3ApplicationConfiguration, dropped: (Path) -> Unit = {}) {
         config.setWindowIcon(
             GdxFiles.FileType.Classpath,
             *CLASSPATH_ICON_PATHS.toTypedArray(),
         )
         config.setWindowListener(
             object : Lwjgl3WindowAdapter() {
+                override fun filesDropped(files: Array<out String>) {
+                    for (file in files) dropped(Path.of(file))
+                }
+
                 override fun created(window: Lwjgl3Window) {
                     // Sync Win32 window-class HICON BEFORE ShowWindow so Windows 11 taskbar never
                     // falls back to GLFW's default IDI_APPLICATION class icon while create() loads assets.
@@ -212,7 +216,6 @@ fun main(args: Array<String>) {
             val evidence = capture ?: ClientEvidence.NONE
             val config = Lwjgl3ApplicationConfiguration().apply {
                 setTitle(options.title)
-                PcWindowIcons.applyTo(this)
                 if (options.backgroundInput) {
                     setWindowedMode(options.backgroundWidth, options.backgroundHeight)
                     setInitialVisible(false)
@@ -255,6 +258,9 @@ fun main(args: Array<String>) {
                     userSettingsStore = userSettingsStore,
                     diagnosticsDirectory = userSettingsStore.file.resolveSibling("diagnostics"),
                     hotspotSummaryPath = options.hotspotSummary, initialReplay = options.replay)
+                PcWindowIcons.applyTo(config) { path ->
+                    screen.receiveExternalFile { desktopDocument(path) }
+                }
                 screen.applyDesktopLimit = { limit ->
                     com.badlogic.gdx.Gdx.graphics.setForegroundFPS(limit)
                     com.badlogic.gdx.Gdx.graphics.setVSync(limit == 0)

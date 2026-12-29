@@ -97,6 +97,7 @@ internal class SandboxInput(
     internal var selectControlAtPress: Boolean = false
 
     private val minimapBridge = SandboxInputMinimapBridge(this)
+    internal val campaign = CampaignButtonInput()
     private val pointerRouter = SandboxInputPointerRouter(this)
     private val releaseHandler = SandboxInputReleaseHandler(this, pointerRouter)
     private val keyAndTouchPlacement = SandboxInputKeyAndTouchPlacement(this)
@@ -593,7 +594,12 @@ internal class SandboxInput(
 
     override fun scrolled(amountX: Float, amountY: Float): Boolean = pointerRouter.scrolled(amountX, amountY)
 
-    override fun keyDown(keycode: Int): Boolean = keyAndTouchPlacement.keyDown(keycode)
+    override fun keyDown(keycode: Int): Boolean {
+        if (active() && !editing() && !isTouchControls && !control() && !alt() && !shift() &&
+            reconciledState() === TargetSelectionState.Idle && session()?.let { campaign.key(it, keycode) } == true
+        ) return true
+        return keyAndTouchPlacement.keyDown(keycode)
+    }
 
     override fun keyUp(keycode: Int): Boolean = keyAndTouchPlacement.keyUp(keycode)
 
@@ -843,6 +849,7 @@ internal class SandboxInput(
     }
 
     internal fun cancelGesture() {
+        campaign.cancel()
         touchGestures.cancelBattlefieldGesturesOnly()
         touchPlacement.cancelActivePointerOnly()
         gesture?.cancel()

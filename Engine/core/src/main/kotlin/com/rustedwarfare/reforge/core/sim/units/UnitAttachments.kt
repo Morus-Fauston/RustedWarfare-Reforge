@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.units
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.AttachmentAutomaticAction
@@ -61,7 +63,7 @@ internal object UnitAttachments {
                 if (existing != null) {
                     if (slot.policy?.incomplete == true && parent.constructionProgress >= 1f) {
                         val module = state.units.getValue(existing)
-                        module.constructionProgress = 1f
+                        followConstruction(parent, module, state)
                         state.reserveResources(module)
                         if (module.alive && module.definition.attachmentLayout?.generic == true) initialize(state, input, module)
                     }
@@ -80,7 +82,7 @@ internal object UnitAttachments {
                     child.constructionProgress = parent.constructionProgress
                     state.reserveResources(child)
                 }
-                synchronize(parent,child,slot,input.map)
+                synchronize(parent,child,slot,input.map, state)
                 if (slot.policy?.keepTeam == true) child.attachment = child.attachment?.copy(keptOwner = child.ownerPlayerId)
                 bindings[slot.number] = child.unitId
                 initialize(state, input, child)
@@ -152,9 +154,16 @@ internal object UnitAttachments {
     fun heading(parent: MutableUnit, slot: AttachmentSlotDefinition): Double =
         ScreenPlane.normalize(parent.heading + slot.idleHeading)
 
-    fun synchronize(parent: MutableUnit, child: MutableUnit, slot: AttachmentSlotDefinition, map: MapDefinition? = null) {
+    private fun followConstruction(parent: MutableUnit, child: MutableUnit, world: StepState?) {
+        val ready = BuildingWork.isReady(child)
+        child.constructionProgress = parent.constructionProgress
+        if (!ready && BuildingWork.isReady(child)) world?.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, world, child)
+    }
+
+    fun synchronize(parent: MutableUnit, child: MutableUnit, slot: AttachmentSlotDefinition,
+                    map: MapDefinition? = null, world: StepState? = null) {
         val policy = slot.policy
-        if (policy?.incomplete == true) child.constructionProgress = parent.constructionProgress
+        if (policy?.incomplete == true) followConstruction(parent, child, world)
         val heading = when {
             policy == null -> heading(parent,slot)
             policy.lock || policy.reset && child.primaryCombatTargetId == null ->
@@ -209,10 +218,10 @@ internal object UnitAttachments {
             fits(map, position(center, heading, offset), radius(units.getValue(childId(parent, number))))
         }
 
-    fun synchronizeAdjustedChildren(units: Map<String, MutableUnit>, parent: MutableUnit) {
+    fun synchronizeAdjustedChildren(units: Map<String, MutableUnit>, parent: MutableUnit, state: StepState) {
         for (number in parent.attachmentOffsets.keys) {
             val child = units.getValue(childId(parent, number))
-            synchronize(parent, child, checkNotNull(child.attachment).slot)
+            synchronize(parent, child, checkNotNull(child.attachment).slot, world = state)
         }
     }
 
@@ -281,7 +290,7 @@ internal object UnitAttachments {
         if (!fits(map, target, radius(child)))
             return SimulationError("attachment-outside-map", "The adjusted attachment would be outside the map")
         parent.attachmentOffsets = parent.attachmentOffsets + (offset.slot to relative)
-        synchronize(parent, child, checkNotNull(child.attachment).slot)
+        synchronize(parent, child, checkNotNull(child.attachment).slot, world = state)
         state.spatialIndex.relocate(child)
         return null
     }
@@ -452,6 +461,7 @@ internal object UnitAttachments {
         if (!BuildingWork.isReady(child)) {
             val rate = checkNotNull(child.definition.attachmentModule).selfBuildRate
             child.constructionProgress = minOf(1f, child.constructionProgress + rate * delta)
+            if (BuildingWork.isReady(child)) state.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, state, child)
             if (BuildingWork.isReady(child)) state.pendingEvents += Event("attachment-install-completed", child.unitId)
         }
         when (val order = child.attachmentOrder) {
@@ -462,7 +472,9 @@ internal object UnitAttachments {
             is AttachmentOrder.Upgrade -> {
                 if (!BuildingWork.isReady(child)) return
                 if (order.remaining <= delta) {
+                    val tech = child.definition.techLevel
                     convert(input, child, order.action.targetTypeId, child.constructionProgress)
+                    state.scriptEdges?.upgraded(state, child, tech)
                     completed(state, parent, child, "attachment-upgrade-completed")
                 } else child.attachmentOrder = order.copy(remaining = order.remaining - delta)
             }
@@ -634,6 +646,7 @@ internal object UnitAttachments {
             if (owner == child.ownerPlayerId) continue
             state.returnResources(child)
             child.ownerPlayerId = owner
+            state.scriptEdges?.emit(TriggerKind.ON_UNIT_OWNER_CHANGED, state, child)
             state.modBus?.emit(child,"teamChanged")
             state.reserveResources(child)
             child.ownerTeamId = NeutralSeats.resolveTeamId(owner, input.players)
@@ -660,6 +673,7 @@ internal object UnitAttachments {
         if (child.carriedBy == parent.unitId) {
             state.modBus?.emit(parent,"transportUnloadedOrRemovedUnit",child)
             child.carriedBy = null
+            state.scriptEdges?.emit(TriggerKind.ON_UNIT_UNLOADED, state, child, parent)
             parent.transportState?.let { cargo ->
                 parent.transportState = cargo.copy(passengerIds = immutable(cargo.passengerIds - child.unitId))
             }
@@ -669,6 +683,7 @@ internal object UnitAttachments {
     fun boarded(state: StepState, id: String, input: Scenario) {
         val passenger = state.units[id] ?: return
         val parent = passenger.carriedBy?.let(state.units::get) ?: return
+        state.scriptEdges?.emit(TriggerKind.ON_UNIT_LOADED, state, passenger, parent)
         if (NeutralSeats.isPassive(parent.ownerPlayerId) && parent.definition.transportSettings?.takeTeam == true)
             NeutralSeats.applyOwnerChangeInState(state,state,parent,passenger.ownerPlayerId,input.players,input,true)
         if (parent.definition.transportSettings?.keepWaypoints == true) {
@@ -700,7 +715,7 @@ internal object UnitAttachments {
                 cargo.ownerPlayerId.takeIf { Transport.keepOwner(parent) },cargo=true)
             parent.attachmentIds = parent.attachmentIds + (slot.number to cargo.unitId)
             state.attachedUnitIds.add(cargo.unitId)
-            synchronize(parent, cargo, slot, map)
+            synchronize(parent, cargo, slot, map, state)
             state.spatialIndex.relocate(cargo)
         }
     }
@@ -727,7 +742,7 @@ internal object UnitAttachments {
                     if (parent != null) release(state, parent, child, binding.slot) else child.attachment = null
                     iter.remove()
                 } else {
-                    synchronize(parent, child, binding.slot, input.map)
+                    synchronize(parent, child, binding.slot, input.map, state)
                     state.spatialIndex.relocate(child)
                 }
                 continue

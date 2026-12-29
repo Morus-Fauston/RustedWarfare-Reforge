@@ -67,10 +67,17 @@ class RwcmdVirtualMachine {
         triggerIndex: Int,
         boundParam: ScriptValue? = null,
         stepIndex: Long = context.currentStepState.stepIndex,
+        other: ScriptValue = ScriptValue.NullVal,
+        departedObjectId: Long? = null,
     ): ScriptExecutionOutcome {
         val runtime = context.currentStepState.ensureMutableDynamicRules().ensureScriptRuntimeState(program)
         if (runtime.status == ScriptVmStatus.FAULTED_SUSPENDED) return ScriptExecutionOutcome.Suspended
         val trigger = program.triggers[triggerIndex]
+        if (trigger.once || trigger.cooldownTicks != null || trigger.belowHpPercent != null) {
+            val bus = context.currentStepState.dynamicRules.currentScriptBusStateOrNull()
+            val birth = (boundParam as? ScriptValue.UnitVal)?.handle?.objectId ?: departedObjectId
+            if (bus != null && !bus.editEdges().admit(triggerIndex, birth, stepIndex)) return ScriptExecutionOutcome.Completed(0)
+        }
         resetExecutionScratch()
         if (!pushFrame(returnPc = -1, localCount = trigger.localCount)) {
             return fault(
@@ -82,6 +89,7 @@ class RwcmdVirtualMachine {
         }
         if (trigger.paramName != null && trigger.localCount > 0) {
             locals[0] = boundParam ?: ScriptValue.NullVal
+            if (trigger.otherName != null) locals[1] = other
         }
         return runLoop(context, program, runtime, initialPc = trigger.entryPc, stepIndex = stepIndex)
     }
@@ -249,6 +257,27 @@ class RwcmdVirtualMachine {
                     }
                     pc++
                 }
+                BytecodeOp.PUSH_PREPLACED -> {
+                    val value = ScriptUnits.placed(context, program.objectPool[instr.a])
+                    if (!push(value)) return fault(context, program, runtime, pc, stepIndex, "stack-overflow", "Operand stack overflow", executed)
+                    pc++
+                }
+                BytecodeOp.GET_UNIT_VAR -> {
+                    val value = ScriptUnits.read(context, pop(), program.stringPool[instr.a], instr.b)
+                        ?: return fault(context, program, runtime, pc, stepIndex, "type-error", "Unexpected unit variable type", executed)
+                    push(value)
+                    pc++
+                }
+                BytecodeOp.SET_UNIT_VAR -> {
+                    val value = pop()
+                    if (!ScriptUnits.scalar(value)) {
+                        return fault(context, program, runtime, pc, stepIndex, "type-error", "Invalid unit variable", executed)
+                    }
+                    if (!ScriptUnits.write(context, locals[currentLocalBase + instr.a], program.stringPool[instr.b], value)) {
+                        runtime.staleHandleNoopCount++
+                    }
+                    pc++
+                }
                 BytecodeOp.PUSH_OBJECT -> {
                     if (!push(ScriptValue.ObjVal(program.objectPool[instr.a]))) {
                         return fault(context, program, runtime, pc, stepIndex, "stack-overflow", "Operand stack overflow", executed)
@@ -364,7 +393,7 @@ class RwcmdVirtualMachine {
                 BytecodeOp.CALL_BUILTIN -> {
                     val builtin = ScriptBuiltinKind.entries[instr.a]
                     val argCount = instr.b
-                    val (res, errCode) = evalBuiltin(context, rng, builtin, argCount)
+                    val (res, errCode) = evalBuiltin(context, rng, builtin, argCount, stepIndex)
                     if (errCode != null || res == null) {
                         return fault(context, program, runtime, pc, stepIndex, errCode ?: "builtin-error", "Built-in '${builtin.wireName}' failed ($errCode)", executed)
                     }
@@ -373,7 +402,8 @@ class RwcmdVirtualMachine {
                 }
                 BytecodeOp.GET_UNIT_PROP -> {
                     val recv = pop()
-                    val value = evalMemberProp(context, recv, instr.a, program)
+                    val value = if (recv === ScriptValue.NullVal && instr.b == 0) ScriptValue.NullVal
+                        else evalMemberProp(context, recv, instr.a, program)
                     push(value)
                     pc++
                 }
@@ -466,6 +496,8 @@ class RwcmdVirtualMachine {
     private fun evalComparison(op: BytecodeOp, lhs: ScriptValue, rhs: ScriptValue): Boolean {
         if (op == BytecodeOp.EQ || op == BytecodeOp.NEQ) {
             val eq = when {
+                lhs is ScriptValue.UnitVal && rhs is ScriptValue.UnitVal ->
+                    lhs.handle.unitId == rhs.handle.unitId && lhs.handle.objectId == rhs.handle.objectId
                 lhs is ScriptValue.IntVal && rhs is ScriptValue.IntVal -> lhs.value == rhs.value
                 (lhs is ScriptValue.IntVal || lhs is ScriptValue.FloatVal) &&
                     (rhs is ScriptValue.IntVal || rhs is ScriptValue.FloatVal) -> lhs.asDouble() == rhs.asDouble()
@@ -498,12 +530,14 @@ class RwcmdVirtualMachine {
         rng: MapLogicRng,
         builtin: ScriptBuiltinKind,
         argCount: Int,
+        stepIndex: Long,
     ): Pair<ScriptValue?, String?> {
         commandArgsScratch.clear()
         for (i in 0 until argCount) commandArgsScratch.add(pop())
         commandArgsScratch.reverse()
 
         return when (builtin) {
+            ScriptBuiltinKind.SPAWN -> ScriptUnits.spawn(context, commandArgsScratch, stepIndex)
             ScriptBuiltinKind.IS_ALIVE -> {
                 val h = (commandArgsScratch[0] as? ScriptValue.UnitVal)?.handle
                 ScriptValue.BoolVal(h != null && ScriptUnitHandleResolver.isAlive(context, h)) to null
@@ -603,17 +637,19 @@ class RwcmdVirtualMachine {
                 else -> ScriptValue.NullVal
             }
         }
-        val handle = (recv as? ScriptValue.UnitVal)?.handle ?: return ScriptValue.NullVal
-        val resolved = ScriptUnitHandleResolver.resolveAlive(context, handle)
+        val handle = (recv as? ScriptValue.UnitVal)?.handle
+        val resolved = handle?.let { ScriptUnitHandleResolver.resolveAlive(context, it) }
         if (propId == 9) return ScriptValue.BoolVal(resolved != null) // alive
         if (resolved == null) {
             return when (propId) {
                 0, 1, 2, 3 -> ScriptValue.StrVal("")
+                13, 14, 15 -> ScriptValue.IntVal(0L)
+                16 -> ScriptValue.BoolVal(false)
                 else -> ScriptValue.FloatVal(0.0)
             }
         }
         val (wid, unit) = resolved
-        val maxHp = unit.definition.combat?.maxHp ?: unit.definition.durability?.maxHp ?: 0.0
+        val maxHp = unit.effectiveStats?.maxHp ?: unit.definition.combat?.maxHp ?: unit.definition.durability?.maxHp ?: 0.0
         val hp = unit.health ?: maxHp
         return when (propId) {
             0 -> ScriptValue.StrVal(unit.unitId)
@@ -625,6 +661,13 @@ class RwcmdVirtualMachine {
             6 -> ScriptValue.FloatVal(if (maxHp > 0.0) (hp / maxHp).coerceIn(0.0, 1.0) else 0.0)
             7 -> ScriptValue.FloatVal(unit.position.x)
             8 -> ScriptValue.FloatVal(unit.position.y)
+            10 -> ScriptValue.FloatVal(if (maxHp > 0.0) (hp / maxHp).coerceIn(0.0, 1.0) * 100.0 else 0.0)
+            11 -> ScriptValue.FloatVal(unit.shield.toDouble())
+            12 -> ScriptValue.FloatVal(unit.energy.toDouble())
+            13 -> ScriptValue.IntVal(ScriptBusState.subWorldState(context.currentStepState, wid)?.stockpile(unit)?.toLong() ?: 0L)
+            14 -> ScriptValue.IntVal((unit.transportState?.passengerIds?.size ?: 0).toLong())
+            15 -> ScriptValue.IntVal(unit.definition.techLevel.toLong())
+            16 -> ScriptValue.BoolVal(com.rustedwarfare.reforge.core.sim.economy.BuildingWork.isReady(unit))
             else -> ScriptValue.NullVal
         }
     }
@@ -690,7 +733,7 @@ class RwcmdVirtualMachine {
 
         for ((argIdx, part) in tmpl.parts.withIndex()) {
             sb.append(' ')
-            val isBodySlot = argIdx >= richBodyStartIdx
+            val isBodySlot = argIdx >= richBodyStartIdx && (tmpl.verb != "button" || argIdx == 4)
             when (part) {
                 is CommandArgPart.Literal -> {
                     val isOpt = isBodySlot && !part.wasQuoted && isRichCommandOptionToken(tmpl.verb, part.text)
@@ -730,7 +773,13 @@ class RwcmdVirtualMachine {
                 }
                 is CommandArgPart.InterpolatedString -> {
                     val values = Array(part.exprSlotIndices.size) { idx ->
-                        commandArgsScratch[part.exprSlotIndices[idx]].formatForText().replace("\r", "")
+                        val value = commandArgsScratch[part.exprSlotIndices[idx]]
+                        if (tmpl.verb == "sfx" && value is ScriptValue.UnitVal &&
+                            ScriptUnitHandleResolver.resolveAlive(context, value.handle) == null) {
+                            runtime.staleHandleNoopCount++
+                            return
+                        }
+                        value.formatForText().replace("\r", "")
                     }
                     val rendered = buildString {
                         for (i in part.literalPieces.indices) {
@@ -781,10 +830,11 @@ class RwcmdVirtualMachine {
         val p0 = (tmpl.parts.getOrNull(0) as? CommandArgPart.Literal)?.text?.lowercase() ?: return Int.MAX_VALUE
         val p1 = (tmpl.parts.getOrNull(1) as? CommandArgPart.Literal)?.text?.lowercase()
         return when (tmpl.verb) {
+            "button" -> if (p1 == "set") 4 else Int.MAX_VALUE
             "msg" -> 1
             "objective" -> if (p0 == "set") 3 else Int.MAX_VALUE
             "text" -> when {
-                p0 == "screen" && p1 == "set" -> 4
+                (p0 == "screen" || p0 == "unit") && p1 == "set" -> 4
                 p0 == "world" && p1 == "set" -> {
                     val loc = tmpl.parts.getOrNull(3)
                     val locText = (loc as? CommandArgPart.Literal)?.text
@@ -807,7 +857,7 @@ class RwcmdVirtualMachine {
         val k = raw.substring(0, eq).lowercase()
         return when (verb) {
             "msg" -> k == "channel" || k == "duration"
-            "text" -> k in setOf("audience", "color", "priority", "visibility", "scale", "offsety", "offset_y")
+            "text" -> k in setOf("audience", "color", "priority", "visibility", "scale", "offsety", "offset_y", "ttl")
             else -> false
         }
     }
@@ -846,6 +896,8 @@ class RwcmdVirtualMachine {
     ): WorldPrimitiveCommand {
         if (spans == null) return command
         return when (command) {
+            is WorldPrimitiveCommand.Display -> command.copy(preParsedSpans = spans)
+            is WorldPrimitiveCommand.Button -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Message -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.Objective -> command.copy(preParsedSpans = spans)
             is WorldPrimitiveCommand.WorldTextSet -> command.copy(preParsedSpans = spans)

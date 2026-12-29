@@ -171,9 +171,10 @@ class EngP025006GhostAndMapPreviewTest {
         ).map { it.toAbsolutePath().normalize() }.first { Files.isRegularFile(it.resolve("pack.json")) }
         val loadedPack = ContentLoader.loadContentPack(packDir) as ContentResult.Success
         val defs = loadedPack.value.units
-        val map = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first().mapDefinition
+        val map = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null)
+            .single { it.slug == "ring_atoll" }
         val built = TmxSkirmishScenarioBuilder.build(
-            requireNotNull(OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first().tmxPath),
+            requireNotNull(map.tmxPath),
             defs,
             null,
             "Test",

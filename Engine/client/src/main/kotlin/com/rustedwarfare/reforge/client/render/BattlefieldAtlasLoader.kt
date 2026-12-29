@@ -62,7 +62,31 @@ internal class BattlefieldAtlasStore(
     var shadowPixmapDecodeCount: Int = 0
     var loadedTerrainTextureCount: Int = 0
 
+    // The initial stage shares a store with unit sprites. Retire only terrain allocations.
+    private val terrainTextures = mutableSetOf<Texture>()
+
+    fun trackTiles(start: Int) {
+        for (i in start until ownedTextures.size) terrainTextures.add(ownedTextures[i])
+    }
+
+    fun releaseTiles(): Exception? {
+        var error: Exception? = null
+        for (texture in terrainTextures) {
+            try { texture.dispose() } catch (failure: Exception) {
+                if (error == null) error = failure else error.addSuppressed(failure)
+            }
+        }
+        ownedTextures.removeAll(terrainTextures)
+        terrainTextures.clear()
+        tileByGid = emptyArray()
+        loadedTerrainTextureCount = 0
+        tiles.clear()
+        tileAverageColors.clear()
+        return error
+    }
+
     fun dispose(): Exception? {
+        terrainTextures.clear()
         var failure: Exception? = null
         ownedTextures.forEach { texture ->
             try { texture.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
@@ -177,6 +201,7 @@ internal object BattlefieldAtlasLoader {
         activeGids: Set<Int>,
         store: BattlefieldAtlasStore,
     ) {
+        val start = store.ownedTextures.size
         if (resources.tileSets.all { it.tileCount != Int.MAX_VALUE }) {
             loadParsedTiles(resources, activeGids, store)
         } else {
@@ -188,6 +213,7 @@ internal object BattlefieldAtlasLoader {
             }
             require(store.tiles.containsKey(gid)) { "Missing tile image for gid=$gid" }
         }
+        store.trackTiles(start)
         val maxGid = store.tiles.keys.maxOrNull() ?: 0
         if (maxGid in 1..65536) {
             val arr = arrayOfNulls<TextureRegion>(maxGid + 1)

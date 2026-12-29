@@ -44,6 +44,7 @@ internal class SimulationFogAndSandboxBridge(private val context: SimulationCont
 
     internal fun acceptVisibleTerrain(world: WorldHandle, playerId: String, visibleTerrain: List<VisibleTerrainCell>) {
         context.checkKnowledgeWorld(world)
+        requireVisibleStage(playerId)
         val stores = context.knowledgeStores ?: throw KnowledgeException("not-enabled", "Knowledge is not enabled")
         val store = stores[playerId] ?: throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         if (context.automaticVisionSnapshots != null) {
@@ -89,8 +90,17 @@ internal class SimulationFogAndSandboxBridge(private val context: SimulationCont
         )
     }
 
+    private fun requireVisibleStage(playerId: String) {
+        val root = checkNotNull(context.rootScenario)
+        val state = context.currentStepState
+        if (root.isMultiWorld && state.activeSubWorldId !in state.accessFor(root, playerId).labels) {
+            throw KnowledgeException("unauthorized-sub-world", "Sub-world unavailable to player")
+        }
+    }
+
     internal fun knowledgeSnapshot(world: WorldHandle, playerId: String): KnowledgeSnapshot {
         context.checkKnowledgeWorld(world)
+        requireVisibleStage(playerId)
         val stores = context.knowledgeStores ?: throw KnowledgeException("not-enabled", "Knowledge is not enabled")
         val store = stores[playerId] ?: throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
         return store.snapshot(world)
@@ -105,6 +115,7 @@ internal class SimulationFogAndSandboxBridge(private val context: SimulationCont
 
     internal fun visionSnapshot(world: WorldHandle, playerId: String): VisionSnapshot {
         context.checkKnowledgeWorld(world)
+        requireVisibleStage(playerId)
         val snapshots = context.automaticVisionSnapshots ?: throw KnowledgeException("not-enabled", "Automatic vision is not enabled")
         return snapshots[playerId] ?: throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
     }

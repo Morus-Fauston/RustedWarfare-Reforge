@@ -17,7 +17,8 @@ import org.hjson.ParseException
  */
 internal object MapObjectReader {
     private val allowedRootKeys = setOf("formatVersion", "objects")
-    private val allowedObjectKeys = setOf("uid", "name", "kind", "tags", "shape", "props")
+    private val unitFields = setOf("typeId", "owner", "heading", "hpRatio", "neutralGroup", "displayName", "stats", "traits")
+    private val allowedObjectKeys = setOf("uid", "name", "kind", "tags", "shape", "props") + unitFields
     private val forbiddenLegacyPropKeys = setOf(
         "activatedby", "deactivatedby", "alsoactivate", "portal", "portaltarget", "targetportal",
         "trigger", "triggers", "action", "actions", "condition", "conditions",
@@ -116,8 +117,23 @@ internal object MapObjectReader {
             val shapeVal = obj["shape"]
                 ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, source, section, "shape", reason = "Missing shape")
             val shape = parseShape(shapeVal, source, section)
-            val props = parseProps(obj["props"], source, section)
-            result.add(MapObjectDefinition(uid, name, kind, tags, shape, props))
+            val props = parseProps(obj["props"], source, section).toMutableMap()
+            for (k in unitFields) {
+                val raw = obj[k] ?: continue
+                if (kind != MapObjectKind.UNIT || k in props) {
+                    reject(ContentErrorCode.UNSUPPORTED_FIELD, source, section, k, reason = "Duplicate or misplaced unit property")
+                }
+                props[k] = convertPropValue(raw, source, "$section.$k", depth = 0)
+            }
+            val definition = MapObjectDefinition(uid, name, kind, tags, shape, props)
+            if (kind == MapObjectKind.UNIT && props.keys.any { it in unitFields }) {
+                try {
+                    com.rustedwarfare.reforge.core.sim.runtime.PreplacedUnitMaterializer.decode(definition)
+                } catch (error: IllegalArgumentException) {
+                    reject(ContentErrorCode.MALFORMED_SYNTAX, source, section, reason = error.message ?: "Invalid unit")
+                }
+            }
+            result.add(definition)
         }
         return result
     }

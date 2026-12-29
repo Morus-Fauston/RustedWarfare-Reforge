@@ -73,8 +73,9 @@ class MapPackageCatalogAndZeroDrawIoTest {
             val userEntries = entries.filter { !it.id.startsWith("official:") }
             val officialEntries = entries.filter { it.id.startsWith("official:") }
             assertEquals(3, userEntries.size, "Expected .tmx, .map ZIP, and .map/ directory: $userEntries")
-            assertEquals(2, officialEntries.size, "Expected both official sample .map levels to remain visible alongside user maps: $officialEntries")
+            assertEquals(6, officialEntries.size, "Expected all official sample .map levels to remain visible alongside user maps: $officialEntries")
 
+            assertTrue(officialEntries.all { it.selectable && it.hazards.isEmpty() })
             val zipEntry = entries.single { it.packageId == "owned:with_preview" }
             val dirEntry = entries.single { it.packageId == "owned:dev_folder" }
             val tmxEntry = entries.single { it.tmxPath?.fileName?.toString() == "classic_river.tmx" }

@@ -133,6 +133,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             if (screen.outGameControlIcons === createdControlIcons) screen.outGameControlIcons = null
         }
         screen.outGameShell.mapPickerScreen = MapPickerScreen(
+            warning = screen.imports.modal,
             skin = screen.skin,
             themeProvider = screen.themeController.uiThemeProvider,
             fontsProvider = { screen.themeController.fontSet },
@@ -142,12 +143,12 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             onImportFile = screen.hostPort::chooseExternalFile,
             onLoadCustomTmxPath = { rawPath ->
                 val origDir = screen.packSettings.currentOriginalDirectory()
-                if (screen.skirmishMapState.selectPath(rawPath, origDir)) {
-                    screen.launchCoordinator.lobbyExplicitMapChosen = true
-                    val sel = checkNotNull(screen.skirmishMapState.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
+                val probe = SkirmishMapSelectionState()
+                if (probe.selectPath(rawPath, origDir)) {
+                    val sel = checkNotNull(probe.selected)
+                    OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
                 } else {
+                    screen.launchCoordinator.loadError = probe.error
                     null
                 }
             },
@@ -160,6 +161,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             created += { it.close() }
         }
         screen.outGameShell.skirmishLobbyScreen = SkirmishLobbyScreen(
+            warning = screen.imports.modal,
             skin = screen.skin,
             appShell = screen.appShell,
             lobbyState = screen.skirmishLobbyState,
@@ -202,6 +204,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
 
     private fun buildSandboxLoadingAndSettingsScreens(created: MutableList<() -> Unit>) {
         screen.outGameShell.testAndSandboxScreen = TestAndSandboxScreen(
+            warning = screen.imports.modal,
             skin = screen.skin,
             freeSandboxState = screen.freeSandboxLobbyState,
             testScenes = screen.testScenes,
@@ -227,8 +230,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                 val probe = SkirmishMapSelectionState()
                 if (probe.selectPath(rawPath, origDir)) {
                     val sel = checkNotNull(probe.selected)
-                    OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                        ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
+                    OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
                 } else {
                     screen.launchCoordinator.loadError = probe.error
                     null
@@ -484,16 +486,18 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             it.setBounds(150f, 114f, 660f, 440f)
             screen.stage.addActor(it)
             screen.initialSkirmishMapPath?.let { preselected ->
-                if (screen.skirmishMapState.select(preselected, screen.packSettings.currentOriginalDirectory())) {
-                    screen.launchCoordinator.lobbyExplicitMapChosen = true
-                    screen.skirmishMapState.selected?.let { sel ->
-                        val entry = OutGameMapCatalog.findByIdOrPath(sel.path.toString())
-                            ?: OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
+                val probe = SkirmishMapSelectionState()
+                if (probe.select(preselected, screen.packSettings.currentOriginalDirectory())) {
+                    val sel = checkNotNull(probe.selected)
+                    val entry = OutGameMapCatalog.entryFromCustomTmx(sel.path, sel.displayName, sel.map)
+                    screen.imports.modal.select(entry) {
+                        screen.skirmishMapState.accept(sel)
+                        screen.launchCoordinator.lobbyExplicitMapChosen = true
                         screen.skirmishLobbyState.selectMapEntry(entry)
                         if (screen.outGameShell.screensInitialized) screen.skirmishLobbyScreen.syncControlsFromState()
+                        it.refresh()
                     }
-                    it.refresh()
-                }
+                } else screen.launchCoordinator.loadError = probe.error
             }
             val overrideEntry = screen.initialCatalogEntryOverrideValue
             val sceneId = screen.initialCatalogSceneIdValue

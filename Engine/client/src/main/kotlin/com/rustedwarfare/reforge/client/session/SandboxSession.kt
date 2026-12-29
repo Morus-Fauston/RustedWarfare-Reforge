@@ -80,6 +80,8 @@ class SandboxSession(
     val activeWorldRevision: Long get() = multiWorldState.activeWorldRevision
     val ownUnitsPresenceRevision: Long get() = multiWorldState.ownUnitsPresenceRevision
     val activeMapDefinition: com.rustedwarfare.reforge.core.content.MapDefinition get() = multiWorldState.activeMap()
+    internal var mapSounds = emptyMap<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset>()
+    internal var onStagesDestroyed: ((Set<String>) -> Unit)? = null
     internal var onActiveWorldChanged: ((previousWorldId: String, targetWorldId: String, focusPosition: Position?) -> Unit)? = null
     internal val refreshFrameAfterWorldSwitch: () -> Unit = {
         orderRipples.clear()
@@ -166,10 +168,6 @@ class SandboxSession(
 
     val canDeploy: Boolean get() = isOpen && playback == null && options.deploymentEnabled && !isAllAiSpectator
 
-    internal fun prewarmNavigationTerrains() {
-        context.prewarmNavigationTerrains()
-    }
-
     internal val hasPendingRuntimeCameraMotions: Boolean
         get() = isOpen && commandHost.hasPendingRuntimeCameraMotions(observation.playerId)
 
@@ -186,6 +184,10 @@ class SandboxSession(
             },
         )
     }
+
+    internal fun clickCampaignButton(id: String) = apply(
+        ScriptButtonAction(localState.nextActionId(), localPlayerId, id, context.world, nextStep, activeWorldId),
+    )
 
     fun submitSandboxCommand(text: String): SandboxCommandReceipt = cheatsBridge.submitCommand(text)
     fun submitSandboxBatch(batch: SandboxCommand.SpawnBatch): SandboxCommandReceipt = cheatsBridge.submitBatch(batch)
@@ -490,7 +492,7 @@ class SandboxSession(
                 catalogAutoDrive.issueOrders(context)
             }
             restoredView?.let { orderDispatcher.restoreUnloads(it.unloads) }
-            if (isMultiWorld && !isAllAiSpectator && isOpen) {
+            if (this.scenario.isMultiWorld && !isAllAiSpectator && isOpen) {
                 multiWorldState.refreshOwnUnitsAcrossWorlds(context.observeOwnUnitsAcrossSubWorlds(context.world, localPlayerId))
             }
             val initial = makeFrame()
@@ -669,7 +671,7 @@ class SandboxSession(
             !isAllAiSpectator -> localPlayerId
             else -> spectatorParticipantIds.firstOrNull() ?: scenario.players.first().playerId
         }
-        return context.consumeSounds(context.world, audienceId, listener).withLocalSamples(nativeSounds)
+        return context.consumeSounds(context.world, audienceId, listener.copy(worldId = activeWorldId)).withLocalSamples(nativeSounds)
     }
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =
@@ -855,6 +857,7 @@ class SandboxSession(
     }
 
     private fun makeFrame(): SandboxFrame {
+        syncStageDirectory()
         val wid = activeWorldId
         val view = when {
             isAllAiSpectator -> {
@@ -886,13 +889,20 @@ class SandboxSession(
 
     private fun publishFrame() {
         val observeStart = System.nanoTime()
-        if (isMultiWorld && !isAllAiSpectator && isOpen) {
+        if (this.scenario.isMultiWorld && !isAllAiSpectator && isOpen) {
             multiWorldState.refreshOwnUnitsAcrossWorlds(context.observeOwnUnitsAcrossSubWorlds(context.world, localPlayerId))
         }
+        val previousWorld = activeWorldId
         val next = makeFrame()
         latestFrame = next
+        if (previousWorld != activeWorldId) {
+            orderRipples.clear()
+            menuObservation = null
+            onActiveWorldChanged?.invoke(previousWorld, activeWorldId, null)
+        }
+        if (next.observation.stages.destroyed.isNotEmpty()) onStagesDestroyed?.invoke(next.observation.stages.destroyed)
         publishedFrameCount++
-        val ownAcross = if (isMultiWorld && !isAllAiSpectator) multiWorldState.allOwnUnitsAcrossWorlds() else null
+        val ownAcross = if (this.scenario.isMultiWorld && !isAllAiSpectator) multiWorldState.allOwnUnitsAcrossWorlds() else null
         if (selectionController.reconcile(next.observation, next.unitsById, ownAcross)) {
             feedback = "No selection"
         }
@@ -916,6 +926,7 @@ class SandboxSession(
             isOpen = false
             multiWorldState.clear()
             onActiveWorldChanged = null
+            onStagesDestroyed = null
             onReplaySeeked = null
             onSoundBaselineRebind = null
             selectionController.clearAll()
@@ -929,3 +940,5 @@ class SandboxSession(
         evidence.record("closed") { emptyMap() }
     }
 }
+
+internal fun SandboxSession.prewarmNavigationTerrains() = commandContextInternal.prewarmNavigationTerrains()

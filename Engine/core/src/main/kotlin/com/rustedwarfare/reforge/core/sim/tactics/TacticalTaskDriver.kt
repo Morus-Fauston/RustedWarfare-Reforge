@@ -230,7 +230,8 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         var target = context.units[command.targetUnitId]?.takeIf(::eligible)
         if (target == null) {
             val ownTeam = CombatTargetQuery.teamId(unit, input.players)
-            target = if (context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, UnitCombat.range(unit) + 64.0, input.players)) {
+            target = if (unit.effectiveStats?.traits?.holdFire != true &&
+                context.combat.hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, UnitCombat.range(unit) + 64.0, input.players)) {
                 CombatTargetQuery.nearestEnemyInSpatialIndex(
                     actor = unit,
                     spatialIndex = context.spatialIndex,
@@ -453,7 +454,7 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
                         val targetId = head.targetUnitId
                         val vision = context.matchRules.visionFor(unit.ownerPlayerId)
                         val target = targetId?.let { context.units[it] }?.takeIf {
-                            canUnitEngageTarget(unit, it, currentScenario, vision)
+                            canUnitEngageTarget(unit, it, currentScenario, vision, manual = true)
                         }
                         if (target == null) {
                             unit.attackCommand = null
@@ -592,15 +593,16 @@ internal class TacticalTaskDriver(private val context: SimulationContext) {
         candidate: MutableUnit,
         input: Scenario,
         vision: com.rustedwarfare.reforge.core.knowledge.VisionSnapshot?,
+        manual: Boolean = false,
     ): Boolean {
         if (attacker.definition.combat != null &&
-            CombatTargetQuery.canEngageTarget(attacker, candidate, input.players, input.map, vision, context.currentStepState.slots)
+            CombatTargetQuery.canEngageTarget(attacker, candidate, input.players, input.map, vision, context.currentStepState.slots, manual)
         ) return true
         if (attacker.attachmentIds.isNotEmpty()) {
             for (cid in attacker.attachmentIds.values) {
                 val child = context.units[cid] ?: continue
                 if (child.alive && child.definition.combat != null && BuildingWork.isReady(child) &&
-                    CombatTargetQuery.canEngageTarget(child, candidate, input.players, input.map, vision, context.currentStepState.slots)
+                    CombatTargetQuery.canEngageTarget(child, candidate, input.players, input.map, vision, context.currentStepState.slots, manual)
                 ) return true
             }
         }

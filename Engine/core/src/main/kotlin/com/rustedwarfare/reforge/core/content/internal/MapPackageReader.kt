@@ -28,11 +28,11 @@ internal object MapPackageReader {
 
     private val allowedManifestKeys = setOf(
         "formatVersion", "id", "title", "dependencies", "defaultWorld",
-        "entryScript", "tilesets", "worlds", "rulesOverride", "preview",
+        "entryScript", "tilesets", "worlds", "rulesOverride", "preview", "category", "briefing", "seats",
     )
     private val allowedWorldKeys = setOf(
         "id", "width", "height", "tileSize", "tilesFile", "objectsFile",
-        "initialZones", "wakeOnEnter", "rulesOverride", "backgroundColor",
+        "initialZones", "wakeOnEnter", "initiallySelectable", "rulesOverride", "backgroundColor",
     )
     private val allowedTilesetKeys = setOf(
         "firstGid", "name", "image", "tileWidth", "tileHeight",
@@ -139,6 +139,7 @@ internal object MapPackageReader {
         }
         val id = requiredNonBlankString(fields["id"], manifestPath, "map.json", "id")
         val title = requiredNonBlankString(fields["title"], manifestPath, "map.json", "title")
+        val metadata = readLobby(fields, manifestPath)
         val dependencies = parseStringList(fields["dependencies"], manifestPath, "map.json", "dependencies")
         val defaultWorld = requiredNonBlankString(fields["defaultWorld"], manifestPath, "map.json", "defaultWorld")
         val entryScript = fields["entryScript"]?.takeIf { !it.isNull }?.let { raw ->
@@ -152,6 +153,7 @@ internal object MapPackageReader {
             ?: MapPackageScriptScanner.collectScripts(root, manifestPath)
 
         val privateAssets = LinkedHashMap<String, MapPackageBinaryAsset>()
+        readSoundAssets(root, generated, privateAssets)
         val (tilesetSpecs, tilesetDefinitions) = parseTilesets(root, fields["tilesets"], manifestPath, privateAssets, generated)
 
         val worldsVal = fields["worlds"]
@@ -243,6 +245,8 @@ internal object MapPackageReader {
                     objectsFile = objectsFile,
                     initialZones = initialZones,
                     wakeOnEnter = wakeOnEnter,
+                    initiallySelectable = parseOptionalBoolean(wFields["initiallySelectable"], default = true,
+                        source = manifestPath, section = section, field = "initiallySelectable"),
                     rulesOverride = worldRulesOverride,
                     backgroundColor = backgroundColor,
                     objects = objects,
@@ -251,6 +255,10 @@ internal object MapPackageReader {
             )
         }
 
+        if (loadedWorlds.none { it.initiallySelectable }) {
+            reject(ContentErrorCode.BAD_REFERENCE, manifestPath, "map.json", "worlds", defaultWorld,
+                "At least one world must be selectable")
+        }
         if (defaultWorld !in seenWorldIds) {
             reject(ContentErrorCode.BAD_REFERENCE, manifestPath, "map.json", "defaultWorld", defaultWorld,
                 "defaultWorld does not match any declared world id")
@@ -274,6 +282,11 @@ internal object MapPackageReader {
             }
         } else null
 
+        // loadMap projects the package to its default world for path selection and TMX imports.
+        loadedWorlds.first { it.id == defaultWorld }.map.apply {
+            scriptHazards = compiledScript?.hazards.orEmpty()
+            this.lobby = metadata
+        }
         return LoadedMapPackage(
             formatVersion = formatVersion,
             id = id,
@@ -289,6 +302,24 @@ internal object MapPackageReader {
             scripts = scriptSources,
             compiledScript = compiledScript,
         )
+    }
+
+    private fun readLobby(fields: Map<String, JsonValue>, path: Path): MapLobby {
+        fun bad(key: String, reason: String): Nothing =
+            reject(ContentErrorCode.MALFORMED_SYNTAX, path, "map.json", key, reason = reason)
+        val category = fields["category"]?.let { requiredNonBlankString(it, path, "map.json", "category") } ?: "skirmish"
+        if (category != "skirmish" && category != "campaign_demo") bad("category", "Unknown category")
+        val briefing = fields["briefing"]?.let { requiredNonBlankString(it, path, "map.json", "briefing") }.orEmpty()
+        if (briefing.length > 256) bad("briefing", "Briefing too long")
+        val seats = fields["seats"] ?: return MapLobby(category, briefing)
+        if (!seats.isObject) bad("seats", "Expected seat configuration")
+        val options = strictObject(seats.asObject(), setOf("teams", "locked"), path, "seats")
+        val raw = options["teams"]
+        if (raw == null || !raw.isArray || raw.asArray().size() !in 2..10) bad("teams", "Expected 2 to 10 ordered teams")
+        val teams = raw.asArray().map { requiredPositiveInt(it, path, "seats", "teams") }
+        if (teams.any { it > 10 }) bad("teams", "Invalid team number")
+        val locked = parseOptionalBoolean(options["locked"], false, path, "seats", "locked")
+        return MapLobby(category, briefing, java.util.Collections.unmodifiableList(teams), locked)
     }
 
     private fun buildSubWorldMapDefinition(
@@ -333,7 +364,7 @@ internal object MapPackageReader {
             cliffCells[i] = (sem and TilesBinCodec.SEM_CLIFF_CELL) != 0
         }
 
-        val spawnObjects = objects.map {
+        val spawnObjects = objects.filterNot { it.preplaced }.map {
             if (it.kind != MapObjectKind.UNIT) it
             else MapObjectDefinition(it.uid, it.name, MapObjectKind.SPAWN, it.tags, it.shape, it.props)
         }
@@ -602,6 +633,50 @@ internal object MapPackageReader {
             }
         }
         return ParsedTilesetProps(blocked, hoverBlocked, overCliffBlocked, resourcePools, water, bridges, lava, buildingBlocked, trees, unitTiles)
+    }
+
+    private fun readSoundAssets(
+        root: Path,
+        generated: Map<String, ByteArray>?,
+        assets: MutableMap<String, MapPackageBinaryAsset>,
+    ) {
+        val limit = 1024 * 1024
+        val prefix = "assets/sounds/"
+        val accepted = Regex("assets/sounds/[A-Za-z0-9_-][A-Za-z0-9_.-]*[.]ogg")
+        var total = 0L
+        fun accept(rel: String) {
+            if (".." in rel || !accepted.matches(rel)) {
+                reject(ContentErrorCode.BAD_REFERENCE, root, ref = rel, reason = "Expected a flat .ogg sound name")
+            }
+            val bytes = if (generated != null) generated.getValue(rel) else {
+                val file = resolveContainedRegularFile(root, rel, root, "assets", "sounds")
+                readContainedFile(root, rel, file, limit.toLong())
+            }
+            total += bytes.size
+            if (bytes.size > limit || total > 8L * limit) {
+                reject(ContentErrorCode.MALFORMED_SYNTAX, root, ref = rel, reason = "Map sound size limit exceeded")
+            }
+            if (bytes.size < 27 || String(bytes, 0, 4, Charsets.US_ASCII) != "OggS" || bytes[4].toInt() != 0 ||
+                bytes.size < 27 + (bytes[26].toInt() and 255)) {
+                reject(ContentErrorCode.MALFORMED_SYNTAX, root, ref = rel, reason = "Expected an OggS page header")
+            }
+            assets[rel] = MapPackageBinaryAsset(bytes)
+        }
+        if (generated != null) {
+            generated.keys.filter { it.startsWith(prefix) }.sorted().forEach(::accept)
+            return
+        }
+        val dir = root.resolve("assets").resolve("sounds")
+        if (Files.isSymbolicLink(dir.parent) || Files.isSymbolicLink(dir)) {
+            reject(ContentErrorCode.BAD_REFERENCE, dir, reason = "Linked map sound directory")
+        }
+        if (!Files.exists(dir, NOFOLLOW_LINKS)) return
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS) || !dir.toRealPath().startsWith(root)) {
+            reject(ContentErrorCode.BAD_REFERENCE, dir, reason = "Invalid map sound directory")
+        }
+        Files.newDirectoryStream(dir).use { files ->
+            for (file in files) accept(prefix + file.fileName)
+        }
     }
 
     private fun readOptionalPreview(root: Path, rawPreview: JsonValue?, manifestPath: Path): MapPackageBinaryAsset? {

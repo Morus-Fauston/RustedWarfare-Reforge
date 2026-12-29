@@ -34,6 +34,7 @@ internal fun Action.kind(): String = when (this) {
     is EraseDestroyedRecordAction -> "erase-destroyed-record"
     is HoldPositionAction -> "hold-position"
     is RallyWaitAction -> "rally-wait"
+    is ScriptButtonAction -> "script-button"
     is ReleaseRallyAction -> "release-rally"
 }
 
@@ -68,6 +69,7 @@ internal fun StateWriter.writeBody(value: Action) {
         is EraseDestroyedRecordAction -> writeEraseDestroyedRecordAction(value)
         is HoldPositionAction -> writeHoldPositionAction(value)
         is RallyWaitAction -> writeRallyWaitAction(value)
+        is ScriptButtonAction -> writeScriptButtonAction(value)
         is ReleaseRallyAction -> writeReleaseRallyAction(value)
     }
 }
@@ -102,6 +104,7 @@ internal fun StateReader.readBody(kind: String): Action = when (kind) {
     "erase-destroyed-record" -> readEraseDestroyedRecordAction()
     "hold-position" -> readHoldPositionAction()
     "rally-wait" -> readRallyWaitAction()
+    "script-button" -> readScriptButtonAction()
     "release-rally" -> readReleaseRallyAction()
     else -> throw IllegalArgumentException("Unsupported replay action: $kind")
 }
@@ -137,6 +140,7 @@ private val supported = setOf(
     "hold-position",
     "rally-wait",
     "release-rally",
+    "script-button",
     "sandbox",
     "cohort",
 )

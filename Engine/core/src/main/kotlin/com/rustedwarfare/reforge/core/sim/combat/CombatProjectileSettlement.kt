@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
@@ -706,7 +707,7 @@ internal class CombatProjectileSettlement(
         }
         val currentMap = runtime.currentScenario?.map
         if (currentMap != null && PlayableZoneRuntime.isUnitDormant(target, runtime.currentStepState.units, currentMap)) return 0.0
-        if (damage < 0 && modifiers.effects != null) return extended.heal(target,damage)
+        if (damage < 0 && modifiers.effects != null) return extended.heal(target, damage, sourceId)
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
         val attachment = target.attachment
         val policy = attachment?.slot?.policy
@@ -720,7 +721,9 @@ internal class CombatProjectileSettlement(
             remainder
         } else damage
         val before = checkNotNull(target.health)
-        val targetDamage = incoming * if (target.definition.building != null ||
+        val data = runtime.currentStepState.slots.overlay(target)
+        val shieldBefore = target.shield
+        val targetDamage = incoming * (data?.stats?.taken ?: 1.0) * if (target.definition.building != null ||
             target.definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING
         ) modifiers.building else 1.0
         val armor = target.definition.durability?.armor
@@ -732,12 +735,18 @@ internal class CombatProjectileSettlement(
         require(constructionDamage.isFinite()) { "Construction damage must remain finite" }
         val applied = target.definition.durability?.maxDamagePerHit?.let { minOf(constructionDamage, it) } ?: constructionDamage
         val rawAfter = maxOf(0.0, before - damageAfterShield(target, applied, modifiers) * (modifiers.effects?.flight?.course?.hull ?: 1.0))
-        val after = if (target.immortalTarget) {
+        val after = if (data?.traits?.invulnerable == true) {
+            maxOf(minOf(1.0, before), rawAfter)
+        } else if (target.immortalTarget) {
             maxOf(maxOf(1.0, checkNotNull(target.definition.maximumHealth) * 0.35), rawAfter)
         } else {
             rawAfter
         }
+        if (data?.traits != null && (after < before || target.shield < shieldBefore)) {
+            data.hitStep = runtime.currentRecordingStepIndex.coerceAtLeast(0L)
+        }
         target.health = if (rules?.immortal == true && after == 0.0) Double.MIN_VALUE else after
+        runtime.currentStepState.scriptEdges?.health(runtime.currentStepState, target, before, sourceId?.let(runtime.currentStepState.units::get))
         runtime.currentStepState.modBus?.let { bus ->
             val source = sourceId?.let(runtime.currentStepState.units::get)
             bus.damaged(runtime.currentStepState,target,source,modifiers.effects?.tags.orEmpty())
@@ -752,6 +761,7 @@ internal class CombatProjectileSettlement(
                     state = runtime.currentStepState,
                     target = target,
                     sourceOwnerId = killerPlayerId,
+                    attackerId = sourceId,
                     players = sc.players,
                     scenario = sc,
                 )
@@ -772,14 +782,8 @@ internal class CombatProjectileSettlement(
         val stepState = runtime.currentStepState
         target.definition.rules?.deathTurret?.let { combat.fireAtPoint(target, it, null, target.position) }
         stepState.returnResources(target)
+        if (target.attachment == null) stepState.scriptEdges?.death(stepState, target, sourceId)
         if (stepState.modBus?.deferRelease(target, sourceId?.let(stepState.units::get)) != true) stepState.slots.release(target)
-        val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
-        if (scriptBus != null) {
-            scriptBus.forgetUnitHealth(target.objectId)
-            if (scriptBus.hasUnitDiedTriggers && target.attachment == null) {
-                scriptBus.recordUnitDeath(target, stepState.scriptSidecar.tagsOf(target.unitId))
-            }
-        }
         stepState.scriptSidecar.removeUnit(target.unitId)
         stepState.movePlanning.cancel(target.unitId)
         stepState.pendingFlowStart.remove(target.unitId)

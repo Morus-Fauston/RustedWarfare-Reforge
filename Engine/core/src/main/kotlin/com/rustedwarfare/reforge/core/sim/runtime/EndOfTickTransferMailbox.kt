@@ -71,6 +71,7 @@ internal object EndOfTickTransferMailbox {
             val lockIter = unitLocks.entries.iterator()
             while (lockIter.hasNext()) {
                 val (_, lock) = lockIter.next()
+                if (state.subWorlds?.get(lock.worldId)?.frozen == true) continue
                 if (unit.worldId != lock.worldId) {
                     lockIter.remove()
                 } else if (currentStep > lock.landedAtStep &&
@@ -110,6 +111,8 @@ internal object EndOfTickTransferMailbox {
         SubWorldStateMount.syncMounted(state)
         for (li in links.indices) {
             val link = links[li]
+            if (state.subWorlds?.get(link.sourceWorldId)?.frozen == true ||
+                state.subWorlds?.get(link.targetWorldId)?.frozen == true) continue
             val srcUnits = unitsMapForWorld(state, link.sourceWorldId) ?: continue
             if (srcUnits.isEmpty()) continue
             val srcMap = effectiveMapForWorld(context, state, rootScenario, link.sourceWorldId)
@@ -179,7 +182,8 @@ internal object EndOfTickTransferMailbox {
             val req = batch[i]
             if (!seenUnits.add(req.unitId)) continue
             val currentWorldId = SubWorldStateMount.findUnitWorldId(state, req.unitId)
-            if (currentWorldId == null) {
+            if (currentWorldId == null || state.subWorlds?.get(currentWorldId)?.frozen == true ||
+                state.subWorlds?.get(req.targetWorldId)?.frozen == true) {
                 rejected.add(req.unitId)
                 continue
             }
@@ -228,7 +232,7 @@ internal object EndOfTickTransferMailbox {
                 rejected.add(req.unitId)
                 continue
             }
-            executeAtomicTransfer(
+            val applied = executeAtomicTransfer(
                 context = context,
                 state = state,
                 rootScenario = rootScenario,
@@ -244,6 +248,10 @@ internal object EndOfTickTransferMailbox {
                 deadzoneTiles = req.deadzoneTiles,
                 currentStep = currentStep,
             )
+            if (!applied) {
+                rejected.add(req.unitId)
+                continue
+            }
             transferred.add(unit.unitId)
             arrivals.add(TransferArrivalRecord(unit.unitId, req.targetWorldId, dstObj?.name ?: req.targetObjectName))
             affectedWorlds.add(currentWorldId)
@@ -276,7 +284,7 @@ internal object EndOfTickTransferMailbox {
         dstObj: MapObjectDefinition?,
         deadzoneTiles: Double,
         currentStep: Long,
-    ) {
+    ): Boolean {
         // Visit each member once, including occupied mount slots and carriers inside carriers.
         val members = linkedMapOf(unit.unitId to unit)
         val pending = ArrayDeque<MutableUnit>()
@@ -291,6 +299,8 @@ internal object EndOfTickTransferMailbox {
             for (id in parent.attachmentIds.values) include(id)
         }
         val movedIds = members.keys
+        MarkerDisplayState.prune(state, currentStep)
+        if (!MarkerDisplayState.canTransfer(state, rootScenario, sourceWorldId, targetWorldId, movedIds)) return false
         val passengers = members.values.filter { it !== unit && it.attachment == null }
         val children = members.values.filter { it.attachment != null }
         val hasBuildingMoved = unit.definition.building != null ||
@@ -334,7 +344,7 @@ internal object EndOfTickTransferMailbox {
             scrubTransferredEntity(c, targetWorldId, resolvedPos)
             val slot = c.attachment?.slot
             if (slot != null) {
-                UnitAttachments.synchronize(members.getValue(checkNotNull(c.attachment).parentId), c, slot)
+                UnitAttachments.synchronize(members.getValue(checkNotNull(c.attachment).parentId), c, slot, world = state)
             }
         }
 
@@ -351,9 +361,18 @@ internal object EndOfTickTransferMailbox {
                 insertOrderedByUpdateKey(dstState.units, c)
                 dstState.attachedUnitIds.add(c.unitId)
             }
+            if (state.buttons.isNotEmpty()) {
+                state.buttons = state.buttons.mapValues { (_, binding) ->
+                    val member = binding.display.unitId?.let(members::get)
+                    if (member != null && member.objectId == binding.objectId && binding.worldId == sourceWorldId) {
+                        binding.copy(worldId = targetWorldId)
+                    } else binding
+                }
+            }
             val movedOverlays = srcState.slots.attached().filterKeys { it in movedIds }
             srcState.rebuildSlots(rootScenario.players)
             dstState.rebuildSlots(rootScenario.players)
+            MarkerDisplayState.transfer(state, sourceWorldId, targetWorldId, movedIds, srcState, dstState)
             for ((id, overlay) in movedOverlays) {
                 overlay.remap(dstState.slots, dstState.units)
                 dstState.slots.install(dstState.units.getValue(id), overlay)
@@ -416,6 +435,7 @@ internal object EndOfTickTransferMailbox {
                 registerLock(state, p.unitId, lock)
             }
         }
+        return true
     }
 
     private fun registerLock(state: StepState, unitId: String, lock: HysteresisLock) {

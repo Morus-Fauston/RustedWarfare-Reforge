@@ -46,6 +46,7 @@ internal class MapPickerScreen(
     private val customTmxErrorProvider: () -> String? = { null },
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> java.nio.file.Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val warning: MapHazardConfirmModal? = null,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
@@ -57,6 +58,21 @@ internal class MapPickerScreen(
 
     private var selectionCallback: ((MapPickerEntry) -> Unit)? = null
     private var entries: List<MapPickerEntry> = emptyList()
+    private var directoryEntries: List<MapPickerEntry> = emptyList()
+    val categories = SegmentedControl(
+        skin = skin, themeProvider = themeProvider, fontsProvider = fontsProvider, fallbackFontProvider = fallbackFontProvider,
+        options = MapCategory.entries, initialSelected = MapCategory.ALL, labelOf = { UiStrings.get(it.labelKey) },
+        soundSink = soundSink, onSelected = { category ->
+            activeCategory = category
+            if (scan == null) {
+                close()
+                entries = directoryEntries.filter(category::accepts)
+                scrollPane?.scrollY = 0f
+                if (lastLayoutWidth > 0f) updateLayout(lastLayoutWidth, lastLayoutHeight)
+            }
+        },
+    )
+    private var activeCategory = MapCategory.ALL
     private val cardActors = mutableListOf<MapCardActor>()
     private var lastGridCols = -1
     private var lastGridCardSize = -1f
@@ -168,11 +184,14 @@ internal class MapPickerScreen(
         return if (loaded != null) {
             soundSink.play(ClientUiSoundCue.UI_CLICK)
             customTmxError = null
-            selectedMapId = loaded.id
-            val cb = selectionCallback
-            clearPendingSelectionCallback()
-            cb?.invoke(loaded)
-            onNavigateClose()
+            fun applyChoice() {
+                selectedMapId = loaded.id
+                val cb = selectionCallback
+                clearPendingSelectionCallback()
+                cb?.invoke(loaded)
+                onNavigateClose()
+            }
+            warning?.select(loaded, ::applyChoice) ?: applyChoice()
             true
         } else {
             soundSink.play(ClientUiSoundCue.UI_ERROR)
@@ -248,6 +267,7 @@ internal class MapPickerScreen(
         }
         customTmxPathInput.isVisible = false
         customTmxLoadButton.isVisible = false
+        panelShell.addActor(categories)
         addActor(panelShell)
         addActor(topBar)
     }
@@ -270,14 +290,17 @@ internal class MapPickerScreen(
         val filter: MapPickerFilter,
         val extras: List<MapPickerEntry>,
         val select: (MapPickerEntry) -> Unit,
+        val category: MapCategory = MapCategory.ALL,
     )
 
     internal fun pendingSelection() = selectionCallback?.let {
-        PendingSelection(selectedMapId, activeFilter, extraMaps, it)
+        PendingSelection(selectedMapId, activeFilter, extraMaps, it, activeCategory)
     }
 
     internal fun restore(selection: PendingSelection) {
         activeFilter = selection.filter
+        activeCategory = selection.category
+        categories.setSelectedSilently(activeCategory)
         extraMaps = selection.extras
         selectedMapId = selection.selectedId
         selectionCallback = selection.select
@@ -369,7 +392,9 @@ internal class MapPickerScreen(
         }
 
         val viewportW = max(120f, panelShell.width - 4f)
-        val viewportH = max(120f, panelShell.height - 4f - footerH)
+        val tabWidth = minOf(550f, viewportW - padX * 2f)
+        categories.setBounds((panelShell.width - tabWidth) * .5f, panelShell.height - 45f, tabWidth, 34f)
+        val viewportH = max(120f, panelShell.height - 4f - footerH - 48f)
         val viewportY = 2f + footerH
         if (scrollPane != null) {
             scrollPane.setBounds(2f, viewportY, viewportW, viewportH)
@@ -377,10 +402,12 @@ internal class MapPickerScreen(
             gridContainer.setBounds(2f, viewportY, viewportW, viewportH)
         }
 
-        val cols = if (panelShell.width >= 800f) 4 else 3
+        val cols = if (activeCategory != MapCategory.CAMPAIGN && panelShell.width >= 800f) 4 else 3
         val gap = if (cols == 4) 20f else 14f
         val innerAvailW = max(180f, viewportW - padX * 2f - 10f)
-        val cardSize = floor((innerAvailW - gap * (cols - 1)) / cols.toFloat()).coerceAtLeast(110f)
+        val across = floor((innerAvailW - gap * (cols - 1)) / cols.toFloat())
+        val cardSize = (if (activeCategory == MapCategory.CAMPAIGN) minOf(across, floor((viewportH - 2 * padY - gap) / 2))
+            else across).coerceAtLeast(110f)
         if (scan == null && entries.isNotEmpty() && stage != null && catalogRevision == OutGameMapCatalog.revision) {
             bindPage(theme)
         }
@@ -419,7 +446,7 @@ internal class MapPickerScreen(
             val colIdx = idx % cols
             val rowIdx = idx / cols
             val card = MapCardActor(entry)
-            val cx = padX + colIdx * (cardSize + gap)
+            val cx = (gridPrefWidth - cols * cardSize - (cols - 1) * gap) / 2f + colIdx * (cardSize + gap)
             val cy = gridPrefHeight - padY - cardSize - rowIdx * (cardSize + gap)
             card.setBounds(cx, cy, cardSize, cardSize)
             card.bind(themeProvider.currentTheme())
@@ -472,7 +499,7 @@ internal class MapPickerScreen(
     }
 
     internal fun knownManagedMapPackageIds(): Set<String> =
-        entries.mapNotNullTo(LinkedHashSet()) { it.packageId }
+        directoryEntries.mapNotNullTo(LinkedHashSet()) { it.packageId }
 
     fun refreshManaged() {
         if (isVisible && stage != null) refreshDirectory()
@@ -527,7 +554,8 @@ internal class MapPickerScreen(
         val extras = extraMaps.filter { extra ->
             base.none { it.id == extra.id || (it.tmxPath != null && it.tmxPath == extra.tmxPath) }
         }
-        entries = extras + base
+        directoryEntries = extras + base
+        entries = directoryEntries.filter(activeCategory::accepts)
         selectedMapId = entries.firstOrNull { it.id == selectedMapId || it.slug == selectedMapId }?.id
             ?: selectedMapId.ifEmpty { entries.firstOrNull()?.id.orEmpty() }
         rebuild = true
@@ -624,6 +652,7 @@ internal class MapPickerScreen(
         if (!isVisible) return emptyList()
         val out = ArrayList<DrawnAction>(cardActors.size + 4)
         out += topBar.drawnBackAction()
+        out += DrawnAction("map-categories", categories, UiStrings.get(activeCategory.labelKey), enabled = true)
         for (card in cardActors) {
             out += DrawnAction("map-picker-card:${card.entry.id}", card, card.entry.localizedTitle(), enabled = card.entry.selectable)
         }
@@ -691,7 +720,8 @@ internal class MapPickerScreen(
                     pressed = false
                     if (wasPressed && entry.selectable && !event.isTouchFocusCancel && !moved(event) && x in 0f..width && y in 0f..height) {
                         soundSink.play(ClientUiSoundCue.UI_CLICK)
-                        selectMap(entry.id)
+                        if (entry.hazards.isNotEmpty() && y >= height - 38f) warning?.details(entry)
+                        else selectMap(entry.id)
                     }
                 }
             })
@@ -803,6 +833,10 @@ internal class MapPickerScreen(
             }
             setInk(title, theme.outGame.mapCardLabelFg, a)
             titleFont.draw(batch, title, tx, ty)
+            if (entry.hazards.isNotEmpty()) {
+                drawHazardBadge(batch, skin.getRegion("white"), fontsProvider()?.small ?: titleFont,
+                    left + 6f, bottom + height - 34f, width - 12f, a)
+            }
         }
     }
 

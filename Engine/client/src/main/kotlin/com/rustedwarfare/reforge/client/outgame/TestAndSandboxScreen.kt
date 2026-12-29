@@ -63,6 +63,7 @@ internal class TestAndSandboxScreen(
     private val onStateMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val warning: MapHazardConfirmModal? = null,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
     private val glyphLayout = GlyphLayout()
@@ -639,7 +640,7 @@ internal class TestAndSandboxScreen(
             val loaded = onLoadCustomTmxPath(raw)
             return if (loaded != null) {
                 soundSink.play(ClientUiSoundCue.UI_CLICK)
-                applySelectedMap(loaded)
+                warning?.select(loaded) { applySelectedMap(loaded) } ?: applySelectedMap(loaded)
                 true
             } else {
                 soundSink.play(ClientUiSoundCue.UI_ERROR)

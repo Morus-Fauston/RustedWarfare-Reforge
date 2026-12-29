@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.units
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -285,6 +287,7 @@ internal object Transport {
             passenger.nativeTransportPlacement = !MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight, position, passenger.definition.radius)
             world?.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",passenger)
+            if (!kill) world?.scriptEdges?.emit(TriggerKind.ON_UNIT_UNLOADED, world, passenger, unit)
             if (kill) {
                 passenger.health = -1.0
                 passenger.deathPending = true
@@ -318,7 +321,7 @@ internal object Transport {
     }
 
     fun advance(unit: MutableUnit, units: Map<String, MutableUnit>, map: MapDefinition, delta: Double,
-                acceptsHeight: (Double) -> Boolean, permitted: Boolean = true): List<Event> {
+                acceptsHeight: (Double) -> Boolean, permitted: Boolean = true, world: StepState): List<Event> {
         if (unit.nativeTransportPlacement && MapBounds.contains(map.widthTiles.toDouble() * map.tileWidth,
                 map.heightTiles.toDouble() * map.tileHeight, unit.position, unit.definition.radius))
             unit.nativeTransportPlacement = false
@@ -359,7 +362,7 @@ internal object Transport {
                             map.heightTiles.toDouble() * map.tileHeight, point, passenger.definition.radius)
                         passenger.heading = heading
                         if (nautilus || passenger.attachment?.slot?.policy?.transported == true) passenger.height = unit.height
-                        UnitAttachments.synchronizeAdjustedChildren(units, passenger)
+                        UnitAttachments.synchronizeAdjustedChildren(units, passenger, world)
                         passenger.transportExit = TransportExitObservation(unit.unitId, 45f)
                         passenger.attackCommand = null
                         passenger.clearWeaponTargets()
@@ -437,13 +440,14 @@ internal object Transport {
             unit.transportState = cargo.copy(passengerIds = immutable(cargo.passengerIds.dropLast(1)), unloading = false)
             passenger.carriedBy = null
             state.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",passenger)
+            state.scriptEdges?.emit(TriggerKind.ON_UNIT_UNLOADED, state, passenger, unit)
             UnitAttachments.bindCargo(state, unit, map)
             passenger.position = at
             passenger.heading = unit.heading
             passenger.cancelRoute()
             passenger.clearWeaponTargets()
             passenger.transportExit = TransportExitObservation(unit.unitId, 45f)
-            UnitAttachments.synchronizeAdjustedChildren(state.units, passenger)
+            UnitAttachments.synchronizeAdjustedChildren(state.units, passenger, state)
             state.spatialIndex.relocate(passenger)
             if (passenger.definition.combat != null)
                 passenger.attackCommand = ManualAttackCommand(target.unitId, "launch:${unit.unitId}:${passenger.unitId}", null)
@@ -469,6 +473,7 @@ internal object Transport {
         val carried = passenger.carriedBy == carrier.unitId
         if (passenger.attachment != null) UnitAttachments.disconnect(state, passenger)
         if (carried) {
+            if (passenger.carriedBy != null) state.scriptEdges?.emit(TriggerKind.ON_UNIT_UNLOADED, state, passenger, carrier)
             if (passenger.carriedBy != null) state.modBus?.emit(carrier,"transportUnloadedOrRemovedUnit",passenger)
             val manifest = checkNotNull(carrier.transportState)
             val ids = manifest.passengerIds - passenger.unitId
@@ -479,7 +484,7 @@ internal object Transport {
         passenger.position = point
         passenger.nativeTransportPlacement = true
         state.hasVisibilityMetadataUnits = true
-        UnitAttachments.synchronizeAdjustedChildren(state.units,passenger)
+        UnitAttachments.synchronizeAdjustedChildren(state.units,passenger,state)
         state.spatialIndex.relocate(passenger)
         if (!discard) state.pendingEvents += Event("unit-unloaded",passenger.unitId)
         return true
@@ -633,7 +638,10 @@ internal object Transport {
                 val passenger = state.units[id]?.takeIf { it.alive && !it.deathPending } ?: continue
                 val hp = passenger.health ?: continue
                 val max = state.slots.maxHp(passenger) ?: continue
-                if (hp < max) passenger.health = minOf(max, hp + cfg.heal * delta)
+                if (hp < max) {
+                    passenger.health = minOf(max, hp + cfg.heal * delta)
+                    state.scriptEdges?.health(state, passenger, hp, unit)
+                }
             }
         }
     }

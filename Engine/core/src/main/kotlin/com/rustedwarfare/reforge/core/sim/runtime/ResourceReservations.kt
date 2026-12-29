@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.runtime
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.Scenario
@@ -59,6 +60,7 @@ internal fun StepState.returnResources(unit: MutableUnit) {
 }
 
 internal fun StepState.releaseUnitSlot(unit: MutableUnit) {
+    scriptEdges?.release(this, unit)
     returnResources(unit)
     slots.release(unit)
 }

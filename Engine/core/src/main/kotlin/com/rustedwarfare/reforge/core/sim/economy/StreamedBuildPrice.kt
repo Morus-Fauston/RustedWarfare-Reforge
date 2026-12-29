@@ -1,5 +1,7 @@
 package com.rustedwarfare.reforge.core.sim.economy
 
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
+import com.rustedwarfare.reforge.core.sim.script.TriggerKind
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.sim.runtime.*
 
@@ -35,6 +37,7 @@ internal object StreamedBuildPrice {
             state.productionLedger = settle(state,ledger,unit.ownerPlayerId,unit.definition,unit.constructionProgress,progress)
                 ?: return false
         }
+        if (progress >= 1f && unit.constructionProgress < 1f) state.scriptEdges?.emit(TriggerKind.ON_UNIT_READY, state, unit)
         unit.constructionProgress = progress
         return true
     }

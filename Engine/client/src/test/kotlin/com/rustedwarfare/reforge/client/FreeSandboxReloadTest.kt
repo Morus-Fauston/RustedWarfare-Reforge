@@ -108,7 +108,9 @@ class FreeSandboxReloadTest {
 
     @Test
     fun tmxUsesTheSameSnapshotWithSwappedSpawnsAndInfiniteFunds() {
-        val map = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null).first()
+        val map = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null)
+            .single { it.slug == "river_crossing" }
+        assertFalse(map.mapDefinition.lobby.locked)
         val lobby = SkirmishLobbyState(map, freeSandboxMode = true)
         lobby.assignSeatSpawnPoint(0, 2)
         lobby.assignSeatTeam(0, 2)

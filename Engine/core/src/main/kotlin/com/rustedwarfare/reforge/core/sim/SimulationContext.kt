@@ -713,11 +713,12 @@ class SimulationContext internal constructor(
         checkKnowledgeWorld(world)
         val input = checkNotNull(scenario)
         require(input.players.any { it.playerId == playerId }) { "SOUND_AUDIENCE_INVALID: Unknown match player" }
-        listener.validate(
-            input.map.widthTiles.toDouble() * input.map.tileWidth,
-            input.map.heightTiles.toDouble() * input.map.tileHeight,
-        )
-        return soundAuthority.consume(world, playerId, committedObservation, listener)
+        val root = checkNotNull(rootScenario)
+        val wid = listener.worldId ?: root.defaultWorldId
+        val map = root.mapForWorld(wid)
+        listener.validate(map.widthTiles.toDouble() * map.tileWidth, map.heightTiles.toDouble() * map.tileHeight)
+        return soundAuthority.consume(world, playerId, committedObservation,
+            if (listener.worldId != null) listener else listener.copy(worldId = wid))
     }
 
     private fun initializeInternal(nextScenario: Scenario): InitResult {
@@ -804,6 +805,7 @@ class SimulationContext internal constructor(
             revision = 0
             actionIds.clear()
             try {
+                PreplacedUnitMaterializer.install(this, normalizedScenario)?.let { close(); return InitResult.Rejected(it) }
                 subWorldCoordinator.initializeMultiWorldVisionAndBuildings(world, normalizedScenario.automaticVision)
             } catch (failure: Exception) {
                 close()
@@ -833,6 +835,7 @@ class SimulationContext internal constructor(
             hasAdvanced = false
             revision = 0
             actionIds.clear()
+            PreplacedUnitMaterializer.install(this, normalizedScenario)?.let { close(); return InitResult.Rejected(it) }
             normalizedScenario.automaticVision?.let { rules ->
                 try {
                     enableKnowledge(world, rules)

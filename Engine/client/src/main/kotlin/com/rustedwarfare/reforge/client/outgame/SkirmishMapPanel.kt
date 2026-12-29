@@ -69,6 +69,12 @@ internal class SkirmishMapSelectionState {
         error = null
     }
 
+    fun accept(map: SelectedTmxMap) {
+        selected = map
+        selectedCatalog = null
+        error = null
+    }
+
     fun selectCatalog(sceneId: String): Boolean {
         val entry = ScenarioCatalog.byId(sceneId)
         if (entry == null) {

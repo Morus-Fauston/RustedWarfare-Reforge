@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.sim.script.scriptEdges
 import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
@@ -408,6 +409,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         }
         if (unit.definition !== defBefore) {
             val state = stepRuntime.currentStepState
+            state.scriptEdges?.upgraded(state, unit, defBefore.techLevel)
             if (defBefore.modActions == null && unit.definition.modActions != null) {
                 state.enrollModUnit(unit)
                 state.reserveResources(unit)
@@ -629,6 +631,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
                 } else {
                     SubWorldStateMount.syncMounted(stepRuntime.currentStepState)
                     for (slot in swMap.values) {
+                        if (slot.frozen) continue
                         remaining = scanSurvivorsInState(slot.state, input, runtime, remaining)
                         if (remaining == 0) break
                     }

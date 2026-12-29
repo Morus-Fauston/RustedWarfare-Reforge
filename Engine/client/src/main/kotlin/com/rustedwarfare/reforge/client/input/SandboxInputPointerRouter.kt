@@ -87,7 +87,8 @@ internal class SandboxInputPointerRouter(private val input: SandboxInput) {
         if (button == Input.Buttons.LEFT && handleTargetedLeftPress(current, st, pointer, button, ui, world, map, append)) {
             return true
         }
-        if (input.isTouchControls) {
+        val onButton = st === TargetSelectionState.Idle && kind == MapButton.SELECT && input.campaign.down(current, ui)
+        if (input.isTouchControls && !onButton) {
             return handleTouchIdleDown(current, screenX, screenY, pointer, button, ui, world, map)
         }
         if (kind == MapButton.COMMAND) {

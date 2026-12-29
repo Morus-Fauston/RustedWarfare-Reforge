@@ -4,7 +4,6 @@ import com.rustedwarfare.reforge.core.content.MapObjectShape
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.primitives.MapObjectResolveResult
 import com.rustedwarfare.reforge.core.sim.primitives.WorldTargetSelector
-import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 
@@ -16,16 +15,6 @@ internal data class WatchedRegionSpec(
     val shape: MapObjectShape,
 )
 
-/** Lightweight snapshot retained only when a script actually declares `on unit_died`. */
-internal data class AliveUnitDeathSnapshot(
-    val worldId: String,
-    val unitId: String,
-    val objectId: Long,
-    val ownerPlayerId: String,
-    val typeId: String,
-    val tags: Set<String>,
-)
-
 /**
  * Rollback-safe native trigger bus & zero-alloc centroid-crossing bitmap state (`ADR-031 §6` / `ENG-P040-006`).
  *
@@ -34,8 +23,7 @@ internal data class AliveUnitDeathSnapshot(
  *   indexed by `UnitSlots.slotIndex`;
  * - When units stay inside a watched region with no boundary flips, `prevWord == currWord`
  *   yields **0 bytes/step** heap allocation and **0** bytecode instructions executed;
- * - Auxiliary combat/death maps (`prevUnitHealth`, `prevAliveUnits`) are allocated ONLY when the
- *   compiled script actually contains `on unit_damaged` or `on unit_died` triggers.
+ * - Listener-gated transition records carry stable birth identities across rollback.
  */
 internal class ScriptBusState private constructor(
     val triggerCount: Int,
@@ -56,17 +44,17 @@ internal class ScriptBusState private constructor(
     val areaHadOccupant: BooleanArray,
     var lastSeenBornObjectId: Long,
     val hasUnitBornTriggers: Boolean,
-    val hasUnitDamagedTriggers: Boolean,
-    val hasUnitDiedTriggers: Boolean,
+    edges: ScriptEdgeEventTracker,
     val hasCreditsReachTriggers: Boolean,
     val hasPlayerEliminatedTriggers: Boolean,
-    val damagedBelowHpFired: LinkedHashSet<String>,
-    val prevUnitHealthByObjId: LinkedHashMap<Long, Double>?,
-    val pendingUnitDeaths: ArrayList<AliveUnitDeathSnapshot>,
     val eliminatedPlayersSeen: LinkedHashSet<String>,
 ) {
-    fun forgetUnitHealth(objectId: Long?) {
-        if (objectId != null) prevUnitHealthByObjId?.remove(objectId)
+    var edges = edges
+        private set
+
+    fun editEdges(): ScriptEdgeEventTracker {
+        if (edges.shared) edges = edges.detached()
+        return edges
     }
 
     /**
@@ -134,20 +122,33 @@ internal class ScriptBusState private constructor(
         }
     }
 
-    fun recordUnitDeath(unit: MutableUnit, tags: Set<String>) {
-        if (!hasUnitDiedTriggers) return
-        val objId = unit.objectId ?: return
-        pendingUnitDeaths.add(
-            AliveUnitDeathSnapshot(
-                worldId = unit.worldId,
-                unitId = unit.unitId,
-                objectId = objId,
-                ownerPlayerId = unit.ownerPlayerId,
-                typeId = unit.typeId,
-                tags = if (tags.isEmpty()) emptySet() else LinkedHashSet(tags),
-            ),
-        )
+    /** Preserve the exit even if removal happens inside an enter callback, after the occupancy flip. */
+    fun queueDeparture(world: String, slot: Int, id: Long) {
+        if (slot < 0) return
+        for (ri in watchedRegions.indices) {
+            if (watchedRegions[ri].worldId != world) continue
+            val occupants = prevSlotObjectIds[ri]
+            if (slot >= occupants.size || occupants[slot] != id) continue
+            val words = prevOccupancyWords[ri]
+            val bit = 1L shl (slot and 63)
+            if (words[slot ushr 6] and bit == 0L) continue
+            words[slot ushr 6] = words[slot ushr 6] and bit.inv()
+            occupants[slot] = 0
+            val departed = pendingDepartedObjectIds[ri]
+            if (id !in departed) departed.add(id)
+        }
     }
+
+    fun destroyWorld(world: String) {
+        editEdges().retire(world)
+        for (ri in watchedRegions.indices) {
+            if (watchedRegions[ri].worldId != world) continue
+            pendingDepartedObjectIds[ri].clear()
+            prevOccupancyWords[ri].fill(0)
+            prevSlotObjectIds[ri].fill(0)
+        }
+    }
+
     fun ensureSlotCapacity(regionIdx: Int, minSlots: Int) {
         val neededWords = ((minSlots + 63) ushr 6).coerceAtLeast(1)
         if (prevOccupancyWords[regionIdx].size < neededWords) {
@@ -192,13 +193,9 @@ internal class ScriptBusState private constructor(
         areaHadOccupant = areaHadOccupant.copyOf(),
         lastSeenBornObjectId = lastSeenBornObjectId,
         hasUnitBornTriggers = hasUnitBornTriggers,
-        hasUnitDamagedTriggers = hasUnitDamagedTriggers,
-        hasUnitDiedTriggers = hasUnitDiedTriggers,
+        edges = edges.share(),
         hasCreditsReachTriggers = hasCreditsReachTriggers,
         hasPlayerEliminatedTriggers = hasPlayerEliminatedTriggers,
-        damagedBelowHpFired = LinkedHashSet(damagedBelowHpFired),
-        prevUnitHealthByObjId = prevUnitHealthByObjId?.let { LinkedHashMap(it) },
-        pendingUnitDeaths = if (pendingUnitDeaths.isEmpty()) ArrayList(4) else ArrayList(pendingUnitDeaths),
         eliminatedPlayersSeen = LinkedHashSet(eliminatedPlayersSeen),
     )
 
@@ -276,16 +273,12 @@ internal class ScriptBusState private constructor(
             val trigToRegion = IntArray(n) { -1 }
 
             var hasBorn = false
-            var hasDamaged = false
-            var hasDied = false
             var hasCredits = false
             var hasElim = false
             for (i in 0 until n) {
                 val t = trigs[i]
                 when (t.kind) {
                     TriggerKind.ON_UNIT_BORN -> hasBorn = true
-                    TriggerKind.ON_UNIT_DAMAGED -> hasDamaged = true
-                    TriggerKind.ON_UNIT_DIED -> hasDied = true
                     TriggerKind.ON_CREDITS_REACH -> hasCredits = true
                     TriggerKind.ON_PLAYER_ELIMINATED -> hasElim = true
                     TriggerKind.ON_ENTER, TriggerKind.ON_LEAVE, TriggerKind.ON_AREA_HOLD, TriggerKind.ON_AREA_CLEAR -> {
@@ -327,13 +320,9 @@ internal class ScriptBusState private constructor(
                 areaHadOccupant = BooleanArray(n),
                 lastSeenBornObjectId = 0L,
                 hasUnitBornTriggers = hasBorn,
-                hasUnitDamagedTriggers = hasDamaged,
-                hasUnitDiedTriggers = hasDied,
+                edges = ScriptEdgeEventTracker(trigs),
                 hasCreditsReachTriggers = hasCredits,
                 hasPlayerEliminatedTriggers = hasElim,
-                damagedBelowHpFired = LinkedHashSet(),
-                prevUnitHealthByObjId = if (hasDamaged) LinkedHashMap() else null,
-                pendingUnitDeaths = ArrayList(4),
                 eliminatedPlayersSeen = LinkedHashSet(),
             )
         }

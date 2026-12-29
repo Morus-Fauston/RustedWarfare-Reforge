@@ -220,6 +220,10 @@ class MapObjectDefinition(
     val tags: List<String> = Collections.unmodifiableList(ArrayList(tags))
     val props: Map<String, MapObjectPropValue> = Collections.unmodifiableMap(LinkedHashMap(props))
 
+    // The normalized property tree is also the canonical map hash and embedded replay representation.
+    val preplaced: Boolean get() = kind == MapObjectKind.UNIT && "typeId" in props
+    internal fun instanceId(worldId: String): String = "placed:$worldId:$uid"
+
     override fun equals(other: Any?): Boolean =
         this === other || (
             other is MapObjectDefinition &&
@@ -273,6 +277,7 @@ class LoadedMapSubWorld(
     val backgroundColor: String?,
     objects: List<MapObjectDefinition>,
     val map: MapDefinition,
+    val initiallySelectable: Boolean = true,
 ) {
     val initialZones: List<String> = Collections.unmodifiableList(ArrayList(initialZones))
     val rulesOverride: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(rulesOverride))
@@ -289,6 +294,7 @@ class LoadedMapSubWorld(
                 objectsFile == other.objectsFile &&
                 initialZones == other.initialZones &&
                 wakeOnEnter == other.wakeOnEnter &&
+                initiallySelectable == other.initiallySelectable &&
                 rulesOverride == other.rulesOverride &&
                 backgroundColor == other.backgroundColor &&
                 objects == other.objects &&
@@ -304,6 +310,7 @@ class LoadedMapSubWorld(
         result = 31 * result + (objectsFile?.hashCode() ?: 0)
         result = 31 * result + initialZones.hashCode()
         result = 31 * result + wakeOnEnter.hashCode()
+        result = 31 * result + initiallySelectable.hashCode()
         result = 31 * result + rulesOverride.hashCode()
         result = 31 * result + (backgroundColor?.hashCode() ?: 0)
         result = 31 * result + objects.hashCode()
@@ -350,6 +357,7 @@ class LoadedMapPackage(
     private val worldsById: Map<String, LoadedMapSubWorld> =
         Collections.unmodifiableMap(worlds.associateByTo(LinkedHashMap()) { it.id })
 
+    val lobby: MapLobby get() = defaultSubWorld.map.lobby
     val defaultSubWorld: LoadedMapSubWorld
         get() = worldsById.getValue(defaultWorldId)
 
@@ -370,7 +378,7 @@ class LoadedMapPackage(
                 previewImage == other.previewImage &&
                 privateAssets == other.privateAssets &&
                 scripts == other.scripts &&
-                compiledScript == other.compiledScript
+                lobby == other.lobby && compiledScript == other.compiledScript
             )
 
     override fun hashCode(): Int {
@@ -386,7 +394,16 @@ class LoadedMapPackage(
         result = 31 * result + (previewImage?.hashCode() ?: 0)
         result = 31 * result + privateAssets.hashCode()
         result = 31 * result + scripts.hashCode()
+        result = 31 * result + lobby.hashCode()
         result = 31 * result + (compiledScript?.hashCode() ?: 0)
         return result
     }
 }
+
+/** In seat order: local player, then AI. Team numbers are one-based. Empty means ordinary setup. */
+data class MapLobby(
+    val category: String = "skirmish",
+    val briefing: String = "",
+    val teams: List<Int> = emptyList(),
+    val locked: Boolean = false,
+)

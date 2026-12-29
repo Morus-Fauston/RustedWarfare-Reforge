@@ -81,6 +81,7 @@ sealed interface WorldPrimitiveCommand {
         val tags: List<String> = emptyList(),
         val neutralGroup: String? = null,
         val height: Double = 0.0,
+        val stats: Map<String, String> = emptyMap(),
     ) : WorldPrimitiveCommand
 
     data class SpawnBatch(val legacy: SandboxCommand.SpawnBatch) : WorldPrimitiveCommand
@@ -215,6 +216,57 @@ sealed interface WorldPrimitiveCommand {
 
     data class ScreenTextClear(
         val idOrWildcard: String,
+    ) : WorldPrimitiveCommand
+
+    data class Modify(
+        val kind: String, val target: TargetSpec, val clear: Boolean, val options: Map<String, String>,
+    ) : WorldPrimitiveCommand
+
+    data class Display(
+        val id: String,
+        val kind: String,
+        val target: String? = null,
+        val shape: String = "",
+        val color: Int = 0xffbe42,
+        val pulse: Boolean = true,
+        val offscreen: Boolean = false,
+        val minimap: String = "none",
+        val fog: Boolean = true,
+        val audience: AudienceSpec = AudienceSpec.All,
+        val text: String = "",
+        val ttl: Int? = null,
+        val offsetY: Double = 0.0,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
+    ) : WorldPrimitiveCommand
+
+    data class Sound(
+        val event: String,
+        val at: String?,
+        val point: Position?,
+        val volume: Float,
+        val audience: AudienceSpec,
+    ) : WorldPrimitiveCommand
+
+    data class Button(
+        val operation: String,
+        val id: String,
+        val target: String = "",
+        val text: String = "",
+        val audience: AudienceSpec = AudienceSpec.All,
+        val enabled: Boolean = true,
+        val cooldown: Int = 0,
+        val hotkey: String? = null,
+        val disabledHint: String? = null,
+        val preParsedSpans: List<com.rustedwarfare.reforge.core.sim.text.StyledTextSpan>? = null,
+    ) : WorldPrimitiveCommand
+
+    data class WorldControl(
+        val operation: String,
+        val ids: List<String>,
+        val audience: AudienceSpec = AudienceSpec.All,
+        val fallback: String? = null,
+        val label: String? = null,
+        val hideTab: Boolean = true,
     ) : WorldPrimitiveCommand
 
     /** Authoritative `/trigger <list|fire|enable|disable> [triggerId]` developer command (`ENG-P040-006`). */

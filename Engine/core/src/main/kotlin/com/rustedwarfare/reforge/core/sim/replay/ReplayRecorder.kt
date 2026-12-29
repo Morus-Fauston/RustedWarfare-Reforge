@@ -18,6 +18,7 @@ internal fun replaySubWorldsHash(
     entryScript: String? = null,
     scripts: Map<String, String> = emptyMap(),
     compiledScriptHash: String? = null,
+    initiallySelectable: Map<String, Boolean> = emptyMap(),
 ): String {
     val normEntry = entryScript?.replace('\\', '/')?.trim()?.takeIf { it.isNotEmpty() }
     val hasScripts = normEntry != null || scripts.isNotEmpty() || !compiledScriptHash.isNullOrBlank()
@@ -36,6 +37,7 @@ internal fun replaySubWorldsHash(
         list(subWorlds.entries.toList()) { (wid, map) ->
             string(wid)
             boolean(wakeOnEnterByWorld[wid] == true)
+            boolean(initiallySelectable[wid] != false)
             string(map.authoritativeTerrainDigest())
         }
         // Sorted scripts/**/*.rwcmd (+ *.rwh) + normalized entryScript authoritative hash slot (`ENG-P040-006`).
@@ -80,6 +82,7 @@ internal fun replayMapPackageHash(pkg: com.rustedwarfare.reforge.core.content.Lo
         subWorlds = maps,
         defaultWorldId = pkg.defaultWorldId,
         wakeOnEnterByWorld = wakes,
+        initiallySelectable = pkg.worlds.associate { it.id to it.initiallySelectable },
         entryScript = pkg.entryScript,
         scripts = pkg.scripts,
         compiledScriptHash = pkg.compiledScript?.contentHash,
@@ -104,6 +107,7 @@ internal fun replayScenarioMapHash(scenario: Scenario): String {
         subWorlds = maps,
         defaultWorldId = scenario.defaultWorldId,
         wakeOnEnterByWorld = wakes,
+        initiallySelectable = effective.associate { it.worldId to it.initiallySelectable },
         entryScript = scenario.scriptEntry,
         scripts = scenario.scriptSources,
         compiledScriptHash = scenario.compiledScript?.contentHash,

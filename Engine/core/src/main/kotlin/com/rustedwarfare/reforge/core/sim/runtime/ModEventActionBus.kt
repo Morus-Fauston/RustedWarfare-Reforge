@@ -44,7 +44,60 @@ internal class ModEventActionBus {
     var randomState = 0L
     private var round = -1
 
+    // Detach complete per-stage queues once, so advancing another stage never visits
+    // the sleeping actors. Forked buses share only the read-only suspended containers.
+    private data class Suspended(
+        val actors: Map<Pair<String, String>, ModActor>,
+        val pending: List<ModSignal>,
+        val releasing: Set<Pair<String, String>>,
+    )
+    private val suspended = sortedMapOf<String, Suspended>()
+
+    fun suspendStage(id: String) {
+        val saved = actors.filterKeys { it.first == id }
+        val signals = pending.filter { it.world == id }
+        val releases = releasing.filterTo(linkedSetOf()) { it.first == id }
+        if (saved.isNotEmpty() || signals.isNotEmpty() || releases.isNotEmpty()) {
+            actors.keys.removeAll(saved.keys)
+            pending.removeAll { it.world == id }
+            releasing.removeAll(releases)
+            suspended[id] = Suspended(saved, signals, releases)
+        }
+    }
+
+    fun resumeStage(id: String) {
+        val saved = suspended.remove(id) ?: return
+        for ((key, actor) in saved.actors) actors[key] = actor.fork()
+        pending.addAll(saved.pending)
+        releasing.addAll(saved.releasing)
+    }
+
+    fun retireStage(id: String) {
+        suspended.remove(id)
+        actors.keys.removeAll { it.first == id }
+        pending.removeAll { it.world == id }
+        releasing.removeAll { it.first == id }
+    }
+
+    fun actorForView(key: Pair<String, String>): ModActor? = actors[key] ?: suspended[key.first]?.actors?.get(key)
+
+    fun checkpointActors(): Map<Pair<String, String>, ModActor> =
+        if (suspended.isEmpty()) actors else LinkedHashMap(actors).also { all ->
+            for (stage in suspended.values) all.putAll(stage.actors)
+        }
+
+    fun checkpointReleases(): Collection<Pair<String, String>> =
+        if (suspended.isEmpty()) releasing else releasing + suspended.values.flatMap { it.releasing }
+
+    fun restoreReleases(keys: List<Pair<String, String>>) {
+        for (key in keys) require(releasing.add(key)) { "Duplicate delayed release" }
+    }
+
+    fun checkpointSignals(): List<ModSignal> =
+        if (suspended.isEmpty()) pending else pending + suspended.values.flatMap { it.pending }
+
     fun fork() = ModEventActionBus().also {
+        it.suspended.putAll(suspended)
         for ((key, actor) in actors) it.actors[key] = actor.fork()
         for ((key, tags) in teamTags) it.teamTags[key] = tags.toSortedSet()
         it.pending.addAll(pending)
@@ -78,7 +131,7 @@ internal class ModEventActionBus {
     fun emit(unit: MutableUnit, kind: String, source: MutableUnit? = null,
              tags: Set<String> = emptySet(), data: Map<String, UnitMemory> = emptyMap()) {
         if (kind == "transportUnloadedOrRemovedUnit" && source != null) emit(source,"leftTransport",unit)
-        if (pending.size >= MAX_DISPATCH) return
+        if (pending.size + suspended.values.sumOf { it.pending.size } >= MAX_DISPATCH) return
         if (kind == "destroyed" && !unit.definition.rules?.deathSpawns.isNullOrEmpty()) {
             pending.add(ModSignal(unit.worldId, unit.unitId, kind, source?.unitId))
             return
@@ -152,7 +205,7 @@ internal class ModEventActionBus {
         state.releaseMissingAccounts(unit,form)
         CustomUnitActions.convert(unit, form)
         state.reserveResources(unit)
-        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
+        unit.bindInstanceStats(state.slots.overlay(unit))
         state.spatialIndex.relocate(unit)
     }
 
@@ -170,7 +223,7 @@ internal class ModEventActionBus {
             state.slots.install(unit,overlay)
         }
         progress.previousForm = null
-        unit.combat?.rangeOverride = state.slots.overlay(unit)?.stats?.attackRange
+        unit.bindInstanceStats(state.slots.overlay(unit))
         state.spatialIndex.relocate(unit)
     }
 
@@ -347,7 +400,7 @@ internal fun StepState.validateInstanceLimits(input: Scenario) {
     }
     try {
         val worlds = subWorlds
-        if (worlds == null) checkWorld(this) else for (slot in worlds.values) checkWorld(slot.state)
+        if (worlds == null) checkWorld(this) else for (slot in worlds.values) if (!slot.sharedDormant) checkWorld(slot.state)
         CandidateStepValidation.validate(this, input)
     } finally {
         for ((unit, health) in restore) unit.health = health
@@ -360,7 +413,7 @@ internal fun StepState.actionSet(unit: MutableUnit, input: Scenario): ModActionS
 internal fun StepState.modMenu(unit: MutableUnit, input: Scenario, base: UnitActionsObservation?): UnitActionsObservation? {
     val bus = modBus ?: return base
     val set = actionSet(unit, input) ?: return base
-    val actor = bus.actors[unit.worldId to unit.unitId] ?: return base
+    val actor = bus.actorForView(unit.worldId to unit.unitId) ?: return base
     if (!unit.alive || set.actions.isEmpty()) return base
     val exec = ModActionExecutor(this, input, bus)
     val captions = LogicBooleanEvaluator(this, input, unit)

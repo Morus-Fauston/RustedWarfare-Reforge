@@ -49,7 +49,7 @@ internal object MountActions {
                     item.height + (origin?.height ?: 0.0),item.direction + (origin?.heading ?: 0.0))
                 if (slot.policy?.keepTeam == true) child.attachment = child.attachment?.copy(keptOwner=child.ownerPlayerId)
                 unit.attachmentIds = unit.attachmentIds + (slot.number to child.unitId)
-                UnitAttachments.synchronize(unit,child,slot,input.map)
+                UnitAttachments.synchronize(unit,child,slot,input.map,state)
                 UnitAttachments.initialize(state,input,child)
                 for ((key,amount) in item.resources) add(child,key,amount)
             }

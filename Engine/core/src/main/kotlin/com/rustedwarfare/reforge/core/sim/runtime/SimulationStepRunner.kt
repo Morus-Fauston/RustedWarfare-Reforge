@@ -64,6 +64,7 @@ internal class SimulationStepRunner(
         val actions = context.scheduledActions.filter { it.atStep == step.stepIndex }
         val prof = context.hotspotCollector
         var stagedBuildingsForCache: BuildingCommit? = null
+        val retiredBefore = context.currentStepState.subWorlds?.values?.count { it.destroyed }
         val obs = try {
             context.stepsHandle.advance(
                 currentScenario,
@@ -98,6 +99,7 @@ internal class SimulationStepRunner(
                             deploy = deploy,
                         )
                     }
+                    MarkerDisplayState.prune(candidate.state, step.stepIndex)
                 } finally {
                     context.activeAdvancingStepIndex = null
                     context.activeCandidateRollback = null
@@ -108,6 +110,9 @@ internal class SimulationStepRunner(
             throw t
         }
         context.subWorldCoordinator.syncViewsWithCurrentState()
+        if (retiredBefore != null && context.currentStepState.subWorlds?.values?.count { it.destroyed } != retiredBefore) {
+            context.observations.reset()
+        }
         context.stepDiagnostics?.committed()
         context.matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
         return obs
@@ -186,6 +191,7 @@ internal class SimulationStepRunner(
                 step = step,
             )
             for (affectedWid in endSettlement.reStageWorldIds) {
+                if (swMap[affectedWid]?.frozen == true) continue
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
                 val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
@@ -297,6 +303,7 @@ internal class SimulationStepRunner(
         evaluateGlobalMatchRules: Boolean,
     ) {
         var phaseMark = if (prof != null) System.nanoTime() else 0L
+        context.currentStepState.slots.passive.advance(context, step)
         val executed = BooleanArray(actions.size)
         for (idx in 0 until actions.size) {
             if (executed[idx]) continue
@@ -789,7 +796,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map, context.currentStepState)
                     context.spatialIndex.relocate(child)
                 }
             }
@@ -822,7 +829,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map, context.currentStepState)
                     context.spatialIndex.relocate(child)
                 }
             }

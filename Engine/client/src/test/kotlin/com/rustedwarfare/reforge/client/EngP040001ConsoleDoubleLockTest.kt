@@ -4,6 +4,8 @@ import com.rustedwarfare.reforge.client.outgame.MoreMatchRules
 import com.rustedwarfare.reforge.client.outgame.OutGameMapCatalog
 import com.rustedwarfare.reforge.client.outgame.SkirmishLobbyState
 import com.rustedwarfare.reforge.client.hud.HudSandboxConsole
+import com.rustedwarfare.reforge.client.hud.HudSidebarProjection
+import com.rustedwarfare.reforge.client.session.OfflineRate
 import com.rustedwarfare.reforge.client.session.SandboxOptions
 import com.rustedwarfare.reforge.client.session.SandboxSession
 import com.rustedwarfare.reforge.core.content.ContentLoader
@@ -148,6 +150,9 @@ class EngP040001ConsoleDoubleLockTest {
         assertFalse(normalOpts.deploymentEnabled)
         SandboxSession(base, options = normalOpts).use { session ->
             assertFalse(session.canDeploy)
+            for (cmd in listOf("/stat set u1 max_hp=250", "/trait set u1 hold_fire=true", "/uvar set u1 xp 7", "/uvar get u1 xp")) {
+                assertEquals("deployment-disabled", session.submitSandboxCommand(cmd).code)
+            }
             val rejected = session.submitSandboxCommand("/tag add u1 nope")
             assertEquals(SandboxCommandStatus.REJECTED, rejected.status)
             assertEquals("deployment-disabled", rejected.code)
@@ -160,12 +165,27 @@ class EngP040001ConsoleDoubleLockTest {
         val devOpts = devLobby.buildLaunchConfig().applyToSandboxOptions(SandboxOptions())
         assertTrue(devOpts.deploymentEnabled)
         assertTrue(devOpts.developerMode)
-        SandboxSession(base, options = devOpts).use { session ->
+        // Both teams in this fixture own only a tank. Standard victory would remove them on the first tick.
+        SandboxSession(base, options = devOpts.copy(matchRulesContract = com.rustedwarfare.reforge.core.sim.MatchRulesContract(
+            com.rustedwarfare.reforge.core.sim.MatchWinMode.ELIMINATION, 1f))).use { session ->
             assertTrue(session.canDeploy)
             val queued = session.submitSandboxCommand("/tag add u1 ok")
             assertEquals(SandboxCommandStatus.QUEUED, queued.status)
             session.tick()
             assertEquals(SandboxCommandStatus.APPLIED, session.lastSandboxReceipt?.status)
+            for (cmd in listOf("/stat set u1 max_hp=250 armor=12 display_name=Captain", "/uvar set u1 xp 7", "/uvar get u1 xp")) {
+                assertEquals(SandboxCommandStatus.QUEUED, session.submitSandboxCommand(cmd).status)
+                session.tick()
+                assertEquals(SandboxCommandStatus.APPLIED, session.lastSandboxReceipt?.status,
+                    "$cmd ${session.lastSandboxReceipt} ${session.observation.units.map { it.unitId }}")
+            }
+            assertEquals("7", session.lastSandboxReceipt?.generated?.get("u1"))
+            assertTrue(session.sandboxCommandFeedback.contains("xp=7"))
+            assertTrue(session.selectDeployedUnit("u1"))
+            val card = checkNotNull(HudSidebarProjection.project(session, false, false, OfflineRate.NORMAL).selectionCard)
+            assertEquals("Captain", card.displayName)
+            assertEquals("Captain", card.modified?.title)
+            assertTrue(checkNotNull(card.modified).rows.any { it.value == "12" })
         }
 
         // Pure all-AI spectator scenario always blocks canDeploy AND core OfflineSandboxHost even if deploymentEnabled requested
@@ -173,6 +193,9 @@ class EngP040001ConsoleDoubleLockTest {
         SandboxSession(aiOnly, options = SandboxOptions(deploymentEnabled = true, developerMode = true)).use { session ->
             assertTrue(session.isAllAiSpectator)
             assertFalse(session.canDeploy)
+            for (cmd in listOf("/stat set u1 max_hp=250", "/trait set u1 hold_fire=true", "/uvar set u1 xp 7", "/uvar get u1 xp")) {
+                assertEquals("deployment-disabled", session.submitSandboxCommand(cmd).code)
+            }
             val rejected = session.submitSandboxCommand("/tag add u1 blocked")
             assertEquals(SandboxCommandStatus.REJECTED, rejected.status)
             assertEquals("deployment-disabled", rejected.code)

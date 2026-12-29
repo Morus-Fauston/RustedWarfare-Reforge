@@ -30,7 +30,7 @@ object WorldPrimitiveRegistry {
         WorldPrimitiveSignature(
             verb = "spawn",
             domain = DOMAIN_UNITS,
-            syntax = "spawn <typeId> <@[world:]obj|[world] x y> <owner> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<tag>...] [neutral_group=<id>]",
+            syntax = "spawn <typeId> <@[world:]obj|[world] x y> <owner> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<tag>...] [neutral_group=<id>] [stat options...]",
             summary = "Spawn at coordinates or inside a map object. Optional height=<offset> sets entry height.",
         ),
         WorldPrimitiveSignature(
@@ -152,8 +152,47 @@ object WorldPrimitiveRegistry {
         WorldPrimitiveSignature(
             verb = "text",
             domain = DOMAIN_PRESENTATION,
-            syntax = "text <world|screen> <set|clear> ...",
-            summary = "Create, update in-place, or clear World or Screen Text Display slots.",
+            syntax = "text <world|screen|unit> <set|clear> ...",
+            summary = "Create, update in-place, or clear map, screen or unit text.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "stat", domain = DOMAIN_UNITS,
+            syntax = "stat <set|clear> <target> [patch=<id>] [duration=<time>] [options]",
+            summary = "Replace or remove a named instance patch.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "trait", domain = DOMAIN_UNITS,
+            syntax = "trait <set|clear> <target> [options]",
+            summary = "Assign passive behavior to a unit.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "uvar", domain = DOMAIN_DEBUG,
+            syntax = "uvar <get|set> <target> <key> [value]",
+            summary = "Inspect or change an individual unit variable.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "marker",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "marker <area|unit> set <id> <target> <rect|circle|arrow> [options] | marker clear <id|*>",
+            summary = "Highlight a region or track a unit with optional edge and minimap indicators.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "sfx",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "sfx play <sound> [at=<target|x y>] [audience=...] [volume=0..2]",
+            summary = "Play a global or spatial cue for authorized listeners.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "button",
+            domain = DOMAIN_PRESENTATION,
+            syntax = "button <world|screen> set <id> <target> <text> [options] | button <enable|disable|clear> <id|*>",
+            summary = "Register or control a player-operated campaign button.",
+        ),
+        WorldPrimitiveSignature(
+            verb = "world",
+            domain = DOMAIN_WORLD,
+            syntax = "world <select allow|select revoke|select set|sleep|wake|destroy> <worldIds> [options]",
+            summary = "Control per-seat access to stages, pause and resume them or retire one permanently.",
         ),
         WorldPrimitiveSignature(
             verb = "trigger",

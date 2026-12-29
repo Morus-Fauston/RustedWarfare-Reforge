@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.knowledge.KnowledgeException
 import com.rustedwarfare.reforge.core.knowledge.KnowledgeSnapshot
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
+import com.rustedwarfare.reforge.core.sim.runtime.accessFor
 import java.util.Collections
 
 /**
@@ -34,7 +35,7 @@ fun SimulationContext.observePostMatchFullMap(
 ): PlayerObservation = observations.observePostMatchFullMap(world, viewerPlayerId, subWorldId)
 
 /**
- * Returns every alive, non-reclaimed unit owned by [playerId] across all sub-worlds.
+ * Returns alive, non-reclaimed units owned by [playerId] on accessible stages.
  * Strictly obeys `ADR-015`: players always know the existence and location of their own forces
  * across sub-worlds, while zero hostile or neutral information is ever exposed.
  */
@@ -47,8 +48,10 @@ fun SimulationContext.observeOwnUnitsAcrossSubWorlds(
     if (root.players.none { it.playerId == playerId }) {
         throw KnowledgeException("unknown-player", "Player is not declared in the current scenario")
     }
+    val allowed = currentStepState.accessFor(root, playerId).labels
     val out = LinkedHashMap<String, OwnedUnitWorldLocator>()
     SubWorldStateMount.forEachSubWorldUnits(currentStepState) { wid, unitsMap ->
+        if (wid !in allowed) return@forEachSubWorldUnits
         for (unit in unitsMap.values) {
             if (unit.alive && !unit.reclaimed && unit.ownerPlayerId == playerId) {
                 out[unit.unitId] = OwnedUnitWorldLocator(unit.unitId, wid, unit.position)
@@ -101,4 +104,36 @@ fun SimulationContext.unregisterRegionTransferLink(world: WorldHandle, linkId: S
 fun SimulationContext.activeHysteresisLockCount(world: WorldHandle, unitId: String): Int {
     checkKnowledgeWorld(world)
     return currentStepState.transferHysteresisLocks[unitId]?.size ?: 0
+}
+
+data class StageChoice(val worldId: String, val label: String?, val sleeping: Boolean)
+
+data class StageDirectory internal constructor(
+    val choices: List<StageChoice>,
+    val fallback: String?,
+    val destroyed: Set<String>,
+) {
+    internal companion object {
+        val EMPTY = StageDirectory(emptyList(), null, emptySet())
+    }
+}
+
+/** Resolve focus before reading any terrain or entities, including a revoked current stage. */
+fun SimulationContext.observeStages(world: WorldHandle, playerId: String?, focus: String? = null): StageDirectory {
+    checkKnowledgeWorld(world)
+    val root = checkNotNull(rootScenario)
+    val state = currentStepState
+    val slots = state.subWorlds.orEmpty()
+    val view = if (playerId == null) {
+        check(isPureAiSpectatorScenario || isReplayWorld || matchRules.isMatchFinished)
+        root.effectiveSubWorlds().filter { slots[it.worldId]?.destroyed != true }.map {
+            StageChoice(it.worldId, it.displayName, slots[it.worldId]?.sleeping == true)
+        } to null
+    } else {
+        if (root.players.none { it.playerId == playerId }) throw KnowledgeException("unknown-player", "No such seat")
+        val access = state.accessFor(root, playerId)
+        access.labels.map { (id, label) -> StageChoice(id, label, slots[id]?.sleeping == true) } to access.redirects[focus ?: root.defaultWorldId]
+    }
+    return StageDirectory(Collections.unmodifiableList(view.first), view.second,
+        Collections.unmodifiableSet(slots.filterValues { it.destroyed }.keys))
 }

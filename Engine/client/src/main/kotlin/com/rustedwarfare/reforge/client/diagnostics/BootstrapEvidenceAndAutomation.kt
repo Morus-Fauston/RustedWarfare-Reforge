@@ -123,6 +123,7 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                 },
             )
             Gdx.input.inputProcessor = InputMultiplexer(
+                screen.imports.modal,
                 screen.benchmark.overlay,
                 screen.saveControls,
                 screen.replayControls,

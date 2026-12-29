@@ -232,7 +232,7 @@ internal class TacticalBattlefieldPreviewActor(
             }
         }
 
-        if (onSpawnPointClicked != null) {
+        if (onSpawnPointClicked != null && !entry.mapDefinition.lobby.locked) {
             val hintFont = fontsProvider()?.small ?: font
             val hint = UiStrings.get("lobby.spawnClickHint")
             glyphLayout.setText(hintFont, hint)
@@ -315,6 +315,7 @@ internal class SkirmishLobbyScreen(
     private val onConfigMutated: () -> Unit = {},
     private val visualsProvider: () -> PreparedVisualAssets? = { null },
     private val originalDirectoryProvider: () -> Path? = { OutGameMapCatalog.defaultOriginalDirectory },
+    private val warning: MapHazardConfirmModal? = null,
     private val soundSink: UiSoundSink = UiSoundSink.NONE,
 ) : Group(), AutoCloseable {
 
@@ -443,6 +444,44 @@ internal class SkirmishLobbyScreen(
         isOnlineMultiplayer = false,
         soundSink = soundSink,
     )
+
+    private val briefing = object : Actor() {
+        private val body = GlyphLayout()
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            val plan = lobbyState.selectedMap.mapDefinition.lobby
+            val label = when {
+                plan.locked -> "maps.locked"
+                plan.teams.isNotEmpty() -> "maps.suggested"
+                else -> "maps.briefing"
+            }
+            val theme = themeProvider.currentTheme()
+            val white = skin.getRegion("white")
+            OutGameDraw.fillRect(batch, white, x, y, width, height, theme.colors.well, parentAlpha)
+            OutGameDraw.fillRect(batch, white, x, y, 4f, height, theme.colors.rust, parentAlpha)
+            val font = fontsProvider()?.body ?: fallbackFontProvider()
+            val message = UiStrings.get(label) + "  /  " + plan.briefing
+            body.setText(font, message, theme.outGame.textStrong, width - 28f, com.badlogic.gdx.utils.Align.left, true)
+            if (body.height > height - 8f) {
+                body.setText(font, OutGameDraw.ellipsizeMiddle(font, message, width - 28f), theme.outGame.textStrong,
+                    width - 28f, com.badlogic.gdx.utils.Align.left, false)
+            }
+            font.draw(batch, body, x + 14f, y + (height + body.height) * .5f)
+        }
+    }
+
+    private val warningBadge = object : Actor() {
+        init {
+            addListener(object : com.badlogic.gdx.scenes.scene2d.utils.ClickListener() {
+                override fun clicked(event: InputEvent, x: Float, y: Float) {
+                    warning?.details(lobbyState.selectedMap)
+                }
+            })
+        }
+        override fun draw(batch: Batch, parentAlpha: Float) {
+            drawHazardBadge(batch, skin.getRegion("white"), fontsProvider()?.small ?: fallbackFontProvider(),
+                x, y, width, parentAlpha)
+        }
+    }
 
     val previewActor = TacticalBattlefieldPreviewActor(
         skin = skin,
@@ -608,6 +647,8 @@ internal class SkirmishLobbyScreen(
         panelShell.addActor(slotTableView)
         panelShell.addActor(spectatorToggleButton)
         panelShell.addActor(previewActor)
+        panelShell.addActor(warningBadge)
+        panelShell.addActor(briefing)
         panelShell.addActor(selectMapButton)
         panelShell.addActor(startMatchButton)
 
@@ -645,6 +686,9 @@ internal class SkirmishLobbyScreen(
         moreSettingsModal.updateModalBounds(stageWidth, stageHeight)
 
         startMatchButton.enabled = canStartProvider()
+        slotTableView.enabled = !lobbyState.seatsLocked
+        spectatorToggleButton.enabled = !lobbyState.seatsLocked
+        moreSettingsButton.enabled = !lobbyState.seatsLocked
 
         val shellW = panelShell.width
         val shellH = panelShell.height
@@ -746,7 +790,13 @@ internal class SkirmishLobbyScreen(
         val selectMapBtnY = startBtnY + startBtnH + 10f
         selectMapButton.setBounds(rightPadX, selectMapBtnY, rightInnerW, selectMapBtnH)
 
-        val previewTopY = shellH - 42f
+        warningBadge.isVisible = lobbyState.selectedMap.hazards.isNotEmpty()
+        warningBadge.setBounds(rightPadX, shellH - 70f, rightInnerW, 28f)
+        val plan = lobbyState.selectedMap.mapDefinition.lobby
+        briefing.isVisible = plan.teams.isNotEmpty() || plan.briefing.isNotBlank()
+        val bannerTop = shellH - if (warningBadge.isVisible) 76f else 42f
+        briefing.setBounds(rightPadX, bannerTop - 60f, rightInnerW, 60f)
+        val previewTopY = bannerTop - if (briefing.isVisible) 66f else 0f
         val previewBottomY = selectMapBtnY + selectMapBtnH + 12f
         previewActor.setBounds(rightPadX, previewBottomY, rightInnerW, max(120f, previewTopY - previewBottomY))
     }

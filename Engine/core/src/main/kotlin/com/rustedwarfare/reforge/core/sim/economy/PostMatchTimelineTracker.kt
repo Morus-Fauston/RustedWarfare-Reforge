@@ -240,6 +240,7 @@ internal class PostMatchTimelineTracker private constructor(
         } else {
             SubWorldStateMount.syncMounted(state)
             for ((wid, slot) in swMap) {
+                if (slot.frozen) continue
                 val swMapDef = rootScenario.subWorld(wid)?.map ?: rootScenario.map
                 accumulateLivingAssets(slot.state, swMapDef)
             }

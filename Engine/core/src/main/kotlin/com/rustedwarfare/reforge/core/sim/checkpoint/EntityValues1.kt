@@ -28,7 +28,7 @@ internal fun StateWriter.writeMutableUnit(value: MutableUnit) {
     stream.string(value.updateKey)
     stream.float(value.birthRemaining)
     stream.int(value.stateFlags)
-    stream.double(value.terrainSpeedMultiplier)
+    stream.double(value.terrainFactor)
     optional(value.lastAttackPathAttemptStep) { item -> stream.long(item) }
     writeUnitTaskQueue(value.taskQueue)
     optional(value.attackCommand) { item -> writeManualAttackCommand(item) }
@@ -102,7 +102,7 @@ internal fun StateReader.readMutableUnit(): MutableUnit {
         updateKey = updateKey,
         birthRemaining = birthRemaining,
         stateFlags = stateFlags,
-        terrainSpeedMultiplier = terrainSpeedMultiplier,
+        terrainFactor = terrainSpeedMultiplier,
         lastAttackPathAttemptStep = lastAttackPathAttemptStep,
         taskQueue = taskQueue,
         attackCommand = attackCommand,

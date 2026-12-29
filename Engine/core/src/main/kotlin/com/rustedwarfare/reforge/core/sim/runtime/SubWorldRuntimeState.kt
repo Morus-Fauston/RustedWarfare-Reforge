@@ -50,11 +50,16 @@ internal class SubWorldSlot(
     var awake: Boolean,
     var steppedSteps: Long = 0L,
     var state: StepState = StepState(),
-    /** True when [state] is a read-only shared reference to an empty dormant slot in a prior candidate. */
+    var sleeping: Boolean = false,
+    var hideTab: Boolean = false,
+    var destroyed: Boolean = false,
+    /** True when [state] is a read-only shared reference to an frozen or empty dormant slot in a prior candidate. */
     var sharedDormant: Boolean = false,
 ) {
+    val frozen: Boolean get() = sleeping || destroyed
+
     fun isDormantForStep(hasPendingForWorld: Boolean): Boolean =
-        wakeOnEnter && !awake && !hasPendingForWorld && state.units.isEmpty() && state.projectiles.isEmpty()
+        frozen || wakeOnEnter && !awake && !hasPendingForWorld && state.units.isEmpty() && state.projectiles.isEmpty()
 
     fun ensureMutable(planningRollback: PathSearchRollback, recycleFrom: StepState? = null): StepState {
         if (!sharedDormant) return state
@@ -65,12 +70,15 @@ internal class SubWorldSlot(
     }
 
     fun fork(planningRollback: PathSearchRollback, recycleFrom: SubWorldSlot? = null): SubWorldSlot {
-        // Zero-allocation fast path for truly empty dormant wake_on_enter sub-worlds.
-        if (wakeOnEnter && !awake && state.units.isEmpty() && state.projectiles.isEmpty()) {
+        // Zero-allocation fast path for explicitly frozen stages and empty wake_on_enter sub-worlds.
+        if (frozen || wakeOnEnter && !awake && state.units.isEmpty() && state.projectiles.isEmpty()) {
             // Mark source slot shared too so previous.state.prepareForRecycle() never wipes the shared dormant state.
             sharedDormant = true
             val reused = recycleFrom?.takeIf { it.worldId == worldId && it.map === map }
             if (reused != null) {
+                reused.sleeping = sleeping
+                reused.destroyed = destroyed
+                reused.hideTab = hideTab
                 reused.awake = false
                 reused.steppedSteps = steppedSteps
                 reused.state = state
@@ -85,6 +93,9 @@ internal class SubWorldSlot(
                 steppedSteps = steppedSteps,
                 state = state,
                 sharedDormant = true,
+                sleeping = sleeping,
+                destroyed = destroyed,
+                hideTab = hideTab,
             )
         }
         val recycleState = recycleFrom?.takeIf {
@@ -93,6 +104,9 @@ internal class SubWorldSlot(
         val forkedState = state.fork(planningRollback, recycleFrom = recycleState)
         val dst = recycleFrom?.takeIf { it.worldId == worldId && it.map === map }
         return if (dst != null) {
+            dst.sleeping = false
+            dst.destroyed = false
+            dst.hideTab = false
             dst.awake = awake
             dst.steppedSteps = steppedSteps
             dst.state = forkedState
