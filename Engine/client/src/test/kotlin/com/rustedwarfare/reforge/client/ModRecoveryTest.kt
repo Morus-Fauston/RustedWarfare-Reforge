@@ -1,5 +1,10 @@
 package com.rustedwarfare.reforge.client
 
+import com.rustedwarfare.reforge.client.assets.ContentPackChoice
+import com.rustedwarfare.reforge.client.render.SandboxRenderResources
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
+import com.rustedwarfare.reforge.core.sim.ScenarioCatalog
 import com.rustedwarfare.reforge.client.assets.ModLoadJournal
 import com.rustedwarfare.reforge.client.render.ModTextureBudgetPool
 import java.nio.file.Files
@@ -8,6 +13,15 @@ import kotlin.test.*
 import org.junit.jupiter.api.io.TempDir
 
 class ModRecoveryTest {
+    @Test fun crossSeaCoreVisualsStayOnResidentAtlas() {
+        val core = (ContentLoader.loadBuiltInCoreContentSet() as ContentResult.Success).value
+        val scenario = ScenarioCatalog.crossSea.buildScenario(core.units).copy(unitDefinitions = core.units)
+        val raw = SandboxRenderResources.from(scenario)
+        val bound = raw.withPackOwnership(ContentPackChoice(core, "builder"))
+        assertEquals(core.units.keys, bound.units.keys)
+        assertEquals(emptySet(), bound.units.filterValues { !it.preload }.keys)
+    }
+
     @Test fun durableSelectionIsSeparateFromCrashMarker(@TempDir dir: Path) {
         val store = UserSettingsStore(dir.resolve("settings.json"))
         val original = store.update { it.copy(enabledContentPacks = listOf("mine", "reforge:core"),

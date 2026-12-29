@@ -176,10 +176,11 @@ class SandboxRenderResources private constructor(
 
     internal fun withPackOwnership(pack: ContentPackChoice?): SandboxRenderResources {
         val provenance = pack?.content?.provenance ?: return this
-        if (provenance.values.all { it.packageId == DefaultBaseContentPack.ID }) return this
+        // Built-in rigs can also have decals and scripted actions. Ownership overrides the scene heuristic.
         return withUnits(units.mapValues { (id, image) ->
             val source = provenance[id] ?: return@mapValues image
-            image.copy(preload = source.packageId == DefaultBaseContentPack.ID)
+            val resident = source.packageId == DefaultBaseContentPack.ID
+            if (image.preload == resident) image else image.copy(preload = resident)
         })
     }
 

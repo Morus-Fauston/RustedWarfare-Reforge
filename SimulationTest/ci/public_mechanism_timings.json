@@ -172,7 +172,7 @@
       "com.rustedwarfare.reforge.client.MissileEvidencePairTest": 0.019,
       "com.rustedwarfare.reforge.client.ModAnimationTest": 0.001,
       "com.rustedwarfare.reforge.client.ModBuildMenuTest": 0.008,
-      "com.rustedwarfare.reforge.client.ModRecoveryTest": 0.042,
+      "com.rustedwarfare.reforge.client.ModRecoveryTest": 1.725,
       "com.rustedwarfare.reforge.client.ModSelectionButtonTest": 0.463,
       "com.rustedwarfare.reforge.client.ModSpriteSamplingTest": 0.147,
       "com.rustedwarfare.reforge.client.ModularSpiderSandboxTest": 6.031,
