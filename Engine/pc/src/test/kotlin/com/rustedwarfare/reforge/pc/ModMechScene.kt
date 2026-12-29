@@ -300,11 +300,15 @@ internal object ModMechScene {
         alsoEmitEffects: CUSTOM:ground
     """.trimIndent()
 
-    fun prepare(root: Path): Scenario {
+    fun writeSpritesAndUnits(root: Path) {
         sprites(root)
         Files.writeString(root.resolve("mod-info.txt"),"[mod]\ntitle: Sentinels")
         Files.writeString(root.resolve("one.ini"),mech)
         Files.writeString(root.resolve("two.ini"),mech.replace("sentinel","shield").replace("900","460"))
+    }
+
+    fun prepare(root: Path): Scenario {
+        writeSpritesAndUnits(root)
         val giant = BufferedImage(3200,1360,BufferedImage.TYPE_INT_ARGB)
         val canvas = giant.createGraphics()
         canvas.drawImage(ImageIO.read(root.resolve("pod.png").toFile()),0,0,3200,1360,null)

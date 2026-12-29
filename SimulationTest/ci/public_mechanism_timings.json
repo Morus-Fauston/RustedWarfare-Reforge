@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.28",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.29",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -110,7 +110,7 @@
       "com.rustedwarfare.reforge.client.EngP018007HotkeysWireframesSettlementAndFeedTest": 2.083,
       "com.rustedwarfare.reforge.client.EngP019005SpecialVisualsTest": 0.052,
       "com.rustedwarfare.reforge.client.EngP021005UnitSceneProjectorAndPipelineTest": 1.416,
-      "com.rustedwarfare.reforge.client.EngP021006PhaseEightPt3RendezvousTest": 0.082,
+      "com.rustedwarfare.reforge.client.EngP021006PhaseEightPt3RendezvousTest": 2.718,
       "com.rustedwarfare.reforge.client.EngP022001ClientConstructionPreviewParityTest": 0.004,
       "com.rustedwarfare.reforge.client.EngP022005LobbyAndSandboxAiWiringTest": 0.389,
       "com.rustedwarfare.reforge.client.EngP023003BattlefieldRenderDeepModulesTest": 0.287,
@@ -275,7 +275,7 @@
       "com.rustedwarfare.reforge.client.UiP006005GroupsMinimapScrollBackAndTokensTest": 2.25,
       "com.rustedwarfare.reforge.client.UiP008005FogBeamAndGhostClientTest": 0.104,
       "com.rustedwarfare.reforge.client.UiP008006RangeMinimapAlertAndPreviewTest": 0.374,
-      "com.rustedwarfare.reforge.client.UiP008007StorefrontAndVersionSyncGuardTest": 0.01,
+      "com.rustedwarfare.reforge.client.UiP008007StorefrontAndVersionSyncGuardTest": 0.085,
       "com.rustedwarfare.reforge.client.UiP008008NuclearMissileVisualTest": 0.002,
       "com.rustedwarfare.reforge.client.UiThemeAndOverlayTest": 0.017,
       "com.rustedwarfare.reforge.client.UnfinishedDefenseDamageTest": 0.196,
@@ -830,6 +830,7 @@
       "com.rustedwarfare.reforge.pc.BomberOriginalProfileTest": 0.177,
       "com.rustedwarfare.reforge.pc.BoundedDiagnosticWriterTest": 1.065,
       "com.rustedwarfare.reforge.pc.BunkerOriginalProfileTest": 0.006,
+      "com.rustedwarfare.reforge.pc.CampaignInspectionTest": 16.308,
       "com.rustedwarfare.reforge.pc.ContentPackCompositionEvidenceTest": 0.515,
       "com.rustedwarfare.reforge.pc.ContentPackEvidenceTest": 0.321,
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest": 61.793,

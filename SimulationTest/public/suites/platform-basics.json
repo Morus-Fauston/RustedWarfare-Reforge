@@ -142,6 +142,7 @@
       "com.rustedwarfare.reforge.client.EngP041006PolishAccessibilityAndFinalGuardsTest"
     ],
     "pc": [
+      "com.rustedwarfare.reforge.pc.CampaignInspectionTest",
       "com.rustedwarfare.reforge.pc.RuntimeLicenseTest",
       "com.rustedwarfare.reforge.pc.AboutPanelVisualTest",
       "com.rustedwarfare.reforge.pc.LanguageSwitchVisualTest",

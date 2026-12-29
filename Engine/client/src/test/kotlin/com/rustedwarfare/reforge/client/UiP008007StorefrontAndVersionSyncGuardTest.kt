@@ -83,8 +83,8 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
         assertEquals(expectedDisplayVersion, researchVersion, "Tournament results must identify the same engine build")
         val expectedGradleVersion = expectedDisplayVersion.removePrefix("v")
         assertTrue(
-            Regex("""^v\d+\.\d+\.\d+$""").matches(expectedDisplayVersion),
-            "ReforgeVersion.DISPLAY_VERSION must match vX.Y.Z, got '$expectedDisplayVersion'",
+            Regex("""^v0\.12\.(0|[1-9]\d*)$""").matches(expectedDisplayVersion),
+            "ReforgeVersion.DISPLAY_VERSION must stay in the authorized v0.12.x development series, got '$expectedDisplayVersion'",
         )
 
         val engineBuildFile = root.resolve("Engine/build.gradle.kts")
