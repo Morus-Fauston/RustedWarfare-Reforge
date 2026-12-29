@@ -36,12 +36,6 @@ def scenario_output(path):
     if path.is_relative_to(ROOT):
         if any(path.is_relative_to(ROOT/p) and path!=ROOT/p for p in ('Engine/build','SimulationTest/build')):
             return path
-        base=ROOT/'.scratch/开发票据'
-        if path.is_relative_to(base):
-            parts=path.relative_to(base).parts
-            if ('evidence' in parts and len(parts)>parts.index('evidence')+2 and
-                    re.fullmatch(r'(ENG|TEST)-P[0-9]{3}-[0-9]{3}',parts[parts.index('evidence')+1])):
-                return path
         raise ValueError('Scenario output cannot enter source or unrelated workspace directories')
     if not path.is_relative_to(Path(tempfile.gettempdir()).resolve()):
         raise ValueError('External scenario output must be in system Temp')

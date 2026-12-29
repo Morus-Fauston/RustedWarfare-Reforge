@@ -167,6 +167,37 @@ class UiP008007StorefrontAndVersionSyncGuardTest {
     }
 
     @Test
+    fun trackedTextHasNoLocalPaths() {
+        val root = findRepoRoot()
+        val files = ProcessBuilder("git", "ls-files", "-z").directory(root.toFile())
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val paths = files.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            .split('\u0000').filter(String::isNotEmpty)
+        assertEquals(0, files.waitFor(), "Cannot enumerate tracked files")
+        val declarations = setOf(
+            ".gitignore", "AGENTS.md",
+            "Engine/client/src/test/kotlin/com/rustedwarfare/reforge/client/UiP008007StorefrontAndVersionSyncGuardTest.kt",
+        )
+        assertTrue(paths.containsAll(declarations))
+        val local = Regex("""46[3]48|\.codex[\\/]|RustedWarfare-Reforge-P\d+|[DEF]:[\\/]SteamLibrary""")
+        val internalPath = Regex("""(?<![\w-])(?:Docs|\.scratch|TestLab)[\\/]""")
+        val failures = mutableListOf<String>()
+        for (path in paths) {
+            val bytes = Files.readAllBytes(root.resolve(path))
+            val text = when {
+                bytes.size >= 2 && ((bytes[0] == (-2).toByte() && bytes[1] == (-1).toByte()) ||
+                    (bytes[0] == (-1).toByte() && bytes[1] == (-2).toByte())) -> String(bytes, Charsets.UTF_16)
+                bytes.contains(0.toByte()) -> continue
+                else -> String(bytes, Charsets.UTF_8)
+            }
+            if (local.containsMatchIn(text) || (path !in declarations && internalPath.containsMatchIn(text))) {
+                failures.add(path)
+            }
+        }
+        assertTrue(failures.isEmpty(), "Local references in " + failures.size + " tracked files:\n" + failures.joinToString("\n"))
+    }
+
+    @Test
     fun `root AGENTS_md documents private directory boundaries while preserving internal workflow links`() {
         val root = findRepoRoot()
         val agentsText = readNormalizedUtf8(root.resolve("AGENTS.md"))

@@ -153,6 +153,17 @@ def load_protected_original_hashes(repo_root: Path) -> set[str]:
     return hashes
 
 
+def clean_package_paths(archive: zipfile.ZipFile) -> bool:
+    # Binary Android XML also stores strings as UTF-16.
+    forbidden = re.compile(rb"TestLab|\.scratch|Docs[\\/]|46[3]48|\.codex[\\/]|RustedWarfare-Reforge-P\d+|[DEF]:[\\/]SteamLibrary")
+    for info in archive.infolist():
+        if forbidden.search(info.filename.encode("utf-8")):
+            return False
+        if "manifest" in info.filename.lower() and forbidden.search(archive.read(info).replace(b"\0", b"")):
+            return False
+    return True
+
+
 def verify(apk: Path, aapt2: Path, repo_root: Path | None = None, *,
            variant: str = "release", abi: str | None = None, private: bool = False) -> dict:
     delivery = verify_delivery(apk, aapt2, variant, abi, private)
@@ -190,8 +201,9 @@ def verify(apk: Path, aapt2: Path, repo_root: Path | None = None, *,
             "font_texture": "com/badlogic/gdx/utils/lsans-15.png" in entries,
             "license_asset": "assets/licenses/Apache-2.0.txt" in entries,
             "third_party_notices": "assets/licenses/THIRD-PARTY-NOTICES.txt" in entries,
+            "clean_package_paths": clean_package_paths(archive),
             "owned_sandbox_assets": all(
-                f"assets/p001/TestLab/local/{phase}/{asset}" in entries
+                f"assets/p001/sandbox-inputs/{phase}/{asset}" in entries
                 for phase in ("P001-移动沙盒输入", "P002-知识沙盒输入")
                 for asset in ("maps/p001-controlled.tmx", "assets/ground.png", "assets/rock.png", "assets/unit.png")
             ),

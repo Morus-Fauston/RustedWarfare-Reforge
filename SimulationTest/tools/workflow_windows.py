@@ -81,7 +81,7 @@ def _run_windows(plan,config,output):
             query="@(Get-Process -Name java -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowTitle -eq 'RustedWarfare-Reforge | P002 Windows sandbox'} | Select-Object Id,MainWindowTitle)|ConvertTo-Json -Compress"
             existing=step('existing-windows',[pwsh,'-NoProfile','-Command',query]).strip()
             require(existing in (b'',b'[]'),'Existing game window belongs to another run; preserved')
-            inputs=Path(plan['root'])/'TestLab/local/P002-知识沙盒输入'
+            inputs=Path(plan['root'])/'SimulationTest/public/inputs/content-movement-knowledge/P002-知识沙盒输入'
             jars=sorted((package/'lib').glob('*.jar'))
             argv=[str(java),'--enable-native-access=ALL-UNNAMED','-cp',os.pathsep.join(map(str,jars)),
                 'com.rustedwarfare.reforge.pc.WindowsLauncherKt','--mode','sandbox','--inputs',str(inputs),'--evidence',str(output/'runtime'),

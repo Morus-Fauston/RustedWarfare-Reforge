@@ -518,7 +518,7 @@ class SandboxFunctionalInstrumentation : Instrumentation() {
                 }
                 fixture.hide()
                 actions.put(JSONObject().put("kind","required-derived-reference-moved")
-                    .put("relative","TestLab/local/P002-知识沙盒输入/tilesets/p001-ground.tsx")
+                    .put("relative","sandbox-inputs/P002-知识沙盒输入/tilesets/p001-ground.tsx")
                     .put("sha256",fixture.sha256).put("bytes",fixture.byteCount))
                 stream.expectLoadFailure(1)
                 val failedMark=rows().size

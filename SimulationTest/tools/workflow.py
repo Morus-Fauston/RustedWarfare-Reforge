@@ -1094,13 +1094,14 @@ def output_domain(output, root, evidence_root=None):
     if output == root:
         raise ValueError('Workspace root cannot be an output batch')
     allowed = [root/'Engine/build', root/'SimulationTest/build', Path(tempfile.gettempdir()).resolve()]
-    suffix = Path('.scratch/开发票据/测试系统/P003-工作流整合改进/evidence/TEST-P003-001')
-    allowed.append(root/suffix)
     if evidence_root:
+        import re
         evidence_root = canonical(evidence_root)
-        if evidence_root.parts[-len(suffix.parts):] != suffix.parts:
-            raise ValueError('External evidence root must be this ticket')
-        if not (evidence_root.parents[len(suffix.parts)-1]/'AGENTS.md').is_file():
+        # The plan verifier also checks the workspace six levels above this ticket.
+        if (len(evidence_root.parents) < 6 or evidence_root.parent.name != 'evidence'
+                or not re.fullmatch(r'(ENG|TEST)-P[0-9]{3}-[0-9]{3}', evidence_root.name)):
+            raise ValueError('Expected a ticket evidence root')
+        if not (evidence_root.parents[5]/'AGENTS.md').is_file():
             raise ValueError('External evidence workspace has no project contract')
         allowed.append(evidence_root)
     if not any(output.is_relative_to(p) and output != p for p in allowed):
@@ -1111,9 +1112,8 @@ def output_domain(output, root, evidence_root=None):
 def cli_output_domain(plan,output):
     """External calls claim a new batch; only internal adapters write children."""
     value=output_domain(output,plan['root'],plan.get('evidenceRoot'))
-    bases=[Path(plan['root'])/'.scratch/开发票据/测试系统/P003-工作流整合改进/evidence/TEST-P003-001']
-    if plan.get('evidenceRoot'):bases.append(Path(plan['evidenceRoot']))
-    for base in bases:
+    if plan.get('evidenceRoot'):
+        base = canonical(plan['evidenceRoot'])
         if value.is_relative_to(base) and value.parent!=base:
             raise ValueError('External output must be a new direct batch, never a child of an existing batch')
     return value

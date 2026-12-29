@@ -15,11 +15,11 @@ public final class SandboxAssetFilesTest {
         for (String phase : new String[] {"P001-移动沙盒输入", "P002-知识沙盒输入"}) {
             for (String name : new String[] {"maps/p001-controlled.tmx", "tilesets/p001-ground.tsx",
                     "tilesets/p001-rock.tsx", "units/weaponless_tank.ini", "assets/ground.png", "assets/rock.png", "assets/unit.png"}) {
-                String path = "TestLab/local/" + phase + "/" + name;
+                String path = "sandbox-inputs/" + phase + "/" + name;
                 files.put(path, ("owned fixture " + path).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         }
-        files.put("TestLab/local/P002-知识沙盒输入/sandbox.properties", new byte[] {1, 2});
+        files.put("sandbox-inputs/P002-知识沙盒输入/sandbox.properties", new byte[] {1, 2});
         return files;
     }
 
@@ -60,7 +60,7 @@ public final class SandboxAssetFilesTest {
 
         for (String mode : new String[] {"missing", "extra", "wrong-name"}) {
             Map<String, byte[]> wrong = fixture();
-            if (!mode.equals("extra")) wrong.remove("TestLab/local/P002-知识沙盒输入/sandbox.properties");
+            if (!mode.equals("extra")) wrong.remove("sandbox-inputs/P002-知识沙盒输入/sandbox.properties");
             if (!mode.equals("missing")) wrong.put("extra.bin", new byte[] {9});
             Path destination = temporary.resolve(mode + "/p001");
             Files.createDirectories(destination.getParent());
@@ -71,12 +71,12 @@ public final class SandboxAssetFilesTest {
             Path destination = temporary.resolve(mode + "/p001");
             Files.createDirectories(destination);
             Path bad = destination.resolve(mode.equals("changed-known-file")
-                    ? "TestLab/local/P001-移动沙盒输入/maps/p001-controlled.tmx" : "private-data");
+                    ? "sandbox-inputs/P001-移动沙盒输入/maps/p001-controlled.tmx" : "private-data");
             Files.createDirectories(bad.getParent());
             if (mode.equals("unknown-directory")) Files.createDirectory(bad);
             else Files.write(bad, new byte[] {42});
             rejected(destination, payload);
-            require(!Files.exists(destination.resolve("TestLab/local/P002-知识沙盒输入")), "Rejected tree was modified");
+            require(!Files.exists(destination.resolve("sandbox-inputs/P002-知识沙盒输入")), "Rejected tree was modified");
             require(Files.exists(bad), "Existing data removed");
         }
         for (String mode : new String[] {"root-link", "parent-link", "leaf-link"}) {
@@ -91,7 +91,7 @@ public final class SandboxAssetFilesTest {
                 destination = directory.resolve("parent/p001");
             } else {
                 Files.createDirectory(destination);
-                Path leaf = destination.resolve("TestLab/local/P002-知识沙盒输入/sandbox.properties");
+                Path leaf = destination.resolve("sandbox-inputs/P002-知识沙盒输入/sandbox.properties");
                 Files.createDirectories(leaf.getParent());
                 Path foreignFile = foreign.resolve("owned.bin");
                 Files.write(foreignFile, new byte[] {8});

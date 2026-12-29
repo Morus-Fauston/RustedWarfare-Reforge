@@ -33,7 +33,7 @@ import com.rustedwarfare.reforge.client.session.*
  * asynchronous match launch ([MatchLaunchCoordinator]), and the in-game host ([InGameMatchScreen]).
  */
 class BootstrapScreen(
-    private val initialRoot: Path = Paths.get("TestLab/local/P001-移动沙盒输入"),
+    private val initialRoot: Path = Paths.get("SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入"),
     private val evidence: ClientEvidence = ClientEvidence.NONE,
     private val touchControls: Boolean = false,
     private val visualSettings: VisualAssetSettings? = null,

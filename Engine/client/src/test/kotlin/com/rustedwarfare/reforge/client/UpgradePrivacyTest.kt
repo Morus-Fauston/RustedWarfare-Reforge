@@ -12,7 +12,7 @@ import com.rustedwarfare.reforge.client.session.*
 class UpgradePrivacyTest {
     private fun base(): Scenario {
         val repo = System.getProperty("repo.root")?.let { Path.of(it) } ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { Files.isRegularFile(it.resolve("AGENTS.md")) }
-        return ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/turret-upgrades") } ?: repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-004/20261026-e-upgrade-input-01/input")))
+        return ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("build-economy/turret-upgrades") } ?: repo.resolve("SimulationTest/public/inputs/build-economy/turret-upgrades")))
     }
     private fun observer(tank: UnitDefinition) = UnitDefinition("observer", tank.className, tank.radius,
         tank.displayRadius, tank.totalFrames, tank.imagePath, tank.imageScale, tank.movement, tank.retainedUnconsumed, 1)

@@ -9,10 +9,18 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+internal fun weaponlessFixturePath(): Path {
+    if (System.getProperty("p001.inputs.dir") != null) return unitPath()
+    val inputs = System.getProperty("public.fixtures.dir")?.let { Path.of(it) }
+        ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .first { Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve("SimulationTest/public/inputs")
+    return inputs.resolve("content-movement-knowledge/P001-移动沙盒输入/units/weaponless_tank.ini")
+}
+
 class CombatContentLoadTest {
     private fun combatPath(): Path = System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/combat/units/tank.ini") }
-        ?: inputs().parent.parent.parent.resolve(
-        ".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-input-01/input/units/tank.ini",
+        ?: generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }.resolve(
+        "SimulationTest/public/inputs/production-combat/combat/units/tank.ini",
     )
 
     @Test
@@ -54,7 +62,7 @@ class CombatContentLoadTest {
         val failure = assertIs<ContentResult.Failure>(ContentLoader.loadUnitVariant(combatPath())).error
         assertEquals(ContentErrorCode.IDENTITY_CONFLICT, failure.code)
         assertEquals("overrideAndReplace", failure.field)
-        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadUnitVariant(unitPath())).value
+        val legacy = assertIs<ContentResult.Success<UnitDefinition>>(ContentLoader.loadUnitVariant(weaponlessFixturePath())).value
         assertNull(legacy.combat)
         assertEquals("p001_weaponless_tank", legacy.id)
     }

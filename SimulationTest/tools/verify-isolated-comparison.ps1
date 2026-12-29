@@ -16,9 +16,9 @@ New-Item -ItemType Directory -Path $project | Out-Null
 foreach ($name in @('src', 'fixtures', 'gradle', 'tools', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradlew', 'gradlew.bat')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot "SimulationTest/$name") -Destination $project -Recurse
 }
-# Private, local-only test inputs; these copies are not included in installDist.
-$inputDirectory = Join-Path $repoRoot 'TestLab/local/P001-移动沙盒输入'
-$inputCopy = Join-Path $isolation 'TestLab/local/P001-移动沙盒输入'
+# Mirror the public sandbox tree at the same relative location as the scenario.
+$inputDirectory = Join-Path $repoRoot 'SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入'
+$inputCopy = Join-Path $isolation 'SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入'
 New-Item -ItemType Directory -Path (Split-Path $inputCopy -Parent) -Force | Out-Null
 Copy-Item -LiteralPath $inputDirectory -Destination $inputCopy -Recurse
 $scenarioPath = Join-Path $repoRoot 'SimulationTest/fixtures/record-chain/scenario.json'

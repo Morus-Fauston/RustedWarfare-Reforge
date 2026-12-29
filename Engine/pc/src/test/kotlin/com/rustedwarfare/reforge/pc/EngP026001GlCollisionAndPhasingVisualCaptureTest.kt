@@ -171,7 +171,7 @@ class EngP026001GlCollisionAndPhasingVisualCaptureTest {
 
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
-                val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+                val steamRoot = steamOriginalTestRoot()
                 val grassTmx = sequenceOf(
                     steamRoot.resolve("assets/maps/skirmish/[p2]Lake (2p).tmx"),
                     steamRoot.resolve("assets/maps/skirmish/[p2]Hills_(2p)_[By Tstis & KPSS].tmx"),

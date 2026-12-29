@@ -11,5 +11,5 @@ object DefaultBaseContentPack {
     const val ID: String = "reforge:core"
     const val DISPLAY_FALLBACK_NAME: String = "Rusted Warfare Reforge Core"
     const val SANDBOX_PACKAGE_RELATIVE_PATH: String = "reforge-core"
-    const val LEGACY_ANDROID_ASSET_SUBPATH: String = "TestLab/local/P002-知识沙盒输入"
+    const val LEGACY_ANDROID_ASSET_SUBPATH: String = "sandbox-inputs/P002-知识沙盒输入"
 }

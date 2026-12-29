@@ -42,7 +42,7 @@ class EngP019008DualTrackGalleryTest {
             phRoot.toFile().deleteRecursively()
         }
 
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         if (Files.isRegularFile(steamRoot.resolve("game-lib.jar"))) {
             ResourceImagePackApplicationFixture().use { fixture ->
                 val options = WindowsLaunchOptions.parse(
@@ -74,7 +74,7 @@ class EngP019008DualTrackGalleryTest {
         Files.createDirectories(outDir)
 
         val phRoot = Files.createTempDirectory("p019-008-gl-ph-")
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         val hasSteamOriginal = Files.isRegularFile(steamRoot.resolve("game-lib.jar"))
         val origFixture = if (hasSteamOriginal) ResourceImagePackApplicationFixture() else null
         var phFuture: CompletableFuture<com.rustedwarfare.reforge.client.assets.PreparedVisualAssets>? = null

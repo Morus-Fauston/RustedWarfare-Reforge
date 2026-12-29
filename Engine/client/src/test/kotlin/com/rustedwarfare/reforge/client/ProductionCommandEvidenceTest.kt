@@ -76,9 +76,9 @@ class ProductionCommandEvidenceTest {
     }
 
     private fun scene(hidden: Boolean): Scenario {
-        val repo = Path.of(checkNotNull(System.getProperty("p001.inputs.dir"))).parent.parent.parent
-        val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/combat") } ?: repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-001/20261025-e-pc-representative-01/input")))
-        val input = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/production") } ?: repo.resolve(".scratch/开发票据/引擎重写/P005-生产战斗与指挥沙盒/evidence/ENG-P005-002/20261025-e-input-01/input"))
+        val repo = generateSequence(Path.of("").toAbsolutePath()) { it.parent }.first { java.nio.file.Files.isRegularFile(it.resolve("AGENTS.md")) }
+        val base = ControlledScenario.load((System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/combat") } ?: repo.resolve("SimulationTest/public/inputs/production-combat/combat")))
+        val input = (System.getProperty("public.fixtures.dir")?.let { Path.of(it).resolve("production-combat/production") } ?: repo.resolve("SimulationTest/public/inputs/production-combat/production"))
         fun sight(unit: UnitDefinition) = UnitDefinition(unit.id, unit.className, unit.radius, unit.displayRadius,
             unit.totalFrames, unit.imagePath, unit.imageScale, unit.movement, unit.retainedUnconsumed, 1,
             unit.combat, unit.durability, unit.building, unit.production, unit.build, unit.directHitTargetKind)

@@ -128,12 +128,7 @@ fun Test.bindFixtures() {
         systemProperty("reforge.buildDir." + module.name, module.layout.buildDirectory.get().asFile.path)
     }
     val injected = systemProperties["p001.inputs.dir"]?.toString()
-    val workflow = repository.resolve("SimulationTest/tools/workflow_gradle.init.gradle")
-    val privateWorkflow = project.name == "core" && injected != null &&
-        gradle.startParameter.initScripts.any { it.canonicalFile == workflow } &&
-        System.getProperty("workflow.root")?.let { File(it).canonicalFile } == repository &&
-        System.getProperty("workflow.run.dir") != null
-    val scope = System.getProperty("fixture.scope", if (privateWorkflow) "PRIVATE" else "PUBLIC")
+    val scope = System.getProperty("fixture.scope", "PUBLIC")
     require(scope in setOf("PUBLIC", "PRIVATE")) { "Unknown fixture scope $scope" }
     val privateDir = System.getProperty("fixture.private.dir")
     require(scope == "PUBLIC" || (System.getenv("CI") != "true" && System.getenv("GITHUB_ACTIONS") != "true"))

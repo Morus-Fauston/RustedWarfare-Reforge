@@ -9,7 +9,7 @@ $launcher = Join-Path $repoRoot 'SimulationTest/build/install/simulation-test/bi
 $fixture = Join-Path $repoRoot 'SimulationTest/fixtures/record-chain/scenario.json'
 $contract = Join-Path $repoRoot 'SimulationTest/fixtures/record-chain/contract.json'
 if (-not $TopicDirectory) {
-    $TopicDirectory = Join-Path $repoRoot 'TestLab/runs/P001-自身行为验证/01-执行记录链'
+    $TopicDirectory = Join-Path $repoRoot 'SimulationTest/build/runs/P001-自身行为验证/01-执行记录链'
 }
 $EvidenceDirectory = [IO.Path]::GetFullPath($EvidenceDirectory)
 $TopicDirectory = [IO.Path]::GetFullPath($TopicDirectory)

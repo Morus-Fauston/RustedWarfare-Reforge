@@ -27,8 +27,12 @@ class WorkflowChecks(unittest.TestCase):
             self.assertEqual(workflow.suite_cli_outcome({'exitCode':2,'timedOut':True,'preservationErrors':[]})['status'],'execution-error')
     def test_external_output_cannot_append_to_a_frozen_ticket_batch(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);base=root/'.scratch/开发票据/测试系统/P003-工作流整合改进/evidence/TEST-P003-001'
+            root=Path(temp);base=root/'archive/tickets/test/fixture/evidence/TEST-P123-456'
             base.mkdir(parents=True);plan={'root':temp,'evidenceRoot':str(base)}
+            with self.assertRaisesRegex(ValueError,'no project contract'):
+                workflow.cli_output_domain(plan,base/'new-batch')
+            with self.assertRaisesRegex(ValueError,'ticket evidence root'):
+                workflow.output_domain(base/'new-batch',root,base.parent/'wrong')
             (root/'AGENTS.md').write_text('fixture')
             self.assertEqual(workflow.cli_output_domain(plan,base/'new-batch'),base/'new-batch')
             with self.assertRaisesRegex(ValueError,'never a child'):

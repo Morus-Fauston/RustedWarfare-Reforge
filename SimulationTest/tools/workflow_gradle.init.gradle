@@ -21,7 +21,7 @@ gradle.projectsEvaluated {
     gradle.rootProject.allprojects { p ->
         p.tasks.withType(Test).configureEach { task ->
             if (p.name == 'core') {
-                def expected=new File(repo,'TestLab/local/P001-移动沙盒输入').absolutePath
+                def expected=new File(repo,'SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入').absolutePath
                 if (systemProperties['p001.inputs.dir'] != null && systemProperties['p001.inputs.dir'] != expected)
                     throw new GradleException('Configured p001.inputs.dir differs from plan')
                 systemProperty('p001.inputs.dir',expected)
@@ -57,7 +57,7 @@ gradle.taskGraph.whenReady { graph ->
     def rows = []
     graph.allTasks.findAll { it instanceof Test }.each { task ->
         def props = task.systemProperties
-        if (task.project.name == 'core' && props['p001.inputs.dir'] != new File(repo, 'TestLab/local/P001-移动沙盒输入').absolutePath)
+        if (task.project.name == 'core' && props['p001.inputs.dir'] != new File(repo, 'SimulationTest/public/inputs/content-movement-knowledge/P001-移动沙盒输入').absolutePath)
             throw new GradleException('Effective p001.inputs.dir overridden')
         if (task.project == gradle.rootProject && props['repo.root'] != repo.absolutePath)
             throw new GradleException('Effective repo.root overridden')

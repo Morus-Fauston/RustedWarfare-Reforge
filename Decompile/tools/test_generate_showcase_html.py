@@ -28,6 +28,26 @@ def _make_minimal_png(width: int = 32, height: int = 24) -> bytes:
 
 
 class GenerateShowcaseHtmlTest(unittest.TestCase):
+    def test_library_file_and_explicit_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"ProgramFiles": tmp, "HOME": tmp, "USERPROFILE": tmp}, clear=True):
+            root = Path(tmp)
+            vdf = root / "Steam/steamapps/libraryfolders.vdf"
+            vdf.parent.mkdir(parents=True)
+            library = root / "another library"
+            vdf.write_text('"path" ' + json.dumps(str(library), ensure_ascii=False), encoding="utf-8")
+            game = library / "steamapps/common/Rusted Warfare"
+            for path in (game, root / "one", root / "two"):
+                (path / "assets").mkdir(parents=True)
+                (path / "res").mkdir()
+                (path / "game-lib.jar").touch()
+            self.assertEqual(game, gsh.detect_original_assets_dir())
+            os.environ["RWRE_SEA_ORIGINAL"] = str(root / "one")
+            self.assertEqual(root / "one", gsh.detect_original_assets_dir())
+            os.environ["RWRE_STEAM_ORIGINAL"] = str(root / "two")
+            self.assertEqual(root / "two", gsh.detect_original_assets_dir())
+            self.assertEqual(game, gsh.detect_original_assets_dir(game))
+            self.assertIsNone(gsh.detect_original_assets_dir(game, public_only=True))
+
     def test_public_mode_generates_complete_offline_board_without_original_leak(self) -> None:
         with tempfile.TemporaryDirectory(prefix="reforge-showcase-public-") as tmp:
             out_dir = Path(tmp) / "showcase"

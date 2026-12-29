@@ -35,7 +35,7 @@ import com.rustedwarfare.reforge.client.diagnostics.*
  *   5 crisp `1280x720` PNG screenshots into `UI_P005_CAPTURE_DIR` and full JSONL `ClientEvidence` into
  *   `UI_P005_EVIDENCE_DIR/track-a-default-audio.jsonl`.
  *
- * - **Track B (Mounted Steam Original Pack `E:/SteamLibrary/steamapps/common/Rusted Warfare`)**:
+ * - **Track B (Mounted Steam Original Pack from local discovery)**:
  *   Mounts the verified original PC resource pack on top of `reforge:base`, launches a live GL match,
  *   and proves `#1~#30` resolve & play from the original pack while `#31~#36` auto-fallback to owned
  *   bundled WAVs, and exiting back to lobby cleanly releases external handles and restores bundled audio
@@ -260,7 +260,7 @@ class UiP005004GlDualTrackAudioAndShowcaseCaptureTest {
             .first { Files.isRegularFile(it.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}/pack.json")) }
         val reforgeCoreRoot = repoRoot.resolve("Engine/core/src/main/resources/content/${DefaultBaseContentPack.SANDBOX_PACKAGE_RELATIVE_PATH}")
         val fallbackTmx = TilesetAtlasResolver.builtInSkirmishMaps().first().path
-        val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+        val steamRoot = steamOriginalTestRoot()
         val steamLandTmx = steamRoot.resolve("assets/maps/skirmish/[z;p10]Two Sides Remake (10p).tmx")
         val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) &&
             Files.isDirectory(steamRoot.resolve("res/raw"))

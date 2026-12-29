@@ -400,7 +400,7 @@ class EngP026003RealMapHotspotProfileTest {
         val steamRoot = Path.of(
             System.getProperty("eng.p026.steam.dir")?.takeIf { it.isNotBlank() }
                 ?: System.getenv("ENG_P026_STEAM_DIR")?.takeIf { it.isNotBlank() }
-                ?: "E:/SteamLibrary/steamapps/common/Rusted Warfare",
+                ?: steamOriginalTestRoot().toString(),
         )
         val beachTmx = steamRoot.resolve("assets/maps/skirmish/[p2]Beach landing (2p) [by hxyy].tmx")
         val shoreTmx = steamRoot.resolve("assets/maps/skirmish/[p6]Shore to Shore (6p).tmx")

@@ -145,7 +145,7 @@ class EngP025005GlSpectatorAndDevModeCaptureTest {
 
         try {
             ResourceImagePackApplicationFixture().use { fixture ->
-                val steamRoot = Path.of("E:/SteamLibrary/steamapps/common/Rusted Warfare")
+                val steamRoot = steamOriginalTestRoot()
                 val desertTmx = steamRoot.resolve("assets/maps/skirmish/[p4]Desert (4p).tmx")
                 val hasSteam = Files.isRegularFile(steamRoot.resolve("game-lib.jar")) && Files.isRegularFile(desertTmx)
 
