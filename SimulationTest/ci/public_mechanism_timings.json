@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.27",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.28",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -197,6 +197,7 @@
       "com.rustedwarfare.reforge.client.ObservationDiagnosticTest": 0.018,
       "com.rustedwarfare.reforge.client.ObservationEvidenceRoutingTest": 0.014,
       "com.rustedwarfare.reforge.client.OfflineCameraControllerTest": 1.281,
+      "com.rustedwarfare.reforge.client.OfflineDiagnosticsTest": 0.085,
       "com.rustedwarfare.reforge.client.OfflineStepClockTest": 0.02,
       "com.rustedwarfare.reforge.client.PatrolSandboxInputTest": 0.036,
       "com.rustedwarfare.reforge.client.PatrolSandboxSessionTest": 0.017,
@@ -822,6 +823,7 @@
     },
     "pc": {
       "com.rustedwarfare.reforge.pc.AaBeamOriginalProfileTest": 0.176,
+      "com.rustedwarfare.reforge.pc.AboutPanelVisualTest": 7.286,
       "com.rustedwarfare.reforge.pc.AmphibiousOriginalProfileTest": 5.407,
       "com.rustedwarfare.reforge.pc.AsyncEvidenceIntegrationTest": 0.095,
       "com.rustedwarfare.reforge.pc.BackgroundLaunchTest": 0.001,
@@ -887,7 +889,8 @@
       "com.rustedwarfare.reforge.pc.ResourcePackPreparationTest": 15.462,
       "com.rustedwarfare.reforge.pc.ResourcePackStackSettingsTest": 0.407,
       "com.rustedwarfare.reforge.pc.ResourceSoundPackImportTest": 7.451,
-      "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest": 16.897,
+      "com.rustedwarfare.reforge.pc.RuntimeLicenseTest": 0.045,
+      "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest": 13.819,
       "com.rustedwarfare.reforge.pc.ShieldOriginalProfileTest": 0.019,
       "com.rustedwarfare.reforge.pc.SubmarineOriginalProfileTest": 0.01,
       "com.rustedwarfare.reforge.pc.ThreeFormatEconomyEvidenceTest": 2.902,

@@ -140,6 +140,9 @@ class BootstrapScreen(
 
     internal val encyclopedia = UnitEncyclopediaScreen(this)
     internal val safeRecovery = SafeRecoveryModal(this)
+    internal val offline = OfflineDiagnostics(this)
+    var openLogDirectory: ((Path) -> Unit)? = null
+    fun logException(error: Throwable) = offline.failure(error)
     internal val packState = ContentPackSelectionSession()
     internal var outGameControlIcons: OutGameControlIcons? = null
 
@@ -330,7 +333,10 @@ class BootstrapScreen(
             )
             refreshBgmCatalog(force = true)
         },
-        onResetContentQualification = { launchCoordinator.resetContentQualification() },
+        onResetContentQualification = {
+            offline.stackPublished()
+            launchCoordinator.resetContentQualification()
+        },
         onClearLoadErrorAndRefreshHud = {
             launchCoordinator.loadError = null
             refreshBgmCatalog()
@@ -364,6 +370,7 @@ class BootstrapScreen(
         inGameScreen.deploymentReceipt(sequence)
 
     override fun create() {
+        offline.start()
         evidenceAndAutomation.createPresentation()
         refreshBgmCatalog(force = true)
         updateHud()
@@ -397,6 +404,7 @@ class BootstrapScreen(
         val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
         val content = packState.composition
         if (!force && sig == lastBgmCatalogSignature && content === lastMusicContent) return
+        offline.event("resources=$mergedEnabled content=${content?.packages?.map { it.id } ?: listOf("reforge:core")}")
         lastMusicContent = content
         lastBgmCatalogSignature = sig
         val base = ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap)
@@ -638,6 +646,7 @@ class BootstrapScreen(
         if (!presentationReady || disposed) return
         imports.poll()
         packSettings.pollContent(clientEvidence)
+        offline.observe()
         initialReplay?.let {
             initialReplay = null
             replayAction(false, it)
@@ -871,6 +880,7 @@ class BootstrapScreen(
 
     override fun pause() {
         if (disposed) return
+        offline.event("pause")
         benchmark.cancel()
         paused = true
         bgmController.onHostPause()
@@ -884,6 +894,7 @@ class BootstrapScreen(
 
     override fun resume() {
         if (disposed) return
+        offline.event("resume")
         evidenceAndAutomation.resumeHost()
     }
 
@@ -927,9 +938,11 @@ class BootstrapScreen(
             try {
                 cleanup()
             } catch (failure: Exception) {
+                offline.failure(failure)
                 Gdx.app?.error("p001-dispose", "Cleanup failed", failure)
             }
         }
+        offline.close()
         evidence.record("application-disposed") { emptyMap() }
     }
 }

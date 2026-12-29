@@ -84,11 +84,46 @@ class SafeRecoveryVisualTest {
                     assertFalse(safeRecovery.active)
                     assertEquals(listOf(good), packState.enabledPackages.map { it.id })
                     assertFalse(Files.exists(marker))
+                    var summary = ""
+                    offline.clipboard = { summary = it }
+                    assertTrue(offline.copy())
+                    assertContains(summary, "resources=" + com.rustedwarfare.reforge.client.UserSettings.BASE_RESOURCE_PACK_ID)
+                    val mounted = summary.lineSequence().first { it.startsWith("compatibility=") }
+                    assertFalse("BLOCKED_ERROR" in mounted)
                     packSettings.setSettingsContentPackEnabled(bad, true)
                     assertTrue(Files.exists(marker))
                     settle(this)
                     assertNotNull(packState.reloadError)
+                    assertTrue(offline.copy())
+                    assertContains(summary, mounted)
+                    assertContains(summary, "latestAttempt=BLOCKED_ERROR")
                     assertFalse(Files.exists(marker))
+                }
+                ModLoadJournal(fixture.root).begin(listOf(ModLoadJournal.Item(good, good, known.getValue(good))))
+                MenuGlHarness.menu(fixture, UserSettingsStore(file)) {
+                    var summary = ""
+                    offline.clipboard = { summary = it }
+                    click(this, safeRecovery.review)
+                    repeat(3) { render() }
+                    assertTrue(offline.copy())
+                    assertContains(summary, "recovery=true")
+                    packSettings.setSettingsContentPackEnabled(bad, true)
+                    packSettings.reloadEnabled()
+                    settle(this)
+                    assertNotNull(packState.reloadError)
+                    assertTrue(offline.copy())
+                    assertContains(summary, "recovery=true")
+                    assertContains(summary, "latestAttempt=BLOCKED_ERROR")
+                    packSettings.setSettingsContentPackEnabled(bad, false)
+                    settingsScreen.refreshPackLists()
+                    repeat(3) { render() }
+                    click(this, "content-pack-disable:$good")
+                    repeat(3) { render() }
+                    click(this, "content-reload")
+                    settle(this)
+                    assertTrue(offline.copy())
+                    assertContains(summary, "recovery=false")
+                    assertContains(summary, "content=reforge:core")
                 }
                 store.update { original }
                 MenuGlHarness.menu(fixture, UserSettingsStore(file)) {

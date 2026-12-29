@@ -157,7 +157,10 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                     firstPresentation = false
                     val interrupted = screen.packSettings.recoverInterrupted()
                     if (interrupted == null) screen.packSettings.syncPrimaryContentPackFromSettingsStack()
-                    else screen.safeRecovery.show(interrupted)
+                    else {
+                        screen.offline.recovered(interrupted.size)
+                        screen.safeRecovery.show(interrupted)
+                    }
                 }
                 screen.packSettings.reconcileSavedResourcePacksOnStartup()
             }
