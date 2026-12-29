@@ -154,6 +154,7 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefront(field: ChunkedField, ma
     val reusedMask = field.reusedMask
     var expanded = 0
     var pops = 0
+    val uniform = uniform(field)
     val maxPops = maxExpansions * 4
 
     while (expanded < maxExpansions && pops < maxPops && field.heapSize > 0) {
@@ -171,6 +172,10 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefront(field: ChunkedField, ma
         field.chunkBuilt[chunkIdx] = true
         field.chunkDirty[chunkIdx] = false
 
+        if (uniform && interior(col, row, w, h) && cf.clearanceRingsAt(cell) >= reqRings + 2) {
+            expandInterior(field, costArr, field.liveHeap, cell, col, row, true) { _, _ -> }
+            continue
+        }
         for (d in 0 until 4) {
             val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
             val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
@@ -192,7 +197,7 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefront(field: ChunkedField, ma
                 field.pushHeap(nIdx, nextCost)
             }
         }
-        recomputeCellGradientOn(field, col, row, costArr, field.dirX, field.dirY)
+        recomputeCellGradientOn(field, col, row, costArr)
     }
     if (field.heapSize == 0) {
         if (hasReused) {
@@ -208,12 +213,12 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefront(field: ChunkedField, ma
                         (r > 0 && !reusedMask[idx - w]) ||
                         (r + 1 < h && !reusedMask[idx + w])
                     if (bordersNew) {
-                        recomputeCellGradientOn(field, c, r, costArr, field.dirX, field.dirY)
+                        recomputeCellGradientOn(field, c, r, costArr)
                     }
                 }
             }
             field.hasReusedMask = false
-            field.reusedMask = ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY
+            field.cost.clearReused()
         }
         field.liveValid = true
         field.completed = true
@@ -232,8 +237,7 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
     val cf = field.terrain.clearanceField()
     val reqRings = field.requiredRings
     val costArr = field.cost
-    val dirXArr = field.dirX
-    val dirYArr = field.dirY
+    val liveCount = costArr.count
     val prevHeap = field.liveHeap.copy()
     val prevCompleted = field.completed
     val prevLiveValid = field.liveValid
@@ -248,12 +252,12 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
 
     var gradCap = min(maxExpansions, 512).coerceAtLeast(64)
     var gradIdxLog = IntArray(gradCap)
-    var gradOldDxLog = FloatArray(gradCap)
-    var gradOldDyLog = FloatArray(gradCap)
+    var oldCodes = ShortArray(gradCap)
     var gradLogCount = 0
 
     var expanded = 0
     var pops = 0
+    val uniform = uniform(field)
     val maxPops = maxExpansions * 4
     while (expanded < maxExpansions && pops < maxPops && field.heapSize > 0) {
         pops++
@@ -270,6 +274,27 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
         field.chunkBuilt[chunkIdx] = true
         field.chunkDirty[chunkIdx] = false
 
+        if (gradLogCount == gradCap) {
+            gradCap = gradCap shl 1
+            gradIdxLog = gradIdxLog.copyOf(gradCap)
+            oldCodes = oldCodes.copyOf(gradCap)
+        }
+        gradIdxLog[gradLogCount] = cell
+        oldCodes[gradLogCount] = costArr.packed(cell)
+        gradLogCount++
+        if (uniform && interior(col, row, w, h) && cf.clearanceRingsAt(cell) >= reqRings + 2) {
+            expandInterior(field, costArr, field.liveHeap, cell, col, row, true) { nIdx, old ->
+                if (costLogCount == costCap) {
+                    costCap = costCap shl 1
+                    costIdxLog = costIdxLog.copyOf(costCap)
+                    costOldLog = costOldLog.copyOf(costCap)
+                }
+                costIdxLog[costLogCount] = nIdx
+                costOldLog[costLogCount] = old
+                costLogCount++
+            }
+            continue
+        }
         for (d in 0 until 4) {
             val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
             val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
@@ -298,17 +323,7 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
                 field.pushHeap(nIdx, nextCost)
             }
         }
-        if (gradLogCount == gradCap) {
-            gradCap = gradCap shl 1
-            gradIdxLog = gradIdxLog.copyOf(gradCap)
-            gradOldDxLog = gradOldDxLog.copyOf(gradCap)
-            gradOldDyLog = gradOldDyLog.copyOf(gradCap)
-        }
-        gradIdxLog[gradLogCount] = cell
-        gradOldDxLog[gradLogCount] = dirXArr[cell]
-        gradOldDyLog[gradLogCount] = dirYArr[cell]
-        gradLogCount++
-        recomputeCellGradientOn(field, col, row, costArr, dirXArr, dirYArr)
+        recomputeCellGradientOn(field, col, row, costArr)
     }
     if (field.heapSize == 0) {
         field.liveValid = true
@@ -320,8 +335,7 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
     val finalCostIdx = costIdxLog
     val finalCostOld = costOldLog
     val finalGradIdx = gradIdxLog
-    val finalGradDx = gradOldDxLog
-    val finalGradDy = gradOldDyLog
+    val finalCodes = oldCodes
     rb.record {
         val target = fields[fKey] ?: return@record
         for (i in finalCostCount - 1 downTo 0) {
@@ -329,9 +343,9 @@ internal fun ChunkedFlowFieldAdapter.expandLiveWavefrontDeltaUndo(field: Chunked
         }
         for (i in finalGradCount - 1 downTo 0) {
             val c = finalGradIdx[i]
-            target.dirX[c] = finalGradDx[i]
-            target.dirY[c] = finalGradDy[i]
+            target.cost.putPacked(c, finalCodes[i])
         }
+        target.cost.release(liveCount)
         System.arraycopy(prevChunkBuilt, 0, target.chunkBuilt, 0, prevChunkBuilt.size)
         System.arraycopy(prevChunkDirty, 0, target.chunkDirty, 0, prevChunkDirty.size)
         target.liveHeap = prevHeap
@@ -348,6 +362,7 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefrontDeltaUndo(field: Chunk
     val cf = field.terrain.clearanceField()
     val reqRings = field.requiredRings
     val sCost = field.shadowCost
+    val shadowCount = sCost.count
     val prevShadowHeap = field.shadowHeap?.copy()
     val prevTotalExpansions = field.totalExpansions
 
@@ -358,6 +373,7 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefrontDeltaUndo(field: Chunk
 
     var expanded = 0
     var pops = 0
+    val uniform = uniform(field)
     val maxPops = maxExpansions * 4
     while (expanded < maxExpansions && pops < maxPops && field.shadowHeapSize > 0) {
         pops++
@@ -370,6 +386,19 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefrontDeltaUndo(field: Chunk
         expanded++
         field.totalExpansions++
 
+        if (uniform && interior(col, row, w, h) && cf.clearanceRingsAt(cell) >= reqRings + 2) {
+            expandInterior(field, sCost, checkNotNull(field.shadowHeap), cell, col, row, false) { nIdx, old ->
+                if (costLogCount == costCap) {
+                    costCap = costCap shl 1
+                    costIdxLog = costIdxLog.copyOf(costCap)
+                    costOldLog = costOldLog.copyOf(costCap)
+                }
+                costIdxLog[costLogCount] = nIdx
+                costOldLog[costLogCount] = old
+                costLogCount++
+            }
+            continue
+        }
         for (d in 0 until 4) {
             val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
             val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
@@ -408,31 +437,12 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefrontDeltaUndo(field: Chunk
         for (i in finalCostCount - 1 downTo 0) {
             target.shadowCost[finalCostIdx[i]] = finalCostOld[i]
         }
+        target.shadowCost.release(shadowCount)
         target.shadowHeap = prevShadowHeap
         target.totalExpansions = prevTotalExpansions
     }
     if (field.shadowHeapSize == 0) {
-        // Zero-copy pointer-swap rollback for commitShadowSwap: live buffers move intact into
-        // shadow buffers during swap, so swapping pointers back restores live state bit-for-bit!
-        val prevLiveValid = field.liveValid
-        val prevShadowActive = field.shadowActive
-        val prevShadowMinCut = field.shadowMinCut
-        val prevCompleted = field.completed
-        val prevChunkDirty = field.chunkDirty.copyOf()
-        val prevChunkBuilt = field.chunkBuilt.copyOf()
         commitShadowSwap(field)
-        rb.record {
-            val target = fields[fKey] ?: return@record
-            val tc = target.cost; target.cost = target.shadowCost; target.shadowCost = tc
-            val tx = target.dirX; target.dirX = target.shadowDirX; target.shadowDirX = tx
-            val ty = target.dirY; target.dirY = target.shadowDirY; target.shadowDirY = ty
-            target.liveValid = prevLiveValid
-            target.shadowActive = prevShadowActive
-            target.shadowMinCut = prevShadowMinCut
-            target.completed = prevCompleted
-            System.arraycopy(prevChunkDirty, 0, target.chunkDirty, 0, prevChunkDirty.size)
-            System.arraycopy(prevChunkBuilt, 0, target.chunkBuilt, 0, prevChunkBuilt.size)
-        }
     }
     return expanded
 }
@@ -445,6 +455,7 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefront(field: ChunkedField, 
     val sCost = field.shadowCost
     var expanded = 0
     var pops = 0
+    val uniform = uniform(field)
     val maxPops = maxExpansions * 4
 
     while (expanded < maxExpansions && pops < maxPops && field.shadowHeapSize > 0) {
@@ -458,6 +469,10 @@ internal fun ChunkedFlowFieldAdapter.expandShadowWavefront(field: ChunkedField, 
         expanded++
         field.totalExpansions++
 
+        if (uniform && interior(col, row, w, h) && cf.clearanceRingsAt(cell) >= reqRings + 2) {
+            expandInterior(field, sCost, checkNotNull(field.shadowHeap), cell, col, row, false) { _, _ -> }
+            continue
+        }
         for (d in 0 until 4) {
             val nc = col + ChunkedFlowFieldAdapter.ORTHO_DX[d]
             val nr = row + ChunkedFlowFieldAdapter.ORTHO_DY[d]
@@ -495,17 +510,14 @@ internal fun ChunkedFlowFieldAdapter.recomputeCellGradientOn(
     field: ChunkedField,
     col: Int,
     row: Int,
-    costArr: FloatArray,
-    outDx: FloatArray,
-    outDy: FloatArray,
+    costArr: FlowPages,
 ) {
     val w = field.width
     val h = field.height
     val idx = row * w + col
     val ownCost = costArr[idx]
     if (ownCost <= 0f || ownCost >= ChunkedFlowFieldAdapter.INF_COST_F) {
-        outDx[idx] = 0f
-        outDy[idx] = 0f
+        costArr.putPacked(idx, 0)
         return
     }
     val cf = field.terrain.clearanceField()
@@ -526,8 +538,8 @@ internal fun ChunkedFlowFieldAdapter.recomputeCellGradientOn(
         dropU > 0f && dropD > 0f -> if (dropU >= dropD) -dropU.toDouble() else dropD.toDouble()
         else -> (dropD - dropU).toDouble()
     }
-    var mag = hypot(gx, gy)
-    if (mag <= 1e-4) {
+    var mag = gx * gx + gy * gy
+    if (mag <= 1e-8) {
         // Tie-break on rare saddle cell via best single passable orthogonal neighbor
         var bestDrop = 0f
         for (d in 0 until 4) {
@@ -543,14 +555,58 @@ internal fun ChunkedFlowFieldAdapter.recomputeCellGradientOn(
                 gy = ChunkedFlowFieldAdapter.ORTHO_DY[d].toDouble()
             }
         }
-        mag = hypot(gx, gy)
+        mag = gx * gx + gy * gy
     }
-    if (mag > 1e-4) {
-        outDx[idx] = (gx / mag).toFloat()
-        outDy[idx] = (gy / mag).toFloat()
-    } else {
-        outDx[idx] = 0f
-        outDy[idx] = 0f
+    val code = if (mag > 1e-8) FlowDirCodec.encode(gx.toFloat(), gy.toFloat()) else 0
+    costArr.putPacked(idx, code.toShort())
+}
+
+
+// Chebyshev clearance is 1-Lipschitz. Two extra clear rings cover every sample in the
+// four upwind stencils. Keep the order of heap insertions identical to the boundary path.
+private inline fun ChunkedFlowFieldAdapter.expandInterior(
+    field: ChunkedField,
+    grid: FlowPages,
+    heap: WavefrontHeap,
+    cell: Int,
+    col: Int,
+    row: Int,
+    gradient: Boolean,
+    beforeWrite: (Int, Float) -> Unit,
+) {
+    val offset = grid.offset(col, row)
+    val page = checkNotNull(grid.pages[grid.pageIndex(col, row)])
+    val costs = page.cost
+    val width = field.width
+    for (d in 0 until 4) {
+        val x = ChunkedFlowFieldAdapter.ORTHO_DX[d]
+        val y = ChunkedFlowFieldAdapter.ORTHO_DY[d]
+        val i = offset + x + y * 32
+        val index = cell + x + y * width
+        val ux = min(costs[i - 1], costs[i + 1])
+        val uy = min(costs[i - 32], costs[i + 32])
+        val next = solveEikonal(ux, uy, ChunkedFlowFieldAdapter.BASE_STEP_COST)
+        val old = costs[i]
+        if (next + 1e-3f < old) {
+            beforeWrite(index, old)
+            costs[i] = next
+            heap.push(index, next)
+        }
+    }
+    if (gradient) {
+        val center = costs[offset]
+        val left = costs[offset - 1]
+        val right = costs[offset + 1]
+        val up = costs[offset - 32]
+        val down = costs[offset + 32]
+        val gx = if (left < right) min(0f, left - center) else max(0f, center - right)
+        val gy = if (up <= down) min(0f, up - center) else max(0f, center - down)
+        page.packedDir[offset] = if (gx * gx + gy * gy > 1e-8f) FlowDirCodec.encode(gx, gy) else 0
     }
 }
 
+private fun ChunkedFlowFieldAdapter.uniform(field: ChunkedField): Boolean =
+    !field.hasReusedMask && !field.anyCongestionActive && !field.key.smallYieldsWideCorridor && flowCostModulator == null
+
+private fun interior(col: Int, row: Int, width: Int, height: Int): Boolean =
+    (col and 31) in 2..29 && (row and 31) in 2..29 && col + 2 < width && row + 2 < height

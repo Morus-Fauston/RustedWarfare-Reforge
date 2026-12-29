@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python",
+  "source": "Windows local, v0.12.22 unified and visual samples (two visual timings end at failed surrender assertions), v0.12.23 Python; additional Windows samples through v0.12.24",
   "jvmSeconds": {
     "android": {
       "com.rustedwarfare.reforge.android.AndroidImportAndStartupTest": 2.063,
@@ -432,6 +432,7 @@
       "com.rustedwarfare.reforge.core.navigation.EngP029005NavSoAViewAndSubdividedClearanceTest": 0.008,
       "com.rustedwarfare.reforge.core.navigation.EngP029006NavShavingAndClearanceRingsTest": 0.363,
       "com.rustedwarfare.reforge.core.navigation.EngTest015003ArtilleryCapsuleTwitchRegressionTest": 0.569,
+      "com.rustedwarfare.reforge.core.navigation.FlowCorridorTimingTest": 0.274,
       "com.rustedwarfare.reforge.core.navigation.NaturalClearanceContractV2Test": 0.005,
       "com.rustedwarfare.reforge.core.navigation.NaturalPathTest": 0.001,
       "com.rustedwarfare.reforge.core.navigation.NaturalSamePointGeometryTest": 0.003,
@@ -441,6 +442,7 @@
       "com.rustedwarfare.reforge.core.navigation.PhaseSixBMovementContractTest": 0.251,
       "com.rustedwarfare.reforge.core.navigation.PlanningTerrainTest": 0.015,
       "com.rustedwarfare.reforge.core.navigation.RouteRepairTest": 0.08,
+      "com.rustedwarfare.reforge.core.navigation.SparseFlowPageTest": 0.507,
       "com.rustedwarfare.reforge.core.navigation.TerrainClearanceAndPrimitiveKernelTest": 0.054,
       "com.rustedwarfare.reforge.core.sim.AaBeamBehaviorAndCombatTest": 6.114,
       "com.rustedwarfare.reforge.core.sim.ActionWindowTest": 0.105,
@@ -799,6 +801,7 @@
       "com.rustedwarfare.reforge.core.sim.checkpoint.ModMissionTest": 3.039,
       "com.rustedwarfare.reforge.core.sim.checkpoint.PublicationWindowTest": 2.608,
       "com.rustedwarfare.reforge.core.sim.checkpoint.SaveEnvelopeTest": 0.111,
+      "com.rustedwarfare.reforge.core.sim.checkpoint.SparseFlowCheckpointTest": 0.923,
       "com.rustedwarfare.reforge.core.sim.checkpoint.WorldCheckpointTest": 0.299,
       "com.rustedwarfare.reforge.core.sim.economy.EngP041002PostMatchTimelineAndSecrecyTest": 0.17,
       "com.rustedwarfare.reforge.core.sim.economy.EngP041007SecrecyZoneMaskAndCheckpointValidationTest": 0.297,

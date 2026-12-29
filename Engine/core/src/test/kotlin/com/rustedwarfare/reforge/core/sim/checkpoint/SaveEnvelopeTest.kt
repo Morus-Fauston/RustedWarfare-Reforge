@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.checkpoint
 
+import com.rustedwarfare.reforge.core.navigation.*
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -36,27 +37,39 @@ class SaveEnvelopeTest {
         }
     }
 
-    @Test fun rawGridBitsSurviveCorrectionsAndOverflowAcrossRowEdges() {
+    @Test fun rawGridBitsSurvivePageEdgesAndInvalidIndicesAreRejected() {
         val random = java.util.Random(35)
         for ((width, height) in listOf(1 to 1, 1 to 64, 77 to 1, 67 to 73)) {
-            fun floats() = FloatArray(width * height) { Float.fromBits(random.nextInt()) }
-            val cost = floats()
-            val x = floats()
-            val y = floats()
-            cost[0] = Float.fromBits(0x7fc00031)
-            x[0] = -0f
-            y[0] = Float.NEGATIVE_INFINITY
+            val grid = FlowPages(width, height, FlowPagePool())
+            for (i in 0 until width * height) {
+                grid[i] = Float.fromBits(random.nextInt())
+                grid.putPacked(i, random.nextInt().toShort())
+            }
+            grid[0] = Float.fromBits(0x7fc00031)
+            grid.penalty[0] = 7
+            grid.reused[width * height - 1] = true
             val out = ByteArrayOutputStream()
-            CheckpointWriter(DataOutputStream(out)).flowGrid(width, height, cost, x, y)
+            CheckpointWriter(DataOutputStream(out)).flowGrid(grid, true, true)
+            fun decode(input: DataInputStream) =
+                CheckpointReader(input).flowGrid(width, height, FlowPagePool(), true, true)
             val input = DataInputStream(out.toByteArray().inputStream())
-            val grid = CheckpointReader(input).flowGrid(width, height)
-            for ((a, b) in listOf(cost to grid.cost, x to grid.x, y to grid.y)) {
-                assertContentEquals(a.map(Float::toRawBits), b.map(Float::toRawBits))
+            val copy = decode(input)
+            for (i in 0 until width * height) {
+                assertEquals(grid[i].toRawBits(), copy[i].toRawBits())
+                assertEquals(grid.packed(i), copy.packed(i))
+                assertEquals(grid.penalty[i], copy.penalty[i])
+                assertEquals(grid.reused[i], copy.reused[i])
             }
             assertEquals(-1, input.read())
-            val malformed = ByteBuffer.wrap(out.toByteArray()).putInt(cost.size * 4, cost.size).array()
-            assertFailsWith<IllegalArgumentException> {
-                CheckpointReader(DataInputStream(malformed.inputStream())).flowGrid(width, height)
+            for (invalid in listOf(-1, grid.pages.size, Int.MAX_VALUE)) {
+                val malformed = ByteBuffer.wrap(out.toByteArray()).putInt(4, invalid).array()
+                assertFailsWith<IllegalArgumentException> { decode(DataInputStream(malformed.inputStream())) }
+            }
+            if (grid.count > 1) {
+                val malformed = ByteBuffer.wrap(out.toByteArray())
+                // Count, page index, costs, paired codes, penalty count, one penalty, bitmap.
+                malformed.putInt(8 + 6144 + 4 + 4 + 128, 0)
+                assertFailsWith<IllegalArgumentException> { decode(DataInputStream(malformed.array().inputStream())) }
             }
         }
     }

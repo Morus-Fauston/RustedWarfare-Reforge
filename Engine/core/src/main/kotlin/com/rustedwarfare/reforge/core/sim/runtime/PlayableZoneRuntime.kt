@@ -307,7 +307,7 @@ internal object PlayableZoneRuntime {
 
                 // Invalidate terrain, flow-field, building terrain, and player terrain knowledge blocking caches.
                 state.terrainSpace = AuthorizedTerrainSpace()
-                state.flowFields = ChunkedFlowFieldAdapter().also {
+                state.flowFields = state.flowFields.resetForWorld(context.activeCandidateRollback).also {
                     it.flowCostModulator = context.flowCostModulator
                 }
                 state.buildingTerrain = BuildingTerrain.fromLive(

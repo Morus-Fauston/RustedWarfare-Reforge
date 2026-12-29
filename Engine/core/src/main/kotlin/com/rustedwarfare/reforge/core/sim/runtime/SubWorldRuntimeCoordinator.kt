@@ -192,7 +192,10 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         for (sw in normalized.subWorlds) {
             val worldSpawns = checkNotNull(spawnsByWorld[sw.worldId])
             val swView = checkNotNull(subWorldScenarioViews[sw.worldId])
-            val inner = StepState(activeSubWorldId = sw.worldId)
+            val inner = StepState(
+                activeSubWorldId = sw.worldId,
+                flowFields = com.rustedwarfare.reforge.core.navigation.ChunkedFlowFieldAdapter(pagePool = outer.flowFields.pagePool),
+            )
             inner.playableZoneMask = sw.map.playableZoneMask
             inner.spatialIndex.forceStrictHardHull = strictHardHull
             inner.spatialIndex.teamByPlayerId = teamByPlayerId

@@ -18,8 +18,8 @@ internal fun StateWriter.writeChunkedField(value: ChunkedField) {
     stream.boolean(value.anyCongestionActive)
     stream.boolean(value.hasReusedMask)
     stream.boolean(value.shadowActive)
-    stream.flowGrid(value.width, value.height, value.cost, value.dirX, value.dirY)
-    if (value.shadowActive) stream.flowGrid(value.width, value.height, value.shadowCost, value.shadowDirX, value.shadowDirY)
+    stream.flowGrid(value.cost, value.anyCongestionActive, value.hasReusedMask)
+    if (value.shadowActive) stream.flowGrid(value.shadowCost)
     stream.int(value.tileWidth)
     stream.int(value.tileHeight)
     stream.int(value.chunksX)
@@ -44,13 +44,11 @@ internal fun StateWriter.writeChunkedField(value: ChunkedField) {
     writeTopologyBitMask(value.gateThroatMask)
     writeTopologyBitMask(value.wideYieldMask)
     if (value.anyCongestionActive) {
-        stream.values(value.congestionPenalty)
         require(value.activeCongestionCount in 0..minOf(value.cellCount, value.activeCongestionCells.size))
         stream.int(value.activeCongestionCount)
         for (i in 0 until value.activeCongestionCount) stream.int(value.activeCongestionCells[i])
     }
     writeWavefrontHeap(value.liveHeap)
-    if (value.hasReusedMask) stream.values(value.reusedMask)
     stream.float(value.shadowMinCut)
     if (value.shadowActive) {
         optional(value.shadowHeap) { item -> writeWavefrontHeap(item) }
@@ -61,7 +59,7 @@ internal fun StateWriter.writeChunkedField(value: ChunkedField) {
     stream.int(value.pendingSubs)
 }
 
-internal fun StateReader.readChunkedField(): ChunkedField {
+internal fun StateReader.readChunkedField(pool: FlowPagePool): ChunkedField {
     val key = readFieldKey()
     val width = stream.int()
     val height = stream.int()
@@ -70,15 +68,15 @@ internal fun StateReader.readChunkedField(): ChunkedField {
     val congestion = stream.boolean()
     val reused = stream.boolean()
     val shadow = stream.boolean()
-    val live = stream.flowGrid(width, height)
-    val pending = if (shadow) stream.flowGrid(width, height) else null
+    val live = stream.flowGrid(width, height, pool, congestion, reused)
+    val pending = if (shadow) stream.flowGrid(width, height, pool) else FlowPages(width, height, pool)
     var indices = ChunkedFlowFieldAdapter.EMPTY_INT_ARRAY
-    fun penalties(): ShortArray {
-        if (!congestion) return ShortArray(cells)
-        val penalties = stream.readShortArray().also { require(it.size == cells) }
-        val count = stream.int().also { require(it in 0..cells) }
-        indices = IntArray(count) { stream.int().also { require(it in 0 until cells) } }
-        return penalties
+    fun readActiveCells(): Boolean {
+        if (congestion) {
+            val count = stream.int().also { require(it in 0..cells) }
+            indices = IntArray(count) { stream.int().also { require(it in 0 until cells) } }
+        }
+        return congestion
     }
     val tileWidth = stream.int()
     val tileHeight = stream.int()
@@ -106,25 +104,18 @@ internal fun StateReader.readChunkedField(): ChunkedField {
         initialDiagnosticEmitted = stream.boolean(),
         terrainRebuildCount = stream.int(),
         reportedTerrainRebuilds = stream.int(),
-        cost = live.cost,
-        dirX = live.x,
-        dirY = live.y,
+        cost = live,
         liveValid = stream.boolean(),
         chunkDirty = stream.chunkFlags(chunksX * chunksY),
         chunkBuilt = stream.chunkFlags(chunksX * chunksY),
         gateThroatMask = readTopologyBitMask(),
         wideYieldMask = readTopologyBitMask(),
-        congestionPenalty = penalties(),
-        anyCongestionActive = congestion,
+        anyCongestionActive = readActiveCells(),
         liveHeap = readWavefrontHeap(cells),
-        reusedMask = if (reused) stream.readBooleanArray().also { require(it.size == cells) }
-            else ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY,
         hasReusedMask = reused,
         shadowActive = shadow,
         shadowMinCut = stream.float(),
-        shadowCost = pending?.cost ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-        shadowDirX = pending?.x ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-        shadowDirY = pending?.y ?: ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+        shadowCost = pending,
         shadowHeap = if (shadow) optional { readWavefrontHeap(cells) } else null,
         activeSubscribers = stream.int(),
         anyModulatorTollActive = stream.boolean(),

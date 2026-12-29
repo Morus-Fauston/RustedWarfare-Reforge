@@ -639,6 +639,8 @@ internal class CandidateSteps {
     private var reusableTranslations: UnitContact.Translations? = null
 
     fun reset() {
+        current.flowFields.clear()
+        current.subWorlds?.values?.forEach { it.state.flowFields.clear() }
         current = StepState()
         recycledState = null
         reusableTranslations?.clearForRecycle()

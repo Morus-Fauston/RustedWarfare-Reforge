@@ -61,6 +61,10 @@ internal fun ChunkedFlowFieldAdapter.updateObstructedQueueCongestion(
         var deltaCount = 0
         val savedActiveCells = if (!alreadyFullBackedUp) field.activeCongestionCells.copyOf(field.activeCongestionCount) else null
         val savedActiveCount = field.activeCongestionCount
+        if (!alreadyFullBackedUp) {
+            val count = field.cost.count
+            rb.record { fields[field.key]?.cost?.release(count) }
+        }
         val savedAnyActive = field.anyCongestionActive
 
         var changedAny = false
@@ -335,7 +339,7 @@ private fun compactActiveCongestionCells(field: ChunkedField) {
     field.activeCongestionCount = kept
 }
 
-private fun recordCongestionUndo(
+private fun ChunkedFlowFieldAdapter.recordCongestionUndo(
     rb: PathSearchRollback,
     field: ChunkedField,
     changedAny: Boolean,
@@ -345,9 +349,6 @@ private fun recordCongestionUndo(
     savedActiveCount: Int,
     savedAnyActive: Boolean,
 ) {
-    val prevCostRef = field.cost
-    val prevDirXRef = field.dirX
-    val prevDirYRef = field.dirY
     val prevLiveValid = field.liveValid
     val prevShadowActive = field.shadowActive
     val prevShadowMinCut = field.shadowMinCut
@@ -357,39 +358,31 @@ private fun recordCongestionUndo(
     val prevChunkDirty = if (changedAny) field.chunkDirty.copyOf() else null
     val prevChunkBuilt = if (changedAny) field.chunkBuilt.copyOf() else null
     rb.record {
+        val current = fields[field.key] ?: return@record
         if (changedAny) {
-            if (field.cost !== prevCostRef) {
-                val tmpC = field.cost; field.cost = field.shadowCost; field.shadowCost = tmpC
-            }
-            if (field.dirX !== prevDirXRef) {
-                val tmpX = field.dirX; field.dirX = field.shadowDirX; field.shadowDirX = tmpX
-            }
-            if (field.dirY !== prevDirYRef) {
-                val tmpY = field.dirY; field.dirY = field.shadowDirY; field.shadowDirY = tmpY
-            }
-            field.liveValid = prevLiveValid
-            field.shadowActive = prevShadowActive
-            field.shadowMinCut = prevShadowMinCut
-            field.completed = prevCompleted
-            field.effectiveGoalWorld = prevEffGoal
-            field.goalWasNearestFallback = prevGoalFallback
+            current.liveValid = prevLiveValid
+            current.shadowActive = prevShadowActive
+            current.shadowMinCut = prevShadowMinCut
+            current.completed = prevCompleted
+            current.effectiveGoalWorld = prevEffGoal
+            current.goalWasNearestFallback = prevGoalFallback
             if (prevChunkDirty != null) {
-                System.arraycopy(prevChunkDirty, 0, field.chunkDirty, 0, prevChunkDirty.size)
+                System.arraycopy(prevChunkDirty, 0, current.chunkDirty, 0, prevChunkDirty.size)
             }
             if (prevChunkBuilt != null) {
-                System.arraycopy(prevChunkBuilt, 0, field.chunkBuilt, 0, prevChunkBuilt.size)
+                System.arraycopy(prevChunkBuilt, 0, current.chunkBuilt, 0, prevChunkBuilt.size)
             }
         }
         if (dcFinal != null && dpFinal != null) {
-            for (k in dcFinal.indices) field.congestionPenalty[dcFinal[k]] = dpFinal[k]
+            for (k in dcFinal.indices) current.congestionPenalty[dcFinal[k]] = dpFinal[k]
         }
-        if (field.activeCongestionCells.size < savedActiveCount) {
-            field.activeCongestionCells = savedCells.copyOf()
+        if (current.activeCongestionCells.size < savedActiveCount) {
+            current.activeCongestionCells = savedCells.copyOf()
         } else {
-            System.arraycopy(savedCells, 0, field.activeCongestionCells, 0, savedActiveCount)
+            System.arraycopy(savedCells, 0, current.activeCongestionCells, 0, savedActiveCount)
         }
-        field.activeCongestionCount = savedActiveCount
-        field.anyCongestionActive = savedAnyActive
+        current.activeCongestionCount = savedActiveCount
+        current.anyCongestionActive = savedAnyActive
     }
 }
 

@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.primitives
 
-import com.rustedwarfare.reforge.core.navigation.ChunkedFlowFieldAdapter
 import com.rustedwarfare.reforge.core.sim.SandboxCommandStatus
 import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.runtime.StageAccess
@@ -98,6 +97,7 @@ internal object SubWorldLifecycleManager {
         state.pendingTransfers.removeAll { it.sourceWorldId == id || it.targetWorldId == id }
         state.pendingZoneMutations.removeAll { it.worldId == id }
         state.pendingTileMutations.removeAll { it.worldId == id }
+        val oldFields = slot.state.flowFields
         slot.awake = false
         slot.destroyed = destroy
         slot.sleeping = !destroy
@@ -119,11 +119,16 @@ internal object SubWorldLifecycleManager {
                 context.observations.reset()
                 slot.state.knowledgeStores?.values?.forEach { it.close() }
             }
-            slot.state = StepState(activeSubWorldId = id)
+            slot.state = StepState(
+                activeSubWorldId = id,
+                flowFields = oldFields.resetForWorld(context.activeCandidateRollback),
+            )
             slot.steppedSteps = 0L
         } else {
             state.modBus?.suspendStage(id)
-            if (!slot.sharedDormant) slot.state.flowFields = ChunkedFlowFieldAdapter().also { it.flowCostModulator = context.flowCostModulator }
+            if (!slot.sharedDormant) {
+                slot.state.flowFields = oldFields.resetForWorld(context.activeCandidateRollback)
+            }
         }
         if (state.activeSubWorldId == id) SubWorldStateMount.mountInto(state, slot)
     }

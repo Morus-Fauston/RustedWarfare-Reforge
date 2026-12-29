@@ -104,24 +104,18 @@ internal class ChunkedField internal constructor(
     var initialDiagnosticEmitted: Boolean,
     var terrainRebuildCount: Int,
     var reportedTerrainRebuilds: Int,
-    var cost: FloatArray,
-    var dirX: FloatArray,
-    var dirY: FloatArray,
+    var cost: FlowPages,
     var liveValid: Boolean,
     val chunkDirty: BooleanArray,
     val chunkBuilt: BooleanArray,
     var gateThroatMask: TopologyBitMask,
     var wideYieldMask: TopologyBitMask,
-    val congestionPenalty: ShortArray,
     var anyCongestionActive: Boolean,
     var liveHeap: WavefrontHeap,
-    var reusedMask: BooleanArray,
     var hasReusedMask: Boolean,
     var shadowActive: Boolean,
     var shadowMinCut: Float,
-    var shadowCost: FloatArray,
-    var shadowDirX: FloatArray,
-    var shadowDirY: FloatArray,
+    var shadowCost: FlowPages,
     var shadowHeap: WavefrontHeap?,
     var activeSubscribers: Int,
     var anyModulatorTollActive: Boolean = false,
@@ -149,15 +143,18 @@ internal class ChunkedField internal constructor(
         activeCongestionCells[activeCongestionCount++] = idx
     }
 
-    fun ensureShadowBuffers(acquire: (Int) -> FloatArray = { FloatArray(it) }) {
-        if (shadowCost.size != cellCount) {
-            shadowCost = acquire(cellCount).also { it.fill(ChunkedFlowFieldAdapter.INF_COST_F) }
-            shadowDirX = acquire(cellCount).also { it.fill(0f) }
-            shadowDirY = acquire(cellCount).also { it.fill(0f) }
-        }
-        if (shadowHeap == null) {
-            shadowHeap = WavefrontHeap()
-        }
+    val dirX get() = cost.x
+    val dirY get() = cost.y
+    val congestionPenalty get() = cost.penalty
+    val reusedMask get() = cost.reused
+
+    fun releasePages() {
+        cost.release()
+        shadowCost.release()
+    }
+
+    fun ensureShadowBuffers() {
+        if (shadowHeap == null) shadowHeap = WavefrontHeap()
     }
 
     fun pushHeap(cell: Int, priority: Float) = liveHeap.push(cell, priority)
@@ -172,7 +169,7 @@ internal class ChunkedField internal constructor(
     fun clearShadowHeap() { shadowHeap?.clear() }
     fun popShadowHeapCell(): Int = checkNotNull(shadowHeap).popCell()
 
-    fun copyForRollback(): ChunkedField = ChunkedField(
+    fun copyForRollback(pool: FlowPagePool = cost.pool): ChunkedField = ChunkedField(
         key = key,
         width = width,
         height = height,
@@ -194,24 +191,18 @@ internal class ChunkedField internal constructor(
         initialDiagnosticEmitted = initialDiagnosticEmitted,
         terrainRebuildCount = terrainRebuildCount,
         reportedTerrainRebuilds = reportedTerrainRebuilds,
-        cost = cost.copyOf(),
-        dirX = dirX.copyOf(),
-        dirY = dirY.copyOf(),
+        cost = cost.duplicate(pool),
         liveValid = liveValid,
         chunkDirty = chunkDirty.copyOf(),
         chunkBuilt = chunkBuilt.copyOf(),
         gateThroatMask = gateThroatMask,
         wideYieldMask = wideYieldMask,
-        congestionPenalty = congestionPenalty.copyOf(),
         anyCongestionActive = anyCongestionActive,
         liveHeap = liveHeap.copy(),
-        reusedMask = if (hasReusedMask && reusedMask.isNotEmpty()) reusedMask.copyOf() else ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY,
         hasReusedMask = hasReusedMask,
         shadowActive = shadowActive,
         shadowMinCut = shadowMinCut,
-        shadowCost = if (shadowActive && shadowCost.isNotEmpty()) shadowCost.copyOf() else ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-        shadowDirX = if (shadowActive && shadowDirX.isNotEmpty()) shadowDirX.copyOf() else ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-        shadowDirY = if (shadowActive && shadowDirY.isNotEmpty()) shadowDirY.copyOf() else ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+        shadowCost = if (shadowActive) shadowCost.duplicate(pool) else FlowPages(width, height, pool),
         shadowHeap = if (shadowActive) shadowHeap?.copy() else null,
         activeSubscribers = activeSubscribers,
         anyModulatorTollActive = anyModulatorTollActive,
@@ -239,8 +230,8 @@ internal class ChunkedField internal constructor(
             effectiveGoalWorld: Position,
             goalWasNearestFallback: Boolean,
             lastAccessStep: Long,
+            pool: FlowPagePool = FlowPagePool(),
         ): ChunkedField {
-            val cellCount = width * height
             val gateMask = terrain.gateThroatBits()
             val wideMask = terrain.wideYieldBits(wideCorridorRings, key.smallYieldsWideCorridor)
             return ChunkedField(
@@ -265,24 +256,18 @@ internal class ChunkedField internal constructor(
                 initialDiagnosticEmitted = false,
                 terrainRebuildCount = 0,
                 reportedTerrainRebuilds = 0,
-                cost = FloatArray(cellCount) { ChunkedFlowFieldAdapter.INF_COST_F },
-                dirX = FloatArray(cellCount),
-                dirY = FloatArray(cellCount),
+                cost = FlowPages(width, height, pool),
                 liveValid = false,
                 chunkDirty = BooleanArray(chunksX * chunksY) { true },
                 chunkBuilt = BooleanArray(chunksX * chunksY) { false },
                 gateThroatMask = gateMask,
                 wideYieldMask = wideMask,
-                congestionPenalty = ShortArray(cellCount),
                 anyCongestionActive = false,
                 liveHeap = WavefrontHeap(),
-                reusedMask = ChunkedFlowFieldAdapter.EMPTY_BOOLEAN_ARRAY,
                 hasReusedMask = false,
                 shadowActive = false,
                 shadowMinCut = ChunkedFlowFieldAdapter.INF_COST_F,
-                shadowCost = ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-                shadowDirX = ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
-                shadowDirY = ChunkedFlowFieldAdapter.EMPTY_FLOAT_ARRAY,
+                shadowCost = FlowPages(width, height, pool),
                 shadowHeap = null,
                 activeSubscribers = 0,
             )
