@@ -79,6 +79,15 @@ internal class ScriptStepBus {
 
     /** Phase 2: Post-physics & hysteresis lock refresh, pre-mailbox settlement. */
     fun onPostPhysicsPreMailbox(context: SimulationContext, rootScenario: Scenario, stepIndex: Long) {
+        val unitsState = context.currentStepState
+        if (!unitsState.scriptSidecar.isEmpty()) {
+            for (slot in 0 until unitsState.slots.limit) {
+                val unit = unitsState.slots[slot] ?: continue
+                if (!unitsState.scriptSidecar.hasTag(unit.unitId, "physics:descending")) continue
+                unit.height = (unit.height - 1.5).coerceAtLeast(0.0)
+                if (unit.height == 0.0) unitsState.ensureMutableScriptSidecar().removeTag(unit.unitId, "physics:descending")
+            }
+        }
         val program = rootScenario.compiledScript ?: return
         val rules = context.currentStepState.ensureMutableDynamicRules()
         val bus = rules.ensureScriptBusState(program, rootScenario)

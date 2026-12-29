@@ -694,6 +694,7 @@ internal class SimulationStepRunner(
         } else {
             context.orderedUnits().toList()
         }
+        context.movementPlanning.contacts.begin(stepUnitsSnapshot, candidate)
         val activeSolver = context.activeShardedAvoidanceSolver()
         val buildingChangedForPhasing = context.currentStepState.buildingTerrain !== context.spatialIndex.lastPhasingRefreshBuildingGrid
         context.spatialIndex.lastPhasingRefreshBuildingGrid = context.currentStepState.buildingTerrain
@@ -715,7 +716,7 @@ internal class SimulationStepRunner(
                     map = currentScenario.map,
                     delta = step.delta,
                     executionStep = step.stepIndex,
-                    translations = candidate.translations,
+                    translations = context.movementPlanning.contacts.translations(candidate),
                     passageWaiting = passageWaiting,
                     departureWaiting = seaDepartureWaiting,
                 )
@@ -771,8 +772,8 @@ internal class SimulationStepRunner(
         FactoryExit.applyCentrifugalFactoryEjection(
             map = currentScenario.map,
             buildingTerrain = context.currentStepState.buildingTerrain,
-            spatialIndex = context.spatialIndex,
-            orderedUnits = activeOrderedUnits,
+            spatialIndex = context.movementPlanning.contacts.index,
+            orderedUnits = context.movementPlanning.contacts.movers(activeOrderedUnits),
             units = context.units,
             delta = step.delta,
             stepIndex = step.stepIndex,
@@ -788,7 +789,7 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
                     context.spatialIndex.relocate(child)
                 }
             }
@@ -803,13 +804,13 @@ internal class SimulationStepRunner(
         }
         PostArrivalSoftHullRelaxation.relaxStep(
             host = context.movementPlanning.movementHost,
-            orderedUnits = activeOrderedUnits,
+            orderedUnits = context.movementPlanning.contacts.movers(activeOrderedUnits),
             units = context.units,
             map = currentScenario.map,
             collisionMap = context.currentStepState.buildingTerrain?.collisionMap ?: currentScenario.map,
             hasBuildingTerrain = context.currentStepState.buildingTerrain != null,
-            spatialIndex = context.spatialIndex,
-            translations = candidate.translations,
+            spatialIndex = context.movementPlanning.contacts.index,
+            translations = context.movementPlanning.contacts.translations(candidate),
             delta = step.delta,
         ) { relocated ->
             if (activePz != null) {
@@ -821,16 +822,18 @@ internal class SimulationStepRunner(
                 for (cid in relocated.attachmentIds.values) {
                     val child = context.units[cid] ?: continue
                     val slot = child.attachment?.slot ?: continue
-                    UnitAttachments.synchronize(relocated, child, slot)
+                    UnitAttachments.synchronize(relocated, child, slot, currentScenario.map)
                     context.spatialIndex.relocate(child)
                 }
             }
             candidate.state.landingOccupancy.update(relocated)
             context.combat.expandStepOwnerBounds(relocated.ownerPlayerId, relocated.position)
         }
+        context.movementPlanning.contacts.end()
         if (activePz != null) preDisplacePosScratch.clear()
         val unitPlanNanos = loopTimers?.get(0) ?: 0L
         val unitAvoidNanos = loopTimers?.get(1) ?: 0L
+        UnitAttachments.commissionSites(context.currentStepState, currentScenario)
         context.combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)
         for (parent in context.orderedUnits()) {
             val pending = parent.spiderBlink ?: continue
@@ -845,6 +848,17 @@ internal class SimulationStepRunner(
             }
         }
         UnitAttachments.settleLifecycle(context.currentStepState, currentScenario)
+        context.currentStepState.modBus?.settle(context, currentScenario, step)
+        if (context.currentStepState.modBus != null) Transport.loadRequestedCargo(context.currentStepState, currentScenario)
+        Transport.settleCarriers(context.currentStepState, currentScenario, step.delta)
+        UnitAttachments.settleTeams(context.currentStepState, currentScenario)
+        val work = context.buildingWork
+        if (work.payments.isNotEmpty()) {
+            val open = work.payments.filterKeys { key ->
+                context.units[key]?.let { it.alive && !it.reclaimed && it.constructionProgress < 1f } == true
+            }
+            if (open.size != work.payments.size) context.buildingWork = work.withPayments(open)
+        }
         context.missileTargets = context.missileTargets?.refresh(context.orderedUnits())
         if (evaluateGlobalMatchRules) {
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
@@ -912,6 +926,7 @@ internal class SimulationStepRunner(
     }
 
     internal fun canEjectFromFactory(unit: MutableUnit): Boolean {
+        if (unit.ignoresContacts) return false
         val currentMap = context.currentScenario?.map
         if (currentMap != null && PlayableZoneRuntime.isUnitDormant(unit, context.units, currentMap)) return false
         val movement = UnitLocomotion.movement(unit)

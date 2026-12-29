@@ -9,6 +9,7 @@ enum class MapObjectKind(val wireName: String) {
     WAYPOINT("waypoint"),
     CAMERA("camera"),
     TEXT("text"),
+    UNIT("unit"),
     ;
 
     companion object {

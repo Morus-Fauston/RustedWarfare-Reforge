@@ -26,6 +26,7 @@ import com.rustedwarfare.reforge.core.sim.runtime.PendingUnitTransfer
 import com.rustedwarfare.reforge.core.sim.runtime.PendingZoneMutation
 import com.rustedwarfare.reforge.core.sim.runtime.PlayableZoneRuntime
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
+import com.rustedwarfare.reforge.core.sim.runtime.releaseUnitSlot
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 import com.rustedwarfare.reforge.core.sim.units.Transport
 import java.util.Collections
@@ -63,6 +64,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
             is WorldPrimitiveCommand.Heal -> applyHeal(command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.Health -> applyHealthDelta(command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.Owner -> applyOwner(command, stepIndex, defaultSubWorldId, randomSource)
+            is WorldPrimitiveCommand.TeamTag -> WorldPrimitivesAdvanced.executeTeamTag(context, command, stepIndex)
             is WorldPrimitiveCommand.Tag -> applyTag(command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.Teleport -> applyTeleport(command, stepIndex, defaultSubWorldId, randomSource)
             is WorldPrimitiveCommand.Zone -> applyZone(command, stepIndex, defaultSubWorldId)
@@ -240,7 +242,8 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         val player = command.playerId
         if (checkNotNull(context.rootScenario).players.none { it.playerId == player }) return rejected("unknown-owner")
         val ledger = context.productionLedger ?: return rejected("economy-unavailable")
-        return when (val adjusted = ledger.adjustSandboxCredits(player, command.amount) { context.sandboxCommands.sandboxRefundsForPrimitives(player) }) {
+        val delta = if (command.absolute) command.amount - (ledger.balances[player] ?: 0L) else command.amount
+        return when (val adjusted = ledger.adjustSandboxCredits(player, delta) { context.sandboxCommands.sandboxRefundsForPrimitives(player) }) {
             is com.rustedwarfare.reforge.core.sim.economy.SandboxCreditAdjustment.Rejected -> rejected(adjusted.code)
             is com.rustedwarfare.reforge.core.sim.economy.SandboxCreditAdjustment.Accepted -> {
                 context.productionLedger = adjusted.ledger
@@ -317,6 +320,10 @@ internal class WorldPrimitives(private val context: SimulationContext) {
                 state = command.state,
             )
             val born = UnitRegistration.sandbox(context.currentStepState, checkNotNull(context.currentScenario), legacySpawn, id)
+            if (command.height != 0.0) {
+                born.height += command.height
+                if (command.height > 0) context.currentStepState.ensureMutableScriptSidecar().addTag(id, "physics:descending")
+            }
             if (command.hpRatio != null) {
                 val maxHp = checkNotNull(born.definition.maximumHealth)
                 born.health = (maxHp * command.hpRatio).coerceIn(0.0, maxHp)
@@ -475,7 +482,7 @@ internal class WorldPrimitives(private val context: SimulationContext) {
         for (id in erasedIds) {
             val target = state.units[id] ?: continue
             if (target.definition.building != null) hadBuilding = true
-            state.slots.release(target)
+            state.releaseUnitSlot(target)
             state.dynamicRules.currentScriptBusStateOrNull()?.forgetUnitHealth(target.objectId)
             state.movePlanning.cancel(id)
             state.pendingFlowStart.remove(id)

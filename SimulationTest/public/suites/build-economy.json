@@ -10,6 +10,9 @@
       "com.rustedwarfare.reforge.core.content.PngContentTest",
       "com.rustedwarfare.reforge.core.content.RestrictedFieldsTest",
       "com.rustedwarfare.reforge.core.content.UpgradeContentLoadTest",
+      "com.rustedwarfare.reforge.core.sim.ModBuildTest",
+      "com.rustedwarfare.reforge.core.sim.LogicBooleanTest",
+      "com.rustedwarfare.reforge.core.sim.ModEconomyTest",
       "com.rustedwarfare.reforge.core.sim.BuildingAttackApproachTest",
       "com.rustedwarfare.reforge.core.sim.BuildingSpaceTest",
       "com.rustedwarfare.reforge.core.sim.ConstructionPlacementGeometryTest",
@@ -35,6 +38,7 @@
       "com.rustedwarfare.reforge.core.sim.EngP025004UnifiedBuilderSchedulingTest"
     ],
     "client": [
+      "com.rustedwarfare.reforge.client.ModBuildMenuTest",
       "com.rustedwarfare.reforge.client.BuildingEvidenceTest",
       "com.rustedwarfare.reforge.client.ConstructionGeometryTest",
       "com.rustedwarfare.reforge.client.ConstructionLifecycleQueueTest",

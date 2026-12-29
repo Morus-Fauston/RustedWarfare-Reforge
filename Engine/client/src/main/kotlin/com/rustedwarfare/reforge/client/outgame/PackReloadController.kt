@@ -192,14 +192,16 @@ internal class PackReloadController(
         return text["preflight"] + "  " + text["reason"] + "  " + reason + "\n" + text["suggest"] + "  " + text["invalid"]
     }
 
-    private fun safe(raw: String): String {
-        val clean = raw.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
-        val path = absolute.find(clean)
-        val detail = if (path == null) clean else clean.take(path.range.first) + "[" + PackReloadStrings["hiddenPath"] + "]"
-        return detail.take(512)
-    }
+    private fun safe(raw: String) = safePackDetail(raw)
 
     companion object {
+        internal fun safePackDetail(raw: String): String {
+            val clean = raw.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+            val path = absolute.find(clean)
+            val detail = if (path == null) clean else clean.take(path.range.first) + "[" + PackReloadStrings["hiddenPath"] + "]"
+            return detail.take(512)
+        }
+
         private val absolute = Regex("""(?i)(?:file:|[a-z]:[\\/]|\\\\|(?<![\w.])/|(?:users|home)[\\/])""")
     }
 }

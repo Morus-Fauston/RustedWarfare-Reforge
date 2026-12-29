@@ -18,6 +18,42 @@ class CompositeIconAndQueueCollapseTest {
         CompositeUnitIconBuilder.RgbaBuffer(w, h, IntArray(w * h) { rgba })
 
     @Test
+    fun transparent_body_uses_body_decal_but_never_full_screen_overlays(@org.junit.jupiter.api.io.TempDir root: Path) {
+        val img = java.awt.image.BufferedImage(8,8,java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        java.nio.file.Files.writeString(root.resolve("mod-info.txt"),"[mod]\ntitle: Test")
+        for (name in listOf("sprite","screen","badge","helmet")) {
+            javax.imageio.ImageIO.write(img,"png",root.resolve("$name.png").toFile())
+        }
+        java.nio.file.Files.writeString(root.resolve("unit.ini"),"[core]\nname: scout\nmass:45\nmaxHp:80\nradius:6\n" +
+            "isPickableStartingUnit:true\n[graphics]\nimage:sprite.png\nframe_width:4\nframe_height:4\n[decal_help]\nlayer:beforeUI\nimage:screen.png\n" +
+            "[decal_status]\nlayer:afterBody\nimage:badge.png\nyOffsetAbsolute:-8\n" +
+            "[decal_face]\nlayer:afterBody\nimage:helmet.png\nframe_width:4\nframe_height:4")
+        val audit = com.rustedwarfare.reforge.core.content.ContentLoader.diagnoseContentPacks(listOf(root))
+        val unit = requireNotNull(audit.content) { audit.issues.toString() }.units.getValue("scout")
+        val def = UnitAppearance(6.0,unit.imagePath,1.0,unit.totalFrames,visuals=unit.visuals)
+        val body = CompositeUnitIconBuilder.planLayers(def) { path, columns ->
+            assertEquals("sprite.png",path.fileName.toString())
+            assertEquals(2,columns)
+            solidBuffer(4,8,0x00ffffff)
+        }
+        assertEquals(4,body.single().buffer.height)
+        val helmet = solidBuffer(4,8,0x0000ffff)
+        val layers = CompositeUnitIconBuilder.planLayers(def) { path, columns ->
+            when (path.fileName.toString()) {
+                "sprite.png" -> solidBuffer(4,8,0)
+                "badge.png" -> solidBuffer(4,8,0x00ffff00 or 255)
+                "helmet.png" -> helmet.also { assertEquals(2,columns) }
+                else -> error("overlay in thumbnail")
+            }
+        }
+        val icon = layers.single().buffer
+        assertEquals(4,icon.width)
+        assertEquals(4,icon.height)
+        assertEquals(0x0000ffff,icon.getRgba(0,0))
+        assertNotNull(CompositeUnitIconBuilder.compose(layers))
+    }
+
+    @Test
     fun composite_icon_stacks_back_body_and_turret_and_tints_pure_green() {
         val backPath = Path.of("factory_back.png")
         val bodyPath = Path.of("factory_body.png")

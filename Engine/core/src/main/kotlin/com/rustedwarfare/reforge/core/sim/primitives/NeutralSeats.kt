@@ -1,10 +1,14 @@
 package com.rustedwarfare.reforge.core.sim.primitives
+import com.rustedwarfare.reforge.core.content.rules
 
 import com.rustedwarfare.reforge.core.sim.Event
 import com.rustedwarfare.reforge.core.sim.Player
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
+import com.rustedwarfare.reforge.core.sim.runtime.SearchForkStateScrubber
+import com.rustedwarfare.reforge.core.sim.runtime.returnResources
+import com.rustedwarfare.reforge.core.sim.runtime.reserveResources
 import com.rustedwarfare.reforge.core.sim.runtime.SubWorldStateMount
 import com.rustedwarfare.reforge.core.sim.tactics.UnitTaskQueue
 
@@ -145,9 +149,24 @@ object NeutralSeats {
         clearMovementTasks: Boolean,
     ) {
         val canonicalOwner = normalizeOwnerId(newOwnerId)
+        if (unit.definition.rules?.stay == true && !isAnyNeutral(canonicalOwner)) return
         val oldOwner = unit.ownerPlayerId
+        fun transfer(subject: MutableUnit) {
+            val ledger = outerState.productionLedger ?: return
+            val replacement = scenario?.takeIf { subject.alive && !subject.reclaimed }
+                ?.let { SearchForkStateScrubber.buildFactorySpecIfNeeded(subject,it) }
+            outerState.productionLedger = ledger.transferFactory(subject.unitId,replacement)
+        }
         val newTeam = resolveTeamId(canonicalOwner, players)
+        if (oldOwner != canonicalOwner) {
+            if (scenario != null) unitState.modBus?.revokeOrders(unitState,scenario,unit)
+            unitState.returnResources(unit)
+        }
         unit.ownerPlayerId = canonicalOwner
+        if (oldOwner != canonicalOwner) {
+            unitState.reserveResources(unit)
+            unitState.modBus?.emit(unit,"teamChanged")
+        }
         unit.ownerTeamId = newTeam
         unit.ownerTeamResolved = true
         unitState.slots.updatePlayerIndex(unit, players)
@@ -173,43 +192,59 @@ object NeutralSeats {
             unitState.pendingFlowStart.remove(unit.unitId)
         }
 
-        // Propagate owner change to attached child modules.
-        if (unit.attachmentIds.isNotEmpty()) {
-            for (childId in unit.attachmentIds.values) {
-                val child = unitState.units[childId] ?: continue
-                child.ownerPlayerId = canonicalOwner
-                child.ownerTeamId = newTeam
-                child.ownerTeamResolved = true
-                unitState.slots.updatePlayerIndex(child, players)
-                child.attackCommand = null
-                child.tacticalCombatTargetId = null
-                child.sharedWeaponTargetId = null
-                child.clearWeaponTargets()
-            }
-        }
-
-        // Propagate owner change to carried transport passengers so Transport.validate stays intact.
-        unit.transportState?.passengerIds?.let { passengerIds ->
-            for (pid in passengerIds) {
-                val passenger = unitState.units[pid] ?: continue
-                passenger.ownerPlayerId = canonicalOwner
-                passenger.ownerTeamId = newTeam
-                passenger.ownerTeamResolved = true
-                unitState.slots.updatePlayerIndex(passenger, players)
-                if (!isPassive(canonicalOwner) && outerState.scriptSidecar.neutralGroupOf(passenger.unitId) != null) {
-                    outerState.ensureMutableScriptSidecar().setNeutralGroup(passenger.unitId, null)
+        // Carried units can themselves own cargo and mounts. Follow each ownership edge once.
+        if (unit.attachmentIds.isNotEmpty() || !unit.transportState?.passengerIds.isNullOrEmpty()) {
+            val pending = ArrayDeque<MutableUnit>()
+            val visited = hashSetOf(unit.unitId)
+            pending.addLast(unit)
+            while (pending.isNotEmpty()) {
+                val parent = pending.removeFirst()
+                fun propagate(id: String, cargo: Boolean) {
+                    val child = unitState.units[id] ?: return
+                    if (child.attachment?.keptOwner != null || !visited.add(id)) return
+                    val changed = child.ownerPlayerId != canonicalOwner
+                    if (changed) {
+                        if (scenario != null) unitState.modBus?.revokeOrders(unitState,scenario,child)
+                        unitState.returnResources(child)
+                    }
+                    child.ownerPlayerId = canonicalOwner
+                    if (changed) unitState.reserveResources(child)
+                    if (changed) {
+                        transfer(child)
+                        unitState.modBus?.emit(child,"teamChanged")
+                    }
+                    child.ownerTeamId = newTeam
+                    child.ownerTeamResolved = true
+                    unitState.slots.updatePlayerIndex(child, players)
+                    child.attackCommand = null
+                    child.tacticalCombatTargetId = null
+                    child.sharedWeaponTargetId = null
+                    child.clearWeaponTargets()
+                    if (cargo && !isPassive(canonicalOwner) && outerState.scriptSidecar.neutralGroupOf(id) != null)
+                        outerState.ensureMutableScriptSidecar().setNeutralGroup(id, null)
+                    if (cargo && changed) {
+                        child.clearOriginsForFork(clearProduction = true, clearScout = true)
+                        child.birthRemaining = 0f
+                    }
+                    pending.addLast(child)
                 }
-                if (oldOwner != canonicalOwner) {
-                    passenger.clearOriginsForFork(clearProduction = true, clearScout = true)
-                    passenger.birthRemaining = 0f
-                }
+                for (id in parent.attachmentIds.values)
+                    if (unitState.units[id]?.carriedBy != parent.unitId) propagate(id, false)
+                if (parent.definition.transportSettings?.keepCargoTeam != true)
+                    for (id in parent.transportState?.passengerIds.orEmpty()) propagate(id, true)
             }
         }
 
         // Scrub weapon/attack locks from other units in the same sub-world that are no longer hostile.
         if (oldOwner != canonicalOwner) {
             for (other in unitState.units.values) {
-                if (other === unit || !other.alive) continue
+                if (other === unit) continue
+                val producer = other.productionOrigin?.producerId?.let(unitState.units::get)
+                if (producer != null && producer.ownerPlayerId != other.ownerPlayerId) {
+                    other.clearOriginsForFork(clearProduction=true,clearScout=false)
+                    other.birthRemaining = 0f
+                }
+                if (!other.alive) continue
                 val becameFriendly = other.ownerPlayerId == canonicalOwner ||
                     (newTeam != null && other.ownerTeamId == newTeam)
                 if (!becameFriendly) continue
@@ -228,13 +263,7 @@ object NeutralSeats {
         if (unit.alive && !unit.reclaimed && unit.carriedBy == null) {
             unitState.spatialIndex.relocate(unit)
         }
-        // Destroy stale factory queue if a production building switched owners.
-        if (oldOwner != canonicalOwner) {
-            val ledger = outerState.productionLedger
-            if (ledger != null && ledger.isActive(unit.unitId)) {
-                outerState.productionLedger = ledger.destroyFactory(unit.unitId)
-            }
-        }
+        if (oldOwner != canonicalOwner) transfer(unit)
         // Ensure scenario reference is retained for future extension without unused-parameter warnings.
         if (scenario != null && unit.alive && unit.definition.building != null) {
             unitState.buildingTerrain?.let { prev ->

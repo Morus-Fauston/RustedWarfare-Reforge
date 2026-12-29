@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.client
 
-import com.rustedwarfare.reforge.core.content.BlockingGrid
+import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.sim.*
 import java.nio.file.Path
@@ -9,6 +9,30 @@ import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.session.*
 
 class SelectionSandboxSessionTest {
+    @Test fun selectDetachableMountAndExcludeUnselectableHullFromBox() {
+        val base = ControlledScenario.load(root())
+        val tank = base.units.single { it.unitId == "a" }
+        val def = base.unitDefinitions.getValue(tank.typeId)
+        val layout = AttachmentLayout(listOf(AttachmentSlotDefinition(1,50.0,0.0,0.0,def.id,
+            MountPolicy(detach=true,unselectable=false))),def.imagePath)
+        val hull = UnitDefinition("hull",def.className,def.radius,def.displayRadius,def.totalFrames,def.imagePath,
+            def.imageScale,def.movement.copy(unselectable=true),emptySet(),durability=DurabilityProfile(90.0,null),
+            mass=def.mass,attachmentLayout=layout)
+        val scene = base.copy(unitDefinitions=base.unitDefinitions + ("hull" to hull),
+            units=base.units.map { if (it==tank) it.copy(typeId="hull") else it })
+        SandboxSession(scene).use { session ->
+            val module = session.observation.units.single { it.attachment?.parentUnitId=="a" }
+            session.selectBox(Position(0.0,0.0),Position(220.0,320.0))
+            assertEquals(setOf(module.unitId),session.selectedIds)
+            session.select(tank.position)
+            assertTrue(session.selectedIds.isEmpty())
+            session.select(module.position)
+            assertEquals(setOf(module.unitId),session.selectedIds)
+            assertIs<ActionResult.Accepted>(session.move(Position(210.0,300.0)))
+            assertNull(session.observation.units.single { it.unitId==module.unitId }.attachment)
+        }
+    }
+
     @Test fun one_ground_click_parks_two_selected_tanks_in_distinct_shared_slots() {
         val base = ControlledScenario.load(root())
         val tank = base.units.single { it.unitId == "a" }

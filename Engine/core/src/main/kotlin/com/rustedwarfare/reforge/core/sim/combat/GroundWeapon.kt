@@ -17,9 +17,16 @@ internal object GroundWeapon {
         return (projectile.speed.toFloat() + offset).toDouble()
     }
 
-    /** Ordered binary32 flight of the finite, non-ballistic ground profile. */
+    /** Ordered binary32 flight of the finite ground profile. */
     fun move(projectile: MutableProjectile, delta: Double): Boolean {
         val shot = checkNotNull(projectile.ground)
+        if (projectile.instant) {
+            projectile.position = Position(shot.x.toDouble(), shot.y.toDouble())
+            projectile.height = shot.height.toDouble()
+            return true
+        }
+        if (projectile.ballistic != null) return BallisticFlight.move(projectile,
+            Position(shot.x.toDouble(),shot.y.toDouble()),shot.height,delta)
         val profile = shot.profile
         val dt = delta.toFloat()
         val life = projectile.remainingLife.toFloat()
@@ -38,12 +45,12 @@ internal object GroundWeapon {
         }
         val speed = projectile.speed.toFloat()
         var step = speed * dt
-        if (distance < step * step) { step = GroundMath.sqrt(distance); distance = 0f }
+        if (step > 0 && distance < step * step) { step = GroundMath.sqrt(distance); distance = 0f }
         x += GroundMath.cos(angle) * step
         y = step * GroundMath.sin(angle) + y
         fun limit(value: Float, bound: Float): Float = if (value > bound) bound else if (value < -bound) -bound else value
         var amount = speed * dt
-        if (dz != 0f) {
+        if (dz != 0f && speed > 0f) {
             if (distance.toDouble() > .1) amount = limit(
                 (kotlin.math.abs(dz) / GroundMath.sqrt(distance)) * speed * dt, speed * dt)
             z = limit(dz, amount) + z
@@ -68,8 +75,11 @@ internal object GroundWeapon {
                  state: MutableCombat = checkNotNull(unit.combat),
                  weapon: com.rustedwarfare.reforge.core.content.CombatProfile = checkNotNull(unit.definition.combat)): GroundShot {
         val profile = checkNotNull(weapon.projectile.ground)
+        val course = weapon.projectile.damageModifiers.effects?.flight?.course
+        val speed = if (course?.disableLead == true) 0.0 else
+            course?.leadSpeed ?: weapon.projectile.acceleration?.targetSpeed ?: weapon.projectile.speed
         val predicted = GroundMath.predict(muzzle.x.toFloat(), muzzle.y.toFloat(), target,
-            (weapon.projectile.acceleration?.targetSpeed ?: weapon.projectile.speed).toFloat(),
+            speed.toFloat(),
             weapon.projectile.life.toFloat(), weapon.attackRange.toFloat(),
             useSlidingVelocity = weapon.projectile.acceleration != null)
         val bound = (profile.spread * 100f).toInt()
@@ -79,6 +89,6 @@ internal object GroundWeapon {
         val x = predicted.x + scatter(2)
         val y = predicted.y + scatter(7)
         require(x.isFinite() && y.isFinite()) { "Ground snapshot must remain finite" }
-        return GroundShot(x, y, 0f, profile)
+        return GroundShot(x, y, course?.elevation(target.height) ?: 0f, profile)
     }
 }

@@ -109,7 +109,7 @@ internal class SkirmishMapSelectionState {
         }
         return when (val loaded = ContentLoader.loadMap(absolute, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(originalDirectory))) {
             is ContentResult.Failure -> {
-                error = loaded.error.describe()
+                error = if (MissionMapNotice.waveError(loaded.error)) UiStrings.get("mission.defaultWaves") else loaded.error.describe()
                 false
             }
             is ContentResult.Success -> {

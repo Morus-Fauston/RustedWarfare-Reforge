@@ -61,6 +61,22 @@ internal object ResourceBgmComposer {
         override fun hashCode(): Int = 31 * packOrder.hashCode() + slots.hashCode()
     }
 
+    fun withContent(base: Resolved, content: com.rustedwarfare.reforge.core.content.LoadedContentSet?): Resolved {
+        if (content == null) return base
+        val providers = content.packages.filter { !it.modInfo?.tracks.isNullOrEmpty() }
+        if (providers.isEmpty()) return base
+        val used = content.provenance.values.mapTo(hashSetOf()) { it.packageId }
+        val exclusive = providers.filter { it.id in used && it.modInfo?.exclusiveMusic == true }
+        val tracks = if (exclusive.isEmpty()) base.tracksFor(BgmSlot.MATCH).toMutableList() else mutableListOf()
+        for (pack in exclusive.ifEmpty { providers.filter { it.modInfo?.addToNormalPlaylist == true } }) {
+            requireNotNull(pack.modInfo).tracks.forEachIndexed { index, path ->
+                tracks += ResolvedBgmTrack(ResourceId.parse("${pack.id}/music/$index"),
+                    BgmAudioSource.LocalFile(path), providerPackId = pack.id)
+            }
+        }
+        return Resolved(base.packOrder + providers.map { it.id }, base.slots + (BgmSlot.MATCH to tracks))
+    }
+
     val EMPTY: Resolved = Resolved(emptyList(), emptyMap())
 
     /**

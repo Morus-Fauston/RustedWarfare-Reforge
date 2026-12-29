@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.combat
 import com.rustedwarfare.reforge.core.navigation.*
+import com.rustedwarfare.reforge.core.content.PointDefenseProfile
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
@@ -14,15 +15,30 @@ internal object PointDefense {
         projectiles: List<MutableProjectile>,
         units: Map<String, MutableUnit>,
         teams: Map<String, String?>,
-        interceptableIndex: InterceptableProjectileIndex? = null,
-    ): MutableProjectile? {
-        if (unit.pointDefense == null) return null
-        val profile = unit.definition.pointDefense ?: return null
+        interceptableIndex: InterceptableProjectileIndex?,
+        runtime: StepRuntimeAccess,
+        onHit: (PointDefenseProfile, Position, MutableProjectile) -> Unit,
+    ) {
+        if (unit.pointDefense == null) return
+        val profile = unit.definition.pointDefense ?: return
         val module = profile.attachedBarrel != null
         if (!module) recharge(unit, delta)
-        val deflected = deflect(unit, projectiles, units, teams, profile.range, profile.cost, profile.energyUsage, interceptableIndex)
+        fun fire(mount: PointDefenseProfile) {
+            val muzzle = mount.muzzle(unit.position, unit.heading)
+            val shot = deflect(unit, projectiles, units, teams, muzzle, mount.range, mount.cost, mount.energyUsage, interceptableIndex)
+            if (shot != null) onHit(mount, muzzle, shot)
+        }
+        val battery = profile.battery
+        if (battery == null) fire(profile) else for ((mount, gate) in battery.mounts) {
+            if (gate != null) {
+                val step = runtime.currentStepState
+                val bus = step.modBus ?: ModEventActionBus().also { step.modBus = it }
+                val evaluator = LogicBooleanEvaluator(step, checkNotNull(runtime.currentScenario), unit, null, bus)
+                if (evaluator.evaluate(gate) != true) continue
+            }
+            fire(mount)
+        }
         if (module) recharge(unit, delta)
-        return deflected
     }
 
     private fun recharge(unit: MutableUnit, delta: Double) {
@@ -40,6 +56,7 @@ internal object PointDefense {
         projectiles: List<MutableProjectile>,
         units: Map<String, MutableUnit>,
         teams: Map<String, String?>,
+        muzzle: Position,
         range: Double,
         cost: Float,
         sharedEnergyUsage: Float,
@@ -52,7 +69,6 @@ internal object PointDefense {
         } else if (state.exhausted || state.energy <= 0f) {
             return null
         }
-        val muzzle = muzzle(unit)
         require(muzzle.x.isFinite() && muzzle.y.isFinite()) { "Defense muzzle must remain finite" }
         val candidate = if (interceptableIndex != null) {
             interceptableIndex.findTarget(unit, muzzle, range, units, teams)

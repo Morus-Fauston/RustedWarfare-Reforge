@@ -223,6 +223,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
             outer.units.values.toList().forEach { u ->
                 UnitAttachments.initialize(outer, swView, u, spawnById[u.unitId]?.initialAttachmentOverrides.orEmpty())
             }
+            outer.populateMap(swView)
             outer.missileTargets = if (needsMissileIndex) {
                 MissileTargetIndex.initial(sw.map, outer.units.values)
             } else null

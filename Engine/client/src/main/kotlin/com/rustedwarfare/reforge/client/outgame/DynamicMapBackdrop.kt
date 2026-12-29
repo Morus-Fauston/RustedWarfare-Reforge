@@ -225,6 +225,37 @@ internal object OutGameMapCatalog {
     @Volatile
     var defaultUserMapsDirectory: Path? = null
 
+    @Volatile private var modMaps = emptyList<Pair<String, Path>>()
+
+    fun mountContent(content: com.rustedwarfare.reforge.core.content.LoadedContentSet?) {
+        val next = content?.packages.orEmpty().flatMap { pack ->
+            pack.modInfo?.maps.orEmpty().map { path ->
+                "modmap:${pack.id}:${pack.root.relativize(path).joinToString("/")}" to path
+            }
+        }
+        if (modMaps != next) {
+            modMaps = next
+            invalidateCache()
+        }
+    }
+
+    private fun mountedEntries(original: Path?, cancelled: () -> Boolean): List<MapPickerEntry> {
+        val snapshot = modMaps
+        if (snapshot.isEmpty()) return emptyList()
+        val roots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original)
+        return snapshot.mapNotNull { (id, path) ->
+            checkScan(cancelled)
+            val map = when (val result = PickerIo.load(path, roots)) {
+                is ContentResult.Success -> result.value
+                is ContentResult.Failure -> {
+                    if (MissionMapNotice.waveError(result.error)) MissionMapNotice.rejectedEntry = path.fileName.toString()
+                    return@mapNotNull null
+                }
+            }
+            entryFromCustomTmx(path, path.fileName.toString().dropLast(4), map).copy(id = id)
+        }
+    }
+
     private val bracketPlayerRegex = Regex("""\[(?:[a-zA-Z0-9_]+;)*p(\d+)]""", RegexOption.IGNORE_CASE)
     private val parenPlayerRegex = Regex("""\((\d+)p\)""", RegexOption.IGNORE_CASE)
     private val trailingAuthorRegex = Regex("""\[by[_\s][^\]]+]""", RegexOption.IGNORE_CASE)
@@ -291,7 +322,8 @@ internal object OutGameMapCatalog {
         userMapsDirectory: Path? = defaultUserMapsDirectory,
         cancelled: () -> Boolean = { false },
     ): List<MapPickerEntry> {
-        val all = ensureEntries(originalDirectory, userMapsDirectory, cancelled)
+        val base = ensureEntries(originalDirectory, userMapsDirectory, cancelled)
+        val all = if (modMaps.isEmpty()) base else base + mountedEntries(originalDirectory, cancelled)
         return when (filter) {
             MapPickerFilter.SKIRMISH -> all
             MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> {
@@ -575,7 +607,10 @@ internal object OutGameMapCatalog {
             }
             val loaded = when (val res = PickerIo.load(normPath, fallbackRoots)) {
                 is ContentResult.Success -> res.value
-                is ContentResult.Failure -> continue
+                is ContentResult.Failure -> {
+                    if (MissionMapNotice.waveError(res.error)) MissionMapNotice.rejectedEntry = normPath.fileName.toString()
+                    continue
+                }
             }
             val spawns = extractNormalizedSpawns(loaded, meta.playerCountHint)
             val maxP = (meta.playerCountHint ?: spawns.size).coerceIn(2, 10)
@@ -654,6 +689,7 @@ internal object OutGameMapCatalog {
                 cachedEntries?.takeIf(::areCachedEntriesLive)?.let { return it }
             }
             val fallbackRoots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(key.originalDir)
+            MissionMapNotice.rejectedEntry = null
             val discovered = ArrayList<MapPickerEntry>()
 
             val hasOriginalSkirmish = resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->

@@ -502,6 +502,7 @@ internal class PlayerObservationProjector(
             cached.key.fogBuildingGhostRevision == frame.fogBuildingGhostRevision &&
             cached.key.cohortMissionRevision == frame.cohortMissionRevision &&
             cached.key.playableZoneRevision == pzRev &&
+            cached.observation.customResources == frame.customResources &&
             cached.rawMatchOutcome == observation.matchOutcome
         ) {
             cacheHits++
@@ -598,7 +599,7 @@ internal class PlayerObservationProjector(
             cachedKey.balance == key.balance &&
             cachedKey.credits == key.credits &&
             cachedKey.matchOutcome == key.matchOutcome &&
-            cachedKey == key
+            cached.observation.customResources == frame.customResources && cachedKey == key
         ) {
             cachedObservation = cached.copy(source = observation, committed = frame.committed, rawMatchOutcome = observation.matchOutcome)
             return cached.observation
@@ -624,6 +625,7 @@ internal class PlayerObservationProjector(
             forbiddenBuildTypes = frame.extras.forbiddenBuildTypes,
             worldTexts = worldTexts,
             screenTexts = frame.extras.screenTexts,
+            customResources = frame.customResources,
         )
         cachedObservation = CachedPlayerObservation(key, result, playerRevision, observation, frame.committed, observation.matchOutcome)
         return result
@@ -679,7 +681,7 @@ internal class PlayerObservationProjector(
                         moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, factoryExitPhasing = false, pathPoints = emptyList(),
                         attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
                         constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
-                        attachmentOverview = null, factoryRally = null,
+                        attachmentOverview = null, factoryRally = null, buildGates = emptyMap(), sitePaidCredits = null,
                         attachment = it.attachment?.takeIf { relation -> relation.parentUnitId in visibleIds },
                         submarine = it.submarine?.copy(surfaceIntent = null, verticalSpeed = null),
                         amphibiousJet = it.amphibiousJet?.copy(flyingIntent = null, verticalSpeed = null, canDive = null),

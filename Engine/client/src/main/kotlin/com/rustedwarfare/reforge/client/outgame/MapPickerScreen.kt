@@ -142,7 +142,7 @@ internal class MapPickerScreen(
             val theme = themeProvider.currentTheme()
             val white = skin.getRegion("white")
             OutGameDraw.fillRect(batch, white, x, y + height - 1f, width, 1f, theme.colors.line, parentAlpha)
-            val err = customTmxError
+            val err = customTmxError ?: MissionMapNotice.current()
             if (!err.isNullOrBlank()) {
                 val font = fontsProvider()?.small ?: fallbackFontProvider()
                 footerGlyph.setText(font, err)
@@ -507,7 +507,10 @@ internal class MapPickerScreen(
                     when (val loaded = PickerIo.load(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))) {
                         is com.rustedwarfare.reforge.core.content.ContentResult.Success ->
                             OutGameMapCatalog.entryFromCustomTmx(file, stem, loaded.value)
-                        is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> null
+                        is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> {
+                            if (MissionMapNotice.waveError(loaded.error)) MissionMapNotice.rejectedEntry = name
+                            null
+                        }
                     }
                 }
             }

@@ -16,6 +16,8 @@ internal object IniExpressionEvaluator {
         path: Path,
         target: MutableMap<String, MutableMap<String, String>>,
         origins: Map<Pair<String, String>, UnitSourceReader.Origin>,
+        parentsOnly: Boolean = false,
+        defer: ((ContentReadException) -> Unit)? = null,
     ) {
         var hasExpression = false
         outer@ for (sectionMap in target.values) {
@@ -80,16 +82,37 @@ internal object IniExpressionEvaluator {
                     return evaluated
                 }
 
+                fun binding(name: String): Pair<String, String> {
+                    val native = ContentPackReadSession.current()?.nativeMod == true
+                    if ('.' in name) {
+                        val source = name.substringBefore('.')
+                        return (if (native && source == "section") section else source) to name.substringAfter('.')
+                    }
+                    val symbol = "@define $name"
+                    if (target[section]?.containsKey(symbol) == true) return section to symbol
+                    if (native && target["@globals"]?.containsKey(symbol) == true) return "@globals" to symbol
+                    return section to name
+                }
+                if (inner.matches(Regex("[a-zA-Z_][a-zA-Z_0-9]*(?:[.][a-zA-Z_][a-zA-Z_0-9]*)?"))) {
+                    val (source, field) = binding(inner)
+                    val ref = resolveField(source, field, depth + 1)
+                    if (sb.length + ref.length > 65536) fail(section, key, inner, "Expanded value too long")
+                    sb.append(ref)
+                    idx = end + 1
+                    continue
+                }
                 val parser = ArithmeticParser(
                     expr = inner,
+                    saturated = {
+                        val session = ContentPackReadSession.current()
+                        if (session?.nativeMod != true) fail(section, key, inner, "Division by zero in expression '$inner'")
+                        val origin = origins[section to key] ?: UnitSourceReader.Origin(path, section, key)
+                        session.degrade(origin.path, origin.section ?: section, origin.field, 1, SATURATION_NOTE)
+                    },
                     onError = { msg -> fail(section, key, inner, msg) },
                     onResolveRef = { refToken ->
-                        val parts = refToken.split('.')
-                        val (refSection, refKey) = when (parts.size) {
-                            1 -> section to parts[0]
-                            2 -> parts[0] to parts[1]
-                            else -> fail(section, key, refToken, "Invalid property reference '$refToken'")
-                        }
+                        if (refToken.count { it == '.' } > 1) fail(section, key, refToken, "Invalid property reference '$refToken'")
+                        val (refSection, refKey) = binding(refToken)
                         if (target[refSection]?.containsKey(refKey) != true) {
                             fail(section, key, refToken, "Unknown property reference '$refToken'", ContentErrorCode.BAD_REFERENCE)
                         }
@@ -111,6 +134,10 @@ internal object IniExpressionEvaluator {
 
         val fieldKeys = target.entries.flatMap { (sec, map) -> map.keys.map { sec to it } }
         for ((sec, key) in fieldKeys) {
+            if (parentsOnly && key != "@copyFromSection") continue
+            if (ContentPackReadSession.current()?.nativeMod == true && (sec.startsWith("template_") ||
+                    sec == "@globals" || key.startsWith("@define ") || key.startsWith("descriptionAdd") ||
+                    key == "textAddUnitName")) continue
             val raw = target[sec]?.get(key) ?: continue
             if (raw.contains("\${") && (sec to key) !in resolved) {
                 resolving.clear()
@@ -119,6 +146,9 @@ internal object IniExpressionEvaluator {
                     val value = expandText(sec, key, raw, 0)
                     resolved[sec to key] = value
                     target.getValue(sec)[key] = value
+                } catch (failure: ContentReadException) {
+                    if (defer == null) throw failure
+                    defer(failure)
                 } finally {
                     resolving.clear()
                 }
@@ -146,6 +176,7 @@ internal object IniExpressionEvaluator {
 
     private class ArithmeticParser(
         private val expr: String,
+        private val saturated: () -> Unit,
         private val onError: (String) -> Nothing,
         private val onResolveRef: (String) -> Double,
     ) {
@@ -170,6 +201,7 @@ internal object IniExpressionEvaluator {
                     pos++
                     val right = parseTerm()
                     left = if (op == '+') left + right else left - right
+                    if (!left.isFinite()) onError("Non-finite arithmetic result")
                 } else {
                     break
                 }
@@ -189,14 +221,18 @@ internal object IniExpressionEvaluator {
                     left = when (op) {
                         '*' -> left * right
                         '/' -> {
-                            if (right == 0.0) onError("Division by zero in expression '$expr'")
-                            left / right
+                            if (right != 0.0) left / right else {
+                                if (!left.isFinite() || left == 0.0) onError("Indeterminate quotient in '$expr'")
+                                saturated()
+                                iniQuotient(left, right)
+                            }
                         }
                         else -> {
                             if (right == 0.0) onError("Modulo by zero in expression '$expr'")
                             left % right
                         }
                     }
+                    if (!left.isFinite()) onError("Non-finite arithmetic result")
                 } else {
                     break
                 }
@@ -251,6 +287,18 @@ internal object IniExpressionEvaluator {
                     pos++
                 }
                 val token = expr.substring(start, pos)
+                skipWhitespace()
+                if (ContentPackReadSession.current()?.nativeMod == true && pos < expr.length && expr[pos] == '(') {
+                    val value = parsePrimary()
+                    if (!value.isFinite()) onError("Non-finite function argument")
+                    return when (token) {
+                        "int" -> value.toInt().toDouble()
+                        "sin" -> StrictMath.sin(StrictMath.toRadians(value))
+                        "cos" -> StrictMath.cos(StrictMath.toRadians(value))
+                        "sqrt" -> StrictMath.sqrt(value)
+                        else -> onError("Unknown function $token")
+                    }
+                }
                 return onResolveRef(token)
             }
             onError("Unexpected character '${expr[pos]}' in expression '$expr'")
@@ -260,4 +308,16 @@ internal object IniExpressionEvaluator {
             while (pos < expr.length && expr[pos].isWhitespace()) pos++
         }
     }
+}
+
+internal const val MAX_FINITE_INI_VALUE = 1.0e9
+internal const val SATURATION_NOTE = "Nonzero division by zero saturates at +/-1000000000"
+
+internal class IndeterminateQuotient : IllegalArgumentException("Indeterminate quotient 0/0")
+
+internal fun iniQuotient(a: Double, b: Double): Double {
+    require(a.isFinite() && b.isFinite())
+    if (b != 0.0) return (a / b).also { require(it.isFinite()) }
+    if (a == 0.0) throw IndeterminateQuotient()
+    return if (a < 0) -MAX_FINITE_INI_VALUE else MAX_FINITE_INI_VALUE
 }

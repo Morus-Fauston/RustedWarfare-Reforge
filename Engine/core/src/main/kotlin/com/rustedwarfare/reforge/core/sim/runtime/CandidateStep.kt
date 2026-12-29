@@ -39,6 +39,9 @@ internal class BuildingCommit(
  */
 internal data class StepState(
     var slots: UnitSlots = UnitSlots(),
+    var modBus: ModEventActionBus? = null,
+    var customResources: Map<String, com.rustedwarfare.reforge.core.content.CustomResourceDefinition> = emptyMap(),
+    val customBalances: MutableMap<String, MutableMap<String, Double>> = sortedMapOf(),
     var units: MutableMap<String, MutableUnit> = linkedMapOf(),
     var projectiles: MutableList<MutableProjectile> = mutableListOf(),
     var temporaryVision: List<TemporaryVision> = emptyList(),
@@ -186,7 +189,16 @@ internal data class StepState(
     }
 
     fun rebuildSlots(players: List<Player>) {
+        val retained = slots.attached()
+        for (overlay in retained.values) overlay.invalidateStale(slots)
         slots.rebuild(units.values, players)
+        for ((id, overlay) in retained) {
+            val unit = units[id] ?: continue
+            if (unit.slotIndex >= 0) {
+                overlay.remap(slots, units)
+                slots.install(unit, overlay)
+            }
+        }
         for (i in 0 until activeBeamsBySource.size) {
             slots.setBeams(units[activeBeamsBySource.id(i)], activeBeamsBySource.item(i))
         }
@@ -233,6 +245,10 @@ internal data class StepState(
         val nextEpoch = forkEpoch + 1L
         val dst = recycleFrom ?: StepState()
         require(dst !== this && dst.canSafelyRecycle())
+        dst.modBus = modBus?.fork()
+        dst.customResources = customResources
+        dst.customBalances.clear()
+        if (customBalances.isNotEmpty()) for ((player, balances) in customBalances) dst.customBalances[player] = balances.toSortedMap()
         val mySubWorlds = subWorlds
         if (mySubWorlds != null) {
             SubWorldStateMount.syncMounted(this)
@@ -543,7 +559,10 @@ internal data class StepState(
         }
     }
 
-    fun validate(input: Scenario) = CandidateStepValidation.validate(this, input)
+    fun validate(input: Scenario) {
+        if (modBus == null) CandidateStepValidation.validate(this, input)
+        else validateInstanceLimits(input)
+    }
 
     companion object {
 

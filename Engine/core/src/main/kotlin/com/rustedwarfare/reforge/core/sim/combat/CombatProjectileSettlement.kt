@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.DeathExplosionProfile
 import com.rustedwarfare.reforge.core.content.DirectHitTargetKind
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -21,6 +22,25 @@ internal class CombatProjectileSettlement(
     private val runtime: StepRuntimeAccess,
     private val combat: CombatSimulation,
 ) {
+    private val extended = ProjectileMutatorAndPushSettlement(runtime, combat)
+
+    fun onCreate(shot: MutableProjectile) {
+        val effect = shot.damageModifiers.effects ?: return
+        val state = runtime.currentStepState
+        val flight = effect.flight
+        if (flight.nuclear) shot.nukeTagged = true
+        if (flight.course.visible) shot.alwaysVisibleInFog = true
+        if (flight.follow) shot.damageModifiers = shot.damageModifiers.copy(parentAnchor = state.units[shot.sourceUnitId]?.position)
+        if (flight.create.isEmpty()) return
+        val table = runtime.currentScenario?.unitDefinitions?.get(effect.ownerType)?.projectileTable ?: return
+        var spawned = 0
+        for (group in flight.create) repeat(group.count) {
+            if (state.projectiles.size >= 4096) return
+            if (spawned < group.maxSpawn && extended.split(shot,table.getValue(group.name),shot.position,group)) spawned++
+        }
+    }
+
+    private var splitBudget = 0
     private val areaTargetScratch = ArrayList<MutableUnit>(32)
     private var areaTargetScratchInUse: Boolean = false
     private val retargetCandidateScratch = ArrayList<MutableUnit>(16)
@@ -34,6 +54,7 @@ internal class CombatProjectileSettlement(
     }
 
     fun updateProjectiles(delta: Double, stepStartNextObjectId: Long) {
+        splitBudget = 4096
         val stepState = runtime.currentStepState
         val tempVision = stepState.temporaryVision
         if (tempVision.isNotEmpty() && delta != 0.0) {
@@ -133,8 +154,10 @@ internal class CombatProjectileSettlement(
         if (hit || expired) combat.retireProjectile(shot)
     }
 
-    private fun updateSingleProjectile(projectile: MutableProjectile, delta: Double, trackedTargets: LongObjectTable<MutableProjectile>?) {
+    private fun updateSingleProjectile(projectile: MutableProjectile, elapsed: Double, trackedTargets: LongObjectTable<MutableProjectile>?) {
         if (!projectile.alive) return
+        val delta = extended.travelTime(projectile, elapsed)
+        if (delta <= 0.0) return
         val scout = projectile.scoutPayload
         if (scout != null) {
             updateScoutPayload(projectile, scout, delta)
@@ -144,6 +167,11 @@ internal class CombatProjectileSettlement(
         if (course != null) {
             updateInterceptor(projectile, course, trackedTargets?.get(course.targetId), delta)
             return
+        }
+        val flight = projectile.damageModifiers.effects?.flight
+        if (flight != null) {
+            if (flight.follow) extended.follow(projectile)
+            if (flight.search || projectile.retargetOnDeath) extended.search(projectile, flight, delta)
         }
         if (projectile.beam) {
             val sourceUnit = runtime.currentStepState.units[projectile.sourceUnitId]?.takeIf { it.alive && !it.reclaimed && it.carriedBy == null }
@@ -155,20 +183,26 @@ internal class CombatProjectileSettlement(
                 return
             }
             sourceUnit?.let { source ->
+                // A firing action may already have replaced the hull. Keep the saved muzzle
+                // while its mount is absent, including during a temporary conversion.
+                val profile = source.definition.combat ?: return@let
                 val name = projectile.sourceWeaponName
-                val assembly = source.definition.combat?.weaponAssembly
-                val slot = if (name != null && assembly != null) assembly.byName[name] else null
-                projectile.position = if (slot != null && assembly != null) {
-                    NamedWeaponRuntime.muzzleSlot(source, assembly, slot, checkNotNull(source.namedWeaponSlots)[slot.index])
+                val assembly = profile.weaponAssembly
+                val slot = name?.let { assembly.byName[it] }
+                projectile.position = if (name != null) {
+                    if (slot == null) return@let
+                    val gun = source.namedWeaponSlots?.getOrNull(slot.index) ?: return@let
+                    NamedWeaponRuntime.muzzleSlot(source, assembly, slot, gun)
                 } else {
-                    OrdinaryWeapon.muzzle(source, checkNotNull(source.combat), checkNotNull(source.definition.combat))
+                    OrdinaryWeapon.muzzle(source, source.combat ?: return@let, profile)
                 }
-                projectile.height = source.height
+                projectile.height = source.launchHeight(slot?.definition)
             }
             targetUnit?.let { target ->
-                val radius = target.definition.radius.toFloat() * .4f
-                val x = GroundMath.sin((360f * projectile.scatter + projectile.age) % 360f) * radius
-                val y = GroundMath.sin((360f * projectile.scatter + projectile.age * 1.5f) % 360f) * radius
+                val radius = target.definition.radius.toFloat() * (flight?.sweepRadius ?: .4f) + (flight?.sweepOffset ?: 0f)
+                val phase = projectile.age * (flight?.sweepSpeed ?: 1f)
+                val x = GroundMath.sin((360f * projectile.scatter + phase) % 360f) * radius
+                val y = GroundMath.sin((360f * projectile.scatter + phase * 1.5f) % 360f) * radius
                 projectile.offset = Position(x.toDouble(), y.toDouble())
                 projectile.beamSegment = BeamSegment(
                     Position(target.position.x + x, target.position.y + y),
@@ -191,7 +225,7 @@ internal class CombatProjectileSettlement(
             return
         }
         if (projectile.missile != null && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetMissile(projectile)
-        if (projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
+        if (flight == null && projectile.retargetOnDeath && runtime.currentStepState.projectileTarget(projectile)?.alive == false) retargetOrdinaryMissile(projectile)
         val target = runtime.currentStepState.projectileTarget(projectile)
         val nuclearTarget = projectile.nuclearTarget
         if (target == null && projectile.ground == null && nuclearTarget == null) {
@@ -227,12 +261,16 @@ internal class CombatProjectileSettlement(
                 updateDeathExplosion(projectile, delta)
                 return
             }
-            if (projectile.ground != null) applyAreaDamage(projectile)
+            val allowed = target == null || extended.permits(projectile, target)
+            if (flight != null) impact(projectile, true, target)
+            if (flight == null && projectile.ground != null) applyAreaDamage(projectile)
             val killerOwner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId
-            val appliedDamage = if (projectile.ground == null) {
-                applyDamage(checkNotNull(target), projectile.damage, projectile.damageModifiers, killerOwner)
+            val appliedDamage = if (projectile.ground == null && allowed) {
+                val amount = extended.modify(projectile, checkNotNull(target), projectile.damage, false, projectile.position)
+                applyDamage(target, amount, projectile.damageModifiers, killerOwner, projectile.sourceUnitId)
             } else null
-            if (projectile.splash != null) applyOrdinarySplash(projectile)
+            if (flight != null) resolveSplash(projectile, target)
+            else if (projectile.splash != null) applyOrdinarySplash(projectile)
             if (projectile.hitSound != null) {
                 combat.emitWorldSound(projectile.hitSound, projectile.position)
             } else if (projectile.appearance == ProjectileAppearance.BOMBER_BOMB) {
@@ -245,61 +283,103 @@ internal class CombatProjectileSettlement(
                 if (projectile.remainingLife == 0.0) spawnExpiryPayload(projectile)
             }
         } else if (projectile.remainingLife == 0.0) {
-            runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(projectile))
-            combat.retireProjectile(projectile)
-            spawnExpiryPayload(projectile)
+            expire(projectile)
         } else if (projectile.intercepted) {
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("intercepted", projectileObservation(projectile))
             combat.retireProjectile(projectile)
         }
     }
 
+    private fun expire(projectile: MutableProjectile) {
+        val flight = projectile.damageModifiers.effects?.flight
+        val detonate = flight?.detonate == true && !projectile.intercepted
+        if (detonate) {
+            impact(projectile, true, null, true)
+            resolveSplash(projectile, null, expiry = true)
+        }
+        runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation(
+            if (detonate) "impact" else "expired", projectileObservation(projectile))
+        combat.retireProjectile(projectile)
+        spawnExpiryPayload(projectile)
+    }
+
     private fun spawnExpiryPayload(parent: MutableProjectile) {
+        if (parent.damageModifiers.effects != null) impact(parent, false, null)
         val profile = parent.endOfLife ?: return
         if (parent.intercepted || parent.sourceUnitId !in runtime.currentStepState.units) return
-        val id = runtime.allocateObjectId()
-        val child = MutableProjectile(
-            id,
-            parent.sourceUnitId,
-            parent.targetUnitId,
-            parent.position,
-            parent.heading,
-            profile.life,
-            Position(0.0, 0.0),
-            0f,
-            profile.speed,
-            profile.directDamage,
-            parent.height,
-            deflectionHealth = profile.deflectionHealth,
-            nonDeflectable = profile.nonDeflectable,
-            sourceWeaponName = parent.sourceWeaponName,
-            acceleration = profile.acceleration,
-            splash = profile.splash,
-            damageModifiers = profile.damageModifiers,
-            appearance = ProjectileAppearance.fromDescriptor(profile.appearance, parent.appearance),
-            sourceOwnerId = parent.sourceOwnerId,
-            steering = profile.steering,
-            hitSound = profile.hitSound,
-            derivedOnExpiry = true,
-        )
-        combat.registerProjectile(child)
-        runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(child))
+        extended.split(parent,profile,parent.position,null)
+    }
+
+    private fun resolveSplash(shot: MutableProjectile, target: MutableUnit?, expiry: Boolean = false) {
+        val ground = shot.ground
+        val shape = ground?.profile
+        val damage = shape?.areaDamage ?: shot.splash?.damage ?: return
+        val radius = shape?.areaRadius ?: checkNotNull(shot.splash).radius
+        val center = when {
+            !expiry && shape?.resolveAtSnapshot == true -> Position(ground.x.toDouble(), ground.y.toDouble())
+            target != null && shot.instant -> target.position
+            else -> shot.position
+        }
+        val owner = shot.sourceOwnerId ?: runtime.currentStepState.units[shot.sourceUnitId]?.ownerPlayerId
+        extended.splash(shot, center, if (shot.instant && target != null) target.height else shot.height, damage, radius) { unit, amount ->
+            applyDamage(unit, extended.modify(shot, unit, amount, true, center), shot.damageModifiers, owner, shot.sourceUnitId)
+        }
+    }
+
+    private fun impact(parent: MutableProjectile, hit: Boolean, target: MutableUnit?, expiry: Boolean = false) {
+        val effects = parent.damageModifiers.effects ?: return
+        if (parent.intercepted) return
+        val state = runtime.currentStepState
+        val source = state.units[parent.sourceUnitId] ?: return
+        val input = runtime.currentScenario ?: return
+        val pos = when {
+            expiry -> parent.position
+            parent.ground?.profile?.resolveAtSnapshot == true -> checkNotNull(parent.ground).let { Position(it.x.toDouble(), it.y.toDouble()) }
+            parent.instant && target != null && parent.ground == null -> target.position
+            else -> parent.position
+        }
+        if (hit && !expiry) extended.deliver(parent, source, target, pos, effects)
+        if (hit && effects.reveal && input.players.any { it.playerId == source.ownerPlayerId })
+            state.temporaryVision = state.temporaryVision + TemporaryVision(source.ownerPlayerId, pos)
+        if (hit && effects.teleport && source.alive && source.attachment == null && source.carriedBy == null &&
+            Transport.containsPosition(source, input.map, pos) && PlayableZoneRuntime.isPositionPlayable(pos, input.map)) {
+            CustomUnitActions.BlinkEffect.executeTeleport(state, source, pos, input.map)
+        }
+        if (hit) extended.spawnUnits(source,pos,parent.heading,effects)
+        val table = input.unitDefinitions.getValue(effects.ownerType).projectileTable
+        var spawned = 0
+        for (batch in if (expiry) effects.explode else if (hit) effects.hit + effects.explode else effects.expiry) {
+            val profile = table.getValue(batch.name)
+            repeat(batch.count) {
+                if (splitBudget-- <= 0) return
+                if (spawned < batch.maxSpawn && extended.split(parent,profile,pos,batch)) spawned++
+            }
+        }
     }
 
     private fun updateInterceptor(shot: MutableProjectile, course: InterceptionCourse, target: MutableProjectile?, delta: Double) {
         val track = target?.let { course.copy(position = it.position, height = it.height.toFloat()) } ?: course
         shot.interception = track
-        val hit = BallisticFlight.move(shot, track.position, track.height, delta)
+        val hit = if (course.custom) TaggedInterception.advanceRound(shot,track,delta)
+            else BallisticFlight.move(shot, track.position, track.height, delta)
         shot.age += delta.toFloat()
         if (hit) {
-            if (target != null && ProjectileInterception.isInFlight(target) && combat.retireProjectile(target)) {
-                target.intercepted = true
+            if (target != null && (course.custom || ProjectileInterception.isInFlight(target)) && combat.retireProjectile(target)) {
+                if (course.custom && shot.damageModifiers.effects?.flight?.course?.expireIntercepted == true) {
+                    target.remainingLife = 0.0
+                    expire(target)
+                } else target.intercepted = true
                 runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation(
                     "intercepted",
                     projectileObservation(target),
                     interceptorUnitId = shot.sourceUnitId,
                 )
-                runtime.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-intercept", target.position, .8f)
+                if (!course.custom) runtime.currentStepState.pendingSoundTriggers += SoundTriggerObservation("reforge:events/nuke-intercept", target.position, .8f)
+            }
+            if (course.custom) {
+                runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("impact",projectileObservation(shot))
+                combat.retireProjectile(shot)
+                return
             }
             // The impact call can apply its own expanding area before removal. It has no later area ticks.
             val remaining = maxOf(0f, 75f - delta.toFloat())
@@ -309,7 +389,7 @@ internal class CombatProjectileSettlement(
                 0f,
                 100f,
                 60f,
-                60f * (1f - remaining / 75f),
+                60f * (1f - remaining / 75f), shot.sourceUnitId,
             )
             runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("impact", projectileObservation(shot))
             combat.retireProjectile(shot)
@@ -322,6 +402,7 @@ internal class CombatProjectileSettlement(
     private fun revealNuclearFog(projectile: MutableProjectile) {
         val ownerId = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId ?: return
         projectile.revealFogPending = false
+        if (runtime.currentScenario?.players?.none { it.playerId == ownerId } != false) return
         runtime.currentStepState.temporaryVision = runtime.currentStepState.temporaryVision +
             TemporaryVision(ownerId, projectile.position)
     }
@@ -373,7 +454,7 @@ internal class CombatProjectileSettlement(
                 if (distance > area.radius) continue
                 area.recordHit(target)
                 val falloff = minOf(1f, ((1f - distance / area.profile.radius).toDouble() + .1).toFloat())
-                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId)
+                applyDamage(target, (area.profile.damage * falloff).toDouble(), killerPlayerId = sourceOwnerId, sourceId = projectile.sourceUnitId)
             }
         } finally {
             if (reuseScratch) {
@@ -538,8 +619,8 @@ internal class CombatProjectileSettlement(
                 val squared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
                 val distance = GroundMath.sqrt(squared)
                 if (distance > profile.radius) continue
-                val falloff = minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
-                applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner)
+                val falloff = if (profile.radius == 0f) 1f else minOf(1f, ((1f - distance / profile.radius).toDouble() + .1).toFloat())
+                applyDamage(target, (profile.damage * falloff).toDouble(), projectile.damageModifiers, killerPlayerId = owner, sourceId = projectile.sourceUnitId)
             }
         } finally {
             if (reuseScratch) {
@@ -555,10 +636,11 @@ internal class CombatProjectileSettlement(
         val center = if (profile.resolveAtSnapshot) Position(ground.x.toDouble(), ground.y.toDouble()) else projectile.position
         val height = if (profile.resolveAtSnapshot) ground.height else projectile.height.toFloat()
         val owner = projectile.sourceOwnerId ?: runtime.currentStepState.units[projectile.sourceUnitId]?.ownerPlayerId ?: return
-        applyGroundArea(owner, center, height, profile.areaDamage, profile.areaRadius, profile.areaRadius)
+        applyGroundArea(owner, center, height, profile.areaDamage, profile.areaRadius, profile.areaRadius, projectile.sourceUnitId, projectile.damageModifiers)
     }
 
-    private fun applyGroundArea(owner: String, center: Position, height: Float, damage: Float, radius: Float, currentRadius: Float) {
+    private fun applyGroundArea(owner: String, center: Position, height: Float, damage: Float, radius: Float, currentRadius: Float, sourceId: String? = null,
+                                modifiers: ProjectileDamageModifiers = ProjectileDamageModifiers()) {
         val players = checkNotNull(runtime.currentScenario).players
         val teams = combat.teamsByPlayer(players)
         val team = teams[owner]
@@ -596,8 +678,8 @@ internal class CombatProjectileSettlement(
                 val distanceSquared = GroundMath.square(x, y, target.position.x.toFloat(), target.position.y.toFloat())
                 val distance = GroundMath.sqrt(distanceSquared)
                 if (distance > currentRadius) continue
-                val falloff = minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
-                applyDamage(target, (damage * falloff).toDouble(), killerPlayerId = owner)
+                val falloff = if (radius == 0f) 1f else minOf(1f, ((1f - distance / radius).toDouble() + .1).toFloat())
+                applyDamage(target, (damage * falloff).toDouble(), modifiers, killerPlayerId = owner, sourceId = sourceId)
             }
         } finally {
             if (reuseScratch) {
@@ -613,14 +695,26 @@ internal class CombatProjectileSettlement(
         damage: Double,
         modifiers: ProjectileDamageModifiers = ProjectileDamageModifiers(),
         killerPlayerId: String? = null,
+        sourceId: String? = null,
     ): Double {
         if (!target.alive || target.deathPending || target.health == null || target.exhibitionPedestal) return 0.0
+        val rules = target.definition.rules
+        if (rules?.immune == true || runtime.currentStepState.slots.overlay(target)?.invulnerable == true) return 0.0
+        if (rules != null && rules.attackers.isNotEmpty()) {
+            val source = sourceId?.let(runtime.currentStepState.units::get) ?: return 0.0
+            if (rules.attackers.none { runtime.currentStepState.slots.hasTag(source, it) }) return 0.0
+        }
         val currentMap = runtime.currentScenario?.map
         if (currentMap != null && PlayableZoneRuntime.isUnitDormant(target, runtime.currentStepState.units, currentMap)) return 0.0
+        if (damage < 0 && modifiers.effects != null) return extended.heal(target,damage)
         require(damage.isFinite() && damage >= 0.0) { "Damage must remain finite and nonnegative" }
         val attachment = target.attachment
-        val incoming = if (attachment != null) {
+        val policy = attachment?.slot?.policy
+        if (policy != null && !policy.attackable) return 0.0
+        val incoming = if (attachment != null && (policy == null || policy.redirect)) {
             val parent = runtime.currentStepState.units[attachment.parentId]?.takeIf { it.alive && !it.reclaimed } ?: return 0.0
+            if (policy != null && !policy.shieldOnly) return applyDamage(parent, damage, modifiers, killerPlayerId, sourceId)
+            if (runtime.currentStepState.slots.overlay(parent)?.invulnerable == true) return 0.0
             val remainder = damageAfterShield(parent, damage, modifiers)
             if (target.definition.attachmentModule?.empty == true) return 0.0
             remainder
@@ -630,18 +724,25 @@ internal class CombatProjectileSettlement(
             target.definition.directHitTargetKind == DirectHitTargetKind.NATIVE_BUILDING
         ) modifiers.building else 1.0
         val armor = target.definition.durability?.armor
-        val armoredDamage = if (armor != null && armor.reduction > 0.0 && targetDamage > armor.minimumDamage)
-            maxOf(armor.minimumDamage, targetDamage - armor.reduction) else targetDamage
+        val reduction = runtime.currentStepState.slots.overlay(target)?.stats?.armour ?: armor?.reduction ?: 0.0
+        val minimum = armor?.minimumDamage ?: 1.0
+        val armoredDamage = if (reduction > modifiers.piercing && targetDamage > minimum)
+            maxOf(minimum, targetDamage - (reduction - modifiers.piercing)) else targetDamage
         val constructionDamage = if (target.constructionProgress < 1f) armoredDamage * 1.75 else armoredDamage
         require(constructionDamage.isFinite()) { "Construction damage must remain finite" }
         val applied = target.definition.durability?.maxDamagePerHit?.let { minOf(constructionDamage, it) } ?: constructionDamage
-        val rawAfter = maxOf(0.0, before - damageAfterShield(target, applied, modifiers))
+        val rawAfter = maxOf(0.0, before - damageAfterShield(target, applied, modifiers) * (modifiers.effects?.flight?.course?.hull ?: 1.0))
         val after = if (target.immortalTarget) {
             maxOf(maxOf(1.0, checkNotNull(target.definition.maximumHealth) * 0.35), rawAfter)
         } else {
             rawAfter
         }
-        target.health = after
+        target.health = if (rules?.immortal == true && after == 0.0) Double.MIN_VALUE else after
+        runtime.currentStepState.modBus?.let { bus ->
+            val source = sourceId?.let(runtime.currentStepState.units::get)
+            bus.damaged(runtime.currentStepState,target,source,modifiers.effects?.tags.orEmpty())
+            if (!target.alive && source != null) bus.killed(runtime.currentStepState.slots, source, target)
+        }
         if (after < before) target.sandboxPreservesPositiveAttachmentHealth = false
         runtime.currentStepState.pendingEvents += Event("unit-damaged", target.unitId)
         if (killerPlayerId != null && com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(target.ownerPlayerId)) {
@@ -656,20 +757,22 @@ internal class CombatProjectileSettlement(
                 )
             }
         }
-        if (!target.alive && attachment == null) processDeath(target, killerPlayerId)
+        if (!target.alive && (attachment == null || policy != null)) processDeath(target, killerPlayerId, sourceId)
         return before - after
     }
 
-    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null): Double =
-        applyDamage(target, amount, killerPlayerId = sourceOwnerId)
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null, piercing: Double = 0.0, sourceId: String? = null): Double =
+        applyDamage(target, amount, ProjectileDamageModifiers(piercing = piercing), killerPlayerId = sourceOwnerId, sourceId = sourceId)
 
     private fun damageAfterShield(target: MutableUnit, applied: Double, modifiers: ProjectileDamageModifiers): Double =
         UnitShield.damage(target, applied, modifiers) { runtime.currentStepState.pendingEvents += Event("shield-damaged", target.unitId) }
 
-    fun processDeath(target: MutableUnit, killerPlayerId: String? = null) {
+    fun processDeath(target: MutableUnit, killerPlayerId: String? = null, sourceId: String? = null) {
         target.factoryExitPhasing = false
         val stepState = runtime.currentStepState
-        stepState.slots.release(target)
+        target.definition.rules?.deathTurret?.let { combat.fireAtPoint(target, it, null, target.position) }
+        stepState.returnResources(target)
+        if (stepState.modBus?.deferRelease(target, sourceId?.let(stepState.units::get)) != true) stepState.slots.release(target)
         val scriptBus = stepState.dynamicRules.currentScriptBusStateOrNull()
         if (scriptBus != null) {
             scriptBus.forgetUnitHealth(target.objectId)
@@ -688,8 +791,11 @@ internal class CombatProjectileSettlement(
             if (target.ordnance.queue.isNotEmpty()) runtime.currentStepState.pendingEvents += Event("unit-action-refunded", target.unitId)
             runtime.currentStepState.productionLedger = NuclearOrdnance.discard(target, checkNotNull(runtime.currentStepState.productionLedger))
         }
+        if (target.definition.attachmentLayout?.generic == true)
+            UnitAttachments.detachOnDeath(stepState, target) { processDeath(it, killerPlayerId) }
         val cargoIds = target.transportState?.passengerIds
-        Transport.onDeath(target, runtime.currentStepState.units, checkNotNull(runtime.currentScenario).map, deferCargo = NautilusMotion.slowDeath(target))
+        Transport.onDeath(target, runtime.currentStepState.units, checkNotNull(runtime.currentScenario).map, deferCargo = NautilusMotion.slowDeath(target),
+            world = runtime.currentStepState, input = runtime.currentScenario)
         runtime.currentStepState.spatialIndex.remove(target.unitId)
         for (cid in target.attachmentIds.values) runtime.currentStepState.spatialIndex.remove(cid)
         if (cargoIds != null) {
@@ -756,7 +862,7 @@ internal class CombatProjectileSettlement(
         combat.emitWorldSound(target.definition.deathSound, target.position)
         runtime.currentStepState.pendingEvents += Event("unit-died", target.unitId)
         target.definition.deathExplosion?.takeIf {
-            target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(runtime.currentScenario).nukesEnabled)
+            target.definition.rules?.explode != false && target.constructionProgress >= 1f && (!it.nuclear || checkNotNull(runtime.currentScenario).nukesEnabled)
         }?.let { profile ->
             val id = runtime.allocateObjectId()
             val explosion = MutableProjectile(

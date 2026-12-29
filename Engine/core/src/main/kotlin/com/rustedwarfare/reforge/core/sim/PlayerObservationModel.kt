@@ -27,6 +27,8 @@ data class CoreConstructionPreview(
     val position: Position,
     val state: ConstructionPreviewState,
     val cells: List<Pair<Int, Int>>,
+    val message: String? = null,
+    val messageZh: String? = null,
 )
 
 /**
@@ -363,6 +365,15 @@ data class CohortMissionSummary(
     val isFormationDeployment: Boolean = false,
 )
 
+data class CustomResourceObservation(
+    val name: String,
+    val label: String,
+    val color: Int,
+    val amount: Double,
+    val roundDown: Boolean,
+    val prefix: String,
+)
+
 class PlayerObservation internal constructor(
     val sampleId: String,
     val worldId: String,
@@ -400,6 +411,7 @@ class PlayerObservation internal constructor(
     forbiddenBuildTypes: Set<String> = emptySet(),
     worldTexts: List<WorldTextObservation> = emptyList(),
     screenTexts: List<ScreenTextObservation> = emptyList(),
+    customResources: List<CustomResourceObservation> = emptyList(),
 ) {
     val tileDeltas: List<TileCellDeltaObservation> =
         if (tileDeltas.isEmpty()) emptyList() else immutable(tileDeltas)
@@ -413,6 +425,7 @@ class PlayerObservation internal constructor(
         if (forbiddenBuildTypes.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(forbiddenBuildTypes))
     val worldTexts: List<WorldTextObservation> =
         if (worldTexts.isEmpty()) emptyList() else immutable(worldTexts)
+    val customResources = if (customResources.isEmpty()) emptyList() else immutable(customResources)
     val screenTexts: List<ScreenTextObservation> =
         if (screenTexts.isEmpty()) emptyList() else immutable(screenTexts)
     val weapons: List<VisibleUnitWeapon> = immutable(weapons)
@@ -736,11 +749,13 @@ class PlayerObservation internal constructor(
                 blocked = true
             }
         }
+        val denial = PlacementRuleEvaluator.preview(this, unitDefinitions, definition, position)
         return CoreConstructionPreview(
+            message = denial?.message, messageZh = denial?.messageZh,
             typeId = typeId,
             position = position,
             state = when {
-                blocked -> ConstructionPreviewState.BLOCKED
+                blocked || denial != null -> ConstructionPreviewState.BLOCKED
                 unknown -> ConstructionPreviewState.UNEXPLORED
                 else -> ConstructionPreviewState.CLEAR
             },

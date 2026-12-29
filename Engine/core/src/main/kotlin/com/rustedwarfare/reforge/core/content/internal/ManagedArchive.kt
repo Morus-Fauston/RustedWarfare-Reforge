@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.core.content
 
 import java.io.RandomAccessFile
+import java.util.zip.Inflater
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -14,6 +15,9 @@ import java.util.zip.ZipInputStream
 object ManagedArchive {
     const val DEFAULT_PACK_MAX_ENTRIES: Int = 4096
     const val DEFAULT_PACK_MAX_BYTES: Long = 128L * 1024 * 1024
+    const val MOD_MAX_ENTRIES = 16384
+    const val MOD_MAX_BYTES = 512L * 1024 * 1024
+    private fun isMod(path: Path) = path.fileName.toString().endsWith(".rwmod", ignoreCase = true)
     const val MAP_PACKAGE_MAX_ENTRIES: Int = 2048
     const val MAP_PACKAGE_MAX_BYTES: Long = 64L * 1024 * 1024
 
@@ -31,14 +35,21 @@ object ManagedArchive {
     fun extract(
         archive: Path,
         stage: Path,
-        maxEntries: Int = DEFAULT_PACK_MAX_ENTRIES,
-        maxBytes: Long = DEFAULT_PACK_MAX_BYTES,
+        maxEntries: Int = if (isMod(archive)) MOD_MAX_ENTRIES else DEFAULT_PACK_MAX_ENTRIES,
+        maxBytes: Long = if (isMod(archive)) MOD_MAX_BYTES else DEFAULT_PACK_MAX_BYTES,
         manifestNames: List<String> = PACK_MANIFEST_NAMES,
     ): Path {
         require(manifestNames.isNotEmpty() && manifestNames.all { it.isNotBlank() && '/' !in it && '\\' !in it })
         require(Files.isDirectory(stage, NOFOLLOW_LINKS) && stage.toRealPath() == stage)
         require(Files.newDirectoryStream(stage).use { !it.iterator().hasNext() })
-        val records = RandomAccessFile(archive.toFile(), "r").use { directory(it, maxEntries, maxBytes) }
+        if (isMod(archive) && manifestNames == PACK_MANIFEST_NAMES) {
+            return RandomAccessFile(archive.toFile(), "r").use { file ->
+                extractMod(file, stage, directory(file, minOf(MOD_MAX_ENTRIES, maxEntries), minOf(MOD_MAX_BYTES, maxBytes), true))
+            }
+        }
+        val records = RandomAccessFile(archive.toFile(), "r").use {
+            directory(it, minOf(maxEntries, DEFAULT_PACK_MAX_ENTRIES), minOf(maxBytes, DEFAULT_PACK_MAX_BYTES))
+        }
         val root = records.map { it.name.substringBefore('/') }.distinct().singleOrNull()
         val base = if (root != null && records.all { '/' in it.name }) stage.resolve(root) else stage
         val buffer = ByteArray(32768)
@@ -73,9 +84,63 @@ object ManagedArchive {
             .also { require(Files.isRegularFile(it, NOFOLLOW_LINKS)) }
     }
 
+    private fun extractMod(file: RandomAccessFile, stage: Path, records: List<Record>): Path {
+        val input = ByteArray(32768)
+        val output = ByteArray(32768)
+        var budget = MOD_MAX_BYTES
+        for (record in records) {
+            val path = stage.resolve(record.name).normalize()
+            require(path.startsWith(stage) && path != stage)
+            val directory = record.name.endsWith('/')
+            val parent = Files.createDirectories(if (directory) path else path.parent)
+            require(parent.toRealPath() == parent)
+            file.seek(record.dataOffset)
+            (if (directory) null else Files.newOutputStream(path, CREATE_NEW)).use { target ->
+                var left = record.size
+                val inflater = if (record.method == 8) Inflater(true) else null
+                var unread = record.compressed
+                try {
+                    while (inflater?.finished() == false || unread > 0) {
+                        check(!Thread.currentThread().isInterrupted)
+                        var n = 0
+                        if (inflater == null || inflater.needsInput()) {
+                            require(unread > 0) { "Truncated deflate stream" }
+                            n = minOf(input.size.toLong(), unread).toInt()
+                            file.readFully(input, 0, n)
+                            unread -= n
+                            inflater?.setInput(input, 0, n)
+                        }
+                        val count = try {
+                            inflater?.inflate(output) ?: n
+                        } catch (bad: java.util.zip.DataFormatException) {
+                            throw IllegalArgumentException("Invalid compressed data in ${record.name}", bad)
+                        }
+                        require(count > 0 || inflater != null && (inflater.finished() || inflater.needsInput()))
+                        left -= count
+                        budget -= count
+                        require(left >= 0 && budget >= 0) { "Expanded size exceeds declaration for ${record.name}" }
+                        if (count > 0) requireNotNull(target).write(if (inflater == null) input else output, 0, count)
+                        if (inflater?.finished() == true) {
+                            require(unread == 0L && inflater.remaining == 0)
+                            break
+                        }
+                    }
+                    require(left == 0L) { "Incomplete data in ${record.name}" }
+                } finally {
+                    inflater?.end()
+                }
+            }
+        }
+        val wrapper = records.map { it.name.substringBefore('/') }.distinct().singleOrNull()
+        val root = if (wrapper != null && records.all { '/' in it.name }) stage.resolve(wrapper) else stage
+        val manifests = (PACK_MANIFEST_NAMES + "mod-info.txt").map(root::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
+        if (manifests.isEmpty() && records.any { it.name.endsWith(".ini", true) }) return root
+        return manifests.single().also { require(Files.isRegularFile(it, NOFOLLOW_LINKS)) }
+    }
+
     private data class Record(
         val name: String, val flags: Int, val method: Int, val crc: Long,
-        val compressed: Long, val size: Long, val offset: Long,
+        var compressed: Long, val size: Long, val offset: Long, var dataOffset: Long = 0,
     )
 
     private fun RandomAccessFile.readAt(offset: Long, count: Int): ByteBuffer {
@@ -87,7 +152,7 @@ object ManagedArchive {
     private fun ByteBuffer.u32(i: Int) = getInt(i).toLong() and 0xffffffffL
 
     // ZipInputStream alone accepts archives truncated before the central directory.
-    private fun directory(file: RandomAccessFile, limit: Int, bytes: Long): List<Record> {
+    private fun directory(file: RandomAccessFile, limit: Int, bytes: Long, mod: Boolean = false): List<Record> {
         val tailSize = minOf(file.length(), 65557L).toInt()
         val start = file.length() - tailSize
         val tail = file.readAt(start, tailSize)
@@ -104,12 +169,14 @@ object ManagedArchive {
             require(header.getInt(0) == 0x02014b50 && header.u16(34) == 0)
             val length = header.u16(28)
             require(length in 1..768)
-            val name = Charsets.UTF_8.newDecoder().decode(file.readAt(pos + 46, length)).toString()
+            val raw = Charsets.UTF_8.newDecoder().decode(file.readAt(pos + 46, length)).toString()
+            val pseudo = mod && header.u32(24) > 0 && raw.endsWith('/')
+            val name = if (pseudo) raw.dropLast(1).also { require(!it.endsWith('/')) } else raw
             val parts = name.removeSuffix("/").split('/')
             require(parts.size <= 24 && seen.add(parts.joinToString("/").lowercase()))
             parts.forEach(::checkName)
             val mode = header.u16(40) and 0xf000
-            require(mode == 0 || mode == if (name.endsWith('/')) 0x4000 else 0x8000)
+            require(mode == 0 || (pseudo && mode == 0x4000) || mode == if (name.endsWith('/')) 0x4000 else 0x8000)
             val flags = header.u16(8)
             require(flags and 0x080e.inv() == 0 && header.u16(10) in listOf(0, 8))
             remaining -= header.u32(24)
@@ -120,9 +187,34 @@ object ManagedArchive {
         require(pos == start + end && entries.first().offset == 0L)
         for ((index, record) in entries.withIndex()) {
             val local = file.readAt(record.offset, 30)
-            require(local.getInt(0) == 0x04034b50 && local.u16(6) == record.flags && local.u16(8) == record.method)
             val next = entries.getOrNull(index + 1)?.offset ?: central
-            val dataEnd = record.offset + 30 + local.u16(26) + local.u16(28) + record.compressed
+            if (mod && local.array().all { it == 0.toByte() }) {
+                // Recover only an unambiguous contiguous extent. Names and the quota come from the central directory.
+                val descriptor = when {
+                    record.flags and 8 == 0 -> 0L
+                    next >= 16 && file.readAt(next - 16, 4).int == 0x08074b50 -> 16L
+                    else -> 12L
+                }
+                record.dataOffset = next - descriptor - record.compressed
+                val headerSize = record.dataOffset - record.offset
+                require(headerSize in 30L..(30L + 768 + 65535) &&
+                    file.readAt(record.offset, headerSize.toInt()).array().all { it == 0.toByte() }) {
+                    "Ambiguous erased header for ${record.name}"
+                }
+                continue
+            }
+            require(local.getInt(0) == 0x04034b50 && local.u16(6) == record.flags)
+            require(local.u16(8) == record.method || (mod && local.u16(8) == 0))
+            if (mod) {
+                require(local.u16(26) in 1..768)
+                val localName = Charsets.UTF_8.newDecoder().decode(file.readAt(record.offset + 30, local.u16(26))).toString()
+                require(localName == record.name || (record.size > 0 && localName == record.name + "/"))
+            }
+            record.dataOffset = record.offset + 30 + local.u16(26) + local.u16(28)
+            if (mod && record.name.endsWith('/') && record.size == 0L && record.method == 0 &&
+                record.compressed == 2L && record.dataOffset == next && record.flags and 8 == 0
+            ) record.compressed = 0L
+            val dataEnd = record.dataOffset + record.compressed
             if (record.flags and 8 == 0) {
                 require(next == dataEnd)
             } else {

@@ -65,7 +65,7 @@ data class NamedWeaponDefinition(val name: String, val projectileName: String,
     val interception: ProjectileInterceptionProfile? = null,
     val condition: WeaponCondition? = null,
     val landCondition: WeaponCondition? = null,
-    val chargeEffectImagePath: Path? = null)
+    val chargeEffectImagePath: Path? = null, val firing: FireRules? = null)
 
 enum class WeaponCondition { NOT_FLYING, OVER_WATER, SOURCE_FLAG_ZERO_CLEAR, SUBMERGED, NOT_SUBMERGED }
 
@@ -82,10 +82,11 @@ data class ArmAttachment(
     val hidden: Boolean = false,
 )
 
-data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRange: Float, val minimumHeight: Float) {
+data class ProjectileInterceptionProfile(val landingRange: Float, val trackingRange: Float, val minimumHeight: Float,
+                                         val tags: Set<String> = emptySet()) {
     internal fun isValid(): Boolean =
-        listOf(landingRange, trackingRange).all { it > 0f && (it * it).isFinite() } &&
-            minimumHeight.isFinite() && minimumHeight >= 0f
+        listOf(landingRange, trackingRange).all { (it > 0f || it == 0f && tags.isNotEmpty()) && (it * it).isFinite() } &&
+            minimumHeight.isFinite() && (minimumHeight >= 0f || tags.isNotEmpty())
 }
 
 /** Semantic target role tag for optional unit combat annotations (`ai_targetRole`). */
@@ -199,12 +200,16 @@ data class SoundPitchRange(val min: Float = 1f, val max: Float = 1f) {
     }
 }
 
-/** Open data-driven world sound event reference; never an audio filename or client UI sound. */
+data class NativeSoundFile(val identity: ContentSourceIdentity, val channels: Int, val rate: Int, val frames: Int)
+data class NativeSoundCandidate(val file: NativeSoundFile?, val event: String?, val volume: Float)
+
+/** Only eventId travels through the simulation and replay. Samples stay in local content. */
 data class FireSoundProfile(
     val eventId: String,
     val volume: Float,
     val pitch: Float = 1f,
     val pitchRange: SoundPitchRange = SoundPitchRange(pitch, pitch),
+    val nativeChoices: List<NativeSoundCandidate> = emptyList(),
 ) {
     init {
         require(eventId.isNotBlank()) { "Sound eventId must not be blank" }
@@ -242,7 +247,7 @@ data class ProjectileVisualDescriptor(
 data class TurretMount(val localX: Double = 0.0, val localY: Double = 0.0)
 data class WeaponRecoil(val offset: Double = -2.0, val outTime: Double = 4.0, val returnTime: Double = 7.0)
 data class IdleSweepProfile(val angle: Double, val delay: Float, val speedFactor: Float,
-    val randomDelayExclusive: Int, val onlyWhenStationary: Boolean = false)
+    val randomDelayExclusive: Int, val onlyWhenStationary: Boolean = false, val randomAngle: Double = 0.0)
 
 data class ProjectileProfile(val directDamage: Double, val life: Double, val speed: Double,
     val instant: Boolean = false, val nonDeflectable: Boolean = false, val deflectionHealth: Float = 1f,
@@ -279,7 +284,20 @@ internal fun ProjectileProfile.isTerminalExpiryPayload(): Boolean =
 
 /** Shield expenditure and damage deflection are separate native projectile properties. */
 data class ProjectileDamageModifiers(val shieldDamage: Double = 1.0, val shieldDeflection: Double = 1.0,
-    val building: Double = 1.0)
+    val building: Double = 1.0, val piercing: Double = 0.0,
+    val effects: ImpactEffects? = null, val depth: Int = 0,
+    val parentAnchor: com.rustedwarfare.reforge.core.sim.Position? = null)
+
+data class SplitShot(val name: String, val count: Int, val limit: Int = 4, val chance: Double = 1.0,
+    val x: Double = 0.0, val y: Double = 0.0, val right: Double = 0.0, val forward: Double = 0.0,
+    val height: Double = 0.0, val dir: Double = 0.0,
+    val randomX: Double = 0.0, val randomY: Double = 0.0, val randomDir: Double = 0.0,
+    val maxSpawn: Int = Int.MAX_VALUE)
+class ImpactSpawns internal constructor(internal val units: List<ModSpawn>)
+data class ImpactEffects(val ownerType: String, val name: String, val tags: Set<String>,
+    val hit: List<SplitShot>, val explode: List<SplitShot>, val expiry: List<SplitShot>,
+    val teleport: Boolean, val reveal: Boolean, val flight: FlightRules = FlightRules(),
+    val unload: Int = 0, val convert: Boolean = false, val spawns: ImpactSpawns? = null)
 
 /** A verticalSpeed of -1 uses the current custom projectile speed. */
 data class CustomBallisticProfile(val delayMoveHeight: Float, val apex: Float, val verticalSpeed: Float = -1f)

@@ -400,7 +400,7 @@ internal object UnitSceneProjector {
         for (i in 0 until units.size) {
             val unit = units[i]
             val definition = resources.units.getValue(unit.typeId)
-            if (!definition.isDrawn(unit)) continue
+            if (unit.attachment?.visible == false || !definition.isDrawn(unit)) continue
             if (cullContext != null) {
                 val anchorUnit = unit.attachment?.let { unitsById[it.parentUnitId] } ?: unit
                 val anchorDef = if (anchorUnit === unit) definition else resources.units.getValue(anchorUnit.typeId)
@@ -482,6 +482,10 @@ internal object UnitSceneProjector {
                 }
                 if (mech?.drawShadow == true) {
                     list.add(ProjectedShadow(mech.shadowX, mech.shadowY, mech.rotation))
+                }
+                if (list.isEmpty() && definition.visuals?.autoShadow == true && unit.alive) {
+                    val offset = (projection.scale * 3).toFloat()
+                    list.add(ProjectedShadow(bodyX + offset, bodyY - offset, bodyRotation))
                 }
                 list
             } else emptyList()
@@ -713,7 +717,7 @@ internal object UnitSceneProjector {
                 val forward = Math.toRadians(pose.turretHeading)
                 val side = Math.toRadians(pose.turretHeading + 90.0)
                 val px = pose.pivot.x + sin(forward) * image.offsetY + sin(side) * image.offsetX
-                val py = pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX - verticalShift
+                val py = pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX - verticalShift - image.height
                 result.add(
                     ProjectedTurret(
                         weaponName = name,
@@ -769,7 +773,7 @@ internal object UnitSceneProjector {
                     weaponName = weaponState.weaponName,
                     effectPath = path,
                     x = projection.x(weaponState.muzzle.x),
-                    y = projection.y(weaponState.muzzle.y - verticalShift),
+                    y = projection.y(weaponState.muzzle.y - verticalShift - weaponApp.height - weaponApp.barrelHeight),
                     rotation = -weaponState.turretHeading.toFloat(),
                     imageScale = weaponApp.imageScale,
                     glowScale = 0.35f + 0.65f * frac,

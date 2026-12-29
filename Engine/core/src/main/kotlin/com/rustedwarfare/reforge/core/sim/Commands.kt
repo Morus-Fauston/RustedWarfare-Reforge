@@ -670,3 +670,6 @@ private fun SimulationContext.buildImplicitCohortGroup(
     val midpoint = Position(canonicalSumX / sortedIds.size, canonicalSumY / sortedIds.size)
     return requestFormationGroupMove(actor, slots, midpoint, cohortEscort)
 }
+
+internal fun Action.requiresMobileActor() = this is MoveAction || this is AttackMoveAction ||
+    this is PatrolAction || this is RallyWaitAction || this is GuardAction || this is HoldPositionAction

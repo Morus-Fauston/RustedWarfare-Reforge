@@ -314,7 +314,7 @@ internal class SelectionController(
     }
 
     private fun isIdleBuilder(unit: UnitObservation): Boolean {
-        if (!host.isControllable(unit) || !unit.alive || unit.carriedBy != null || unit.attachment != null) return false
+        if (!host.isControllable(unit) || !unit.alive || unit.carriedBy != null || unit.attachment?.selectable == false || host.scenario.unitDefinitions[unit.typeId]?.movement?.unselectable == true) return false
         if (unit.constructionProgress < 1f || host.isBuilding(unit.typeId)) return false
         val def = host.scenario.unitDefinitions[unit.typeId] ?: return false
         if (def.builder == null) return false
@@ -434,10 +434,10 @@ internal class SelectionController(
         if (!host.isOpen) return null
         val focusOwner = if (host.isAllAiSpectator) host.spectatorViewPlayerId else host.localPlayerId
         val ownAlive = host.observation.units.filter {
-            it.alive && (focusOwner == null || it.ownerPlayerId == focusOwner) && it.carriedBy == null && it.attachment == null
+            it.alive && (focusOwner == null || it.ownerPlayerId == focusOwner) && it.carriedBy == null && it.attachment?.selectable != false && host.scenario.unitDefinitions[it.typeId]?.movement?.unselectable != true
         }.ifEmpty {
             if (host.isAllAiSpectator) {
-                host.observation.units.filter { it.alive && it.carriedBy == null && it.attachment == null }
+                host.observation.units.filter { it.alive && it.carriedBy == null && it.attachment?.selectable != false && host.scenario.unitDefinitions[it.typeId]?.movement?.unselectable != true }
             } else {
                 emptyList()
             }
@@ -521,7 +521,8 @@ internal class SelectionController(
         val top = minOf(start.y, end.y)
         val bottom = maxOf(start.y, end.y)
         val candidates = host.observation.units.filter {
-            (host.isControllable(it) || (host.isAllAiSpectator && it.alive && it.carriedBy == null && it.attachment == null)) &&
+            (host.isControllable(it) || host.isAllAiSpectator) && it.alive && it.carriedBy == null &&
+                it.canPickMount(true) && host.scenario.unitDefinitions[it.typeId]?.movement?.unselectable != true &&
                 it.displayedBodyPosition().let { center -> center.x in left..right && center.y in top..bottom }
         }
         val mobile = candidates.filter {
@@ -565,7 +566,7 @@ internal class SelectionController(
         val singleSelected = selectedIds.singleOrNull()
         if (singleSelected != null && hitId == singleSelected) return null
         val candidate = host.frame.unitsById[hitId]?.takeIf {
-            it.alive && it.carriedBy == null && it.attachment == null
+            it.alive && it.carriedBy == null && it.attachment?.selectable != false && host.scenario.unitDefinitions[it.typeId]?.movement?.unselectable != true
         } ?: return null
         return candidate.unitId.takeIf { host.isAlliedPlayer(candidate.ownerPlayerId) }
     }
@@ -582,7 +583,7 @@ internal class SelectionController(
         minWorldRadius: Double = 0.0,
     ): String? = host.observation.units.asSequence()
         .filter { unit ->
-            unit.alive && host.scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
+            unit.alive && (if (selectionOnly) !host.scenario.unitDefinitions.getValue(unit.typeId).movement.unselectable else !host.scenario.unitDefinitions.getValue(unit.typeId).movement.untargetable) && unit.canPickMount(selectionOnly) && host.scenario.unitDefinitions.getValue(unit.typeId).attachmentModule
                 ?.let { !selectionOnly && !it.empty } != false && eligible(unit)
         }
         .map { unit ->
@@ -616,3 +617,6 @@ internal class SelectionController(
         host.updateFeedback(selectedId?.let { "Selected $it" } ?: "No selection", rejected = false)
     }
 }
+
+internal fun UnitObservation.canPickMount(selectionOnly: Boolean) =
+    attachment?.let { (if (selectionOnly) it.selectable else it.attackable) && !it.empty } ?: true

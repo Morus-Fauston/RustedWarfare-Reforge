@@ -43,7 +43,10 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val movSec = sections["movement"]
         val moveTypeName = movSec?.get("movementType") ?: if (isAttachmentModule) "OVER_CLIFF_WATER" else "NONE"
-        val movementType = MovementType.entries.singleOrNull { it.name == moveTypeName }
+        val movementType = MovementType.entries.singleOrNull {
+            it.name.equals(moveTypeName, ignoreCase = reader.native) ||
+                reader.native && it == MovementType.NONE && moveTypeName.equals("BUILDING", true)
+        }
             ?: reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "movement", "movementType", moveTypeName, "Unknown movementType")
         val reversePct = if (movSec?.containsKey("reverseSpeedPercentage") == true) {
             reader.number("movement", "reverseSpeedPercentage").also {
@@ -79,7 +82,11 @@ internal object CoreUnitMotionAndBuildingReader {
         }
         val afterburnTrailImage = reader.resolveImage("graphics", "afterburn_trail_image", optional = true)
 
-        val moveSpeed = reader.number("movement", "moveSpeed", 0.0)
+        val independent = reader.optionalBoolean("movement", "moveIgnoringBody", false)
+        val speed = reader.number("movement", "moveSpeed", 0.0,
+            signed = reader.native && movementType == MovementType.AIR && independent)
+        val moveSpeed = kotlin.math.abs(speed)
+        if (speed < 0.0) reader.visualFallback("movement","moveSpeed","Signed independent flight uses reverse thrust")
         val landWhenStationary = when (val rawLand = movSec?.get("landOnGround")) {
             null, "false" -> false
             "true", "onlyIdle" -> true
@@ -88,10 +95,10 @@ internal object CoreUnitMotionAndBuildingReader {
         val slowDeathFall = reader.optionalBoolean("movement", "slowDeathFall", false)
         val flightProfile = if (movementType == MovementType.AIR && amphibiousJet == null) {
             FlightProfile(
-                targetHeight = reader.number("movement", "targetHeight", 30.0),
+                targetHeight = reader.number("movement", "targetHeight", 30.0,signed = reader.native),
                 heightDrift = reader.number("movement", "targetHeightDrift", 0.0),
                 heightChangeRate = reader.number("movement", "heightChangeRate", -1.0, signed = true),
-                startingHeightOffset = reader.number("movement", "startingHeightOffset", 0.0),
+                startingHeightOffset = reader.number("movement", "startingHeightOffset", 0.0, signed = reader.native),
                 landWhenStationary = landWhenStationary,
                 slowDeathFall = slowDeathFall,
             )
@@ -122,7 +129,7 @@ internal object CoreUnitMotionAndBuildingReader {
         } else null
         val hoverProfile = if (movementType == MovementType.HOVER && !isNautilusTransport) {
             val hTarget = if (movSec?.containsKey("hoverHeight") == true) reader.number("movement", "hoverHeight", 4.0)
-            else reader.number("movement", "targetHeight", 4.0)
+            else reader.number("movement", "targetHeight", 4.0,signed = reader.native)
             val hDrift = if (movSec?.containsKey("hoverDrift") == true) reader.number("movement", "hoverDrift", 1.5)
             else reader.number("movement", "targetHeightDrift", 1.5)
             HoverProfile(
@@ -132,7 +139,9 @@ internal object CoreUnitMotionAndBuildingReader {
                 heightChangeRate = reader.number("movement", "hoverPeriod", 0.1),
             )
         } else null
-        val maxTurnSpeed = reader.number("movement", "maxTurnSpeed", 0.0)
+        val turn = reader.number("movement", "maxTurnSpeed", 0.0, signed = reader.native && moveSpeed == 0.0)
+        if (turn < 0.0) reader.visualFallback("movement","maxTurnSpeed","Negative stationary turn limit locks the body")
+        val maxTurnSpeed = maxOf(0.0,turn)
         val waterLandSpeed = if (movSec?.containsKey("waterMoveSpeed") == true || movSec?.containsKey("waterTurnSpeed") == true) {
             WaterLandSpeedProfile(
                 waterMoveSpeed = reader.number("movement", "waterMoveSpeed", moveSpeed, positive = true),
@@ -151,10 +160,11 @@ internal object CoreUnitMotionAndBuildingReader {
             moveDecelerationSpeed = reader.number("movement", "moveDecelerationSpeed", 0.0),
             maxTurnSpeed = maxTurnSpeed,
             turnAcceleration = reader.number("movement", "turnAcceleration", 0.0),
-            slidingMode = reader.optionalBoolean("movement", "moveSlidingMode", false),
+            slidingMode = reader.optionalBoolean("movement", "moveSlidingMode", false) || speed < 0.0,
+            reverseThrust = speed < 0.0,
             ignoringBody = reader.optionalBoolean("movement", "moveIgnoringBody", false),
             reverseSpeedPercentage = reversePct,
-            slidingDirection = reader.integer("movement", "moveSlidingDir", 0).takeIf { movSec?.containsKey("moveSlidingDir") == true } ?: -1,
+            slidingDirection = if (reader.native && movSec?.get("moveSlidingDir") == "-1") -1 else reader.integer("movement", "moveSlidingDir", 0).takeIf { movSec?.containsKey("moveSlidingDir") == true } ?: -1,
             flight = flightProfile,
             hover = hoverProfile,
             waterLandSpeed = waterLandSpeed,
@@ -174,6 +184,18 @@ internal object CoreUnitMotionAndBuildingReader {
         return ParsedMovement(movementType, movement, amphibiousJet, afterburn, afterburnTrailImage, wantsSubmersible, groundHeight)
     }
 
+    private fun inheritedCenter(reader: CoreUnitSectionReader, footprint: BuildingFootprint): FootprintAnchor? {
+        if (!reader.native) return null
+        val row = reader.sections["core"] ?: return null
+        val name = row["name"] ?: return null
+        if (row["overrideAndReplace"]?.split(',')?.none { it.trim() == name } != false) return null
+        val session = ContentPackReadSession.current() ?: return null
+        val original = session.enabledCore[name]?.building ?: return null
+        if (original.footprint != footprint || original.anchor != FootprintAnchor(10f,10f)) return null
+        session.noteTranslation("core","overrideAndReplace","Retained the centered core footprint anchor for this replacement")
+        return original.anchor
+    }
+
     fun readBuilding(reader: CoreUnitSectionReader, isBuilding: Boolean): BuildingProfile? {
         if (!isBuilding) return null
         val sections = reader.sections
@@ -186,11 +208,21 @@ internal object CoreUnitMotionAndBuildingReader {
             val (l, t, r, b) = parts.map { checkNotNull(it) }
             return BuildingFootprint(l, t, r, b)
         }
-        val fp = footprint("footprint", BuildingFootprint(0, 0, 0, 0))
-        val placementFp = footprint("constructionFootprint", fp)
+        val fp = footprint("footprint", BuildingFootprint(0, 0, 0, 0)).let {
+            if (reader.native && (it.left > it.right || it.top > it.bottom)) {
+                reader.visualFallback("core","footprint","Empty footprint reserves the anchor tile")
+                BuildingFootprint(0,0,0,0)
+            } else it
+        }
+        val placementFp = footprint("constructionFootprint", fp).let {
+            if (reader.native && (it.left > it.right || it.top > it.bottom)) {
+                reader.visualFallback("core","constructionFootprint","Empty placement rectangle uses physical footprint")
+                fp
+            } else it
+        }
         val ax = sections["core"]?.get("buildingToFootprintOffsetX")?.toFloatOrNull()
         val ay = sections["core"]?.get("buildingToFootprintOffsetY")?.toFloatOrNull()
-        val anchor = if (ax != null || ay != null) FootprintAnchor(ax ?: 0f, ay ?: 0f) else null
+        val anchor = if (ax != null || ay != null) FootprintAnchor(ax ?: 0f, ay ?: 0f) else inheritedCenter(reader,fp)
         val foundation = sections["core"]?.get("foundationMovementType")?.trim()?.takeIf { it.isNotEmpty() }?.let { rawFoundation ->
             MovementType.entries.singleOrNull { it.name == rawFoundation }
                 ?: reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE, "core", "foundationMovementType", rawFoundation, "Unknown foundationMovementType")
@@ -211,18 +243,32 @@ internal object CoreUnitMotionAndBuildingReader {
         movementType: MovementType,
         weaponSections: List<String>,
         combat: CombatProfile?,
+        options: Map<String, BuildOption> = emptyMap(),
     ): ParsedProductionAndBuilder {
         val sections = reader.sections
+        val core = sections["core"].orEmpty()
+        val reach = core["nanoRange"]?.let { reader.number("core","nanoRange",positive = !reader.native) }
+        val declared = reader.optionalBoolean("core", "isBuilder", false)
+        val nano = reach != null && reach > 0
+        val repair = reader.native && listOf("canRepairBuildings","canRepairUnits","canReclaimResources","autoRepair")
+            .any { reader.optionalBoolean("core",it,false) }
+        val commands = if (reader.native) nativeCommands else emptySet()
+        val factory = isBuilding && (reader.native || !declared && !nano)
+        val buildings = ContentPackReadSession.current()?.buildingTypes.orEmpty()
+        val extraProduction = options.values.filter {
+            factory && !it.nano && it.id !in commands && it.id !in buildings
+        }.map { it.id }
+        val extraConstruction = options.keys - extraProduction.toSet() - commands
         val producedIds = sections["core"]?.get("productionUnits")
             ?.split(',')
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
-            .orEmpty()
+            .orEmpty() + extraProduction
         val constructIds = (sections["core"]?.get("constructionTypes") ?: sections["canBuild_chassis"]?.get("constructionTypes"))
             ?.split(',')
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
-            .orEmpty()
+            .orEmpty() + extraConstruction
         val production = if (producedIds.isNotEmpty()) {
             val defaultExit = if (isBuilding) {
                 if (movementType == MovementType.WATER) FactoryExitProfile.NATIVE_SEA else FactoryExitProfile.NATIVE_LAND
@@ -243,7 +289,10 @@ internal object CoreUnitMotionAndBuildingReader {
             ?.map(String::trim)
             ?.filter { it.isNotEmpty() }
             ?.toSet()
-            .orEmpty()
+            .orEmpty() + options.values.filter { it.nano }.map { it.id } +
+            extraConstruction.filter { reader.native && it !in buildings } +
+            if ("constructionTypes" in sections["canBuild_chassis"].orEmpty() &&
+                reader.optionalBoolean("canBuild_chassis", "forceNano", false)) constructIds else emptyList()
         for (nanoId in nanoConstructIds) {
             if (nanoId !in constructIds) {
                 reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", "nanoConstructionTypes", nanoId, "Forced nano target must also appear in constructionTypes")
@@ -254,15 +303,15 @@ internal object CoreUnitMotionAndBuildingReader {
         if (mainNanoTurret != null && mainNanoTurret !in combat?.namedWeapons?.byName.orEmpty()) {
             reader.invalid(ContentErrorCode.BAD_REFERENCE, "core", "mainNanoTurret", mainNanoTurret, "Unknown mainNanoTurret weapon '$mainNanoTurret'")
         }
-        val isBuilder = reader.optionalBoolean("core", "isBuilder", false) || sections["core"]?.containsKey("nanoRange") == true || constructIds.isNotEmpty()
+        val isBuilder = declared || nano || repair || constructIds.isNotEmpty() || options.keys.any { it in commands && it != "setRally" }
         val builder = if (isBuilder) {
             BuilderProfile(
                 buildingTypeIds = constructIds,
-                range = reader.number("core", "nanoRange", 85.0, positive = true).toFloat(),
+                range = (reach ?: 85.0).toFloat(),
                 preparation = reader.number("core", "builderPreparation", 30.0).toFloat(),
                 decay = reader.number("core", "builderDecay", 1.3).toFloat(),
                 repairRate = reader.number("core", "nanoRepairSpeed", 0.2).toFloat(),
-                buildSpeedMultiplier = reader.number("core", "nanoBuildSpeed", 1.0, positive = true).toFloat(),
+                buildSpeedMultiplier = reader.number("core", "nanoBuildSpeed", 1.0, positive = !reader.native).toFloat(),
                 mainNanoTurret = mainNanoTurret,
                 nanoConstructionTypes = nanoConstructIds,
                 independentNanoTurnSpeed = sections["core"]?.get("nanoTurnSpeed")?.let { reader.number("core", "nanoTurnSpeed", positive = true).toFloat() },
@@ -276,16 +325,41 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val attachmentSections = sections.keys.filter { it.startsWith("attachment_") }
         if (attachmentSections.isEmpty()) return null
-        val slots = attachmentSections.map { sec ->
+        val generic = ContentPackReadSession.current()?.nativeMod == true ||
+            "image_slotUi" !in sections["graphics"].orEmpty() || attachmentSections.any { sec ->
+                sections.getValue(sec).keys.any { it in setOf("keepAliveWhenParentDies", "canBeAttackedAndDamaged",
+                    "rotateWithParent", "resetRotationWhenNotAttacking", "prioritizeParentsMainTarget",
+                    "addTransportedUnits", "isDrawLayerOnBottom") }
+            }
+        if (generic && attachmentSections.size > 256)
+            reader.invalid(ContentErrorCode.BAD_REFERENCE,attachmentSections[256],"slotNumber",reason="Too many slots")
+        val slots = attachmentSections.mapIndexed { index, sec ->
             val rawNum = if (sections[sec]?.containsKey("slotNumber") == true) {
                 reader.integer(sec, "slotNumber", positive = true)
-            } else {
+            } else if (generic) index + 1 else {
                 sec.removePrefix("attachment_slot").removePrefix("attachment_").toIntOrNull()
                     ?: reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "slotNumber", sec, "Expected numeric attachment slot identifier")
             }
             if (rawNum <= 0) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "slotNumber", rawNum.toString(), "Expected positive slot number")
-            val initialTypeId = reader.required(sec, "onCreateSpawnUnitOf")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(initialTypeId)) {
+            val requested = if (generic) ModCombatReader.policy(reader, sec) else null
+            val initial = sections.getValue(sec)["onCreateSpawnUnitOf"]?.takeUnless { reader.native && it.isBlank() }
+            val spawn = if (reader.native && generic && initial != null && !initial.equals("NONE",true)) {
+                try { ModActionContentReader.mount(initial,reader.symbols,true) }
+                catch (bad: IllegalArgumentException) {
+                    reader.invalid(ContentErrorCode.BAD_REFERENCE,sec,"onCreateSpawnUnitOf",initial,bad.message ?: "Invalid initial attachment")
+                }
+            } else null
+            val policy = if (requested?.transported == true && initial != null) {
+                if (!reader.native) reader.invalid(ContentErrorCode.IDENTITY_CONFLICT,sec,"onCreateSpawnUnitOf",reason="Cargo slot already occupied")
+                if (initial.equals("NONE",true)) requested else requested.copy(transported=false,fillVacancy=true)
+            } else requested
+            val initialTypeId = when {
+                policy?.transported == true -> "cargo"
+                spawn != null -> spawn.type
+                reader.native && initial == null -> "NONE"
+                else -> reader.required(sec, "onCreateSpawnUnitOf")
+            }
+            if (!ContentPatterns.unitId(initialTypeId,reader.native)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "onCreateSpawnUnitOf", initialTypeId, "Expected a valid attachment unit ID")
             }
             AttachmentSlotDefinition(
@@ -293,7 +367,8 @@ internal object CoreUnitMotionAndBuildingReader {
                 x = reader.number(sec, "x", 0.0, signed = true),
                 y = reader.number(sec, "y", 0.0, signed = true),
                 idleHeading = reader.number(sec, "idleDir", 0.0, signed = true),
-                initialTypeId = initialTypeId,
+                initialTypeId = initialTypeId, policy = if (spawn == null) policy else
+                    policy?.copy(hostile=spawn.hostile, grants=spawn.resources),
             )
         }.sortedBy { it.number }
         val slotNumbers = slots.map { it.number }.toSet()
@@ -315,8 +390,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 y = reader.number(sec, "attachmentY", signed = true),
             )
         }
-        val slotUiImage = reader.resolveImage("graphics", "image_slotUi")
-            ?: reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, "graphics", "image_slotUi", reason = "Attachment layout requires graphics.image_slotUi")
+        val slotUiImage = reader.resolveImage("graphics", "image_slotUi", optional = generic)
         return AttachmentLayout(slots, slotUiImage, offsetActions)
     }
 
@@ -338,7 +412,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 if (!sec.startsWith("action_") || vals["setBuilt"] != "0") return@mapNotNull null
                 val target = vals["convertTo"]?.takeIf { it.isNotBlank() }
                     ?: reader.invalid(ContentErrorCode.MISSING_REQUIRED_FIELD, sec, "convertTo", reason = "Attachment install action requires convertTo")
-                if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+                if (!ContentPatterns.unitId(target)) {
                     reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid attachment target ID")
                 }
                 val cost = vals["price"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -347,10 +421,11 @@ internal object CoreUnitMotionAndBuildingReader {
             }
             return AttachmentModuleProfile(empty = true, installs = installs)
         }
-        val selfBuildRate = reader.number("core", "selfBuildRate", 0.0).toFloat()
+        val selfBuildRate = if (reader.native && reader.sections["core"]?.get("selfBuildRate")?.endsWith('s') == true)
+            reader.parseBuildRate("core","selfBuildRate") else reader.number("core", "selfBuildRate", 0.0).toFloat()
         val cancel = sections["action_cancel"]?.let { vals ->
             val target = reader.required("action_cancel", "convertTo")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "action_cancel", "convertTo", target, "Expected a valid cancel target ID")
             }
             val refund = vals["refundCredits"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -360,7 +435,7 @@ internal object CoreUnitMotionAndBuildingReader {
         }
         val reclaim = sections["action_reclaim"]?.let { vals ->
             val target = reader.required("action_reclaim", "convertTo")
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, "action_reclaim", "convertTo", target, "Expected a valid reclaim target ID")
             }
             val refund = vals["refundCredits"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -372,7 +447,7 @@ internal object CoreUnitMotionAndBuildingReader {
             if (!sec.startsWith("action_") || sec == "action_cancel" || sec == "action_reclaim") return@mapNotNull null
             if (vals["setBuilt"] == "0") return@mapNotNull null
             val target = vals["convertTo"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+            if (!ContentPatterns.unitId(target)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid module upgrade target ID")
             }
             val cost = vals["price"]?.toLongOrNull()?.takeIf { it >= 0L }
@@ -392,7 +467,7 @@ internal object CoreUnitMotionAndBuildingReader {
                 }
                 autoTrigger == "if self.completed" && !vals["convertTo"].isNullOrBlank() -> {
                     val target = vals.getValue("convertTo").trim()
-                    if (!ContentPatterns.UNIT_ID_REGEX.matches(target)) {
+                    if (!ContentPatterns.unitId(target)) {
                         reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", target, "Expected a valid completion target ID")
                     }
                     AttachmentAutomaticAction.ConvertWhenBuilt(target)
@@ -422,7 +497,7 @@ internal object CoreUnitMotionAndBuildingReader {
             val duration = reader.integer(sec, "blinkDuration", ModularSpiderUtilityForms.BLINK_DURATION, positive = true)
             BlinkProfile(range, duration, cooldown)
         }
-        val moduleInterception = weaponSections.firstNotNullOfOrNull { w ->
+        val moduleInterception = if (reader.native) null else weaponSections.firstNotNullOfOrNull { w ->
             val vals = sections[w] ?: return@firstNotNullOfOrNull null
             if (!vals.containsKey("interceptProjectiles_withTags") && !vals.containsKey("interceptProjectiles_andUnderDistance")) {
                 return@firstNotNullOfOrNull null
@@ -459,7 +534,7 @@ internal object CoreUnitMotionAndBuildingReader {
         val sections = reader.sections
         val upgradeActions = sections.keys.filter { it.startsWith("action_") }.mapNotNull { sec ->
             val targetId = sections[sec]?.get("convertTo")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!ContentPatterns.UNIT_ID_REGEX.matches(targetId)) {
+            if (!ContentPatterns.unitId(targetId)) {
                 reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", targetId, "Expected a valid upgrade target identity")
             }
             val key = sec.removePrefix("action_")
@@ -523,7 +598,7 @@ internal object CoreUnitMotionAndBuildingReader {
                     isActiveExpr == "if self.isOverwater"
                 when {
                     convertTo != null -> {
-                        if (!ContentPatterns.UNIT_ID_REGEX.matches(convertTo)) {
+                        if (!ContentPatterns.unitId(convertTo)) {
                             reader.invalid(ContentErrorCode.MALFORMED_SYNTAX, sec, "convertTo", convertTo, "Expected a valid conversion target identity")
                         }
                         if (actionPrice != 0L) {
@@ -612,8 +687,14 @@ internal object CoreUnitMotionAndBuildingReader {
         var firstLegImage: Path? = reader.resolveImage("core", "image_leg", optional = true)
         var firstFootImage: Path? = reader.resolveImage("core", "image_foot", optional = true)
         val legs = legSections.map { sec ->
-            val legImg = reader.resolveImage(sec, "image_leg", optional = firstLegImage != null) ?: checkNotNull(firstLegImage)
-            val footImg = reader.resolveImage(sec, "image_foot", optional = firstFootImage != null) ?: checkNotNull(firstFootImage)
+            fun sprite(key: String, first: Path?): Path {
+                val image = reader.resolveImage(sec,key,optional = reader.native || first != null)
+                if (image != null) return image
+                if (first != null && (!reader.native || key !in sections.getValue(sec))) return first
+                return checkNotNull(SharedProceduralSprites.resolve("SHARED:blank.png"))
+            }
+            val legImg = sprite("image_leg",firstLegImage)
+            val footImg = sprite("image_foot",firstFootImage)
             if (firstLegImage == null) firstLegImage = legImg
             if (firstFootImage == null) firstFootImage = footImg
             val warmRaw = sections[sec]?.get("moveWarmUp")
@@ -707,7 +788,10 @@ internal object CoreUnitMotionAndBuildingReader {
                 drawDirOffset = armNumber("drawDirOffset", 0.0),
                 spinRate = armNumber("spinRate", 0.0),
                 drawUnderUnits = armBoolean("drawUnderUnits", false),
-                hidden = armBoolean("hidden", false),
+                hidden = if (reader.native && merged["hidden"]?.startsWith("if ",true) == true) {
+                    ContentPackReadSession.current()?.noteTranslation(sec,"hidden","Dynamic limb opacity is unavailable")
+                    false
+                } else armBoolean("hidden", false),
             )
         }
         val distinctArmImages = arms.mapNotNull { it.imagePath }.distinct()
@@ -732,17 +816,56 @@ internal object CoreUnitMotionAndBuildingReader {
         val maintenance = when {
             explicitMaintenance != null -> explicitMaintenance
             isRepairBayAbility -> MaintenanceProfile.NATIVE_REPAIR_BAY
-            builder != null && !isBuilding && (hasMaintenanceFlags || constructIds.isEmpty()) -> MaintenanceProfile.AUTHORED
+            builder != null && (!isBuilding || reader.native && hasMaintenanceFlags) && (hasMaintenanceFlags || constructIds.isEmpty()) -> MaintenanceProfile.AUTHORED
             else -> null
+        }
+        val repairKeys = setOf("nanoRangeForRepair","nanoRangeForRepairIsMelee","canRepairUnitsOnlyWithTags")
+        val reclaimKeys = setOf("nanoRangeForReclaim","nanoRangeForReclaimIsMelee","canReclaimUnitsOnlyWithTags","nanoReclaimSpeed")
+        fun range(key: String) = coreSec?.get(key)?.takeUnless { it == "-1" }?.let { raw ->
+            if (reader.native && reader.optionalBoolean("core",key+"IsMelee",false) && raw.toIntOrNull() != null)
+                raw.toInt().toDouble()
+            else reader.integer("core",key).toDouble()
+        }
+        fun tags(key: String) = coreSec?.get(key)?.lowercase()?.split(',')?.map(String::trim)?.toSet()?.also { values ->
+            if ("" in values) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX,"core",key,reason="Empty maintenance tag")
+        }.orEmpty()
+        for (key in coreSec.orEmpty().keys) {
+            if (key !in repairKeys && key !in reclaimKeys) continue
+            if (maintenance == null && reader.native && builder != null && key == "nanoRangeForRepairIsMelee") {
+                reader.optionalBoolean("core",key,false)
+                reader.visualFallback("core",key,"Repair proximity is inactive on a construction-only unit")
+                continue
+            }
+            if (maintenance != MaintenanceProfile.AUTHORED)
+                reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,coreSec?.get(key),"Missing maintenance capability")
         }
         val authoredMaintenance = if (maintenance == MaintenanceProfile.AUTHORED) {
             AuthoredMaintenance(
                 canRepairUnits = reader.optionalBoolean("core", "canRepairUnits", constructIds.isEmpty()),
                 canRepairBuildings = reader.optionalBoolean("core", "canRepairBuildings", true),
                 canReclaim = reader.optionalBoolean("core", "canReclaimResources", constructIds.isNotEmpty()),
-                autoRepair = reader.optionalBoolean("core", "autoRepair", constructIds.isEmpty()),
+                autoRepair = reader.optionalBoolean("core", "autoRepair", constructIds.isEmpty() &&
+                    (!reader.native || reader.optionalBoolean("core","canRepairBuildings",true) ||
+                        reader.optionalBoolean("core","canRepairUnits",true))),
+                repairRange = range("nanoRangeForRepair"), reclaimRange = range("nanoRangeForReclaim"),
+                nearRepair = reader.optionalBoolean("core","nanoRangeForRepairIsMelee",false),
+                nearReclaim = reader.optionalBoolean("core","nanoRangeForReclaimIsMelee",false),
+                reclaimRate = coreSec?.get("nanoReclaimSpeed")?.let {
+                    reader.number("core","nanoReclaimSpeed").toFloat().also { rate ->
+                        if (!rate.isFinite()) reader.invalid(ContentErrorCode.MALFORMED_SYNTAX,"core","nanoReclaimSpeed",
+                            reason = "Invalid reclaim speed")
+                    }
+                },
+                repairTags = tags("canRepairUnitsOnlyWithTags"), reclaimTags = tags("canReclaimUnitsOnlyWithTags"),
             )
         } else null
+        if (authoredMaintenance != null) for (key in coreSec.orEmpty().keys) {
+            if (key in repairKeys && !authoredMaintenance.canRepairUnits && !authoredMaintenance.canRepairBuildings ||
+                key in reclaimKeys && !authoredMaintenance.canReclaim)
+                if (reader.native && key in setOf("nanoRangeForReclaimIsMelee","nanoRangeForReclaim"))
+                    reader.visualFallback("core",key,"Reclaim proximity is inactive while reclaim is disabled")
+                else reader.invalid(ContentErrorCode.UNSUPPORTED_FEATURE,"core",key,coreSec?.get(key),"Disabled maintenance capability")
+        }
         return ParsedMaintenance(maintenance, authoredMaintenance)
     }
 }

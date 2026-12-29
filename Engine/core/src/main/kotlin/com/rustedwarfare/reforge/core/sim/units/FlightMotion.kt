@@ -15,7 +15,8 @@ import com.rustedwarfare.reforge.core.sim.tactics.*
 
 /** Adapted from the qualified movement-only flight slice, using the shared physical height. */
 internal object FlightMotion : VerticalPoseController {
-    fun velocity(profile: MovementProfile, current: Position, target: Position, fraction: Double, delta: Double, maximumSpeed: Double = profile.moveSpeed): Position {
+    fun velocity(profile: MovementProfile, current: Position, desired: Position, fraction: Double, delta: Double, maximumSpeed: Double = profile.moveSpeed): Position {
+        val target = if (profile.reverseThrust) Position(-desired.x,-desired.y) else desired
         val oldDistance = hypot(target.x - current.x, target.y - current.y)
         var vx = current.x
         var vy = current.y
@@ -41,7 +42,7 @@ internal object FlightMotion : VerticalPoseController {
         if (unit.heightPhase > 360.0) unit.heightPhase -= 360.0
         val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
         if ((bomber || profile.landWhenStationary) && advanceIdleLanding(unit, map, delta, bomber, acceptsHeight)) return null
-        val desired = profile.targetHeight + sin(Math.toRadians(unit.heightPhase)) * profile.heightDrift
+        val desired = (unit.effectiveStats?.extra?.get("targetheight") ?: profile.targetHeight) + sin(Math.toRadians(unit.heightPhase)) * profile.heightDrift
         val difference = unit.height - desired
         check(desired.isFinite() && difference.isFinite()) { "Non-finite derived flight height for ${unit.unitId}" }
         val rate = if (profile.heightChangeRate < 0.0) abs(unit.height - 2.0) * .02 + .2
@@ -68,7 +69,7 @@ internal object FlightMotion : VerticalPoseController {
             unit.bomberApproach = approach
             return target
         }
-        val maximum = checkNotNull(unit.definition.energy).maximum
+        val maximum = unit.energyLimit
         if (unit.energy.toDouble() >= maximum * .6 && (distanceSquared >= 40_000f || unit.energy >= maximum)) {
             unit.bomberApproach = null
             return target

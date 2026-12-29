@@ -23,6 +23,7 @@ internal interface StepRuntimeAccess {
     val steeringFaultHook: ((MutableUnit) -> Unit)?
     val currentRecordingStepIndex: Long
 
+    fun shootActions(unit: MutableUnit, target: MutableUnit, names: List<String>)
     fun allocateObjectId(): Long
     fun orderedUnits(): Collection<MutableUnit>
     fun forEachSubWorld(block: () -> Unit)

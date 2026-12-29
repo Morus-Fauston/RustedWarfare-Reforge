@@ -76,10 +76,13 @@ internal object TsxReader {
         attributes(image, path, setOf("source", "width", "height", "trans", "format"))
         if (elements(image, path).isNotEmpty()) reject(ContentErrorCode.UNSUPPORTED_FEATURE, path, "image", reason = "Image cannot have child elements")
         val imageSource = required(image, path, "source")
-        val imagePath = resolveImage(path, imageSource)
+        val embedded = embeddedAtlas(children, path)
+        val imagePath = if (embedded == null) resolveImage(path, imageSource)
+            else java.nio.file.Paths.get("embedded-$firstGid.png")
         val declaredWidth = if (image.hasAttribute("width")) integer(image, path, "width", 1) else null
         val declaredHeight = if (image.hasAttribute("height")) integer(image, path, "height", 1) else null
-        val (actualWidth, actualHeight) = readPngDimensions(imagePath, path, imageSource, openImage)
+        val (actualWidth, actualHeight) = if (embedded == null) readPngDimensions(imagePath, path, imageSource, openImage)
+            else readPngDimensions(imagePath, path, imageSource) { embedded.inputStream() }
         if (declaredWidth != null && actualWidth < declaredWidth) {
             reject(ContentErrorCode.MALFORMED_SYNTAX, path, "image", "width", imageSource,
                 "Declared region $declaredWidth exceeds PNG width $actualWidth")
@@ -221,7 +224,7 @@ internal object TsxReader {
 
         // Original RW fallback (game/b/i.smali): when local tile 0 declares no explicit properties
         // on shallowwater.png / water.png / deepwater.png, default local tile 0 to water.
-        val imageFileName = imagePath.fileName?.toString()?.lowercase()
+        val imageFileName = imagePath.fileName?.takeIf { embedded == null }?.toString()?.lowercase()
             ?: imageSource.substringAfterLast('/').substringAfterLast('\\').lowercase()
         if (imageFileName in defaultWaterImageNames && 0 !in declaredIdsWithAnyProperty && tileCount > 0) {
             water.add(0)
@@ -252,7 +255,33 @@ internal object TsxReader {
             tsxSource = tsxSource,
             imageWidth = imageWidth,
             imageHeight = imageHeight,
+            embeddedImageBytes = embedded,
         )
+    }
+
+    private fun embeddedAtlas(children: List<Element>, path: Path): ByteArray? {
+        val fields = children.filter { it.tagName == "properties" }.flatMap { elements(it,path) }
+            .filter { it.tagName == "property" && it.getAttribute("name") == "embedded_png" }
+        if (fields.isEmpty()) return null
+        fun invalid(): Nothing = reject(ContentErrorCode.MALFORMED_SYNTAX,path,"tileset","embedded_png",
+            reason="Expected one bounded base64 PNG atlas")
+        val field = fields.singleOrNull() ?: invalid()
+        val text = field.textContent
+        val raw = if (field.hasAttribute("value")) {
+            if (text.isNotBlank()) invalid()
+            field.getAttribute("value")
+        } else text
+        if (raw.length > 24 * 1024 * 1024 || field.getElementsByTagName("*").length != 0) invalid()
+        return try {
+            val bytes = java.util.Base64.getDecoder().decode(raw.filterNot { it in " \t\n\r" })
+            if (bytes.size > 16 * 1024 * 1024 || bytes.firstOrNull() != 0x89.toByte()) invalid()
+            readPngMetadata(bytes,allowIndexed=true,allowGrayAlpha=true,allowRgb=true)
+            bytes
+        } catch (_: IllegalArgumentException) {
+            invalid()
+        } catch (_: IOException) {
+            invalid()
+        }
     }
 
     private fun readPngDimensions(

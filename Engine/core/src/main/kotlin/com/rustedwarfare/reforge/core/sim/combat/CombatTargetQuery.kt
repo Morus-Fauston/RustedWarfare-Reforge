@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -47,10 +48,30 @@ internal object CombatTargetQuery {
         }
 
     /** Common target category envelope for manual intent and gameplay candidate selection. */
-    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition): Boolean {
-        if (target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
-        if (actor.definition.attachmentLayout != null) return !isUnderwater(target)
-        if (actor.attachment != null) return actor.definition.combat?.namedWeapons?.ordered?.any {
+    fun allowed(weapon: NamedWeaponDefinition, target: MutableUnit, slots: UnitSlots?): Boolean {
+        val rules = weapon.firing ?: return true
+        fun has(tag: String) = slots?.hasTag(target, tag) ?: (tag in target.definition.customSchema.tags ||
+            tag in target.definition.initialActionTags)
+        return (rules.include.isEmpty() || rules.include.any { has(it) }) && rules.exclude.none { has(it) }
+    }
+
+    fun tagsAllow(actor: MutableUnit, target: MutableUnit, slots: UnitSlots?): Boolean {
+        val policy = target.attachment?.slot?.policy
+        if (policy?.untargetable == true || target.definition.movement.untargetable || actor.attachment?.slot?.policy?.canAttack == false) return false
+        val weapons = actor.definition.combat?.namedWeapons?.ordered
+        if (weapons != null && weapons.any { it.firing != null } &&
+            weapons.none { it.canShoot && allowed(it, target, slots) }) return false
+        val tags = target.definition.rules?.attackers
+        return tags.isNullOrEmpty() || tags.any {
+            slots?.hasTag(actor, it) ?: (it in actor.definition.customSchema.tags || it in actor.definition.initialActionTags)
+        }
+    }
+
+    fun canAttackAirCategory(actor: MutableUnit, target: MutableUnit, map: MapDefinition, slots: UnitSlots? = null): Boolean {
+        if (!tagsAllow(actor, target, slots)) return false
+        if (target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.definition.attachmentModule?.empty == true) return false
+        if (actor.definition.attachmentLayout?.generic == false) return !isUnderwater(target)
+        if (actor.attachment != null && actor.attachment?.slot?.policy == null) return actor.definition.combat?.namedWeapons?.ordered?.any {
             it.canShoot && weaponAllows(target, it)
         } == true
         if (actor.definition.maintenance == com.rustedwarfare.reforge.core.content.MaintenanceProfile.MECH_ENGINEER)
@@ -104,7 +125,7 @@ internal object CombatTargetQuery {
     }
 
     fun isEnemy(actor: MutableUnit, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == actor.ownerPlayerId) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(actor.ownerPlayerId)) {
@@ -116,7 +137,7 @@ internal object CombatTargetQuery {
     }
 
     fun isEnemy(owner: String, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null) return false
         if (target.ownerPlayerId == owner) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
@@ -128,7 +149,7 @@ internal object CombatTargetQuery {
     }
 
     private fun isEnemy(owner: String, team: String?, target: MutableUnit, players: List<Player>): Boolean {
-        if (!target.alive || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner) return false
+        if (!target.alive || target.attachment?.slot?.policy?.attackable == false || target.carriedBy != null || target.health == null || target.ownerPlayerId == owner) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(owner)) return false
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isHostile(owner)) {
             return !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isAnyNeutral(target.ownerPlayerId)
@@ -160,9 +181,10 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot? = null,
+        slots: UnitSlots? = null,
     ): Boolean = isEnemy(actor, target, players) &&
         isVisibleInVision(target, map, vision) &&
-        canAttackAirCategory(actor, target, map)
+        canAttackAirCategory(actor, target, map, slots)
 
     fun filterWeaponCandidates(
         actor: MutableUnit,
@@ -188,6 +210,7 @@ internal object CombatTargetQuery {
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
         val range = UnitCombat.range(actor)
+        if (range <= 0.0) return null
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
         var chosenDistance = 0.0
@@ -221,12 +244,14 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot? = null,
+        slots: UnitSlots? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
         val range = UnitCombat.range(actor)
+        if (range <= 0.0) return null
         val rangeSquared = range * range
         var chosen: MutableUnit? = null
         var chosenDistance = 0.0
@@ -238,7 +263,7 @@ internal object CombatTargetQuery {
             val distance = ScreenPlane.distanceSquared(actor.position, candidate.position)
             if (!(distance < rangeSquared)) return@forEachInAllLayersCenterBoxUnordered
             if (!isVisibleInVision(candidate, map, vision)) return@forEachInAllLayersCenterBoxUnordered
-            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map, slots)) return@forEachInAllLayersCenterBoxUnordered
             val armed = candidate.definition.combat != null
             val curChosen = chosen
             val better = if (curChosen == null) {
@@ -263,6 +288,7 @@ internal object CombatTargetQuery {
         val weapon = actor.definition.combat ?: return null
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actor.ownerPlayerId)) return null
         val team = teamId(actor, players)
+        if (UnitCombat.range(actor) <= 0.0) return null
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         var anyDistance = range * range + 1f
         var armedDistance = anyDistance
@@ -278,7 +304,7 @@ internal object CombatTargetQuery {
             val distance = patrolDistanceSquared(actor, candidate)
             if (distance < anyDistance) { anyDistance = distance; any = candidate }
             val combat = candidate.definition.combat
-            if (combat != null && combat.attackRange > 0.0 &&
+            if (combat != null && UnitCombat.range(candidate) > 0.0 &&
                 (combat.projectile.directDamage > 0.0 || (combat.projectile.ground?.areaDamage ?: 0f) > 0f) &&
                 distance < armedDistance) {
                 armedDistance = distance
@@ -299,11 +325,13 @@ internal object CombatTargetQuery {
         players: List<Player>,
         map: MapDefinition,
         vision: VisionSnapshot?,
+        slots: UnitSlots? = null,
     ): MutableUnit? {
         actor.definition.combat ?: return null
         val actorOwner = actor.ownerPlayerId
         if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(actorOwner)) return null
         val actorTeam = teamId(actor, players)
+        if (UnitCombat.range(actor) <= 0.0) return null
         val range = maxOf(UnitCombat.range(actor).toFloat() + 110f, 190f)
         val searchRange = range.toDouble() + 1.0
         var anyDistance = range * range + 1f
@@ -318,7 +346,7 @@ internal object CombatTargetQuery {
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
             if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
             if (!isEnemy(actorOwner, actorTeam, candidate, players)) return@forEachInAllLayersCenterBoxUnordered
-            if (!canAttackAirCategory(actor, candidate, map)) return@forEachInAllLayersCenterBoxUnordered
+            if (!canAttackAirCategory(actor, candidate, map, slots)) return@forEachInAllLayersCenterBoxUnordered
             if (vision != null) {
                 val cPos = candidate.position
                 if (!MapBounds.contains(mapWorldWidth, mapWorldHeight, cPos, 0.0) ||
@@ -338,7 +366,7 @@ internal object CombatTargetQuery {
                 any = candidate
             }
             val combat = candidate.definition.combat
-            if (combat != null && combat.attackRange > 0.0 &&
+            if (combat != null && UnitCombat.range(candidate) > 0.0 &&
                 (combat.projectile.directDamage > 0.0 || (combat.projectile.ground?.areaDamage ?: 0f) > 0f)
             ) {
                 val curArmed = armed

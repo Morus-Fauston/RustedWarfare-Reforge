@@ -58,7 +58,7 @@ internal object BallisticFlight {
         if (planeMoved) {
             var travel = shot.speed.toFloat() * elapsed
             require(travel.isFinite() && (travel * travel).isFinite()) { "Missile travel must remain finite" }
-            if (distanceSquared < travel * travel) { travel = GroundMath.sqrt(distanceSquared); distanceSquared = 0f }
+            if (travel > 0 && distanceSquared < travel * travel) { travel = GroundMath.sqrt(distanceSquared); distanceSquared = 0f }
             x += GroundMath.cos(angle) * travel
             y += GroundMath.sin(angle) * travel
         }
@@ -67,7 +67,7 @@ internal object BallisticFlight {
             if (height >= apex) reached = true
         } else if (distanceSquared < 400f) height = towards(height, targetHeight, vertical * elapsed)
         // Original custom aL<0 marks local13 even on a vertical-only first step.
-        if ((planeMoved || usesCurrentSpeed) && targetSpeed > 0f)
+        if ((planeMoved || usesCurrentSpeed) && (targetSpeed > 0f || native == null && shot.acceleration != null))
             shot.speed = towards(shot.speed.toFloat(), targetSpeed, acceleration * elapsed).toDouble()
         if (scout != null) {
             val drift = GroundMath.sin((shot.age * 360f / 60f + 360f * shot.scatter) % 360f) * elapsed

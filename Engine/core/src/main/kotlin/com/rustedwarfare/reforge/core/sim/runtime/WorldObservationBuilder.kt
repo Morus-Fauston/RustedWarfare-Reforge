@@ -55,7 +55,10 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         playerId: String,
         baseline: PublicationWindow.Baseline,
         reclaimedOwners: Map<String, String>,
-    ): PlayerObservation = aiDirectObserver.observeAiSeatDirectly(
+    ): PlayerObservation = if (input.unitDefinitions.values.any { it.buildOptions.isNotEmpty() || it.placementRules.isNotEmpty() } ||
+        context.currentStepState.attachedUnitIds.any { id ->
+        context.units[id]?.attachment?.slot?.policy != null
+    }) observePlayer(world, playerId, context.currentStepState.activeSubWorldId) else aiDirectObserver.observeAiSeatDirectly(
         world = world,
         input = input,
         playerId = playerId,
@@ -189,7 +192,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val existingProjector = playerObservationProjectors[projectorKey]?.takeIf {
             it.bakedTileDeltaRevision == input.map.tileDeltaRevision
         }
-        if (existingProjector != null) {
+        if (existingProjector != null && context.currentStepState.customResources.isEmpty()) {
             existingProjector.cachedIfUnchanged(
                 observation = observation,
                 committed = committed,
@@ -253,6 +256,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             ownUnitCohortMissionIds = context.currentStepState.cohortMissions.unitMissionMapForPlayer(playerId),
             playableZoneMask = playableZoneMask,
             extras = extras,
+            customResources = context.currentStepState.resourceObservations(playerId),
         )
         return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig) }
     }
@@ -486,7 +490,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         )
         val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
-        if (reuseSpectatorCache) {
+        if (reuseSpectatorCache && context.currentStepState.customResources.isEmpty()) {
             val existing = spectatorFullMapProjectors[cacheKey]?.takeIf {
                 it.bakedTileDeltaRevision == input.map.tileDeltaRevision
             }
@@ -557,6 +561,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             },
             playableZoneMask = playableZoneMask,
             extras = extras,
+            customResources = if (isNeutralSpectator) emptyList() else context.currentStepState.resourceObservations(viewerPlayerId),
         )
         val projector = if (reuseSpectatorCache) {
             spectatorFullMapProjectors[cacheKey]?.takeIf {
@@ -699,10 +704,13 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             if (unit.definition.production != null) checkNotNull(ledger).actionQueue(unit.unitId)
             else unit.customActionState.queue
 
+        val placementTags = currentScenario.unitDefinitions.values.asSequence().flatMap { it.placementRules.asSequence() }
+            .flatMap { it.tags.asSequence() }.toSet()
         val unitObs = ordered.filter { !it.reclaimed }.sortedBy { it.unitId }.map { unit ->
             val unitState = swMap?.get(unit.worldId)?.state ?: capturedState
             val unitMap = if (swMap != null) currentScenario.mapForWorld(unit.worldId) else currentScenario.map
             val attachments = UnitAttachments.overview(unitState, unit)
+            val stats = unitState.slots.overlay(unit)?.stats
             UnitObservation(
                 unitId = unit.unitId,
                 ownerPlayerId = unit.ownerPlayerId,
@@ -714,16 +722,27 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 moveTarget = unit.moveTarget,
                 pathPoints = if (unit.pathPoints.isEmpty()) EMPTY_UNMODIFIABLE_POSITIONS else immutable(unit.pathPoints),
                 movementState = unit.movementState,
-                health = unit.health,
-                maxHealth = unit.definition.maximumHealth,
-                shield = unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
-                energy = unit.definition.energy?.let { EnergyObservation(unit.energy, it.maximum, unit.energyRecharging) },
-                unitActions = attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
+                health = if (unit.health == Double.MIN_VALUE) 0.0 else unit.health,
+                maxHealth = stats?.maxHp ?: unit.definition.maximumHealth,
+                sitePaidCredits = unitState.buildingWork.payments[unit.unitId]?.credits,
+                visualOverrides = visualSample(unitState, currentScenario, unit, stats?.displayName),
+                buildGates = ModBuildOrders.gates(unitState, currentScenario, unit),
+                placementTags = if (placementTags.isEmpty()) null else unitState.slots.overlay(unit)?.tags?.let {
+                    java.util.Collections.unmodifiableSet(it.intersect(placementTags))
+                },
+                shield = if (stats?.maxShield != null) ShieldObservation(unit.shield, stats.maxShield.toFloat(), unit.shieldDisplayDamage)
+                    else unit.definition.shield?.let { ShieldObservation(unit.shield, it.maximum, unit.shieldDisplayDamage) },
+                energy = unit.energyLimit.takeIf { it > 0f }?.let { EnergyObservation(unit.energy, it, unit.energyRecharging) },
+                unitActions = UnitAttachments.menu(unitState, currentScenario, unit, unitState.modMenu(unit, currentScenario, attachments?.let { UnitAttachments.observe(unitState, unit, it, observedTime) }
                     ?: NuclearOrdnance.observe(unit, nukesEnabled = currentScenario.nukesEnabled)
-                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime),
+                    ?: CustomUnitActions.observe(unit, capturedState.actionClock, currentScenario, actionQueueFor(unit), observedTime))),
                 nuclearDoors = unit.definition.nuclearSilo?.let { unit.ordnance.doors },
                 attachment = unit.attachment?.let {
-                    AttachedUnitObservation(it.parentId, it.slot.number, checkNotNull(unit.definition.attachmentModule).empty)
+                    val empty = unit.definition.attachmentModule?.empty == true
+                    AttachedUnitObservation(it.parentId, it.slot.number, empty, it.slot.policy?.bottom == true,
+                        (it.slot.policy?.attackable ?: !empty) && it.slot.policy?.untargetable != true,
+                        it.slot.policy?.unselectable == false, it.slot.policy?.lockLegs == true, it.slot.policy?.top == true,
+                        it.slot.policy?.visible != false)
                 },
                 attachmentOverview = attachments,
                 factoryRally = unit.factoryRally.takeIf { unit.definition.production?.rallyEnabled == true && unit.alive },
@@ -737,7 +756,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 ) else null,
                 amphibiousJet = AmphibiousJetMotion.observation(unit, unitMap),
                 carriedBy = unit.carriedBy,
-                transport = Transport.observe(unit, unitState.units),
+                transport = Transport.observe(unit, unitState.units,Transport.permitsUnload(unit,unitState,if (unitMap === currentScenario.map || unit.definition.transportSettings?.conditions == null) currentScenario else currentScenario.copy(map=unitMap))),
                 transportExit = unit.transportExit,
                 alive = unit.alive,
                 attackTargetId = when (unit.tasks.firstOrNull()?.kind) {

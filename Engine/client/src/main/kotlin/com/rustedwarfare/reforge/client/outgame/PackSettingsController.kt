@@ -428,7 +428,25 @@ internal class PackSettingsController(
         onClearLoadErrorAndRefreshHud()
     }
 
+    private fun publishModOptions() {
+        val content = packState.composition
+        OutGameMapCatalog.mountContent(content)
+        val choices = content?.units.orEmpty().filterValues { it.isPickableStartingUnit }
+        for (state in listOf(skirmishLobbyState, freeSandboxLobbyState)) {
+            state.customStartingOptions = choices.takeIf { content != null }
+            if (state.moreRules.startingUnitId != null && state.moreRules.startingUnitId !in choices) state.moreRules = state.moreRules.copy(startingUnitId = null)
+            val selected = state.selectedMap
+            if (selected.id.startsWith("modmap:") && content?.packages.orEmpty().none {
+                    selected.tmxPath in it.modInfo?.maps.orEmpty()
+                }) {
+                skirmishMapState.clear()
+                state.selectMapEntry(OutGameMapCatalog.defaultEntry())
+            }
+        }
+    }
+
     fun onContentPackPanelChanged(evidence: ClientEvidence) {
+        publishModOptions()
         if (reload.pending) {
             reload.finish { packs -> packs.firstOrNull()?.let { selectRoot(it.root) } }
         } else if (!packState.busy && packState.error == null) {
@@ -529,7 +547,7 @@ internal class PackSettingsController(
                 )
             }
         }
-        return result
+        return contentCards(result, checkedById, packState.lastReport)
     }
 
     private fun selectedIds() = effectiveSettingsStoreProvider().effective.enabledContentPacks
@@ -585,7 +603,11 @@ internal class PackSettingsController(
             reload.request(selectedPaths(ids) ?: return)
             return
         }
-        if (reload.clear()) selectRoot(initialRoot, initialContent)
+        if (reload.clear()) {
+            selectRoot(initialRoot, initialContent)
+            publishModOptions()
+            onInvalidateAndRefreshHud()
+        }
     }
 
     private fun selectRoot(root: Path, show: Boolean = true) {

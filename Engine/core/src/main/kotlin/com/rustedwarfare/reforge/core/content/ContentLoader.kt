@@ -186,12 +186,19 @@ object ContentLoader {
     /** One fresh scan, with no reuse of the built-in or a previous selection's parsed definitions. */
     fun diagnoseContentPacks(paths: List<Path>): PackReport = PackAudit(paths).run()
 
-    internal fun inspectPack(scan: PackInspection): ContentResult<LoadedContentPack> =
-        load(scan.input) { ContentPackReader.read(it, verifyFinalStability = false, inspection = scan) }
+    internal fun inspectPack(scan: PackInspection, enabledCore: Map<String,UnitDefinition> = emptyMap()): ContentResult<LoadedContentPack> =
+        load(scan.input) { ContentPackReader.read(it, verifyFinalStability = false, inspection = scan, enabledCore = enabledCore, composing = true) }
 
     fun loadContentPacks(paths: List<Path>): ContentResult<LoadedContentSet> =
         load(paths.firstOrNull() ?: Paths.get(".")) { errorPath ->
-            val packs = paths.map { ContentPackReader.read(it.toAbsolutePath().normalize(), verifyFinalStability = false) }
+            var core: Map<String,UnitDefinition> = emptyMap()
+            val inputs = paths.map { it.toAbsolutePath().normalize() }
+            val selected = inputs.indices.sortedByDescending { ContentPackReader.authored(inputs[it]) }.associateWith {
+                val pack = ContentPackReader.read(inputs[it], verifyFinalStability = false, enabledCore = core, composing = true)
+                if (pack.id == CoreModCatalog.CORE_PACK_ID) core = pack.units
+                pack
+            }
+            val packs = inputs.indices.map(selected::getValue)
             val combined = ContentPackComposer.compose(packs, errorPath)
             when (val stable = combined.verifyStable()) {
                 is ContentResult.Failure -> throw ContentReadException(stable.error)
@@ -215,19 +222,19 @@ object ContentLoader {
     fun loadUnitVariantWithSources(path: Path): ContentResult<LoadedUnitContent> =
         load(path, IniReader::readWithSources)
 
-    fun loadMapPackage(path: Path): ContentResult<LoadedMapPackage> =
-        load(path) { MapPackageReader.read(it) }
+    private fun inMemory(source: Path, map: MapDefinition, roots: List<Path>): LoadedMapPackage = try {
+        MapPackageTranspiler.inMemory(source, map, roots)
+    } catch (e: IllegalArgumentException) {
+        reject(ContentErrorCode.UNSUPPORTED_FEATURE, source, "map", reason = e.message ?: "Unsupported map")
+    }
 
-    fun loadMap(mapPath: Path): ContentResult<MapDefinition> =
-        load(mapPath) { absolute ->
-            when {
-                MapPackageReader.isMapPackagePath(absolute) ->
-                    MapPackageReader.read(absolute).defaultSubWorld.map
-                absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
-                    TmjReader.read(absolute)
-                else -> TmxReader.read(absolute)
-            }
+    fun loadMapPackage(path: Path, roots: List<Path> = emptyList()): ContentResult<LoadedMapPackage> =
+        load(path) {
+            if (it.fileName.toString().endsWith(".tmx", true)) inMemory(it, TmxReader.read(it, roots), roots)
+            else MapPackageReader.read(it)
         }
+
+    fun loadMap(mapPath: Path): ContentResult<MapDefinition> = loadMap(mapPath, emptyList())
 
     fun loadMap(mapPath: Path, tilesetFallbackRoots: List<Path>): ContentResult<MapDefinition> =
         load(mapPath) { absolute ->
@@ -236,7 +243,11 @@ object ContentLoader {
                     MapPackageReader.read(absolute).defaultSubWorld.map
                 absolute.fileName?.toString()?.endsWith(".tmj", ignoreCase = true) == true ->
                     TmjReader.read(absolute, tilesetFallbackRoots)
-                else -> TmxReader.read(absolute, tilesetFallbackRoots)
+                else -> {
+                    val raw = TmxReader.read(absolute, tilesetFallbackRoots)
+                    if (raw.mapObjects.isEmpty() && raw.scriptSources.isEmpty()) raw
+                    else inMemory(absolute, raw, tilesetFallbackRoots).defaultSubWorld.map
+                }
             }
         }
 

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim
+import com.rustedwarfare.reforge.core.content.MovementType
 
 import com.rustedwarfare.reforge.core.navigation.*
 import java.util.Collections
@@ -193,15 +194,41 @@ data class UnitObservation(
     val factoryExitPhasing: Boolean = false,
     val diedAtStep: Long? = null,
     val worldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
-)
+    val visualOverrides: UnitVisualObservation? = null,
+    val buildGates: Map<String, BuildGate> = emptyMap(),
+    val placementTags: Set<String>? = null,
+    val sitePaidCredits: Long? = null,
+) {
+    val customDisplayName: String? get() = visualOverrides?.displayName
+    val visibleDecals: Long get() = visualOverrides?.visibleDecals ?: 0L
+}
 
-data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean)
+/** Reuse the optional name slot so vanilla units pay no per-observation mask allocation. */
+sealed class ModExecutionFailure(message: String, cause: Throwable? = null) : IllegalStateException(message,cause)
+
+class ModStatFailure internal constructor(unit: String, action: String, cause: Throwable, field: String = "setUnitStats") :
+    ModExecutionFailure("Match aborted due to 0/0 in $unit [$action].$field",cause)
+
+class UnsafeModSpawn internal constructor(unit: String, action: String, field: String) :
+    ModExecutionFailure("Match aborted before unsafe mass spawn at invalid coordinates in $unit [$action].$field")
+
+data class DecalSample(val scale: Float, val scaleX: Float, val scaleY: Float, val alpha: Float, val frame: Int? = null,
+    val x: Float? = null, val y: Float? = null, val dx: Float? = null, val dy: Float? = null)
+data class UnitVisualObservation(val displayName: String?, val visibleDecals: Long,
+    val decals: Map<Int, DecalSample> = emptyMap())
+
+data class AttachedUnitObservation(val parentUnitId: String, val slot: Int, val empty: Boolean,
+    val drawOnBottom: Boolean = false, val attackable: Boolean = !empty,
+    val selectable: Boolean = false, val lockLegs: Boolean = false, val drawOnTop: Boolean = false,
+    val visible: Boolean = true)
 data class AttachmentSlotObservation(val number: Int, val unitId: String, val typeId: String, val progress: Float)
 data class AttachmentOverview(val selectedSlot: Int?, val slots: List<AttachmentSlotObservation>)
 
 data class EnergyObservation(val current: Float, val maximum: Float, val recharging: Boolean)
 data class UnitActionObservation(val name: String, val queueIndex: Int?, val progress: Float?,
-    val cooldownRemaining: Int, val available: Boolean)
+    val cooldownRemaining: Int, val available: Boolean,
+    val lockMessage: String? = null, val groundTargeted: Boolean = false, val terrain: MovementType? = null,
+    val modAction: Boolean = false, val cancellable: Boolean = false, val title: String? = null, val titleZh: String? = null)
 data class QueuedUnitActionObservation(val name: String, val progress: Float, val target: Position?)
 data class UnitActionsObservation(val actions: List<UnitActionObservation>, val automaticCooldown: Float,
     val stockpile: Int? = null, val queue: List<QueuedUnitActionObservation> = emptyList(),

@@ -1,4 +1,6 @@
 package com.rustedwarfare.reforge.core.sim.combat
+import com.rustedwarfare.reforge.core.content.rules
+import com.rustedwarfare.reforge.core.content.GroundProjectileProfile
 import com.rustedwarfare.reforge.core.content.AfterburnProfile
 import com.rustedwarfare.reforge.core.content.AttackMovementProfile
 import com.rustedwarfare.reforge.core.content.CombatProfile
@@ -11,6 +13,7 @@ import com.rustedwarfare.reforge.core.navigation.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.runtime.*
 import com.rustedwarfare.reforge.core.sim.tactics.*
+import com.rustedwarfare.reforge.core.sim.units.Transport
 
 /**
  * Combat weapons, target acquisition, firing, point defense, and interception launch.
@@ -99,11 +102,27 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         return cachedTeamsByPlayer
     }
 
+    private val creations = ArrayDeque<MutableProjectile>()
+    private var creating = false
+
     internal fun registerProjectile(projectile: MutableProjectile) {
         projectile.alive = true
         val step = runtime.currentStepState
         projectile.worldId = step.activeSubWorldId
         step.projectiles.add(projectile)
+        if (projectile.damageModifiers.effects != null) {
+            // A chain of child projectiles must not consume one stack frame per generation.
+            creations.addLast(projectile)
+            if (!creating) {
+                creating = true
+                try {
+                    while (creations.isNotEmpty()) settlement.onCreate(creations.removeFirst())
+                } finally {
+                    creations.clear()
+                    creating = false
+                }
+            }
+        }
         if (projectile.nuclearTarget != null && ProjectileInterception.isInFlight(projectile)) {
             if (!projectile.countedAsInFlightNuke) {
                 projectile.countedAsInFlightNuke = true
@@ -173,11 +192,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val input = checkNotNull(runtime.currentScenario)
         val target = runtime.currentStepState.primaryTarget(unit)?.takeIf {
             CombatTargetQuery.isEnemy(unit, it, input.players) &&
-                CombatTargetQuery.canAttackAirCategory(unit, it, input.map) &&
+                CombatTargetQuery.canAttackAirCategory(unit, it, input.map, runtime.currentStepState.slots) &&
                 runtime.isVisibleTo(unit.ownerPlayerId, it.position, it.nativeTransportPlacement)
         }
         val range = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f)
-        if (target != null && CombatTargetQuery.patrolDistanceSquared(unit, target) < range * range) return target
+        if (target != null && UnitCombat.range(unit) > 0.0 && CombatTargetQuery.patrolDistanceSquared(unit, target) < range * range) return target
         unit.primaryCombatTargetId = null
         unit.cancelRoute()
         unit.lastAttackPathAttemptStep = null
@@ -186,6 +205,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
 
     fun acquirePatrolTarget(unit: MutableUnit): MutableUnit? {
         val input = checkNotNull(runtime.currentScenario)
+        if (UnitCombat.range(unit) <= 0.0) return null
         val searchRange = maxOf(UnitCombat.range(unit).toFloat() + 110f, 190f).toDouble() + 1.0
         val ownTeam = CombatTargetQuery.teamId(unit, input.players)
         if (!hasHostileOwnerBoxInRange(unit.ownerPlayerId, ownTeam, unit.position, searchRange + 64.0, input.players)) {
@@ -197,7 +217,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             spatialIndex = runtime.currentStepState.spatialIndex,
             players = input.players,
             map = input.map,
-            vision = vision,
+            vision = vision, slots = runtime.currentStepState.slots,
         )
     }
 
@@ -216,19 +236,29 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     fun regenerateHealth(unit: MutableUnit, delta: Float) {
-        val maximum = unit.definition.maximumHealth
+        val instanceLimit = runtime.currentStepState.slots.overlay(unit)?.stats?.maxHp
+        val maximum = instanceLimit ?: unit.definition.maximumHealth
+        val rate = unit.effectiveStats?.extra?.get("selfregenrate")?.toFloat() ?: unit.definition.selfRegenRate
         val regeneration = if (unit.immortalTarget && maximum != null) {
-            maxOf(unit.definition.selfRegenRate, (maximum * 0.02).toFloat())
+            maxOf(rate, (maximum * 0.02).toFloat())
         } else {
-            unit.definition.selfRegenRate
+            rate
         }
-        if (regeneration == 0f) return
+        if (regeneration == 0f || maximum == null || !unit.alive) return
+        if (regeneration < 0f) {
+            if (runtime.currentStepState.slots.overlay(unit)?.invulnerable == true) return
+            val health = checkNotNull(unit.health) + regeneration * delta
+            unit.health = maxOf(if (unit.definition.rules?.immortal == true) Double.MIN_VALUE else 0.0,health)
+            if (!unit.alive) processDeath(unit)
+            return
+        }
         val checkedMax = checkNotNull(maximum)
         val health = checkNotNull(unit.health)
         if (health >= checkedMax) return
         val restored = health.toFloat() + regeneration * delta
         require(restored.isFinite()) { "HP regeneration must remain finite" }
-        unit.health = minOf(checkedMax.toFloat(), restored).toDouble()
+        unit.health = if (instanceLimit != null) minOf(instanceLimit, restored.toDouble())
+            else minOf(checkedMax.toFloat(), restored).toDouble()
     }
 
     fun updateWeapon(
@@ -243,6 +273,15 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         if (attachmentParent != null && (attachmentParent.immortalTarget || attachmentParent.exhibitionPedestal || attachmentParent.pacifistShowcase)) {
             return
         }
+        val policy = unit.attachment?.slot?.policy
+        if (unit.definition.combat != null && UnitCombat.range(unit) <= 0.0 ||
+            policy?.canAttack == false || policy?.only == true && preferredTarget == null) {
+            unit.clearWeaponTargets()
+            return
+        }
+        val mounts = unit.definition.combat?.namedWeapons?.ordered
+        if (mounts != null && mounts.first().firing?.passive == false && unit.attackCommand == null &&
+            preferredTarget == null && mounts.none { it.canShoot && it.firing?.passive != false }) return
         if (unit.namedWeaponSlots != null) {
             updateNamedWeapons(unit, delta, preferredTarget, hasAnyHostileOnMap)
             return
@@ -268,13 +307,15 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         }
         val vision = runtime.visionFor(unit.ownerPlayerId)
         fun eligible(target: MutableUnit) =
-            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision)
+            CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, runtime.currentStepState.slots)
         fun inRange(target: MutableUnit) = ScreenPlane.distanceSquared(unit.position, target.position) <
             weapon.attackRange * weapon.attackRange
         val manual = unit.attackCommand
         val manualTarget = manual?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf { candidate -> eligible(candidate) && inRange(candidate) } }
         val patrol = unit.tasks.firstOrNull()?.kind == UnitTaskKind.PATROL
-        val target = if (patrol) {
+        val target = if (policy?.only == true) {
+            preferredTarget?.takeIf { eligible(it) && inRange(it) }
+        } else if (patrol) {
             state.patrolSearchTimer = maxOf(0f, state.patrolSearchTimer - delta.toFloat())
             state.patrolDispatchTimer = maxOf(0f, state.patrolDispatchTimer - delta.toFloat())
             var retained = retainedPatrolTarget(unit)
@@ -292,7 +333,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             manualTarget
                 ?: preferredTarget?.takeIf { eligible(it) && inRange(it) }
                 ?: runtime.currentStepState.primaryTarget(unit)?.takeIf { eligible(it) && inRange(it) }
-                ?: CombatTargetQuery.nearestEnemyInSpatialIndex(unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision)
+                ?: CombatTargetQuery.nearestEnemyInSpatialIndex(unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision, runtime.currentStepState.slots)
         }
         if (target == null) {
             if (!patrol) state.targetId = null
@@ -310,7 +351,12 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             state.idleHold = maxOf(state.idleHold, 70f)
             if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
         }
-        val residual = OrdinaryWeapon.aim(unit, target, delta)
+        if (weapon.projectile.damageModifiers.effects?.flight?.course?.changeAim == true)
+            runtime.currentStepState.slots.beamsOf(unit)?.get("")?.takeIf { it.alive && it.targetUnitId == target.unitId }
+                ?.let { state.offset = it.offset }
+        if (singleNamed?.firing?.passive == false && manualTarget !== target && preferredTarget !== target) return
+        val residual = if (singleNamed?.firing?.fixed == true) OrdinaryWeapon.fixedAim(unit, target, delta, state)
+            else OrdinaryWeapon.aim(unit, target, delta)
         if (state.cooldown > 0.0 || kotlin.math.abs(residual) >= 5.0 || !WeaponEnergy.canFire(unit, weapon.energyUsage)) return
         fireWeapon(unit, target, state, weapon)
     }
@@ -330,6 +376,7 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         runtime.currentStepState.spatialIndex.forEachInAllLayersCenterBoxUnordered(unit.position, maxBoxRange) { candidate ->
             if (!candidate.alive || candidate.carriedBy != null || candidate.health == null) return@forEachInAllLayersCenterBoxUnordered
             if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(candidate.ownerPlayerId)) return@forEachInAllLayersCenterBoxUnordered
+            if (!CombatTargetQuery.tagsAllow(unit, candidate, runtime.currentStepState.slots)) return@forEachInAllLayersCenterBoxUnordered
             if (!CombatTargetQuery.isEnemy(actorOwner, candidate, input.players)) return@forEachInAllLayersCenterBoxUnordered
             if (ScreenPlane.distanceSquared(unit.position, candidate.position) > maxRangeSq) return@forEachInAllLayersCenterBoxUnordered
             if (!CombatTargetQuery.isVisibleInVision(candidate, input.map, vision)) return@forEachInAllLayersCenterBoxUnordered
@@ -364,11 +411,16 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         scratch.clear()
         try {
             fun globalEligible(target: MutableUnit) =
-                CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision) &&
+                CombatTargetQuery.canEngageTarget(unit, target, input.players, input.map, vision, runtime.currentStepState.slots) &&
                     ScreenPlane.distanceSquared(unit.position, target.position) < globalRange * globalRange
-            val manual = unit.attackCommand?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf(::globalEligible) }
+            val exclusive = unit.attachment?.slot?.policy?.only == true
+            val manual = if (exclusive) preferredTarget?.takeIf(::globalEligible)
+            else unit.attackCommand?.let { runtime.currentStepState.units[it.targetUnitId]?.takeIf(::globalEligible) }
                 ?: preferredTarget?.takeIf(::globalEligible)
-            val primary = if (patrol) {
+            val primary = if (exclusive) {
+                unit.sharedWeaponTargetId = manual?.unitId
+                manual
+            } else if (patrol) {
                 val clock = checkNotNull(unit.combat)
                 clock.patrolSearchTimer = maxOf(0f, clock.patrolSearchTimer - delta.toFloat())
                 clock.patrolDispatchTimer = maxOf(0f, clock.patrolDispatchTimer - delta.toFloat())
@@ -386,12 +438,12 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             } else {
                 (manual ?: runtime.currentStepState.primaryTarget(unit)?.takeIf(::globalEligible)
                     ?: if (skipSpatialScan) null else CombatTargetQuery.nearestEnemyInSpatialIndex(
-                        unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision,
+                        unit, runtime.currentStepState.spatialIndex, input.players, input.map, vision, runtime.currentStepState.slots,
                     )).also {
                     unit.sharedWeaponTargetId = it?.unitId
                 }
             }
-            val allowFallback = !skipSpatialScan && (!patrol || unit.primaryCombatTargetId != null) &&
+            val allowFallback = !exclusive && !skipSpatialScan && (!patrol || unit.primaryCombatTargetId != null) &&
                 unit.definition.combat?.let { it.multiTargeting && (it.namedWeapons?.ordered?.size ?: 0) > 1 } == true
             val unitBeams = runtime.currentStepState.slots.beamsOf(unit)
             val beamOffsets: Map<String, Position> = if (unitBeams.isNullOrEmpty()) {
@@ -456,6 +508,65 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     }
 
     private fun fireWeapon(
+        unit: MutableUnit, target: MutableUnit, state: MutableCombat, weapon: CombatProfile,
+        effectiveDelay: Double = weapon.shootDelay, definition: NamedWeaponDefinition? = null, slotIndex: Int = -1,
+    ) {
+        val mount = definition ?: weapon.namedWeapons?.ordered?.singleOrNull()
+        val rules = mount?.firing
+        if (rules == null) {
+            releaseProjectile(unit, target, state, weapon, effectiveDelay, definition, slotIndex)
+            return
+        }
+        val step = runtime.currentStepState
+        val input = checkNotNull(runtime.currentScenario)
+        if (!CombatTargetQuery.allowed(mount, target, step.slots)) return
+        if (rules.melee) {
+            val reach = maxOf(rules.reach, unit.definition.radius + target.definition.radius + 2.0)
+            if (ScreenPlane.distanceSquared(unit.position, target.position) > reach * reach) return
+        }
+        val category = when {
+            CombatTargetQuery.isFlying(target) -> rules.air
+            CombatTargetQuery.isUnderwater(target) -> rules.submerged
+            else -> rules.land
+        }
+        val evaluator = if (category == null && rules.gate == null && rules.condition == null) null else {
+            val bus = step.modBus ?: ModEventActionBus().also { step.modBus = it }
+            LogicBooleanEvaluator(step,input,unit,target,bus)
+        }
+        if (category != null && evaluator?.evaluate(category) != true ||
+            rules.gate != null && evaluator?.evaluate(rules.gate) != true) return
+        if (!runtime.payForShot(unit,mount)) return
+        val selected = if (rules.condition?.let { evaluator?.evaluate(it) } == true)
+            weapon.copy(projectile = unit.definition.projectileTable.getValue(checkNotNull(rules.alternate))) else weapon
+        val spread = if (rules.spread == 0.0) Position(0.0, 0.0) else {
+            val n = OrdinaryWeapon.sample(checkNotNull(input.combatContract).worldSeed, step.combatFrame,
+                checkNotNull(unit.objectId), unit, 11, -10000, 10001, state)
+            val angle = ScreenPlane.desired(unit.position, target.position) + n * .0001 * rules.spread
+            val shift = ScreenPlane.displacement(angle, StrictMath.sqrt(ScreenPlane.distanceSquared(unit.position, target.position)))
+            Position(unit.position.x + shift.x - target.position.x, unit.position.y + shift.y - target.position.y)
+        }
+        state.offset = spread
+        releaseProjectile(unit, target, state, selected, effectiveDelay, definition, slotIndex)
+        if (rules.stop) {
+            unit.attackCommand = null
+            unit.clearWeaponTargets()
+        } else if (rules.clear) state.targetId = null
+        if (rules.freeze > 0) {
+            val overlay = step.slots.edit(unit)
+            val end = runtime.currentRecordingStepIndex + StrictMath.ceil(rules.freeze).toLong()
+            val until = maxOf(overlay.patches["weapon:hold"]?.untilStep ?: 0, end)
+            overlay.patch("weapon:hold", StatPatch(untilStep = until))
+            unit.speed = 0.0
+        }
+        if (rules.unload > 0) Transport.launch(step, unit, target, step.buildingTerrain?.collisionMap ?: input.map, rules.unload)
+        if (rules.actions.isNotEmpty()) runtime.shootActions(unit, target, rules.actions)
+        if (rules.suicide && unit.alive) {
+            unit.health = 0.0
+            processDeath(unit)
+        }
+    }
+
+    private fun releaseProjectile(
         unit: MutableUnit,
         target: MutableUnit,
         state: MutableCombat,
@@ -467,9 +578,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val contract = checkNotNull(runtime.currentScenario?.combatContract)
         val actorId = checkNotNull(unit.objectId)
         WeaponEnergy.consume(unit, definition?.energyUsage ?: weapon.energyUsage)
-        state.cooldown = effectiveDelay
+        val stats = runtime.currentStepState.slots.overlay(unit)?.stats
+        val factor = runtime.currentStepState.slots.damageFactor(unit)
+        state.cooldown = effectiveDelay * (stats?.fireRate ?: 1.0)
         definition?.let { NamedWeaponRuntime.fired(unit, it, slotIndex) }
-        val bomber = unit.definition.attackMovement == AttackMovementProfile.BOMBER
+        val bomber = !unit.definition.nativeIni && unit.definition.attackMovement == AttackMovementProfile.BOMBER
         val capturedOffset = if (bomber) Position(0.0, 0.0) else state.offset
         weapon.projectile.missile?.let { missile ->
             val id = runtime.allocateObjectId()
@@ -484,10 +597,11 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 capturedOffset,
                 0f,
                 weapon.projectile.speed,
-                weapon.projectile.directDamage,
+                weapon.projectile.directDamage * factor,
                 deflectionHealth = weapon.projectile.deflectionHealth,
                 nonDeflectable = weapon.projectile.nonDeflectable,
                 missile = missile,
+                damageModifiers = weapon.projectile.damageModifiers,
                 sourceWeaponName = definition?.name,
                 appearance = missileAppearance,
                 sourceOwnerId = unit.ownerPlayerId,
@@ -503,11 +617,16 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val muzzle = if (definition == null) OrdinaryWeapon.muzzle(unit, state, weapon)
         else NamedWeaponRuntime.muzzle(unit, definition, state)
         require(muzzle.x.isFinite() && muzzle.y.isFinite()) { "Projectile muzzle must remain finite" }
-        val isBeamShot = weapon.projectile.beam != null || (weapon.projectile.instant && weapon.projectile.laserEffect)
+        val lift = unit.launchHeight(definition)
+        val reuse = weapon.projectile.instantReuseLast
+        val isBeamShot = weapon.projectile.beam != null ||
+            (weapon.projectile.instant && weapon.projectile.ground == null && (weapon.projectile.laserEffect || reuse))
         if (isBeamShot) {
             val beamKey = definition?.name ?: ""
             var previous = runtime.currentStepState.slots.beamsOf(unit)?.get(beamKey)?.takeIf { it.alive }
-            if (previous != null && (weapon.projectile.beam == null || (weapon.projectile.instantReuseLast && previous.targetUnitId != target.unitId))) {
+            if (previous != null && (weapon.projectile.beam == null && !reuse ||
+                    reuse && previous.targetUnitId != target.unitId ||
+                    previous.damageModifiers.effects !== weapon.projectile.damageModifiers.effects)) {
                 if (retireProjectile(previous)) {
                     runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation("expired", projectileObservation(previous))
                 }
@@ -528,8 +647,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
                 Position(0.0, 0.0),
                 beamPhase,
                 weapon.projectile.speed,
-                weapon.projectile.directDamage,
-                unit.height,
+                weapon.projectile.directDamage * factor,
+                lift,
+                splash = weapon.projectile.splash?.scaled(factor),
                 instant = true,
                 sourceWeaponName = definition?.name,
                 damageModifiers = weapon.projectile.damageModifiers,
@@ -546,7 +666,12 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             beam.targetUnitId = target.unitId
             beam.position = muzzle
             beam.heading = state.turretHeading
-            beam.height = unit.height
+            beam.height = lift
+            if (previous != null) {
+                beam.damage = weapon.projectile.directDamage * factor
+                beam.splash = weapon.projectile.splash?.scaled(factor)
+                if (beam.damageModifiers.effects?.flight?.course?.keepHits != true) beam.areaHits = emptySet()
+            }
             beam.remainingLife = weapon.projectile.life
             beam.hitApplied = false
             beam.beamSegment = BeamSegment(
@@ -576,7 +701,9 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
             state,
         ).also { state.randomCounter++ } * .001f
         val ground = weapon.projectile.ground?.let {
-            GroundWeapon.snapshot(unit, target, muzzle, contract.worldSeed, runtime.currentStepState.combatFrame, actorId, randomState, weapon)
+            val point = GroundWeapon.snapshot(unit, target, muzzle, contract.worldSeed, runtime.currentStepState.combatFrame, actorId, randomState, weapon)
+            if ((definition ?: weapon.namedWeapons?.ordered?.singleOrNull())?.firing == null) point
+            else point.copy(x = point.x + capturedOffset.x.toFloat(), y = point.y + capturedOffset.y.toFloat())
         }
         val speed = GroundWeapon.initialSpeed(weapon.projectile, unit, contract.worldSeed, runtime.currentStepState.combatFrame, actorId, randomState)
         val position = if (ground == null && weapon.projectile.ballistic == null) muzzle
@@ -597,23 +724,23 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         val projectile = MutableProjectile(
             id,
             unit.unitId,
-            if (ground == null) target.unitId else null,
+            if (ground == null || weapon.projectile.damageModifiers.effects != null) target.unitId else null,
             position,
             state.turretHeading,
             weapon.projectile.life,
             capturedOffset,
             scatter,
             speed,
-            weapon.projectile.directDamage,
-            if (ground == null) unit.height else unit.height.toFloat().toDouble(),
+            weapon.projectile.directDamage * factor,
+            if (ground == null) lift else lift.toFloat().toDouble(),
             deflectionHealth = weapon.projectile.deflectionHealth,
             instant = weapon.projectile.instant,
             nonDeflectable = weapon.projectile.nonDeflectable,
-            ground = ground,
+            ground = if (ground == null || factor == 1.0) ground else ground.copy(profile = ground.profile.scaled(factor)),
             verticalSpeed = ground?.profile?.initialVerticalSpeed ?: 0f,
             sourceWeaponName = definition?.name,
             acceleration = weapon.projectile.acceleration,
-            splash = weapon.projectile.splash,
+            splash = weapon.projectile.splash?.scaled(factor),
             retargetOnDeath = weapon.projectile.retargetOnDeath,
             ballistic = weapon.projectile.ballistic,
             lightning = weapon.projectile.lightning,
@@ -634,6 +761,38 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         OrdinaryWeapon.refreshOffset(contract.worldSeed, runtime.currentStepState.combatFrame, actorId, unit, target, state)
         state.oddShot = !state.oddShot
         runtime.currentStepState.pendingEvents += Event("projectile-fired", unit.unitId)
+    }
+
+    fun fireAtPoint(unit: MutableUnit, turret: String, override: String?, point: Position) {
+        val base = unit.definition.combat ?: return
+        val assembly = base.weaponAssembly
+        val slot = assembly.byName[turret]
+        val weapon = slot?.profile ?: base
+        val projectile = override?.let(unit.definition.projectileTable::getValue) ?: weapon.projectile
+        val state = runtime.currentStepState
+        val muzzle = if (slot != null && unit.namedWeaponSlots != null)
+            NamedWeaponRuntime.muzzleSlot(unit, assembly, slot, unit.requireNamedWeaponSlot(turret)) else unit.position
+        val factor = state.slots.damageFactor(unit)
+        val shape = projectile.ground ?: GroundProjectileProfile(projectile.splash?.damage ?: projectile.directDamage.toFloat(),
+            projectile.splash?.radius ?: 1f, 0f, 0f, 0f, resolveAtSnapshot = true)
+        val seed = runtime.currentScenario?.combatContract?.worldSeed ?: 0
+        fun scatter() = if (shape.spread == 0f) 0.0 else (checkNotNull(state.modBus).sample(seed) * 2.0 - 1.0) * shape.spread
+        val snapshot = GroundShot((point.x + scatter()).toFloat(), (point.y + scatter()).toFloat(),
+            projectile.damageModifiers.effects?.flight?.course?.elevation(0.0) ?: 0f,
+            shape.copy(areaDamage = (shape.areaDamage * factor).toFloat()))
+        val shot = MutableProjectile(runtime.allocateObjectId(), unit.unitId, null, muzzle,
+            ScreenPlane.normalize(ScreenPlane.desired(muzzle, point)), projectile.life, Position(0.0, 0.0), 0f,
+            projectile.speed, projectile.directDamage * factor, unit.launchHeight(slot?.definition),
+            deflectionHealth = projectile.deflectionHealth, instant = projectile.instant,
+            nonDeflectable = projectile.nonDeflectable, ground = snapshot, verticalSpeed = shape.initialVerticalSpeed,
+            sourceWeaponName = slot?.definition?.name, acceleration = projectile.acceleration,
+            damageModifiers = projectile.damageModifiers, sourceOwnerId = unit.ownerPlayerId, endOfLife = projectile.endOfLife,
+            appearance = ProjectileAppearance.fromDescriptor(projectile.appearance, ProjectileAppearance.STANDARD),
+            hitSound = projectile.hitSound)
+        registerProjectile(shot)
+        state.pendingProjectileEvents += ProjectileEventObservation("born", projectileObservation(shot))
+        state.pendingEvents += Event("projectile-fired", unit.unitId)
+        emitWorldSound(weapon.fireSound, muzzle)
     }
 
     fun launchScoutPayload(
@@ -727,19 +886,21 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
         if (unit.pointDefense == null) return
         val teams = teamsByPlayer(checkNotNull(runtime.currentScenario).players)
         val index = ensureInterceptableIndex()
-        val shot = PointDefense.advance(unit, delta, runtime.currentStepState.projectiles, runtime.currentStepState.units, teams, index) ?: return
-        emitWorldSound(unit.definition.pointDefense?.fireSound, PointDefense.muzzle(unit))
-        runtime.currentStepState.pendingProjectileEvents += ProjectileEventObservation(
-            "deflected",
-            projectileObservation(shot),
-            interceptorUnitId = unit.unitId,
-        )
+        val step = runtime.currentStepState
+        PointDefense.advance(unit, delta, step.projectiles, step.units, teams, index, runtime) { mount, muzzle, shot ->
+            emitWorldSound(mount.fireSound, muzzle)
+            step.pendingProjectileEvents += ProjectileEventObservation(
+                "deflected", projectileObservation(shot), interceptorUnitId = unit.unitId,
+            )
+        }
     }
 
     fun updateProjectileInterception(unit: MutableUnit, input: Scenario) {
+        if (unit.definition.nativeIni && TaggedInterception.advance(runtime,this,unit,input)) return
         val inFlightNukes = runtime.currentStepState.inFlightNuclearCount
-        if (inFlightNukes <= 0) return
-        val target = ProjectileInterception.target(unit, runtime.currentStepState.projectiles, runtime.currentStepState.units, input.players, inFlightNukes) ?: return
+        if (inFlightNukes <= 0 && (unit.definition.nuclearSilo == null && unit.definition.attachmentModule == null &&
+            unit.ordnance.ammo == 0 || runtime.currentStepState.projectiles.none { it.nukeTagged && it.alive })) return
+        val target = ProjectileInterception.target(unit, runtime.currentStepState.projectiles, runtime.currentStepState.units, input.players, if (inFlightNukes == 0) -1 else inFlightNukes) ?: return
         val id = runtime.allocateObjectId()
         val shot = ProjectileInterception.launch(unit, target, id)
         registerProjectile(shot)
@@ -754,9 +915,14 @@ internal class CombatSimulation(private val runtime: StepRuntimeAccess) {
     fun processDeath(target: MutableUnit, killerPlayerId: String? = null) =
         settlement.processDeath(target, killerPlayerId)
 
-    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null): Double =
-        settlement.applyPrimitiveDamage(target, amount, sourceOwnerId)
+    internal fun applyPrimitiveDamage(target: MutableUnit, amount: Double, sourceOwnerId: String? = null, piercing: Double = 0.0, sourceId: String? = null): Double =
+        settlement.applyPrimitiveDamage(target, amount, sourceOwnerId, piercing, sourceId)
 
     fun projectileObservation(projectile: MutableProjectile): ProjectileObservation =
         settlement.projectileObservation(projectile)
+}
+
+internal fun MutableUnit.launchHeight(mount: NamedWeaponDefinition?): Double {
+    val firing = (mount ?: definition.combat?.namedWeapons?.ordered?.singleOrNull())?.firing ?: return height
+    return height + firing.height + firing.barrelHeight
 }

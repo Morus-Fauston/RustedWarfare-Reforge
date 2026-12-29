@@ -11,7 +11,8 @@ import java.util.zip.InflaterInputStream
 
 internal data class PngMetadata(val width: Int, val height: Int)
 
-internal data class DecodedPngMetadata(val width: Int, val height: Int, val colorType: Int) {
+internal data class DecodedPngMetadata(val width: Int, val height: Int, val colorType: Int, val jpegChannels: Int = 0,
+    val trailer: Int = 0) {
     fun toMetadata(): PngMetadata = PngMetadata(width, height)
 
     fun requireColorSupport(allowIndexed: Boolean, allowGrayAlpha: Boolean, allowRgb: Boolean) {
@@ -54,8 +55,10 @@ internal fun readPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, al
     readDecodedPngMetadata(bytes, allowIndexed, allowGrayAlpha, allowRgb).toMetadata()
 
 internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = false, allowGrayAlpha: Boolean = false,
-    allowRgb: Boolean = false): DecodedPngMetadata {
-    require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
+    allowRgb: Boolean = false, headerOnly: Boolean = false): DecodedPngMetadata {
+    require(bytes.size <= (if (headerOnly) NATIVE_IMAGE_LIMIT else 16 * 1024 * 1024)) { "Image read bound" }
+    if (bytes.hasJpegSignature()) return jpegHeader(bytes, headerOnly)
+    if (headerOnly && GifContent.matches(bytes)) return GifContent(bytes).firstFrame()
     return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
         require(input.readLong() == -8552249625308161526L) { "PNG signature" }
         var width = 0; var height = 0; var ended = false; var colorType = 6; var paletteEntries = 0
@@ -73,9 +76,10 @@ internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = fa
                 DataInputStream(ByteArrayInputStream(data)).use { h ->
                     width = h.readInt(); height = h.readInt()
                     val depth = h.readUnsignedByte(); colorType = h.readUnsignedByte()
-                    require(width > 0 && height > 0 && depth == 8 &&
-                        (colorType == 6 || allowIndexed && colorType == 3 || allowGrayAlpha && colorType == 4 || allowRgb && colorType == 2) &&
-                        h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0) { "Expected noninterlaced RGBA8" }
+                    require(width > 0 && height > 0 && (depth == 8 || headerOnly && (colorType == 3 || colorType == 0) && depth in listOf(1, 2, 4)) &&
+                        (colorType == 6 || headerOnly && colorType == 0 || allowIndexed && colorType == 3 || allowGrayAlpha && colorType == 4 || allowRgb && colorType == 2) &&
+                        h.readUnsignedByte() == 0 && h.readUnsignedByte() == 0 &&
+                        h.readUnsignedByte() <= (if (headerOnly) 1 else 0)) { "Unsupported PNG header" }
                 }
             } else require(name != "IHDR") { "Duplicate PNG header" }
             when (name) {
@@ -88,13 +92,16 @@ internal fun readDecodedPngMetadata(bytes: ByteArray, allowIndexed: Boolean = fa
                     require(colorType != 3 || paletteEntries > 0) { "PNG missing palette" }
                     compressed.write(data)
                 }
-                "IEND" -> { require(length == 0 && input.available() == 0); ended = true }
+                "IEND" -> { require(length == 0 && (input.available() == 0 || headerOnly)) { "PNG trailer" }
+                    ended = true }
             }
             if (ended) break
         }
         val row = width.toLong() * (when (colorType) { 3 -> 1L; 4 -> 2L; 2 -> 3L; else -> 4L }) + 1L
-        val expected = Math.multiplyExact(row, height.toLong())
-        require(ended && compressed.size() > 0 && expected <= 16L * 1024 * 1024) { "PNG size or end" }
+        require(row <= 16L * 1024 * 1024) { "PNG row size" }
+        val expected = row * height
+        require(ended && compressed.size() > 0 && (if (headerOnly) width <= 8192 && height <= 8192 else expected <= 16L * 1024 * 1024)) { "PNG size or end" }
+        if (headerOnly) return DecodedPngMetadata(width, height, if (colorType == 0) 6 else colorType, trailer = input.available())
         InflaterInputStream(ByteArrayInputStream(compressed.toByteArray())).use { pixels ->
             if (colorType == 3) {
                 var previous = ByteArray(width)

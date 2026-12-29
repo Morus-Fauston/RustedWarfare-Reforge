@@ -143,6 +143,11 @@ internal object NamedWeaponRuntime {
         val actorId = checkNotNull(unit.objectId)
         val states = checkNotNull(unit.namedWeaponSlots)
         val mainNanoTurret = unit.definition.builder?.mainNanoTurret
+        // BuildingWork turns the arm before combat. Neither slave pass may undo that turn.
+        val workArm = if (mainNanoTurret == null) null else when (unit.headTask?.kind) {
+            UnitTaskKind.BUILD, UnitTaskKind.CONSTRUCT, UnitTaskKind.RECLAIM -> mainNanoTurret
+            else -> null
+        }
         val noTargetsAvailable = frame.primary == null && frame.pendingScan == null && frame.candidates.isEmpty()
         var anyTarget = false
         var anyWarmup = false
@@ -184,7 +189,7 @@ internal object NamedWeaponRuntime {
         if (!anyTarget) {
             if (anySlave) {
                 for (i in 0 until slotCount) {
-                    if (!slots[i].definition.slave) continue
+                    if (!slots[i].definition.slave || slots[i].definition.name == workArm) continue
                     val state = states[i]
                     state.targetId = null
                     state.turretHeading = states[parentIndices[i]].turretHeading
@@ -210,7 +215,7 @@ internal object NamedWeaponRuntime {
             val state = states[i]
             val target = frame.target(i, state) ?: continue
             val weapon = slot.profile
-            if (weapon.projectile.beam != null) {
+            if (weapon.projectile.beam != null || weapon.projectile.damageModifiers.effects?.flight?.course?.changeAim == true) {
                 state.offset = if (hasBeamOffsets) frame.beamOffsets[definition.name] ?: Position(0.0, 0.0) else Position(0.0, 0.0)
             }
             if (weapon.idleSweep != null ||
@@ -219,7 +224,8 @@ internal object NamedWeaponRuntime {
                 state.idleHold = maxOf(state.idleHold, 70f)
                 if (weapon.idleSweep != null) state.idleBaseHeading = state.turretHeading
             }
-            val residual = OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
+            val residual = if (definition.firing?.fixed == true) OrdinaryWeapon.fixedAim(unit, target, frame.delta, state)
+            else OrdinaryWeapon.aim(unit, target, frame.delta, state, weapon) {
                 pivotSlot(unit, assembly, slot, state)
             }
             state.aimReady = kotlin.math.abs(residual) < definition.aimMaxAngle
@@ -227,7 +233,7 @@ internal object NamedWeaponRuntime {
         // The aim pass completes for every independent weapon before any slave reads its parent.
         for (i in 0 until slotCount) {
             val definition = slots[i].definition
-            if (!definition.slave) continue
+            if (!definition.slave || definition.name == workArm) continue
             val state = states[i]
             val parentIdx = parentIndices[i]
             val parent = states[parentIdx]
@@ -245,6 +251,8 @@ internal object NamedWeaponRuntime {
             val definition = slot.definition
             val state = states[i]
             val target = frame.target(i, state) ?: continue
+            if (!CombatTargetQuery.allowed(definition, target, frame.slots)) continue
+            if (definition.firing?.passive == false && frame.manual !== target) continue
             if (!state.aimReady || !qualifies(unit, target, definition, frame.players, frame.map, slotIndex = i)) continue
             if (!WeaponEnergy.canFire(unit, definition.energyUsage)) continue
             val weapon = slot.profile
@@ -260,6 +268,7 @@ internal object NamedWeaponRuntime {
             val delay = effectiveDelay(definition, state)
             if (!definition.warmupNoReset) state.warmup = 0.0
             fire(target, state, weapon, delay, definition, i)
+            if (!unit.alive || unit.definition.combat !== combatProfile && definition.firing != null) return
         }
         if (!active) {
             val currentStates = checkNotNull(unit.namedWeaponSlots)
@@ -334,7 +343,7 @@ internal object NamedWeaponRuntime {
         }
         if (!checkRange) return true
         val globalRange = UnitCombat.range(unit)
-        val maximum = minOf(globalRange, weapon.maximumRange ?: DEFAULT_LIMITING_RANGE)
+        val maximum = minOf(globalRange, weapon.maximumRange ?: if (unit.definition.nativeIni) globalRange else DEFAULT_LIMITING_RANGE)
         val distance = ScreenPlane.distanceSquared(unit.position, target.position)
         return distance < globalRange * globalRange && distance <= maximum * maximum &&
             (weapon.minimumRange <= 0.0 || distance >= weapon.minimumRange * weapon.minimumRange)
@@ -350,7 +359,7 @@ internal object NamedWeaponRuntime {
         players: List<Player>,
         map: MapDefinition,
     ): MutableUnit? {
-        if (primary != null && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
+        if (primary != null && CombatTargetQuery.allowed(weapon, primary, frame.slots) && qualifies(unit, primary, weapon, players, map, slotIndex = slotIndex)) return primary
         val combat = unit.definition.combat
         if (combat?.multiTargeting != true || (combat.namedWeapons?.ordered?.size ?: 0) <= 1) return null
         val candidates = frame.fallbackCandidates()
@@ -358,19 +367,19 @@ internal object NamedWeaponRuntime {
         if (prevId != null) {
             for (i in 0 until candidates.size) {
                 val candidate = candidates[i]
-                if (candidate.unitId == prevId && qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) {
+                if (candidate.unitId == prevId && CombatTargetQuery.allowed(weapon, candidate, frame.slots) && qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) {
                     return candidate
                 }
             }
         }
         val globalRange = UnitCombat.range(unit)
-        val maximum = minOf(globalRange, weapon.maximumRange ?: DEFAULT_LIMITING_RANGE)
+        val maximum = minOf(globalRange, weapon.maximumRange ?: if (unit.definition.nativeIni) globalRange else DEFAULT_LIMITING_RANGE)
         var best = maximum * maximum + 1.0
         val minimum = if (weapon.minimumRange > 0.0) weapon.minimumRange * weapon.minimumRange else -1.0
         var chosen: MutableUnit? = null
         for (i in 0 until candidates.size) {
             val candidate = candidates[i]
-            if (!qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) continue
+            if (!CombatTargetQuery.allowed(weapon, candidate, frame.slots) || !qualifies(unit, candidate, weapon, players, map, slotIndex = slotIndex)) continue
             val distance = ScreenPlane.distanceSquared(unit.position, candidate.position)
             if (distance < best && distance > minimum) {
                 chosen = candidate

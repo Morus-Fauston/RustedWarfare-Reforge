@@ -233,7 +233,7 @@ object BundledVisualPipeline {
                 ),
                 checkedContent,
             )
-            val authored = ResourceImagePreparation.baseLayer(contentOnly, metadata)
+            val authored = ResourceImagePreparation.contentLayer(contentOnly, metadata, checkedContent)
             val available = builtinImages.images + authored.images
             ResourceImageLayer(
                 metadata,

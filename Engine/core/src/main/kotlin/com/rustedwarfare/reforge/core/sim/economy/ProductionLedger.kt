@@ -196,8 +196,8 @@ internal class ProductionLedger(
     private fun work(factoryId: String): List<PendingFactoryWork> = queues[factoryId].orEmpty()
     /** Classification projections never determine advancement order. */
     fun queue(factoryId: String): List<PendingProduction> = immutable(work(factoryId).filterIsInstance<PendingProduction>())
-    fun queuedUnitCount(owner: String): Int = queues.entries.sumOf { (factoryId, items) ->
-        if (factories.getValue(factoryId).ownerPlayerId == owner) items.count { it is PendingProduction } else 0
+    fun queuedUnitCount(owner: String, counted: (String) -> Boolean = { true }): Int = queues.entries.sumOf { (factoryId, items) ->
+        if (factories.getValue(factoryId).ownerPlayerId == owner) items.count { it is PendingProduction && counted(it.typeId) } else 0
     }
     fun upgradeQueue(factoryId: String): List<PendingUpgrade> = immutable(work(factoryId).filterIsInstance<PendingUpgrade>())
     fun upgradeAtHead(factoryId: String): Boolean = work(factoryId).firstOrNull() is PendingUpgrade
@@ -364,6 +364,13 @@ internal class ProductionLedger(
         return withUpdatedIntegerBalance(owner, Math.subtractExact(balance, credits))
     }
 
+    fun setModCredits(owner: String, amount: Double): ProductionLedger {
+        require(amount.isFinite())
+        if (owner !in balances) return this
+        val next = amount.coerceIn(0.0, if (incomeEnabled) INCOME_LIMIT else MAX_EXACT_DOUBLE_INTEGER.toDouble())
+        return if (preciseBalances != null) withUpdatedPreciseBalance(owner, next) else withUpdatedIntegerBalance(owner, next.toLong())
+    }
+
     fun refund(owner: String, credits: Long): ProductionLedger {
         require(credits >= 0L)
         preciseBalances?.let {
@@ -511,6 +518,25 @@ internal class ProductionLedger(
     }
 
     /** Pending work is refunded before the returned factory becomes inactive. */
+    fun transferFactory(id: String, spec: FactoryProductionSpec?): ProductionLedger {
+        val retired = destroyFactory(id)
+        if (spec == null) return retired
+        if (id !in factories) return retired.register(id,spec)
+        require(spec.valid() && spec.ownerPlayerId in balances)
+        return retired.withTrustedState(
+            factories = Collections.unmodifiableMap(LinkedHashMap(retired.factories).also { it[id] = spec }),
+            inactive = Collections.unmodifiableSet(LinkedHashSet(retired.inactive).also { it.remove(id) }))
+    }
+
+    internal fun clearFactory(factoryId: String, refund: Boolean): ProductionLedger {
+        val factory = factories[factoryId] ?: return this
+        val orders = work(factoryId)
+        if (orders.isEmpty()) return this
+        var ledger = this
+        if (refund) for (order in orders) ledger = ledger.refund(factory.ownerPlayerId,order.cost)
+        return ledger.withTrustedState(queues = ledger.changedQueue(factoryId,emptyList()))
+    }
+
     fun destroyFactory(factoryId: String): ProductionLedger {
         if (!isActive(factoryId)) return this
         val factory = factories.getValue(factoryId)

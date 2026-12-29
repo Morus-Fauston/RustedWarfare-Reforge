@@ -301,7 +301,7 @@ internal class AiSeatDirectObserver(
             submarine = subObs,
             amphibiousJet = amphibObs,
             carriedBy = unit.carriedBy,
-            transport = Transport.observe(unit, stateUnits),
+            transport = Transport.observe(unit, stateUnits,Transport.permitsUnload(unit,state,input)),
             transportExit = unit.transportExit,
             alive = unit.alive,
             attackTargetId = if (hideAttack) null else rawAttackTargetId,

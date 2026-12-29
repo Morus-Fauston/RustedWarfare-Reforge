@@ -21,7 +21,8 @@ import com.rustedwarfare.reforge.client.session.*
 internal data class WeaponAppearance(val imagePath: Path?, val imageScale: Double,
     val invisible: Boolean = false, val offsetX: Double = 0.0, val offsetY: Double = 0.0,
     val logicalSize: ImageLogicalSize? = null, val mountX: Double = 0.0, val mountY: Double = 0.0,
-    val chargeEffectImagePath: Path? = null, val maxWarmup: Double = 0.0)
+    val chargeEffectImagePath: Path? = null, val maxWarmup: Double = 0.0,
+    val height: Double = 0.0, val barrelHeight: Double = 0.0)
 internal data class TurretDrawing(val weaponName: String?, val imagePath: Path, val imageScale: Double,
     val pivot: Position, val heading: Double, val logicalSize: ImageLogicalSize? = null) {
     fun drawSize(pixelWidth: Int, pixelHeight: Int) = ImageDrawSize(
@@ -55,7 +56,9 @@ internal data class UnitAppearance(val displayRadius: Double, val imagePath: Pat
     val projectileImages: Map<String, Path> = emptyMap(),
     val arms: List<ArmAttachmentAppearance> = emptyList(),
     val imageOffsetY: Double = 0.0,
-    val hoverBodyUsesUnitHeading: Boolean = false) {
+    val hoverBodyUsesUnitHeading: Boolean = false,
+    val visuals: com.rustedwarfare.reforge.core.content.UnitVisuals? = null,
+    val preload: Boolean = true) {
 
     data class ArmAttachmentAppearance(
         val x: Double,
@@ -105,7 +108,7 @@ internal data class UnitAppearance(val displayRadius: Double, val imagePath: Pat
                 val forward = Math.toRadians(pose.turretHeading)
                 val side = Math.toRadians(pose.turretHeading + 90.0)
                 val pivot = Position(pose.pivot.x + sin(forward) * image.offsetY + sin(side) * image.offsetX,
-                    pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX -
+                    pose.pivot.y - cos(forward) * image.offsetY - cos(side) * image.offsetX - image.height -
                         unit.displayedVerticalShift(includeEnergy = true))
                 TurretDrawing(name, path, image.imageScale, pivot, pose.turretHeading,
                     image.logicalSize ?: logicalImages?.turret?.takeIf { path == turretImagePath })
@@ -140,7 +143,7 @@ internal data class UnitAppearance(val displayRadius: Double, val imagePath: Pat
         val turret = Math.toRadians(unit.turretHeading)
         return Position(unit.position.x + sin(forward) * turretMount.localY + sin(side) * turretMount.localX + sin(turret) * distance,
             unit.position.y - cos(forward) * turretMount.localY - cos(side) * turretMount.localX - cos(turret) * distance -
-                unit.displayedVerticalShift(includeEnergy = true))
+                (weaponImages.values.singleOrNull()?.height ?: 0.0) - unit.displayedVerticalShift(includeEnergy = true))
     }
 }
 
@@ -354,7 +357,13 @@ class SandboxRenderResources private constructor(
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
         fun from(scenario: Scenario): SandboxRenderResources {
-            val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (_, unit) ->
+            val initial = if (scenario.unitDefinitions.size <= 128) null else buildSet<String> {
+                for (spawn in scenario.units) {
+                    add(spawn.typeId)
+                    addAll(scenario.unitDefinitions[spawn.typeId]?.linkedAppearanceTypes().orEmpty())
+                }
+            }
+            val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (id, unit) ->
                 val images = unit.imageBindings().visualImages()
                 val mounts = unit.combat?.namedWeapons?.ordered.orEmpty()
                 val drawingOrder = if (unit.attachmentModule != null) mounts.sortedBy { it.attachedTo != null } else mounts
@@ -369,6 +378,7 @@ class SandboxRenderResources private constructor(
                             it.name to WeaponAppearance(
                                 it.imagePath, it.imageScale, it.invisible, it.imageOffsetX, it.imageOffsetY,
                                 mountX = it.mount.localX, mountY = it.mount.localY,
+                                height = it.firing?.height ?: 0.0, barrelHeight = it.firing?.barrelHeight ?: 0.0,
                                 chargeEffectImagePath = it.chargeEffectImagePath, maxWarmup = it.warmup,
                             )
                         }),
@@ -425,6 +435,7 @@ class SandboxRenderResources private constructor(
                         unit.mech?.kind == com.rustedwarfare.reforge.core.content.MechKind.SIX_LEGGED -> ImageLogicalSize(10, 68)
                         else -> null
                     },
+                    visuals = unit.visuals, preload = initial == null || id in initial,
                     imageOffsetY = unit.imageOffsetY,
                     hoverBodyUsesUnitHeading = unit.movement.type == com.rustedwarfare.reforge.core.content.MovementType.HOVER && run {
                         val firstWeapon = unit.combat?.namedWeapons?.ordered?.firstOrNull()

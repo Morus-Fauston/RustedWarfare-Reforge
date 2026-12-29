@@ -180,6 +180,10 @@ internal fun StateWriter.writeMutableProjectile(value: MutableProjectile) {
     stream.boolean(value.alive)
     stream.boolean(value.countedAsInFlightNuke)
     stream.string(value.worldId)
+    value.damageModifiers.effects?.flight?.course?.let { course ->
+        if (course.delay > 0) stream.double(value.startDelay)
+        if (course.keepHits) stream.list(value.areaHits) { stream.string(it) }
+    }
 }
 
 internal fun StateReader.readMutableProjectile(): MutableProjectile = MutableProjectile(
@@ -237,7 +241,12 @@ internal fun StateReader.readMutableProjectile(): MutableProjectile = MutablePro
     alive = stream.boolean(),
     countedAsInFlightNuke = stream.boolean(),
     worldId = stream.string(),
-)
+).also { shot ->
+    shot.damageModifiers.effects?.flight?.course?.let { course ->
+        if (course.delay > 0) shot.startDelay = stream.double().also { require(it in 0.0..course.delay) }
+        if (course.keepHits) shot.areaHits = stream.list { stream.string() }.toSet()
+    }
+}
 
 internal fun StateWriter.writeMutableCombat(value: MutableCombat) {
     stream.double(value.turretHeading)
@@ -302,6 +311,7 @@ internal fun StateWriter.writeUnitTask(value: UnitTask) {
     optional(value.rallyTimeoutSteps) { item -> stream.long(item) }
     optional(value.formationTargetHeading) { item -> stream.double(item) }
     optional(value.rallyApproachLinkId) { item -> stream.string(item) }
+    optional(value.remainingModTime) { item -> stream.double(item) }
 }
 
 internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
@@ -327,6 +337,7 @@ internal fun StateReader.readUnitTask(): UnitTask = UnitTask(
     rallyTimeoutSteps = optional { stream.long() },
     formationTargetHeading = optional { stream.double() },
     rallyApproachLinkId = optional { stream.string() },
+    remainingModTime = optional { stream.double().also { require(it.isFinite() && it >= 0) } },
 )
 
 internal fun StateWriter.writeTemporaryVision(value: TemporaryVision) {
@@ -773,12 +784,25 @@ internal fun StateWriter.writeProjectileDamageModifiers(value: ProjectileDamageM
     stream.double(value.shieldDamage)
     stream.double(value.shieldDeflection)
     stream.double(value.building)
+    stream.double(value.piercing)
+    stream.int(value.depth)
+    optional(value.effects) { effect ->
+        stream.string(effect.ownerType)
+        stream.string(effect.name)
+    }
+    optional(value.parentAnchor) { writePosition(it) }
 }
 
 internal fun StateReader.readProjectileDamageModifiers(): ProjectileDamageModifiers = ProjectileDamageModifiers(
     shieldDamage = stream.double(),
     shieldDeflection = stream.double(),
     building = stream.double(),
+    piercing = stream.double().also { require(it.isFinite()) },
+    depth = stream.int().also { require(it in 0..10000) },
+    effects = optional {
+        checkNotNull(definitions.getValue(stream.string()).projectileTable.getValue(stream.string()).damageModifiers.effects)
+    },
+    parentAnchor = optional { readPosition() },
 )
 
 internal fun StateWriter.writeBeamSegment(value: BeamSegment) {
@@ -799,6 +823,7 @@ internal fun StateReader.readBeamSegment(): BeamSegment = BeamSegment(
 
 internal fun StateWriter.writeInterceptionCourse(value: InterceptionCourse) {
     stream.long(value.targetId)
+    stream.boolean(value.custom)
     writePosition(value.launchTarget)
     writePosition(value.position)
     stream.float(value.height)
@@ -806,6 +831,7 @@ internal fun StateWriter.writeInterceptionCourse(value: InterceptionCourse) {
 
 internal fun StateReader.readInterceptionCourse(): InterceptionCourse = InterceptionCourse(
     targetId = stream.long(),
+    custom = stream.boolean(),
     launchTarget = readPosition(),
     position = readPosition(),
     height = stream.float(),

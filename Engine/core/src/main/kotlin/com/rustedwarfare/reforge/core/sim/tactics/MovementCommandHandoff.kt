@@ -503,6 +503,7 @@ internal class MovementCommandHandoff(
         if (!planning.pending(unitId) && !removedFlow) return
         planning.cancel(unitId)
         val passenger = context.units.getValue(unitId)
+        if (context.units[passenger.carriedBy]?.definition?.transportSettings?.keepWaypoints == true) return
         if (passenger.tasks.firstOrNull()?.kind?.isPointMarch == true) passenger.taskQueue = passenger.taskQueue.pop()
     }
 

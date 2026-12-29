@@ -41,6 +41,14 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         allowed
     }
 
+    private fun heldByShot(unit: MutableUnit, step: Long): Boolean {
+        val overlay = context.currentStepState.slots.overlay(unit) ?: return false
+        val hold = overlay.patches["weapon:hold"] ?: return false
+        if (step < hold.untilStep) return true
+        overlay.patch("weapon:hold", null)
+        return false
+    }
+
     internal fun resetTransientPoseRefs() {
         activePoseUnit = null
         activePoseScenario = null
@@ -78,6 +86,18 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             unit.factoryExitPhasing = false
             return
         }
+        unit.headTask?.let { task ->
+            task.remainingModTime?.let { left ->
+                if (left > step.delta) unit.taskQueue = unit.taskQueue.replaceHead(task.copy(remainingModTime = left - step.delta))
+                else {
+                    unit.taskQueue = unit.taskQueue.pop()
+                    unit.attackCommand = null
+                    unit.cancelRoute(clearRequested = true)
+                    context.currentStepState.movePlanning.cancel(unit.unitId)
+                    context.currentStepState.pendingFlowStart.remove(unit.unitId)
+                }
+            }
+        }
         val mvTypeForPhasing = UnitLocomotion.movement(unit).type
         if (unit.factoryExitPhasing && (buildingChangedForPhasing || unit.reclaimed ||
                 unit.definition.building != null ||
@@ -101,7 +121,17 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 return
             }
         }
+        val overlay = if (context.currentStepState.modBus != null) context.currentStepState.slots.overlay(unit) else null
+        val limits = overlay?.stats
+        val shieldBefore = unit.shield
         UnitShield.advance(unit, step.delta.toFloat())
+        if (limits?.maxShield != null || limits?.extra?.containsKey("shieldregen") == true) {
+            val cap = limits.maxShield?.toFloat() ?: unit.definition.shield?.maximum ?: 0f
+            val regen = limits.extra["shieldregen"]?.toFloat() ?: unit.definition.shield?.regeneration ?: 0f
+            unit.shield = (shieldBefore + regen * step.delta.toFloat()).coerceIn(0f,cap)
+        }
+        if (overlay?.invulnerable == true && unit.shield < shieldBefore) unit.shield = shieldBefore
+        limits?.maxHp?.let { unit.health = unit.health?.coerceAtMost(it) }
         val hBeforeBunker = unit.height
         Bunker.advanceHeight(unit, step.delta)
         if (unit.height != hBeforeBunker) context.spatialIndex.relocate(unit)
@@ -128,15 +158,15 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         unit.snapshotDispatchWindow()
         if ((unit.definition.builder != null || unit.definition.maintenance != null) && BuildingWork.isReady(unit)) {
             val planT0 = if (loopTimers != null && constructionActivity) System.nanoTime() else 0L
-            context.matchRules.updateConstruction(unit, currentScenario, step)
+            ModBuildOrders.advance(context, currentScenario, unit, step)
             if (planT0 != 0L && loopTimers != null) loopTimers[0] += (System.nanoTime() - planT0).coerceAtLeast(0L)
         }
         if (unit.definition.maintenance != null || unit.definition.authoredMaintenance != null || unit.definition.builder != null) {
-            context.buildingWork.advanceAutomatic(unit, currentScenario, step.delta) {
+            context.buildingWork.advanceAutomatic(unit, currentScenario, step.delta,context.currentStepState.slots) {
                 checkNotNull(context.missileTargets).repairCandidates(
                     unit.position.x.toFloat(),
                     unit.position.y.toFloat(),
-                    BuildingWork.automaticRange(unit),
+                    BuildingWork.automaticRange(unit,currentScenario),
                     context.units,
                 )
             }
@@ -166,7 +196,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 unit.definition.movement.type == MovementType.AIR || unit.definition.movement.hover != null ||
                 unit.definition.groundHeight != null || unit.definition.amphibiousJet != null ||
                 unit.transportState != null)
-        val holdShowcasePose = unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
+        val holdShowcasePose = context.currentStepState.orderHolds(unit, currentScenario) || heldByShot(unit, step.stepIndex) || unit.exhibitionPedestal || unit.immortalTarget || unit.exhibitionHoldPosition
         if (fourLegged && !holdShowcasePose) {
             val avoidT0 = if (trackAvoid) System.nanoTime() else 0L
             context.movementPlanning.updateUnit(
@@ -193,7 +223,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             context.combat.expandStepOwnerBounds(unit.ownerPlayerId, unit.position)
             context.commands.resumeProductionRoute(unit, currentScenario.map, step.stepIndex)
-        } else if (!fourLegged && !holdShowcasePose) {
+        } else if (!fourLegged && !holdShowcasePose && !heldByShot(unit, step.stepIndex)) {
             val airIntermediateTarget = PlayableZoneRuntime.advanceAirCorridorWaypoint(unit, currentScenario.map)
             if (airIntermediateTarget != null) {
                 val savedNavTarget = unit.moveTarget
@@ -243,13 +273,14 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         if (!unit.alive) return
         val parent = context.units[attachment.parentId]?.takeIf { it.alive && it.carriedBy == null && !it.reclaimed } ?: return
         if (parent.deathPending && attachment.slot.number in parent.attachmentOffsets) return
-        UnitAttachments.synchronize(parent, unit, attachment.slot)
+        UnitAttachments.synchronize(parent, unit, attachment.slot, currentScenario.map)
         context.spatialIndex.relocate(unit)
         if (BuildingWork.isReady(unit)) {
             context.combat.updatePointDefense(unit, step.delta)
             context.combat.updateProjectileInterception(unit, currentScenario)
         }
-        UnitAttachments.advance(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
+        if (attachment.slot.policy == null)
+            UnitAttachments.advance(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
         if (BuildingWork.isReady(unit)) {
             AttachmentBlink.finishSlot(context.currentStepState, step, parent, unit)
             if (unit.definition.attachmentModule?.interception != null) {
@@ -257,7 +288,9 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
             }
             context.matchRules.advanceIncome(unit, step.delta.toFloat())
             UnitAttachments.advanceAutomatic(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
-            val preferredTarget = context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
+            val policy = attachment.slot.policy
+            val preferredTarget = if (policy != null && !policy.prioritize && !policy.only && !policy.always) null else
+                context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
             context.combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
             context.combat.advanceWeaponCooldown(unit, step.delta)
             context.combat.regenerateHealth(unit, step.delta.toFloat())
@@ -293,7 +326,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         loading?.event?.let { context.pendingEvents += it }
         loading?.boardedUnitId?.let { id ->
             context.commands.cancelBoardedMove(id)
-            context.units[id]?.let(context.spatialIndex::relocate)
+            UnitAttachments.boarded(context.currentStepState, id, currentScenario)
         }
         val target = loading?.approach ?: return
         unit.requestMovement(target)
@@ -450,10 +483,16 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 )
             }
             if (!freezeVerticalPose) {
-                context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight)
+                context.pendingEvents += Transport.advance(unit, context.units, currentScenario.map, step.delta, sharedAcceptsHeight,
+                    Transport.permitsUnload(unit,context.currentStepState,currentScenario))
             }
+            if (unit.definition.attachmentLayout?.generic == true) UnitAttachments.bindCargo(context.currentStepState, unit, currentScenario.map)
             if (passengersBeforeUnload != null) {
-                relocateUnloadedPassengers(passengersBeforeUnload, unit.transportState?.passengerIds.orEmpty())
+                val current = unit.transportState?.passengerIds.orEmpty()
+                if (current.size < passengersBeforeUnload.size) for (id in passengersBeforeUnload) {
+                    if (id !in current) context.currentStepState.modBus?.emit(unit,"transportUnloadedOrRemovedUnit",context.units[id])
+                }
+                relocateUnloadedPassengers(passengersBeforeUnload, current)
             }
             if (!unit.exhibitionPedestal && (unit.transportState == null || unit.definition.transport == TransportProfile.AUTHORED)) {
                 HoverMotion.advancePose(unit, step.delta)

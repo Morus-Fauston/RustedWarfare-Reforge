@@ -69,7 +69,8 @@ internal object SearchForkStateScrubber {
         unit.holdPosition = false
 
         unit.transportState?.let { ts ->
-            unit.transportState = ts.copy(passengerIds = emptyList(), unloading = false)
+            // Hidden passengers have already been removed. Keep links to authorized occupants.
+            unit.transportState = ts.copy(unloading = false)
         }
         unit.transportExit = null
 
@@ -409,6 +410,7 @@ internal object SearchForkStateScrubber {
                 sourceUnitId = safeSourceId,
                 targetUnitId = safeTargetId,
                 interception = mappedInterception,
+                areaHits = p.areaHits.intersect(survivingUnitIds),
                 expansion = p.expansion?.let { area ->
                     area.copy(hitUnitIds = area.hitUnitIds.filterTo(OrderedIds()) { it in survivingUnitIds })
                 },
@@ -478,10 +480,41 @@ internal object SearchForkStateScrubber {
         return index
     }
 
+    fun copyModState(parent: StepState, fork: StepState, input: Scenario, owners: Set<String>, retained: Set<String>) {
+        fork.initCustomResources(input)
+        for (owner in owners) parent.customBalances[owner]?.let { fork.customBalances[owner] = it.toSortedMap() }
+        val bus = parent.modBus?.let { ModEventActionBus() }
+        fork.modBus = bus
+        if (bus != null) for (owner in owners) parent.modBus?.teamTags?.get(owner)?.let { bus.teamTags[owner] = it.toSortedSet() }
+        for ((id, unit) in fork.units) {
+            if (!unit.alive || unit.reclaimed) continue
+            val authorized = id in retained && unit.ownerPlayerId in owners
+            if (authorized) {
+                val copy = parent.slots.overlay(parent.units.getValue(id))?.fork()
+                copy?.remapVisible(parent.slots,fork,retained)
+                fork.slots.install(unit,copy)
+            }
+            if (bus != null && fork.actionSet(unit,input) != null) {
+                val key = unit.worldId to id
+                val actor = if (authorized) parent.modBus?.actors?.get(key)?.fork() else null
+                if (actor != null && actor.touching !in retained) actor.touching = null
+                if (actor != null) for (index in actor.queue.indices) {
+                    val order = actor.queue[index]
+                    if (order.target != null && order.target !in retained) actor.queue[index] = order.copy(target=null, point=null)
+                }
+                bus.actors[key] = actor ?: ModActor(ready=true)
+            }
+        }
+    }
+
     fun buildFactorySpecIfNeeded(unit: MutableUnit, scenario: Scenario): FactoryProductionSpec? {
+        if (com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId)) return null
         val prod = unit.definition.production
         if (prod != null) {
-            val products = prod.unitTypeIds.associateWith { checkNotNull(scenario.unitDefinitions.getValue(it).build) }
+            val products = prod.unitTypeIds.associateWith {
+                val base = checkNotNull(scenario.unitDefinitions.getValue(it).build)
+                unit.definition.buildOptions[it]?.creditPrice()?.let { price -> base.copy(price=price) } ?: base
+            }
             return FactoryProductionSpec(unit.ownerPlayerId, products, unit.definition.upgrades?.actions.orEmpty())
         }
         val upgrades = unit.definition.upgrades?.actions

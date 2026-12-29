@@ -79,11 +79,10 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
 
     private fun normalize(path: Path): Path = path.toAbsolutePath().normalize()
 
-    fun loadResources(resources: SandboxRenderResources, resolveRegion: (Path) -> TextureRegion) {
-        chargeRegions.clear()
-        projectileRegionsByKey.clear()
-        projectileRegionsByPath.clear()
-        for ((_, appearance) in resources.units) {
+    fun loadResources(resources: SandboxRenderResources, only: String? = null, resolveRegion: (Path) -> TextureRegion) {
+        if (only == null) clear()
+        for ((id, appearance) in resources.units) {
+            if (if (only == null) !appearance.preload else only != id) continue
             for ((_, weapon) in appearance.weaponImages) {
                 val path = SpecialVisualEffects.resolveEffectPath(weapon.chargeEffectImagePath, resources.sharedEffects)
                     ?: continue
@@ -101,6 +100,7 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
                 path.fileName?.toString()?.let { projectileRegionsByKey[it] = region }
             }
         }
+        if (only != null) return
         for ((id, path) in resources.sharedEffects) {
             val norm = normalize(path)
             val region = projectileRegionsByPath.getOrPut(norm) { resolveRegion(norm) }

@@ -49,7 +49,8 @@ class SandboxSession(
     internal val scenario: Scenario = playback?.scenario ?: restored?.scenario ?: scenario.copy(
         automaticVision = options.knowledgeRules(),
         nukesEnabled = options.nukesEnabled,
-        matchRulesContract = options.matchRulesContract ?: scenario.matchRulesContract,
+        matchRulesContract = if ("missionWin" in scenario.map.mapProperties) scenario.matchRulesContract
+            else options.matchRulesContract ?: scenario.matchRulesContract,
     )
     private val liveCommandHost: OfflineSandboxHost? = if (replayController != null) null else restored?.let { requireNotNull(it.host) } ?: OfflineSandboxHost(
         this.scenario,
@@ -639,12 +640,28 @@ class SandboxSession(
 
     private fun controllable(unit: UnitObservation): Boolean =
         !isAllAiSpectator && !isPostMatchFullMapReplay && !isMatchFinished && !isLocalPlayerEliminated &&
-            unit.alive && unit.attachment == null && unit.ownerPlayerId == localPlayerId &&
+            unit.alive && unit.canPickMount(true) && !scenario.unitDefinitions.getValue(unit.typeId).movement.unselectable &&
+            unit.ownerPlayerId == localPlayerId &&
             scenario.players.any { it.playerId == localPlayerId && it.control == PlayerControl.LOCAL }
 
     fun commandTargetAt(position: Position): String? = selectionController.unitAt(position)
     fun command(position: Position, append: Boolean = false, cohortEscort: Boolean = false): ActionResult? =
         if (isAllAiSpectator) null else orderDispatcher.command(position, append, cohortEscort)
+
+    private val nativeSounds by lazy {
+        buildMap {
+            fun bind(profile: com.rustedwarfare.reforge.core.content.FireSoundProfile?) {
+                if (profile != null && profile.nativeChoices.isNotEmpty()) put(profile.eventId, profile.nativeChoices)
+            }
+            for (unit in scenario.unitDefinitions.values) {
+                bind(unit.deathSound)
+                bind(unit.combat?.fireSound)
+                bind(unit.combat?.projectile?.hitSound)
+                unit.combat?.namedWeapons?.ordered?.forEach { bind(it.fireSound) }
+                unit.projectileTable.values.forEach { bind(it.hitSound) }
+            }
+        }
+    }
 
     fun consumeSounds(listener: SoundListener): AuthorizedSoundBatch {
         val audienceId = when {
@@ -652,7 +669,7 @@ class SandboxSession(
             !isAllAiSpectator -> localPlayerId
             else -> spectatorParticipantIds.firstOrNull() ?: scenario.players.first().playerId
         }
-        return context.consumeSounds(context.world, audienceId, listener)
+        return context.consumeSounds(context.world, audienceId, listener).withLocalSamples(nativeSounds)
     }
 
     internal fun requiresPerStepObservation(hasScriptedCamera: Boolean): Boolean =

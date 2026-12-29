@@ -175,8 +175,8 @@ internal object CandidateStepValidation {
                 unit.health?.isFinite() != false,
         ) { "Unit candidate must remain finite" }
         MechMotion.requireFiniteStateScalars(unit)
-        unit.definition.energy?.let { profile ->
-            require(unit.energy.isFinite() && unit.energy in 0f..profile.maximum) { "Weapon energy candidate must be bounded" }
+        if (unit.definition.energy != null || unit.effectiveStats?.extra?.containsKey("maxenergy") == true) {
+            require(unit.energy.isFinite() && unit.energy in 0f..unit.energyLimit) { "Weapon energy candidate must be bounded" }
         }
         require(unit.flightIdleTime in 0f..4f && unit.bomberApproach?.angle?.isFinite() != false) {
             "Flight timers and approach must remain finite"
@@ -317,7 +317,7 @@ internal object CandidateStepValidation {
                 projectile.position.x.isFinite() && projectile.position.y.isFinite() &&
                     projectile.height.isFinite() && projectile.heading.isFinite() &&
                     projectile.remainingLife.isFinite() && projectile.speed.isFinite() &&
-                    projectile.speed >= 0.0 &&
+                    (projectile.speed >= 0.0 || projectile.damageModifiers.effects != null) &&
                     projectile.age.isFinite() && projectile.age >= 0f && projectile.deflectionHealth.isFinite() &&
                     projectile.verticalSpeed.isFinite() && projectile.groundDistanceSquared?.isFinite() != false &&
                     projectile.ballisticRawAz.isFinite() && !(projectile.ballistic != null && projectile.missile != null) &&

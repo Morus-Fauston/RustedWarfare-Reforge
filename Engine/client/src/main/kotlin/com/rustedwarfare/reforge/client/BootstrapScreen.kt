@@ -89,6 +89,7 @@ class BootstrapScreen(
 
     internal val displayInput = BootstrapDisplayAndInputController(this)
     internal val bgmController = ClientBgmController(musicFactory = GdxPlaybackMusicFactory)
+    private var lastMusicContent: com.rustedwarfare.reforge.core.content.LoadedContentSet? = null
     private var lastBgmCatalogSignature: Pair<List<String>, Map<String, String>>? = null
 
     internal val platformDeviceFormFactor: DeviceFormFactor get() = displayInput.platformDeviceFormFactor
@@ -392,9 +393,12 @@ class BootstrapScreen(
         }
         pathMap.putAll(extraPaths)
         val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
-        if (!force && sig == lastBgmCatalogSignature) return
+        val content = packState.composition
+        if (!force && sig == lastBgmCatalogSignature && content === lastMusicContent) return
+        lastMusicContent = content
         lastBgmCatalogSignature = sig
-        bgmController.applyCatalog(ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap))
+        val base = ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap)
+        bgmController.applyCatalog(ResourceBgmComposer.withContent(base, content))
     }
 
     internal fun syncBgmFrame(deltaSeconds: Float) {
@@ -649,6 +653,11 @@ class BootstrapScreen(
             avoidance.threads(platformDeviceFormFactor == DeviceFormFactor.TABLET, thermalStatus, System.nanoTime())
         val profilingMatchFrame = try {
             inGameScreen.stepSimulation(paused || saveControls.open || replayControls.open, launchCoordinator.loading, launchCoordinator.generation)
+        } catch (failure: com.rustedwarfare.reforge.core.sim.ModExecutionFailure) {
+            launchCoordinator.leaveMatch()
+            launchCoordinator.loadError = UiStrings.get(if (failure is com.rustedwarfare.reforge.core.sim.UnsafeModSpawn) "mod.unsafeSpawn" else "mod.statFault")
+            Gdx.app.error("mod", failure.message, failure)
+            return
         } catch (failure: com.rustedwarfare.reforge.core.sim.replay.ReplayFailure) {
             launchCoordinator.leaveMatch()
             launchCoordinator.loadError = UiStrings.get("replay.unavailable")
@@ -897,7 +906,7 @@ class BootstrapScreen(
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },
             { visualState?.close() },
-            { packState.close() },
+            { packState.close(); OutGameMapCatalog.mountContent(null) },
             { evidenceAndAutomation.releasePresentation() },
             { inGameScreen.closeUiAudioFinal() },
             { bgmController.close() },

@@ -40,8 +40,12 @@ class LoadedContentSet internal constructor(
         digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun resolveUnitId(rawId: String): String? =
-        CoreModCatalog.resolveUnitId(rawId, units, unitAliases)
+    fun resolveUnitId(rawId: String): String? {
+        val target = unitAliases[rawId] ?: unitAliases[rawId.lowercase()]
+        if (target != null && provenance[rawId]?.packageId == CoreModCatalog.CORE_PACK_ID &&
+            provenance[target]?.replacedPackageIds?.contains(CoreModCatalog.CORE_PACK_ID) == true) return target
+        return CoreModCatalog.resolveUnitId(rawId, units, unitAliases)
+    }
 
     fun resolveUnit(rawId: String): UnitDefinition? =
         resolveUnitId(rawId)?.let { units[it] }

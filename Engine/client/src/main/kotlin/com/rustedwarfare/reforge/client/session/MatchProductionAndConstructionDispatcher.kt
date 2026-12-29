@@ -237,14 +237,14 @@ internal class MatchProductionAndConstructionDispatcher(
     ): ActionResult? {
         owner.lastCommandBatch = null
         if (!hasSelectedConstructor(typeId)) return null
-        if (previewConstruction(
+        val preview = previewConstruction(
                 typeId = typeId,
                 order = position,
                 checkQueuedSelfOverlap = checkQueuedSelfOverlap,
                 replacingSelectedQueue = !append,
-            )?.state == PlacementState.BLOCKED
-        ) {
-            host.updateFeedback("construction-unavailable", rejected = false)
+            )
+        if (preview?.state == PlacementState.BLOCKED) {
+            host.updateFeedback(preview.message ?: "construction-unavailable", rejected = false)
             return null
         }
         val result = owner.dispatch { worker ->
@@ -294,6 +294,8 @@ internal class MatchProductionAndConstructionDispatcher(
                 ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
             },
             cells = corePreview.cells,
+            message = if (com.rustedwarfare.reforge.client.assets.UiStrings.currentLanguage ==
+                com.rustedwarfare.reforge.client.assets.UiLanguage.ZH) corePreview.messageZh ?: corePreview.message else corePreview.message,
         )
     }
 
@@ -321,6 +323,8 @@ internal class MatchProductionAndConstructionDispatcher(
                 ConstructionPreviewState.UNEXPLORED -> PlacementState.UNEXPLORED
             },
             cells = corePreview.cells,
+            message = if (com.rustedwarfare.reforge.client.assets.UiStrings.currentLanguage ==
+                com.rustedwarfare.reforge.client.assets.UiLanguage.ZH) corePreview.messageZh ?: corePreview.message else corePreview.message,
         )
     }
 

@@ -47,6 +47,17 @@ internal fun managedFiles(root: Path, vararg suffixes: String): List<Path> {
     }
 }
 
+/** The file worker and directory scanner publish only the rejected filename, never a host path. */
+internal object MissionMapNotice {
+    @Volatile var rejectedImport: String? = null
+    @Volatile var rejectedEntry: String? = null
+
+    fun waveError(error: ContentError): Boolean =
+        error.code == ContentErrorCode.UNSUPPORTED_FEATURE && error.field == "survivalWaves"
+
+    fun current(): String? = (rejectedImport ?: rejectedEntry)?.let { UiStrings.get("mission.defaultWaves") + " · " + it }
+}
+
 internal class DuplicatePack : IllegalArgumentException()
 
 internal class ManagedFileImport(
@@ -127,12 +138,16 @@ internal class ManagedFileImport(
     }
 
     private fun pack(source: ExternalDocument, root: Path, work: Path, payload: Path): ManagedFile {
-        val archive = work.resolve("source.zip")
-        copy(source.open(), archive, 128)
         val isZip = source.name.endsWith(".zip", ignoreCase = true)
+        val archive = work.resolve(if (isZip) "source.zip" else "source.rwmod")
+        copy(source.open(), archive, if (isZip) 128 else 512)
         val allowedManifests = if (isZip) ManagedArchive.PACK_MANIFEST_NAMES + ManagedArchive.MAP_MANIFEST_NAMES
         else ManagedArchive.PACK_MANIFEST_NAMES
-        val manifest = ManagedArchive.extract(archive, payload, manifestNames = allowedManifests)
+        val entry = ManagedArchive.extract(archive, payload, manifestNames = allowedManifests)
+        val manifest = if (!isZip && Files.isDirectory(entry, NOFOLLOW_LINKS)) {
+            val title = source.name.substringBeforeLast('.')
+            Files.write(entry.resolve("mod-info.txt"), "[mod]\ntitle: $title\n".toByteArray(), CREATE_NEW)
+        } else entry
         if (isZip && manifest.fileName.toString() == "map.json") {
             removeTree(payload)
             Files.createDirectory(payload)
@@ -145,6 +160,8 @@ internal class ManagedFileImport(
             if (id == DefaultBaseContentPack.ID || id in contentIds) throw DuplicatePack()
             return ManagedFile(ManagedKind.CONTENT, manifest, id)
         }
+        if (manifest.fileName.toString() == "mod-info.txt" && loaded is ContentResult.Failure)
+            throw IllegalArgumentException(loaded.error.describe())
         val id = inspectResource(manifest).metadata.id.value
         if (id in resourceIds) throw DuplicatePack()
         return ManagedFile(ManagedKind.RESOURCE, manifest, id)
@@ -215,6 +232,7 @@ internal class ManagedFileImport(
     }.getOrNull()
 
     private fun map(source: ExternalDocument, payload: Path): ManagedFile {
+        MissionMapNotice.rejectedImport = null
         val stem = source.name.dropLast(4)
         ManagedArchive.checkName(stem)
         val file = payload.resolve("$stem.tmx")
@@ -226,6 +244,10 @@ internal class ManagedFileImport(
             require(size.width <= 1024 && size.height <= 1024)
         }
         val loaded = ContentLoader.loadMap(file, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(original))
+        if (loaded is ContentResult.Failure) {
+            if (MissionMapNotice.waveError(loaded.error)) MissionMapNotice.rejectedImport = file.fileName.toString()
+            error(loaded.error.describe())
+        }
         require(loaded is ContentResult.Success)
         return ManagedFile(ManagedKind.MAP, file, map = loaded.value)
     }

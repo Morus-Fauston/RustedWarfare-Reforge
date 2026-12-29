@@ -2,6 +2,8 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.ai.AiController
 import com.rustedwarfare.reforge.core.ai.UnitSkillPolicy
+import com.rustedwarfare.reforge.core.content.conversionFieldView
+import com.rustedwarfare.reforge.core.content.conversionSchemas
 import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MovementProfile
 import com.rustedwarfare.reforge.core.content.MovementType
@@ -33,6 +35,19 @@ class SimulationContext internal constructor(
         override val knowledgeRules: KnowledgeRules? get() = this@SimulationContext.knowledgeRules
         override val steeringFaultHook: ((MutableUnit) -> Unit)? get() = this@SimulationContext.steeringFaultHook
         override val currentRecordingStepIndex: Long get() = this@SimulationContext.currentRecordingStepIndex
+        override fun shootActions(unit: MutableUnit, target: MutableUnit, names: List<String>) {
+            val input = checkNotNull(currentScenario)
+            val bus = currentStepState.modBus ?: return
+            val actor = bus.actors[unit.worldId to unit.unitId] ?: return
+            val actions = unit.definition.modActions?.actions ?: return
+            val exec = ModActionExecutor(currentStepState, input, bus, this@SimulationContext)
+            exec.source = target
+            val original = unit.definition
+            for (name in names) {
+                if (!unit.alive || unit.definition !== original) break
+                exec.execute(unit, actor, actions.getValue(name), target.position)
+            }
+        }
         override fun allocateObjectId(): Long = this@SimulationContext.allocateObjectId()
         override fun orderedUnits(): Collection<MutableUnit> = this@SimulationContext.orderedUnits()
         override fun forEachSubWorld(block: () -> Unit) = this@SimulationContext.subWorldCoordinator.forEachSubWorld(block)
@@ -677,13 +692,18 @@ class SimulationContext internal constructor(
         materializeObservation: Boolean = true,
         injectFailureAfterUpdate: Boolean = false,
         deploy: () -> Unit,
-    ): Observation = checkpointBoundary.advance {
-        advancing = true
-        try {
-            stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
-        } finally {
-            advancing = false
+    ): Observation = try {
+        checkpointBoundary.advance {
+            advancing = true
+            try {
+                stepRunner.advanceInternal(step, materializeObservation, injectFailureAfterUpdate, deploy)
+            } finally {
+                advancing = false
+            }
         }
+    } catch (failure: ModExecutionFailure) {
+        close()
+        throw failure
     }
 
     internal val checkpointBoundary = com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointBoundary()
@@ -702,6 +722,12 @@ class SimulationContext internal constructor(
 
     private fun initializeInternal(nextScenario: Scenario): InitResult {
         if (!closed) return InitResult.Rejected(SimulationError("already-open", "Close the current world before initializing"))
+        try {
+            val fields = nextScenario.unitDefinitions.conversionFieldView()
+            if (fields !== nextScenario.unitDefinitions) conversionSchemas(fields.values)
+        } catch (bad: IllegalArgumentException) {
+            return InitResult.Rejected(SimulationError("incompatible-action-fields", bad.message.orEmpty()))
+        }
         val error = ScenarioValidation.validate(nextScenario)
         if (error != null) return InitResult.Rejected(error)
         val initialBuildings = if (nextScenario.isMultiWorld) null else try {
@@ -713,7 +739,7 @@ class SimulationContext internal constructor(
             ProductionLedger.initial(
                 economy.initialBalances,
                 emptyMap(),
-                incomeEnabled = nextScenario.unitDefinitions.values.any { it.income != null },
+                incomeEnabled = nextScenario.unitDefinitions.values.any { it.income != null || it.modActions != null },
                 maintenanceEnabled = nextScenario.maintenanceContract != null ||
                     nextScenario.unitDefinitions.values.any { it.maintenance != null },
             )
@@ -740,6 +766,7 @@ class SimulationContext internal constructor(
         scenario = normalizedScenario
         passageAdmission = PassageAdmission(normalizedScenario.unitDefinitions.values)
         steps.reset()
+        steps.current.initCustomResources(normalizedScenario)
         val teamByPlayerId = normalizedScenario.players.associate { it.playerId to (it.teamId ?: it.playerId) }
         val strictHardHull = kinematicsConfig.envelopeMode == EnvelopeMode.STRICT_HARD_HULL
         matchRules.resetCaches()
@@ -796,6 +823,7 @@ class SimulationContext internal constructor(
             units.values.toList().forEach {
                 UnitAttachments.initialize(steps.current, normalizedScenario, it, spawnById[it.unitId]?.initialAttachmentOverrides.orEmpty())
             }
+            steps.current.populateMap(normalizedScenario)
             missileTargets = if (normalizedScenario.unitDefinitions.values.any { it.combat?.projectile?.missile != null || it.maintenance != null })
                 MissileTargetIndex.initial(normalizedScenario.map, orderedUnits()) else null
             closed = false

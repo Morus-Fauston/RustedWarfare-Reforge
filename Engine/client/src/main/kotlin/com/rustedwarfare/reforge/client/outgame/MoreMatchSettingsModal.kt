@@ -138,6 +138,31 @@ internal class MoreMatchSettingsModal(
         },
     )
 
+    private val builtInChoices by lazy {
+        val pack = com.rustedwarfare.reforge.core.content.ContentLoader.loadBuiltInCorePack()
+        (pack as? com.rustedwarfare.reforge.core.content.ContentResult.Success)?.value?.units.orEmpty()
+            .filterValues { it.isPickableStartingUnit }
+    }
+    private val startingOptions get() = lobbyState.customStartingOptions ?: builtInChoices
+
+    private fun openingLabel(id: String): String {
+        if (id.isEmpty()) return UiStrings.get("lobby.defaultOpening")
+        if (id == "#base") return SkirmishStartingUnits.STANDARD_BASE.localizedLabel()
+        val unit = startingOptions[id] ?: return id
+        return (if (UiStrings.currentLanguage == UiLanguage.ZH) unit.displayTextZh else null) ?: unit.displayText ?: id
+    }
+
+    val startingDropdown = UnifiedDropdown(
+        skin, themeProvider, { null }, fontsProvider, fallbackFontProvider, listOf(""), "", ::openingLabel,
+        soundSink = soundSink,
+    ) { choice ->
+        lobbyState.moreRules = lobbyState.moreRules.copy(
+            startingUnitId = choice.takeUnless { it.isEmpty() || it == "#base" },
+            startingUnits = if (choice == "#base") SkirmishStartingUnits.STANDARD_BASE else SkirmishStartingUnits.MAP_DEFAULT,
+        )
+        onRulesUpdated()
+    }
+
     val noNukesSegmented = SegmentedControl(
         skin = skin,
         themeProvider = themeProvider,
@@ -205,6 +230,7 @@ internal class MoreMatchSettingsModal(
         addActor(sharedVisionSegmented)
         addActor(spawnAssignmentSegmented)
         addActor(startingUnitsSegmented)
+        addActor(startingDropdown)
         addActor(noNukesSegmented)
         addActor(developerModeSegmented)
         addActor(restoreDefaultsButton)
@@ -219,6 +245,7 @@ internal class MoreMatchSettingsModal(
         isVisible = true
         touchable = Touchable.enabled
         appShell.openModal(AppShell.MODAL_MORE_SETTINGS) {
+            startingDropdown.closePopup()
             isVisible = false
             touchable = Touchable.disabled
             onRulesUpdated()
@@ -245,6 +272,13 @@ internal class MoreMatchSettingsModal(
         sharedVisionSegmented.setOptionsAndSelection(listOf(false, true), r.sharedVision)
         spawnAssignmentSegmented.setOptionsAndSelection(SkirmishSpawnAssignment.entries, r.spawnAssignment)
         startingUnitsSegmented.setOptionsAndSelection(SkirmishStartingUnits.entries, r.startingUnits)
+        val custom = startingOptions.keys.sorted()
+        startingDropdown.isVisible = custom.isNotEmpty()
+        startingUnitsSegmented.isVisible = custom.isEmpty()
+        val options = listOf("", "#base") + custom
+        val selected = r.startingUnitId ?: if (r.startingUnits == SkirmishStartingUnits.STANDARD_BASE) "#base" else ""
+        if (options != startingDropdown.options || selected != startingDropdown.selected)
+            startingDropdown.setOptionsAndSelection(options, selected)
         noNukesSegmented.setOptionsAndSelection(listOf(false, true), r.noNukes)
         developerModeSegmented.setOptionsAndSelection(listOf(false, true), r.developerMode)
         layoutModal()
@@ -269,7 +303,7 @@ internal class MoreMatchSettingsModal(
             incomeSegmented,
             sharedVisionSegmented,
             spawnAssignmentSegmented,
-            startingUnitsSegmented,
+            if (startingDropdown.isVisible) startingDropdown else startingUnitsSegmented,
             noNukesSegmented,
             developerModeSegmented,
         )
@@ -330,7 +364,7 @@ internal class MoreMatchSettingsModal(
         val prevLbl = labelFont.color.cpy()
         labelFont.setColor(strong.r, strong.g, strong.b, strong.a * parentAlpha)
         for (i in rowLabelKeys.indices) {
-            val txt = UiStrings.get(rowLabelKeys[i])
+            val txt = UiStrings.get(if (i == 3 && startingDropdown.isVisible) "lobby.initialUnit" else rowLabelKeys[i])
             glyphLayout.setText(labelFont, txt)
             labelFont.draw(batch, txt, x + cardX + 22f, y + rowCenterYs[i] + glyphLayout.height * 0.5f)
         }
@@ -349,7 +383,8 @@ internal class MoreMatchSettingsModal(
             DrawnAction("more-settings-income", incomeSegmented, lobbyState.moreRules.incomeMultiplier.displayText, enabled = true),
             DrawnAction("match-shared-vision", sharedVisionSegmented, if (lobbyState.moreRules.sharedVision) UiStrings.get("common.on") else UiStrings.get("common.off"), enabled = true),
             DrawnAction("more-settings-spawn", spawnAssignmentSegmented, lobbyState.moreRules.spawnAssignment.localizedLabel(), enabled = true),
-            DrawnAction("more-settings-units", startingUnitsSegmented, lobbyState.moreRules.startingUnits.localizedLabel(), enabled = true),
+            if (startingDropdown.isVisible) DrawnAction("more-settings-units", startingDropdown, openingLabel(startingDropdown.selected), enabled = true)
+            else DrawnAction("more-settings-units", startingUnitsSegmented, lobbyState.moreRules.startingUnits.localizedLabel(), enabled = true),
             DrawnAction("no-nukes", noNukesSegmented, if (lobbyState.moreRules.noNukes) UiStrings.get("common.on") else UiStrings.get("common.off"), enabled = true),
             DrawnAction("more-settings-dev-mode", developerModeSegmented, if (lobbyState.moreRules.developerMode) UiStrings.get("common.on") else UiStrings.get("common.off"), enabled = true),
             DrawnAction("more-settings-reset", restoreDefaultsButton, UiStrings.get("common.restoreDefault"), enabled = true),

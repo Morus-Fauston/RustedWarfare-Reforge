@@ -15,7 +15,12 @@ class LoadedContentPack internal constructor(
     unitFieldOrigins: Map<String, Map<Pair<String, String>, Origin>> = emptyMap(),
     val opening: ContentPackOpening? = null,
     val singleSelectionButton: SingleSelectionButton? = null,
+    val modInfo: ModInfo? = null,
+    degraded: Collection<PackIssue> = emptyList(),
+    internal val reverseBuilds: List<com.rustedwarfare.reforge.core.content.internal.ReverseBuild> = emptyList(),
+    internal val entryPoints: Set<String> = emptySet(),
 ) {
+    val degradation: List<PackIssue> = Collections.unmodifiableList(ArrayList(degraded))
     val units: Map<String, UnitDefinition> = Collections.unmodifiableMap(LinkedHashMap(units))
     val sources: List<ContentSourceIdentity> = Collections.unmodifiableList(ArrayList(sources))
     val dependencies: List<String> = Collections.unmodifiableList(ArrayList(dependencies))
@@ -23,6 +28,17 @@ class LoadedContentPack internal constructor(
     val unitFiles: Map<String, Path> = Collections.unmodifiableMap(LinkedHashMap(unitFiles))
     internal val unitFieldOrigins: Map<String, Map<Pair<String, String>, Origin>> =
         Collections.unmodifiableMap(LinkedHashMap(unitFieldOrigins))
+
+    internal fun including(additions: Map<String, UnitDefinition>, warnings: List<PackIssue>) = LoadedContentPack(
+        root, manifest, id, name, units + additions, sources, dependencies, replacements, unitFiles,
+        unitFieldOrigins, opening, singleSelectionButton, modInfo, degradation + warnings, reverseBuilds, entryPoints,
+    )
+
+    internal fun excluding(skipped: Set<String>, warnings: List<PackIssue>) = LoadedContentPack(
+        root, manifest, id, name, units - skipped, sources, dependencies, replacements, unitFiles - skipped,
+        unitFieldOrigins - skipped, opening, singleSelectionButton, modInfo, degradation + warnings,
+        reverseBuilds.filterNot { it.product in skipped }, entryPoints,
+    )
 
     fun verifyStable(): ContentResult<Unit> {
         val verifiedDirs = HashSet<Path>()
@@ -42,6 +58,11 @@ class LoadedContentPack internal constructor(
     private fun inaccessible(path: Path, reason: String?) = ContentResult.Failure(
         ContentError(ContentErrorCode.BAD_REFERENCE, path.toString(), reason = reason ?: "Cannot verify package source"))
 }
+
+class ModInfo internal constructor(
+    val description: String?, val thumbnail: Path?, val minVersion: String?,
+    val maps: List<Path>, val tracks: List<Path>, val exclusiveMusic: Boolean, val addToNormalPlaylist: Boolean = true,
+)
 
 data class ContentReplacement(val targetPackId: String, val targetContentId: String)
 

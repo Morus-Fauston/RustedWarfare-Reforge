@@ -201,7 +201,7 @@ internal fun StateReader.readAllSubWorlds(
         stream.long().also { require(it >= 0L) { "Negative steppedSteps: $it" } }
         readSubWorldBody(context, state, wid, root)
         context.subWorldCoordinator.syncViewsWithCurrentState()
-        state.validate(checkNotNull(context.currentScenario))
+        // Validate all bodies after restoration of instance stat limits in readWorldInternal.
         return
     }
     require(count == root.subWorlds.size) { "Sub-world count mismatch: $count != ${root.subWorlds.size}" }
@@ -222,7 +222,6 @@ internal fun StateReader.readAllSubWorlds(
     }
     context.subWorldCoordinator.mount(savedActiveWorldId)
     context.subWorldCoordinator.syncViewsWithCurrentState()
-    state.validate(root)
 }
 
 private fun StateWriter.writeSubWorldBody(context: SimulationContext, state: StepState) {

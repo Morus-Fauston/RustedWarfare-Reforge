@@ -20,7 +20,7 @@ internal fun CheckpointWriter.writeLaunch(config: SkirmishLaunchConfig) = with(c
     string(moreRules.incomeMultiplier.name)
     boolean(moreRules.sharedVision)
     string(moreRules.spawnAssignment.name)
-    string(moreRules.startingUnits.name)
+    string(moreRules.startingUnits.name + moreRules.startingUnitId?.let { ":$it" }.orEmpty())
     boolean(moreRules.noNukes)
     boolean(moreRules.developerMode)
     boolean(fastBuild)
@@ -51,6 +51,7 @@ internal data class ReplayLaunchSummary(
     val randomSeed: Long,
     val seatCount: Int,
     val aiCount: Int,
+    val startingUnitId: String? = null,
 ) {
     val seatSummary: String get() = "${seatCount}P · ${aiCount}AI"
 }
@@ -70,7 +71,7 @@ internal fun CheckpointReader.readLaunchSummary(): ReplayLaunchSummary {
     SkirmishIncomeMultiplier.valueOf(string())
     boolean() // sharedVision
     SkirmishSpawnAssignment.valueOf(string())
-    SkirmishStartingUnits.valueOf(string())
+    val opening = readOpening()
     boolean() // noNukes
     boolean() // developerMode
     boolean() // fastBuild
@@ -101,7 +102,14 @@ internal fun CheckpointReader.readLaunchSummary(): ReplayLaunchSummary {
         randomSeed = randomSeed,
         seatCount = seatCount,
         aiCount = aiCount,
+        startingUnitId = opening.second,
     )
+}
+
+private fun CheckpointReader.readOpening(): Pair<SkirmishStartingUnits, String?> {
+    val token = string()
+    val id = if (':' in token) token.substringAfter(':').also { require(it.matches(Regex("[A-Za-z][A-Za-z0-9_.-]*"))) } else null
+    return SkirmishStartingUnits.valueOf(token.substringBefore(':')) to id
 }
 
 internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): SkirmishLaunchConfig {
@@ -112,10 +120,13 @@ internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): Ski
         maxSpawns = int(), winMode = SkirmishWinMode.valueOf(string()),
         winConditionFallbackNoticeKey = string().ifEmpty { null },
         fogMode = SkirmishFogMode.valueOf(string()), startingCredits = SkirmishStartingCredits.valueOf(string()),
-        moreRules = MoreMatchRules(
-            SkirmishIncomeMultiplier.valueOf(string()), boolean(), SkirmishSpawnAssignment.valueOf(string()),
-            SkirmishStartingUnits.valueOf(string()), boolean(), boolean(),
-        ),
+        moreRules = run {
+            val income = SkirmishIncomeMultiplier.valueOf(string())
+            val vision = boolean()
+            val assignment = SkirmishSpawnAssignment.valueOf(string())
+            val (mode, unitId) = readOpening()
+            MoreMatchRules(income, vision, assignment, mode, boolean(), boolean(), unitId)
+        },
         fastBuild = boolean(), isFreeSandbox = boolean(), randomSeed = long(), spectatorMode = boolean(),
         seats = List(int().also { require(it in 1..MatchSeatConfig.MAX_SEATS) }) {
             MatchSeatConfig(

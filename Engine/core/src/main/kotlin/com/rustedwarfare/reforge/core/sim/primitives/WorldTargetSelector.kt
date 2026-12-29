@@ -4,6 +4,7 @@ import com.rustedwarfare.reforge.core.content.MapDefinition
 import com.rustedwarfare.reforge.core.content.MapObjectDefinition
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
+import com.rustedwarfare.reforge.core.sim.runtime.hasTag
 import com.rustedwarfare.reforge.core.sim.runtime.MutableUnit
 import com.rustedwarfare.reforge.core.sim.runtime.PlayableZoneRuntime
 import com.rustedwarfare.reforge.core.sim.runtime.StepState
@@ -86,6 +87,9 @@ internal object WorldTargetSelector {
             return SelectorResolveResult.Error("invalid-limit")
         }
         val normalizedOwner = selector.owner?.let(NeutralSeats::normalizeOwnerId)
+        if (selector.teamTag != null && selector.teamTag !in state.modBus?.teamTags?.get(normalizedOwner).orEmpty()) {
+            return SelectorResolveResult.Matched(emptyList())
+        }
         val resolvedRegion: ResolvedMapObject? = if (selector.inObject != null) {
             val baseWid = selector.inObject.worldId
                 ?: selector.worldId?.takeUnless { it == "*" }
@@ -120,6 +124,7 @@ internal object WorldTargetSelector {
 
         SubWorldStateMount.syncMounted(state)
         val sidecar = state.scriptSidecar
+        val type = selector.typeId?.let { com.rustedwarfare.reforge.core.content.MapUnitNames.resolve(it, rootScenario.unitDefinitions.keys) ?: it }
         val candidates = ArrayList<SelectedEntity>()
 
         for (wid in targetWorldIds) {
@@ -139,11 +144,16 @@ internal object WorldTargetSelector {
                     continue
                 }
                 if (normalizedOwner != null && unit.ownerPlayerId != normalizedOwner) continue
-                if (selector.typeId != null && unit.typeId != selector.typeId) continue
+                if (type != null && unit.typeId != type) continue
+                if (selector.ally != null && !state.dynamicRules.areAllies(rootScenario, selector.ally, unit.ownerPlayerId)) continue
+                if (selector.enemy != null && (NeutralSeats.isAnyNeutral(unit.ownerPlayerId) ||
+                        state.dynamicRules.areAllies(rootScenario, selector.enemy, unit.ownerPlayerId))) continue
+                if (selector.tech != null && unit.definition.techLevel != selector.tech) continue
+                if (selector.filters.any { !matches(it, unit, swState) }) continue
                 if (selector.tags.isNotEmpty()) {
                     var allTags = true
                     for (t in selector.tags) {
-                        if (!sidecar.hasTag(unit.unitId, t)) {
+                        if (!sidecar.hasTag(unit.unitId, t) && !swState.slots.hasTag(unit, t)) {
                             allTags = false
                             break
                         }
@@ -199,6 +209,26 @@ internal object WorldTargetSelector {
             candidates
         }
         return SelectorResolveResult.Matched(result)
+    }
+
+    private fun matches(filter: String, unit: MutableUnit, state: StepState): Boolean {
+        val def = unit.definition
+        return when (filter) {
+            "complete" -> unit.constructionProgress >= 1f
+            "building" -> def.building != null
+            "main" -> def.building != null && def.maximumHealth != null
+            "base" -> matches("main", unit, state) && !def.building!!.requiresResourcePool && !def.id.contains("turret", true)
+            "command" -> def.id.equals("commandCenter", true)
+            "air" -> def.movement.type == com.rustedwarfare.reforge.core.content.MovementType.AIR
+            "idle" -> unit.headTask == null && unit.attackCommand == null && unit.speed == 0.0
+            "builder" -> def.builder != null
+            "resource" -> def.building?.requiresResourcePool == true
+            "empty" -> unit.transportState?.passengerIds.isNullOrEmpty()
+            "armed" -> def.combat != null
+            "antiair" -> def.canAttackFlyingUnits
+            "queued", "unqueued" -> state.productionLedger?.queues?.get(unit.unitId).isNullOrEmpty() == (filter == "unqueued")
+            else -> false
+        }
     }
 
     private fun isSelectable(

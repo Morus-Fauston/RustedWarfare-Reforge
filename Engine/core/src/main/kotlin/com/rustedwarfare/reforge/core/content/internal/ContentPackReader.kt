@@ -17,7 +17,7 @@ import org.hjson.ParseException
 
 /** Explicit entry discovery around the shared unit coordinator; no second unit parser. */
 internal object ContentPackReader {
-    private val manifestNames = listOf("pack.json", "pack.hjson")
+    private val manifestNames = listOf("pack.json", "pack.hjson", "mod-info.txt")
     private val supportedPackFormats = setOf("rw-reforge.content-pack.v1", "rw-reforge.content-pack.v2")
     private val supportedUnitExtensions = setOf("ini", "json", "hjson")
 
@@ -74,24 +74,37 @@ internal object ContentPackReader {
         "tank" to CombatContentReader::readDeclaredWithSources,
     )
 
+    // Read explicit author manifests before native references, keeping the caller's merge order.
+    fun authored(path: Path): Boolean = manifestNames.take(2).any {
+        path.fileName?.toString() == it || Files.isRegularFile(path.resolve(it), NOFOLLOW_LINKS)
+    }
+
+    private fun discoverManifest(path: Path): Pair<Path, Boolean> {
+        val directory = Files.isDirectory(path, NOFOLLOW_LINKS)
+        val manifest = if (directory) {
+            val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
+            if (found.size > 1) reject(ContentErrorCode.IDENTITY_CONFLICT,
+                path, field = "pack", reason = "Expected exactly one package manifest; found ${found.size}")
+            found.singleOrNull() ?: path.resolve("mod-info.txt")
+        } else path
+        if (manifest.fileName?.toString() !in manifestNames)
+            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json, pack.hjson or mod-info.txt")
+        return manifest to (directory && Files.notExists(manifest, NOFOLLOW_LINKS))
+    }
+
     fun read(
         path: Path,
         verifyFinalStability: Boolean = true,
         inspection: PackInspection? = null,
+        enabledCore: Map<String,UnitDefinition> = emptyMap(),
+        composing: Boolean = false,
         onSessionStats: ((pngDecodes: Int, realPathCalls: Int) -> Unit)? = null,
     ): LoadedContentPack {
-        val manifest = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
-            val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
-            if (found.size != 1) reject(if (found.isEmpty()) ContentErrorCode.BAD_REFERENCE else ContentErrorCode.IDENTITY_CONFLICT,
-                path, field = "pack", reason = "Expected exactly one of pack.json or pack.hjson; found ${found.size}")
-            found.single()
-        } else path
-        if (manifest.fileName?.toString() !in manifestNames)
-            reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json or pack.hjson")
+        val (manifest, implicit) = discoverManifest(path)
         val root = manifest.parent
         inspection?.manifest = manifest
-        val session = ContentPackReadSession(root, inspection)
-        session.requireOrdinary(manifest)
+        val session = ContentPackReadSession(root, inspection,enabledCore)
+        if (!implicit) session.requireOrdinary(manifest)
         val sources = linkedMapOf<Path, ContentSourceIdentity>()
         fun recordIdentity(identity: ContentSourceIdentity) {
             val previous = sources.putIfAbsent(identity.path, identity)
@@ -101,16 +114,15 @@ internal object ContentPackReader {
         fun capture(file: Path, bytes: ByteArray) {
             recordIdentity(contentSourceIdentity(file, bytes))
         }
-        val manifestCached = session.readUtf8(manifest)
-        recordIdentity(manifestCached.identity)
-        val text = manifestCached.text
-        val parsed = try {
+        val text = if (implicit) "" else session.readUtf8(manifest).also { recordIdentity(it.identity) }.text
+        val native = if (manifest.fileName.toString() == "mod-info.txt") ModInfoReader(session) else null
+        val parsed = native?.read(text.takeUnless { implicit }, ::recordIdentity) ?: try {
             if (manifest.fileName.toString().endsWith(".hjson")) JsonValue.readHjson(text) else JsonValue.readJSON(text)
         } catch (failure: ParseException) {
             reject(ContentErrorCode.MALFORMED_SYNTAX, manifest,
                 reason = "Invalid package metadata at ${failure.line}:${failure.column}: ${failure.message}")
         }
-        inspection?.locateFields(manifest, parsed)
+        if (native == null) inspection?.locateFields(manifest, parsed)
         if (inspection != null && parsed.isObject) {
             inspection.declaredId = parsed.asObject().singleOrNull { it.name == "id" }?.value
                 ?.takeIf { it.isString }?.asString()?.takeIf(ContentPatterns.PACKAGE_ID_REGEX::matches)
@@ -143,7 +155,9 @@ internal object ContentPackReader {
                     reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "id", reason = "Expected a stable lowercase package ID")
             }
         }
+        session.packId = id.orEmpty()
         val name = inspect { string(metadata.get("name"), "name") }
+        inspection?.title = name
         fun packageReferenceId(value: JsonValue?, field: String): String {
             val result = string(value, field)
             if (!ContentPatterns.PACKAGE_ID_REGEX.matches(result))
@@ -218,10 +232,7 @@ internal object ContentPackReader {
                 inspection.record(failure.error)
             }
         }
-        val entries = metadata.get("units")
-            ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
-        if (!entries.isArray || (format != null && !isV2Pack && entries.asArray().isEmpty))
-            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
+        val entries = unitEntries(metadata, manifest, format != null, isV2Pack)
         val files = mutableSetOf<Path>()
         val units = linkedMapOf<String, UnitDefinition>()
         val unitFiles = linkedMapOf<String, Path>()
@@ -230,6 +241,7 @@ internal object ContentPackReader {
         if (format == null) throw ContentReadException(checkNotNull(inspection).errors.first())
         for ((index, entry) in entries.asArray().withIndex()) {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
+            var candidate: Path? = null
             try {
                 val field = "units[$index]"
                 val spec = objectFields(entry, setOf("type", "file"), manifest, field, inspection)
@@ -241,11 +253,13 @@ internal object ContentPackReader {
                 }
                 val reference = string(spec.get("file"), "$field.file")
                 val input = packagePath(reference, "$field.file")
-                if (input.fileName.toString().substringAfterLast('.') !in supportedUnitExtensions)
+                if (input.fileName.toString().substringAfterLast('.').lowercase() !in supportedUnitExtensions)
                     reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.file", ref = reference, reason = "Expected INI, JSON or Hjson unit content")
                 if (!files.add(input)) reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "$field.file", ref = reference,
                     reason = "Duplicate package entry")
                 if (reader == null) continue
+                candidate = input
+                session.currentDeclaration = input
                 val loaded = ContentPackReadSession.withSession(session) { reader(input, session) }
                 val definition = loaded.definition
                 for (source in loaded.sources) session.requireOrdinary(source.path)
@@ -260,6 +274,7 @@ internal object ContentPackReader {
                 }
                 validateUnitImages(definition, session, ::recordIdentity)
             } catch (failure: ContentReadException) {
+                if (candidate != null && native?.reachability?.isolate(candidate, failure.error) == true) continue
                 if (inspection == null) throw failure
                 if (failure.error !in inspection.errors) inspection.record(failure.error)
             } catch (failure: java.io.IOException) {
@@ -269,7 +284,11 @@ internal object ContentPackReader {
                     field = "units[$index].file", reason = failure.message ?: "Cannot read unit"))
             }
         }
+        native?.finish(units, unitFiles, ::recordIdentity)
         // Record independent declaration failures even if opening/button parsing later aborts the pack.
+        try { globalResources(units.values) } catch (bad: IllegalArgumentException) {
+            reject(ContentErrorCode.IDENTITY_CONFLICT, manifest, field = "units", reason = bad.message.orEmpty())
+        }
         if (inspection != null && units.size == entries.asArray().size()) {
             for ((unit, target) in replacements) if (unit !in units) {
                 inspection.orphanTargets[unit] = target.targetPackId
@@ -282,7 +301,9 @@ internal object ContentPackReader {
         if (inspection == null) for (contentId in replacements.keys) if (contentId !in units)
             reject(ContentErrorCode.BAD_REFERENCE, manifest, field = "replacements", ref = contentId,
                 reason = "Replacement content is not declared by this package")
-        if (dependencies.isEmpty()) for ((id, unit) in units) {
+        // Native selections must resolve aliases, dependencies and unreachable graphs before mount checks.
+        // The composer validates every surviving mount against the actual final set.
+        if (dependencies.isEmpty() && (native == null || !composing)) for ((id, unit) in units) {
             ModularSpiderRules.missingReference(unit, units)?.let { reference ->
                 rejectMissingAttachmentReference(unitFiles.getValue(id), unitFieldOrigins[id].orEmpty(), reference,
                     "Expected the referenced qualified attachment form in the content package")
@@ -294,8 +315,10 @@ internal object ContentPackReader {
         val button = metadata.get("singleSelectionButton")?.let { declaration ->
             readSingleSelectionButton(declaration, manifest, units, ::string)
         }
-        val loaded = LoadedContentPack(root, manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
-            unitFiles, unitFieldOrigins, opening, button)
+        val loaded = LoadedContentPack(root, if (implicit) root else manifest, checkNotNull(id), checkNotNull(name), units, sources.values.toList(), dependencies, replacements,
+            unitFiles, unitFieldOrigins, opening, button, native?.info, session.degraded, session.externalBuilds.toList(),
+            native?.reachability?.entryPoints().orEmpty())
+        native?.orderDiagnostics()
         onSessionStats?.invoke(session.pngDecodeCount, session.pathRealPathCalls)
         if (verifyFinalStability) {
             when (val stable = loaded.verifyStable()) {
@@ -304,6 +327,14 @@ internal object ContentPackReader {
             }
         }
         return loaded
+    }
+
+    private fun unitEntries(metadata: JsonObject, manifest: Path, known: Boolean, isV2Pack: Boolean): JsonValue {
+        val entries = metadata.get("units")
+            ?: reject(ContentErrorCode.MISSING_REQUIRED_FIELD, manifest, field = "units", reason = "Required package entries")
+        if (!entries.isArray || (known && !isV2Pack && entries.asArray().isEmpty))
+            reject(ContentErrorCode.MALFORMED_SYNTAX, manifest, field = "units", reason = "Expected a nonempty entry array")
+        return entries
     }
 
     private fun validateUnitImages(
@@ -327,6 +358,9 @@ internal object ContentPackReader {
             "image_arm2" to (definition.nuclearSilo?.arm2ImagePath ?: definition.arm2ImagePath),
             "image_slotUi" to definition.attachmentLayout?.slotImagePath,
             "projectile.image" to combat?.projectile?.appearance?.imagePath) +
+            (definition.customSchema.local.values + definition.customSchema.global.values).mapNotNull { resource ->
+                resource.icon?.let { "resource_${resource.name}.iconImage" to it }
+            } +
             definition.arms.mapNotNull { arm -> arm.imagePath?.let { "arm_${arm.name}.image_end" to it } } +
             definition.mech?.legs.orEmpty().flatMap {
                 listOf("image_leg" to it.legImage, "image_foot" to it.footImage) } +
@@ -337,8 +371,22 @@ internal object ContentPackReader {
                     it.projectile.appearance?.imagePath?.let { img -> "turret_${it.name}.projectile.image" to img },
                 )
             }
+        fun checkFrames(width: Int) {
+            val count = definition.totalFrames
+            if (width % count == 0) return
+            val source = checkNotNull(session.currentDeclaration)
+            if (!definition.nativeIni || count > 2048)
+                reject(ContentErrorCode.UNSUPPORTED_FEATURE,source,"graphics","total_frames",
+                    reason = "Body frame count must divide the image width")
+            session.noteTranslation("graphics","total_frames",
+                if (width < count) "Missing body columns repeat the last pixel column" else "Body frames omit trailing columns")
+        }
         for ((slot, image) in images) {
             if (image == null) continue
+            if (image is SharedProceduralSprites) {
+                if (slot == "image") checkFrames(image.size)
+                continue
+            }
             val cachedPng = try {
                 session.readPng(image, allowIndexed = true, allowGrayAlpha = true)
             } catch (failure: CancellationException) {
@@ -346,11 +394,10 @@ internal object ContentPackReader {
             } catch (failure: ContentReadException) {
                 throw failure
             } catch (failure: Exception) {
-                reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package PNG: ${failure.message}")
+                reject(ContentErrorCode.MALFORMED_SYNTAX, image, "graphics", slot, reason = "Invalid package image: ${failure.message}")
             }
             recordIdentity(cachedPng.identity)
-            if (slot == "image" && cachedPng.decoded.width % definition.totalFrames != 0)
-                reject(ContentErrorCode.UNSUPPORTED_FEATURE, image, "graphics", "total_frames", reason = "Body frame count must divide the image width")
+            if (slot == "image") checkFrames(cachedPng.decoded.width)
         }
     }
 

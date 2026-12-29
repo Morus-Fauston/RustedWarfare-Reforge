@@ -613,6 +613,16 @@ internal class MatchOrderDispatcher(
             obs.units.singleOrNull { it.unitId == slot.unitId } ?: return null
         } else selected ?: return null
         val origin = source.position
+        val mod = source.unitActions?.actions?.firstOrNull { it.name == name && it.modAction }
+        if (mod != null) {
+            val col = floor(target.x / map.tileWidth).toInt()
+            val row = floor(target.y / map.tileHeight).toInt()
+            val type = mod.terrain
+            val valid = target.x.isFinite() && target.y.isFinite() && col in 0 until map.widthTiles &&
+                row in 0 until map.heightTiles && (type == null || type == MovementType.AIR ||
+                !host.frame.isCellKnownAt(row * map.widthTiles + col) || !map.blockingFor(type).isBlocked(col, row))
+            return GroundActionPreview(origin, target, valid, 0.0, 0.0, 0.0)
+        }
         if (name == "setRally") {
             return GroundActionPreview(
                 origin,

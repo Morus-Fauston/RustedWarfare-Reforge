@@ -510,6 +510,11 @@ class RwcmdVirtualMachine {
             }
             ScriptBuiltinKind.COUNT -> {
                 val selRaw = (commandArgsScratch[0] as? ScriptValue.StrVal)?.value ?: ""
+                if ("team_tag=" in selRaw) {
+                    val selector = WorldPrimitiveParser.parseEntitySelector(selRaw).first ?: return null to "invalid-selector"
+                    val tags = context.currentStepState.modBus?.teamTags?.get(selector.owner).orEmpty()
+                    return ScriptValue.IntVal(if (selector.teamTag in tags) 1L else 0L) to null
+                }
                 val list = selectUnitHandles(context, rng, selRaw)
                 ScriptValue.IntVal(list.size.toLong()) to null
             }
@@ -757,7 +762,12 @@ class RwcmdVirtualMachine {
         val parsed = WorldPrimitiveParser.parse(sb.toString(), requireLeadingSlash = false)
         if (parsed !is WorldPrimitiveParseResult.Parsed) return
         val preParsedRichSpansResult = if (sawInterpolatedBodySpan) bodySpansAcc else null
-        val finalCmd = attachPreParsedSpans(parsed.command, preParsedRichSpansResult)
+        val command = parsed.command
+        val finalCmd = if (command is WorldPrimitiveCommand.Spawn) {
+            val ids = checkNotNull(context.rootScenario).unitDefinitions.keys
+            val type = com.rustedwarfare.reforge.core.content.MapUnitNames.resolve(command.typeId, ids)
+            if (type != null && type != command.typeId) command.copy(typeId = type) else command
+        } else attachPreParsedSpans(command, preParsedRichSpansResult)
         // Script-shell direct dispatch: 100% exempt from `.rwrereplay` external action frames!
         context.worldPrimitives.execute(
             command = finalCmd,

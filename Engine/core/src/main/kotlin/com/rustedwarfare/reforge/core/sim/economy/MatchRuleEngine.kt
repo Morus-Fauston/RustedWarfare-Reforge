@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
 import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
@@ -140,7 +141,9 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             visionFor(worker.ownerPlayerId),
             buildingWorkAccess,
             stepRuntime.steeringFaultHook,
+            billing = st,
             buildingTerrain = currentBuildingTerrain,
+            slots = stepRuntime.currentStepState.slots,
             spatialIndex = stepRuntime.currentStepState.spatialIndex,
             touchdownBlockerCheck = { w, bpId, pos, def, cells, stepIdx ->
                 stepRuntime.checkTouchdownBlockers(w, bpId, pos, def, cells, stepIdx)
@@ -164,7 +167,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         change.reclaimedUnitId?.let { id ->
             stepRuntime.currentStepState.hasVisibilityMetadataUnits = true
             val removed = stepRuntime.currentStepState.units.getValue(id)
-            stepRuntime.currentStepState.slots.release(removed)
+            stepRuntime.currentStepState.releaseUnitSlot(removed)
             stepRuntime.currentStepState.scriptSidecar.removeUnit(id)
             val cargoIds = removed.transportState?.passengerIds
             Transport.onRemoved(removed, stepRuntime.currentStepState.units, input.map)
@@ -404,7 +407,12 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             stepRuntime.currentStepState.pendingEvents += events
         }
         if (unit.definition !== defBefore) {
-            stepRuntime.currentStepState.spatialIndex.relocate(unit)
+            val state = stepRuntime.currentStepState
+            if (defBefore.modActions == null && unit.definition.modActions != null) {
+                state.enrollModUnit(unit)
+                state.reserveResources(unit)
+            }
+            state.spatialIndex.relocate(unit)
         }
     }
 
@@ -424,6 +432,11 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         return when (change) {
             is ProductionChange.Accepted -> {
                 stepRuntime.currentStepState.productionLedger = change.ledger
+                if (nonce == null) {
+                    val order = ledger.queue(unit.unitId).last { it.typeId == typeId }
+                    StreamedBuildPrice.refund(stepRuntime.currentStepState,unit.ownerPlayerId,
+                        checkNotNull(stepRuntime.currentScenario).unitDefinitions.getValue(typeId),order.progress)
+                }
                 ActionResult.Accepted(
                     action.actionId,
                     listOf(Event(if (nonce != null) "production-queued" else "production-cancelled", unit.unitId)),
@@ -445,15 +458,22 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         val ledger = checkNotNull(stepRuntime.currentStepState.productionLedger)
         val production = checkNotNull(factory.definition.production)
         require(production.speedMultiplier.isFinite() && production.speedMultiplier > 0f)
-        if (ledger.queues[factory.unitId]?.firstOrNull() !is PendingProduction) return
+        val head = ledger.queues[factory.unitId]?.firstOrNull() as? PendingProduction ?: return
         val mobile = production.exitProfile == FactoryExitProfile.AUTHORED_MOBILE
         val map = if (mobile) stepRuntime.currentStepState.buildingTerrain?.collisionMap ?: input.map else input.map
-        val tick = ledger.advance(factory.unitId, production.speedMultiplier, Transport.allowsProductionCompletion(factory, stepRuntime.currentStepState.units)) { type ->
+        val rate = factory.effectiveStats?.extra?.get("nanofactoryspeed")?.toFloat() ?: production.speedMultiplier
+        if (rate == 0f) return
+        val tick = ledger.advance(factory.unitId, rate, Transport.allowsProductionCompletion(factory, stepRuntime.currentStepState.units)) { type ->
             !mobile || FactoryExit.mobileBirth(factory, input.unitDefinitions.getValue(type), map) != null
         }
-        stepRuntime.currentStepState.productionLedger = tick.ledger
+        val product = input.unitDefinitions.getValue(head.typeId)
+        stepRuntime.currentStepState.productionLedger = if (product.streamPrice.isEmpty()) tick.ledger else {
+            val next = if (tick.completed != null) 1f else (tick.ledger.queues.getValue(factory.unitId).first() as PendingProduction).progress
+            StreamedBuildPrice.settle(stepRuntime.currentStepState,tick.ledger,factory.ownerPlayerId,product,head.progress,next) ?: return
+        }
         tick.completed?.let { completed ->
             UnitRegistration.produced(stepRuntime.currentStepState, input, factory, completed, map, stepRuntime.world)
+            stepRuntime.currentStepState.rewardBuilder(input,factory,completed.typeId)
             recordUnitProduced(factory.ownerPlayerId)
         }
     }
@@ -840,7 +860,8 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         internal const val UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP: Int = 15
 
         internal fun effectiveFogSightRange(unit: MutableUnit): Int {
-            val fullSight = unit.definition.fogOfWarSightRange
+            if (unit.constructionProgress < 1f) unit.definition.rules?.construction?.sight?.let { return it }
+            val fullSight = unit.effectiveStats?.sight ?: unit.definition.fogOfWarSightRange
             if (fullSight <= 0) return 0
             return if (unit.definition.building != null && unit.constructionProgress < 1f) {
                 minOf(fullSight, UNDER_CONSTRUCTION_BUILDING_SIGHT_CAP)

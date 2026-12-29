@@ -17,7 +17,54 @@ import java.nio.file.Path
  * - Top-level exit still performs one fresh, uncached [LoadedContentPack.verifyStable] /
  *   [LoadedContentSet.verifyStable] TOCTOU pass over all captured sources.
  */
-internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null) : (Path) -> Unit {
+internal class ContentPackReadSession(val root: Path, val inspection: PackInspection? = null,
+    val enabledCore: Map<String, UnitDefinition> = emptyMap(),
+) : (Path) -> Unit {
+    var nativeMod = false
+    val buildingTypes = mutableSetOf<String>()
+    var currentDeclaration: Path? = null
+
+    fun noteGuardedStat(section: String, protection: Boolean = false) =
+        noteTranslation(section,"setUnitStats",if (protection)
+            "Conditional 0/0 health, shield, limits and armour combination makes this instance invulnerable when triggered."
+        else "Conditional stat assignment can evaluate 0/0. Executing it will abort the match.")
+
+    fun noteTranslation(section: String, key: String, message: String) {
+        val source = checkNotNull(currentDeclaration)
+        val origin = effective[source]?.origins?.get(section to key)
+        val path = origin?.path ?: source
+        val group = origin?.section ?: section
+        val field = origin?.field ?: key
+        degrade(path,group,field,nativeIni.lineOf(path,group,field),message)
+    }
+
+    fun noteBoundedDivision(source: String) {
+        val path = currentDeclaration ?: return
+        val rows = effective[path] ?: return
+        for ((section, row) in rows.values) for ((key, value) in row) {
+            if (source !in value) continue
+            val at = rows.origins[section to key] ?: UnitSourceReader.Origin(path, section, key)
+            degrade(at.path, at.section ?: section, at.field, 1, SATURATION_NOTE)
+            return
+        }
+    }
+
+    val sounds by lazy { NativeSounds(this) }
+    val nativeParents = mutableSetOf<Path>()
+    val nativeIni by lazy { NativeIniPreprocessor(this) }
+    val productionCosts = mutableMapOf<String, Map<String, Double>>()
+    val externalBuilds = mutableListOf<ReverseBuild>()
+    val effective = mutableMapOf<Path, UnitSourceReader.EffectiveSections>()
+    fun capturedTextIdentities() = utf8Cache.values.map { it.identity }
+    var packId = ""
+    val degraded = linkedSetOf<PackIssue>()
+    fun degrade(path: Path, section: String, key: String, line: Int, reason: String) {
+        val issue = PackIssue(PackSeverity.WARNING, null, packId, root.relativize(path).joinToString("/"),
+            section, key, line, null, null, null, reason, if (nativeMod) "Check this declaration and the compatibility note." else "Remove optional decoration for full compatibility.")
+        degraded += issue
+        inspection?.issues?.add(issue)
+    }
+
     data class CachedPng(
         val identity: ContentSourceIdentity,
         val decoded: DecodedPngMetadata,
@@ -82,6 +129,28 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
         return normalized
     }
 
+    fun resolveNativeRoot(source: Path, name: String, section: String, key: String): Path? {
+        if (!nativeMod || !name.startsWith("ROOT:")) return null
+        val canonical = if (name.startsWith("ROOT://") && !name.startsWith("ROOT:///")) {
+            degrade(source, section, key, 1, "Normalized repeated package-root separator")
+            "ROOT:/" + name.removePrefix("ROOT://")
+        } else name
+        val relative = canonical.removePrefix("ROOT:").replace('\\', '/').removePrefix("/")
+        val target = try {
+            val parts = relative.split('/')
+            require(parts.size <= 24)
+            parts.forEach(ManagedArchive::checkName)
+            root.resolve(relative)
+        } catch (_: IllegalArgumentException) {
+            reject(ContentErrorCode.BAD_REFERENCE, source, section, key, name, "Invalid package-relative path")
+        }
+        return try {
+            requireOrdinary(target)
+        } catch (_: java.io.IOException) {
+            reject(ContentErrorCode.BAD_REFERENCE, source, section, key, name, "Missing package-relative file")
+        }
+    }
+
     fun readPng(
         file: Path,
         allowIndexed: Boolean = true,
@@ -90,17 +159,24 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
     ): CachedPng {
         val normalized = requireOrdinary(file)
         pngCache[normalized]?.let { cached ->
-            cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+            cached.decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb || nativeMod)
             return cached
         }
-        val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(16 * 1024 * 1024 + 1) }
-        require(bytes.size <= 16 * 1024 * 1024) { "PNG read bound" }
+        val limit = if (nativeMod) NATIVE_IMAGE_LIMIT else 16 * 1024 * 1024
+        val bytes = Files.newInputStream(normalized).use { it.readUpToBytes(limit + 1) }
+        require(bytes.size <= limit) { "PNG read bound" }
         val identity = contentSourceIdentity(normalized, bytes)
-        val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true)
+        val decoded = readDecodedPngMetadata(bytes, allowIndexed = true, allowGrayAlpha = true, allowRgb = true, headerOnly = nativeMod)
+        val extension = normalized.fileName.toString().substringAfterLast('.').lowercase()
+        // Native mods may use a PNG suffix for a JPEG. The runtime decodes by signature.
+        if (decoded.trailer > 0) degrade(normalized, "graphics", "image", 1, "Ignored ${decoded.trailer} bytes after ${if (decoded.jpegChannels > 0) "JPEG EOI" else "PNG IEND"}")
+        require(nativeMod || (decoded.jpegChannels > 0) == (extension == "jpg" || extension == "jpeg")) {
+            "Image type mismatch"
+        }
         pngDecodeCount++
         val cached = CachedPng(identity, decoded)
         pngCache[normalized] = cached
-        decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb)
+        decoded.requireColorSupport(allowIndexed, allowGrayAlpha, allowRgb || nativeMod)
         return cached
     }
 
@@ -147,6 +223,7 @@ internal fun readPngMetadataInSession(
     allowGrayAlpha: Boolean = false,
     allowRgb: Boolean = false,
 ): PngMetadata {
+    if (path is SharedProceduralSprites) return PngMetadata(path.size, path.size)
     val session = (validatePath as? ContentPackReadSession) ?: ContentPackReadSession.current()
     return if (session != null) {
         session.readPng(path, allowIndexed = allowIndexed, allowGrayAlpha = allowGrayAlpha, allowRgb = allowRgb)

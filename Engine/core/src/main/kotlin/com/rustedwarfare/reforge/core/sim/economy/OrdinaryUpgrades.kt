@@ -99,7 +99,7 @@ internal class OrdinaryUpgrades private constructor(private val definitions: Map
             it.actionKey == completed.actionKey && it.targetTypeId == definition.id })
         val shield = UnitShield.afterConversion(unit, definition.shield)
         val energy = definition.energy?.let { nextEnergy ->
-            unit.definition.energy?.let { oldEnergy ->
+            unit.definition.energy?.takeIf { it.maximum > 0f }?.let { oldEnergy ->
                 (unit.energy / oldEnergy.maximum * nextEnergy.maximum).coerceIn(0f, nextEnergy.maximum)
             } ?: nextEnergy.maximum
         } ?: 0f

@@ -148,7 +148,7 @@ internal object UpgradeRules {
                 (downgrade && target.techLevel > source.techLevel) ||
                 legacyEconomicMismatch ||
                 maintenanceMismatch ||
-                target.movement != source.movement
+                !ContentSetValidator.compatibleIncomeMotion(source,target)
             ) return invalid()
         } else {
             if (!eligible(target) ||
@@ -220,8 +220,5 @@ internal object UpgradeRules {
         unit.production == null && (unit.combat == null || unit.combat.maxHp == unit.durability.maxHp) &&
         unit.durability.maxHp.toFloat().let { it.isFinite() && it > 0f }
 
-    private fun economicEligible(unit: UnitDefinition): Boolean = unit.movement.type == MovementType.NONE &&
-        unit.building != null && unit.construction != null && unit.income != null && unit.durability != null &&
-        unit.combat == null && unit.production == null && unit.pointDefense == null && unit.builder == null &&
-        unit.durability.maxHp.toFloat().let { it.isFinite() && it > 0f }
+    private fun economicEligible(unit: UnitDefinition) = ContentSetValidator.economicUpgradeEligible(unit)
 }

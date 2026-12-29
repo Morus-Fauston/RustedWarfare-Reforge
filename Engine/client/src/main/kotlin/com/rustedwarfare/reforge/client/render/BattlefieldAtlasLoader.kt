@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.render
+import com.rustedwarfare.reforge.core.content.SpriteStrip
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
@@ -37,6 +38,21 @@ internal class BattlefieldAtlasStore(
     val beamImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
     val trailImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
 ) {
+    val extraAtlases = mutableListOf<TextureAtlas>()
+    val strips = mutableMapOf<SpriteStrip, Array<TextureRegion>>()
+    val bodies = mutableMapOf<String, Array<TextureRegion>>()
+    val decoded = mutableSetOf<Path>()
+    var loadMissing: ((String) -> Unit)? = null
+
+    fun ensure(id: String, batch: com.badlogic.gdx.graphics.g2d.SpriteBatch? = null) {
+        val load = loadMissing ?: return
+        if (id in units) return
+        batch?.flush()
+        load(id)
+    }
+
+    lateinit var spark: TextureRegion
+    var bursts: Array<Array<TextureRegion>> = emptyArray()
     lateinit var white: TextureRegion
     var unitAtlas: TextureAtlas? = null
     var iconAtlas: TextureAtlas? = null
@@ -57,6 +73,15 @@ internal class BattlefieldAtlasStore(
         iconAtlas?.let { atlas ->
             try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
         }
+        for (atlas in extraAtlases) {
+            try { atlas.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
+        }
+        extraAtlases.clear()
+        bodies.clear()
+        strips.clear()
+        bursts = emptyArray()
+        decoded.clear()
+        loadMissing = null
         unitAtlas = null
         iconAtlas = null
         unitAtlasPageCount = 0
@@ -91,7 +116,7 @@ internal object BattlefieldAtlasLoader {
     private const val ATLAS_PAGE_SIZE = 2048
     private const val ICON_ATLAS_PAGE_SIZE = 1024
     private const val ATLAS_PADDING = 2
-    private const val ATLAS_MAX_ITEM_SIZE = ATLAS_PAGE_SIZE - ATLAS_PADDING * 4
+
 
     fun loadAll(
         resources: SandboxRenderResources,
@@ -104,6 +129,12 @@ internal object BattlefieldAtlasLoader {
         loadTilesIntoStore(resources, root, activeGids, store)
         loadEntityAtlas(resources, specialVisuals, store)
         buildCompositeUnitIcons(resources, uiTheme, store)
+        if (resources.units.values.any { !it.preload }) store.loadMissing = { id ->
+            if (id in resources.units) {
+                loadEntityAtlas(resources, specialVisuals, store, id)
+                buildCompositeUnitIcons(resources, uiTheme, store, id)
+            }
+        }
     }
 
     /** Loads ONLY terrain tiles into a sub-world's isolated [BattlefieldAtlasStore] (zero duplicate entity/icon atlases). */
@@ -116,6 +147,28 @@ internal object BattlefieldAtlasLoader {
     ) {
         store.white = sharedWhite
         loadTilesIntoStore(resources, root, activeGids, store)
+    }
+
+    // Generated on the atlas page with a transparent gutter around each frame.
+    private fun packBursts(packer: PixmapPacker) {
+        val pixels = Pixmap(32*18,4*18,Pixmap.Format.RGBA8888)
+        try {
+            for (kind in 0..3) for (frame in 0..31) for (y in 0..15) for (x in 0..15) {
+                val dx = x - 7.5f
+                val dy = y - 7.5f
+                val radius = kotlin.math.hypot(dx,dy)
+                val progress = frame/31f
+                val size = 2f + 5f*progress
+                val alpha = when (kind) {
+                    0 -> 1f - radius/size
+                    1 -> 1f - kotlin.math.abs(radius-size)*.72f
+                    2 -> 1f - radius/(size + com.badlogic.gdx.math.MathUtils.sinDeg(72f*(x+y+frame)))
+                    else -> 1f - minOf(kotlin.math.abs(dx),kotlin.math.abs(dy)) - radius/(size*1.5f)
+                }.coerceIn(0f,1f)
+                pixels.drawPixel(frame*18+x+1,kind*18+y+1,0xffffff00.toInt() or (alpha*255).toInt())
+            }
+            packer.pack("bursts",pixels)
+        } finally { pixels.dispose() }
     }
 
     private fun loadTilesIntoStore(
@@ -414,21 +467,30 @@ internal object BattlefieldAtlasLoader {
         resources: SandboxRenderResources,
         specialVisuals: UnitSpecialVisualRenderer,
         store: BattlefieldAtlasStore,
+        only: String? = null,
     ) {
-        val packer = PixmapPacker(ATLAS_PAGE_SIZE, ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
+        val page = if (only == null) ATLAS_PAGE_SIZE else 256
+        var current: TextureAtlas? = null
+        val packer = PixmapPacker(page, page, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
         val packedKeys = LinkedHashMap<Pair<Path, Int>, String>()
         val standaloneFallback = LinkedHashMap<Pair<Path, Int>, TextureRegion>()
         val shadowAlphaByPath = LinkedHashMap<Path, Float>()
         val repeatBeamByPath = LinkedHashMap<Path, TextureRegion>()
-        val pendingRegionBindings = ArrayList<() -> Unit>(resources.units.size * 4)
+        val pendingRegionBindings = ArrayList<() -> Unit>(if (only == null) resources.units.size * 4 else 12)
         var nextKeySeq = 0
 
         fun norm(path: Path): Path = path.toAbsolutePath().normalize()
 
-        fun resolvePacked(key: Pair<Path, Int>): TextureRegion {
+        val decoder = SpriteDecoder()
+        fun rawRegion(key: Pair<Path, Int>): TextureRegion {
             standaloneFallback[key]?.let { return it }
             val regionName = requireNotNull(packedKeys[key]) { "Missing packed region for $key" }
-            return requireNotNull(store.unitAtlas?.findRegion(regionName)) { "Missing TextureAtlas region $regionName" }
+            return requireNotNull(current?.findRegion(regionName)) { "Missing TextureAtlas region $regionName" }
+        }
+
+        fun resolvePacked(key: Pair<Path, Int>): TextureRegion {
+            val region = rawRegion(key)
+            return decoder.sizes[key]?.logical(region) ?: region
         }
 
         fun ensurePackedKey(path: Path, totalFrames: Int = 1, computeShadow: Boolean = false): Pair<Path, Int> {
@@ -436,7 +498,7 @@ internal object BattlefieldAtlasLoader {
             val key = np to totalFrames
             if (key in packedKeys || key in standaloneFallback) {
                 if (computeShadow && np !in shadowAlphaByPath) {
-                    val pm = Pixmap(Gdx.files.absolute(np.toString()))
+                    val pm = decoder.load(np, totalFrames)
                     try {
                         store.shadowPixmapDecodeCount++
                         shadowAlphaByPath[np] = computeShadowAlpha(pm)
@@ -446,40 +508,25 @@ internal object BattlefieldAtlasLoader {
                 }
                 return key
             }
-            val pm = Pixmap(Gdx.files.absolute(np.toString()))
+            store.decoded.add(np)
+            val pm = decoder.load(np, totalFrames)
             try {
                 require(pm.width % totalFrames == 0) { "Invalid unit image frames: $path" }
                 if (computeShadow && np !in shadowAlphaByPath) {
                     store.shadowPixmapDecodeCount++
                     shadowAlphaByPath[np] = computeShadowAlpha(pm)
                 }
-                val frameW = pm.width / totalFrames
-                val frameH = pm.height
-                val packPm: Pixmap
-                var ownsPackPm = false
-                if (totalFrames > 1) {
-                    packPm = Pixmap(frameW, frameH, Pixmap.Format.RGBA8888)
-                    packPm.blending = Pixmap.Blending.None
-                    packPm.drawPixmap(pm, 0, 0, 0, 0, frameW, frameH)
-                    ownsPackPm = true
+                if (pm.width <= page - 8 && pm.height <= page - 8) {
+                    val regionName = "r${nextKeySeq++}"
+                    packer.pack(regionName, pm)
+                    packedKeys[key] = regionName
                 } else {
-                    packPm = pm
-                }
-                try {
-                    if (frameW <= ATLAS_MAX_ITEM_SIZE && frameH <= ATLAS_MAX_ITEM_SIZE) {
-                        val regionName = "r${nextKeySeq++}"
-                        packer.pack(regionName, packPm)
-                        packedKeys[key] = regionName
-                    } else {
-                        val tex = Texture(packPm).also {
-                            it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                            store.ownedTextures += it
-                            store.standaloneEntityTextureCount++
-                        }
-                        standaloneFallback[key] = TextureRegion(tex)
+                    val tex = Texture(pm).also {
+                        it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
+                        store.ownedTextures += it
+                        store.standaloneEntityTextureCount++
                     }
-                } finally {
-                    if (ownsPackPm) packPm.dispose()
+                    standaloneFallback[key] = TextureRegion(tex)
                 }
             } finally {
                 pm.dispose()
@@ -490,18 +537,56 @@ internal object BattlefieldAtlasLoader {
         fun loadRepeatBeam(path: Path): TextureRegion {
             val np = norm(path)
             return repeatBeamByPath.getOrPut(np) {
-                val tex = loadTexture(store, np)
+                val pixels = decoder.load(np)
+                val tex = try { Texture(pixels).also { store.ownedTextures += it } } finally { pixels.dispose() }
                 tex.setWrap(Texture.TextureWrap.ClampToEdge, Texture.TextureWrap.Repeat)
                 store.standaloneEntityTextureCount++
-                TextureRegion(tex)
+                decoder.sizes.getValue(np to 1).logical(TextureRegion(tex))
             }
         }
 
         try {
             val specialKeys = LinkedHashMap<Path, Pair<Path, Int>>()
-            for ((id, definition) in resources.units) {
-                val bodyKey = ensurePackedKey(definition.imagePath, definition.totalFrames)
-                pendingRegionBindings.add { store.units[id] = resolvePacked(bodyKey) }
+            for ((id, definition) in if (only == null) resources.units else mapOf(only to resources.units.getValue(only))) {
+                if (only == null && !definition.preload) continue
+                fun bind(strip: SpriteStrip) {
+                    if (strip in store.strips) return
+                    val key = ensurePackedKey(strip.path, strip.columns)
+                    pendingRegionBindings.add {
+                        store.strips.getOrPut(strip) {
+                            val region = rawRegion(key)
+                            val width = region.regionWidth / strip.columns
+                            val rows = strip.frames / strip.columns
+                            val size = decoder.sizes.getValue(key)
+                            Array(strip.frames) { index ->
+                                val row = index / strip.columns
+                                val y = row * region.regionHeight / rows
+                                val height = (row + 1) * region.regionHeight / rows - y
+                                val cell = if (strip.frames == 1) region else TextureRegion(region,
+                                    index % strip.columns * width,y,width,height.coerceAtLeast(1))
+                                if (rows == 1 || size.factor == 1) size.logical(cell)
+                                else object : TextureRegion(cell) {
+                                    override fun getRegionWidth() = size.logicalFrame.width
+                                    override fun getRegionHeight() = size.logicalFrame.height / rows
+                                }
+                            }
+                        }
+                    }
+                }
+                val columns = definition.totalFrames
+                val rows = definition.visuals?.sheet?.takeIf { it.columns == columns }?.rows ?: 1
+                val body = SpriteStrip(definition.imagePath,columns*rows,columns)
+                bind(body)
+                pendingRegionBindings.add {
+                    val frames = store.strips.getValue(body)
+                    store.bodies[id] = frames
+                    store.units[id] = frames[0]
+                }
+                definition.visuals?.let { rig ->
+                    rig.limbs.forEach { it.image?.let(::bind); it.joint?.let(::bind) }
+                    rig.decals.forEach { layer -> layer.images.forEach(::bind) }
+                    rig.effects.values.forEach { it.image?.let(::bind) }
+                }
 
                 definition.turretImagePath?.let { path ->
                     val k = ensurePackedKey(path)
@@ -545,7 +630,11 @@ internal object BattlefieldAtlasLoader {
                     val k = ensurePackedKey(path)
                     pendingRegionBindings.add { store.rotors[id] = resolvePacked(k) }
                 }
-                definition.shadowImagePath?.let { path ->
+                definition.visuals?.actionIcons?.forEach { (name, path) ->
+                    val k = ensurePackedKey(path)
+                    pendingRegionBindings.add { store.compositeUnitIcons[actionSpriteKey(id, name)] = resolvePacked(k) }
+                }
+                definition.shadowImagePath?.takeUnless { definition.visuals?.autoShadow == true }?.let { path ->
                     val k = ensurePackedKey(path, computeShadow = true)
                     val np = k.first
                     store.shadowAlphas[id] = shadowAlphaByPath.getValue(np)
@@ -589,11 +678,23 @@ internal object BattlefieldAtlasLoader {
                     pendingRegionBindings.add { store.trailImages[path] = resolvePacked(k) }
                 }
             }
-            for ((_, path) in resources.sharedEffects) {
+            if (only == null) for ((_, path) in resources.sharedEffects) {
                 val np = norm(path)
                 specialKeys.getOrPut(np) { ensurePackedKey(np) }
             }
 
+            if (only == null && resources.units.values.any { it.visuals != null }) {
+                if (resources.units.values.any { rig -> rig.visuals?.effects?.values?.any {
+                        it.image == null && it.sequence != null } == true }) packBursts(packer)
+                val spark = Pixmap(16,16,Pixmap.Format.RGBA8888)
+                try {
+                    for (x in 0..15) for (y in 0..15) {
+                        val a = (1f - kotlin.math.hypot(x-7.5f,y-7.5f)/8f).coerceAtLeast(0f)
+                        spark.drawPixel(x,y,0xffffff00.toInt() or (255*a*a).toInt())
+                    }
+                    packer.pack("spark",spark)
+                } finally { spark.dispose() }
+            }
             // Take the center only. The surrounding texels are also white on every side.
             val solid = Pixmap(5, 5, Pixmap.Format.RGBA8888)
             try {
@@ -605,12 +706,19 @@ internal object BattlefieldAtlasLoader {
             }
             run {
                 val atlas = packer.generateTextureAtlas(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest, false)
-                store.unitAtlas = atlas
-                store.white = TextureRegion(requireNotNull(atlas.findRegion("solid")), 2, 2, 1, 1)
-                store.unitAtlasPageCount = atlas.textures.size
+                current = atlas
+                atlas.findRegion("spark")?.let { store.spark = it }
+                atlas.findRegion("bursts")?.let { image ->
+                    store.bursts = Array(4) { row -> Array(32) { frame ->
+                        TextureRegion(image,frame*18+1,row*18+1,16,16)
+                    } }
+                }
+                if (only == null) store.unitAtlas = atlas else store.extraAtlases.add(atlas)
+                if (only == null) store.white = TextureRegion(requireNotNull(atlas.findRegion("solid")), 2, 2, 1, 1)
+                store.unitAtlasPageCount += atlas.textures.size
             }
             for (bind in pendingRegionBindings) bind()
-            specialVisuals.loadResources(resources) { path ->
+            specialVisuals.loadResources(resources, only) { path ->
                 val np = norm(path)
                 val key = specialKeys[np] ?: (np to 1)
                 resolvePacked(key)
@@ -636,12 +744,14 @@ internal object BattlefieldAtlasLoader {
         resources: SandboxRenderResources,
         uiTheme: UiTheme,
         store: BattlefieldAtlasStore,
+        only: String? = null,
     ) {
+        val decoder = SpriteDecoder()
         val rawCache = mutableMapOf<Pair<Path, Int>, CompositeUnitIconBuilder.RgbaBuffer?>()
         val loader: (Path, Int) -> CompositeUnitIconBuilder.RgbaBuffer? = { path, totalFrames ->
             val normPath = path.toAbsolutePath().normalize()
             rawCache.getOrPut(normPath to totalFrames) {
-                val pm = Pixmap(Gdx.files.absolute(normPath.toString()))
+                val pm = decoder.load(normPath, totalFrames)
                 try {
                     val frames = totalFrames.coerceAtLeast(1)
                     val frameW = if (pm.width % frames == 0) pm.width / frames else pm.width
@@ -652,15 +762,17 @@ internal object BattlefieldAtlasLoader {
             }
         }
         val localPlayerRgb = resources.localPlayerId?.let { resources.playerColorRgb(it) } ?: MatchPlayerColors.activePaletteRgb()[0]
-        val iconPacker = PixmapPacker(ICON_ATLAS_PAGE_SIZE, ICON_ATLAS_PAGE_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
+        val page = if (only == null) ICON_ATLAS_PAGE_SIZE else 128
+        val iconPacker = PixmapPacker(page, page, Pixmap.Format.RGBA8888, ATLAS_PADDING, true)
         val packedIconIds = ArrayList<String>(resources.units.size)
         try {
-            for ((id, definition) in resources.units) {
+            for ((id, definition) in if (only == null) resources.units else mapOf(only to resources.units.getValue(only))) {
+                if (only == null && !definition.preload) continue
                 val layers = CompositeUnitIconBuilder.planLayers(definition, loader)
                 val composed = CompositeUnitIconBuilder.compose(layers, localPlayerRgb, uiTheme.unitIconTuning) ?: continue
                 val pixmap = CompositeUnitIconBuilder.toPixmap(composed)
                 try {
-                    if (pixmap.width <= ICON_ATLAS_PAGE_SIZE - 8 && pixmap.height <= ICON_ATLAS_PAGE_SIZE - 8) {
+                    if (pixmap.width <= page - 8 && pixmap.height <= page - 8) {
                         iconPacker.pack(id, pixmap)
                         packedIconIds.add(id)
                     } else {
@@ -676,8 +788,8 @@ internal object BattlefieldAtlasLoader {
             }
             if (packedIconIds.isNotEmpty()) {
                 val atlas = iconPacker.generateTextureAtlas(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear, false)
-                store.iconAtlas = atlas
-                store.iconAtlasPageCount = atlas.textures.size
+                if (only == null) store.iconAtlas = atlas else store.extraAtlases.add(atlas)
+                store.iconAtlasPageCount += atlas.textures.size
                 for (id in packedIconIds) {
                     atlas.findRegion(id)?.let { store.compositeUnitIcons[id] = it }
                 }

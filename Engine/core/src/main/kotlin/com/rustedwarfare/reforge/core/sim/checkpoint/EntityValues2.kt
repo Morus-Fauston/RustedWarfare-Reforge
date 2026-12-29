@@ -144,11 +144,23 @@ internal fun StateReader.readBomberApproach(): BomberApproach = BomberApproach(
 internal fun StateWriter.writeAttachmentBinding(value: AttachmentBinding) {
     stream.string(value.parentId)
     writeAttachmentSlotDefinition(value.slot)
+    stream.double(value.parentHeading)
+    optional(value.keptOwner) { stream.string(it) }
+    stream.boolean(value.cargo)
+    stream.double(value.heightOffset)
+    stream.double(value.directionOffset)
+    stream.boolean(value.explicitOwner)
 }
 
 internal fun StateReader.readAttachmentBinding(): AttachmentBinding = AttachmentBinding(
     parentId = stream.string(),
     slot = readAttachmentSlotDefinition(),
+    parentHeading = stream.double().also { require(it.isFinite()) },
+    keptOwner = optional { stream.string() },
+    cargo = stream.boolean(),
+    heightOffset = stream.double().also { require(it.isFinite()) },
+    directionOffset = stream.double().also { require(it.isFinite()) },
+    explicitOwner = stream.boolean(),
 )
 
 internal fun StateWriter.writeAttachmentOrder(value: AttachmentOrder) {
@@ -421,6 +433,37 @@ internal fun StateWriter.writeAttachmentSlotDefinition(value: AttachmentSlotDefi
     stream.double(value.y)
     stream.double(value.idleHeading)
     stream.string(value.initialTypeId)
+    optional(value.policy) { p ->
+        stream.boolean(p.keep)
+        stream.boolean(p.attackable)
+        stream.boolean(p.redirect)
+        stream.boolean(p.shieldOnly)
+        stream.boolean(p.lock)
+        stream.boolean(p.rotate)
+        stream.boolean(p.reset)
+        stream.boolean(p.prioritize)
+        stream.boolean(p.transported)
+        stream.boolean(p.bottom)
+        stream.boolean(p.top)
+        stream.boolean(p.lockLegs)
+        stream.boolean(p.detach)
+        stream.boolean(p.incomplete)
+        optional(p.show) { stream.string(it) }
+        stream.boolean(p.always)
+        stream.boolean(p.only)
+        stream.boolean(p.keepTeam)
+        stream.boolean(p.unselectable)
+        stream.boolean(p.untargetable)
+        stream.boolean(p.canAttack)
+        stream.string(p.name)
+        stream.boolean(p.visible)
+        stream.double(p.height)
+        stream.boolean(p.unloadHere)
+        stream.boolean(p.keepMovement)
+        stream.boolean(p.fillVacancy)
+        stream.boolean(p.hostile)
+        stream.list(p.grants.toSortedMap().entries.toList()) { stream.string(it.key); stream.double(it.value) }
+    }
 }
 
 internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinition = AttachmentSlotDefinition(
@@ -429,6 +472,12 @@ internal fun StateReader.readAttachmentSlotDefinition(): AttachmentSlotDefinitio
     y = stream.double(),
     idleHeading = stream.double(),
     initialTypeId = stream.string(),
+    policy = optional { with(stream) {
+        MountPolicy(boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(), boolean(),
+            boolean(), boolean(), boolean(), boolean(), boolean(), optional { stream.string() }, boolean(), boolean(),
+            boolean(), boolean(), boolean(), boolean(), string(), boolean(), double().also { require(it.isFinite()) }, boolean(), boolean(), boolean(),
+            boolean(), list { string() to double().also { require(it.isFinite()) } }.toMap())
+    } },
 )
 
 internal fun StateWriter.writeInstall(value: AttachmentOrder.Install) {

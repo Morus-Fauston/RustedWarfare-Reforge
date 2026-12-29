@@ -21,6 +21,7 @@ internal object ContentPackComposer {
                 reject(ContentErrorCode.BAD_REFERENCE, pack.manifest, field = "replacements", ref = contentId,
                     reason = "Target package ${target.targetPackId} does not declare ${target.targetContentId}")
         }
+        NativeInsectCatalog.link(byId)
         val ordered = dependencyOrder(byId)
         if (ordered.size != packs.size) {
             val cyclic = (byId.keys - ordered.map { it.id }.toSet()).sorted()
@@ -40,8 +41,12 @@ internal object ContentPackComposer {
                 val previous = provenance[id]
                 replacementError(pack, id, previous?.packageId)?.let { throw ContentReadException(it) }
                 units[id] = unit
-                provenance[id] = ContentProvenance(pack.id, pack.unitFiles[id] ?: pack.manifest,
-                    previous?.let { it.replacedPackageIds + it.packageId }.orEmpty())
+                val declared = if (pack.modInfo == null) null else unit.overrideAndReplace.firstOrNull {
+                    CoreModCatalog.resolveUnitId(it, byId[CoreModCatalog.CORE_PACK_ID]?.units.orEmpty()) != null
+                }
+                val replaced = previous?.let { it.replacedPackageIds + it.packageId }
+                    ?: if (declared != null) listOf(CoreModCatalog.CORE_PACK_ID) else emptyList()
+                provenance[id] = ContentProvenance(pack.id, pack.unitFiles[id] ?: pack.manifest, replaced)
                 for (alias in unit.overrideAndReplace) {
                     val trimmed = alias.trim()
                     if (trimmed.isNotEmpty()) {
@@ -56,8 +61,23 @@ internal object ContentPackComposer {
                     reject(ContentErrorCode.BAD_REFERENCE, source.path, reason = "Package source changed between declarations")
             }
         }
+        val actual = units.keys.mapTo(mutableSetOf()) { it.lowercase() }
+        for ((id,unit) in units) for (alias in unit.rules?.construction?.aliases.orEmpty()) {
+            if (alias.lowercase() in actual) continue
+            val previous = unitAliases.putIfAbsent(alias.lowercase(),id)
+            if (previous != null && previous != id) reject(ContentErrorCode.IDENTITY_CONFLICT,provenance.getValue(id).entryPath,
+                reason = "Duplicate unit alias $alias")
+        }
+        val selected = isolateMissingTargets(ordered, units, provenance, unitAliases).map { pack ->
+            if (pack.reverseBuilds.isEmpty()) return@map pack
+            val session = ContentPackReadSession(pack.root).apply { nativeMod = true; packId = pack.id }
+            for (build in pack.reverseBuilds) build.applyTo(units, unitAliases, session)
+            if (session.degraded.isEmpty()) pack else pack.excluding(emptySet(), session.degraded.toList())
+        }
+        if (selected.any { it.modInfo != null }) for (entry in units.entries)
+            entry.setValue(entry.value.inheritCosts(units))
         val sealedUnits = ContentSetValidator.validateCompositionAndSeal(units, provenance, byId, onFailure)
-        return LoadedContentSet(ordered, sealedUnits, provenance, sources.values.toList(), unitAliases)
+        return LoadedContentSet(selected, sealedUnits, provenance, sources.values.toList(), unitAliases)
     }
 
     fun dependencyOrder(byId: Map<String, LoadedContentPack>): List<LoadedContentPack> {
@@ -65,7 +85,9 @@ internal object ContentPackComposer {
         val consumers = mutableMapOf<String, MutableList<String>>()
         for (pack in byId.values) for (dependency in pack.dependencies)
             consumers.getOrPut(dependency) { mutableListOf() }.add(pack.id)
-        val ready = TreeSet(remaining.filterValues { it == 0 }.keys)
+        val coreFirst = byId.values.any { it.modInfo != null }
+        val ready = TreeSet(compareBy<String> { coreFirst && it != CoreModCatalog.CORE_PACK_ID }.thenBy { it })
+        ready.addAll(remaining.filterValues { it == 0 }.keys)
         val ordered = mutableListOf<LoadedContentPack>()
         while (ready.isNotEmpty()) {
             val id = ready.pollFirst()
@@ -80,6 +102,7 @@ internal object ContentPackComposer {
     }
 
     fun replacementError(pack: LoadedContentPack, id: String, previous: String?): ContentError? {
+        if (pack.modInfo != null && previous == CoreModCatalog.CORE_PACK_ID) return null
         val target = pack.replacements[id]
         if (previous != null && (target == null || target.targetPackId != previous || target.targetContentId != id)) {
             return ContentError(ContentErrorCode.IDENTITY_CONFLICT, pack.manifest.toString(), field = "replacements",

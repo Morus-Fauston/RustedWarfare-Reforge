@@ -216,9 +216,17 @@ internal object BlueprintPlanningModel {
         localPlayerId: String,
         definitions: Map<String, UnitDefinition>,
         titleProvider: (String) -> String,
+    ): List<ConstructionActionView> = globalBuildCatalog(observation.units, observation.forbiddenBuildTypes, localPlayerId, definitions, titleProvider)
+
+    internal fun globalBuildCatalog(
+        units: List<com.rustedwarfare.reforge.core.sim.UnitObservation>,
+        forbidden: Set<String>,
+        localPlayerId: String,
+        definitions: Map<String, UnitDefinition>,
+        titleProvider: (String) -> String,
     ): List<ConstructionActionView> {
         val unionIds = LinkedHashSet<String>()
-        val units = observation.units
+        val options = mutableMapOf<String, com.rustedwarfare.reforge.core.sim.BuildGate?>()
         for (i in 0 until units.size) {
             val u = units[i]
             if (!u.alive || u.ownerPlayerId != localPlayerId || u.carriedBy != null || u.attachment != null) continue
@@ -228,14 +236,17 @@ internal object BlueprintPlanningModel {
             for (targetId in builder.buildingTypeIds) {
                 val targetDef = definitions[targetId] ?: continue
                 if (targetDef.building != null && def.canConstruct(targetDef)) {
-                    unionIds.add(targetId)
+                    val gate = u.buildGates[targetId]
+                    if (gate?.visible == false || targetId in forbidden) continue
+                    if (unionIds.add(targetId) || options[targetId]?.locked != null && gate?.locked == null) options[targetId] = gate
                 }
             }
         }
         if (unionIds.isEmpty()) return emptyList()
         return unionIds.mapNotNull { typeId ->
             val def = definitions[typeId] ?: return@mapNotNull null
-            val price = def.siteConstruction?.price ?: def.construction?.price ?: def.build?.price ?: 0L
+            val gate = options[typeId]
+            val price = gate?.credits ?: def.siteConstruction?.price ?: def.construction?.price ?: def.build?.price ?: 0L
             val label = titleProvider(typeId)
             ConstructionActionView(
                 typeId = typeId,
@@ -244,9 +255,9 @@ internal object BlueprintPlanningModel {
                 price = price,
                 maximumHealth = def.durability?.maxHp ?: 0.0,
                 rate = def.siteConstruction?.rate ?: def.construction?.rate ?: 0f,
-                panelTitle = label,
+                panelTitle = label, gate = gate,
             )
-        }.sortedWith(compareBy<ConstructionActionView> { it.price }.thenBy { it.typeId })
+        }.sortedWith(compareBy<ConstructionActionView> { it.gate?.pos ?: 0.0 }.thenBy { it.price }.thenBy { it.typeId })
     }
 
     /** Hit-tests own pending blueprints at [worldPos] (footprint cell hit or display radius hit). */

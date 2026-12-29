@@ -31,7 +31,7 @@ object WorldPrimitiveRegistry {
             verb = "spawn",
             domain = DOMAIN_UNITS,
             syntax = "spawn <typeId> <@[world:]obj|[world] x y> <owner> [heading=<deg>] [state=ready|damaged] [hp_ratio=<0..1>] [tag=<tag>...] [neutral_group=<id>]",
-            summary = "Spawn a unit at coordinates or a legal point inside a map object.",
+            summary = "Spawn at coordinates or inside a map object. Optional height=<offset> sets entry height.",
         ),
         WorldPrimitiveSignature(
             verb = "spawn-batch",
@@ -79,7 +79,7 @@ object WorldPrimitiveRegistry {
             verb = "tag",
             domain = DOMAIN_UNITS,
             syntax = "tag <add|remove> <unitId|@e[...]> <tag>",
-            summary = "Add or remove a runtime script tag on matching units.",
+            summary = "Add or remove a tag on matching units or on a player with player=<id>.",
         ),
         WorldPrimitiveSignature(
             verb = "tp",
@@ -109,7 +109,7 @@ object WorldPrimitiveRegistry {
             verb = "credits",
             domain = DOMAIN_RULES,
             syntax = "credits <playerId> <+delta|-delta>",
-            summary = "Adjust player credits by a signed integer delta.",
+            summary = "Adjust credits by a signed delta or use set=<balance> to replace the balance.",
         ),
         WorldPrimitiveSignature(
             verb = "ally",

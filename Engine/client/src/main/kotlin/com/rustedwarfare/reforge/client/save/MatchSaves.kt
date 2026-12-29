@@ -136,8 +136,8 @@ internal class MatchSaves(
                     val built = TmxSkirmishScenarioBuilder.build(mapPath, defs,
                         originalDirectory, config.mapDisplayName, config).scenario
                     val name = mapPath.fileName?.toString().orEmpty()
-                    if (name.endsWith(".map", ignoreCase = true) || name.equals("map.json", ignoreCase = true) || Files.isDirectory(mapPath)) {
-                        val pkgRes = ContentLoader.loadMapPackage(mapPath)
+                    if (built.scriptEntry != null || name.endsWith(".map", ignoreCase = true) || name.equals("map.json", ignoreCase = true) || Files.isDirectory(mapPath)) {
+                        val pkgRes = ContentLoader.loadMapPackage(mapPath, TmxSkirmishScenarioBuilder.tilesetFallbackRoots(originalDirectory))
                         if (pkgRes is ContentResult.Success) {
                             val pkg = pkgRes.value
                             loadedPkg = pkg

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.content.FactoryExitProfile
@@ -19,7 +20,7 @@ internal data class ConstructionRegistration(val unit: MutableUnit, val ledger: 
 internal object UnitRegistration {
     fun initial(state: StepState, input: Scenario, spawn: UnitSpawn): MutableUnit {
         val definition = input.unitDefinitions.getValue(spawn.typeId)
-        val chassis = definition.attachmentLayout != null && !spawn.exhibitionPedestal
+        val chassis = definition.attachmentLayout?.generic == false && !spawn.exhibitionPedestal
         val resolvedHeight = when {
             chassis -> if (spawn.exhibitionKeepAlive || spawn.initialAttachmentOverrides.isNotEmpty()) spawn.height
                 else UnitAttachments.OPENING_HEIGHT
@@ -80,14 +81,20 @@ internal object UnitRegistration {
         parent: MutableUnit,
         slot: AttachmentSlotDefinition,
         initialTypeIdOverride: String = slot.initialTypeId,
+        ownerOverride: String? = null,
+        heightOffset: Double = 0.0,
+        directionOffset: Double = 0.0,
     ): MutableUnit {
         val identity = nextIdentity(state)
         // The public handle stays stable through conversion without encoding the chassis or slot.
         val token = UUID.nameUUIDFromBytes("reforge:attachment:${input.combatContract?.worldSeed}:${identity.objectId}".encodeToByteArray())
-        val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, parent.ownerPlayerId,
-            initialTypeIdOverride, UnitAttachments.position(parent, slot), UnitAttachments.heading(parent, slot), parent.height)
+        val raw = UnitAttachments.position(parent, slot)
+        val point = if (slot.policy == null) raw else UnitAttachments.bounded(raw, input.unitDefinitions.getValue(initialTypeIdOverride), input.map)
+        val spawn = UnitSpawn(UnitAttachments.UNIT_PREFIX + token, ownerOverride ?: parent.ownerPlayerId,
+            initialTypeIdOverride, point, ScreenPlane.normalize(UnitAttachments.heading(parent, slot) + directionOffset), parent.height + heightOffset)
         return register(state, input, spawn, identity.objectId, identity.updateKey, identity = identity) { child ->
-            child.attachment = AttachmentBinding(parent.unitId, slot)
+            child.attachment = AttachmentBinding(parent.unitId, slot, if (slot.policy == null) 0.0 else parent.heading,
+                keptOwner = ownerOverride, heightOffset = heightOffset, directionOffset = directionOffset, explicitOwner = ownerOverride != null)
             state.attachedUnitIds.add(child.unitId)
         }
     }
@@ -246,6 +253,8 @@ internal object UnitRegistration {
             factory.productionSide = !factory.productionSide
             if (factory.definition.movement.type != com.rustedwarfare.reforge.core.content.MovementType.HOVER || birth.fallback) {
                 Transport.retainProduced(factory, born)
+                state.modBus?.emit(factory,"transportingNewUnit",born)
+                state.modBus?.emit(born,"enteredTransport",factory)
                 state.spatialIndex.relocate(born)
                 state.pendingEvents += Event("unit-loaded", factory.unitId)
             }
@@ -273,6 +282,7 @@ internal object UnitRegistration {
             state.pendingEvents += Event("path-unreachable", publicId)
         }
         state.pendingEvents += Event("unit-produced", publicId)
+        state.modBus?.emit(factory,"queuedUnitFinished",born,born.definition.initialActionTags)
         return born
     }
 
@@ -624,16 +634,19 @@ internal object UnitRegistration {
     fun sandboxBatchId(ownerPlayerId: String, generation: Long, sequence: Long, index: Int): String =
         "sandbox-batch:$ownerPlayerId:$generation:$sequence:$index"
 
+    internal fun countsForLimit(unit: MutableUnit) =
+        unit.alive && !unit.reclaimed && unit.definition.building == null && unit.definition.rules?.noCap != true
+
     fun scout(state: StepState, input: Scenario, source: MutableUnit, impact: MutableProjectile) {
         check(impact.sourceUnitId == source.unitId)
         val owner = source.ownerPlayerId
-        val pending = state.productionLedger?.queuedUnitCount(owner) ?: 0
+        val pending = state.productionLedger?.queuedUnitCount(owner) { input.unitDefinitions[it]?.rules?.noCap != true } ?: 0
         var counted = pending
         var total = pending
         for (unit in state.units.values) {
             if (unit.ownerPlayerId != owner || !unit.alive || unit.reclaimed) continue
             total++
-            if (unit.definition.building == null) counted++
+            if (countsForLimit(unit)) counted++
         }
         if (counted > ScoutBotRules.OFFLINE_UNIT_CAP + 300 || total > ScoutBotRules.OFFLINE_UNIT_CAP + 25000) return
         val identity = nextIdentity(state)
@@ -687,6 +700,19 @@ internal object UnitRegistration {
         state.pendingEvents += Event("scout-bot-spawned", id)
     }
 
+    fun spawnModUnit(state: StepState, input: Scenario, owner: String, type: String, position: Position, heading: Double,
+                     height: Double = 0.0): MutableUnit? {
+        val identity = nextIdentity(state)
+        val def = input.unitDefinitions.getValue(type)
+        val spawn = UnitSpawn("mod/${identity.serial}/${identity.objectId}", owner, type, position,
+            ScreenPlane.normalize(heading), height + (def.movement.flight?.startingHeightOffset ?: def.fixedUnderwaterTarget?.height ?: 0.0))
+        val child = create(input, spawn, identity.objectId, identity.updateKey)
+        if (!UnitAttachments.containsChild(state.units, child, input.map)) return null
+        registerUnit(state, input, child, identity)
+        if (def.attachmentLayout != null) UnitAttachments.initialize(state, input, child)
+        return child
+    }
+
     fun sandbox(state: StepState, input: Scenario, command: SandboxCommand.Spawn,
                 id: String): MutableUnit {
         val definition = input.unitDefinitions.getValue(command.typeId)
@@ -715,7 +741,8 @@ internal object UnitRegistration {
             definition.movement.flight?.startingHeightOffset ?: 0.0), identity.objectId, identity.updateKey,
             constructionProgress = 0f)
         registerUnit(state, input, unit, identity, paidLedger)
-        if (unit.definition.attachmentLayout != null && !unit.exhibitionPedestal) {
+        // Generic mounts come online only when the site finishes. Cancelling a foundation cannot yield units.
+        if (unit.definition.attachmentLayout?.generic == false && !unit.exhibitionPedestal) {
             UnitAttachments.initialize(state, input, unit)
         }
         return ConstructionRegistration(unit, checkNotNull(state.productionLedger), state.ordinaryUpgrades)
@@ -784,11 +811,18 @@ internal object UnitRegistration {
                              paidLedger: ProductionLedger? = state.productionLedger) {
         check(unit.unitId !in state.units) { "Unit identity must be new in this world" }
         unit.worldId = state.activeSubWorldId
+        val rules = unit.definition.rules
+        if (unit.attachment == null && rules?.neutral == true) {
+            unit.ownerPlayerId = if (rules.bug || rules.aggressive) "neutral_hostile" else "neutral_passive"
+            unit.ownerTeamId = null
+            unit.clearOriginsForFork(clearProduction = true, clearScout = true)
+        }
         val isSystemNeutral = com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isSystemNeutral(unit.ownerPlayerId)
         val baseLedger = if (isSystemNeutral) paidLedger else unit.definition.production?.let { producer ->
             checkNotNull(paidLedger).register(unit.unitId,
                 FactoryProductionSpec(unit.ownerPlayerId, producer.unitTypeIds.associateWith {
-                    checkNotNull(input.unitDefinitions.getValue(it).build)
+                    val base = checkNotNull(input.unitDefinitions.getValue(it).build)
+                    unit.definition.buildOptions[it]?.creditPrice()?.let { price -> base.copy(price = price) } ?: base
                 }, unit.definition.upgrades?.actions.orEmpty()))
         } ?: paidLedger
         val ledger = if (!isSystemNeutral && baseLedger != null && state.ordinaryUpgrades != null &&
@@ -796,7 +830,7 @@ internal object UnitRegistration {
         ) {
             state.ordinaryUpgrades!!.register(unit.unitId, unit.ownerPlayerId, unit.definition, baseLedger)
         } else baseLedger
-        val terrain = if (unit.definition.building == null) state.buildingTerrain else
+        val terrain = if (unit.definition.building == null || unit.attachment != null) state.buildingTerrain else
             BuildingTerrain.fromLive(input.map, state.units.values + unit, state.buildingTerrain)
         Transport.refreshTerrain(unit, input.map)
         unit.overLiquid = input.map.isLiquid(
@@ -805,8 +839,11 @@ internal object UnitRegistration {
         )
         state.units[unit.unitId] = unit
         state.slots.bind(unit, input.players)
+        if (unit.definition.modActions != null) state.enrollModUnit(unit, preplaced = identity == null)
         state.spatialIndex.insert(unit)
         state.productionLedger = ledger
+        if (rules?.balances?.emptyEnergy == true) unit.energy = 0f
+        if (rules != null) state.reserveResources(unit)
         state.buildingTerrain = terrain
         identity?.let {
             state.nextObjectId = it.nextObjectId

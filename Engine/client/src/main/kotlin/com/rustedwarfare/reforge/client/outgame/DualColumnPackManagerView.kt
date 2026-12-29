@@ -70,6 +70,21 @@ internal class DualColumnPackManagerView(
             }
         }
 
+    private var compatibility = emptyMap<String, CompatibilityCard>()
+    private var expandedId: String? = null
+    private fun drawer(): String? {
+        val id = expandedId ?: return null
+        val title = cardGroups.firstOrNull { it.entry.id == id }?.entry?.title ?: return null
+        return compatibility[id]?.details(title)
+    }
+    private fun toggleDetails(id: String): Boolean {
+        if (!contentControls || id !in compatibility) return false
+        expandedId = id.takeUnless { expandedId == it }
+        measuredFont = null
+        noticePage = 0
+        return true
+    }
+
     private var noticePage = 0
     private var noticePages = emptyList<List<String>>()
     private var lastWidth = 0f
@@ -117,7 +132,7 @@ internal class DualColumnPackManagerView(
         lastWidth = width
         val available = (width - 260f).coerceAtLeast(32f)
         val rows = mutableListOf<String>()
-        for (line in statusNotice.orEmpty().lines()) {
+        for (line in (drawer() ?: statusNotice).orEmpty().lines()) {
             var start = 0
             while (start < line.length) {
                 var end = start
@@ -272,11 +287,11 @@ internal class DualColumnPackManagerView(
                 parentAlpha = parentAlpha,
             )
 
-            val notice = statusNotice?.takeIf { it.isNotBlank() }
+            val notice = drawer() ?: statusNotice?.takeIf { it.isNotBlank() }
             if (notice != null && !inMatchMode) {
                 val nFont = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
                 val prev = nFont.color.cpy()
-                val col = if (statusIsError) theme.colors.foe else theme.colors.dim
+                val col = expandedId?.let { compatibility[it]?.badge?.ink } ?: if (statusIsError) theme.colors.foe else theme.colors.dim
                 nFont.setColor(col.r, col.g, col.b, col.a * parentAlpha)
                 if (contentControls) {
                     measurePages(nFont)
@@ -365,6 +380,12 @@ internal class DualColumnPackManagerView(
         get() = availableEntries.toList()
 
     fun setEntries(entries: List<DualColumnPackEntry>) {
+        val updated = (entries as? ContentCards)?.diagnostics.orEmpty()
+        if (compatibility != updated) {
+            compatibility = updated
+            measuredFont = null
+            expandedId = null
+        }
         enabledEntries.clear()
         availableEntries.clear()
         val unlockedEnabled = entries.filter { it.enabled && !it.lockedBottom }
@@ -599,6 +620,11 @@ internal class DualColumnPackManagerView(
 
         init {
             setTransform(false)
+            if (entry.id in compatibility) addListener(object : com.badlogic.gdx.scenes.scene2d.utils.ClickListener() {
+                override fun clicked(event: InputEvent, x: Float, y: Float) {
+                    if (event.target === this@PackCardGroup) toggleDetails(entry.id)
+                }
+            })
             optionsActor?.let(::addActor)
             upActor?.let(::addActor)
             downActor?.let(::addActor)
@@ -613,6 +639,7 @@ internal class DualColumnPackManagerView(
         }
 
         fun triggerAction(action: String): Boolean = when (action) {
+            "diagnostics" -> toggleDetails(entry.id)
             "options" -> optionsActor?.triggerClick() == true
             "up" -> upActor?.triggerClick() == true
             "down" -> downActor?.triggerClick() == true
@@ -681,9 +708,12 @@ internal class DualColumnPackManagerView(
             val subFont = fontsProvider()?.small ?: fontsProvider()?.body ?: fallbackFontProvider()
             val rawSub = entry.errorText ?: if (entry.lockedBottom && kind == PackManagerKind.CONTENT_PACKS &&
                 UiStrings.currentLanguage == com.rustedwarfare.reforge.client.assets.UiLanguage.EN) PackReloadStrings["base"] else entry.subtitle
-            val subStr = ellipsizeSingleLine(subFont, rawSub, maxTextW)
+            val badge = compatibility[entry.id]?.badge
+            val label = if (badge == null) rawSub else UiStrings.get(badge.key) +
+                (if (!contentControls) "" else if (expandedId == entry.id) "  −" else "  +")
+            val subStr = ellipsizeSingleLine(subFont, label, maxTextW)
             val prevS = subFont.color.cpy()
-            val subCol = if (entry.errorText != null) theme.colors.foe else theme.colors.dim
+            val subCol = badge?.ink ?: if (entry.errorText != null) theme.colors.foe else theme.colors.dim
             subFont.setColor(subCol.r, subCol.g, subCol.b, subCol.a * parentAlpha)
             subFont.draw(batch, subStr, textX, y + 20f)
             subFont.color = prevS

@@ -382,11 +382,42 @@ class SoundPlaybackTest {
             GdxPlaybackSoundFactory.load(sound).use { playback ->
                 assertEquals(1L, playback.play(0.5f, 1.0f))
             }
+            assertSame(sentinelHandle, receivedHandle)
+            receivedHandle = null
+            GdxPlaybackSoundFactory.loadNative(sound).use { playback ->
+                assertEquals(1L, playback.play(0.5f, 1.0f))
+            }
             assertEquals(expectedNormalized, capturedAbsolutePath)
             assertSame(sentinelHandle, receivedHandle, "Android DefaultAndroidAudio.newSound requires the platform FileHandle returned by Gdx.files.absolute(...)")
         } finally {
             com.badlogic.gdx.Gdx.audio = prevAudio
             com.badlogic.gdx.Gdx.files = prevFiles
+        }
+    }
+
+    @Test fun authorizedBatchSelectsLocalSamplesOnPresentationThread() {
+        val path = java.nio.file.Files.createTempFile("local-clip", ".ogg")
+        try {
+            val bytes = CanonicalPcm16Wav(1, 8000, ByteArray(160)).wavBytes()
+            java.nio.file.Files.write(path, bytes)
+            assertEquals("wav", GdxPlaybackSoundFactory.bySignature(com.badlogic.gdx.files.FileHandle(path.toFile())).extension())
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val source = com.rustedwarfare.reforge.core.content.ContentSourceIdentity(path, bytes.size.toLong(), hash)
+            val sample = com.rustedwarfare.reforge.core.content.NativeSoundFile(source, 1, 8000, 80)
+            val choices = listOf(.6f, .2f).map { com.rustedwarfare.reforge.core.content.NativeSoundCandidate(sample, null, it) }
+            val local = Sink()
+            SandboxSession(scene()).use { session ->
+                val loader = PlaybackSoundFactory { if (it.path == path) local else Sink() }
+                SoundPlayback(session.consumeSounds(listener), resources(), loader, ClientEvidence.NONE, { it - 1 }).use { player ->
+                    player.beginFrame()
+                    val batch = nextShot(session).withLocalSamples(mapOf(event.value to choices))
+                    player.consume(batch)
+                    assertEquals(.2f * batch.sounds.first { it.eventId == event.value }.volume, local.calls.single().first)
+                }
+            }
+            assertEquals(1, local.closed)
+        } finally {
+            java.nio.file.Files.deleteIfExists(path)
         }
     }
 }

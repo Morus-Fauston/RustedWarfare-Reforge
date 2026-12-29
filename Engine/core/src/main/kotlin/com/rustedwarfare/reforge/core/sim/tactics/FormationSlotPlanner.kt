@@ -144,6 +144,7 @@ object FormationSlotPlanner {
 
         for (u in ordered) {
             val def = definitions[u.typeId] ?: continue
+            if (!def.movement.joinsGroup || def.movement.ignoreMoves) continue
             val prof = UnitTacticalCapabilities.extract(def)
             profiles.add(u to prof)
             if (prof.isArmed) {

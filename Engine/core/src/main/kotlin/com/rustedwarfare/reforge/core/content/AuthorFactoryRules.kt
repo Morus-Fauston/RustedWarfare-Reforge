@@ -7,6 +7,13 @@ internal object AuthorFactoryRules {
         val building = definition.building ?: return false
         val construction = definition.construction ?: return false
         val foundation = if (production.exitProfile == FactoryExitProfile.NATIVE_SEA) MovementType.WATER else MovementType.LAND
+        if (definition.buildOptions.isNotEmpty() && production.exitProfile == FactoryExitProfile.NATIVE_LAND) {
+            return definition.className == "AuthoredBuilding" && definition.movement.type == MovementType.NONE &&
+                definition.radius.isFinite() && definition.radius > 0.0 && definition.maximumHealth?.let { it.isFinite() && it > 0 } == true &&
+                building.foundationMovementType == foundation && !building.requiresResourcePool &&
+                construction.price >= 0 && construction.rate.isFinite() && construction.rate > 0 &&
+                definition.income == null && definition.builder == null
+        }
         return definition.className == "AuthoredBuilding" &&
             definition.movement == MovementProfile(MovementType.NONE, 0.0, 0.0, 0.0, 0.0, 0.0, false, false) &&
             definition.radius.isFinite() && definition.radius > 0.0 && definition.radius <= 30.0 &&

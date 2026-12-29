@@ -1,0 +1,173 @@
+<map orientation="orthogonal" width="48" height="32" tilewidth="20" tileheight="20">
+  <tileset firstgid="1" name="base_terrain" tilewidth="20" tileheight="20" tilecount="30" columns="10">
+    <image source="base_terrain.png" width="200" height="60" />
+  </tileset>
+  <layer name="Ground" width="48" height="32">
+    <data encoding="base64" compression="zlib">eJztlrEKwCAMRBNt/f9PboZ2kUoHL0XhDceZxYTjEeJmVkI1dIRcVJ+h1rny/6cuSd7P3pL61Pvt4nqUv7pflkb5q6XmEf7hH/7hH/7hH/6//S2nnXyFGWZ8hRnIf19n/7P/Z5z7B/7hH/7hH/7h/3/+L9UWFc0=</data>
+  </layer>
+  <objectgroup name="unitObjects">
+    <object name="u00" type="" x="170" y="310" width="20" height="20">
+      <properties>
+        <property name="unit" value="dock" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u01" type="" x="345" y="225" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u02" type="" x="360" y="310" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u03" type="" x="345" y="395" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u04" type="" x="250" y="140" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u05" type="" x="250" y="480" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="u10" type="" x="770" y="310" width="20" height="20">
+      <properties>
+        <property name="unit" value="dock" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+    <object name="u11" type="" x="595" y="225" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+    <object name="u12" type="" x="580" y="310" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+    <object name="u13" type="" x="595" y="395" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+    <object name="u14" type="" x="690" y="140" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+    <object name="u15" type="" x="690" y="480" width="20" height="20">
+      <properties>
+        <property name="unit" value="lance" />
+        <property name="team" value="1" />
+      </properties>
+    </object>
+  </objectgroup>
+  <objectgroup name="Triggers">
+    <object name="map_info" type="" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="winCondition" value="none" />
+      </properties>
+    </object>
+    <object name="seat" type="team_info" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="team" value="1" />
+        <property name="disableAi" value="true" />
+      </properties>
+    </object>
+    <object name="watch" type="unitDetect" x="135" y="275" width="90" height="90">
+      <properties>
+        <property name="team" value="0" />
+        <property name="unitType" value="dock" />
+        <property name="minUnits" value="1" />
+      </properties>
+    </object>
+    <object name="ready" type="teamTags" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="team" value="0" />
+        <property name="addTeamTags" value="start" />
+        <property name="activatedBy" value="watch" />
+      </properties>
+    </object>
+    <object name="check" type="teamTagDetect" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="team" value="0" />
+        <property name="teamTag" value="start" />
+      </properties>
+    </object>
+    <object name="later" type="basic" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="delay" value="1s" />
+      </properties>
+    </object>
+    <object name="funds" type="changeCredits" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="team" value="0" />
+        <property name="add" value="17" />
+        <property name="warmup" value="250ms" />
+        <property name="repeatDelay" value="15t" />
+        <property name="activatedBy" value="check" />
+        <property name="repeatCount" value="3" />
+      </properties>
+    </object>
+    <object name="wave" type="unitAdd" x="396" y="61" width="48" height="48">
+      <properties>
+        <property name="spawnUnits" value="lance" />
+        <property name="team" value="0" />
+        <property name="activatedBy" value="check,later" />
+        <property name="allToActivate" value="true" />
+      </properties>
+    </object>
+    <object name="look" type="moveCamera" x="456" y="296" width="48" height="48">
+      <properties>
+        <property name="activatedBy" value="wave" />
+        <property name="team" value="0" />
+      </properties>
+    </object>
+    <object name="marker" type="mapText" x="456" y="101" width="48" height="48">
+      <properties>
+        <property name="text" value="RELAY  01" />
+        <property name="textColor" value="#ffca6b" />
+        <property name="activatedBy" value="wave" />
+      </properties>
+    </object>
+    <object name="goal" type="point" x="491" y="61" width="48" height="48">
+      <properties />
+    </object>
+    <object name="go" type="move" x="370" y="35" width="100" height="100">
+      <properties>
+        <property name="team" value="0" />
+        <property name="target" value="goal" />
+        <property name="activatedBy" value="wave" />
+      </properties>
+    </object>
+    <object name="activate" type="objective" x="116" y="296" width="48" height="48">
+      <properties>
+        <property name="text" value="Relay online" />
+        <property name="activatedBy" value="check" />
+      </properties>
+    </object>
+    <object name="clean" type="unitRemove" x="395" y="10" width="150" height="150">
+      <properties>
+        <property name="team" value="0" />
+        <property name="delay" value="1250" />
+      </properties>
+    </object>
+  </objectgroup>
+</map>

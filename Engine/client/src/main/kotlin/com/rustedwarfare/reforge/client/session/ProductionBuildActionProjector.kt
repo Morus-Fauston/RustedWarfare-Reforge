@@ -35,7 +35,7 @@ internal object ProductionBuildActionProjector {
             isTargetAction = false,
             attachmentContext = null,
         ).withLazyTooltip {
-            val refundPrice = session.siteConstructionPrice(primaryTypeId)
+            val refundPrice = session.unitsById[session.selectedId]?.sitePaidCredits ?: session.siteConstructionPrice(primaryTypeId)
             val refundRows = if (refundPrice != null && refundPrice > 0L) {
                 listOf(HudTooltipRow(UiStrings.get("refund", language), HudFormatters.formatPrice(refundPrice)))
             } else emptyList()
@@ -90,7 +90,7 @@ internal object ProductionBuildActionProjector {
     ) {
         for (prod in menu.production) {
             val lack = (prod.price - balance).coerceAtLeast(0L)
-            val shortFunds = !prod.affordable && lack > 0L
+            val shortFunds = prod.gate?.locked == null && !prod.affordable && lack > 0L
             val state = when {
                 shortFunds -> HudActionKeyState.SHORT_FUNDS
                 prod.affordable -> HudActionKeyState.READY
@@ -139,8 +139,10 @@ internal object ProductionBuildActionProjector {
         for (build in menu.construction) {
             val active = activeConstructionTypeId == build.typeId
             val lack = (build.price - balance).coerceAtLeast(0L)
+            val disabled = build.gate?.locked != null || build.gate?.funded == false
             val shortFunds = lack > 0L && !active
             val state = when {
+                disabled -> HudActionKeyState.DISABLED
                 active -> HudActionKeyState.ACTIVE_MODE
                 shortFunds -> HudActionKeyState.SHORT_FUNDS
                 else -> HudActionKeyState.READY
@@ -164,7 +166,7 @@ internal object ProductionBuildActionProjector {
                 queueBadgeCount = 0,
                 progress = null,
                 state = state,
-                enabled = !shortFunds,
+                enabled = !shortFunds && !disabled,
                 cancelEnabled = false,
                 isTargetAction = true,
                 attachmentContext = null,

@@ -103,6 +103,9 @@ internal object HudActionTooltipBuilder {
                 attackRange = prod.attackRange,
             )
             add(HudTooltipRow(UiStrings.get("queued", language), prod.count.toString()))
+            prod.gate?.let { gate ->
+                for ((resource, value) in gate.resources) add(HudTooltipRow(resource, value.toString(), !gate.funded))
+            }
             appendShortFundsRow(this, shortFunds, lack, language)
         }
         return HudActionTooltipModel(
@@ -110,7 +113,7 @@ internal object HudActionTooltipBuilder {
             priceText = formattedPrice,
             description = desc,
             rows = rows,
-            footnote = UiStrings.get("leftQueue", language),
+            footnote = prod.gate?.lockedZh?.takeIf { language == UiLanguage.ZH } ?: prod.gate?.locked ?: UiStrings.get("leftQueue", language),
         )
     }
 
@@ -146,6 +149,9 @@ internal object HudActionTooltipBuilder {
                     ),
                 )
             }
+            build.gate?.let { gate ->
+                for ((resource, value) in gate.resources) add(HudTooltipRow(resource, value.toString(), !gate.funded))
+            }
             appendShortFundsRow(this, shortFunds, lack, language)
         }
         return HudActionTooltipModel(
@@ -153,7 +159,7 @@ internal object HudActionTooltipBuilder {
             priceText = formattedPrice,
             description = desc,
             rows = rows,
-            footnote = UiStrings.get("leftTarget", language),
+            footnote = build.gate?.lockedZh?.takeIf { language == UiLanguage.ZH } ?: build.gate?.locked ?: UiStrings.get("leftTarget", language),
         )
     }
 

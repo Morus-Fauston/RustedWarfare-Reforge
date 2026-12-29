@@ -127,7 +127,8 @@ internal class GuardAndUnloadTaskDriver(
                 else -> 1f
             }
             val speedMult = profile?.buildSpeedMultiplier ?: 1f
-            target.constructionProgress = minOf(1f, target.constructionProgress + site.rate * techMult * speedMult * delta.toFloat())
+            val next = minOf(1f, target.constructionProgress + site.rate * techMult * speedMult * delta.toFloat())
+            if (!com.rustedwarfare.reforge.core.sim.economy.StreamedBuildPrice.advanceSite(context.currentStepState,target,next)) return
             if (BuildingWork.isReady(target)) {
                 if (target.definition.building != null) {
                     context.matchRules.recordBuildingConstructedFromAssist(target.ownerPlayerId)
@@ -478,7 +479,7 @@ internal class GuardAndUnloadTaskDriver(
         context.currentStepState.movePlanning.cancel(unit.unitId)
         if (unit.moveTarget != null) unit.cancelRoute()
         if (!trState.unloading) {
-            val err = Transport.requestUnload(unit, true, input.map)
+            val err = Transport.requestUnload(unit, true, input.map, Transport.permitsUnload(unit,context.currentStepState,input))
             if (err != null) {
                 unit.taskQueue = unit.taskQueue.pop()
                 context.pendingEvents += Event("unload-blocked", unit.unitId)

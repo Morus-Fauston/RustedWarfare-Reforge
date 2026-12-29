@@ -126,6 +126,13 @@ internal class DynamicMatchRulesState(
             val teamKey = trimmed.substring(5).trim()
             return effective.filter { it.teamId.equals(teamKey, ignoreCase = true) }
         }
+        if (trimmed.startsWith("allied:", ignoreCase = true)) {
+            val pid = trimmed.substring(7).trim()
+            val anchor = effective.firstOrNull { it.playerId == pid } ?: return emptyList()
+            val team = anchor.teamId?.takeUnless { it.isBlank() || it.equals("neutral", true) }
+                ?: return listOf(anchor)
+            return effective.filter { it.teamId == team }
+        }
         if (trimmed.startsWith("player:", ignoreCase = true)) {
             val pid = trimmed.substring(7).trim()
             return effective.filter { it.playerId == pid }

@@ -27,6 +27,7 @@ internal data class ProductionActionView(
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
+    val gate: com.rustedwarfare.reforge.core.sim.BuildGate? = null,
 ) {
     private var tooltipBuilder: (() -> String)? = null
     private var cachedTooltip: String? = null
@@ -57,6 +58,7 @@ data class ConstructionActionView internal constructor(
     val energyMax: Float? = null,
     val attackRange: Double? = null,
     val dps: Double? = null,
+    val gate: com.rustedwarfare.reforge.core.sim.BuildGate? = null,
 ) {
     private var tooltipBuilder: (() -> String)? = null
     private var cachedTooltip: String? = null
@@ -77,6 +79,7 @@ internal data class ConstructionPreview(
     val position: Position,
     val state: PlacementState,
     val cells: List<Pair<Int, Int>>,
+    val message: String? = null,
 )
 
 internal data class GroundActionPreview(

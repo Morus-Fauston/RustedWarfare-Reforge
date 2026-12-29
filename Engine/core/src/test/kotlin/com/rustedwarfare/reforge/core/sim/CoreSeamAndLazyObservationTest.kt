@@ -57,7 +57,9 @@ class CoreSeamAndLazyObservationTest {
                 assertNull(unit.attachmentRuntime, "Ordinary tank should not allocate AttachmentRuntime")
                 assertNull(unit.specialRuntime, "Ordinary tank should not allocate SpecialSystemsRuntime")
             }
+            assertEquals(0, context.currentStepState.slots.overlayCount())
             val forked = context.currentStepState.fork(PathSearchRollback())
+            assertEquals(0, forked.slots.overlayCount())
             assertEquals(200, forked.units.size)
             for ((id, clone) in forked.units) {
                 val orig = context.units.getValue(id)
@@ -118,6 +120,12 @@ class CoreSeamAndLazyObservationTest {
                 assertNotNull(u.specialRuntime)
             }
 
+            val before = rollbackCtx.currentStepState
+            before.slots.edit(rollbackCtx.units.getValue("a")).apply {
+                tags.add("stable")
+                resources["ore"] = 9.0
+            }
+            before.customBalances["p1"] = linkedMapOf("ore" to 10.0)
             val beforeObs = rollbackCtx.observe()
             val beforeFactoryRally = rollbackCtx.units.getValue("f").factoryRally
             assertEquals(Position(360.0, 300.0), beforeFactoryRally)
@@ -129,6 +137,12 @@ class CoreSeamAndLazyObservationTest {
                     injectFailureAfterUpdate = true,
                 ) {
                     val candidateUnit = rollbackCtx.units.getValue("a")
+                    val state = rollbackCtx.currentStepState
+                    state.slots.edit(candidateUnit).apply {
+                        tags.clear()
+                        resources["ore"] = 7.0
+                    }
+                    state.customBalances.getValue("p1")["ore"] = 8.0
                     candidateUnit.submarineSurfaceIntent = false
                     candidateUnit.heightPhase = 99.0
                     candidateUnit.constructionElapsed = 88f
@@ -143,6 +157,10 @@ class CoreSeamAndLazyObservationTest {
             }
 
             val restoredUnit = rollbackCtx.units.getValue("a")
+            val restored = rollbackCtx.currentStepState
+            assertEquals(10.0, restored.customBalances.getValue("p1")["ore"])
+            assertEquals(9.0, restored.slots.overlay(restoredUnit)?.resources?.get("ore"))
+            assertEquals(setOf("stable"), restored.slots.overlay(restoredUnit)?.tags?.toSet())
             assertEquals(true, restoredUnit.submarineSurfaceIntent)
             assertEquals(1.25, restoredUnit.heightPhase)
             assertEquals(3.5f, restoredUnit.constructionElapsed)

@@ -109,7 +109,7 @@ internal object TmxReader {
         )
         val rawLayers = readAndValidateRawLayers(children, path, width, height, cellCount, tileSets)
         val grids = buildCellGrids(width, tileWidth, tileHeight, cellCount, tileSets, rawLayers, diagnostics)
-        val triggerInfo = parseObjectGroups(children.filter { it.tagName == "objectgroup" }, path, diagnostics)
+        val mission = parseObjectGroups(children.filter { it.tagName == "objectgroup" }, path, diagnostics)
 
         val visualLayers = mutableListOf<MapVisualLayer>()
         visualLayers.add(MapVisualLayer("Ground", MapVisualLayerKind.GROUND, rawLayers.ground))
@@ -139,7 +139,9 @@ internal object TmxReader {
             nativeLiquidCellsOverride = grids.nativeLiquidCells,
             cliffCellsOverride = grids.cliffCells,
             startingUnits = grids.startingUnits,
-            triggerInfo = triggerInfo,
+            triggerInfo = mission.info,
+            mapObjects = mission.objects,
+            scriptSources = mission.scripts,
             ignoredDiagnostics = diagnostics,
             mapProperties = mapProperties,
             backgroundColor = backgroundColor,
@@ -590,7 +592,8 @@ internal object TmxReader {
         groups: List<Element>,
         path: Path,
         diagnostics: MutableList<String>,
-    ): MapTriggerInfo {
+    ): LegacyMission {
+        val mission = LegacyObjects(path)
         var mapType: String? = null
         var fog: String? = null
         val mapInfoProps = linkedMapOf<String, String>()
@@ -614,18 +617,18 @@ internal object TmxReader {
                     mapInfoProps.putAll(props)
                     props["type"]?.takeIf { it.isNotBlank() }?.let { mapType = it.trim() }
                     props["fog"]?.takeIf { it.isNotBlank() }?.let { fog = it.trim() }
-                } else {
+                } else if (!mission.add(child, group, extractProperties(child, path))) {
                     ignoredObjects++
-                    diagnostics.add("Ignored unimplemented trigger/object '${objName.ifEmpty { objType.ifEmpty { "unnamed" } }}' in objectgroup '$groupName'")
+                    diagnostics.add("Ignored empty trigger/object '${objName.ifEmpty { objType.ifEmpty { "unnamed" } }}' in objectgroup '$groupName'")
                 }
             }
         }
-        return MapTriggerInfo(
+        return mission.finish(MapTriggerInfo(
             mapType = mapType,
             fog = fog,
             properties = mapInfoProps,
             ignoredObjectCount = ignoredObjects,
-        )
+        ))
     }
 
     private fun extractProperties(element: Element, path: Path): Map<String, String> {
@@ -636,7 +639,7 @@ internal object TmxReader {
                 if (prop.tagName != "property") continue
                 val key = prop.getAttribute("name").trim()
                 if (key.isNotEmpty()) {
-                    result[key] = prop.getAttribute("value")
+                    result[key] = if (prop.hasAttribute("value")) prop.getAttribute("value") else prop.textContent.trim()
                 }
             }
         }

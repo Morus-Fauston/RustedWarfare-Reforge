@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.core.sim.economy
+import com.rustedwarfare.reforge.core.content.rules
 import com.rustedwarfare.reforge.core.navigation.*
 
 import com.rustedwarfare.reforge.core.knowledge.VisionSnapshot
@@ -35,6 +36,8 @@ internal data class BuildingWorkFrame(
     val faultHook: ((MutableUnit) -> Unit)? = null,
     val buildingTerrain: BuildingTerrain? = null,
     val spatialIndex: WorldSpatialIndex? = null,
+    val slots: UnitSlots? = null,
+    val billing: StepState? = null,
     val touchdownBlockerCheck: ((MutableUnit, String, Position, UnitDefinition, Set<Pair<Int, Int>>, Long) -> BlueprintWorkScheduler.TouchdownClearanceResult)? = null,
 )
 internal data class BuildingWorkChange(val work: BuildingWork, val ledger: ProductionLedger,
@@ -45,14 +48,25 @@ internal data class SiteCancellationChange(val ledger: ProductionLedger?, val up
 internal data class BuildingPreparation(val ready: Boolean, val events: List<Event> = emptyList())
 
 /** Immutable building-work state; complete worker activity lives on the candidate unit. */
-internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>) {
+internal data class SitePayment(val owner: String, val workerId: String, val workerType: String, val credits: Long)
+internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>,
+                            val payments: Map<String, SitePayment> = emptyMap()) {
+    fun withPayments(value: Map<String, SitePayment>) = BuildingWork(clock, nonces, value)
     companion object {
         private fun nativeBay(worker: MutableUnit) = worker.definition.maintenance ==
             com.rustedwarfare.reforge.core.content.MaintenanceProfile.NATIVE_REPAIR_BAY
 
         private fun unitMaintenance(worker: MutableUnit) = worker.definition.maintenance != null
 
-        fun automaticRange(worker: MutableUnit): Float = if (nativeBay(worker)) 230f else worker.definition.builder?.range ?: 0f
+        fun automaticRange(worker: MutableUnit, input: Scenario? = null, target: MutableUnit? = null): Float {
+            if (nativeBay(worker)) return 230f
+            val normal = worker.effectiveStats?.extra?.get("nanorange")?.toFloat() ?: worker.definition.builder?.range ?: 0f
+            val settings = worker.definition.authoredMaintenance ?: return normal
+            val cap = if (settings.nearRepair) target?.definition?.radius
+                ?: input?.unitDefinitions?.values?.maxOfOrNull { it.radius } ?: 0.0 else 0.0
+            val repair = settings.range(false,worker.definition.radius.toInt().toDouble() + cap.toInt(),normal.toDouble()).toFloat()
+            return if (target == null) maxOf(normal,repair) else if (isReady(target)) repair else normal
+        }
 
         private fun repairRate(worker: MutableUnit) = if (nativeBay(worker)) .2f else checkNotNull(worker.definition.builder).repairRate
         fun initial() = BuildingWork(0, emptyMap())
@@ -69,12 +83,13 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             worker.previousWorkTargetActive = active
         }
 
-        private fun canContinue(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
+        private fun canContinue(worker: MutableUnit, target: MutableUnit, input: Scenario, slots: UnitSlots?): Boolean {
+            if (isReady(target) && target.definition.rules?.noRepair == true) return false
             if (unitMaintenance(worker)) {
                 if (target === worker || !target.alive || target.carriedBy != null || target.attachment != null ||
                     target.health == null || !isReady(target) && target.definition.siteConstruction == null) return false
                 val builderTypes = worker.definition.builder?.buildingTypeIds
-                return canRepairAuthored(worker, target, input) || !isReady(target) &&
+                return canRepairAuthored(worker, target, input,slots) || !isReady(target) &&
                     target.ownerPlayerId == worker.ownerPlayerId &&
                     builderTypes != null &&
                     (target.typeId in builderTypes ||
@@ -88,20 +103,27 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 OrdinaryUpgrades.canContinueTarget(types, target.typeId, input.unitDefinitions)
         }
 
-        private fun canRepairAuthored(worker: MutableUnit, target: MutableUnit, input: Scenario): Boolean {
+        private fun matchesTags(target: MutableUnit, tags: Set<String>, slots: UnitSlots?): Boolean =
+            tags.isEmpty() || tags.any { slots?.hasTag(target,it)
+                ?: (it in target.definition.customSchema.tags || it in target.definition.initialActionTags) }
+
+        private fun canRepairAuthored(worker: MutableUnit, target: MutableUnit, input: Scenario, slots: UnitSlots?): Boolean {
             val settings = worker.definition.authoredMaintenance ?: return true
             val team = CombatTargetQuery.teamId(worker, input.players)
-            return settings.canRepair(target.definition) &&
+            return settings.canRepair(target.definition) && matchesTags(target, settings.repairTags,slots) &&
                 (worker.ownerPlayerId == target.ownerPlayerId ||
                     team != null && CombatTargetQuery.teamId(target, input.players) == team)
         }
 
+        private fun reclaimRate(worker: MutableUnit) =
+            worker.definition.authoredMaintenance?.reclaimRate?.toDouble() ?: (repairRate(worker) * 5.1f).toDouble()
+
         private fun authoredHealthCanChange(worker: MutableUnit, target: MutableUnit, reclaim: Boolean): Boolean {
-            if (worker.definition.authoredMaintenance == null || !isReady(target)) return true
+            if (worker.definition.authoredMaintenance == null) return true
+            if (!isReady(target)) return true
             val health = checkNotNull(target.health)
-            val rate = repairRate(worker).toDouble()
-            return if (reclaim) health - rate * 5.1 < health
-                else health >= checkNotNull(target.definition.maximumHealth) || health + rate > health
+            return if (reclaim) health - reclaimRate(worker) < health
+                else health >= checkNotNull(target.definition.maximumHealth) || health + repairRate(worker) > health
         }
 
         fun validateEnvelope(action: Action): SimulationError? {
@@ -114,7 +136,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         }
     }
 
-    fun advanceClock(delta: Double) = BuildingWork((clock.toFloat() + delta.toFloat() * 16.666666f).toInt(), nonces)
+    fun advanceClock(delta: Double) = BuildingWork((clock.toFloat() + delta.toFloat() * 16.666666f).toInt(), nonces, payments)
 
     /** Retains only [authorizedOwners] building nonces with a deterministic clock for fog-safe forks. */
     internal fun scrubForPerspective(authorizedOwners: Set<String>): BuildingWork {
@@ -124,11 +146,12 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 retained[owner] = Collections.unmodifiableSet(LinkedHashSet(used))
             }
         }
-        return BuildingWork(clock = clock, nonces = Collections.unmodifiableMap(retained))
+        return BuildingWork(clock = clock, nonces = Collections.unmodifiableMap(retained),
+            payments = payments.filterValues { it.owner in authorizedOwners })
     }
 
     /** Native post-parent update: selecting a task does not execute repair in this call. */
-    fun advanceAutomatic(worker: MutableUnit, input: Scenario, delta: Double, candidates: () -> List<MutableUnit>) {
+    fun advanceAutomatic(worker: MutableUnit, input: Scenario, delta: Double, slots: UnitSlots? = null, candidates: () -> List<MutableUnit>) {
         if (!unitMaintenance(worker) || worker.definition.maintenance == MaintenanceProfile.SCOUT_BOT ||
             worker.definition.authoredMaintenance?.autoRepair == false ||
             !worker.alive || worker.carriedBy != null || !isReady(worker)) return
@@ -141,14 +164,14 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         var bestHealth = -1f
         for (target in candidates()) {
             if (PlayableZoneRuntime.isUnitDormant(target, input.map)) continue
-            if (!canContinue(worker, target, input) || !canRepairAuthored(worker, target, input) || target.health == null ||
+            if (!canContinue(worker, target, input,slots) || !canRepairAuthored(worker, target, input,slots) || target.health == null ||
                 isReady(target) && target.health!! >= checkNotNull(target.definition.maximumHealth) ||
                 !authoredHealthCanChange(worker, target, reclaim = false)) continue
             if (target.ownerPlayerId != worker.ownerPlayerId &&
                 (team == null || CombatTargetQuery.teamId(target, input.players) != team)) continue
             val dx = worker.position.x.toFloat() - target.position.x.toFloat()
             val dy = worker.position.y.toFloat() - target.position.y.toFloat()
-            val range = automaticRange(worker)
+            val range = automaticRange(worker,target = target)
             if (dx * dx + dy * dy >= range * range) continue
             val health = checkNotNull(target.health).toFloat()
             if (bestHealth == -1f || health < bestHealth) { chosen = target; bestHealth = health }
@@ -158,7 +181,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     }
 
     private fun recordBirth(owner: String, nonce: String) = BuildingWork(clock, Collections.unmodifiableMap(
-        nonces + (owner to Collections.unmodifiableSet(LinkedHashSet(nonces[owner].orEmpty() + nonce)))))
+        nonces + (owner to Collections.unmodifiableSet(LinkedHashSet(nonces[owner].orEmpty() + nonce)))), payments)
 
     private fun visible(target: MutableUnit, input: Scenario, view: VisionSnapshot?, units: Map<String, MutableUnit>? = null): Boolean {
         val dormant = if (units != null) {
@@ -195,9 +218,25 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         return (left..right).all { x -> (top..bottom).all { y -> view.contains(x, y) } }
     }
 
+    private fun salvageAllowed(worker: MutableUnit, target: MutableUnit, units: Map<String,MutableUnit>?,
+                               slots: UnitSlots?): Boolean {
+        val tags = worker.definition.rules?.balances?.salvageTags.orEmpty()
+        if (tags.isNotEmpty()) {
+            if (!matchesTags(target,tags,slots)) return false
+        } else if (!matchesTags(target,worker.definition.authoredMaintenance?.reclaimTags.orEmpty(),slots)) return false
+        if (worker.ownerPlayerId != target.ownerPlayerId && (tags.isEmpty() ||
+                !com.rustedwarfare.reforge.core.sim.primitives.NeutralSeats.isPassive(target.ownerPlayerId))) return false
+        val limit = target.definition.rules?.balances?.concurrent ?: return true
+        if (limit == Int.MAX_VALUE || units == null) return true
+        return units.values.count {
+            it !== worker && it.alive && !it.reclaimed && it.carriedBy == null &&
+                it.headTask?.kind == UnitTaskKind.RECLAIM && it.headTask?.targetUnitId == target.unitId
+        } < limit
+    }
+
     private fun validateMaintenance(worker: MutableUnit, target: MutableUnit?, input: Scenario,
                                     view: VisionSnapshot?, reclaim: Boolean = false,
-                                    units: Map<String, MutableUnit>? = null): SimulationError? {
+                                    units: Map<String, MutableUnit>? = null, slots: UnitSlots? = null): SimulationError? {
         val contract = input.maintenanceContract
         if (!unitMaintenance(worker) && (contract == null || worker.definition.builder == null))
             return SimulationError("cannot-maintain", "Unit cannot maintain buildings")
@@ -205,8 +244,10 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         if (authored != null && (if (reclaim) !authored.canReclaim else !authored.canRepairUnits && !authored.canRepairBuildings))
             return SimulationError("cannot-maintain", "Unit lacks the requested maintenance capability")
         if (target == null || target === worker || !target.alive || target.carriedBy != null || target.health == null ||
-            authored != null && (target.attachment != null || !reclaim && !canRepairAuthored(worker, target, input)) ||
-            (reclaim || !unitMaintenance(worker)) && target.ownerPlayerId != worker.ownerPlayerId ||
+            !reclaim && target.definition.rules?.noRepair == true ||
+            reclaim && !salvageAllowed(worker,target,units,slots) ||
+            authored != null && (target.attachment != null || !reclaim && !canRepairAuthored(worker, target, input,slots)) ||
+            !reclaim && !unitMaintenance(worker) && target.ownerPlayerId != worker.ownerPlayerId ||
             !unitMaintenance(worker) && (target.definition.building == null || target.typeId !in checkNotNull(contract).basePrices) ||
             reclaim && target.definition.reclaimPrice == null && target.definition.build == null &&
                 target.definition.construction == null && contract?.basePrices?.containsKey(target.typeId) != true ||
@@ -218,7 +259,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     }
 
     fun requestTarget(action: Action, worker: MutableUnit, input: Scenario, units: Map<String, MutableUnit>,
-                      view: VisionSnapshot? = null): SimulationError? {
+                      view: VisionSnapshot? = null, slots: UnitSlots? = null): SimulationError? {
         val targetId: String
         val append: Boolean
         val kind: UnitTaskKind
@@ -238,7 +279,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             if (target == null || !target.alive || target.ownerPlayerId != worker.ownerPlayerId ||
                 !canAssistType || isReady(target) || !visible(target, input, view, units))
                 return SimulationError("invalid-construction-target", "Construction target is not available")
-        } else validateMaintenance(worker, target, input, view, action is ReclaimUnitAction, units)?.let { return it }
+        } else validateMaintenance(worker, target, input, view, action is ReclaimUnitAction, units,slots)?.let { return it }
         if (!append || worker.tasks.isEmpty()) {
             worker.attackCommand = null
             worker.cancelRoute()
@@ -262,7 +303,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             0.0
         }
         val waterBonus = if (isWaterFoundationBuilding(targetDefinition)) 110.0 else 0.0
-        return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0)
+        return maxOf(waterBonus, explicitBuildingBonus) + (task?.extraWorkRange?.toDouble() ?: 0.0) +
+            (targetDefinition.rules?.construction?.range ?: 0.0)
     }
 
     fun prepareTarget(worker: MutableUnit, target: MutableUnit, wasWorking: Boolean,
@@ -285,7 +327,10 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             return BuildingPreparation(true)
         }
         val profile = checkNotNull(worker.definition.builder)
-        val baseRange = profile.range.toDouble() + bonus
+        val authored = worker.definition.authoredMaintenance
+        val normal = worker.effectiveStats?.extra?.get("nanorange") ?: profile.range.toDouble()
+        val baseRange = (if (!isReady(target) || authored == null) normal else
+            authored.range(activeTask?.kind == UnitTaskKind.RECLAIM, worker.definition.radius.toInt().toDouble() + target.definition.radius.toInt(), normal)) + bonus
         val range = baseRange + if (wasWorking) 5.0 else 0.0
         if (ScreenPlane.distanceSquared(worker.position, target.position) > range * range) {
             if (activeTask?.automaticRepair == true) {
@@ -402,7 +447,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             if (target == null || !target.alive || target.carriedBy != null ||
                 PlayableZoneRuntime.isUnitDormant(target, frame.units, input.map) ||
                 !unitMaintenance(worker) && target.ownerPlayerId != worker.ownerPlayerId ||
-                !canContinue(worker, target, input) || !authoredHealthCanChange(worker, target, reclaim = false) ||
+                !canContinue(worker, target, input,frame.slots) || !authoredHealthCanChange(worker, target, reclaim = false) ||
                 isReady(target) && (autoConstructionAssistOnly || checkNotNull(target.health) >= checkNotNull(target.definition.maximumHealth))) {
                 worker.taskQueue = worker.taskQueue.pop()
                 worker.constructionElapsed = 0f
@@ -412,11 +457,15 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             val preparation = prepareTarget(worker, target, wasWorking, frame)
             if (!preparation.ready) return BuildingWorkChange(this, ledger, upgrades, events = preparation.events)
             if (!isReady(target)) {
-                target.constructionProgress = minOf(1f, target.constructionProgress +
+                val next = minOf(1f, target.constructionProgress +
                     checkNotNull(target.definition.siteConstruction).rate *
                     (when (target.definition.techLevel) { 2 -> .5f; 3 -> .25f; else -> 1f }) *
                     (worker.definition.builder?.buildSpeedMultiplier ?: 1f) * delta.toFloat())
-                return BuildingWorkChange(this, ledger, upgrades, events =
+                val paid = if (target.definition.streamPrice.isEmpty()) ledger else StreamedBuildPrice.settle(
+                    checkNotNull(frame.billing),ledger,target.ownerPlayerId,target.definition,target.constructionProgress,next)
+                    ?: return BuildingWorkChange(this,ledger,upgrades)
+                target.constructionProgress = next
+                return BuildingWorkChange(this, paid, upgrades, events =
                     if (isReady(target)) listOf(Event("construction-completed", target.unitId)) else emptyList())
             }
             val currentHealth = checkNotNull(target.health)
@@ -437,7 +486,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         val targetTypeId = checkNotNull(task.buildingTypeId)
         val preDefinition = input.unitDefinitions[targetTypeId]
         val bonus = if (preDefinition != null) workRangeBonus(worker, preDefinition, task) else task.extraWorkRange.toDouble()
-        val range = checkNotNull(worker.definition.builder).range.toDouble() + bonus
+        val range = (worker.effectiveStats?.extra?.get("nanorange") ?: checkNotNull(worker.definition.builder).range.toDouble()) + bonus
         if (ScreenPlane.distanceSquared(worker.position, order) > range * range) {
             val events = route(worker, order, range, task, frame)
             if (worker.moveTarget != null && worker.singleNodePathCount > 3) {
@@ -455,7 +504,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         val nonce = checkNotNull(task.buildingNonce)
         if (nonce in nonces[worker.ownerPlayerId].orEmpty()) return unavailable(worker, ledger, upgrades)
         val definition = input.unitDefinitions.getValue(checkNotNull(task.buildingTypeId))
-        if (definition.nuclearSilo != null && !input.nukesEnabled) return unavailable(worker, ledger, upgrades)
+        if ((definition.nuclearSilo != null || definition.rules?.construction?.noNuke == true) && !input.nukesEnabled) return unavailable(worker, ledger, upgrades)
         // A force-nano mobile project uses the ordinary one-cell placement anchor, without becoming a building.
         val building = definition.building ?: com.rustedwarfare.reforge.core.content.BuildingProfile(
             com.rustedwarfare.reforge.core.content.BuildingFootprint(0, 0, 0, 0))
@@ -558,7 +607,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         var registered = upgrades
         var created: MutableUnit? = null
         val target = reused ?: run {
-            val charged = ledger.charge(worker.ownerPlayerId, checkNotNull(definition.siteConstruction).price)
+            val paidCredits = worker.definition.buildOptions[definition.id]?.creditPrice() ?: checkNotNull(definition.siteConstruction).price
+            val charged = ledger.charge(worker.ownerPlayerId, paidCredits)
             if (charged == null) {
                 worker.constructionRetryTime = clock
                 if (worker.constructionElapsed >= 1000f) {
@@ -574,6 +624,11 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             paid = birth.ledger
             registered = birth.upgrades
             next = recordBirth(worker.ownerPlayerId, nonce)
+            val option = worker.definition.buildOptions[definition.id]
+            if (option?.price != null || !option?.reward.isNullOrEmpty()) {
+                val receipt = SitePayment(worker.ownerPlayerId, worker.unitId, worker.typeId, paidCredits)
+                next = next.withPayments(payments + (unit.unitId to receipt))
+            }
             created = unit
             unit
         }
@@ -588,8 +643,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     private fun reclaim(worker: MutableUnit, frame: BuildingWorkFrame, wasWorking: Boolean,
                         ledger: ProductionLedger, upgrades: OrdinaryUpgrades?): BuildingWorkChange {
         val target = frame.units[checkNotNull(worker.tasks.firstOrNull()).targetUnitId]
-        if (target == null || !target.alive || target.ownerPlayerId != worker.ownerPlayerId ||
-            validateMaintenance(worker, target, frame.input, frame.view, reclaim = true, units = frame.units) != null) {
+        if (target == null || !target.alive ||
+            validateMaintenance(worker, target, frame.input, frame.view, reclaim = true, units = frame.units,slots = frame.slots) != null) {
             worker.taskQueue = worker.taskQueue.pop()
             worker.constructionElapsed = 0f
             worker.cancelRoute()
@@ -606,10 +661,10 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
             target.constructionProgress <= 0f
         } else {
             val current = checkNotNull(target.health)
-            val repair = repairRate(worker)
+            val rate = reclaimRate(worker) * (target.definition.rules?.balances?.rate ?: 1.0)
             target.health = if (worker.definition.authoredMaintenance != null)
-                maxOf(0.0, current - repair.toDouble() * 5.1 * frame.step.delta)
-            else maxOf(0f, current.toFloat() - repair * 5.1f * frame.step.delta.toFloat()).toDouble()
+                maxOf(0.0, current - rate * frame.step.delta)
+            else maxOf(0f, current.toFloat() - rate.toFloat() * frame.step.delta.toFloat()).toDouble()
             checkNotNull(target.health) <= 0.0
         }
         if (!finished) return BuildingWorkChange(this, ledger, upgrades)
@@ -619,7 +674,8 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
                 else checkNotNull(frame.input.maintenanceContract).basePrices.getValue(target.typeId)
             price.toDouble() * .8f.toDouble()
         }
-        var paid = ledger.creditReclaim(worker.ownerPlayerId, terminalPrice)
+        val multiplier = worker.definition.rules?.balances?.multiplier ?: 1.0
+        var paid = ledger.creditReclaim(worker.ownerPlayerId, terminalPrice * multiplier)
         if (target.definition.nuclearSilo != null) paid = NuclearOrdnance.discard(target, paid)
         val discarded = if (target.definition.production == null) upgrades?.discard(target, paid) else null
         paid = discarded?.ledger ?: paid
@@ -632,8 +688,16 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
         target.cancelRoute(clearRequested = true)
         target.constructionWorking = false
         target.clearWeaponTargets()
-        // Native ci removes the target now; its worker discovers the invalid target at the next entry.
-        if (!unitMaintenance(worker)) {
+        val range = worker.definition.rules?.balances?.nextRange ?: 0.0
+        val similar = target.definition.rules?.balances?.similarTags.orEmpty()
+        val next = if (range > 0 && worker.tasks.size == 1) frame.units.values.asSequence().filter { other ->
+            other !== target && matchesTags(other,similar,frame.slots) && ScreenPlane.distanceSquared(target.position,other.position) <= range * range &&
+                validateMaintenance(worker,other,frame.input,frame.view,true,frame.units,frame.slots) == null
+        }.minWithOrNull(compareBy({ ScreenPlane.distanceSquared(target.position,it.position) }, { it.unitId })) else null
+        if (next != null) {
+            worker.taskQueue = worker.taskQueue.replaceHead(checkNotNull(worker.headTask).copy(targetUnitId=next.unitId))
+            worker.constructionElapsed = 0f
+        } else if (!unitMaintenance(worker)) {
             worker.taskQueue = worker.taskQueue.pop()
             worker.constructionElapsed = 0f
         }
@@ -648,7 +712,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
     fun siteCancellationRefund(target: MutableUnit, input: Scenario): Long {
         if (!target.alive || target.reclaimed || target.carriedBy != null || target.attachment != null) return 0L
         if (target.definition.building == null || isReady(target)) return 0L
-        return target.definition.siteConstruction?.price
+        return payments[target.unitId]?.credits ?: target.definition.siteConstruction?.price
             ?: target.definition.construction?.price
             ?: target.definition.build?.price
             ?: input.maintenanceContract?.basePrices?.get(target.typeId)
@@ -739,7 +803,7 @@ internal class BuildingWork(val clock: Int, val nonces: Map<String, Set<String>>
 
     fun request(action: BuildAction, worker: MutableUnit, input: Scenario): SimulationError? {
         if (worker.definition.builder == null) return SimulationError("cannot-build", "Unit cannot construct buildings")
-        if (!input.nukesEnabled && input.unitDefinitions[action.buildingTypeId]?.nuclearSilo != null)
+        if (!input.nukesEnabled && input.unitDefinitions[action.buildingTypeId]?.let { it.nuclearSilo != null || it.rules?.construction?.noNuke == true } == true)
             return SimulationError("nukes-disabled", "Nuclear construction is disabled for this game")
         val target = input.unitDefinitions[action.buildingTypeId]
         if (target == null || !worker.definition.canConstruct(target))

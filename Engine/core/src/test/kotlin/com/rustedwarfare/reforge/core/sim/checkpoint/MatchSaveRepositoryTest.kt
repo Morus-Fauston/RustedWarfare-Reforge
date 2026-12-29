@@ -86,12 +86,12 @@ class MatchSaveRepositoryTest {
         val bytes = Files.readAllBytes(main)
         val data = java.nio.ByteBuffer.wrap(bytes)
         assertEquals("RWRESAVE", String(bytes, 0, 8, Charsets.US_ASCII))
-        assertEquals(3, data.getInt(8))
-        val legacyV2 = bytes.copyOf().also { java.nio.ByteBuffer.wrap(it).putInt(8, 2) }
-        val legacyCrc = java.util.zip.CRC32().apply { update(legacyV2, 0, legacyV2.size - 36) }.value.toInt()
-        java.nio.ByteBuffer.wrap(legacyV2).putInt(legacyV2.size - 36, legacyCrc)
-        java.security.MessageDigest.getInstance("SHA-256").digest(legacyV2.copyOf(legacyV2.size - 32)).copyInto(legacyV2, legacyV2.size - 32)
-        Files.write(main, legacyV2)
+        assertEquals(4, data.getInt(8))
+        val legacyV3 = bytes.copyOf().also { java.nio.ByteBuffer.wrap(it).putInt(8, 3) }
+        val legacyCrc = java.util.zip.CRC32().apply { update(legacyV3, 0, legacyV3.size - 36) }.value.toInt()
+        java.nio.ByteBuffer.wrap(legacyV3).putInt(legacyV3.size - 36, legacyCrc)
+        java.security.MessageDigest.getInstance("SHA-256").digest(legacyV3.copyOf(legacyV3.size - 32)).copyInto(legacyV3, legacyV3.size - 32)
+        Files.write(main, legacyV3)
         assertEquals(SaveCompatibilityStatus.ENGINE_VERSION_MISMATCH, saves.load(header.slotId, rules) { int() }.status)
         Files.write(main, bytes)
         val start = 20 + data.getInt(12)
