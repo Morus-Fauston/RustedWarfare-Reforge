@@ -152,6 +152,7 @@
       "com.rustedwarfare.reforge.pc.UiFontAtlasTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest",
+      "com.rustedwarfare.reforge.pc.NavigationVisualTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest",
       "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest",
       "com.rustedwarfare.reforge.pc.ModTextureBudgetVisualTest",

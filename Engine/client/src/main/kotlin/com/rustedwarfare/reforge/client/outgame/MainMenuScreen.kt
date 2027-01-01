@@ -36,7 +36,7 @@ import com.rustedwarfare.reforge.client.hud.*
 /**
  * Out-game Main Menu screen (`OutGameRoute.MAIN_MENU`, UI Supplement §3 & `RWRE-logo.svg` / `主菜单字效版.html`):
  * - Frameless floating `RWRE` ordnance stencil vector logo aligned with the left menu column;
- * - Frameless 4-row menu (`遭遇战 / 测试与沙盒 / 设置 / 退出`) with `12×12` solid `rust` marker on active row;
+ * - Frameless 5-row menu (`遭遇战 / 单位图鉴 / 测试与沙盒 / 设置 / 退出`) with `12×12` solid `rust` marker on active row;
  * - Dark-theme-only diagonal hatched extruded selected text (`theme.features.mainMenuExtrudeText`);
  * - Frameless top-right `RustedWarfare-Reforge` + right-aligned version;
  * - Frameless bottom-right `© Fauston Morus & Rust Tech`;
@@ -54,6 +54,7 @@ internal class MainMenuScreen(
     private val touchPresetChosenProvider: () -> Boolean = { true },
     private val onChooseTouchPreset: (TouchControlPreset) -> Unit = {},
     private val onSelectSkirmish: () -> Unit,
+    private val onSelectEncyclopedia: () -> Unit = {},
     private val onSelectSandbox: () -> Unit,
     private val onSelectSettings: () -> Unit,
     private val onSelectQuit: () -> Unit,
@@ -96,6 +97,7 @@ internal class MainMenuScreen(
 
     enum class MenuItemKind(val labelKey: String, val actionId: String) {
         SKIRMISH("mainMenu.skirmish", "skirmish-setup"),
+        ENCYCLOPEDIA("encyclopedia.title", "main-menu-encyclopedia"),
         SANDBOX("mainMenu.sandbox", "main-menu-sandbox"),
         SETTINGS("mainMenu.settings", "main-menu-settings"),
         QUIT("mainMenu.quit", "main-menu-quit"),
@@ -123,7 +125,9 @@ internal class MainMenuScreen(
         private set
 
     private val glyphLayout = GlyphLayout()
-    private val logoActor = RwreLogoActor(themeProvider, scaleProvider)
+    internal var projectTitleLeft = 0f
+        private set
+    internal val logoActor = RwreLogoActor(themeProvider, scaleProvider)
     private val rowActors = ArrayList<MenuRowActor>(MenuItemKind.entries.size)
     private val extrudeCache = LinkedHashMap<ExtrudeCacheKey, CachedExtrudeEntry>()
 
@@ -257,6 +261,7 @@ internal class MainMenuScreen(
         )
         when (kind) {
             MenuItemKind.SKIRMISH -> onSelectSkirmish()
+            MenuItemKind.ENCYCLOPEDIA -> onSelectEncyclopedia()
             MenuItemKind.SANDBOX -> onSelectSandbox()
             MenuItemKind.SETTINGS -> onSelectSettings()
             MenuItemKind.QUIT -> onSelectQuit()
@@ -303,19 +308,22 @@ internal class MainMenuScreen(
         val compact = (stageHeight / 720f).coerceIn(0.80f, 1f)
         val leftX = if (stageWidth < 1020f) 34f else 44f
         val colWidth = if (stageWidth < 1020f) 332f else 360f
-        val rowHeight = (66f * compact).roundToInt().toFloat().coerceIn(52f, 68f)
         val menuBottom = (46f * compact).roundToInt().toFloat().coerceAtLeast(32f)
 
         val count = rowActors.size
+        val logoGap = (22f * compact).roundToInt().toFloat().coerceAtLeast(16f)
+        val available = stageHeight - menuBottom - logoGap - 14f
+        val rowHeight = minOf((66f * compact).roundToInt().toFloat(),
+            ((available - colWidth / RwreLogoVectorSpec.ASPECT_RATIO) / count).coerceAtLeast(44f))
+
         for (i in 0 until count) {
-            // Item 0 (`遭遇战`) at top, Item 3 (`退出`) at bottom
+            // Item 0 (`遭遇战`) at top, Item 4 (`退出`) at bottom
             val rowBottom = menuBottom + (count - 1 - i) * rowHeight
             rowActors[i].setBounds(leftX, rowBottom, colWidth, rowHeight)
         }
 
         val menuTop = menuBottom + count * rowHeight
-        val logoGap = (22f * compact).roundToInt().toFloat().coerceAtLeast(16f)
-        val logoW = colWidth
+        val logoW = minOf(colWidth, (available - count * rowHeight).coerceAtLeast(1f) * RwreLogoVectorSpec.ASPECT_RATIO)
         val logoH = logoW / RwreLogoVectorSpec.ASPECT_RATIO
         logoActor.setBounds(leftX, menuTop + logoGap, logoW, logoH)
 
@@ -383,15 +391,20 @@ internal class MainMenuScreen(
         val rightEdge = width - (if (width < 1020f) 34f else 44f)
 
         // 1. Top-right frameless project title + right-aligned version
-        val heroFont = fontsProvider()?.heroMono ?: fontsProvider()?.subPageTitle ?: fallbackFontProvider()
+        var heroFont = fontsProvider()?.heroMono ?: fontsProvider()?.subPageTitle ?: fallbackFontProvider()
         val verFont = fontsProvider()?.subHeroMono ?: fontsProvider()?.smallMono ?: fallbackFontProvider()
         val titleText = ReforgeVersion.PROJECT_TITLE
         glyphLayout.setText(heroFont, titleText)
+        val available = rightEdge - logoActor.right - 16f
+        if (glyphLayout.width > available) {
+            heroFont = verFont
+            glyphLayout.setText(heroFont, titleText)
+        }
+        projectTitleLeft = rightEdge - glyphLayout.width
         val titleTopY = height - (38f * compact).roundToInt().toFloat()
-        val titleX = rightEdge - glyphLayout.width
         val prevHeroCol = heroFont.color.cpy()
         heroFont.setColor(theme.colors.boneHi.r, theme.colors.boneHi.g, theme.colors.boneHi.b, theme.colors.boneHi.a * parentAlpha)
-        heroFont.draw(batch, titleText, titleX, titleTopY)
+        heroFont.draw(batch, titleText, projectTitleLeft, titleTopY)
         heroFont.color = prevHeroCol
 
         val verTopY = titleTopY - glyphLayout.height - 10f

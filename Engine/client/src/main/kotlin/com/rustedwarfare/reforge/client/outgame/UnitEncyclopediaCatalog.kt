@@ -13,19 +13,24 @@ internal fun unitWindow(size: Int, first: Int, rows: Int) =
     (first - 1).coerceAtLeast(0) until minOf(size, first + rows + 1)
 
 internal class UnitHistory(private val catalog: UnitEncyclopediaCatalog, initial: UnitEntry?) {
-    private val stack = ArrayDeque<UnitEntry>()
+    private data class Visit(val entry: UnitEntry, val firstRow: Int)
+    private val stack = ArrayDeque<Visit>()
     var current = initial
         private set
     val hasPrevious get() = stack.isNotEmpty()
 
-    fun visit(id: String) {
+    fun visit(id: String, firstRow: Int = 0) {
         val next = catalog.entries[id] ?: return
         if (current === next) return
-        current?.let { stack.addLast(it) }
+        current?.let { stack.addLast(Visit(it, firstRow)) }
         current = next
     }
 
-    fun back() { if (hasPrevious) current = stack.removeLast() }
+    fun back(): Int? {
+        val visit = stack.removeLastOrNull() ?: return null
+        current = visit.entry
+        return visit.firstRow
+    }
 }
 
 internal class UnitEntry(

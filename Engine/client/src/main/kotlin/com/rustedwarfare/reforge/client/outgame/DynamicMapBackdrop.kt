@@ -104,7 +104,12 @@ internal class MapPickerEntry private constructor(
     val mapDefinition: MapDefinition
         get() = eagerMapDefinition ?: lazyMap.value
 
-    val campaign get() = packageId in OutGameMapCatalog.officialSamplePackageIds ||
+    val sampleBadge: String? get() = when (packageId) {
+        "reforge:elevator_extraction", "reforge:colossus_awakening", "reforge:veteran_bastion_defense" -> "maps.storyBadge"
+        in OutGameMapCatalog.officialSamplePackageIds -> "maps.demoBadge"
+        else -> null
+    }
+    val campaign get() = sampleBadge != null ||
         (selectable && mapDefinition.lobby.category == "campaign_demo")
     val hazards get() = if (selectable) mapDefinition.scriptHazards else emptyList()
 
@@ -334,7 +339,7 @@ internal object OutGameMapCatalog {
         cancelled: () -> Boolean = { false },
     ): List<MapPickerEntry> {
         val base = ensureEntries(originalDirectory, userMapsDirectory, cancelled)
-        val all = if (modMaps.isEmpty()) base else base + mountedEntries(originalDirectory, cancelled)
+        val all = if (modMaps.isEmpty()) base else ordered(base + mountedEntries(originalDirectory, cancelled))
         return when (filter) {
             MapPickerFilter.SKIRMISH -> all
             MapPickerFilter.FREE_SANDBOX, MapPickerFilter.ALL -> {
@@ -344,7 +349,7 @@ internal object OutGameMapCatalog {
                     loadOfficialSampleMapEntriesLocked(cancelled)
                         .filter { it.packageId == null || it.packageId !in existingPkgIds }
                 } else emptyList()
-                massSandboxEntriesCache + extraOfficial + all
+                massSandboxEntriesCache + ordered(all + extraOfficial)
             }
         }
     }
@@ -376,12 +381,20 @@ internal object OutGameMapCatalog {
         }
     }
 
+    fun ordered(entries: List<MapPickerEntry>): List<MapPickerEntry> = entries.sortedWith(
+        compareBy<MapPickerEntry> { it.sampleBadge != null }
+            .thenBy { it.campaign }
+            .thenBy { it.maxPlayers }
+            .thenBy { it.localizedTitle(UiLanguage.EN).lowercase(Locale.ROOT) }
+            .thenBy { it.id },
+    )
+
     fun defaultEntry(
         originalDirectory: Path? = defaultOriginalDirectory,
         userMapsDirectory: Path? = defaultUserMapsDirectory,
     ): MapPickerEntry {
         val list = entries(MapPickerFilter.SKIRMISH, originalDirectory, userMapsDirectory)
-        return list.firstOrNull { !it.id.startsWith("official:") } ?: list.first()
+        return list.firstOrNull(MapCategory.STANDARD::accepts) ?: list.first()
     }
 
     fun findByIdOrPath(
@@ -700,16 +713,15 @@ internal object OutGameMapCatalog {
             MissionMapNotice.rejectedEntry = null
             val discovered = ArrayList<MapPickerEntry>()
 
-            val hasOriginalSkirmish = resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->
+            resolveOriginalSkirmishDir(key.originalDir)?.let { skDir ->
                 discovered += scanTmxDirectory(skDir, fallbackRoots, "orig", cancelled)
-                true
-            } ?: false
+            }
             key.userMapsDir?.let { uDir ->
                 discovered += scanTmxDirectory(uDir, fallbackRoots, "user", cancelled)
             }
 
             checkScan(cancelled)
-            if (!hasOriginalSkirmish && discovered.isEmpty()) {
+            if (discovered.none(MapCategory.STANDARD::accepts)) {
                 val tilesetDir = TilesetAtlasResolver.placeholderTilesetDir()
                 val mapsDir = TilesetAtlasResolver.packagedMapsDir()
                 for ((fileName, fallbackSpawns) in packagedFallbackFiles) {
@@ -741,12 +753,7 @@ internal object OutGameMapCatalog {
                 }
             }
 
-            val sorted = discovered.sortedWith(
-                compareBy<MapPickerEntry> { it.maxPlayers }
-                    .thenBy { if (it.id.startsWith("official:")) 0 else 1 }
-                    .thenBy { it.localizedTitle(UiLanguage.EN).lowercase(Locale.ROOT) }
-                    .thenBy { it.id },
-            )
+            val sorted = ordered(discovered)
             val current = sorted.mapNotNull { it.tmxPath }.associateWith(::stamp)
             checkScan(cancelled)
             fingerprints = current

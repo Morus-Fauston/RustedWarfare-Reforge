@@ -10,7 +10,8 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack
 import com.rustedwarfare.reforge.client.BootstrapScreen
-import com.rustedwarfare.reforge.client.assets.UiStrings
+import com.rustedwarfare.reforge.client.assets.*
+import com.badlogic.gdx.math.Matrix4
 import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.MatchPlayerColors
 import com.rustedwarfare.reforge.core.content.*
@@ -19,13 +20,26 @@ import kotlin.math.*
 
 /** A modal over the retained page. It owns no route, launch configuration or match. */
 internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : InputAdapter(), AutoCloseable {
-    private val ink = Color.valueOf("0E171E")
-    private val surface = Color.valueOf("172630")
-    private val raised = Color.valueOf("253946")
-    private val rule = Color.valueOf("344E5C")
-    private val dim = Color.valueOf("B3C8CF")
-    private val accent = Color.valueOf("8AEDD9")
-    private val amber = Color.valueOf("FFBD60")
+    private val theme get() = host.themeController.uiThemeProvider.currentTheme()
+    private val ink get() = theme.outGame.railSolid
+    private val surface get() = theme.colors.well
+    private val raised get() = theme.colors.cell
+    private val rule get() = theme.colors.line
+    private val dim get() = theme.colors.dim
+    private val accent get() = theme.colors.rust
+    private val strong get() = theme.outGame.textStrong
+    private val savedInk = Color()
+    private val swatch = Color()
+    private val clip = Rectangle()
+    private val savedTransform = Matrix4()
+    private val transform = Matrix4()
+    private var topBar: SubPageTopBar? = null
+    private var shell: OutGamePanelShell? = null
+    private var safe = DisplaySafeInsets.ZERO
+    private var visuals: PreparedVisualAssets? = null
+    private var pending = false
+    private val hitRects = ArrayList<Rectangle>(128).apply { repeat(128) { add(Rectangle()) } }
+    private var hitCount = 0
     private val white get() = host.skin.getRegion("white")
     private val batch get() = host.batch
     private val body get() = host.themeController.fontSet?.body ?: host.hostPort.fallbackFont()
@@ -73,6 +87,7 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     private val actions = mutableMapOf<String,()->Unit>()
     private val list = Scroll()
     private val info = Scroll()
+    private var returningTo: Int? = null
     private val packs = Scroll()
     private var dragging: Scroll? = null
     private var dragOffset = 0
@@ -97,6 +112,16 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     fun open() {
         if (active) return
         host.cancelStageFocusAndDropdownsInternal()
+        topBar = SubPageTopBar(host.skin, "encyclopedia.title",
+            themeProvider = host.themeController.uiThemeProvider, fontsProvider = { host.themeController.fontSet },
+            fallbackFontProvider = { body }, onBack = ::close)
+        shell = OutGamePanelShell(host.skin, themeProvider = host.themeController.uiThemeProvider)
+        reload()
+    }
+
+    private fun reload() {
+        task?.cancel(true)
+        pending = true
         source = host.packState.composition
         val data = source
         val language = UiStrings.currentLanguage
@@ -111,16 +136,23 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         Thread(job,"unit-index").apply { isDaemon = true; start() }
     }
 
-    private fun refresh(reset: Boolean = false) {
+    private fun refresh(reset: Boolean = false, keepId: String? = null) {
         val index = catalog ?: return
         result = index.filter(pack,domain,query,hidden)
         list.first = 0
         info.first = 0
-        if (reset || current !in result) history = UnitHistory(index,result.firstOrNull())
-        if (reset) {
-            renderer?.close()
-            renderer = UnitEncyclopediaPreviewRenderer(index.content,host.visualState?.latestPreparedAssets)
+        if (reset || current !in result) {
+            val previous = keepId?.let { index.entries[it] }
+            history = UnitHistory(index, previous ?: result.firstOrNull())
+            if (previous != null) list.first = result.indexOf(previous).coerceAtLeast(0)
         }
+        if (reset) rebuildPreview(index)
+    }
+
+    private fun rebuildPreview(index: UnitEncyclopediaCatalog) {
+        visuals = host.visualState?.latestPreparedAssets
+        renderer?.close()
+        renderer = UnitEncyclopediaPreviewRenderer(index.content, visuals)
     }
 
     fun focus(enable: Boolean) {
@@ -136,8 +168,13 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         task = null
         catalog = null
         source = null
+        visuals = null
+        topBar = null
+        shell = null
+        pending = false
         result = emptyList()
         history = null
+        returningTo = null
         detail = null
         wrapped = emptyList()
         renderer?.close()
@@ -158,7 +195,7 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
 
     private fun locate(x: Int, y: Int) {
         host.viewport.unproject(point.set(x.toFloat(),y.toFloat()))
-        point.scl(1f/zoom)
+        point.sub(safe.left, safe.bottom).scl(1f/zoom)
     }
     private fun hit() = boxes.entries.lastOrNull { it.value.contains(point) }?.key
     private fun scrolling() = when {
@@ -175,6 +212,10 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (!active) return false
+        if (button == Input.Buttons.BACK) {
+            returningTo = history?.back()
+            return true
+        }
         if (pointer != 0 || button != Input.Buttons.LEFT) return true
         locate(screenX,screenY)
         start.set(point)
@@ -239,8 +280,6 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         when (keycode) {
             Input.Keys.BACK, Input.Keys.ESCAPE -> when {
                 search -> focus(false)
-                menu -> menu = false
-                history?.hasPrevious == true -> history?.back()
                 else -> close()
             }
             Input.Keys.ENTER -> focus(false)
@@ -267,9 +306,9 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
 
     private fun fill(x: Float,y: Float,w: Float,h: Float,c: Color) = OutGameDraw.fillRect(batch,white,x,y,w,h,c,1f)
 
-    private fun text(value: String, x: Float, center: Float, w: Float, color: Color = Color.WHITE,
+    private fun text(value: String, x: Float, center: Float, w: Float, color: Color = strong,
                      font: BitmapFont = body, align: Float = 0f) {
-        val saved = font.color.cpy()
+        val saved = savedInk.set(font.color)
         font.color = color
         val single = value.replace('\n',' ').replace('\r',' ')
         glyph.setText(font,OutGameDraw.ellipsizeMiddle(font,single,w,glyph))
@@ -278,15 +317,18 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     }
 
     private fun area(id: String,x: Float,y: Float,w: Float,h: Float, action: ()->Unit = {}) {
-        boxes[id] = Rectangle(x,y,w,h)
+        if (hitCount == hitRects.size) hitRects.add(Rectangle())
+        boxes[id] = hitRects[hitCount++].set(x,y,w,h)
         actions[id] = action
     }
 
     private fun button(id: String, title: String,x: Float,y: Float,w: Float,h: Float, selected: Boolean = false,
                        font: BitmapFont = bold, action: ()->Unit) {
         area(id,x,y,w,h,action)
-        fill(x,y,w,h,when { selected -> accent; down == id -> rule; else -> raised })
-        text(title,x+5,y+h/2,w-10,if (selected) ink else Color.WHITE,font,.5f)
+        fill(x,y,w,h,when { selected -> theme.outGame.segActiveBg; down == id -> theme.colors.cellHover; else -> raised })
+        OutGameDraw.strokeRect(batch, white, x,y,w,h,1f,if (selected) theme.outGame.segActiveBg else rule)
+        if (selected) fill(x,y,3f,h,accent)
+        text(title,x+5,y+h/2,w-10,if (selected) theme.outGame.segActiveFg else strong,font,.5f)
     }
 
     private fun track(scroll: Scroll) {
@@ -298,31 +340,49 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     }
 
     fun draw() {
+        if (!active) return
+        if (source !== host.packState.composition) reload()
         val job = task ?: return
-        if (source !== host.packState.composition) { close(); return }
-        if (job.isDone && catalog == null && !job.isCancelled) {
-            catalog = runCatching { job.get() }.getOrNull()
-            refresh(true)
+        if (pending && job.isDone && !job.isCancelled) {
+            pending = false
+            runCatching { job.get() }.getOrNull()?.let { ready ->
+                val keep = current?.id
+                if (ready.content.packages.none { it.id == pack }) pack = null
+                catalog = ready
+                refresh(true, keep)
+            }
         }
+        if (visuals !== host.visualState?.latestPreparedAssets) catalog?.let(::rebuildPreview)
         val viewport = host.viewport
         viewport.apply()
-        zoom = minOf(1f,viewport.worldWidth/1040,viewport.worldHeight/620)
+        safe = host.displaySafeInsets
+        val availableW = viewport.worldWidth - safe.left - safe.right
+        val availableH = viewport.worldHeight - safe.top - safe.bottom
+        zoom = minOf(1f,availableW/1090,availableH/680)
         if (zoom <= 0) return
-        height = viewport.worldHeight/zoom
-        width = viewport.worldWidth/zoom
-        left = (width*.337f).coerceIn(364f,480f)
-        val saved = batch.transformMatrix.cpy()
+        height = availableH/zoom
+        width = availableW/zoom
+        left = (width*.337f).coerceIn(388f,496f)
+        savedTransform.set(batch.transformMatrix)
         val packed = batch.packedColor
         batch.projectionMatrix = viewport.camera.combined
-        batch.transformMatrix = saved.cpy().scale(zoom,zoom,1f)
+        batch.transformMatrix = transform.set(savedTransform).translate(safe.left, safe.bottom, 0f).scale(zoom,zoom,1f)
+        hitCount = 0
         actions.clear()
         boxes.clear()
         batch.begin()
         try {
-            fill(0f,0f,width,height,ink)
-            fill(16f,height-65, width-32,2f,rule)
-            button("exit",book("close"),16f,height-53,100f,38f) { close() }
-            text(book("title"),134f,height-33,left-128,Color.WHITE,heading)
+            fill(-safe.left/zoom, -safe.bottom/zoom, viewport.worldWidth/zoom, viewport.worldHeight/zoom, ink)
+            val bar = checkNotNull(topBar)
+            bar.updateBounds(width,height)
+            bar.draw(batch,1f)
+            val back = bar.backButtonActor
+            area("exit",bar.x + back.x,bar.y + back.y,back.width,back.height,::close)
+            checkNotNull(shell).apply {
+                updateShellBounds(this@UnitEncyclopediaScreen.width,this@UnitEncyclopediaScreen.height)
+                draw(batch,1f)
+            }
+            fill(left-6,21f,1f,height-78,rule)
             val index = catalog
             if (index == null) text(book(if (job.isDone) "unavailable" else "loading"),20f,height/2,width-40,dim,body,.5f)
             else {
@@ -336,13 +396,13 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         } finally {
             batch.packedColor = packed
             batch.end()
-            batch.transformMatrix = saved
+            batch.transformMatrix = savedTransform
         }
     }
 
     private fun drawList(index: UnitEncyclopediaCatalog) {
-        val w = left-32
-        val x = 16f
+        val w = left-60
+        val x = 40f
         val top = height-77
         val label = index.content.packages.firstOrNull { it.id == pack }?.name ?: book("allPacks")
         button("packs","$label     ▼",x,top-38,w,38f) { menu = true; packs.first = 0 }
@@ -356,15 +416,15 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         fill(x,top-163,w-72,40f,surface)
         area("search",x,top-163,w-72,40f) { focus(true) }
         if (search) fill(x,top-163,w-72,2f,accent)
-        val value = if (search) host.textFocus.editLine(query, x + 10, top - 143, w - 88, body, zoom) else query.ifBlank { book("search") }
-        text(value,x+10,top-143,w-88,if (search || query.isNotEmpty()) Color.WHITE else dim)
+        val value = if (search) host.textFocus.editLine(query, x + 10 + safe.left/zoom, top - 143 + safe.bottom/zoom, w - 88, body, zoom) else query.ifBlank { book("search") }
+        text(value,x+10,top-143,w-88,if (search || query.isNotEmpty()) strong else dim)
         button("clear",book("clear"),x+w-68,top-163,68f,40f,false,small) { query = ""; refresh() }
         area("hidden",x,top-204,w-75,38f) { hidden = !hidden; refresh() }
         fill(x,top-195,19f,19f,if (hidden) accent else rule)
         if (!hidden) fill(x+2,top-193,15f,15f,ink)
         text(book("hidden"),x+28,top-185,w-105,dim,small)
         text(count.toString(),x+w-75,top-185,75f,accent,bold,1f)
-        list.place(x,16f,w,top-224,49f,count)
+        list.place(x,36f,w,top-244,49f,count)
         for (i in unitWindow(count,list.first,list.rows)) {
             if (i !in list.first until list.first+list.rows) continue
             val item = result[i]
@@ -373,8 +433,8 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
             fill(x,y,w-14,46f,if (chosen) raised else surface)
             if (chosen) fill(x,y,4f,46f,accent)
             renderer?.thumbnail(batch,item.id,x+11,y+4,38f)
-            text(item.title,x+60,y+23,w-84,if (chosen) accent else Color.WHITE,bold)
-            area("unit:"+item.id,x,y,w-18,46f) { history?.visit(item.id); info.first = 0 }
+            text(item.title,x+60,y+23,w-84,if (chosen) strong else theme.colors.text,bold)
+            area("unit:"+item.id,x,y,w-18,46f) { history?.visit(item.id, info.first); info.first = 0 }
         }
         track(list)
     }
@@ -382,12 +442,12 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     private fun drawPacks(index: UnitEncyclopediaCatalog) {
         val labels = listOf(null) + index.content.packages
         val top = height-117
-        val h = min(labels.size*44f,top-32)
-        packs.place(16f,top-h,left-32,h,44f,labels.size)
-        fill(12f,top-h-5,left-24,h+10,rule)
+        val h = min(labels.size*44f,top-40)
+        packs.place(40f,top-h,left-60,h,44f,labels.size)
+        fill(36f,top-h-5,left-52,h+10,rule)
         for (i in packs.first until min(labels.size,packs.first+packs.rows)) {
             val choice = labels[i]
-            button("pack:$i",choice?.name ?: book("allPacks"),16f,top-(i-packs.first+1)*44,left-46,42f,pack == choice?.id) {
+            button("pack:$i",choice?.name ?: book("allPacks"),40f,top-(i-packs.first+1)*44,left-74,42f,pack == choice?.id) {
                 menu = false
                 if (pack != choice?.id) { pack = choice?.id; refresh(true) }
             }
@@ -396,17 +456,18 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     }
 
     private fun drawDetail(index: UnitEncyclopediaCatalog, item: UnitEntry) {
-        val x = left+4
-        val w = width-x-16
-        val top = height-77
+        val x = left+10
+        val w = width-x-40
+        val top = height-116
         val h = (height*.32f).coerceIn(198f,332f)
         val modelW = (w*.485f).coerceAtMost(w-328)
         val y = top-h
         val title = item.title + if (item.hidden) "    /    "+book("hiddenFlag") else ""
         val back = history?.hasPrevious == true
-        text(title,x,height-33,w*.47f,accent,heading)
-        text(item.id,x+w*.49f,height-33,w*.51f-if (back) 142 else 0,dim,small,1f)
-        if (back) button("history",book("history"),width-148,height-53,132f,38f) { history?.back(); info.first = 0 }
+        fill(x,top+12,4f,32f,accent)
+        text(title,x+14,top+28,w*.47f-14,strong,heading)
+        text(item.id,x+w*.49f,top+28,w*.51f-if (back) 142 else 0,dim,small,1f)
+        if (back) button("history",book("previousUnit"),x+w-132,top+9,132f,38f) { returningTo = history?.back() }
         fill(x,y,w,h,surface)
         area("model",x,y,modelW,h)
         val model = boxes.getValue("model")
@@ -415,7 +476,6 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         fill(x,y+h/2,modelW,1f,rule)
         fill(x+modelW/2,y,1f,h,rule)
         batch.flush()
-        val clip = Rectangle()
         host.viewport.calculateScissors(batch.transformMatrix,model,clip)
         if (ScissorStack.pushScissors(clip)) try {
             ticks += Gdx.graphics.deltaTime.coerceIn(0f,.1f)*60
@@ -430,11 +490,12 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         text(book("team"),controls,top-22,space-48,dim,bold)
         text((seat+1).toString(),controls+space-48,top-22,48f,accent,bold,1f)
         val step = space/10
-        MatchPlayerColors.activePaletteRgb().take(10).forEachIndexed { i, rgb ->
+        MatchPlayerColors.activePaletteRgb().forEachIndexed { i, rgb ->
+            if (i >= 10) return@forEachIndexed
             val px = controls+i*step
             area("seat:$i",px,top-74,step,38f) { seat = i }
-            if (i == seat) fill(px,top-72,step-2,34f,Color.WHITE)
-            fill(px+3,top-69,step-8,28f,Color((rgb shl 8) or 255))
+            if (i == seat) fill(px,top-72,step-2,34f,strong)
+            fill(px+3,top-69,step-8,28f,swatch.set((rgb shl 8) or 255))
         }
         val mid = y+h*.47f
         text(book("angle"),controls,mid+12,space-72,dim,bold)
@@ -456,23 +517,25 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
                 OutGameDraw.wrapTextCjk(if (line.heading) bold else body,line.text,w-60,glyph)
                     .map { line.copy(text = it) }
             }
-            info.first = 0
+            info.first = returningTo ?: 0
+            returningTo = null
         }
-        info.place(x,16f,w,y-28,row,wrapped.size)
+        info.place(x,36f,w,y-48,row,wrapped.size)
         for (i in info.first until min(wrapped.size,info.first+info.rows)) {
             val line = wrapped[i]
             val bottom = y-12-(i-info.first+1)*row
             val target = line.target
             fill(x,bottom,w-16,row-1,if (line.heading || target != null) raised else surface)
-            if (line.heading) fill(x,bottom,4f,row-1,amber)
+            if (line.heading) fill(x,bottom,4f,row-1,accent)
+            if (target != null) OutGameDraw.strokeRect(batch,white,x,bottom,w-16,row-1,1f,rule)
             if (target != null) {
                 val id = if ("link:$target" in boxes) "chip:$i:$target" else "link:$target"
-                area(id,x,bottom,w-18,row-1) { history?.visit(target) }
+                area(id,x,bottom,w-18,row-1) { history?.visit(target, info.first) }
             }
             text(line.text,x+16,bottom+row/2,w-48,when {
-                target != null -> accent
-                line.heading -> amber
-                else -> Color.WHITE
+                target != null -> theme.colors.value
+                line.heading -> strong
+                else -> strong
             }, if (line.heading) bold else body)
         }
         track(info)

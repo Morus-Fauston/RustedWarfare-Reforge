@@ -541,7 +541,7 @@ internal class MapPickerScreen(
                     }
                 }
             }
-            additions + base
+            if (additions.isEmpty()) base else OutGameMapCatalog.ordered(additions + base)
         }
         scan = job
         Thread(job, "map-directory").apply {
@@ -554,7 +554,7 @@ internal class MapPickerScreen(
         val extras = extraMaps.filter { extra ->
             base.none { it.id == extra.id || (it.tmxPath != null && it.tmxPath == extra.tmxPath) }
         }
-        directoryEntries = extras + base
+        directoryEntries = if (extras.isEmpty()) base else OutGameMapCatalog.ordered(extras + base)
         entries = directoryEntries.filter(activeCategory::accepts)
         selectedMapId = entries.firstOrNull { it.id == selectedMapId || it.slug == selectedMapId }?.id
             ?: selectedMapId.ifEmpty { entries.firstOrNull()?.id.orEmpty() }
@@ -729,6 +729,7 @@ internal class MapPickerScreen(
 
         var tile: PickerTile? = null
         private val title = GlyphLayout()
+        private val sample = GlyphLayout()
         private var pill = false
         private var inset = 0f
         private var band = 0f
@@ -749,6 +750,7 @@ internal class MapPickerScreen(
                 val short = OutGameDraw.ellipsizeMiddle(titleFont, name, available)
                 title.setText(titleFont, short, Color.WHITE, available, Align.right, true)
             }
+            entry.sampleBadge?.let { sample.setText(fontsProvider()?.small ?: titleFont, UiStrings.get(it)) }
             titleLayouts++
             band = title.height + if (pill) 26f else 20f
         }
@@ -833,6 +835,15 @@ internal class MapPickerScreen(
             }
             setInk(title, theme.outGame.mapCardLabelFg, a)
             titleFont.draw(batch, title, tx, ty)
+            if (entry.sampleBadge != null) {
+                val x = left + 6f
+                val y = bottom + height - if (entry.hazards.isEmpty()) 30f else 62f
+                val white = skin.getRegion("white")
+                OutGameDraw.fillRect(batch, white, x, y, sample.width + 20f, 24f, theme.outGame.primaryBg, a)
+                OutGameDraw.fillRect(batch, white, x, y, 3f, 24f, theme.colors.rust, a)
+                setInk(sample, theme.outGame.primaryFg, a)
+                (fontsProvider()?.small ?: titleFont).draw(batch, sample, x + 11f, y + 12f + sample.height * .5f)
+            }
             if (entry.hazards.isNotEmpty()) {
                 drawHazardBadge(batch, skin.getRegion("white"), fontsProvider()?.small ?: titleFont,
                     left + 6f, bottom + height - 34f, width - 12f, a)

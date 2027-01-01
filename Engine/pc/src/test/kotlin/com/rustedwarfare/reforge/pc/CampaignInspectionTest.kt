@@ -126,7 +126,10 @@ class CampaignInspectionTest {
         fun snapshot() = listOf(lobby.selectedMap.id,lobby.seats.toList(),lobby.moreRules,lobby.fogMode,
             lobby.startingCredits,lobby.winMode,lobby.buildLaunchConfig().randomSeed)
         val saved = snapshot()
-        click(this,"lobby-encyclopedia")
+        assertFalse("lobby-encyclopedia" in (automationStatus()["uiButtons"] as Map<*, *>))
+        click(this,"startup-back")
+        frames()
+        click(this,"main-menu-encyclopedia")
         val start = System.nanoTime()
         while (encyclopedia.renderer == null) {
             check(System.nanoTime()-start < 30_000_000_000L)
@@ -157,6 +160,9 @@ class CampaignInspectionTest {
         assertEquals("sentinel",book.current!!.id)
         choose("exit")
         assertFalse(book.active)
+        assertTrue(mainMenuScreen.isVisible)
+        click(this,"skirmish-setup")
+        frames()
         assertTrue(skirmishLobbyScreen.isVisible)
         assertEquals(saved,snapshot())
     }

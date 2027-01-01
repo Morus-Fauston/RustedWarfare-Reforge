@@ -48,14 +48,14 @@ internal class PickerSource(
         PickerIo.current.lookups++
         val map = entry.mapDefinition
         val points = entry.spawnPointsNormalized
-        val embeddedPng = entry.loadEmbeddedPreviewBytes()?.let { bytes ->
+        val embeddedPng = if (entry.sampleBadge != null) null else entry.loadEmbeddedPreviewBytes()?.let { bytes ->
             try {
                 readCompanionBytes(bytes)
             } catch (_: Exception) {
                 null
             }
         }
-        val png = embeddedPng ?: entry.thumbnailPath?.let { path ->
+        val png = if (entry.sampleBadge != null) null else embeddedPng ?: entry.thumbnailPath?.let { path ->
             try {
                 readCompanion(path)
             } catch (_: Exception) {
@@ -67,7 +67,7 @@ internal class PickerSource(
         if (png != null && entry.id.startsWith("orig:")) {
             return PickerImage(png, png.width.toFloat(), png.height.toFloat(), emptyList(), true)
         }
-        val pixels = png ?: RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(map, 256, theme, visuals, directory)
+        val pixels = png ?: RealBiomeMapPreviewSynthesizer.renderPreviewPixmap(map, if (entry.sampleBadge != null) 512 else 256, theme, visuals, directory)
         return PickerImage(
             pixels, map.widthTiles.toFloat() * map.tileWidth, map.heightTiles.toFloat() * map.tileHeight,
             points.take(10), png != null,

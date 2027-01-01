@@ -291,7 +291,7 @@ class EngP041001ReplayArchiveAndPlaybackTest {
     }
 
     @Test
-    fun mainMenuRemainsStrictlyFourEntriesAndSettlementWatchReplayDirectEntryWorks() {
+    fun mainMenuHasFiveEntriesAndSettlementWatchReplayDirectEntryWorks() {
         val pack = builtInPack()
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.content.units))
             .copy(unitDefinitions = pack.content.units)
@@ -303,17 +303,18 @@ class EngP041001ReplayArchiveAndPlaybackTest {
             assertNotNull(live.recorder)
             assertEquals(0L, live.recorder!!.snapshot().lastStep)
         }
-        // MainMenuScreen enum/constants check: 4 frameless entries only (start-skirmish, open-sandbox, open-settings, quit-app)
+        // MainMenuScreen enum/constants check: 5 frameless entries only (start-skirmish, encyclopedia, open-sandbox, open-settings, quit-app)
         val mainMenuSource = Path.of("src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
             .takeIf { Files.isRegularFile(it) }
             ?: Path.of("client/src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
                 .takeIf { Files.isRegularFile(it) }
             ?: Path.of("Engine/client/src/main/kotlin/com/rustedwarfare/reforge/client/outgame/MainMenuScreen.kt")
         val text = String(Files.readAllBytes(mainMenuSource), Charsets.UTF_8)
-        assertEquals(4, MainMenuScreen.MenuItemKind.entries.size, "MainMenuScreen must remain strictly 4 frameless entries")
-        assertFalse(text.contains("lobby-replays"), "MainMenuScreen must NOT add a 5th replay entry")
+        assertEquals(5, MainMenuScreen.MenuItemKind.entries.size)
+        assertFalse(text.contains("lobby-replays"), "MainMenuScreen must NOT add a replay entry")
         assertTrue(
             text.contains("skirmish-setup") &&
+                text.contains("main-menu-encyclopedia") &&
                 text.contains("main-menu-sandbox") &&
                 text.contains("main-menu-settings") &&
                 text.contains("main-menu-quit"),

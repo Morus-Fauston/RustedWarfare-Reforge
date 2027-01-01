@@ -21,6 +21,7 @@ class UiP004MainMenuAndMapPickerTest {
     @Test
     fun mainMenuNavigationKeyboardAndTouchTwoStepExitModalSyncContract() {
         var exitCalled = 0
+        var bookClicked = 0
         var skirmishClicked = 0
         var sandboxClicked = 0
         var settingsClicked = 0
@@ -36,7 +37,8 @@ class UiP004MainMenuAndMapPickerTest {
             fontsProvider = { null },
             fallbackFontProvider = { error("Unused in headless test") },
             scaleProvider = { 1f },
-            touchControls = true,
+            touchControlsProvider = { true },
+            onSelectEncyclopedia = { bookClicked++ },
             onSelectSkirmish = { skirmishClicked++ },
             onSelectSandbox = { sandboxClicked++ },
             onSelectSettings = { settingsClicked++ },
@@ -49,14 +51,24 @@ class UiP004MainMenuAndMapPickerTest {
             assertFalse(menu.confirmOkActor.isVisible)
             assertEquals(Touchable.enabled, menu.rowActorForTest(0).touchable)
 
-            // Keyboard wrap-around navigation (`UP` from 0 -> 3 `QUIT`, `DOWN` -> 0 `SKIRMISH`, `DOWN` -> 1 `SANDBOX`)
+            assertEquals(
+                listOf("skirmish-setup", "main-menu-encyclopedia", "main-menu-sandbox", "main-menu-settings", "main-menu-quit"),
+                menu.drawnActions().map { it.actionId },
+            )
+            menu.updateLayout(960f / 1.5f, 640f / 1.5f)
+            assertTrue(menu.logoActor.top <= menu.height)
+            assertTrue(menu.logoActor.y > menu.rowActorForTest(0).top)
+            menu.updateLayout(1280f, 720f)
             assertTrue(menu.handleKeyDown(Input.Keys.UP))
-            assertEquals(3, menu.selectedIndex)
+            assertEquals(4, menu.selectedIndex)
             assertTrue(menu.handleKeyDown(Input.Keys.DOWN))
             assertEquals(0, menu.selectedIndex)
             assertTrue(menu.handleKeyDown(Input.Keys.ENTER))
             assertEquals(1, skirmishClicked)
 
+            assertTrue(menu.handleKeyDown(Input.Keys.DOWN))
+            assertTrue(menu.handleKeyDown(Input.Keys.ENTER))
+            assertEquals(1, bookClicked)
             assertTrue(menu.handleKeyDown(Input.Keys.DOWN))
             assertTrue(menu.handleKeyDown(Input.Keys.ENTER))
             assertEquals(1, sandboxClicked)

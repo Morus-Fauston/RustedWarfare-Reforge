@@ -1,6 +1,6 @@
 package com.rustedwarfare.reforge.client.render
 
-import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
@@ -47,6 +47,8 @@ internal class UnitEncyclopediaPreviewRenderer(
     private data class Icon(val file: Path, val columns: Int, val rows: Int)
     private val icons = LinkedHashMap<Icon, Texture?>(64, .75f, true)
     private var uploads = 0
+    private val saved = Matrix4()
+    private val transformed = Matrix4()
     val thumbnailCount get() = icons.size
     val resident get() = atlas.units.keys.toSet()
     val visibleLayers get() = sample?.visibleDecals
@@ -63,7 +65,7 @@ internal class UnitEncyclopediaPreviewRenderer(
             icons[key] = runCatching { makeThumbnail(key) }.getOrNull()
         }
         val tex = icons[key] ?: return
-        batch.color = Color.WHITE
+        batch.packedColor = com.badlogic.gdx.graphics.Color.WHITE_FLOAT_BITS // Untinted sprite, independent of panel ink.
         batch.draw(tex,x,y,size,size)
     }
 
@@ -89,7 +91,7 @@ internal class UnitEncyclopediaPreviewRenderer(
     private fun initialLayers(id: String): UnitVisualObservation? {
         val layers = content.units.getValue(id).visuals?.decals.orEmpty()
         if (layers.isEmpty()) return null
-        val setup = scene.copy(units = listOf(UnitSpawn("display","local",id,Position(320.0,320.0),0.0)),
+        val setup = scene.copy(unitDefinitions = mapOf(id to content.units.getValue(id)), units = listOf(UnitSpawn("display","local",id,Position(320.0,320.0),0.0)),
             combatContract = CombatContract(1,-1,mapOf("display" to 1L),2L),
             economyContract = EconomyContract(mapOf("local" to 0L,"other" to 0L)))
         val initial = (SimulationContext.initialize(setup) as? InitResult.Accepted)?.context
@@ -109,11 +111,16 @@ internal class UnitEncyclopediaPreviewRenderer(
             BattlefieldAtlasLoader.loadPreview(group,projection,atlas)
             val renderer = UnitDecalBatchRenderer(atlas,projection,group)
             if (shader == null) shader = renderer.shader()
-            sample = initialLayers(id)
+            sample = try {
+                initialLayers(id)
+            } catch (failure: Exception) {
+                com.badlogic.gdx.Gdx.app.error("preview", "Could not evaluate decal overrides", failure)
+                null
+            }
             decals = renderer
         } catch (error: Exception) {
-            atlas.dispose()
-            atlas = BattlefieldAtlasStore()
+            clearSelection()
+            selected = id // Retry only on a fresh selection or a new asset generation.
             com.badlogic.gdx.Gdx.app.error("preview", "Could not prepare unit preview", error)
         }
     }
@@ -125,7 +132,7 @@ internal class UnitEncyclopediaPreviewRenderer(
         val a = resources.units.getValue(id)
         val image = atlas.units.getValue(id)
         val owner = MatchPlayerColors.activePaletteRgb()[seat]
-        val old = batch.transformMatrix.cpy()
+        val old = saved.set(batch.transformMatrix)
         val color = batch.packedColor
         val program = batch.shader
         val dimension = max(image.regionWidth,image.regionHeight) * a.imageScale
@@ -168,7 +175,7 @@ internal class UnitEncyclopediaPreviewRenderer(
         }
         try {
             batch.shader = shader
-            batch.transformMatrix = old.cpy().translate(area.x+area.width/2,area.y+area.height/2+abs(step)*2,0f).scale(scale,scale,1f)
+            batch.transformMatrix = transformed.set(old).translate(area.x+area.width/2,area.y+area.height/2+abs(step)*2,0f).scale(scale,scale,1f)
             batch.packedColor = Float.fromBits((Integer.reverseBytes(owner) ushr 8) or (1 shl 24))
             sprite(atlas.backs[id])
             def.mech?.legs?.forEachIndexed { i, leg ->

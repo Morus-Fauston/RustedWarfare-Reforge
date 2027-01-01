@@ -156,15 +156,16 @@ class DesktopFocusVisualTest {
                 replayControls.close()
                 frames()
 
-                click(this, "skirmish-setup")
-                frames()
-                click(this, "lobby-encyclopedia")
+                click(this, "main-menu-encyclopedia")
                 awaitReady { encyclopedia.renderer != null }
                 click(this, encyclopedia.boxes.getValue("search"))
                 edit("search", original, window) { encyclopedia.query }
                 assertTrue(encyclopedia.active)
                 tap(Keys.ESCAPE)
                 assertFalse(encyclopedia.active)
+                frames()
+                assertTrue(mainMenuScreen.isVisible)
+                click(this, "skirmish-setup")
                 frames()
                 val state = skirmishLobbyState
                 state.moreRules = state.moreRules.copy(developerMode = true)

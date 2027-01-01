@@ -101,6 +101,7 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
                 screen.outGameShell.invalidate()
                 if (screen.presentationReady) screen.updateHud()
             },
+            onSelectEncyclopedia = screen.encyclopedia::open,
             onSelectSkirmish = { screen.showStartupPage(BootstrapScreen.StartupPage.SETUP) },
             onSelectSandbox = { screen.showStartupPage(BootstrapScreen.StartupPage.DEVELOPMENT) },
             onSelectSettings = {
@@ -452,7 +453,6 @@ internal class BootstrapOutGameFactory(private val screen: BootstrapScreen) {
             screen.packSettings.onContentPackPanelChanged(screen.clientEvidence)
         }.also { it.setBounds(150f, 114f, 660f, 440f); screen.stage.addActor(it) }
         screen.outGameShell.packPanel?.onEncyclopedia = screen.encyclopedia::open
-        screen.skirmishLobbyScreen.onEncyclopedia = screen.encyclopedia::open
         screen.settingsScreen.onEncyclopedia = screen.encyclopedia::open
         val discoveredSandboxSeeds = buildList {
             screen.testScenarioSeedPath?.let { add("Command Center" to it) }

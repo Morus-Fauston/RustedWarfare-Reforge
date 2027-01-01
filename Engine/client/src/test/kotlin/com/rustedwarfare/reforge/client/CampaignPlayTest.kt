@@ -20,6 +20,12 @@ class CampaignPlayTest {
         val all = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, null)
         val demos = all.filter(MapCategory.CAMPAIGN::accepts)
         assertEquals(6, demos.size)
+        assertEquals(demos, all.takeLast(6))
+        assertEquals(3, demos.count { it.sampleBadge == "maps.storyBadge" })
+        assertEquals(3, demos.count { it.sampleBadge == "maps.demoBadge" })
+        val standard = all.dropLast(6)
+        assertTrue(standard.isNotEmpty() && standard.zipWithNext().all { (a, b) -> a.maxPlayers <= b.maxPlayers })
+        assertEquals(standard.first().id, OutGameMapCatalog.defaultEntry(null, null).id)
         assertTrue(all.filter(MapCategory.STANDARD::accepts).none { it in demos })
         val sandbox = OutGameMapCatalog.entries(MapPickerFilter.FREE_SANDBOX, null, null)
         assertTrue(sandbox.any { it.catalogSceneId != null })
@@ -63,6 +69,8 @@ class CampaignPlayTest {
         try {
             val all = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, null, tmp)
             assertEquals(6, all.count { it.packageId != null })
+            assertTrue(MapCategory.STANDARD.accepts(all.first()))
+            assertTrue(all.takeLast(6).all { it.sampleBadge != null })
             assertEquals(6, all.count(MapCategory.CAMPAIGN::accepts))
         } finally {
             OutGameMapCatalog.invalidateCache()
