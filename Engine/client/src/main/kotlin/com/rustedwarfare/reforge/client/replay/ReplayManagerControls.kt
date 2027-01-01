@@ -10,6 +10,8 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.ConstructivistChrome
+import com.rustedwarfare.reforge.client.RowScrollRail
 import com.rustedwarfare.reforge.client.ReforgeVersion
 import com.rustedwarfare.reforge.client.assets.UiLanguage
 import com.rustedwarfare.reforge.client.assets.UiStrings
@@ -86,6 +88,8 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
     }
 
     private var down: Pair<Int, ReplayMenuTarget?>? = null
+    private var scrolling = -1
+    private val point = Vector2()
     private var notice: () -> String = { "" }
     private var noticeExpiresNanos: Long = 0L
 
@@ -112,6 +116,7 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
     fun close() {
         if (menu == null) return
         menu = null
+        scrolling = -1
         screen.textFocus.sync()
         down = null
         screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
@@ -329,7 +334,14 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (!open) return false
-        if (down == null && button == Input.Buttons.LEFT) {
+        if (down == null && button == Input.Buttons.LEFT && scrolling < 0) {
+            val cur = menu ?: return false
+            screen.stage.screenToStageCoordinates(point.set(screenX.toFloat(), screenY.toFloat()))
+            if (!cur.hasModal && painter.scroll.begin(point.x, point.y)) {
+                scrolling = pointer
+                cur.scrollIndex = painter.scroll.index(point.y)
+                return true
+            }
             menu?.renameDialog?.let {
                 it.editing = it.field.contains(screen.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat())))
                 screen.textFocus.sync()
@@ -341,6 +353,10 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
 
     override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (!open) return false
+        if (scrolling == pointer) {
+            scrolling = -1
+            return true
+        }
         val press = down
         if (press?.first == pointer) {
             down = null
@@ -351,11 +367,19 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
     }
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        if (scrolling == pointer) scrolling = -1
         if (down?.first == pointer) down = null
         return open
     }
 
-    override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean = open
+    override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
+        val cur = menu ?: return false
+        if (pointer == scrolling && !cur.hasModal) {
+            screen.stage.screenToStageCoordinates(point.set(screenX.toFloat(), screenY.toFloat()))
+            cur.scrollIndex = painter.scroll.index(point.y)
+        }
+        return true
+    }
 
     override fun scrolled(amountX: Float, amountY: Float): Boolean {
         val cur = menu ?: return false
@@ -378,6 +402,7 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
     private val small get() = fonts?.small ?: body
     private val key get() = fonts?.keyBold ?: body
     private val glyph = GlyphLayout()
+    val scroll = RowScrollRail()
     private val targets = linkedMapOf<ReplayMenuTarget, Rectangle>()
     private val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
 
@@ -401,7 +426,6 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
         val align = if (center) Align.center else Align.left
         val clean = label.replace('\n', ' ')
         glyph.setText(font, clean, 0, clean.length, color, w, align, false, "...")
-        batch.color = Color.WHITE
         font.draw(batch, glyph, x, y + glyph.height * 0.5f)
     }
 
@@ -420,14 +444,14 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
             target == null -> colors.well
             danger -> theme.outGame.dangerBg
             primary -> colors.bone
-            active -> colors.rust
+            active -> theme.outGame.segActiveBg
             else -> colors.cellHover
         }
         val fg = when {
             target == null -> colors.disabledText
             danger -> theme.outGame.dangerFg
             primary -> colors.ink
-            active -> colors.boneHi
+            active -> theme.outGame.segActiveFg
             else -> colors.text
         }
         fill(x, y, w, h, bg)
@@ -473,11 +497,13 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
 
     private fun drawMenu(menu: ReplayManagerMenu, x: Float, top: Float, w: Float, h: Float) {
         menu.clampScroll(VISIBLE_ROWS)
+        scroll.clear()
         fill(x - 1f, top - h - 1f, w + 2f, h + 2f, colors.popupBorder)
         fill(x, top - h, w, h, colors.solid)
+        ConstructivistChrome.ruler(batch, screen.skin.getRegion("white"), x, top, w, theme)
 
         // Header bar: Title + pool meta + Import button + Back button
-        text(UiStrings.get("replay.managerTitle"), x + 18f, top - 27f, 200f, fonts?.sectionTitle ?: body, colors.boneHi)
+        text(UiStrings.get("replay.managerTitle"), x + 18f, top - 27f, 154f, fonts?.sectionTitle ?: body, colors.boneHi)
         val baseMeta = UiStrings.format(
             "replay.managerMeta",
             "AUTO" to menu.autoPoolCount,
@@ -489,7 +515,7 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
         } else {
             baseMeta
         }
-        text(meta, x + 150f, top - 27f, w - 380f, small, if (menu.lockMetadataCorrupted) colors.rust else colors.dim)
+        text(meta, x + 182f, top - 27f, w - 408f, small, if (menu.lockMetadataCorrupted) colors.rust else colors.dim)
         button(ReplayMenuTarget(ReplayMenuAction.IMPORT), UiStrings.get("replay.import"), x + w - 206f, top - 43f, 102f, 32f)
         button(ReplayMenuTarget(ReplayMenuAction.CLOSE), UiStrings.get("save.back"), x + w - 96f, top - 43f, 84f, 32f)
         fill(x + 10f, top - 52f, w - 20f, 1f, colors.line)
@@ -525,11 +551,8 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
             val trackTop = listTop - 30f
             val trackBottom = top - h + 40f
             val trackH = (trackTop - trackBottom).coerceAtLeast(24f)
-            fill(sx + 8f, trackBottom, 6f, trackH, colors.well)
-            val thumbH = (trackH * (VISIBLE_ROWS.toFloat() / menu.entries.size.toFloat())).coerceIn(18f, trackH)
-            val ratio = menu.scrollIndex.toFloat() / maxScroll.toFloat()
-            val thumbY = trackTop - thumbH - ratio * (trackH - thumbH)
-            fill(sx + 8f, thumbY, 6f, thumbH, colors.bone)
+            scroll.draw(batch, screen.skin.getRegion("white"), theme, sx + 11f, trackTop, trackH,
+                menu.entries.size, VISIBLE_ROWS, menu.scrollIndex)
         }
     }
 
@@ -657,6 +680,7 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
         val by = cy - ch * 0.5f
         fill(lx, by, cw, ch, colors.solid)
         stroke(lx, by, cw, ch, colors.popupBorder)
+        ConstructivistChrome.ruler(batch, screen.skin.getRegion("white"), lx, by + ch, cw, theme)
         text(UiStrings.get("replay.renameTitle"), lx + 18f, by + ch - 26f, cw - 36f, key, colors.boneHi)
         text(UiStrings.get("replay.renameHint"), lx + 18f, by + ch - 48f, cw - 36f, small, colors.dim)
 

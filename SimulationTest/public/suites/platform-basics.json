@@ -154,6 +154,7 @@
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest",
       "com.rustedwarfare.reforge.pc.NavigationVisualTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest",
+      "com.rustedwarfare.reforge.pc.OverlayVisualTest",
       "com.rustedwarfare.reforge.pc.SafeRecoveryVisualTest",
       "com.rustedwarfare.reforge.pc.ModTextureBudgetVisualTest",
       "com.rustedwarfare.reforge.pc.CrossSeaProfileTest",

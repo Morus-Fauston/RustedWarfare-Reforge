@@ -196,7 +196,7 @@ internal class WorldTextOverlayRenderer {
             )
 
             // High-contrast translucent dark steel backdrop + subtle hairline border
-            colorScratch.set(0.06f, 0.09f, 0.13f, 0.80f)
+            colorScratch.set(theme.colors.solid)
             batch.color = colorScratch
             batch.draw(white, boxX, boxY, boxW, boxH)
             if (accentRgb != null) {
@@ -222,7 +222,7 @@ internal class WorldTextOverlayRenderer {
                     1f,
                 )
             } else {
-                defaultColorScratch.set(0.95f, 0.97f, 0.99f, 1f)
+                defaultColorScratch.set(theme.colors.text)
             }
             RichTextRenderer.drawBlock(
                 batch = batch,
@@ -236,7 +236,7 @@ internal class WorldTextOverlayRenderer {
                 scale = drawScale,
                 centerLines = true,
                 blockWidth = layout.width,
-                shadow = true,
+                shadow = accentRgb != null || layout.lines.any { line -> line.spans.any { it.colorRgb != null } },
             )
 
             val committedRect = Rectangle(boxX, boxY, boxW, boxH)

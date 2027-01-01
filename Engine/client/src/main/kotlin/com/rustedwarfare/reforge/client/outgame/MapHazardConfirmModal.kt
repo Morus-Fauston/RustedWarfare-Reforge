@@ -30,14 +30,16 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
     private var drawn = false
     private var wrapWidth = -1f
     private val rows = ArrayList<Pair<String, Boolean>>()
-    private val background = Color.valueOf("151D23")
-    private val well = Color.valueOf("0B1116")
-    private val amber = Color.valueOf("FFB652")
-    private val accent = Color.valueOf("F46736")
-    private val text = Color.valueOf("DAE3EA")
-    private val muted = Color.valueOf("94A6B4")
-    private val shade = Color(0.01f, 0.025f, 0.045f, .8f)
+    private val theme get() = screen.currentUiTheme
+    private val background get() = theme.colors.solid
+    private val well get() = theme.colors.well
+    private val amber get() = theme.outGame.dangerFg
+    private val text get() = theme.colors.text
+    private val muted get() = theme.colors.dim
+    private val shade get() = theme.outGame.modalScrim
+    private var acceptFocused = false
     private val measure = GlyphLayout()
+    private val savedFont = Color()
     internal val active get() = current != null
 
     @Synchronized private fun offer(request: Request) {
@@ -65,6 +67,7 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
         screen.cancelStageFocusAndDropdownsInternal()
         pressed = null
         drawn = false
+        acceptFocused = false
         wrapWidth = -1f
         page = 0
         pages = 1
@@ -87,8 +90,12 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
     override fun keyDown(keycode: Int): Boolean {
         if (!active) return false
         when (keycode) {
-            Input.Keys.ESCAPE, Input.Keys.BACK, Input.Keys.ENTER, Input.Keys.NUMPAD_ENTER, Input.Keys.SPACE,
-            Input.Keys.BUTTON_A, Input.Keys.BUTTON_B, Input.Keys.DPAD_CENTER -> finish(false)
+            Input.Keys.ESCAPE, Input.Keys.BACK, Input.Keys.BUTTON_B -> finish(false)
+            Input.Keys.TAB, Input.Keys.DPAD_LEFT, Input.Keys.DPAD_RIGHT -> {
+                if (drawn && current?.mode != Mode.DETAILS) acceptFocused = !acceptFocused
+            }
+            Input.Keys.ENTER, Input.Keys.NUMPAD_ENTER, Input.Keys.SPACE,
+            Input.Keys.BUTTON_A, Input.Keys.DPAD_CENTER -> finish(drawn && acceptFocused)
             Input.Keys.PAGE_UP, Input.Keys.DPAD_UP -> advance(-1)
             Input.Keys.PAGE_DOWN, Input.Keys.DPAD_DOWN -> advance(1)
         }
@@ -208,7 +215,7 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
         }
         fun write(font: com.badlogic.gdx.graphics.g2d.BitmapFont, str: String, px: Float, cy: Float,
                   width: Float, color: Color, center: Boolean = false) {
-            val old = font.color.cpy()
+            val old = savedFont.set(font.color)
             font.color = color
             val value = OutGameDraw.ellipsizeMiddle(font, str, width, measure)
             measure.setText(font, value)
@@ -216,9 +223,9 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
             font.color = old
         }
         fun button(rect: Rectangle, title: String, focused: Boolean = false) {
-            fill(rect.x, rect.y, rect.width, rect.height, if (focused) amber else well)
-            OutGameDraw.strokeRect(batch, white, rect.x, rect.y, rect.width, rect.height, 1f, if (focused) Color.WHITE else muted, 1f)
-            write(label, title, rect.x + 6f, rect.y + rect.height / 2, rect.width - 12f, if (focused) well else text, true)
+            fill(rect.x, rect.y, rect.width, rect.height, if (focused) theme.outGame.primaryBg else well)
+            OutGameDraw.strokeRect(batch, white, rect.x, rect.y, rect.width, rect.height, 1f, if (focused) theme.colors.rust else theme.colors.line, 1f)
+            write(label, title, rect.x + 6f, rect.y + rect.height / 2, rect.width - 12f, if (focused) theme.outGame.primaryFg else text, true)
         }
         viewport.apply()
         batch.projectionMatrix = viewport.camera.combined
@@ -226,7 +233,7 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
         val old = batch.packedColor
         fill(0f, 0f, viewport.worldWidth, viewport.worldHeight, shade)
         fill(x, y, w, h, background)
-        fill(x, top - 6f, w, 6f, accent)
+        com.rustedwarfare.reforge.client.ConstructivistChrome.ruler(batch, white, x, top, w, theme)
         fill(left, top - 52f, 6f, 26f, amber)
         write(heading, UiStrings.get("hazard.severe") + "   /   " + UiStrings.get("hazard.badge"),
             left + 16f, top - 39f, inner - 16f, amber)
@@ -245,9 +252,9 @@ internal class MapHazardConfirmModal(private val screen: BootstrapScreen) : Inpu
             Mode.IMPORT -> "hazard.cancel"
             Mode.SELECT -> "hazard.decline"
             Mode.DETAILS -> "hazard.close"
-        }), true)
+        }), !acceptFocused)
         if (request.mode != Mode.DETAILS) {
-            button(approve, UiStrings.get(if (request.mode == Mode.IMPORT) "hazard.accept" else "hazard.select"))
+            button(approve, UiStrings.get(if (request.mode == Mode.IMPORT) "hazard.accept" else "hazard.select"), acceptFocused)
         }
         batch.packedColor = old
         batch.end()
@@ -263,12 +270,18 @@ internal fun drawHazardBadge(
     x: Float, y: Float, width: Float, alpha: Float,
 ) {
     val saved = batch.packedColor
-    val ink = font.color.cpy()
-    OutGameDraw.fillRect(batch, white, x, y, width, 28f, Color.valueOf("752417"), alpha)
-    OutGameDraw.fillRect(batch, white, x, y, 5f, 28f, Color.valueOf("FFAD32"), alpha)
-    font.setColor(1f, .91f, .68f, alpha)
+    val theme = com.rustedwarfare.reforge.client.ConstructivistChrome.theme
+    val ink = font.color
+    val r = ink.r
+    val g = ink.g
+    val b = ink.b
+    val a = ink.a
+    OutGameDraw.fillRect(batch, white, x, y, width, 28f, theme.colors.solid, alpha)
+    OutGameDraw.fillRect(batch, white, x, y, 5f, 28f, theme.colors.foe, alpha)
+    val fg = theme.outGame.dangerFg
+    font.setColor(fg.r, fg.g, fg.b, fg.a * alpha)
     val caption = OutGameDraw.ellipsizeMiddle(font, "!   " + UiStrings.get("hazard.badge"), width - 16f)
     font.draw(batch, caption, x + 8f, y + 14f + font.capHeight / 2f, width - 16f, com.badlogic.gdx.utils.Align.center, false)
-    font.color = ink
+    font.setColor(r, g, b, a)
     batch.packedColor = saved
 }

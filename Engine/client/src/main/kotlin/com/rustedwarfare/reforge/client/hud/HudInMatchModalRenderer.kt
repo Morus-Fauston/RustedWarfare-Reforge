@@ -66,29 +66,37 @@ internal class HudInMatchModalRenderer(
         drawPrimitives.fillRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.rail, alpha)
 
         val lang = snap.language
-        drawSystemCell(batch, white, actors.menu, UiStrings.get("menu", lang), bodyFont(), active = snap.menuOpen, drawRightSep = true, alpha = alpha)
-        drawSystemCell(
-            batch, white, actors.pause,
-            UiStrings.get(if (snap.simPaused) "resume" else "pause", lang),
-            bodyFont(), active = snap.simPaused, drawRightSep = true, alpha = alpha,
-        )
         val showRate8 = actors.rate8.isVisible && actors.rate8.width > 0f
-        val consoleActor = actors.console
-        val hasConsole = showConsoleButton && consoleActor != null && consoleActor.isVisible && consoleActor.width > 0f
-        drawSystemCell(batch, white, actors.rate1, "1×", countMonoFont(), active = snap.activeRate == OfflineRate.NORMAL, drawRightSep = true, alpha = alpha)
-        drawSystemCell(batch, white, actors.rate2, "2×", countMonoFont(), active = snap.activeRate == OfflineRate.DOUBLE, drawRightSep = true, alpha = alpha)
-        drawSystemCell(batch, white, actors.rate4, "4×", countMonoFont(), active = snap.activeRate == OfflineRate.QUADRUPLE, drawRightSep = showRate8 || showDebugButton || hasConsole, alpha = alpha)
-        if (showRate8) {
-            drawSystemCell(batch, white, actors.rate8, "8×", countMonoFont(), active = snap.activeRate == OfflineRate.OCTUPLE, drawRightSep = showDebugButton || hasConsole, alpha = alpha)
+        val console = actors.console
+        val hasConsole = showConsoleButton && console != null && console.isVisible && console.width > 0f
+        fun plate(actor: Actor, active: Boolean, separator: Boolean) {
+            if (active) drawPrimitives.fillRect(batch, white, actor.x, actor.y, actor.width, actor.height, colors.value, alpha)
+            if (separator) drawPrimitives.fillRect(batch, white, actor.x + actor.width - 1f, actor.y, 1f, actor.height, colors.line, alpha)
         }
-        if (showDebugButton) {
-            drawSystemCell(batch, white, actors.debug, UiStrings.get("debugBtn", lang), bodyFont(), active = debugActive, drawRightSep = hasConsole, alpha = alpha)
+        fun label(actor: Actor, text: String, active: Boolean, font: BitmapFont = bodyFont()) {
+            drawPrimitives.drawTextCenter(batch, font, text, actor.x + actor.width * 0.5f, actor.y + actor.height * 0.5f,
+                if (active) colors.well else colors.text, alpha)
         }
-        if (hasConsole && consoleActor != null) {
-            drawSystemCell(batch, white, consoleActor, UiStrings.get("consoleBtn", lang), bodyFont(), active = consoleActive, drawRightSep = false, alpha = alpha)
-        }
-
+        val rate = snap.activeRate
+        plate(actors.menu, snap.menuOpen, true)
+        plate(actors.pause, snap.simPaused, true)
+        plate(actors.rate1, rate == OfflineRate.NORMAL, true)
+        plate(actors.rate2, rate == OfflineRate.DOUBLE, true)
+        plate(actors.rate4, rate == OfflineRate.QUADRUPLE, showRate8 || showDebugButton || hasConsole)
+        if (showRate8) plate(actors.rate8, rate == OfflineRate.OCTUPLE, showDebugButton || hasConsole)
+        if (showDebugButton) plate(actors.debug, debugActive, hasConsole)
+        if (hasConsole) plate(console, consoleActive, false)
         drawPrimitives.strokeRect(batch, white, barRect.x, barRect.y, barRect.width, barRect.height, colors.line, alpha)
+
+        label(actors.menu, UiStrings.get("menu", lang), snap.menuOpen)
+        label(actors.pause, UiStrings.get(if (snap.simPaused) "resume" else "pause", lang), snap.simPaused)
+        if (showDebugButton) label(actors.debug, UiStrings.get("debugBtn", lang), debugActive)
+        if (hasConsole) label(console, UiStrings.get("consoleBtn", lang), consoleActive)
+        val mono = countMonoFont()
+        label(actors.rate1, "1×", rate == OfflineRate.NORMAL, mono)
+        label(actors.rate2, "2×", rate == OfflineRate.DOUBLE, mono)
+        label(actors.rate4, "4×", rate == OfflineRate.QUADRUPLE, mono)
+        if (showRate8) label(actors.rate8, "8×", rate == OfflineRate.OCTUPLE, mono)
     }
 
     /** Draws the top-left spectator perspective switcher bar (`全图` + `1..N` colored seat chips, `ENG-P024-009`). */

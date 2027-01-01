@@ -5,7 +5,6 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
-import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.rustedwarfare.reforge.client.assets.UiStrings
@@ -53,46 +52,36 @@ internal class BenchmarkOverlay(private val screen: BootstrapScreen) : InputAdap
         dismiss.set(x + 20, y + 16, if (bundle == null) w - 40 else half, 40f)
         share.set(x + 32 + half, y + 16, half, 40f)
         view.apply()
-        Gdx.gl.glEnable(com.badlogic.gdx.graphics.GL20.GL_BLEND)
-        Gdx.gl.glBlendFunc(com.badlogic.gdx.graphics.GL20.GL_SRC_ALPHA, com.badlogic.gdx.graphics.GL20.GL_ONE_MINUS_SRC_ALPHA)
-        screen.shapes.apply {
-            projectionMatrix = view.camera.combined
-            begin(ShapeRenderer.ShapeType.Filled)
-            setColor(.01f, .03f, .05f, .78f)
-            rect(0f, 0f, view.worldWidth, view.worldHeight)
-            setColor(.065f, .11f, .14f, 1f)
-            rect(panel.x, panel.y, panel.width, panel.height)
-            setColor(.26f, .86f, .69f, 1f)
-            rect(x, y + h - 3, w, 3f)
-            setColor(.18f, .26f, .3f, 1f)
-            rect(dismiss.x, dismiss.y, dismiss.width, dismiss.height)
-            if (bundle != null) {
-                setColor(.04f, .41f, .34f, 1f)
-                rect(share.x, share.y, share.width, share.height)
-            }
-            end()
-        }
-        Gdx.gl.glDisable(com.badlogic.gdx.graphics.GL20.GL_BLEND)
+        val theme = screen.currentUiTheme
+        val palette = theme.colors
         val font = screen.themeController.fontSet?.body ?: screen.hostPort.fallbackFont()
         screen.batch.apply {
             projectionMatrix = view.camera.combined
             begin()
-            fun text(value: String, left: Float, center: Float, align: Float = 0f, color: Color = Color.WHITE) {
+            val white = screen.skin.getRegion("white")
+            ConstructivistChrome.fill(this, white, 0f, 0f, view.worldWidth, view.worldHeight, theme.outGame.modalScrim)
+            ConstructivistChrome.fill(this, white, x, y, w, h, palette.solid)
+            ConstructivistChrome.ruler(this, white, x, y + h, w, theme)
+            ConstructivistChrome.fill(this, white, dismiss.x, dismiss.y, dismiss.width, dismiss.height, palette.cellHover)
+            if (bundle != null) {
+                ConstructivistChrome.fill(this, white, share.x, share.y, share.width, share.height, theme.outGame.primaryBg)
+            }
+            fun text(value: String, left: Float, center: Float, align: Float = 0f, color: Color = palette.text) {
                 val layout = GlyphLayout(font, value, color, 0f, com.badlogic.gdx.utils.Align.left, false)
                 font.draw(this, layout, left - align * layout.width, center + layout.height / 2)
             }
             val title = if (bundle != null) "bench.title" else "bench.failed"
-            text(UiStrings.get(title), x + w / 2, y + h - 34, .5f, Color(.45f, 1f, .8f, 1f))
+            text(UiStrings.get(title), x + w / 2, y + h - 34, .5f, palette.boneHi)
             rows.forEachIndexed { index, (key, value) ->
                 val baseline = y + h - 74 - index * (h - 154) / (rows.size - 1).coerceAtLeast(1)
-                text(key, x + 24, baseline, color = Color(.68f, .78f, .84f, 1f))
+                text(key, x + 24, baseline, color = palette.dim)
                 val room = w - 68f - GlyphLayout(font, key).width
                 text(OutGameDraw.ellipsizeMiddle(font, value, room), x + w - 24, baseline, 1f)
             }
             text(UiStrings.get("common.confirm"), dismiss.x + dismiss.width / 2, dismiss.y + 20, .5f)
             if (bundle != null) {
                 val label = status ?: if (screen.isAndroidPlatform) "bench.share" else "bench.copy"
-                text(UiStrings.get(label), share.x + share.width / 2, share.y + 20, .5f)
+                text(UiStrings.get(label), share.x + share.width / 2, share.y + 20, .5f, theme.outGame.primaryFg)
             }
             end()
         }

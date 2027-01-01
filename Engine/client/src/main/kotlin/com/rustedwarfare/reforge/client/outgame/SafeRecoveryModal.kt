@@ -15,17 +15,20 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
     private var items: List<ModLoadJournal.Item>? = null
     val active get() = items != null
     private val measure = GlyphLayout()
+    private val savedFont = Color()
     private val point = Vector2()
     private val close = Rectangle()
     internal val review = Rectangle()
     private val prev = Rectangle()
     private val next = Rectangle()
     private var pressed: Rectangle? = null
+    private var reviewFocused = true
     private var page = 0
     private var pages = 1
 
     fun show(packs: List<ModLoadJournal.Item>) {
         screen.cancelStageFocusAndDropdownsInternal()
+        reviewFocused = true
         items = packs
         page = 0
     }
@@ -51,7 +54,12 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
         if (pointer != 0 || button != Input.Buttons.LEFT) return true
         val target = pressed
         pressed = null
-        if (target != null && target === hit(screenX, screenY)) when (target) {
+        if (target != null && target === hit(screenX, screenY)) activate(target)
+        return true
+    }
+
+    private fun activate(target: Rectangle) {
+        when (target) {
             prev -> advance(-1)
             next -> advance(1)
             close -> items = null
@@ -62,7 +70,6 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
                 screen.settingsScreen.refreshPackLists()
             }
         }
-        return true
     }
 
     private fun advance(delta: Int) { page = (page + delta).coerceIn(0, pages - 1) }
@@ -81,18 +88,22 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
     override fun keyDown(keycode: Int): Boolean {
         if (!active) return false
         when (keycode) {
-            Input.Keys.ESCAPE, Input.Keys.BACK, Input.Keys.ENTER -> items = null
+            Input.Keys.ESCAPE, Input.Keys.BACK, Input.Keys.BUTTON_B -> items = null
+            Input.Keys.TAB, Input.Keys.DPAD_LEFT, Input.Keys.DPAD_RIGHT -> reviewFocused = !reviewFocused
+            Input.Keys.ENTER, Input.Keys.NUMPAD_ENTER, Input.Keys.SPACE,
+            Input.Keys.DPAD_CENTER, Input.Keys.BUTTON_A -> activate(if (reviewFocused) review else close)
             Input.Keys.PAGE_UP, Input.Keys.DPAD_UP -> advance(-1)
             Input.Keys.PAGE_DOWN, Input.Keys.DPAD_DOWN -> advance(1)
         }
         return true
     }
 
-    private val amber = Color.valueOf("FFB648")
-    private val surface = Color.valueOf("17232B")
-    private val ink = Color.valueOf("0A1219")
-    private val dim = Color.valueOf("AEC0CA")
-    private val shade = Color.valueOf("050C13D6")
+    private val theme get() = screen.currentUiTheme
+    private val amber get() = theme.colors.boneHi
+    private val surface get() = theme.colors.solid
+    private val ink get() = theme.colors.well
+    private val dim get() = theme.colors.dim
+    private val shade get() = theme.outGame.modalScrim
 
     fun draw() {
         val packs = items ?: return
@@ -120,17 +131,17 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
         fun fill(px: Float, py: Float, pw: Float, ph: Float, color: Color) =
             OutGameDraw.fillRect(batch, white, px, py, pw, ph, color, 1f)
         fun text(font: BitmapFont, value: String, px: Float, cy: Float, width: Float, color: Color, center: Boolean = false) {
-            val saved = font.color.cpy()
+            val saved = savedFont.set(font.color)
             font.color = color
             measure.setText(font, OutGameDraw.ellipsizeMiddle(font, value, width, measure))
             font.draw(batch, measure, if (center) px + (width - measure.width) / 2f else px, cy + measure.height / 2)
             font.color = saved
         }
         fun button(r: Rectangle, title: String, primary: Boolean = false) {
-            fill(r.x, r.y, r.width, r.height, if (primary) amber else ink)
-            OutGameDraw.strokeRect(batch, white, r.x, r.y, r.width, r.height, 1f, if (primary) amber else dim, 1f)
+            fill(r.x, r.y, r.width, r.height, if (primary) theme.outGame.primaryBg else ink)
+            OutGameDraw.strokeRect(batch, white, r.x, r.y, r.width, r.height, 1f, if (primary) theme.colors.rust else theme.colors.line, 1f)
             text(fonts?.tooltipTitle ?: body, title, r.x + 6f, r.y + r.height / 2, r.width - 12f,
-                if (primary) ink else Color.WHITE, true)
+                if (primary) theme.outGame.primaryFg else theme.colors.text, true)
         }
         viewport.apply()
         batch.projectionMatrix = viewport.camera.combined
@@ -138,11 +149,11 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
         val packed = batch.packedColor
         fill(0f, 0f, viewport.worldWidth, viewport.worldHeight, shade)
         fill(x, y, w, h, surface)
-        fill(x, top - 6f, w, 6f, amber)
+        com.rustedwarfare.reforge.client.ConstructivistChrome.ruler(batch, white, x, top, w, theme)
         fill(left, top - 54f, 30f, 30f, amber)
         text(heading, "!", left, top - 39f, 30f, ink, true)
-        text(heading, UiStrings.get("recovery.title"), left + 44f, top - 39f, inner - 44f, Color.WHITE)
-        text(body, UiStrings.get("recovery.detail"), left, top - 80f, inner, Color.WHITE)
+        text(heading, UiStrings.get("recovery.title"), left + 44f, top - 39f, inner - 44f, theme.colors.text)
+        text(body, UiStrings.get("recovery.detail"), left, top - 80f, inner, theme.colors.text)
         text(body, UiStrings.get("recovery.hint"), left, top - 108f, inner, dim)
         val count = if (pages > 1) "    ${page + 1} / $pages" else "    ${packs.size}"
         text(body, UiStrings.get("recovery.list") + count, left, top - 147f, inner - 104f, amber)
@@ -158,10 +169,10 @@ internal class SafeRecoveryModal(private val screen: BootstrapScreen) : InputAda
             val cy = top - 171f - (i + .5f) * line
             val name = if (item.title == item.id) item.id else "${item.title}    /    ${item.id}"
             text(body, (index + 1).toString().padStart(2, '0'), left + 16f, cy, 46f, amber)
-            text(body, name.filterNot { it.isISOControl() }, left + 66f, cy, inner - 82f, Color.WHITE)
+            text(body, name.filterNot { it.isISOControl() }, left + 66f, cy, inner - 82f, theme.colors.text)
         }
-        button(close, UiStrings.get("recovery.close"))
-        button(review, UiStrings.get("recovery.open"), true)
+        button(close, UiStrings.get("recovery.close"), !reviewFocused)
+        button(review, UiStrings.get("recovery.open"), reviewFocused)
         batch.packedColor = packed
         batch.end()
     }

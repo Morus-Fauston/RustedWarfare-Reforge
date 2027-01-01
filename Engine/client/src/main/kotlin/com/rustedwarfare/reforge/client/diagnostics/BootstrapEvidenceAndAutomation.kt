@@ -124,13 +124,9 @@ internal class BootstrapEvidenceAndAutomation(private val screen: BootstrapScree
                     }
                 },
             )
+            screen.inGameScreen.mapInput.campaign.onAccepted = { screen.uiAudio.play(ClientUiSoundCue.UI_CLICK) }
             Gdx.input.inputProcessor = InputMultiplexer(
-                screen.safeRecovery,
-                screen.encyclopedia,
-                screen.imports.modal,
-                screen.benchmark.overlay,
-                screen.saveControls,
-                screen.replayControls,
+                screen.modals,
                 preStageProcessor,
                 screen.stage,
                 object : InputAdapter() {

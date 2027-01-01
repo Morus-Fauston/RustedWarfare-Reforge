@@ -1,6 +1,9 @@
 package com.rustedwarfare.reforge.client.overlay
 
 import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.g2d.GlyphLayout
+import com.rustedwarfare.reforge.client.ConstructivistChrome
+import com.rustedwarfare.reforge.client.BootstrapScreen
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.TextureRegion
@@ -17,14 +20,34 @@ import com.rustedwarfare.reforge.core.sim.text.StyledTextSpan
 internal class CampaignButtonRenderer {
     private val layouts = RichTextRenderer.SlotLayoutCache(96)
     private val obstacles = ArrayList<Rectangle>()
-    private val ivory = Color.valueOf("FFF4D8")
-    private val muted = Color.valueOf("B7C3C7")
-    private val amber = Color.valueOf("FFB743")
-    private val steel = Color.valueOf("79868D")
-    private val burnt = Color.valueOf("A85420")
-    private val plate = Color.valueOf("161E25FA")
-    private val disabled = Color.valueOf("232C32FA")
-    private val flash = Color.valueOf("884619")
+    private class Slot {
+        val rect = Rectangle()
+        val margin = Rectangle()
+    }
+    private val slots = ArrayList<Slot>()
+    private val cap = GlyphLayout()
+    private var hoverX = Float.NaN
+    private var hoverY = Float.NaN
+    private var pressing = false
+    var hovered: String? = null
+        private set
+
+    fun pointer(screen: BootstrapScreen, x: Int, y: Int, down: Boolean) {
+        val game = screen.inGameScreen
+        val position = if (game.hasSession && game.actorsInitialized && game.mapInput.isBattlefieldAt(x, y))
+            game.mapInput.toUiPoint(x, y) else null
+        hoverX = position?.x?.toFloat() ?: Float.NaN
+        hoverY = position?.y?.toFloat() ?: Float.NaN
+        pressing = down
+    }
+
+    fun cancelPointer() {
+        hoverX = Float.NaN
+        hoverY = Float.NaN
+        pressing = false
+        hovered = null
+    }
+
     val bounds = linkedMapOf<String, Rectangle>()
     val collapsed = linkedSetOf<String>()
 
@@ -34,6 +57,8 @@ internal class CampaignButtonRenderer {
         safe: Rectangle, hud: List<Rectangle>, units: List<Rectangle>, labels: Collection<Rectangle>,
         banner: Rectangle?, pixel: Float, stack: MarkerDisplayOverlayRenderer,
     ) {
+        hovered = null
+        val colors = ConstructivistChrome.theme.colors
         bounds.clear()
         collapsed.clear()
         obstacles.clear()
@@ -51,34 +76,57 @@ internal class CampaignButtonRenderer {
                 val y = point?.let { projection.y(it.y) }
                 if (x != null && y != null && !safe.contains(x, y)) continue
                 val compact = point != null && projection.camera.zoom < 0.85 && !input.expanded(button.id)
-                val note = if (!button.enabled) button.disabledHint else button.hotkey?.let { "  ·  $it" }
-                val spans = if (note == null) button.spans else button.spans + StyledTextSpan(
-                    if (button.enabled) note else "\n$note", colorRgb = if (button.enabled) 0xFFB743 else 0xB7C3C7,
-                )
+                val note = if (button.enabled) null else button.disabledHint
+                val spans = if (note == null) button.spans else button.spans + StyledTextSpan("\n$note")
+                val badge = if (compact) null else button.hotkey
+                val keyFont = bold ?: font
+                if (badge != null) cap.setText(keyFont, badge)
+                val badgeWidth = if (badge == null) 0f else maxOf(36f, cap.width + 20f)
                 val scale = (17f / font.capHeight).coerceIn(0.72f, 1.3f)
                 val layout = layouts.getOrMeasure(button.id, note.orEmpty(), spans, font, bold, scale)
                 val minSize = 44f * pixel
-                val w = if (compact) minSize else maxOf(minSize, layout.width + 40f, 104f).coerceAtMost(safe.width)
+                val w = if (compact) minSize else maxOf(minSize, layout.width + 32f + badgeWidth, 104f).coerceAtMost(safe.width)
                 val h = if (compact) minSize else maxOf(minSize, layout.height + 18f)
                 if (w < minSize || h > safe.height) continue
-                val rect = locate(button.anchor, x, y, w, h, safe, stack.buttonBottom(button.unitId)) ?: continue
+                if (slots.size == bounds.size) slots.add(Slot())
+                val slot = slots[bounds.size]
+                val rect = locate(slot.rect, button.anchor, x, y, w, h, safe, stack.buttonBottom(button.unitId)) ?: continue
                 bounds[button.id] = rect
                 if (compact) collapsed.add(button.id)
-                obstacles.add(Rectangle(rect.x - 5f, rect.y - 5f, rect.width + 10f, rect.height + 10f))
+                obstacles.add(slot.margin.set(rect.x - 5f, rect.y - 5f, rect.width + 10f, rect.height + 10f))
                 input.place(button.id, rect, compact)
-                drawPlate(batch, white, button, rect, view.stepIndex, compact)
+                val canClick = button.enabled && button.cooldownUntilStep <= view.stepIndex
+                if (canClick && rect.contains(hoverX, hoverY)) hovered = button.id
+                val inset = drawPlate(batch, white, button, rect, view.stepIndex, compact)
                 if (!compact) {
-                    RichTextRenderer.drawBlock(
-                        batch, layout, font, bold, rect.x + 16f, rect.y + (h + layout.height) / 2f,
-                        if (button.enabled) ivory else muted, if (button.enabled) 1f else .82f, scale,
-                        centerLines = true, blockWidth = w - 32f,
+                    val room = w - 30f - badgeWidth
+                    if (room > 0f) RichTextRenderer.drawBlock(
+                        batch, layout, font, bold, rect.x + 18f, rect.y + (h + layout.height) / 2f - inset,
+                        if (canClick) colors.boneHi else colors.text, 1f, scale,
+                        centerLines = true, blockWidth = room, shadow = false,
                     )
+                    if (badge != null) {
+                        val cx = rect.x + w - badgeWidth / 2f - 4f
+                        val cy = rect.y + h / 2f - inset
+                        val height = minOf(28f, h - 14f)
+                        val theme = ConstructivistChrome.theme
+                        val left = cx - badgeWidth / 2f + 4f
+                        val bottom = cy - height / 2f
+                        if (!canClick) {
+                            ConstructivistChrome.fill(batch, white, left - 1f, bottom - 1f, badgeWidth - 6f,
+                                height + 2f, colors.dim)
+                        }
+                        ConstructivistChrome.fill(batch, white, left, bottom,
+                            badgeWidth - 8f, height, if (canClick) theme.outGame.primaryBg else colors.solid)
+                        cap.setText(keyFont, badge, if (canClick) theme.outGame.primaryFg else colors.dim, 0f, com.badlogic.gdx.utils.Align.left, false)
+                        keyFont.draw(batch, cap, cx - cap.width / 2f, cy + cap.height / 2f)
+                    }
                 }
             }
         } finally { batch.packedColor = oldColor }
     }
 
-    private fun locate(anchor: ScreenTextAnchor?, px: Float?, py: Float?, w: Float, h: Float, safe: Rectangle, floor: Float?): Rectangle? {
+    private fun locate(test: Rectangle, anchor: ScreenTextAnchor?, px: Float?, py: Float?, w: Float, h: Float, safe: Rectangle, floor: Float?): Rectangle? {
         if (w > safe.width || h > safe.height) return null
         val left = when (anchor) {
             ScreenTextAnchor.TOP_LEFT -> safe.x + 6f
@@ -91,7 +139,7 @@ internal class CampaignButtonRenderer {
             ScreenTextAnchor.CENTER -> safe.y + (safe.height - h) / 2f
             else -> safe.y + safe.height - h - 8f
         }
-        val test = Rectangle(0f, 0f, w, h)
+        test.set(0f, 0f, w, h)
         val up = anchor == null || anchor == ScreenTextAnchor.BOTTOM_CENTER
         // First keep the semantic column, then try adjacent columns if a full stack would clip.
         for (column in 0..(safe.width / w).toInt() * 2) {
@@ -112,41 +160,35 @@ internal class CampaignButtonRenderer {
 
     private fun drawPlate(
         batch: SpriteBatch, white: TextureRegion, button: ButtonObservation, rect: Rectangle, step: Long, compact: Boolean,
-    ) {
-        val x = rect.x
-        val y = rect.y
+    ): Float {
+        val colors = ConstructivistChrome.theme.colors
         val w = rect.width
         val h = rect.height
-        val age = button.lastClickStep?.let { (step - it).toInt() } ?: -1
         val remaining = (button.cooldownUntilStep - step).coerceAtLeast(0L)
-        val ink = if (!button.enabled) steel else if (remaining > 0L) burnt else amber
+        val active = button.enabled && remaining == 0L
+        val over = hovered == button.id
+        val pressed = (over && pressing) || button.lastClickStep?.let { step - it in 0L..7L } == true
+        val rim = if (!active) colors.line else if (over || pressed) colors.bone else colors.dim
         val face = when {
-            age in 0..8 -> flash
-            button.enabled -> plate
-            else -> disabled
+            pressed -> colors.cellFlash
+            over -> colors.cellHover
+            active -> colors.solid
+            else -> colors.cell
         }
-        fun bar(color: Color, dx: Float, dy: Float, width: Float, height: Float) {
-            batch.color = color
-            batch.draw(white, x + dx, y + dy, width, height)
-        }
-        // Stepped chamfers, side latches and a recessed countdown rail on the existing white atlas region.
-        bar(ink, 6f, 0f, w - 12f, h)
-        bar(ink, 3f, 3f, w - 6f, h - 6f)
-        bar(ink, 0f, 6f, w, h - 12f)
-        bar(face, 7f, 2f, w - 14f, h - 4f)
-        bar(face, 5f, 4f, w - 10f, h - 8f)
-        bar(face, 2f, 7f, w - 4f, h - 14f)
-        val latch = if (age in 0..11) 7f - age * .35f else 3f
-        bar(ink, 2f, h / 2 - 7f, latch, 14f)
-        bar(ink, w - latch - 2f, h / 2 - 7f, latch, 14f)
+        fun bar(color: Color, dx: Float, dy: Float, width: Float, height: Float) =
+            ConstructivistChrome.fill(batch, white, rect.x + dx, rect.y + dy, width, height, color)
+        bar(rim, 0f, 0f, w, h)
+        bar(face, 2f, 2f, w - 4f, h - 4f)
+        bar(if (active) colors.rust else colors.dim, 2f, 2f, 5f, h - 4f)
         if (remaining > 0L && button.cooldownTicks > 0) {
             val fraction = (remaining.toFloat() / button.cooldownTicks).coerceIn(0f, 1f)
-            bar(burnt, 8f, 3f, w - 16f, 4f)
-            bar(amber, 8f, 3f, (w - 16f) * fraction, 4f)
+            bar(colors.well, 7f, 2f, (w - 9f) * fraction, h - 4f)
+            bar(colors.dim, 7f, 2f, (w - 9f) * fraction, 3f)
         }
         if (compact) {
-            bar(ink, w / 2 - 8f, h / 2 - 1.5f, 16f, 3f)
-            bar(ink, w / 2 - 1.5f, h / 2 - 8f, 3f, 16f)
+            bar(colors.text, w / 2 - 6f, h / 2 - 1.5f, 16f, 3f)
+            bar(colors.text, w / 2 + .5f, h / 2 - 8f, 3f, 16f)
         }
+        return if (pressed) 2f else 0f
     }
 }

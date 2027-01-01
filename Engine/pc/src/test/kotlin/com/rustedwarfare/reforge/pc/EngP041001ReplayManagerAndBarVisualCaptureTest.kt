@@ -171,10 +171,11 @@ class EngP041001ReplayManagerAndBarVisualCaptureTest {
                             when (phase) {
                                 0 -> {
                                     if (frames < 5) return
-                                    // 1) Main Menu 4 frameless entries (zero added items)
+                                    // The archive remains in the lobby, not in the primary menu.
                                     val menuActions = screen.mainMenuScreen.drawnActions().map { it.actionId }
-                                    assertEquals(4, menuActions.size, "MainMenu must stay 4 entries: $menuActions")
-                                    shot("01-main-menu-4-lines-1280x720")
+                                    assertEquals(listOf("skirmish-setup", "main-menu-encyclopedia",
+                                        "main-menu-sandbox", "main-menu-settings", "main-menu-quit"), menuActions)
+                                    shot("01-main-menu-5-lines-1280x720")
 
                                     // 2) Skirmish Lobby with Replays & Load Match side-by-side
                                     screen.showStartupPage(BootstrapScreen.StartupPage.SETUP)

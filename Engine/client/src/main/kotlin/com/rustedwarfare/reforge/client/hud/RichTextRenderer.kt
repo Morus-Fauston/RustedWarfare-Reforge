@@ -286,7 +286,11 @@ internal object RichTextRenderer {
         val data = font.data
         val prevSx = data.scaleX
         val prevSy = data.scaleY
-        val prevColor = font.color.cpy()
+        val previous = font.color
+        val red = previous.r
+        val green = previous.g
+        val blue = previous.b
+        val opacity = previous.a
         val changed = scale != 1f
         if (changed) data.setScale(prevSx * scale, prevSy * scale)
         try {
@@ -303,7 +307,7 @@ internal object RichTextRenderer {
                 }
             }
         } finally {
-            font.color = prevColor
+            font.setColor(red, green, blue, opacity)
             if (changed) data.setScale(prevSx, prevSy)
         }
     }

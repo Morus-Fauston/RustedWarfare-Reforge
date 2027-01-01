@@ -216,7 +216,14 @@ class CatalogVisualTest {
                     assertEquals(2, entry.hazards.size)
                     if (capture != null) saveCurrentFramebufferPng(capture.resolve("02-picker.png"), width, height)
                     val card = picker.drawnActions().first { it.actionId == "map-picker-card:${entry.id}" }.actor
+                    // User campaigns follow standard maps and can start below the viewport.
+                    val pane = card.parent.parent as com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
+                    pane.validate()
+                    pane.scrollY = pane.maxY - card.y + (pane.scrollHeight - card.height) * .5f
+                    pane.updateVisualScroll()
+                    screen.render()
                     val point = card.localToStageCoordinates(com.badlogic.gdx.math.Vector2(card.width / 2, card.height - 18f))
+                    check(screen.stage.hit(point.x, point.y, true) === card) { "warning not in view: $point" }
                     screen.stage.stageToScreenCoordinates(point)
                     Gdx.input.inputProcessor.touchDown(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)
                     Gdx.input.inputProcessor.touchUp(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)

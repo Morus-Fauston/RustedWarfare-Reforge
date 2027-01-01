@@ -612,6 +612,7 @@ class BootstrapScreen(
     var shareReplay: ((Path) -> Unit)? = null
     var shareCamSidecar: ((Path) -> Unit)? = null
     internal val benchmark = BenchmarkController(this)
+    internal val modals by lazy { TopModalOverlayStack(this) }
 
     internal fun watchCurrentMatchReplay() {
         val active = inGameScreen.session ?: return
@@ -652,8 +653,9 @@ class BootstrapScreen(
     override fun render() {
         if (!presentationReady || disposed) return
         textFocus.applyDisplay()
-        textFocus.tick(Gdx.graphics.deltaTime)
         imports.poll()
+        modals.sync()
+        textFocus.tick(Gdx.graphics.deltaTime)
         packSettings.pollContent(clientEvidence)
         offline.observe()
         initialReplay?.let {
@@ -704,18 +706,13 @@ class BootstrapScreen(
                 Gdx.gl20 = raw20
             }
         } else drawFrame(false)
-        saveControls.draw()
-        replayControls.draw()
-        imports.draw()
         benchmark.afterFrame()
-        benchmark.overlay.draw()
-        encyclopedia.draw()
-        safeRecovery.draw()
+        modals.draw()
         launchCoordinator.loadingDrawn = launchCoordinator.loading
         evidenceAndAutomation.recordPostFrameEvidence(System.nanoTime())
     }
 
-    private fun drawFrame(profilingMatchFrame: Boolean) {
+    private fun drawFrame(profilingMatchFrame: Boolean) = ConstructivistChrome.frame(currentUiTheme) {
         val hudPrepStart = if (profilingMatchFrame) System.nanoTime() else 0L
         updateHud()
         if (profilingMatchFrame) hotspotProfiler.addClientStageNanos(HotspotStage.RENDER_HUD, System.nanoTime() - hudPrepStart)

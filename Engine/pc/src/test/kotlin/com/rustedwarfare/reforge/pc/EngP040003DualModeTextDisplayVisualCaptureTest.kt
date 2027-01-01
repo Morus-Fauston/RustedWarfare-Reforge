@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.PixmapIO
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
+import com.rustedwarfare.reforge.client.audio.ClientUiSoundCue
 import com.rustedwarfare.reforge.client.audio.PlaybackSound
 import com.rustedwarfare.reforge.client.audio.PlaybackSoundFactory
 import com.rustedwarfare.reforge.client.diagnostics.ClientEvidence
@@ -34,6 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.assertSame
 
 /**
  * Real-OpenGL visual verification & raw PNG capture for `ENG-P040-003`:
@@ -185,9 +187,12 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                     text world clear *
                     button world set defend @p1_hq "[b]部署守卫[/]" hotkey=G
                     button screen set wave top_right "[b]请求增援[/]" cooldown=12s hotkey=K
-                    button screen set route top_right "查看路线" hotkey=J
+                    button screen set route top_right "查看路线"
+                    objective set beacon active "守住前线基地"
+                    text screen set orders top_center "运载机将在南岸着陆"
                     button screen set extract top_right "撤离" enabled=false disabled_hint="等待运输机"
                 }
+                on button route { button clear * }
                 on button wave (clicker) {
                     world select allow outpost label="前哨站"
                     sfx play assets/sounds/ready.ogg
@@ -211,10 +216,12 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
     fun realGlDualModeTextDisplayRichTextNotchAvoidanceAndCjkPrewarmCapture() = capture(false)
 
     @Test
-    fun campaignControlsAcrossZoomAndWorldAccess() = capture(true)
+    fun campaignControlsAcrossZoomAndWorldAccess() {
+        for (theme in BuiltInUiThemeId.entries) capture(true, theme)
+    }
 
-    private fun capture(campaign: Boolean) {
-        val captureDir = if (campaign) System.getenv("RWRE_CAMPAIGN_CAPTURES")?.let { Path.of(it) } else (System.getProperty("eng.p040.003.capture.dir") ?: System.getenv("ENG_P040_003_CAPTURE_DIR"))
+    private fun capture(campaign: Boolean, theme: BuiltInUiThemeId = BuiltInUiThemeId.DARK) {
+        val captureDir = if (campaign) System.getenv("RWRE_CAMPAIGN_CAPTURES")?.let { Files.createDirectories(Path.of(it)) } else (System.getProperty("eng.p040.003.capture.dir") ?: System.getenv("ENG_P040_003_CAPTURE_DIR"))
             ?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         val winW = 1280
         val winH = 720
@@ -243,7 +250,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
             settingsStore.update {
                 it.copy(
                     language = UiLanguage.ZH,
-                    themeId = BuiltInUiThemeId.DARK,
+                    themeId = theme,
                     enabledResourcePacks = if (hasOriginal) {
                         listOf(VisualAssetSource.ORIGINAL.resourcePackId, UserSettings.BASE_RESOURCE_PACK_ID)
                     } else listOf(UserSettings.BASE_RESOURCE_PACK_ID),
@@ -298,6 +305,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                 Lwjgl3Application(
                     object : ApplicationAdapter() {
                         private var launchStep = 0
+                        private var clicks = 0
                         private var phase = 0
                         private var wait = 0
                         private val deadline = System.nanoTime() + 45_000_000_000L
@@ -306,7 +314,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                             try {
                                 bootstrap.create()
                                 bootstrap.setLanguage(UiLanguage.ZH, persist = false)
-                                bootstrap.setBuiltInTheme(BuiltInUiThemeId.DARK, persist = false)
+                                bootstrap.setBuiltInTheme(theme, persist = false)
                                 bootstrap.resize(Gdx.graphics.width, Gdx.graphics.height)
                             } catch (t: Throwable) {
                                 failure.compareAndSet(null, t)
@@ -371,7 +379,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                     val buttons = screen.renderPipeline.campaignButtons
                                     fun captureButtons(name: String, unlocked: Boolean, collapsed: Boolean) {
                                         captureDir?.let {
-                                            saveFramebufferPng(it.resolve("$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
+                                            saveFramebufferPng(it.resolve("${theme.code}-$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
                                             manifestLines += "$name | $visualSummary | ${Gdx.gl.glGetString(GL20.GL_RENDERER)} | ${buttons.bounds}"
                                             Files.writeString(it.resolve("manifest.txt"), manifestLines.joinToString("\n"))
                                         }
@@ -391,6 +399,38 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                         }
                                         1 -> {
                                             captureButtons("01-ready", false, false)
+                                            assertEquals(theme, bootstrap.currentBuiltInThemeId)
+                                            val old = buttons.bounds.getValue("route")
+                                            val x = old.x + old.width / 2
+                                            val y = old.y + old.height / 2
+                                            val view = bootstrap.viewport
+                                            val sx = (view.screenX + x * view.screenWidth / bootstrap.battlefieldWidth).toInt()
+                                            val sy = Gdx.graphics.height - 1 - (view.screenY + y * view.screenHeight / bootstrap.battlefieldHeight).toInt()
+                                            Gdx.input.inputProcessor.mouseMoved(sx, sy)
+                                            bootstrap.render()
+                                            assertSame(old, buttons.bounds.getValue("route"))
+                                            assertEquals("route", buttons.hovered)
+                                            captureButtons("01-hover", false, false)
+                                            val input = Gdx.input.inputProcessor
+                                            assertTrue(input.touchDown(sx, sy, 0, Input.Buttons.LEFT))
+                                            assertEquals(Input.Buttons.LEFT, screen.mapInput.ownerButton)
+                                            val modal = bootstrap.imports.modal
+                                            val answer = java.util.concurrent.CompletableFuture.supplyAsync {
+                                                modal.awaitImport(emptyList())
+                                            }
+                                            while (!modal.active) {
+                                                check(System.nanoTime() < deadline)
+                                                bootstrap.render()
+                                            }
+                                            assertTrue(input.touchUp(sx, sy, 0, Input.Buttons.LEFT))
+                                            assertTrue(input.keyDown(Input.Keys.ESCAPE))
+                                            input.keyUp(Input.Keys.ESCAPE)
+                                            assertFalse(answer.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                                            assertEquals(null, screen.mapInput.ownerButton)
+                                            assertEquals(null, screen.mapInput.ownerPointer)
+                                            assertEquals(null, session.observation.buttons.single { it.id == "route" }.lastClickStep)
+                                            input.mouseMoved(0, 0)
+                                            clicks = bootstrap.uiAudio.playCountForTest(ClientUiSoundCue.UI_CLICK)
                                             assertTrue(screen.mapInput.keyDown(Input.Keys.K))
                                             screen.mapInput.keyUp(Input.Keys.K)
                                             // Let the normal presentation loop drain the click tick's audio.
@@ -399,6 +439,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                         }
                                         2 -> {
                                             captureButtons("02-cooldown", true, false)
+                                            assertEquals(clicks + 1, bootstrap.uiAudio.playCountForTest(ClientUiSoundCue.UI_CLICK))
                                             assertTrue(session.observation.buttons.single { it.id == "wave" }.cooldownUntilStep > session.nextStep)
                                             session.submitSandboxCommand("/camera locate main 410 320 zoom=0.6")
                                             session.tick()
@@ -406,12 +447,27 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                         3 -> {
                                             captureButtons("03-far", true, true)
                                             assertEquals(1, mapSampleRequests)
+                                            // A one-shot action vanishes before the next paint. Sound must
+                                            // follow acceptance, not be inferred from the next observation.
+                                            val previous = bootstrap.uiAudio.playCountForTest(ClientUiSoundCue.UI_CLICK)
+                                            val target = buttons.bounds.getValue("route")
+                                            val view = bootstrap.viewport
+                                            val sx = (view.screenX + (target.x + target.width / 2) * view.screenWidth /
+                                                bootstrap.battlefieldWidth).toInt()
+                                            val sy = Gdx.graphics.height - 1 - (view.screenY + (target.y + target.height / 2) *
+                                                view.screenHeight / bootstrap.battlefieldHeight).toInt()
+                                            val input = Gdx.input.inputProcessor
+                                            input.touchDown(sx, sy, 0, Input.Buttons.LEFT)
+                                            input.touchUp(sx, sy, 0, Input.Buttons.LEFT)
+                                            assertEquals(previous + 1, bootstrap.uiAudio.playCountForTest(ClientUiSoundCue.UI_CLICK))
+                                            session.tick()
+                                            assertTrue(session.observation.buttons.isEmpty())
                                             val boss = session.observation.units.first { it.ownerPlayerId == "p1" }.unitId
                                             for (line in listOf(
                                                 "button clear *",
                                                 "damage $boss 400",
                                                 "button world set defend $boss \"[b]部署守卫[r]\" hotkey=G",
-                                                "text unit set post $boss \"[#57EBFF][b]前线基地[r] · 坚守阵地\"",
+                                                "text unit set post $boss \"[b]前线基地[r] · 坚守阵地\"",
                                                 "marker unit set watch $boss arrow minimap=icon offscreen=true",
                                                 "marker area set box @gate rect color=#50EFFF minimap=pulse pulse=true visibility=always",
                                                 "marker area set ring @relay circle color=#FFD246 minimap=pulse pulse=true visibility=always",
@@ -425,7 +481,7 @@ class EngP040003DualModeTextDisplayVisualCaptureTest {
                                             val marks = screen.renderPipeline.tacticalDisplays
                                             val name = listOf("04-perimeters", "05-overhead", "06-bearing")[phase - 5]
                                             captureDir?.let {
-                                                saveFramebufferPng(it.resolve("$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
+                                                saveFramebufferPng(it.resolve("${theme.code}-$name.png"), Gdx.graphics.backBufferWidth, Gdx.graphics.backBufferHeight)
                                                 manifestLines += "$name | $visualSummary | ${Gdx.gl.glGetString(GL20.GL_RENDERER)} | " +
                                                     "${marks.layers} ${buttons.bounds} ${marks.bearings}"
                                                 Files.writeString(it.resolve("manifest.txt"), manifestLines.joinToString("\n"))

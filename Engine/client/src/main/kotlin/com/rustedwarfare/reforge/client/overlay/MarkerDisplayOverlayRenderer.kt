@@ -1,6 +1,5 @@
 package com.rustedwarfare.reforge.client.overlay
 
-import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.TextureRegion
@@ -150,12 +149,17 @@ internal class MarkerDisplayOverlayRenderer {
         if (!safe.contains(rect) || hud.any { it.overlaps(rect) } || banner?.overlaps(rect) == true) return
         layers["text:${m.id}"] = rect
         cursors[id] = stack.next(rect)
-        batch.setColor(.035f, .09f, .12f, .93f * alpha)
+        val colors = com.rustedwarfare.reforge.client.ConstructivistChrome.theme.colors
+        val previous = batch.packedColor
+        val face = colors.solid
+        batch.setColor(face.r, face.g, face.b, face.a * alpha)
         batch.draw(pixel, left, rect.y, width, rect.height)
-        batch.setColor(.2f, .85f, .97f, alpha)
+        val edge = colors.rust
+        batch.setColor(edge.r, edge.g, edge.b, edge.a * alpha)
         batch.draw(pixel, left, rect.y, 3f, rect.height)
-        batch.color = Color.WHITE
-        RichTextRenderer.drawBlock(batch, layout, body, bold, left + 13f, rect.y + rect.height - 8f, Color.WHITE,
-            alpha, scale, centerLines = true, blockWidth = (width - 26f).coerceAtLeast(1f))
+        batch.packedColor = previous
+        RichTextRenderer.drawBlock(batch, layout, body, bold, left + 13f, rect.y + rect.height - 8f, colors.text,
+            alpha, scale, centerLines = true, blockWidth = (width - 26f).coerceAtLeast(1f),
+            shadow = layout.lines.any { line -> line.spans.any { it.colorRgb != null } })
     }
 }

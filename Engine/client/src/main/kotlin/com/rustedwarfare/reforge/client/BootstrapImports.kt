@@ -2,9 +2,7 @@ package com.rustedwarfare.reforge.client
 import com.rustedwarfare.reforge.client.BootstrapScreen.ExternalDocument
 
 import com.badlogic.gdx.Gdx
-import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
-import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.client.assets.*
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -93,26 +91,24 @@ internal class BootstrapImports(
         val text = UiStrings.get("import.$notice")
         val font = screen.themeController.fontSet?.body ?: screen.hostPort.fallbackFont()
         val width = screen.viewport.worldWidth
+        val colors = screen.currentUiTheme.colors
         val w = minOf(width * .9f, GlyphLayout(font, text).width + 48f)
-        val layout = GlyphLayout(font, text, Color.WHITE, w - 32f, Align.center, true)
+        val layout = GlyphLayout(font, text, colors.text, w - 32f, Align.center, true)
         val footer = screen.mapPickerScreen.takeIf { it.isVisible }?.noticeY(w)
         val h = layout.height + if (footer == null) 32f else 12f
         val x = (width - w) / 2f
         val y = ((footer ?: (screen.viewport.worldHeight / 2f)) - h / 2f)
         screen.viewport.apply()
-        screen.shapes.apply {
-            projectionMatrix = screen.viewport.camera.combined
-            begin(ShapeRenderer.ShapeType.Filled)
-            setColor(.08f, .13f, .15f, 1f)
-            rect(x, y, w, h)
-            if (notice in listOf("failed", "duplicate", "storage")) setColor(1f, .43f, .22f, 1f)
-            else setColor(.32f, .85f, .65f, 1f)
-            rect(x, y, 4f, h)
-            end()
-        }
         screen.batch.apply {
             projectionMatrix = screen.viewport.camera.combined
             begin()
+            val white = screen.skin.getRegion("white")
+            ConstructivistChrome.fill(this, white, x, y, w, h, colors.solid)
+            val edge = when (notice) {
+                "failed", "duplicate", "storage" -> colors.foe
+                else -> colors.rust
+            }
+            ConstructivistChrome.fill(this, white, x, y, 4f, h, edge)
             font.draw(this, layout, x + 16f, y + (h + layout.height) / 2f)
             end()
         }

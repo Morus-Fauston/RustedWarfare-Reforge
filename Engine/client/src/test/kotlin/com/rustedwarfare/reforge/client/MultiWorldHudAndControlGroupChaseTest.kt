@@ -274,6 +274,15 @@ class MultiWorldHudAndControlGroupChaseTest {
                     input.touchUp(x, y, pointer, Input.Buttons.LEFT)
                     session.tick()
                 }
+                // The pooled slot now belongs to a different button. Neither identity nor
+                // compact state on the earlier pointer-down can follow the slot.
+                draw(true)
+                input.touchDown(x, y, pointer, Input.Buttons.LEFT)
+                input.campaign.beginFrame(session)
+                input.campaign.place("replacement", Rectangle(x - 45f, y - 22f, 90f, 44f), true)
+                input.touchUp(x, y, pointer, Input.Buttons.LEFT)
+                assertFalse(input.campaign.expanded("replacement"))
+                assertFalse(input.campaign.expanded("call"))
                 draw(true)
                 tap()
                 assertNull(clicked())

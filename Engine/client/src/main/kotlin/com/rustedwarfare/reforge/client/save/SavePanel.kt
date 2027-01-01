@@ -7,6 +7,7 @@ import com.badlogic.gdx.math.Rectangle
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.utils.Align
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.ConstructivistChrome
 import com.rustedwarfare.reforge.client.assets.UiLanguage
 import com.rustedwarfare.reforge.client.assets.UiStrings
 import com.rustedwarfare.reforge.client.input.KeyBindAction
@@ -40,7 +41,6 @@ internal class SavePanel(private val screen: BootstrapScreen) {
         if (w <= 0f) return
         val align = if (center) Align.center else Align.left
         glyph.setText(font, label.replace('\n', ' '), 0, label.length, color, w, align, false, "...")
-        batch.color = Color.WHITE
         font.draw(batch, glyph, x, y + glyph.height * .5f)
     }
 
@@ -59,6 +59,11 @@ internal class SavePanel(private val screen: BootstrapScreen) {
             else -> colors.text
         }
         fill(x, y, w, h, bg)
+        val edge = if (danger) theme.outGame.dangerBorder else colors.line
+        fill(x, y, w, 1f, edge)
+        fill(x, y + h - 1, w, 1f, edge)
+        fill(x, y, 1f, h, edge)
+        fill(x + w - 1, y, 1f, h, edge)
         text(label, x + 3, y + h / 2, w - 6, key, fg, true)
         if (target != null) targets[target] = Rectangle(x, y, w, h)
     }
@@ -102,6 +107,7 @@ internal class SavePanel(private val screen: BootstrapScreen) {
     private fun drawMenu(menu: SlotMenu, x: Float, top: Float, w: Float, h: Float) {
         fill(x - 1f, top - h - 1f, w + 2, h + 2, colors.popupBorder)
         fill(x, top - h, w, h, colors.solid)
+        ConstructivistChrome.ruler(batch, screen.skin.getRegion("white"), x, top, w, theme)
         val heading = if (menu.writing) "save.write" else "save.lobby"
         text(UiStrings.get(heading), x + 17f, top - 27f, w - 128f, fonts?.sectionTitle ?: body, colors.boneHi)
         button(SlotTarget(SlotAction.CLOSE), UiStrings.get("save.back"), x + w - 96f, top - 44f, 84f, 34f)

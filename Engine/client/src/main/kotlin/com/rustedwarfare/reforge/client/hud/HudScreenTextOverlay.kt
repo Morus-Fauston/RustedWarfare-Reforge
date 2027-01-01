@@ -121,11 +121,12 @@ internal class HudScreenTextOverlay {
                 ObjectiveStatus.FAILED -> "[x] "
             }
             val baseSpans = if (obj.spans.isNotEmpty()) obj.spans else RichTextParser.parseLenient(obj.text)
-            val badgeRgb = when (obj.status) {
-                ObjectiveStatus.ACTIVE -> 0xF2B84B
-                ObjectiveStatus.COMPLETED -> 0x5CE08A
-                ObjectiveStatus.FAILED -> 0xE85A5A
-            }
+            val tokens = com.rustedwarfare.reforge.client.ConstructivistChrome.theme
+            val badgeRgb = Color.rgb888(when (obj.status) {
+                ObjectiveStatus.ACTIVE -> tokens.colors.boneHi
+                ObjectiveStatus.COMPLETED -> tokens.outGame.ally
+                ObjectiveStatus.FAILED -> tokens.outGame.dangerFg
+            })
             val combinedSpans = ArrayList<StyledTextSpan>(baseSpans.size + 1).apply {
                 add(StyledTextSpan(prefix, colorRgb = badgeRgb, bold = true, italic = false))
                 addAll(baseSpans)
@@ -216,8 +217,7 @@ internal class HudScreenTextOverlay {
         val origColor = batch.packedColor
         for (slot in placed) {
             val r = slot.rect
-            // Dark constructivist steel card + left semantic accent bar + hairline border
-            colorScratch.set(0.06f, 0.09f, 0.13f, 0.82f * parentAlpha)
+            colorScratch.set(theme.colors.solid).mul(1f, 1f, 1f, parentAlpha)
             batch.color = colorScratch
             batch.draw(white, r.x, r.y, r.width, r.height)
 
@@ -235,7 +235,7 @@ internal class HudScreenTextOverlay {
             batch.color = colorScratch
             batch.draw(white, r.x, r.y, ACCENT_W, r.height)
 
-            colorScratch.set(0.32f, 0.44f, 0.56f, 0.58f * parentAlpha)
+            colorScratch.set(theme.colors.line).mul(1f, 1f, 1f, parentAlpha)
             batch.color = colorScratch
             batch.draw(white, r.x, r.y + r.height - 1f, r.width, 1f)
             batch.draw(white, r.x, r.y, r.width, 1f)
@@ -248,7 +248,7 @@ internal class HudScreenTextOverlay {
                     1f,
                 )
             } else {
-                defaultColorScratch.set(0.94f, 0.96f, 0.99f, 1f)
+                defaultColorScratch.set(theme.colors.text)
             }
             RichTextRenderer.drawBlock(
                 batch = batch,
@@ -262,7 +262,7 @@ internal class HudScreenTextOverlay {
                 scale = 1f,
                 centerLines = slot.centerLines,
                 blockWidth = r.width - ACCENT_W - PAD_X * 2f,
-                shadow = true,
+                shadow = slot.layout.lines.any { line -> line.spans.any { it.colorRgb != null } } && !slot.isObjective,
             )
         }
         batch.packedColor = origColor

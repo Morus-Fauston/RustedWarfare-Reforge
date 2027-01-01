@@ -9,6 +9,8 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.ui.Skin
 import com.rustedwarfare.reforge.client.BootstrapScreen
+import com.rustedwarfare.reforge.client.ConstructivistChrome
+import com.rustedwarfare.reforge.client.RowScrollRail
 import com.rustedwarfare.reforge.client.ReforgeVersion
 import com.rustedwarfare.reforge.client.assets.*
 import com.rustedwarfare.reforge.client.audio.UiSoundSink
@@ -37,6 +39,7 @@ internal class AboutSettingsPanel(
     private val bold get() = fonts()?.title ?: body
     private val small get() = fonts()?.small ?: body
     private val glyph = GlyphLayout()
+    private val savedFont = Color()
     private var feedback = ""
     private var until = 0L
     private val head get() = height
@@ -51,6 +54,10 @@ internal class AboutSettingsPanel(
         private set
     private var musicOffset = 0
     private var hover = -1
+    private val origin = com.badlogic.gdx.math.Vector2()
+    private val licenses = RowScrollRail()
+    private val music = RowScrollRail()
+    private val document = RowScrollRail()
 
     private fun label(key: String) = UiStrings.get("about.$key")
     private fun feedback(success: Boolean) {
@@ -98,7 +105,15 @@ internal class AboutSettingsPanel(
     }
 
     init {
-        addListener(ScrollInput({ y, rows -> shift(rows, y >= middle) }, { y ->
+        addListener(ScrollInput({ px, py ->
+            // Non-transforming parent groups translate children only while painting.
+            localToStageCoordinates(origin.setZero())
+            when {
+                licenses.begin(px + origin.x, py + origin.y) -> { v -> offset = licenses.index(v + origin.y) }
+                music.begin(px + origin.x, py + origin.y) -> { v -> musicOffset = music.index(v + origin.y) }
+                else -> null
+            }
+        }, { y, rows -> shift(rows, y >= middle) }, { y ->
             val index = rowAt(y)
             if (index >= 0) showDocument("settings.about.thirdParty", index.toString())
         }) { y -> hover = rowAt(y) })
@@ -110,7 +125,7 @@ internal class AboutSettingsPanel(
     private fun text(batch: Batch, value: String, left: Float, center: Float, w: Float,
                      font: BitmapFont = body, ink: Color = colors.text, align: Float = 0f) {
         if (w < 24f) return
-        val saved = font.color.cpy()
+        val saved = savedFont.set(font.color)
         font.color = ink
         glyph.setText(font, OutGameDraw.ellipsizeMiddle(font, value, w, glyph))
         font.draw(batch, glyph, left + (w - glyph.width) * align, center + glyph.height / 2)
@@ -120,14 +135,7 @@ internal class AboutSettingsPanel(
     private fun card(batch: Batch, top: Float, bottom: Float) {
         fill(batch, x, y + bottom, width, top - bottom, colors.well)
         OutGameDraw.strokeRect(batch, white, x, y + bottom, width, top - bottom, 1f, colors.line, 1f)
-        fill(batch, x, y + top - 40f, 4f, 40f, colors.rust)
-    }
-
-    private fun scrollBar(batch: Batch, left: Float, top: Float, h: Float, count: Int, rows: Int, first: Int) {
-        if (count <= rows) return
-        val thumb = (h * rows / count).coerceAtLeast(10f)
-        fill(batch, left, top - h, 3f, h, colors.line)
-        fill(batch, left, top - thumb - (h - thumb) * first / (count - rows), 3f, thumb, colors.rust)
+        ConstructivistChrome.ruler(batch, white, x, y + top, width, theme.currentTheme())
     }
 
     override fun draw(batch: Batch, parentAlpha: Float) {
@@ -147,7 +155,7 @@ internal class AboutSettingsPanel(
         lines.drop(musicOffset).take(musicRows).forEachIndexed { i, line ->
             text(batch, line, left + 82f, y + head - 76f - i * 22f, inner - 96f)
         }
-        scrollBar(batch, x + width - 9f, y + head - 65f, musicRows * 22f, lines.size, musicRows, musicOffset)
+        music.draw(batch, white, theme.currentTheme(), x + width - 9f, y + head - 65f, musicRows * 22f, lines.size, musicRows, musicOffset)
 
         card(batch, middle, foot + 10f)
         val entries = catalog.entries
@@ -165,7 +173,7 @@ internal class AboutSettingsPanel(
             text(batch, item.version, left + version, cy, inner * .19f, small, c.dim)
             text(batch, item.spdx, left + inner * .70f, cy, inner * .30f - 4f, small, c.value, 1f)
         }
-        scrollBar(batch, x + width - 9f, y + listTop, capacity * rowHeight, entries.size, capacity, offset)
+        licenses.draw(batch, white, theme.currentTheme(), x + width - 9f, y + listTop, capacity * rowHeight, entries.size, capacity, offset)
 
         card(batch, foot, 0f)
         val room = width - copy.width - (if (mobile) 0f else 134f) - 36f
@@ -189,7 +197,9 @@ internal class AboutSettingsPanel(
             private set
 
         init {
-            addListener(ScrollInput({ _, delta ->
+            addListener(ScrollInput({ px, py ->
+                if (document.begin(px, py)) { v -> offset = document.index(v) } else null
+            }, { _, delta ->
                 offset = (offset + delta).coerceIn(0, (lines.size - count).coerceAtLeast(0))
             }, {}, {}))
         }
@@ -227,7 +237,7 @@ internal class AboutSettingsPanel(
                 val line = lines.getOrNull(offset + i) ?: break
                 text(batch, line, left + 20f, top - 68f - i * 21f, w - 44f)
             }
-            scrollBar(batch, left + w - 12f, top - 56f, count * 21f, lines.size, count, offset)
+            document.draw(batch, white, theme.currentTheme(), left + w - 12f, top - 56f, count * 21f, lines.size, count, offset)
             text(batch, "${offset + 1}–${minOf(lines.size, offset + count)} / ${lines.size}",
                 left + 20f, top - h + 28f, w - 148f, small, colors.dim)
             batch.packedColor = saved
@@ -235,10 +245,12 @@ internal class AboutSettingsPanel(
     }
 
     private class ScrollInput(
+        val track: (Float, Float) -> ((Float) -> Unit)?,
         val shift: (Float, Int) -> Unit, val select: (Float) -> Unit, val hover: (Float) -> Unit,
     ) : InputListener() {
         private var anchor = 0f
         private var moved = 0
+        private var drag: ((Float) -> Unit)? = null
         override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
             event.stage.scrollFocus = event.listenerActor
             hover(y)
@@ -253,16 +265,20 @@ internal class AboutSettingsPanel(
             return true
         }
         override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+            drag = track(x, y)
+            drag?.invoke(y)
             anchor = y
             moved = 0
             return true
         }
         override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+            drag?.let { it(y); return }
             val rows = ((y - anchor) / 24f).roundToInt()
             shift(anchor, rows - moved)
             moved = rows
         }
         override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+            if (drag != null) { drag = null; return }
             if (!event.isTouchFocusCancel && abs(y - anchor) < 8f && moved == 0) select(y)
         }
     }
