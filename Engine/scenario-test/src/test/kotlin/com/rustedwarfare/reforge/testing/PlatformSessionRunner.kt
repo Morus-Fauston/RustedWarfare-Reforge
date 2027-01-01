@@ -170,7 +170,7 @@ object PlatformSessionRunner {
                             val parsed = parseOpenUnitActionIntent(
                                 intent = intent,
                                 isTestScene = "testScene" in document,
-                                liveGroundTargeted = session.actionMenu.isGroundTargetedUnitAction(
+                                liveGroundTargeted = session.isGroundTargetedUnitAction(
                                     (intent["actionName"] as? JsonPrimitive)?.content,
                                 ),
                             )

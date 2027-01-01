@@ -898,6 +898,7 @@
       "com.rustedwarfare.reforge.pc.ThreeFormatInputEvidenceTest": 0.187,
       "com.rustedwarfare.reforge.pc.ThreeFormatProductionEvidenceTest": 1.085,
       "com.rustedwarfare.reforge.pc.TypedObservationEvidenceTest": 0.556,
+      "com.rustedwarfare.reforge.pc.UiFontAtlasTest": 18.209,
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaPreviewTest": 3.619,
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest": 11.17,
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest": 30.237,

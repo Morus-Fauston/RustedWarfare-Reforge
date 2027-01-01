@@ -20,7 +20,7 @@ import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.render.*
 
-class SandboxSession(
+class SandboxSession internal constructor(
     scenario: Scenario,
     private val evidence: ClientEvidence = ClientEvidence.NONE,
     val options: SandboxOptions = SandboxOptions(),
@@ -33,12 +33,12 @@ class SandboxSession(
     restoredView: com.rustedwarfare.reforge.client.save.SavedView? = null,
     recording: RecordingPlan? = null,
     private val playback: ReplayDriver? = null,
-) : MatchViewSnapshot, AutoCloseable {
+) : LiveSessionView, AutoCloseable {
     constructor(
         scenario: Scenario,
         evidence: ClientEvidence,
         options: SandboxOptions,
-        clockMillis: () -> Long,
+        clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     ) : this(scenario, evidence, options, clockMillis, 1L)
 
     internal val replayController: ReplayPlaybackController? = playback?.let { ReplayPlaybackController(it) }
@@ -267,7 +267,7 @@ class SandboxSession(
         return true
     }
 
-    override val actionMenu: ActionMenuView
+    internal val currentMenu: ActionMenuView
         get() {
             if (!isOpen) return ActionMenuView()
             val curFrame = frame
@@ -400,7 +400,7 @@ class SandboxSession(
     override val groupCountsRevision: Long get() = selectionController.groupCountsRevision
     override val hasAliveBuilder: Boolean
         get() = isOpen && !isAllAiSpectator && BlueprintPlanningModel.hasAliveBuilder(observation, localPlayerId, scenario.unitDefinitions)
-    override val globalConstructionActions: List<ConstructionActionView>
+    internal val availableConstruction: List<ConstructionActionView>
         get() = if (!isOpen || isAllAiSpectator) emptyList() else BlueprintPlanningModel.globalBuildCatalog(
             observation = observation,
             localPlayerId = localPlayerId,

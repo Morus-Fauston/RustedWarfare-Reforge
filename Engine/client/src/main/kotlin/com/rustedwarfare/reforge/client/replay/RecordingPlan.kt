@@ -5,7 +5,7 @@ import com.rustedwarfare.reforge.client.save.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.replay.*
 
-class RecordingPlan internal constructor(
+internal class RecordingPlan(
     private val identity: ReplayIdentity,
     private val launch: SkirmishLaunchConfig?,
     private val interval: Int = ReplayRecorder.DEFAULT_INTERVAL,

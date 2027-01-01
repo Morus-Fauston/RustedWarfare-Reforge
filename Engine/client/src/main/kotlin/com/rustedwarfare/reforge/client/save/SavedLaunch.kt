@@ -137,7 +137,7 @@ internal fun CheckpointReader.readLaunch(maps: Map<String, MapPickerEntry>): Ski
     )
 }
 
-class SavedView internal constructor(
+internal class SavedView(
     internal val camera: MapCamera,
     internal val groups: List<List<String>>,
     internal val actionNumber: Long,

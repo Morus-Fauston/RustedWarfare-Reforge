@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.PixmapPacker
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeBitmapFontData
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
+import com.badlogic.gdx.graphics.g2d.freetype.FreeType
 import kotlin.math.roundToInt
 import com.rustedwarfare.reforge.client.*
 
@@ -16,6 +17,92 @@ internal class CheckedFontHandle(name: String, private val bytes: ByteArray) : F
     override fun length() = bytes.size.toLong()
     override fun map(): java.nio.ByteBuffer = throw com.badlogic.gdx.utils.GdxRuntimeException("In-memory font")
     override fun map(mode: java.nio.channels.FileChannel.MapMode): java.nio.ByteBuffer = map()
+}
+
+// The packer releases only unuploaded pixmaps in libGDX 1.13.1. Its uploaded pages
+// own their pixmaps through Texture.dispose(), even after incremental page growth.
+private class FontPages(size: Int, private val atlas: FontAtlasState) : PixmapPacker(size, size, Pixmap.Format.RGBA8888, 1, false) {
+    private var closed = false
+
+    override fun dispose() {
+        if (closed) return
+        closed = true
+        try {
+            for (page in pages) {
+                val texture = page.texture ?: continue
+                atlas.release(texture)
+            }
+        } finally {
+            super.dispose()
+        }
+    }
+}
+
+private class FontAtlasState {
+    var pageRevision = 0L
+    private val released = java.util.IdentityHashMap<Texture, Boolean>()
+
+    fun release(texture: Texture) {
+        if (released.put(texture, true) == null) texture.dispose()
+    }
+}
+
+private class AtlasData(
+    val preferred: FontFace?,
+    val fallback: FontFace,
+    private val atlas: FontAtlasState,
+) : FreeTypeBitmapFontData() {
+    override fun getGlyph(ch: Char): BitmapFont.Glyph? {
+        val before = regions?.size ?: 0
+        val glyph = super.getGlyph(ch)
+        if ((regions?.size ?: 0) > before) atlas.pageRevision++
+        return glyph
+    }
+}
+
+// Both warm-up and incremental misses pass through createGlyph. Use the same
+// baseline, packer, region array and dirty flag for glyphs from either face.
+private class FontFace(handle: FileHandle) : FreeTypeFontGenerator(handle) {
+    override fun createGlyph(
+        ch: Char,
+        data: FreeTypeBitmapFontData,
+        parameter: FreeTypeFontParameter,
+        stroker: FreeType.Stroker?,
+        baseline: Float,
+        packer: PixmapPacker,
+    ): BitmapFont.Glyph? {
+        val atlas = data as AtlasData
+        val preferred = atlas.preferred
+        if (preferred != null && preferred.hasGlyph(ch.code)) {
+            preferred.bake(ch, data, parameter, stroker, baseline, packer)?.let { return it }
+        }
+        val glyph = super.createGlyph(ch, data, parameter, stroker, baseline, packer)
+        val fallback = atlas.fallback
+        if (glyph != null || fallback === this || !fallback.hasGlyph(ch.code)) return glyph
+        return fallback.bake(ch, data, parameter, stroker, baseline, packer)
+    }
+
+    private fun bake(
+        ch: Char,
+        data: FreeTypeBitmapFontData,
+        parameter: FreeTypeFontParameter,
+        stroker: FreeType.Stroker?,
+        baseline: Float,
+        packer: PixmapPacker,
+    ): BitmapFont.Glyph? {
+        // The shared face may last have served a different size. This public
+        // libGDX method selects the requested pixel size before reading metrics.
+        try {
+            scaleForPixelHeight(parameter.size)
+        } catch (_: ArithmeticException) {
+            // Some external faces have zero height at a particular pixel size.
+            return null
+        } catch (_: com.badlogic.gdx.utils.GdxRuntimeException) {
+            // A fixed-size face need not support every UI scale.
+            return null
+        }
+        return super.createGlyph(ch, data, parameter, stroker, baseline, packer)
+    }
 }
 
 /**
@@ -59,12 +146,14 @@ internal class UiFontSet private constructor(
     val smallMono: BitmapFont,
     /** Stat "/max" and capacity caption mono (11 ref) */
     val captionMono: BitmapFont,
+    private val atlas: FontAtlasState,
+    val hasCompanion: Boolean,
     private val generators: List<FreeTypeFontGenerator>,
 ) : AutoCloseable {
 
+    val atlasPageRevision: Long get() = atlas.pageRevision
     var closed = false
         private set
-    val hasCompanion: Boolean get() = generators.size > 3
 
     /** All owned fonts for bulk cleanup or diagnostic inspection. */
     val allFonts: List<BitmapFont> = listOf(
@@ -103,7 +192,7 @@ internal class UiFontSet private constructor(
             }
         }
 
-        private fun companionGenerator(): FreeTypeFontGenerator? {
+        private fun companionGenerator(): FontFace? {
             val path = UiStrings.activePack?.font ?: return null
             return runCatching {
                 val bytes = ExternalLanguagePackLoader.fontBytes(path)
@@ -118,36 +207,11 @@ internal class UiFontSet private constructor(
                 } finally {
                     probe.dispose()
                 }
-                FreeTypeFontGenerator(handle)
+                FontFace(handle)
             }.onFailure { Gdx.app?.error("ui-font", "Cannot open language font, using built-in fonts", it) }.getOrNull()
         }
 
-        // Seed one shared atlas with community glyphs, then let the regular incremental
-        // generator supply missing letters, built-in fallback text and future content names.
-        private fun layeredFont(
-            base: FreeTypeFontGenerator,
-            extra: FreeTypeFontGenerator,
-            param: FreeTypeFontGenerator.FreeTypeFontParameter,
-            letters: String,
-        ): BitmapFont {
-            val chars = param.characters
-            val packer = PixmapPacker(1024, 1024, Pixmap.Format.RGBA8888, 1, false)
-            val data = FreeTypeBitmapFontData()
-            return try {
-                param.packer = packer
-                param.incremental = false
-                param.characters = letters
-                extra.generateData(param, data)
-                param.incremental = true
-                param.characters = chars
-                base.generateFont(param, data).also { it.setOwnsTexture(true) }
-            } catch (failure: Throwable) {
-                data.regions?.forEach { it.texture.dispose() }
-                packer.dispose()
-                throw failure
-            }
-        }
-
+        private const val PAGE_SIZE = 2048
         const val REGULAR_FONT_PATH: String = "fonts/NotoSansSC-Regular.otf"
         const val BOLD_FONT_PATH: String = "fonts/NotoSansSC-Bold.otf"
         const val MONO_FONT_PATH: String = "fonts/JetBrainsMono-Regular.ttf"
@@ -177,17 +241,21 @@ internal class UiFontSet private constructor(
             regularPath: String = REGULAR_FONT_PATH,
             boldPath: String = BOLD_FONT_PATH,
             monoPath: String = MONO_FONT_PATH,
+            pageSize: Int = PAGE_SIZE,
         ): UiFontSet {
+            FreeTypeFontGenerator.setMaxTextureSize(PAGE_SIZE)
+            val atlas = FontAtlasState()
             val safeScale = scale.coerceAtLeast(0.5f)
-            val regularGen = FreeTypeFontGenerator(fileResolver(regularPath))
+            val regularHandle = fileResolver(regularPath)
+            val regularGen = FontFace(regularHandle)
             val boldGen = try {
-                FreeTypeFontGenerator(fileResolver(boldPath))
+                FontFace(fileResolver(boldPath))
             } catch (e: Throwable) {
                 regularGen.dispose()
                 throw e
             }
             val monoGen = try {
-                FreeTypeFontGenerator(fileResolver(monoPath))
+                FontFace(fileResolver(monoPath))
             } catch (e: Throwable) {
                 boldGen.dispose()
                 regularGen.dispose()
@@ -196,21 +264,17 @@ internal class UiFontSet private constructor(
 
             val createdFonts = mutableListOf<BitmapFont>()
             val extra = companionGenerator()
-            val letters = UiStrings.activePack?.let { pack ->
-                (pack.translations.values + pack.name).flatMapTo(linkedSetOf()) { it.toList() }
-                    .filterNot { it.isISOControl() }.joinToString("")
-            }.orEmpty()
+            var bundled: FontFace? = null
             fun genFont(
-                generator: FreeTypeFontGenerator,
+                generator: FontFace,
                 refSize: Int,
                 characters: String,
-                incremental: Boolean = true,
             ): BitmapFont {
                 val pxSize = (refSize * safeScale).roundToInt().coerceIn(8, 128)
                 val param = FreeTypeFontGenerator.FreeTypeFontParameter().apply {
                     size = pxSize
                     this.characters = characters
-                    this.incremental = incremental
+                    incremental = true
                     minFilter = Texture.TextureFilter.Linear
                     magFilter = Texture.TextureFilter.Linear
                     hinting = FreeTypeFontGenerator.Hinting.AutoMedium
@@ -220,17 +284,16 @@ internal class UiFontSet private constructor(
                     padLeft = 1
                     padRight = 1
                 }
-                val font = if (extra != null && generator !== monoGen && letters.isNotEmpty()) {
-                    try {
-                        layeredFont(generator, extra, param, letters)
-                    } catch (error: RuntimeException) {
-                        Gdx.app?.error("ui-font", "Cannot build language glyphs, using built-in fonts", error)
-                        param.packer = null
-                        param.incremental = incremental
-                        param.characters = characters
-                        generator.generateFont(param)
-                    }
-                } else generator.generateFont(param)
+                val mono = generator === monoGen
+                val pages = FontPages(pageSize, atlas)
+                val data = AtlasData(if (mono) null else extra, bundled ?: regularGen, atlas)
+                param.packer = pages
+                val font = try {
+                    generator.generateFont(param, data).also { it.setOwnsTexture(false) }
+                } catch (failure: Throwable) {
+                    pages.dispose()
+                    throw failure
+                }
                 return font.also {
                     it.data.markupEnabled = false
                     it.data.setScale(1f / safeScale)
@@ -245,6 +308,10 @@ internal class UiFontSet private constructor(
             }
 
             return try {
+                // A theme may replace even the file at the default path.
+                if (regularHandle.type() != com.badlogic.gdx.Files.FileType.Classpath || regularHandle.path() != REGULAR_FONT_PATH) {
+                    bundled = FontFace(Gdx.files.classpath(REGULAR_FONT_PATH))
+                }
                 val body = genFont(regularGen, UiTokens.FONT_BODY, preloadChars)
                 val title = genFont(boldGen, UiTokens.FONT_TITLE, preloadChars)
                 val subPageTitle = genFont(boldGen, 22, preloadChars)
@@ -277,12 +344,15 @@ internal class UiFontSet private constructor(
                     countMono = countMono,
                     smallMono = smallMono,
                     captionMono = captionMono,
-                    generators = listOfNotNull(regularGen, boldGen, monoGen, extra),
+                    atlas = atlas,
+                    hasCompanion = extra != null,
+                    generators = listOfNotNull(regularGen, boldGen, monoGen, extra, bundled),
                 )
             } catch (failure: Throwable) {
                 for (font in createdFonts) {
                     runCatching { disposeFont(font) }
                 }
+                runCatching { bundled?.dispose() }
                 runCatching { extra?.dispose() }
                 runCatching { monoGen.dispose() }
                 runCatching { boldGen.dispose() }

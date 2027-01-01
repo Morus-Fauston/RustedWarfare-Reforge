@@ -43,7 +43,7 @@ internal data class ProductionActionView(
 
 internal data class ProductionNotice(val text: String, val step: Long)
 
-data class ConstructionActionView internal constructor(
+internal data class ConstructionActionView(
     val typeId: String,
     val title: String,
     val imagePath: Path,

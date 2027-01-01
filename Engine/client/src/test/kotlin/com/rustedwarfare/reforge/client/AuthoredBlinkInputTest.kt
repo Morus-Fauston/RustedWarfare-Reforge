@@ -52,10 +52,15 @@ class AuthoredBlinkInputTest {
                 assertTrue(hud.clickKey("unit-action:$name", button))
             }
             assertEquals("Add blink", session.actionMenu.unitActions.single().title)
+            assertEquals(false, session.isGroundTargetedUnitAction("addBlink"))
+            assertNull(session.isGroundTargetedUnitAction("blink"))
+            assertNull(session.isGroundTargetedUnitAction(null))
             pressCard("addBlink")
             assertEquals(2000L, session.observation.balance)
             repeat(3000) { session.tick() }
             assertTrue(session.actionMenu.unitActions.single().groundTargeted)
+            assertEquals(true, session.isGroundTargetedUnitAction("blink"))
+            assertNull(session.isGroundTargetedUnitAction("addBlink"))
             val gridEdge = Position(420.0 - 0.00001, 180.0)
             assertEquals("action-target-impassable", session.previewGroundAction("blink", gridEdge)?.rejection)
             assertEquals("action-target-impassable",

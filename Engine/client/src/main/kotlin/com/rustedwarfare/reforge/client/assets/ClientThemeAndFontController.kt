@@ -29,6 +29,7 @@ internal class ClientThemeAndFontController(
     private val visualState: VisualAssetSettingsSession?,
     private val initialUiThemePacks: List<Path>,
     private val activeVisualsProvider: () -> PreparedVisualAssets?,
+    private val createFonts: (Float, UiTheme, UiThemeAssetResolver, String) -> UiFontSet = UiFontSet.Companion::create,
 ) {
     var activeBuiltInThemeId: BuiltInUiThemeId =
         userSettingsStore?.effective?.themeId ?: BuiltInUiThemeId.DARK
@@ -55,6 +56,7 @@ internal class ClientThemeAndFontController(
     var fallbackFont: BitmapFont? = null
         private set
 
+    private var syncedPageRevision = 0L
     private val fontDebouncer = FontRebuildDebouncer()
 
     init {
@@ -72,6 +74,7 @@ internal class ClientThemeAndFontController(
     ): Skin {
         val createdFonts = createSafeFontSet(scale, preloadStrings)
         fontSet = createdFonts
+        syncedPageRevision = createdFonts?.atlasPageRevision ?: 0L
         fallbackFont = if (createdFonts == null) BitmapFont() else null
         if (createdFonts != null) {
             fontDebouncer.markApplied(scale)
@@ -118,6 +121,27 @@ internal class ClientThemeAndFontController(
     ) {
         fontDebouncer.pollReadyScale(frameDt)?.let { readyScale ->
             rebuildFontsForScale(readyScale, stage, skin, preloadStringsProvider())
+        }
+        val fonts = fontSet ?: return
+        val revision = fonts.atlasPageRevision
+        if (stage != null && syncedPageRevision != revision) {
+            refreshPageCaches(stage.root, fonts)
+            syncedPageRevision = revision
+        }
+    }
+
+    // Label owns a BitmapFontCache. TextField rebuilds its display text and
+    // glyph positions on setStyle, preserving its selection and input focus.
+    private fun refreshPageCaches(actor: Actor, fonts: UiFontSet) {
+        when (actor) {
+            is Label -> if (actor.style.font in fonts.allFonts) actor.setStyle(actor.style)
+            is TextField -> if (actor.style.font in fonts.allFonts || actor.style.messageFont in fonts.allFonts) {
+                actor.setStyle(actor.style)
+            }
+        }
+        if (actor is Group) {
+            val children = actor.children
+            for (i in 0 until children.size) refreshPageCaches(children[i], fonts)
         }
     }
 
@@ -283,7 +307,7 @@ internal class ClientThemeAndFontController(
 
     private fun createSafeFontSet(scale: Float, preloadExtras: Iterable<String> = emptyList()): UiFontSet? =
         runCatching {
-            UiFontSet.create(scale, activeUiTheme, activeThemeAssetResolver, UiStrings.preloadCharacters(preloadExtras))
+            createFonts(scale, activeUiTheme, activeThemeAssetResolver, UiStrings.preloadCharacters(preloadExtras))
         }.onFailure { err ->
             Gdx.app?.error("ui-p001-fonts", "Failed to create FreeType UiFontSet, falling back to default BitmapFont", err)
         }.getOrNull()
@@ -297,78 +321,76 @@ internal class ClientThemeAndFontController(
         val next = createSafeFontSet(targetScale, preloadStrings) ?: return
         val oldSet = fontSet
         val oldFallback = fallbackFont
-        val retiredFonts = LinkedHashSet<BitmapFont>().apply {
-            oldSet?.allFonts?.let(::addAll)
-            oldFallback?.let(::add)
-        }
+        val replacements = mutableMapOf<BitmapFont, BitmapFont>()
+        oldSet?.allFonts?.forEachIndexed { index, font -> replacements[font] = next.allFonts[index] }
+        if (oldFallback != null) replacements[oldFallback] = next.body
         fontSet = next
+        syncedPageRevision = next.atlasPageRevision
         fallbackFont = null
-        if (skin != null && stage != null) {
-            refreshActorFonts(stage.root, next.body, retiredFonts)
-            applyFontSetToSkin(skin, next, retiredFonts)
-        }
+        if (stage != null) refreshActorFonts(stage.root, replacements)
+        if (skin != null) applyFontSetToSkin(skin, next, replacements)
         oldSet?.close()
         oldFallback?.dispose()
     }
 
-    private fun applyFontSetToSkin(targetSkin: Skin, fonts: UiFontSet, retired: Set<BitmapFont>) {
+    private fun applyFontSetToSkin(targetSkin: Skin, fonts: UiFontSet, retired: Map<BitmapFont, BitmapFont>) {
         val body = fonts.body
         targetSkin.add("default-font", body, BitmapFont::class.java)
         targetSkin.getAll(Label.LabelStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
         }
         targetSkin.getAll(TextButton.TextButtonStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
         }
         targetSkin.getAll(TextField.TextFieldStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
-            if (style.messageFont in retired) style.messageFont = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
+            if (style.messageFont in retired) style.messageFont = retired.getValue(style.messageFont)
         }
         targetSkin.getAll(com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
         }
         targetSkin.getAll(SelectBox.SelectBoxStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
-            if (style.listStyle?.font in retired) style.listStyle.font = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
+            if (style.listStyle?.font in retired) style.listStyle.font = retired.getValue(style.listStyle.font)
         }
         targetSkin.getAll(CheckBox.CheckBoxStyle::class.java)?.values()?.forEach { style ->
-            if (style.font in retired) style.font = body
+            if (style.font in retired) style.font = retired.getValue(style.font)
         }
     }
 
-    private fun refreshActorFonts(actor: Actor, bodyFont: BitmapFont, retired: Set<BitmapFont>) {
+    private fun refreshActorFonts(actor: Actor, retired: Map<BitmapFont, BitmapFont>) {
         when (actor) {
             is Label -> if (actor.style.font in retired) {
-                actor.style = Label.LabelStyle(actor.style).apply { font = bodyFont }
+                actor.style = Label.LabelStyle(actor.style).apply { font = retired.getValue(font) }
             }
             is CheckBox -> if (actor.style.font in retired) {
-                actor.style = CheckBox.CheckBoxStyle(actor.style).apply { font = bodyFont }
+                actor.style = CheckBox.CheckBoxStyle(actor.style).apply { font = retired.getValue(font) }
             }
             is TextButton -> if (actor.style.font in retired) {
-                actor.style = TextButton.TextButtonStyle(actor.style).apply { font = bodyFont }
+                actor.style = TextButton.TextButtonStyle(actor.style).apply { font = retired.getValue(font) }
             }
             is TextField -> if (actor.style.font in retired || actor.style.messageFont in retired) {
                 actor.style = TextField.TextFieldStyle(actor.style).apply {
-                    if (font in retired) font = bodyFont
-                    if (messageFont in retired) messageFont = bodyFont
+                    if (font in retired) font = retired.getValue(font)
+                    if (messageFont in retired) messageFont = retired.getValue(messageFont)
                 }
             }
             is com.badlogic.gdx.scenes.scene2d.ui.List<*> -> if (actor.style.font in retired) {
-                actor.style = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(actor.style).apply { font = bodyFont }
+                actor.style = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(actor.style).apply { font = retired.getValue(font) }
             }
             is SelectBox<*> -> {
                 val styleNeeds = actor.style.font in retired || actor.style.listStyle?.font in retired
                 val listNeeds = actor.list.style.font in retired
                 if (styleNeeds || listNeeds) {
                     val copy = SelectBox.SelectBoxStyle(actor.style).apply {
-                        if (font in retired) font = bodyFont
+                        if (font in retired) font = retired.getValue(font)
                         if (listStyle != null && listStyle.font in retired) {
-                            listStyle = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(listStyle).apply { font = bodyFont }
+                            listStyle = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(listStyle).apply { font = retired.getValue(font) }
                         }
                     }
                     actor.style = copy
                     if (actor.list.style.font in retired) {
-                        actor.list.style = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(actor.list.style).apply { font = bodyFont }
+                        actor.list.style = com.badlogic.gdx.scenes.scene2d.ui.List.ListStyle(actor.list.style).apply { font = retired.getValue(font) }
                     }
                 }
             }
@@ -376,7 +398,7 @@ internal class ClientThemeAndFontController(
         if (actor is Group) {
             val children = actor.children
             for (i in 0 until children.size) {
-                refreshActorFonts(children[i], bodyFont, retired)
+                refreshActorFonts(children[i], retired)
             }
         }
     }

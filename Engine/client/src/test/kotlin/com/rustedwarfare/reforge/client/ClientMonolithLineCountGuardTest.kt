@@ -104,8 +104,8 @@ class ClientMonolithLineCountGuardTest {
         val legacyBaselinePublicDecls = 313
         val reductionPct = (legacyBaselinePublicDecls - publicTopLevelDecls) * 100.0 / legacyBaselinePublicDecls
         assertTrue(
-            reductionPct > 80.0,
-            ":Engine:client top-level public declarations ($publicTopLevelDecls) must reduce baseline $legacyBaselinePublicDecls by > 80% (actual ${"%.1f".format(reductionPct)}%)",
+            publicTopLevelDecls <= 58 && reductionPct > 81.0,
+            ":Engine:client top-level public declarations ($publicTopLevelDecls) must stay within 58 and reduce baseline $legacyBaselinePublicDecls by > 81% (actual ${"%.1f".format(reductionPct)}%)",
         )
     }
 }

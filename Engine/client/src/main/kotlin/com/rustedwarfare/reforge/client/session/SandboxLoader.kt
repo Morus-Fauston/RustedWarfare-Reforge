@@ -51,16 +51,17 @@ internal data class SandboxPreparationTiming(val startedNanos: Long, val scenari
     val visualsPreparedNanos: Long, val completedNanos: Long)
 
 /** Explicit paths selected by the loader in addition to the already verified content sources. */
-class ScenarioInputs internal constructor(
+internal class ScenarioInputs(
     files: List<Path> = emptyList(),
-    val manifest: Path? = null,
-    val absentManifest: Path? = null,
-    val useScenarioImages: Boolean = manifest != null || absentManifest != null,
+    override val manifest: Path? = null,
+    override val absentManifest: Path? = null,
+    override val useScenarioImages: Boolean = manifest != null || absentManifest != null,
     seed: TestScenarioChoice? = null,
-) {
-    val files: List<Path> by lazy { seed?.let(::pairedInputs) ?: files }
+) : LoadedSandbox.Inputs {
+    override val files: List<Path> by lazy { seed?.let(::pairedInputs) ?: files }
 }
 
+@ConsistentCopyVisibility
 data class LoadedSandbox internal constructor(val scenario: Scenario, val visuals: PreparedVisualAssets?, val renderResources: SandboxRenderResources,
                          val contentSources: List<ContentSourceIdentity> = emptyList(), val inputRoot: Path? = null,
                          val contentPack: ContentPackChoice? = null, internal val preparationTiming: SandboxPreparationTiming? = null,
@@ -72,9 +73,17 @@ data class LoadedSandbox internal constructor(val scenario: Scenario, val visual
                          internal val seatAiPersonalities: Map<String, SeatPersonality> = emptyMap(),
                          internal val unitLocalizedTexts: Map<String, LocalizedUnitText> = LocalizedMetadata.readUnitTexts(contentSources, inputRoot),
                          val catalogEntry: com.rustedwarfare.reforge.core.sim.ScenarioCatalogEntry? = null,
-    val inputs: ScenarioInputs = ScenarioInputs(),
+    val inputs: Inputs = ScenarioInputs(),
     internal val mapSounds: Map<String, com.rustedwarfare.reforge.core.content.MapPackageBinaryAsset> = emptyMap(),
 ) {
+    /** Only the input provenance needed by platform evidence writers. */
+    interface Inputs {
+        val files: List<Path>
+        val manifest: Path?
+        val absentManifest: Path?
+        val useScenarioImages: Boolean
+    }
+
     internal fun effectiveOptions(baseOpts: SandboxOptions) = baseOpts.copy(
         localPlayerId = this.resolvedLocalPlayerId ?: baseOpts.localPlayerId,
         playerColorOverrides = if (this.playerColorOverrides.isNotEmpty()) this.playerColorOverrides else baseOpts.playerColorOverrides,

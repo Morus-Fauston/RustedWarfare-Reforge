@@ -178,7 +178,7 @@ internal data class UpgradeActionView(
     val completionCredits: Long get() = profile.completionCredits
 }
 
-data class ActionMenuView internal constructor(
+internal data class ActionMenuView(
     val credits: Double? = null,
     internal val production: List<ProductionActionView> = emptyList(),
     val construction: List<ConstructionActionView> = emptyList(),
