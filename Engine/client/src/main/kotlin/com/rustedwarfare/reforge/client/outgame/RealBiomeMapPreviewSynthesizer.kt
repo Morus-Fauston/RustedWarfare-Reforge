@@ -317,19 +317,7 @@ internal object RealBiomeMapPreviewSynthesizer {
 
         val originalTilesetRoot = resolveOriginalTilesetRoot(originalDirectory)
         val resolvedAtlases = map.tileSets.map { rawDef ->
-            val atlas = VisualTileAtlas.from(rawDef)
-            val resolved = TilesetAtlasResolver.resolveAtlasImage(atlas, visuals, originalTilesetRoot)
-            atlas.copy(
-                imagePath = resolved.path,
-                transparentColor = resolved.transparentColor,
-                pixelTileWidth = resolved.pixelTileWidth,
-                pixelTileHeight = resolved.pixelTileHeight,
-                margin = if (resolved.tier == 1 || resolved.tier == 2) resolved.margin else atlas.margin,
-                spacing = if (resolved.tier == 1 || resolved.tier == 2) resolved.spacing else atlas.spacing,
-                isPlaceholderFallback = resolved.tier == 4,
-                embeddedImageBytes = resolved.embeddedImageBytes,
-                embeddedImageSha256 = resolved.embeddedImageSha256,
-            )
+            TilesetAtlasResolver.resolve(VisualTileAtlas.from(rawDef), visuals, originalTilesetRoot)
         }
 
         val activeGids = LinkedHashSet<Int>(256)
@@ -343,11 +331,11 @@ internal object RealBiomeMapPreviewSynthesizer {
         }
         if (activeGids.isEmpty()) return emptyMap()
 
-        val activeAtlases = TilesetAtlasResolver.activeAtlases(resolvedAtlases, activeGids)
+        val activeAtlases = TilesetSlicePlanner(resolvedAtlases).active(activeGids)
         if (activeAtlases.isEmpty()) return emptyMap()
 
         val gidColors = HashMap<Int, TileAverageColor>(activeGids.size * 2)
-        for (atlas in activeAtlases) {
+        for ((atlas, gids) in activeAtlases) {
             val uploadKey = TilesetAtlasResolver.textureUploadKey(atlas)
             val normPath = uploadKey.path
             val embeddedBytes = atlas.embeddedImageBytes
@@ -383,31 +371,7 @@ internal object RealBiomeMapPreviewSynthesizer {
             else 2 * effectiveMargin + availCols * paletteKey.pixelTileWidth + (availCols - 1).coerceAtLeast(0) * effectiveSpacing
             val texH = if (cached.textureHeight > 0) cached.textureHeight
             else 2 * effectiveMargin + availRows * paletteKey.pixelTileHeight + (availRows - 1).coerceAtLeast(0) * effectiveSpacing
-            val layout = TilesetAtlasResolver.computeAtlasGridLayout(
-                textureWidth = texW,
-                textureHeight = texH,
-                pixelTileWidth = paletteKey.pixelTileWidth,
-                pixelTileHeight = paletteKey.pixelTileHeight,
-                margin = effectiveMargin,
-                spacing = effectiveSpacing,
-                declaredColumns = atlas.columns,
-                tileCount = atlas.tileCount,
-                isPlaceholderFallback = atlas.isPlaceholderFallback,
-            )
-            val isMisc = !atlas.isPlaceholderFallback &&
-                (atlas.name.equals("misc", ignoreCase = true) ||
-                    atlas.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true))
-
-            for (index in 0 until atlas.tileCount) {
-                val gid = atlas.firstGid + index
-                if (gid !in activeGids) continue
-                val isMiscRandomTreeMarker = isMisc && index == 9 && atlas.tileCount > 10 &&
-                    (10 / layout.effectiveCols) < layout.availRows
-                val rect = TilesetAtlasResolver.sliceTileRect(
-                    layout = layout,
-                    localIndex = index,
-                    overrideIndex = if (isMiscRandomTreeMarker) 10 else null,
-                )
+            TilesetSlicePlanner.slices(atlas, gids, texW, texH) { gid, rect ->
                 val tableIdx = (rect.row * availCols + rect.col).coerceIn(0, cached.capacity - 1)
                 gidColors[gid] = cached.tileColors[tableIdx]
             }
@@ -458,22 +422,9 @@ internal object RealBiomeMapPreviewSynthesizer {
         return samplePixmapColors(key, pixmap)
     }
 
-    private fun samplePixmapColors(key: TilesetPaletteKey, pixmap: Pixmap): CachedTilesetColors {
+    private fun samplePixmapColors(key: TilesetPaletteKey, source: Pixmap): CachedTilesetColors {
+        val pixmap = TilesetAtlasResolver.applyColorKey(source, key.normalizedTransparentColor)
         try {
-            val transHex = key.normalizedTransparentColor
-            if (transHex != null) {
-                val rgb = transHex.toIntOrNull(16)
-                if (rgb != null) {
-                    pixmap.blending = Pixmap.Blending.None
-                    for (y in 0 until pixmap.height) {
-                        for (x in 0 until pixmap.width) {
-                            if (pixmap.getPixel(x, y) ushr 8 == rgb) {
-                                pixmap.drawPixel(x, y, 0)
-                            }
-                        }
-                    }
-                }
-            }
             val stepX = (key.pixelTileWidth + key.spacing).coerceAtLeast(1)
             val stepY = (key.pixelTileHeight + key.spacing).coerceAtLeast(1)
             val availCols = ((pixmap.width - 2 * key.margin + key.spacing) / stepX).coerceAtLeast(1)

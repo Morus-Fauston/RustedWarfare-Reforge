@@ -152,7 +152,7 @@ internal data class DefenseBeam(val start: Position, val end: Position)
 
 class SandboxRenderResources private constructor(
     val widthTiles: Int, val heightTiles: Int, val tileWidth: Int, val tileHeight: Int,
-    internal val tileSets: List<VisualTileAtlas>, internal val units: Map<String, UnitAppearance>,
+    tileSets: List<VisualTileAtlas>, internal val units: Map<String, UnitAppearance>,
     private val playerTeams: Map<String, String?>,
     val visualLayers: List<MapVisualLayer> = emptyList(),
     val playerOrder: List<String> = playerTeams.keys.toList(),
@@ -161,7 +161,11 @@ class SandboxRenderResources private constructor(
     val sharedEffects: Map<String, Path> = emptyMap(),
     internal val subWorldResources: Map<String, SandboxRenderResources> = emptyMap(),
     internal val defaultWorldId: String = Scenario.DEFAULT_SUB_WORLD_ID,
+    internal val groundTiles: Set<Int> = emptySet(),
 ) {
+    // The minimap resolves resource pools once per cell. Sort only at construction.
+    internal val tileSets: List<VisualTileAtlas> = TilesetAtlasResolver.plan(tileSets)
+
     // Android recreates GL resources from the session, without the initial LoadedSandbox wrapper.
     private var dynamicOnResume: Set<String>? = null
 
@@ -186,7 +190,7 @@ class SandboxRenderResources private constructor(
 
     internal fun withUnits(images: Map<String, UnitAppearance>) = SandboxRenderResources(
         widthTiles, heightTiles, tileWidth, tileHeight, tileSets, images, playerTeams, visualLayers,
-        playerOrder, localPlayerId, playerColorOverrides, sharedEffects, subWorldResources, defaultWorldId,
+        playerOrder, localPlayerId, playerColorOverrides, sharedEffects, subWorldResources, defaultWorldId, groundTiles,
     )
 
     fun withVisuals(visuals: PreparedVisualAssets): SandboxRenderResources {
@@ -209,7 +213,7 @@ class SandboxRenderResources private constructor(
             playerColorOverrides = Collections.unmodifiableMap(LinkedHashMap(overrides)),
             sharedEffects = sharedEffects,
             subWorldResources = nextSubs,
-            defaultWorldId = defaultWorldId,
+            defaultWorldId = defaultWorldId, groundTiles = groundTiles,
         )
     }
 
@@ -265,14 +269,14 @@ class SandboxRenderResources private constructor(
                     sub.widthTiles, sub.heightTiles, sub.tileWidth, sub.tileHeight,
                     Collections.unmodifiableList(subTiles), unmodUnits, playerTeams, sub.visualLayers, playerOrder,
                     localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
-                    sharedEffects = sharedMap, defaultWorldId = sub.defaultWorldId,
+                    sharedEffects = sharedMap, defaultWorldId = sub.defaultWorldId, groundTiles = sub.groundTiles,
                 )
             },
         )
         return SandboxRenderResources(widthTiles, heightTiles, tileWidth, tileHeight,
             Collections.unmodifiableList(mappedTiles), unmodUnits, playerTeams, visualLayers, playerOrder,
             localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
-            sharedEffects = sharedMap, subWorldResources = mappedSubs, defaultWorldId = defaultWorldId)
+            sharedEffects = sharedMap, subWorldResources = mappedSubs, defaultWorldId = defaultWorldId, groundTiles = groundTiles)
     }
 
     /** Resolves terrain tilesets through ADR-013 four-tier priority even when PreparedVisualAssets is absent. */
@@ -284,23 +288,13 @@ class SandboxRenderResources private constructor(
             Collections.unmodifiableList(resolveTiles(visuals, originalTilesetRoot)), resumeUnits(), playerTeams, visualLayers, playerOrder,
             localPlayerId = localPlayerId, playerColorOverrides = playerColorOverrides,
             sharedEffects = visuals?.sharedEffects ?: sharedEffects,
-            subWorldResources = mappedSubs, defaultWorldId = defaultWorldId)
+            subWorldResources = mappedSubs, defaultWorldId = defaultWorldId, groundTiles = groundTiles)
     }
 
     private fun resolveTiles(visuals: PreparedVisualAssets?, originalTilesetRoot: Path?): List<VisualTileAtlas> = tileSets.map { atlas ->
-        val resolved = TilesetAtlasResolver.resolveAtlasImage(atlas, visuals, originalTilesetRoot)
-        atlas.copy(
-            imagePath = resolved.path,
-            transparentColor = resolved.transparentColor,
-            pixelTileWidth = resolved.pixelTileWidth,
-            pixelTileHeight = resolved.pixelTileHeight,
-            margin = if (resolved.tier == 1 || resolved.tier == 2) resolved.margin else atlas.margin,
-            spacing = if (resolved.tier == 1 || resolved.tier == 2) resolved.spacing else atlas.spacing,
-            isPlaceholderFallback = resolved.tier == 4,
-            embeddedImageBytes = resolved.embeddedImageBytes,
-            embeddedImageSha256 = resolved.embeddedImageSha256,
-        )
+        TilesetAtlasResolver.resolve(atlas, visuals, originalTilesetRoot)
     }
+
     /** Both endpoints come from the authorized player view and immutable appearance metadata (O(U + E) indexed). */
     internal fun defenseBeams(observation: PlayerObservation): List<DefenseBeam> =
         UnitSceneProjector.projectDefenseBeams(observation, this)
@@ -384,6 +378,10 @@ class SandboxRenderResources private constructor(
     fun selectionRingColor(viewerPlayerId: String, ownerPlayerId: String): Color =
         MatchPlayerColors.rgbToColor(selectionRingColorRgb(viewerPlayerId, ownerPlayerId))
     companion object {
+        private fun groundTiles(map: com.rustedwarfare.reforge.core.content.MapDefinition): Set<Int> =
+            map.groundGids.mapTo(linkedSetOf()) { com.rustedwarfare.reforge.core.content.GroundRules.stripFlipFlags(it) }
+                .apply { remove(0) }
+
         fun from(scenario: Scenario): SandboxRenderResources {
             val initial = scenario.units.mapTo(hashSetOf()) { it.typeId }
             val unitsMap = Collections.unmodifiableMap(scenario.unitDefinitions.mapValues { (id, unit) ->
@@ -480,6 +478,7 @@ class SandboxRenderResources private constructor(
                                 Collections.unmodifiableList(sw.map.tileSets.map(VisualTileAtlas::from)),
                                 unitsMap, teamsMap, Collections.unmodifiableList(sw.map.visualLayers),
                                 orderList, localPlayerId = localId, defaultWorldId = sw.worldId,
+                                groundTiles = groundTiles(sw.map),
                             ),
                         )
                     }
@@ -490,6 +489,7 @@ class SandboxRenderResources private constructor(
                 Collections.unmodifiableList(scenario.map.tileSets.map(VisualTileAtlas::from)),
                 unitsMap, teamsMap, Collections.unmodifiableList(scenario.map.visualLayers),
                 orderList, localPlayerId = localId, subWorldResources = subMap, defaultWorldId = scenario.defaultWorldId,
+                groundTiles = groundTiles(scenario.map),
             )
         }
     }

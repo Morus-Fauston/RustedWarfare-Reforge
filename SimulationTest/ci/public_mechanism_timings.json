@@ -822,6 +822,7 @@
       "com.rustedwarfare.reforge.core.sim.text.EngP040003RichTextAndDualTextDisplayTest": 0.035
     },
     "pc": {
+      "com.rustedwarfare.reforge.pc.ActiveTerrainAtlasTest": 3.088,
       "com.rustedwarfare.reforge.pc.AaBeamOriginalProfileTest": 0.176,
       "com.rustedwarfare.reforge.pc.AboutPanelVisualTest": 7.286,
       "com.rustedwarfare.reforge.pc.AmphibiousOriginalProfileTest": 5.407,

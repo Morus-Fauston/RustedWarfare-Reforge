@@ -38,6 +38,7 @@ internal class BattlefieldAtlasStore(
     val beamImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
     val trailImages: MutableMap<Path, TextureRegion> = mutableMapOf(),
 ) {
+    val terrainPages = ActiveMapTileAtlas()
     var dynamic: ModAtlasBindings? = null
     val special = mutableMapOf<Path, TextureRegion>()
     val extraAtlases = mutableListOf<TextureAtlas>()
@@ -82,6 +83,7 @@ internal class BattlefieldAtlasStore(
             }
         }
         ownedTextures.removeAll(terrainTextures)
+        terrainPages.clear()
         terrainTextures.clear()
         tileByGid = emptyArray()
         loadedTerrainTextureCount = 0
@@ -95,6 +97,7 @@ internal class BattlefieldAtlasStore(
         try { dynamic?.close() } catch (error: Exception) { failure = error }
         dynamic = null
         special.clear()
+        terrainPages.clear()
         terrainTextures.clear()
         ownedTextures.forEach { texture ->
             try { texture.dispose() } catch (error: Exception) { if (failure == null) failure = error else failure.addSuppressed(error) }
@@ -213,11 +216,10 @@ internal object BattlefieldAtlasLoader {
         store: BattlefieldAtlasStore,
     ) {
         val start = store.ownedTextures.size
-        if (resources.tileSets.all { it.tileCount != Int.MAX_VALUE }) {
-            loadParsedTiles(resources, activeGids, store)
-        } else {
-            loadLegacyTiles(resources, root, store)
-        }
+        val atlases = if (resources.tileSets.any { it.tileCount == Int.MAX_VALUE }) {
+            legacyTiles(resources, root)
+        } else resources.tileSets
+        loadParsedTiles(resources, activeGids, store, atlases)
         for (gid in activeGids) {
             if (!store.tiles.containsKey(gid)) {
                 ensureFallbackTileForGid(gid, resources, store)
@@ -232,25 +234,9 @@ internal object BattlefieldAtlasLoader {
                 if (k in 0..maxGid) arr[k] = v
             }
             store.tileByGid = arr
-        }
-    }
-
-    private fun loadTexture(store: BattlefieldAtlasStore, path: Path, transparency: String? = null): Texture {
-        val pixmap = Pixmap(Gdx.files.absolute(path.toString()))
-        try {
-            if (transparency != null) {
-                val rgb = transparency.removePrefix("#").toInt(16)
-                pixmap.blending = Pixmap.Blending.None
-                for (y in 0 until pixmap.height) for (x in 0 until pixmap.width) {
-                    if (pixmap.getPixel(x, y) ushr 8 == rgb) pixmap.drawPixel(x, y, 0)
-                }
-            }
-            return Texture(pixmap).also {
-                store.ownedTextures += it
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-            }
-        } finally {
-            pixmap.dispose()
+        } else {
+            // A sparse insert can be followed by a previously empty low slot.
+            store.tileByGid = emptyArray()
         }
     }
 
@@ -258,22 +244,20 @@ internal object BattlefieldAtlasLoader {
         resources: SandboxRenderResources,
         activeGids: Set<Int>,
         store: BattlefieldAtlasStore,
+        atlases: List<VisualTileAtlas>,
     ) {
         if (resources.tileSets.isEmpty()) {
             synthesizeProceduralTerrainTiles(resources, store)
             return
         }
-        val atlasesToLoad = if (activeGids.isEmpty()) resources.tileSets
-        else TilesetAtlasResolver.activeAtlases(resources.tileSets, activeGids)
-
-        data class CachedAtlasUpload(val texture: Texture, val pixmap: Pixmap)
-        val uploaded = linkedMapOf<TilesetAtlasResolver.TextureUploadKey, CachedAtlasUpload>()
+        val plan = TilesetAtlasResolver.plan(atlases).active(activeGids)
+        val decoded = linkedMapOf<TilesetAtlasResolver.TextureUploadKey, Pixmap>()
         try {
-            for (definition in atlasesToLoad) {
+            for ((definition, gids) in plan) {
                 val key = TilesetAtlasResolver.textureUploadKey(definition)
                 val normalizedPath = key.path
                 val normalizedTrans = key.normalizedTransparentColor
-                val cached = uploaded.getOrPut(key) {
+                val cached = decoded.getOrPut(key) {
                     val embedded = definition.embeddedImageBytes
                     val pixmap = if (embedded != null) {
                         Pixmap(embedded, 0, embedded.size)
@@ -282,58 +266,14 @@ internal object BattlefieldAtlasLoader {
                     } else {
                         synthesizeBiomeFallbackPixmap(definition, resources.tileWidth, resources.tileHeight)
                     }
-                    try {
-                        if (normalizedTrans != null) {
-                            val rgb = normalizedTrans.toIntOrNull(16)
-                                ?: throw IllegalArgumentException("Invalid transparent color: ${definition.transparentColor}")
-                            pixmap.blending = Pixmap.Blending.None
-                            for (y in 0 until pixmap.height) for (x in 0 until pixmap.width) {
-                                if (pixmap.getPixel(x, y) ushr 8 == rgb) pixmap.drawPixel(x, y, 0)
-                            }
-                        }
-                        val tex = Texture(pixmap).also {
-                            store.ownedTextures += it
-                            it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-                        }
-                        store.loadedTerrainTextureCount++
-                        CachedAtlasUpload(tex, pixmap)
-                    } catch (failure: Throwable) {
-                        pixmap.dispose()
-                        throw failure
-                    }
+                    TilesetAtlasResolver.applyColorKey(pixmap, normalizedTrans)
                 }
-                val layout = TilesetAtlasResolver.computeAtlasGridLayout(
-                    textureWidth = cached.pixmap.width,
-                    textureHeight = cached.pixmap.height,
-                    pixelTileWidth = definition.pixelTileWidth,
-                    pixelTileHeight = definition.pixelTileHeight,
-                    margin = definition.margin,
-                    spacing = definition.spacing,
-                    declaredColumns = definition.columns,
-                    tileCount = definition.tileCount,
-                    isPlaceholderFallback = definition.isPlaceholderFallback,
-                )
-                val isMisc = !definition.isPlaceholderFallback &&
-                    (definition.name.equals("misc", ignoreCase = true) ||
-                        definition.imageSource.replace('\\', '/').substringAfterLast('/').equals("misc.png", ignoreCase = true))
-                for (index in 0 until definition.tileCount) {
-                    val gid = definition.firstGid + index
-                    if (activeGids.isNotEmpty() && gid !in activeGids) continue
-                    val isMiscRandomTreeMarker = isMisc && index == 9 && definition.tileCount > 10 &&
-                        (10 / layout.effectiveCols) < layout.availRows
-                    val rect = TilesetAtlasResolver.sliceTileRect(
-                        layout = layout,
-                        localIndex = index,
-                        overrideIndex = if (isMiscRandomTreeMarker) 10 else null,
-                    )
-                    store.tiles[gid] = TextureRegion(cached.texture, rect.x, rect.y, rect.width, rect.height)
-                    store.tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(
-                        cached.pixmap, rect.x, rect.y, rect.width, rect.height,
-                    )
+                TilesetSlicePlanner.slices(definition, gids, cached.width, cached.height) { gid, rect ->
+                    store.terrainPages.add(store, gid, cached, rect.x, rect.y, rect.width, rect.height)
                 }
             }
         } finally {
-            uploaded.values.forEach { it.pixmap.dispose() }
+            decoded.values.forEach { it.dispose() }
         }
     }
 
@@ -411,13 +351,7 @@ internal object BattlefieldAtlasLoader {
             for (y in 0 until th) for (x in 0 until tw) {
                 pm.drawPixel(x, y, if (x == 0 || y == 0) edge else fill)
             }
-            val tex = Texture(pm).also {
-                store.ownedTextures += it
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-            }
-            store.loadedTerrainTextureCount++
-            store.tiles[gid] = TextureRegion(tex, 0, 0, tw, th)
-            store.tileAverageColors[gid] = TerrainTileColorSampler.samplePixmapTile(pm, 0, 0, tw, th)
+            store.terrainPages.add(store, gid, pm, 0, 0, tw, th)
         } finally {
             pm.dispose()
         }
@@ -450,25 +384,15 @@ internal object BattlefieldAtlasLoader {
                     pm.drawPixel(tw + x, y, rgba)
                 }
             }
-            val tex = Texture(pm).also {
-                store.ownedTextures += it
-                it.setFilter(Texture.TextureFilter.Nearest, Texture.TextureFilter.Nearest)
-            }
-            store.loadedTerrainTextureCount++
-            store.tiles[1] = TextureRegion(tex, 0, 0, tw, th)
-            store.tiles[2] = TextureRegion(tex, tw, 0, tw, th)
-            store.tileAverageColors[1] = TerrainTileColorSampler.samplePixmapTile(pm, 0, 0, tw, th)
-            store.tileAverageColors[2] = TerrainTileColorSampler.samplePixmapTile(pm, tw, 0, tw, th)
+            store.terrainPages.add(store, 1, pm, 0, 0, tw, th)
+            store.terrainPages.add(store, 2, pm, tw, 0, tw, th)
         } finally {
             pm.dispose()
         }
     }
 
-    private fun loadLegacyTiles(
-        resources: SandboxRenderResources,
-        root: Path,
-        store: BattlefieldAtlasStore,
-    ) {
+    private fun legacyTiles(resources: SandboxRenderResources, root: Path): List<VisualTileAtlas> {
+        val result = mutableListOf<VisualTileAtlas>()
         val mapFile = root.resolve("maps/p001-controlled.tmx")
         val mapXml = XmlReader().parse(Gdx.files.absolute(mapFile.toString()))
         for (reference in mapXml.getChildrenByName("tileset")) {
@@ -478,26 +402,27 @@ internal object BattlefieldAtlasLoader {
                 XmlReader().parse(Gdx.files.absolute(mapFile.parent.resolve(it).normalize().toString()))
             } ?: reference
             val image = xml.getChildByName("image") ?: error("Missing tileset image: $mapFile gid=$firstGid")
-            val texture = loadTexture(store, definition.imagePath, image.getAttribute("trans", null))
+            val probe = if (image.hasAttribute("width") && image.hasAttribute("height")) null
+            else Pixmap(Gdx.files.absolute(definition.imagePath.toString()))
             val w = definition.tileWidth
             val h = definition.tileHeight
             val margin = xml.getIntAttribute("margin", 0)
             val spacing = xml.getIntAttribute("spacing", 0)
-            val imageWidth = image.getIntAttribute("width", texture.width)
-            val imageHeight = image.getIntAttribute("height", texture.height)
+            val imageWidth: Int
+            val imageHeight: Int
+            try {
+                imageWidth = image.getIntAttribute("width", probe?.width ?: 0)
+                imageHeight = image.getIntAttribute("height", probe?.height ?: 0)
+            } finally {
+                probe?.dispose()
+            }
             val columns = xml.getIntAttribute("columns", (imageWidth - 2 * margin + spacing) / (w + spacing))
             val count = xml.getIntAttribute("tilecount", columns * ((imageHeight - 2 * margin + spacing) / (h + spacing)))
             require(columns > 0 && count > 0) { "Invalid image layout: ${definition.imagePath}" }
-            for (index in 0 until count) {
-                store.tiles[firstGid + index] = TextureRegion(
-                    texture,
-                    margin + index % columns * (w + spacing),
-                    margin + index / columns * (h + spacing),
-                    w,
-                    h,
-                )
-            }
+            result += definition.copy(tileCount = count, columns = columns, margin = margin,
+                spacing = spacing, transparentColor = image.getAttribute("trans", null))
         }
+        return result
     }
 
     fun loadPreview(resources: SandboxRenderResources, projection: MapProjection, store: BattlefieldAtlasStore) {

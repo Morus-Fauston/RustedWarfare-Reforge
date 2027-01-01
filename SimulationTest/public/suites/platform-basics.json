@@ -146,6 +146,7 @@
       "com.rustedwarfare.reforge.pc.RuntimeLicenseTest",
       "com.rustedwarfare.reforge.pc.AboutPanelVisualTest",
       "com.rustedwarfare.reforge.pc.LanguageSwitchVisualTest",
+      "com.rustedwarfare.reforge.pc.ActiveTerrainAtlasTest",
       "com.rustedwarfare.reforge.pc.UiFontAtlasTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaTest",
       "com.rustedwarfare.reforge.pc.UnitEncyclopediaVisualTest",

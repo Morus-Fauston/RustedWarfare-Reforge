@@ -49,7 +49,10 @@ internal object TmxSkirmishScenarioBuilder {
             else if (Files.isDirectory(directTilesets)) roots.add(directTilesets)
             else if (Files.isDirectory(originalDirectory.resolve("bitmaps"))) roots.add(originalDirectory.toAbsolutePath().normalize())
         }
-        roots.add(TilesetAtlasResolver.placeholderTilesetDir())
+        // The parser opens TSX files and reads PNG sizes before client resolution.
+        // Only use the general placeholder directory when there is no original.
+        if (roots.isEmpty()) return listOf(TilesetAtlasResolver.placeholderTilesetDir())
+        roots.add(TilesetAtlasResolver.demoDeclarations())
         return roots
     }
 
@@ -66,7 +69,9 @@ internal object TmxSkirmishScenarioBuilder {
         launchConfig: SkirmishLaunchConfig? = null,
     ): BuiltSkirmishScenario {
         val absolutePath = mapPath.toAbsolutePath().normalize()
-        val loadedMap = when (val result = ContentLoader.loadMap(absolutePath, tilesetFallbackRoots(originalDirectory))) {
+        // A packaged TMX references its own sibling TSX files directly, outside the Steam roots.
+        val roots = if (TilesetAtlasResolver.isPackagedMap(absolutePath)) emptyList() else tilesetFallbackRoots(originalDirectory)
+        val loadedMap = when (val result = ContentLoader.loadMap(absolutePath, roots)) {
             is ContentResult.Success -> result.value
             is ContentResult.Failure -> error(result.error.describe())
         }

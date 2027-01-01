@@ -580,36 +580,38 @@ internal class TerrainCacheRenderer(
             Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
             cache.projectionMatrix = batch.projectionMatrix
             cache.transformMatrix = terrainCacheTransform
-            cache.begin()
-            var hasVisibleDirtyChunk = false
-            for (cy in cMinY..cMaxY) {
-                val rowOff = cy * terrainChunksX
-                for (cx in cMinX..cMaxX) {
-                    if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
-                    val idx = rowOff + cx
-                    if (idx < dirtyChunkCaches.size && dirtyChunkCaches[idx] != null) {
-                        hasVisibleDirtyChunk = true
-                        continue
-                    }
-                    val id = terrainChunkIds[idx]
-                    if (id >= 0) cache.draw(id)
-                }
-            }
-            cache.end()
-            if (hasVisibleDirtyChunk) {
+            atlases.terrainPages.drawChunks {
+                cache.begin()
+                var hasVisibleDirtyChunk = false
                 for (cy in cMinY..cMaxY) {
                     val rowOff = cy * terrainChunksX
                     for (cx in cMinX..cMaxX) {
                         if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
                         val idx = rowOff + cx
-                        val dirtyCache = if (idx < dirtyChunkCaches.size) dirtyChunkCaches[idx] else null
-                        val dirtyId = if (idx < dirtyChunkIds.size) dirtyChunkIds[idx] else -1
-                        if (dirtyCache != null && dirtyId >= 0) {
-                            dirtyCache.projectionMatrix = batch.projectionMatrix
-                            dirtyCache.transformMatrix = terrainCacheTransform
-                            dirtyCache.begin()
-                            dirtyCache.draw(dirtyId)
-                            dirtyCache.end()
+                        if (idx < dirtyChunkCaches.size && dirtyChunkCaches[idx] != null) {
+                            hasVisibleDirtyChunk = true
+                            continue
+                        }
+                        val id = terrainChunkIds[idx]
+                        if (id >= 0) cache.draw(id)
+                    }
+                }
+                cache.end()
+                if (hasVisibleDirtyChunk) {
+                    for (cy in cMinY..cMaxY) {
+                        val rowOff = cy * terrainChunksX
+                        for (cx in cMinX..cMaxX) {
+                            if (hasFog && !fogMaskSync.chunkHasAnyKnownCell(cx, cy)) continue
+                            val idx = rowOff + cx
+                            val dirtyCache = if (idx < dirtyChunkCaches.size) dirtyChunkCaches[idx] else null
+                            val dirtyId = if (idx < dirtyChunkIds.size) dirtyChunkIds[idx] else -1
+                            if (dirtyCache != null && dirtyId >= 0) {
+                                dirtyCache.projectionMatrix = batch.projectionMatrix
+                                dirtyCache.transformMatrix = terrainCacheTransform
+                                dirtyCache.begin()
+                                dirtyCache.draw(dirtyId)
+                                dirtyCache.end()
+                            }
                         }
                     }
                 }

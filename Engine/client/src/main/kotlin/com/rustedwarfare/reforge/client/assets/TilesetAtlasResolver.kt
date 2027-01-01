@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client.assets
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
+import com.badlogic.gdx.graphics.Pixmap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
@@ -23,6 +24,8 @@ internal object TilesetAtlasResolver {
     @Volatile
     internal var extractionCountForTest: Int = 0
         private set
+
+    private val demoSheets = listOf("base_terrain", "units_markers")
 
     private val placeholderFiles = listOf(
         "base_terrain.png",
@@ -66,6 +69,8 @@ internal object TilesetAtlasResolver {
     private fun isExtractedRootValid(root: Path?): Boolean {
         if (root == null || !Files.isDirectory(root)) return false
         return Files.isRegularFile(root.resolve("visuals/placeholder/tilesets/grass.png")) &&
+            demoSheets.all { Files.isRegularFile(root.resolve("demo-tiles/terrain/$it.tsx")) &&
+                Files.isRegularFile(root.resolve("demo-tiles/bitmaps/$it.png")) } &&
             allPackagedSkirmishMapFiles.all { Files.isRegularFile(root.resolve("maps/skirmish/$it")) }
     }
 
@@ -89,7 +94,15 @@ internal object TilesetAtlasResolver {
         }
     }
 
+    fun isPackagedMap(path: Path): Boolean =
+        cachedPackagedRoot?.resolve("maps/skirmish") == path.parent && path.fileName.toString() in allPackagedSkirmishMapFiles
+
     fun packagedMapsDir(): Path = ensurePackagedRoot().resolve("maps/skirmish")
+
+    /** TSX descriptors for exported single-file demos, with only their two image dependencies. */
+    fun demoDeclarations(): Path = ensurePackagedRoot().resolve("demo-tiles")
+
+    private fun packagedTilesets(): Path? = cachedPackagedRoot?.resolve("visuals/placeholder/tilesets")
 
     fun placeholderTilesetDir(): Path = ensurePackagedRoot().resolve("visuals/placeholder/tilesets")
 
@@ -133,6 +146,14 @@ internal object TilesetAtlasResolver {
             val target = tilesetsDir.resolve(name)
             stream.use { Files.write(target, it.readBytes()) }
         }
+        // Deliberately separate descriptors from images. The TMX reader first looks
+        // beside the TSX, then searches configured bitmap roots in priority order.
+        val declarations = Files.createDirectories(root.resolve("demo-tiles/terrain"))
+        val dependencies = Files.createDirectories(root.resolve("demo-tiles/bitmaps"))
+        for (name in demoSheets) {
+            Files.copy(tilesetsDir.resolve("$name.tsx"), declarations.resolve("$name.tsx"))
+            Files.copy(tilesetsDir.resolve("$name.png"), dependencies.resolve("$name.png"))
+        }
         val mapsDir = Files.createDirectories(root.resolve("maps/skirmish"))
         for (file in allPackagedSkirmishMapFiles) {
             val stream = TilesetAtlasResolver::class.java.getResourceAsStream("/maps/skirmish/$file") ?: continue
@@ -144,7 +165,7 @@ internal object TilesetAtlasResolver {
 
     /** Collects the set of clean non-zero GIDs referenced across all visual layers of a map. */
     fun collectActiveVisualGids(visualLayers: List<MapVisualLayer>): Set<Int> {
-        val active = HashSet<Int>(256)
+        val active = LinkedHashSet<Int>(256)
         for (layer in visualLayers) {
             val raw = layer.rawGids
             for (value in raw) {
@@ -156,21 +177,12 @@ internal object TilesetAtlasResolver {
     }
 
     /** Resolves which VisualTileAtlas owns a clean GID using Tiled latest-firstgid semantics. */
-    fun ownerOf(tileSets: List<VisualTileAtlas>, cleanGid: Int): VisualTileAtlas? {
-        if (cleanGid == 0) return null
-        var candidate: VisualTileAtlas? = null
-        for (atlas in tileSets) {
-            if (cleanGid.toLong() >= atlas.firstGid.toLong()) {
-                if (candidate == null || atlas.firstGid >= candidate.firstGid) {
-                    candidate = atlas
-                }
-            }
-        }
-        val chosen = candidate ?: return null
-        return if (cleanGid.toLong() < chosen.firstGid.toLong() + chosen.tileCount.toLong()) chosen else null
-    }
+    fun plan(tileSets: List<VisualTileAtlas>): TilesetSlicePlanner =
+        tileSets as? TilesetSlicePlanner ?: TilesetSlicePlanner(tileSets)
 
-    /** Normalized GPU texture upload key for deduplicating shared PNGs across multiple tilesets. */
+    fun ownerOf(tileSets: List<VisualTileAtlas>, cleanGid: Int): VisualTileAtlas? =
+        plan(tileSets).owner(cleanGid)
+
     data class TextureUploadKey(
         val path: Path,
         val normalizedTransparentColor: String?,
@@ -184,6 +196,30 @@ internal object TilesetAtlasResolver {
     )
 
     /** Dynamic, size-lock-free grid layout derived purely from actual texture pixels and tileset metadata. */
+    /** Consumes the decoded sheet. RGB-only PNGs need an alpha channel before applying a color key. */
+    fun applyColorKey(source: Pixmap, normalized: String?): Pixmap {
+        if (normalized == null) return source
+        var pixels = source
+        try {
+            val rgb = normalized.toInt(16)
+            if (source.format != Pixmap.Format.RGBA8888) {
+                pixels = Pixmap(source.width, source.height, Pixmap.Format.RGBA8888)
+                pixels.blending = Pixmap.Blending.None
+                pixels.drawPixmap(source, 0, 0)
+            }
+            pixels.blending = Pixmap.Blending.None
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                if (pixels.getPixel(x, y) ushr 8 == rgb) pixels.drawPixel(x, y, 0)
+            }
+            return pixels
+        } catch (failure: Throwable) {
+            pixels.dispose()
+            throw failure
+        } finally {
+            if (pixels !== source) source.dispose()
+        }
+    }
+
     data class AtlasGridLayout(
         val textureWidth: Int,
         val textureHeight: Int,
@@ -269,13 +305,22 @@ internal object TilesetAtlasResolver {
         atlases.mapTo(LinkedHashSet()) { textureUploadKey(it) }.toList()
 
     /** Returns only those atlases that own at least one active non-zero GID across visual layers. */
-    fun activeAtlases(tileSets: List<VisualTileAtlas>, activeGids: Set<Int>): List<VisualTileAtlas> {
-        if (activeGids.isEmpty()) return emptyList()
-        val used = LinkedHashSet<VisualTileAtlas>()
-        for (gid in activeGids) {
-            ownerOf(tileSets, gid)?.let { used.add(it) }
-        }
-        return used.toList()
+    fun activeAtlases(tileSets: List<VisualTileAtlas>, activeGids: Set<Int>): List<VisualTileAtlas> =
+        plan(tileSets).active(activeGids).keys.toList()
+
+    fun resolve(atlas: VisualTileAtlas, visuals: PreparedVisualAssets?, originalTilesetRoot: Path?): VisualTileAtlas {
+        val image = resolveAtlasImage(atlas, visuals, originalTilesetRoot)
+        return atlas.copy(
+            imagePath = image.path,
+            transparentColor = image.transparentColor,
+            pixelTileWidth = image.pixelTileWidth,
+            pixelTileHeight = image.pixelTileHeight,
+            margin = image.margin,
+            spacing = image.spacing,
+            isPlaceholderFallback = image.tier == 4,
+            embeddedImageBytes = image.embeddedImageBytes,
+            embeddedImageSha256 = image.embeddedImageSha256,
+        )
     }
 
     /**
@@ -306,7 +351,7 @@ internal object TilesetAtlasResolver {
                     val ph = packOverride.pixelHeight.coerceAtLeast(1)
                     return ResolvedAtlasImage(
                         path = packOverride.path,
-                        transparentColor = null,
+                        transparentColor = atlas.transparentColor,
                         pixelTileWidth = pw,
                         pixelTileHeight = ph,
                         tier = 1,
@@ -318,29 +363,30 @@ internal object TilesetAtlasResolver {
                 val scaleY = if (declH > 0 && packOverride.pixelHeight % declH == 0) packOverride.pixelHeight / declH else 1
                 val cols = atlas.columns.coerceAtLeast(1)
                 val rows = ((atlas.tileCount + cols - 1) / cols).coerceAtLeast(1)
-                val expectedOrigW = 2 * atlas.margin + cols * atlas.tileWidth + (cols - 1).coerceAtLeast(0) * atlas.spacing
-                val expectedOrigH = 2 * atlas.margin + rows * atlas.tileHeight + (rows - 1).coerceAtLeast(0) * atlas.spacing
+                val expectedOrigW = 2 * atlas.margin + cols * atlas.pixelTileWidth + (cols - 1).coerceAtLeast(0) * atlas.spacing
+                val expectedOrigH = 2 * atlas.margin + rows * atlas.pixelTileHeight + (rows - 1).coerceAtLeast(0) * atlas.spacing
                 val (pw, ph, effMargin, effSpacing) = if (scaleX > 1 || scaleY > 1) {
-                    val keepMargin = scaleX == scaleY && declW == expectedOrigW && declH == expectedOrigH
+                    val keepMargin = scaleX == scaleY && declW >= expectedOrigW && declH >= expectedOrigH
                     listOf(
-                        (atlas.tileWidth * scaleX).coerceAtLeast(1),
-                        (atlas.tileHeight * scaleY).coerceAtLeast(1),
+                        (atlas.pixelTileWidth * scaleX).coerceAtLeast(1),
+                        (atlas.pixelTileHeight * scaleY).coerceAtLeast(1),
                         if (keepMargin) atlas.margin * scaleX else 0,
                         if (keepMargin) atlas.spacing * scaleX else 0,
                     )
                 } else {
-                    val exactOriginalWithMargin = packOverride.pixelWidth == expectedOrigW && packOverride.pixelHeight == expectedOrigH
-                    val candW = if (!exactOriginalWithMargin && packOverride.pixelWidth % cols == 0) packOverride.pixelWidth / cols else 0
-                    val candH = if (!exactOriginalWithMargin && packOverride.pixelHeight % rows == 0) packOverride.pixelHeight / rows else 0
+                    val containsOriginalGrid = packOverride.pixelWidth >= expectedOrigW && packOverride.pixelHeight >= expectedOrigH &&
+                        (atlas.margin != 0 || atlas.spacing != 0)
+                    val candW = if (!containsOriginalGrid && packOverride.pixelWidth % cols == 0) packOverride.pixelWidth / cols else 0
+                    val candH = if (!containsOriginalGrid && packOverride.pixelHeight % rows == 0) packOverride.pixelHeight / rows else 0
                     if (candW > 0 && candH > 0 && candW.toLong() * atlas.tileHeight == candH.toLong() * atlas.tileWidth) {
                         listOf(candW, candH, 0, 0)
                     } else {
-                        listOf(atlas.tileWidth, atlas.tileHeight, atlas.margin, atlas.spacing)
+                        listOf(atlas.pixelTileWidth, atlas.pixelTileHeight, atlas.margin, atlas.spacing)
                     }
                 }
                 return ResolvedAtlasImage(
                     path = packOverride.path,
-                    transparentColor = null,
+                    transparentColor = atlas.transparentColor,
                     pixelTileWidth = pw,
                     pixelTileHeight = ph,
                     tier = 1,
@@ -363,7 +409,7 @@ internal object TilesetAtlasResolver {
                 if (legacyPath != null) {
                     return ResolvedAtlasImage(
                         path = legacyPath,
-                        transparentColor = null,
+                        transparentColor = atlas.transparentColor,
                         pixelTileWidth = resolved?.let { it.pixelWidth / cols } ?: atlas.tileWidth,
                         pixelTileHeight = resolved?.let { it.pixelHeight / rows } ?: atlas.tileHeight,
                         tier = 1,
@@ -386,29 +432,38 @@ internal object TilesetAtlasResolver {
                 embeddedImageSha256 = atlas.embeddedImageSha256,
             )
         }
-        if (Files.isRegularFile(atlas.imagePath) && Files.isReadable(atlas.imagePath)) {
+        val packaged = packagedTilesets()
+        val effectiveOriginalRoot = originalTilesetRoot?.takeUnless { it == packaged }
+            ?: visuals?.selection?.originalDirectory?.let { dir ->
+                val direct = dir.resolve("assets/tilesets")
+                val flat = dir.resolve("tilesets")
+                when {
+                    Files.isDirectory(direct) -> direct
+                    Files.isDirectory(flat) -> flat
+                    Files.isDirectory(dir.resolve("bitmaps")) -> dir
+                    else -> null
+                }
+            }
+        // Resolving a copied TMX with bundled TSX metadata must not promote
+        // fallback pixels to direct map assets or shadow a later original pack.
+        val placeholder = atlas.isPlaceholderFallback || (packaged != null &&
+            (atlas.imagePath.parent == packaged || atlas.imagePath.parent == cachedPackagedRoot?.resolve("demo-tiles/bitmaps")))
+        if (!placeholder && Files.isRegularFile(atlas.imagePath) && Files.isReadable(atlas.imagePath)) {
+            // The TMX reader can already have found this image through a configured fallback root.
+            val fromOriginal = effectiveOriginalRoot != null &&
+                atlas.imagePath.toAbsolutePath().normalize().startsWith(effectiveOriginalRoot.toAbsolutePath().normalize())
             return ResolvedAtlasImage(
                 path = atlas.imagePath,
                 transparentColor = atlas.transparentColor,
                 pixelTileWidth = atlas.pixelTileWidth,
                 pixelTileHeight = atlas.pixelTileHeight,
-                tier = 2,
+                tier = if (fromOriginal) 3 else 2,
                 margin = atlas.margin,
                 spacing = atlas.spacing,
             )
         }
 
         // Tier 3: Configured local original assets tilesets/ fallback (safe path containment)
-        val effectiveOriginalRoot = originalTilesetRoot ?: visuals?.selection?.originalDirectory?.let { dir ->
-            val direct = dir.resolve("assets/tilesets")
-            val flat = dir.resolve("tilesets")
-            when {
-                Files.isDirectory(direct) -> direct
-                Files.isDirectory(flat) -> flat
-                Files.isDirectory(dir.resolve("bitmaps")) -> dir
-                else -> null
-            }
-        }
         if (effectiveOriginalRoot != null && Files.isDirectory(effectiveOriginalRoot)) {
             val baseNorm = effectiveOriginalRoot.toAbsolutePath().normalize()
             val normalizedRel = atlas.imageSource.replace('\\', '/').trim()
@@ -425,7 +480,8 @@ internal object TilesetAtlasResolver {
             for (candidate in candidates) {
                 val norm = candidate.toAbsolutePath().normalize()
                 if (norm.startsWith(baseNorm) && !norm.isAbsolute.not() && Files.isRegularFile(norm) && Files.isReadable(norm)) {
-                    return ResolvedAtlasImage(norm, atlas.transparentColor, atlas.tileWidth, atlas.tileHeight, tier = 3)
+                    return ResolvedAtlasImage(norm, atlas.transparentColor, atlas.pixelTileWidth, atlas.pixelTileHeight,
+                        tier = 3, margin = atlas.margin, spacing = atlas.spacing)
                 }
             }
         }
@@ -433,13 +489,15 @@ internal object TilesetAtlasResolver {
         // Tier 4: Packaged public placeholder biome fallback
         val biomeFile = choosePlaceholderBiomeFile(atlas)
         val fallbackPath = placeholderTilesetDir().resolve(biomeFile)
-        return ResolvedAtlasImage(fallbackPath, transparentColor = null, pixelTileWidth = atlas.tileWidth, pixelTileHeight = atlas.tileHeight, tier = 4)
+        return ResolvedAtlasImage(fallbackPath, transparentColor = null, pixelTileWidth = 20, pixelTileHeight = 20, tier = 4)
     }
 
     fun choosePlaceholderBiomeFile(atlas: VisualTileAtlas): String {
         val hint = (atlas.name + " " + atlas.imageSource).lowercase()
         return when {
-            "deepwater" in hint || "deep water" in hint -> "deep_water.png"
+            "base_terrain" in hint -> "base_terrain.png"
+            "units_markers" in hint -> "units_markers.png"
+            "deep_water" in hint || "deepwater" in hint || "deep water" in hint -> "deep_water.png"
             "water" in hint -> "shallow_water.png"
             "lava" in hint -> "lava.png"
             "snow" in hint || "ice" in hint -> "snow.png"

@@ -13,6 +13,63 @@ import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.render.*
 
 class TmxDynamicAtlasAndSkirmishTest {
+    @Test
+    fun activeOwnersIgnoreIterationOrderAndFlipFlagsAndStopAtTheLastDeclaredTile() {
+        val sand = VisualTileAtlas(1, "sand", 20, 20, Path.of("sand.png"), emptySet(), 600, 30, 0, 0, null, emptySet())
+        val shore = sand.copy(firstGid = 500, name = "shore", tileCount = 50)
+        val sets = listOf(shore, sand)
+        assertEquals(listOf(sand, shore), TilesetAtlasResolver.activeAtlases(sets, linkedSetOf(512, 1)))
+        assertSame(shore, TilesetAtlasResolver.ownerOf(sets, 512 or Int.MIN_VALUE))
+        assertSame(sand, TilesetAtlasResolver.ownerOf(sets, 499))
+        assertSame(shore, TilesetAtlasResolver.ownerOf(sets, 500))
+        assertNull(TilesetAtlasResolver.ownerOf(sets, 550))
+        assertNull(TilesetAtlasResolver.ownerOf(sets, Int.MIN_VALUE))
+    }
+
+    @Test
+    fun copiedDemoFindsItsDeclarationsBesideAnIncompleteOriginalInstall(@org.junit.jupiter.api.io.TempDir dir: Path) {
+        val tiles = Files.createDirectories(dir.resolve("assets/tilesets/bitmaps"))
+        val copy = Files.copy(TilesetAtlasResolver.builtInSkirmishMaps().first().path, dir.resolve("copy.tmx"))
+        val roots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(dir)
+        assertEquals(tiles.parent, roots.first())
+        assertFalse(TilesetAtlasResolver.placeholderTilesetDir() in roots)
+        fun sheet(): VisualTileAtlas {
+            val result = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(copy, roots))
+            assertEquals(2, result.value.tileSets.size)
+            return VisualTileAtlas.from(result.value.tileSets.first())
+        }
+        val fallback = sheet()
+        assertEquals(4, TilesetAtlasResolver.resolveAtlasImage(fallback, null, tiles.parent).tier)
+        val original = writeSolidPng(tiles.resolve("base_terrain.png"), 200, 60, 0xFFAA00)
+        assertEquals(original, sheet().imagePath)
+        val late = TilesetAtlasResolver.resolveAtlasImage(fallback, null, tiles.parent)
+        assertEquals(3, late.tier)
+        assertEquals(original, late.path)
+    }
+
+    @Test
+    fun originalGridMetadataAndPackagedTerrainNamesSurviveResolution(@org.junit.jupiter.api.io.TempDir dir: Path) {
+        val tiles = Files.createDirectories(dir.resolve("assets/tilesets"))
+        writeSolidPng(tiles.resolve("bitmaps/sand.png"), 85, 44, 0xDD9977)
+        val atlas = VisualTileAtlas(1, "sand", 20, 20, dir.resolve("sand.png"), emptySet(), 2, 2, 1, 2, "ff00ff",
+            emptySet(), pixelTileWidth = 40, pixelTileHeight = 40)
+        val resolved = TilesetAtlasResolver.resolveAtlasImage(atlas, null, tiles)
+        assertEquals(3, resolved.tier)
+        assertEquals(listOf(40, 40, 1, 2), listOf(resolved.pixelTileWidth, resolved.pixelTileHeight, resolved.spacing, resolved.margin))
+        assertEquals("ff00ff", resolved.transparentColor)
+        val roots = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(dir)
+        assertEquals(tiles, roots.first())
+        assertFalse(TilesetAtlasResolver.placeholderTilesetDir() in roots)
+        assertFalse(roots.drop(1).any { Files.exists(it.resolve("bitmaps/sand.png")) })
+        val bundled = TmxSkirmishScenarioBuilder.tilesetFallbackRoots(null).single()
+        val parsed = atlas.copy(imagePath = bundled.resolve("sand.png"))
+        assertEquals(4, TilesetAtlasResolver.resolveAtlasImage(parsed, null, bundled).tier)
+        assertEquals(3, TilesetAtlasResolver.resolveAtlasImage(parsed, null, tiles).tier)
+        for (name in listOf("base_terrain", "units_markers")) {
+            assertEquals("$name.png", TilesetAtlasResolver.choosePlaceholderBiomeFile(atlas.copy(name = "reforge:base/$name")))
+        }
+    }
+
     private fun writeSolidPng(path: Path, width: Int, height: Int, rgb: Int): Path {
         val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
         val argb = (0xFF shl 24) or (rgb and 0xFFFFFF)

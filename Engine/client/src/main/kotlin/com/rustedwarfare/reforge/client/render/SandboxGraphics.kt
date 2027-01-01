@@ -263,6 +263,7 @@ internal class SandboxGraphics private constructor(
 
         private fun collectActiveGids(resources: SandboxRenderResources, ground: IntArray): Set<Int> {
             val activeGids = LinkedHashSet<Int>(256)
+            if (ground.isEmpty()) activeGids.addAll(resources.groundTiles)
             if (resources.visualLayers.isNotEmpty()) {
                 activeGids.addAll(TilesetAtlasResolver.collectActiveVisualGids(resources.visualLayers))
             }

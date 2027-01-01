@@ -353,6 +353,10 @@ class CrossSeaProfileTest {
             Gdx.gl20 = previous
         }
         Files.write(output.resolve("draws.txt"), sites.entries.sortedByDescending { it.value }.map { "${it.value} ${it.key}" })
+        if (original != null && playback == null) {
+            val terrain = sites.entries.filter { "TerrainCacheRenderer:" in it.key }.sumOf { it.value }
+            assertTrue(terrain in 1..2, "Expected one or two terrain texture binds, got $terrain")
+        }
     }
 
     private fun runWindow(app: BootstrapScreen, output: Path) {
