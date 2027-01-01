@@ -164,13 +164,66 @@ class StandalonePackTest {
         }
     }
 
+    @Test fun defaultContentAndSuppliedScenarios(@TempDir home: Path) {
+        val core = assertIs<ContentResult.Success<LoadedContentSet>>(ContentLoader.loadBuiltInCoreContentSet()).value
+        assertEquals(115, core.units.size)
+        assertEquals(1, core.units.values.count { it.isCommandBase })
+        System.getenv("RWRE_TRIAL_ARCHIVE")?.let { file ->
+            exerciseMountedContent(Path.of(file), home, core)
+        }
+    }
+
+    private fun exerciseMountedContent(archive: Path, home: Path, core: LoadedContentSet) {
+        val stage = Files.createDirectory(home.resolve("mount")).toRealPath()
+        val root = ManagedArchive.extract(archive, stage)
+        val original = Path.of(requireNotNull(System.getenv("RWRE_TRIAL_ORIGINAL")))
+        val result = ContentLoader.loadContentPacks(listOf(core.packages.single().manifest, root))
+        val pack = assertIs<ContentResult.Success<LoadedContentSet>>(result, result.toString()).value
+        val mounted = pack.packages.single { it.modInfo != null }
+        val unit = mounted.units.keys.first { it !in core.units && it.matches(Regex("[A-Za-z][A-Za-z0-9_]*")) &&
+            it in pack.units && pack.units.getValue(it).building == null &&
+            !pack.units.getValue(it).movement.unselectable }
+        val tmx = Path.of(requireNotNull(System.getenv("RWRE_TRIAL_MISSION")))
+        val scene = TmxSkirmishScenarioBuilder.build(tmx, core.units, original).scenario
+        assertNotNull(scene.compiledScript)
+        assertTrue(scene.scriptSources.getValue(requireNotNull(scene.scriptEntry)).contains("every 15t id=victory"))
+        SandboxSession(scene).use { game ->
+            repeat(180) { game.tick() }
+            assertEquals(179L, game.observation.stepIndex)
+            assertTrue(game.observation.units.isNotEmpty())
+        }
+        val map = MapDefinition(48, 32, 20, 20, emptyList(), IntArray(48 * 32),
+            BlockingGrid(48, 32, BooleanArray(48 * 32)))
+        val match = TmxSkirmishScenarioBuilder.buildFromMap(home.resolve("plain.tmx"), map, pack.units).scenario
+        SandboxSession(match, options = SandboxOptions(deploymentEnabled = true)).use { game ->
+            val request = game.submitSandboxCommand("/spawn $unit 300 300 p1")
+            game.tick()
+            val response = game.sandboxReceipt(request.sequence) ?: request
+            assertEquals(SandboxCommandStatus.APPLIED, response.status, response.toString())
+            repeat(120) { game.tick() }
+            assertTrue(game.observation.units.any { it.typeId == unit && it.alive })
+            Files.writeString(Path.of(requireNotNull(System.getenv("RWRE_TRIAL_REPORT"))), "mission=180 script=${scene.scriptEntry} " +
+                "pack=${mounted.id} definitions=${mounted.units.size} unit=$unit step=${game.observation.stepIndex}")
+        }
+    }
+
     private fun load(home: Path): LoadedContentSet {
         val files = mutableListOf<String>()
         fun unit(id: String, fields: String, extra: String = "", fixed: Boolean = false) {
             val file = id + if (id == "foundry") ".hjson" else ".json"
             files += """{"type":"unit","file":"$file"}"""
             val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
-            for (y in 1..14) for (x in 1..14) image.setRGB(x, y, 0xff408080.toInt() + files.size)
+            for (y in 1..14) for (x in 1..14) {
+                val edge = minOf(x, 15 - x, y, 15 - y)
+                val paint = when {
+                    !fixed && edge < 3 && x !in 6..9 -> continue
+                    edge == 1 || !fixed && edge == 3 -> 0x192331
+                    x in 6..9 && y < 7 -> 0xe0f0ed
+                    x in 4..11 && y in 5..11 -> if (id == "foundry") 0xffb847 else 0x53d8db
+                    else -> 0x40546a
+                }
+                image.setRGB(x, y, paint or (0xff shl 24))
+            }
             ImageIO.write(image, "png", home.resolve("$id.png").toFile())
             val mode = if (fixed) """"movementType":"NONE"""" else
                 """"movementType":"LAND","moveSpeed":1,"moveAccelerationSpeed":0.1,"moveDecelerationSpeed":0.1,"maxTurnSpeed":20,"turnAcceleration":2"""

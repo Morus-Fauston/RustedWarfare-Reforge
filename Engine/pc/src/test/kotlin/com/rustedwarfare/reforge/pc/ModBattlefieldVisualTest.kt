@@ -28,6 +28,8 @@ import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 import com.rustedwarfare.reforge.client.replay.RecordingPlan
 import com.rustedwarfare.reforge.core.sim.*
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.sim.replay.ReplayIdentity
 
 @Tag("gl-visual")
@@ -70,6 +72,7 @@ class ModBattlefieldVisualTest {
             Lwjgl3Application(object : ApplicationAdapter() {
                 override fun create() {
                     try {
+                        System.getenv("RWRE_SCENE_PACK")?.let { harbour(Path.of(it), tmp, output) }
                         showcase(scenario,output)
                         exercise(scenario,output)
                     }
@@ -79,6 +82,76 @@ class ModBattlefieldVisualTest {
             },config)
             failure.get()?.let { throw it }
         } finally { tmp.toFile().deleteRecursively() }
+    }
+
+    private fun harbour(root: Path, tmp: Path, output: Path) {
+        val content = when (val result = ContentLoader.loadContentPacks(listOf(root))) {
+            is ContentResult.Success -> result.value
+            is ContentResult.Failure -> error(result.error.describe())
+        }
+        check(content.packages.single().id == "test:harbour")
+        val blank = PreparedVisualAssets(VisualAssetSelection(), "empty", "empty", emptyMap(), emptyMap())
+        val visuals = BundledVisualPipeline.composeBaseLayer(blank, null, defaultContent = content).base
+        visuals.verifyForPublication()
+        check(visuals.units.keys == content.units.keys)
+        val atlas = Pixmap(80, 20, Pixmap.Format.RGBA8888)
+        try {
+            for (x in 0 until 80) for (y in 0 until 20) {
+                val grain = ((x * 27 + y * 37 + x * y) % 8) * 0x01010100
+                val tile = when (x / 20) {
+                    0 -> 0x35483bff
+                    1 -> 0x425442ff
+                    2 -> 0x636353ff
+                    else -> 0x253e47ff
+                }
+                atlas.drawPixel(x, y, tile + grain)
+            }
+            PixmapIO.writePNG(FileHandle(tmp.resolve("dunes.png").toFile()), atlas)
+        } finally { atlas.dispose() }
+        val grid = IntArray(48 * 32) { i ->
+            val x = i % 48
+            val y = i / 48
+            when {
+                y in 15..16 -> 3
+                x in (21 + y / 9)..(23 + y / 9) -> 4
+                else -> 1 + ((x / 3 + y / 4 + x * y / 35) % 2)
+            }
+        }
+        val tmx = tmp.resolve("harbour.tmx")
+        Files.writeString(tmx, """
+            <map orientation="orthogonal" width="48" height="32" tilewidth="20" tileheight="20">
+              <tileset firstgid="1" name="dunes" tilewidth="20" tileheight="20" columns="4" tilecount="4">
+                <image source="dunes.png" width="80" height="20"/>
+              </tileset>
+              <layer name="Ground" width="48" height="32"><data encoding="csv">${grid.joinToString(",")}</data></layer>
+            </map>
+        """.trimIndent())
+        val scenario = TmxSkirmishScenarioBuilder.build(tmx, content.units).scenario
+        val resources = SandboxRenderResources.from(scenario).bindVisuals(visuals, useScenarioTerrain = true)
+        val batch = SpriteBatch()
+        try {
+            batch.projectionMatrix = com.badlogic.gdx.math.Matrix4().setToOrtho2D(0f,0f,960f,640f)
+            SandboxGraphics.load(resources, repoRoot(), fullBattlefield = true).use { graphics ->
+                SandboxSession(scenario, options = SandboxOptions(deploymentEnabled = true)).use { game ->
+                    val worker = scenario.units.first { it.typeId == "welder" }.position
+                    game.select(worker)
+                    check(game.build("foundry", Position(worker.x, worker.y + 60), clearSelectionOnSingle = false) is ActionResult.Accepted)
+                    repeat(180) { game.tick() }
+                    check(game.observation.customResources.any { it.name == "ore" && it.amount > 0 })
+                    val cmd = game.submitSandboxCommand("/spawn striker ${worker.x + 50} ${worker.y - 36} p1")
+                    game.tick()
+                    check((game.sandboxReceipt(cmd.sequence) ?: cmd).status == SandboxCommandStatus.APPLIED)
+                    check(game.frame.observation.units.map { it.typeId }.containsAll(listOf("foundry","welder","citadel","striker")))
+                    Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
+                    batch.begin()
+                    graphics.drawTerrain(batch, game.frame)
+                    graphics.drawEntities(batch, game.frame, selectedIds = game.selectedIds)
+                    batch.end()
+                    check(Gdx.gl.glGetError() == GL20.GL_NO_ERROR)
+                    savePng(output.resolve("harbour.png"), 1440, 960)
+                }
+            }
+        } finally { batch.dispose() }
     }
 
     private fun showcase(base: Scenario, output: Path) {
