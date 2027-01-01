@@ -35,6 +35,68 @@ class ModEconomyTest {
     private fun SimulationContext.n() = (data().memory["n"] as? UnitMemory.Number)?.value ?: 0.0
     private fun SimulationContext.tick(index: Int) { advance(Step(index.toLong(), 1.0, "sim-tick")) }
 
+    @Test fun repeatedResourceQueriesReuseFramesUntilTheBalanceChanges() {
+        run(scene()) { ctx ->
+            fun observe() = ctx.observePlayer(ctx.world, "p1")
+            val state = ctx.currentStepState
+            val original = observe()
+            val hits = ctx.projectorCacheHitsForTest("p1")
+            assertSame(original, observe())
+            assertEquals(hits + 1, ctx.projectorCacheHitsForTest("p1"))
+            state.setGlobal("p1", "ore", 17.0)
+            val changed = observe()
+            assertNotEquals(original.customResources, changed.customResources)
+            val revision = state.balanceRevision
+            state.setGlobal("p1", "ore", 17.0)
+            assertEquals(revision, state.balanceRevision)
+            assertSame(changed, observe())
+        }
+    }
+
+    private fun twoMods(): Scenario {
+        val base = CombatTestContent.scenario()
+        val stock = base.unitDefinitions.getValue("c_tank")
+        fun tank(id: String, resources: CustomUnitSchema) = UnitDefinition(
+            id, stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement, emptySet(), combat = stock.combat,
+            durability = stock.durability, mass = stock.mass, customSchema = resources,
+            modActions = ModActionContentReader.compile(resources, emptyMap(), ModRules()),
+        )
+        val alpha = tank("alpha:tank", schema)
+        val beta = tank("beta:tank", CustomUnitSchema(
+            mapOf("power" to fuel.copy(name = "power")), mapOf("crystal" to fuel.copy(name = "crystal")),
+        ))
+        return base.copy(
+            unitDefinitions = mapOf(alpha.id to alpha, beta.id to beta),
+            units = base.units.map { it.copy(typeId = if (it.unitId == "a") alpha.id else beta.id) },
+        )
+    }
+
+    @Test fun localAndGlobalResourcesRemainDeterministicThroughScheduledUpdates() {
+        fun trace(): List<Map<String, String>> {
+            val frames = mutableListOf<Map<String, String>>()
+            run(twoMods()) { ctx ->
+                repeat(24) { step ->
+                    val state = ctx.currentStepState
+                    state.setGlobal("p1", "ore", step / 3.0)
+                    state.slots.setLocal(ctx.units.getValue("a"), "fuel", step / 2.0)
+                    state.setGlobal("p2", "crystal", step / 5.0)
+                    state.slots.setLocal(ctx.units.getValue("b"), "power", step / 4.0)
+                    ctx.tick(step)
+                    ctx.observePlayer(ctx.world, "p1")
+                    ctx.observePlayer(ctx.world, "p2")
+                    assertEquals(step / 4.0, ctx.currentStepState.balance(ctx.units.getValue("b"), "power"))
+                    assertEquals(step / 3.0, ctx.currentStepState.global("p1", "ore"))
+                    frames += mapOf("state" to checkpointDigest(ctx))
+                }
+            }
+            return frames
+        }
+        val expected = trace()
+        assertEquals(expected, trace())
+        writeTrace("balances", expected)
+    }
+
     @Test fun streamPausesOnTheFirstUnfundedSliceAndCancelsOnlyUnspentWork() {
         val input = scene("action_pay" to mapOf("buildSpeed" to "0.25", "streamingCost" to "fuel=12,ore=8",
             "resourceAmount" to "fuel","resourceAmount_setValue" to "14", "convertResource_from" to "fuel",

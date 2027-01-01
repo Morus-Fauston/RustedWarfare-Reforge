@@ -104,6 +104,48 @@ class MultiWorldIsolationAndDormancyTest {
     }
 
     @Test
+    fun specialSystemsAndWorldSettlementRemainIdenticalAfterAnAbortedTick() {
+        val map = MapDefinition(30, 30, 20, 20, emptyList(), IntArray(900) { 1 },
+            BlockingGrid(30, 30, BooleanArray(900)),
+            overCliffBlockingOverride = BlockingGrid(30, 30, BooleanArray(900)))
+        val pd = ConstructionPlacement.snap(Position(220.0, 340.0), coreDefinitions.getValue("laserDefence").building!!.anchor)
+        for (multi in listOf(false, true)) {
+            val worlds = if (multi) listOf(ScenarioSubWorld("a", map), ScenarioSubWorld("b", openMap()))
+                else listOf(ScenarioSubWorld("a", map))
+            val scene = multiWorldScenario("systems", worlds,
+                listOf(Player("p1", PlayerControl.LOCAL), Player("p2", PlayerControl.LOCAL)),
+                listOf(UnitSpawn("heavy", "p1", "mechHeavyMissile", Position(150.0, 180.0), 0.0, worldId = "a"),
+                    UnitSpawn("pd", "p1", "laserDefence", pd, 90.0, worldId = "a"),
+                    UnitSpawn("enemy", "p2", "c_tank", Position(295.0, 180.0), 180.0, worldId = "a"),
+                    UnitSpawn("rear", "p1", "c_tank", Position(475.0, 465.0), 0.0, worldId = worlds.last().worldId)))
+            fun run(abort: Boolean) = OfflineSandboxHost(scene).use { host ->
+                val ctx = host.context
+                val action = MoveAction("walk", "p1", "heavy", Position(230.0, 160.0), ctx.world, 2L, worldId = "a")
+                kotlin.test.assertIs<ActionResult.Accepted>(ctx.submit(action))
+                List(40) { index ->
+                    val step = Step(index.toLong(), 1.0, "sim-tick")
+                    if (abort && index == 2) {
+                        val before = ctx.currentStepState
+                        val pending = before.scheduledActions.toList()
+                        val failure = kotlin.test.assertFailsWith<IllegalStateException> {
+                            ctx.advanceInternal(step, injectFailureAfterUpdate = true) {}
+                        }
+                        assertEquals("Injected candidate step failure", failure.message)
+                        kotlin.test.assertSame(before, ctx.currentStepState)
+                        assertEquals(pending, ctx.currentStepState.scheduledActions)
+                        kotlin.test.assertFailsWith<IllegalStateException> { checkpointDigest(ctx) }
+                    }
+                    ctx.advance(step).ensureMaterialized()
+                    mapOf("state" to checkpointDigest(ctx))
+                }
+            }
+            val expected = run(false)
+            assertEquals(expected, run(true))
+            writeTrace("systems-$multi", expected)
+        }
+    }
+
+    @Test
     fun buttonActionsAreValidatedAtExecutionAndReplayAcrossCheckpoints() {
         val worlds = listOf(ScenarioSubWorld("main", openMap()), ScenarioSubWorld("second", openMap(), initiallySelectable = false))
         val base = multiWorldScenario("buttons", worlds,
@@ -492,6 +534,41 @@ class MultiWorldIsolationAndDormancyTest {
                     driver.advance()
                 }
             }
+        }
+    }
+
+    @Test
+    fun eliminationAndTerminalSettlementRetireWholeOrdersAcrossWorlds() {
+        val scene = multiWorldScenario(
+            "scheduled", listOf(ScenarioSubWorld("a", openMap()), ScenarioSubWorld("b", openMap())),
+            (1..3).map { Player("p$it", PlayerControl.LOCAL) },
+            listOf(UnitSpawn("first", "p1", "c_tank", Position(70.0, 70.0), 0.0, worldId = "a"),
+                UnitSpawn("wing", "p1", "c_tank", Position(70.0, 150.0), 0.0, worldId = "a"),
+                UnitSpawn("second", "p2", "c_tank", Position(500.0, 500.0), 0.0, worldId = "a"),
+                UnitSpawn("third", "p3", "c_tank", Position(250.0, 250.0), 0.0, worldId = "b")),
+            winMode = MatchWinMode.ELIMINATION,
+        )
+        OfflineSandboxHost(scene, true).use { host ->
+            val ctx = host.context
+            fun destroy(id: String, step: Long) {
+                val cmd = kotlin.test.assertIs<WorldPrimitiveParseResult.Parsed>(WorldPrimitiveParser.parse("destroy $id", false))
+                assertEquals(SandboxCommandStatus.APPLIED, ctx.worldPrimitives.execute(cmd.command, step).status)
+                ctx.advance(Step(step, 1.0, "sim-tick")).ensureMaterialized()
+            }
+            ctx.advance(Step(0, 1.0, "sim-tick")).ensureMaterialized()
+            val goal = Position(310.0, 320.0)
+            val group = assertNotNull(ctx.requestGroupMove("p1", listOf("first", "wing"), goal, true))
+            for ((id, owner, world) in listOf(Triple("first", "p1", "a"), Triple("second", "p2", "a"), Triple("third", "p3", "b"))) {
+                val action = MoveAction("move-$id", owner, id, goal, ctx.world, 25, worldId = world)
+                ctx.currentStepState.orders.enqueue(action, group, "batch-$owner", world)
+            }
+            destroy("wing", 1)
+            destroy("first", 2)
+            assertFalse(ctx.observe().matchOutcome!!.isFinished)
+            assertEquals(listOf("p2", "p3"), ctx.currentStepState.orders.entries.map { it.action.actorPlayerId })
+            destroy("second", 3)
+            assertTrue(ctx.observe().matchOutcome!!.isFinished)
+            assertTrue(ctx.currentStepState.orders.entries.isEmpty())
         }
     }
 

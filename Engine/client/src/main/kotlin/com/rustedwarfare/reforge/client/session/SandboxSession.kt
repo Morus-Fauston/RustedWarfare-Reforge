@@ -497,7 +497,7 @@ class SandboxSession internal constructor(
             }
             val initial = makeFrame()
             latestFrame = initial
-            diagnosticTracker.ingestPlayer(initial.observation)
+            if (evidence.capturesObservations) diagnosticTracker.ingestPlayer(initial.observation)
             if (evidence.capturesObservations) evidence.recordObservation("initial", observation)
         } catch (failure: Exception) {
             // A restored host stays with its SavedGame until construction succeeds.
@@ -716,7 +716,7 @@ class SandboxSession internal constructor(
         publishFrame()
         val ingestStart = System.nanoTime()
         if (playback == null) orderDispatcher.processPendingUnloadsAfterPublish()
-        diagnosticTracker.ingestPlayer(observation)
+        if (evidence.capturesObservations) diagnosticTracker.ingestPlayer(observation)
         lastPublishFrameNanos += (System.nanoTime() - ingestStart).coerceAtLeast(0L)
         orderDispatcher.recordImmobileRejections(observation.actionResults)
         if (observation.cohortMissionEvents.isNotEmpty()) {

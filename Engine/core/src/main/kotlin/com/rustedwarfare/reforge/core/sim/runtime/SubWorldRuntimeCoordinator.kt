@@ -346,7 +346,6 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
         if (explicit != null) return explicit
         if (!root.isMultiWorld) return root.defaultWorldId
         val state = context.currentStepState
-        state.scheduledActionWorlds[action]?.let { return it }
         val actorUnitId = action.unitId.takeIf { it.isNotBlank() }
         if (actorUnitId != null) {
             SubWorldStateMount.findUnitWorldId(state, actorUnitId)?.let { return it }
@@ -464,11 +463,7 @@ internal class SubWorldRuntimeCoordinator(private val context: SimulationContext
             )
         }
         return withMountedSubWorld(targetWid) {
-            val result = context.commands.submit(action, plan)
-            if (result is com.rustedwarfare.reforge.core.sim.ActionResult.Accepted && result.queuedForStep != null) {
-                context.currentStepState.scheduledActionWorlds[action] = targetWid
-            }
-            result
+            context.commands.submit(action, plan, scheduledWorld = targetWid)
         }
     }
 

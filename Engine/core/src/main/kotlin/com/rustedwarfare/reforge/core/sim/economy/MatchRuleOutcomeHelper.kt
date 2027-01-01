@@ -36,7 +36,7 @@ internal object MatchRuleOutcomeHelper {
                 runtime.winningPlayerIds = emptySet()
                 runtime.finishedAtStep = stepIndex
                 runtime.finishedAtTime = simTime
-                state.scheduledActions.clear()
+                state.orders.clear()
                 state.pendingEvents += Event("match-ended", null)
                 PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true
@@ -72,7 +72,7 @@ internal object MatchRuleOutcomeHelper {
                 runtime.winningPlayerIds = winnerIds
                 runtime.finishedAtStep = stepIndex
                 runtime.finishedAtTime = simTime
-                state.scheduledActions.clear()
+                state.orders.clear()
                 state.pendingEvents += Event("match-ended", displayTeam)
                 PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true
@@ -106,7 +106,7 @@ internal object MatchRuleOutcomeHelper {
                 }
                 runtime.finishedAtStep = stepIndex
                 runtime.finishedAtTime = simTime
-                state.scheduledActions.clear()
+                state.orders.clear()
                 state.pendingEvents += Event("match-ended", runtime.winningTeamId)
                 PostMatchTimelineTracker.sampleStepEnd(state, scenario, stepIndex, simTime)
                 return true

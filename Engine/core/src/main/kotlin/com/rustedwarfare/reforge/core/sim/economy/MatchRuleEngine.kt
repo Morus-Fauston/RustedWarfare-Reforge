@@ -726,12 +726,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         stats.eliminationReason = reason
         stats.eliminatedAtStep = stepIndex
         stepRuntime.currentStepState.matchTimeline?.recordEliminated(playerId, stepIndex)
-        val removedScheduled = stepRuntime.currentStepState.scheduledActions.filter { it.actorPlayerId == playerId }
-        for (act in removedScheduled) {
-            stepRuntime.currentStepState.scheduledActionGroups.remove(act)
-            stepRuntime.currentStepState.scheduledActionBatchTokens.remove(act)
-        }
-        stepRuntime.currentStepState.scheduledActions.removeAll { it.actorPlayerId == playerId }
+        stepRuntime.currentStepState.orders.cancelActor(playerId)
         val prevSuppress = suppressStatsDuringEliminationSweep
         suppressStatsDuringEliminationSweep = true
         try {
@@ -810,7 +805,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             runtime.winningPlayerIds = emptySet()
             runtime.finishedAtStep = stepIndex
             runtime.finishedAtTime = simTime
-            stepRuntime.currentStepState.scheduledActions.clear()
+            stepRuntime.currentStepState.orders.clear()
             events += Event("match-ended", null)
             return
         }
@@ -828,7 +823,7 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
             runtime.winningPlayerIds = teamMembers
             runtime.finishedAtStep = stepIndex
             runtime.finishedAtTime = simTime
-            stepRuntime.currentStepState.scheduledActions.clear()
+            stepRuntime.currentStepState.orders.clear()
             events += Event("match-ended", displayTeam)
         }
     }

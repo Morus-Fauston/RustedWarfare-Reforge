@@ -265,6 +265,11 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         }
     }
 
+    private inline fun measureCombat(block: () -> Unit) {
+        val prof = context.hotspotCollector
+        if (prof == null) block() else prof.measure(SimHotspotStage.SIM_COMBAT, block)
+    }
+
     private fun advanceAttachedChildUnit(
         unit: MutableUnit,
         attachment: AttachmentBinding,
@@ -278,23 +283,27 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         UnitAttachments.synchronize(parent, unit, attachment.slot, currentScenario.map, context.currentStepState)
         context.spatialIndex.relocate(unit)
         if (BuildingWork.isReady(unit)) {
-            context.combat.updatePointDefense(unit, step.delta)
-            context.combat.updateProjectileInterception(unit, currentScenario)
+            measureCombat {
+                context.combat.updatePointDefense(unit, step.delta)
+                context.combat.updateProjectileInterception(unit, currentScenario)
+            }
         }
         if (attachment.slot.policy == null)
             UnitAttachments.advance(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
         if (BuildingWork.isReady(unit)) {
             AttachmentBlink.finishSlot(context.currentStepState, step, parent, unit)
             if (unit.definition.attachmentModule?.interception != null) {
-                AttachmentInterceptor.advance(context.currentStepState, unit, step.delta.toFloat())
+                measureCombat { AttachmentInterceptor.advance(context.currentStepState, unit, step.delta.toFloat()) }
             }
             context.matchRules.advanceIncome(unit, step.delta.toFloat())
             UnitAttachments.advanceAutomatic(context.currentStepState, currentScenario, parent, unit, step.delta.toFloat())
             val policy = attachment.slot.policy
-            val preferredTarget = if (policy != null && !policy.prioritize && !policy.only && !policy.always) null else
-                context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
-            context.combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
-            context.combat.advanceWeaponCooldown(unit, step.delta)
+            measureCombat {
+                val preferredTarget = if (policy != null && !policy.prioritize && !policy.only && !policy.always) null else
+                    context.units[parent.attackCommand?.targetUnitId ?: parent.tacticalCombatTargetId ?: parent.primaryCombatTargetId]
+                context.combat.updateWeapon(unit, step.delta, preferredTarget, hasAnyHostileOnMap = hasMultipleAliveOwners)
+                context.combat.advanceWeaponCooldown(unit, step.delta)
+            }
             context.combat.regenerateHealth(unit, step.delta.toFloat())
         }
     }
@@ -389,7 +398,9 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         val actionForm = unit.definition
         val actionLayerBefore = UnitContact.layer(unit)
         val actionHeightBefore = unit.height
-        context.combat.updateWeapon(unit, step.delta, hasAnyHostileOnMap = hasMultipleAliveOwners)
+        measureCombat {
+            context.combat.updateWeapon(unit, step.delta, hasAnyHostileOnMap = hasMultipleAliveOwners)
+        }
         if (unit.definition.nuclearSilo != null) {
             val ammo = unit.ordnance.ammo
             NuclearOrdnance.advance(unit, step.delta)?.let { work ->
@@ -405,8 +416,10 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
                 }
             }
         }
-        context.combat.updatePointDefense(unit, step.delta)
-        context.combat.updateProjectileInterception(unit, currentScenario)
+        measureCombat {
+            context.combat.updatePointDefense(unit, step.delta)
+            context.combat.updateProjectileInterception(unit, currentScenario)
+        }
         if (unit.definition.energy?.dieOnZero != true && unit.definition.energy != null) {
             WeaponEnergy.advance(unit, step.delta)
         }
@@ -560,7 +573,7 @@ internal class SimulationUnitStepAdvance(private val context: SimulationContext)
         economicBuilding: Boolean,
         factoryWork: Boolean,
     ) {
-        context.combat.advanceWeaponCooldown(unit, step.delta)
+        measureCombat { context.combat.advanceWeaponCooldown(unit, step.delta) }
         if (!economicBuilding && !factoryWork && !unit.immortalTarget) {
             if (unit.definition.upgrades != null) context.matchRules.advanceUpgrade(unit)
             if (unit.autoUpgradeChain.isNotEmpty()) context.matchRules.advanceAutoUpgradeChain(unit)

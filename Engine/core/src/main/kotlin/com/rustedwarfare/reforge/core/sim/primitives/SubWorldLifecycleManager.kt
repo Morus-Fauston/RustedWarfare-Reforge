@@ -87,13 +87,7 @@ internal object SubWorldLifecycleManager {
         val state = context.currentStepState
         val id = slot.worldId
         SubWorldStateMount.syncMounted(state)
-        val actions = state.scheduledActions.filter { context.subWorldCoordinator.resolveActionWorldId(it) == id }
-        for (action in actions) {
-            state.scheduledActionGroups.remove(action)
-            state.scheduledActionBatchTokens.remove(action)
-            state.scheduledActionWorlds.remove(action)
-        }
-        state.scheduledActions.removeAll(actions.toSet())
+        state.orders.cancelWorld(id, context.subWorldCoordinator::resolveActionWorldId)
         state.pendingTransfers.removeAll { it.sourceWorldId == id || it.targetWorldId == id }
         state.pendingZoneMutations.removeAll { it.worldId == id }
         state.pendingTileMutations.removeAll { it.worldId == id }

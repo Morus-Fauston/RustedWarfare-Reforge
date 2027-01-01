@@ -71,7 +71,7 @@ internal object AiActiveHostileAnchors {
         val th = max(1, observation?.tileHeight ?: context.rules.tileHeight)
         val bucketPxX = (tw * COARSE_ANCHOR_BUCKET_TILES).toDouble()
         val bucketPxY = (th * COARSE_ANCHOR_BUCKET_TILES).toDouble()
-        val seenBuckets = HashSet<Long>(16)
+        val seenBuckets = AiCellTable()
         val out = ArrayList<Position>(16)
 
         fun addDeduplicated(pos: Position) {
@@ -126,7 +126,7 @@ internal object AiActiveHostileAnchors {
         val bucketPxY = (th * 8).toDouble()
         var extraXor = 0L
         var extraCount = 0
-        val seen = HashSet<Long>(8)
+        val seen = AiCellTable()
         if (observation != null) {
             val defs = context.unitDefinitions
             for (u in observation.units) {
@@ -250,13 +250,16 @@ internal class KnownWaterPocketCache(
     private val h: Int = waterTerrain.heightTiles
     // Resolve hostile coastal anchors once and only if we actually encounter navigable water.
     private val hostileWaterIndices by lazy(LazyThreadSafetyMode.NONE) {
-        hostileSeeds().mapTo(HashSet()) { (c, r) -> r * w + c }
+        AiCellTable().also { table ->
+            for ((col, row) in hostileSeeds()) table.add((row * w + col).toLong())
+        }
     }
-    private val pocketIdByCellIndex = HashMap<Int, Int>(256)
-    private val assessmentsByPocketId = LinkedHashMap<Int, WaterBodyAssessment>()
-    private var nextPocketId: Int = 1
-
-    val assessments: Collection<WaterBodyAssessment> get() = assessmentsByPocketId.values
+    private val byCell = AiCellTable()
+    private val pockets = ArrayList<WaterBodyAssessment>()
+    private val visited = AiCellTable()
+    private val fogFrontier = AiCellTable()
+    private val queue = IntArray(bfsCap + 4)
+    val assessments: Collection<WaterBodyAssessment> get() = pockets
 
     fun assess(seedCol: Int, seedRow: Int): WaterBodyAssessment {
         if (w <= 0 || h <= 0 || seedCol !in 0 until w || seedRow !in 0 until h) {
@@ -266,19 +269,16 @@ internal class KnownWaterPocketCache(
             return EMPTY_ASSESSMENT
         }
         val seedIdx = seedRow * w + seedCol
-        pocketIdByCellIndex[seedIdx]?.let { pid ->
-            return assessmentsByPocketId.getValue(pid)
-        }
-
-        val pocketId = nextPocketId++
-        val visited = HashSet<Int>(min(bfsCap * 2, 1024))
-        val fogFrontier = HashSet<Int>(64)
-        val queue = IntArray(bfsCap + 4)
+        val existing = byCell[seedIdx.toLong()]
+        if (existing != 0) return pockets[existing - 1]
+        val pocketId = pockets.size + 1
+        visited.clear()
+        fogFrontier.clear()
         var head = 0
         var tail = 0
-        visited.add(seedIdx)
+        visited.add(seedIdx.toLong())
         queue[tail++] = seedIdx
-        var connectsToHostile = seedIdx in hostileWaterIndices
+        var connectsToHostile = seedIdx.toLong() in hostileWaterIndices
 
         while (head < tail && tail < bfsCap) {
             val cur = queue[head++]
@@ -290,12 +290,12 @@ internal class KnownWaterPocketCache(
                 if (nc !in 0 until w || nr !in 0 until h) continue
                 val nIdx = nr * w + nc
                 if (waterTerrain.isUnknownCell(nc, nr)) {
-                    fogFrontier.add(nIdx)
+                    fogFrontier.add((nIdx).toLong())
                     continue
                 }
                 if (waterTerrain.isBlocked(nc, nr)) continue
-                if (visited.add(nIdx)) {
-                    if (nIdx in hostileWaterIndices) connectsToHostile = true
+                if (visited.add(nIdx.toLong())) {
+                    if (nIdx.toLong() in hostileWaterIndices) connectsToHostile = true
                     queue[tail++] = nIdx
                     if (tail >= bfsCap) break
                 }
@@ -309,7 +309,7 @@ internal class KnownWaterPocketCache(
                 val nc = cc + DX_CARDINAL[d]
                 val nr = cr + DY_CARDINAL[d]
                 if (nc in 0 until w && nr in 0 until h && waterTerrain.isUnknownCell(nc, nr)) {
-                    fogFrontier.add(nr * w + nc)
+                    fogFrontier.add((nr * w + nc).toLong())
                 }
             }
         }
@@ -317,14 +317,12 @@ internal class KnownWaterPocketCache(
         val assessment = WaterBodyAssessment(
             pocketId = pocketId,
             boundedKnownWaterCells = visited.size,
-            touchesUnexploredFog = fogFrontier.isNotEmpty(),
+            touchesUnexploredFog = fogFrontier.size > 0,
             fogFrontierCells = fogFrontier.size,
             connectsToHostileSpawnWater = connectsToHostile,
         )
-        assessmentsByPocketId[pocketId] = assessment
-        for (cellIdx in visited) {
-            pocketIdByCellIndex[cellIdx] = pocketId
-        }
+        pockets.add(assessment)
+        for (i in 0 until tail) byCell.add(queue[i].toLong(), pocketId)
         return assessment
     }
 
@@ -850,12 +848,12 @@ data class AiDomainProfile(
             val w = landTerrain.widthTiles
             val h = landTerrain.heightTiles
             val cap = 400
-            val visited = HashSet<Int>(512)
+            val visited = AiCellTable()
             val queue = IntArray(cap + 4)
             var head = 0
             var tail = 0
             val startIdx = sr * w + sc
-            visited.add(startIdx)
+            visited.add(startIdx.toLong())
             queue[tail++] = startIdx
             while (head < tail && tail < cap) {
                 val cur = queue[head++]
@@ -868,7 +866,7 @@ data class AiDomainProfile(
                     if (landTerrain.isUnknownCell(nc, nr)) return false
                     if (landTerrain.isBlocked(nc, nr)) continue
                     val nIdx = nr * w + nc
-                    if (visited.add(nIdx)) {
+                    if (visited.add(nIdx.toLong())) {
                         queue[tail++] = nIdx
                         if (tail >= cap) return false
                     }

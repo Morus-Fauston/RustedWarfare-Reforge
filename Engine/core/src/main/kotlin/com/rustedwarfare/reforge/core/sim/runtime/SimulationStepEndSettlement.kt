@@ -5,45 +5,45 @@ import com.rustedwarfare.reforge.core.sim.SimulationContext
 import com.rustedwarfare.reforge.core.sim.Step
 import com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime
 
-internal data class MultiWorldStepEndResult(
-    val reStageWorldIds: Set<String>,
-)
-
-/**
- * Step-end transfer mailbox, playable-zone mask, and sparse tile-delta settlement helper
- * extracted from [SimulationStepRunner] to preserve identical 4-stage tick ordering across
- * multi-world and single-world candidate steps.
- */
+/** Keep mailbox, zone, tile and script hooks in one order for both world modes. */
 internal object SimulationStepEndSettlement {
-    fun settleMultiWorldPostPhysics(
+    fun settlePostPhysics(
         context: SimulationContext,
         candidate: CandidateStep,
         rootScenario: Scenario,
-        swMap: Map<String, SubWorldSlot>,
         step: Step,
-    ): MultiWorldStepEndResult {
-        EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
-        context.scriptBus.onPostPhysicsPreMailbox(context, rootScenario, step.stepIndex)
-        candidate.state.totalHysteresisSkips +=
-            EndOfTickTransferMailbox.evaluateRegionTransferLinks(context, candidate.state, rootScenario)
-        val settlement = EndOfTickTransferMailbox.settleAll(
-            context = context,
-            state = candidate.state,
-            rootScenario = rootScenario,
-            currentStep = step.stepIndex,
-            planningRollback = candidate.planningRollback,
-        )
-        candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
-        val zoneAffected = PlayableZoneRuntime.settlePendingMutations(context, candidate.state, rootScenario)
-        val tileAffected = TileDeltaRuntime.settlePendingMutations(context, candidate.state, rootScenario)
-        context.scriptBus.onPostMailboxSettlement(context, rootScenario, settlement.arrivals, step.stepIndex)
-        val reStage = LinkedHashSet<String>(settlement.affectedWorldIds.size + zoneAffected.size + tileAffected.size)
-        reStage.addAll(settlement.affectedWorldIds)
-        reStage.addAll(zoneAffected)
-        reStage.addAll(tileAffected)
+        swMap: Map<String, SubWorldSlot>? = null,
+        transferScenario: Scenario = rootScenario,
+    ): Set<String> {
+        val state = candidate.state
+        val runHooks = swMap != null || rootScenario.compiledScript != null
+        if (runHooks) {
+            EndOfTickTransferMailbox.refreshHysteresisLocks(state, step.stepIndex)
+            context.scriptBus.onPostPhysicsPreMailbox(context, rootScenario, step.stepIndex)
+        }
+        val transfers = if (swMap != null || state.transferHysteresisLocks.isNotEmpty() ||
+            state.regionTransferLinks.isNotEmpty() || state.pendingTransfers.isNotEmpty()
+        ) {
+            if (!runHooks) EndOfTickTransferMailbox.refreshHysteresisLocks(state, step.stepIndex)
+            state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(context, state, transferScenario)
+            EndOfTickTransferMailbox.settleAll(context, state, transferScenario, step.stepIndex, candidate.planningRollback)
+                .also { state.totalHysteresisSkips += it.skippedByHysteresisCount }
+        } else null
+        val zones = if (swMap != null || state.pendingZoneMutations.isNotEmpty()) {
+            PlayableZoneRuntime.settlePendingMutations(context, state, rootScenario)
+        } else emptySet()
+        val tiles = if (swMap != null || state.pendingTileMutations.isNotEmpty()) {
+            TileDeltaRuntime.settlePendingMutations(context, state, rootScenario)
+        } else emptySet()
+        if (runHooks) context.scriptBus.onPostMailboxSettlement(context, rootScenario, transfers?.arrivals.orEmpty(), step.stepIndex)
+        if (swMap == null) return emptySet()
+        val reStage = LinkedHashSet<String>()
+        reStage.addAll(checkNotNull(transfers).affectedWorldIds)
+        reStage.addAll(zones)
+        reStage.addAll(tiles)
         if (rootScenario.compiledScript != null) {
             for (sw in rootScenario.subWorlds) if (swMap[sw.worldId]?.awake == true) reStage.add(sw.worldId)
         }
-        return MultiWorldStepEndResult(reStage)
+        return reStage
     }
 }

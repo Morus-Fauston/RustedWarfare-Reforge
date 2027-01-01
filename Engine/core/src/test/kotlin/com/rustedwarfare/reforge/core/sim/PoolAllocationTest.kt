@@ -68,9 +68,15 @@ class PoolAllocationTest {
                 it.dump(checkNotNull(output).resolve("$label.jfr"))
             }
             val times = LongArray(SimHotspotStage.entries.size)
+            val completed = collector.completedNanos
             assertEquals(count, collector.drainTo(times))
+            assertEquals(completed, times.sum())
+            if (sea) assertTrue(times[SimHotspotStage.SIM_AI.ordinal] > 0)
             val fork = times[SimHotspotStage.SIM_FORK_COMMIT.ordinal]
             assertTrue(fork > 0)
+            assertEquals(SimHotspotStage.entries.size, SimHotspotStage.COUNT)
+            assertTrue(times[SimHotspotStage.SIM_RULES.ordinal] > 0)
+            assertTrue(times.sum() in 1..ticks)
             val units = ctx.liveUnitCountForProfiler
             assertTrue(units >= if (!sea) 500 else if (warm >= 4200) 100 else 1)
             if (output != null) {

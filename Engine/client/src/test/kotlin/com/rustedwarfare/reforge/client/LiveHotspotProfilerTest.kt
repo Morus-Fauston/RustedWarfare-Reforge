@@ -112,7 +112,7 @@ class LiveHotspotProfilerTest {
         assertEquals(2, events[0].getInt("step"))
         assertEquals(92, events[0].getInt("renderCalls"))
         assertEquals(32, events[0].getInt("projectiles"))
-        assertEquals(12, events[0]["stagesMs"].size)
+        assertEquals(14, events[0]["stagesMs"].size)
         assertTrue(events.any { it.getString("reason") == "rate" })
         assertEquals(159, json["renderCalls"].getInt("max"))
         assertTrue(p.formatOverlayLines().any { it.contains("159/10/3") })
@@ -368,6 +368,8 @@ class LiveHotspotProfilerTest {
             simCollector.addNanos(SimHotspotStage.NAV_AVOID, workNs / 6)
             simCollector.addNanos(SimHotspotStage.SIM_CONTACT, workNs / 12)
             simCollector.addNanos(SimHotspotStage.SIM_VISION, workNs / 12)
+            simCollector.addNanos(SimHotspotStage.SIM_AI, workNs / 24)
+            simCollector.addNanos(SimHotspotStage.SIM_RULES, workNs / 24)
             simCollector.addNanos(SimHotspotStage.SIM_COMBAT, workNs / 12)
             simCollector.addNanos(SimHotspotStage.SIM_FORK_COMMIT, workNs / 12)
             simCollector.recordStepCompleted()
@@ -414,7 +416,8 @@ class LiveHotspotProfilerTest {
         }
         val steadySummary = steadyProfiler.buildSummary()
         assertTrue(steadySummary.profilerSelfOverheadMsPerFrame < 0.02, "Steady-state self overhead must be < 0.02 ms/frame, got ${steadySummary.profilerSelfOverheadMsPerFrame}")
-        assertEquals(12, summary.stagesMs.size, "All 12 stages (7 sim + 5 client) must be present")
+        assertEquals(14, summary.stagesMs.size)
+        assertEquals(SimHotspotStage.entries.map { it.key }, HotspotStage.ALL.filter { it.isSimulation }.map { it.key })
         for (stage in HotspotStage.ALL) {
             val st = summary.stagesMs[stage.key]
             assertNotNull(st, "Missing stage ${stage.key}")
@@ -424,6 +427,7 @@ class LiveHotspotProfilerTest {
 
         val overlayLines = profiler.formatOverlayLines()
         assertEquals(5, overlayLines.size)
+        assertTrue(overlayLines[1].contains("AI ") && overlayLines[1].contains("rules "))
         assertTrue(overlayLines[0].startsWith("hotspots [F3+H]"))
 
         val tempDir = Files.createTempDirectory("hotspot-summary-test-")
@@ -439,7 +443,7 @@ class LiveHotspotProfilerTest {
             assertEquals(350, parsed.get("mapTiles").getInt("width"))
             assertEquals("rw.pc.steam.9902063.images.v8.mapped", parsed.get("visualAssets").getString("profile"))
             assertEquals(10, parsed.get("slowFramesTop10").size)
-            assertEquals(12, parsed.get("stagesMs").size)
+            assertEquals(14, parsed.get("stagesMs").size)
         } finally {
             tempDir.toFile().deleteRecursively()
         }

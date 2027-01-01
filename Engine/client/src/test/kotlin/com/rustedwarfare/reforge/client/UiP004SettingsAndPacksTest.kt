@@ -22,6 +22,20 @@ class UiP004SettingsAndPacksTest {
     @TempDir
     lateinit var tempDir: Path
 
+    @Test fun effectiveSnapshotIsStableImmutableAndRefreshedOnWriteOrReload() {
+        val store = UserSettingsStore(tempDir.resolve("cached.json"))
+        val before = store.effective
+        kotlin.test.assertSame(before, store.effective)
+        kotlin.test.assertFailsWith<UnsupportedOperationException> {
+            (before.enabledResourcePacks as MutableList).clear()
+        }
+        val next = store.update { it.copy(muted = !before.muted) }
+        assertEquals(!before.muted, next.muted)
+        kotlin.test.assertSame(next, store.effective)
+        assertEquals(next, store.reload())
+        kotlin.test.assertNotSame(next, store.effective)
+    }
+
     private lateinit var dummyFont: BitmapFont
     private lateinit var skin: Skin
 

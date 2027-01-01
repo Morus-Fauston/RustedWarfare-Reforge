@@ -338,12 +338,12 @@ internal data class MutableUnit(
         }
     }
 
-    private fun shareComponents(shareFlight: Boolean = true, shareBuilder: Boolean = true) {
+    private fun shareComponents(shareFlight: Boolean = true, shareBuilder: Boolean = true, shareSpecial: Boolean = true) {
         submersibleRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         if (shareFlight) flightRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         if (shareBuilder) builderRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         attachmentRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
-        specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
+        if (shareSpecial) specialRuntime?.let { it.ownerEpoch = SHARED_OWNER_EPOCH }
         nav.markShared()
     }
 
@@ -357,7 +357,8 @@ internal data class MutableUnit(
         val hotBuilder = builder != null && source.copyEpoch > 0 && builder.ownerEpoch == source.copyEpoch &&
             (source.definition.income != null || source.definition.builder != null ||
                 source.definition.maintenance != null || builder.constructionProgress < 1f)
-        source.shareComponents(!hotFlight, !hotBuilder)
+        val special = source.specialRuntime
+        source.shareComponents(!hotFlight, !hotBuilder, shareSpecial = false)
         unitId = source.unitId
         ownerPlayerId = source.ownerPlayerId
         typeId = source.typeId
@@ -390,7 +391,10 @@ internal data class MutableUnit(
             buffer.overwriteFrom(checkNotNull(builder), nextEpoch)
         } else builder
         attachmentRuntime = source.attachmentRuntime
-        specialRuntime = source.specialRuntime
+        specialRuntime = if (special != null) {
+            val buffer = specialRuntime?.takeIf { it.ownerEpoch == copyEpoch && it !== special } ?: SpecialSystemsRuntime()
+            buffer.overwriteFrom(special, nextEpoch)
+        } else null
         _localProgressTime = source._localProgressTime
         _lastAvoidHeadingDeg = source._lastAvoidHeadingDeg
         ownerTeamId = source.ownerTeamId

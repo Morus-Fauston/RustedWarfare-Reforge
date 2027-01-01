@@ -18,12 +18,11 @@ internal fun StateWriter.writeOrders(context: SimulationContext) {
     world = context.world
     val state = context.currentStepState
     stream.list(context.actionIds.sorted()) { string(it) }
-    // Walk scheduled actions in execution order. Never enumerate identity-map buckets.
-    stream.list(state.scheduledActions) { action ->
-        writeAction(action)
-        optional(state.scheduledActionGroups[action]) { group(it) }
-        optional(state.scheduledActionBatchTokens[action]) { string(it) }
-        optional(state.scheduledActionWorlds[action]) { string(it) }
+    stream.list(state.orders.entries) { entry ->
+        writeAction(entry.action)
+        optional(entry.group) { group(it) }
+        optional(entry.batchToken) { string(it) }
+        optional(entry.worldId) { string(it) }
     }
     stream.map(state.playerActionRevisions) { id, revision -> string(id); long(revision) }
     stream.map(state.queuedTaskGroups.toSortedMap()) { id, request -> string(id); group(request) }
@@ -35,13 +34,9 @@ internal fun StateReader.readOrders(context: SimulationContext) {
     world = context.world
     val state = context.currentStepState
     context.actionIds.addAll(stream.list { string() })
-    state.scheduledActions.addAll(stream.list {
-        val action = readAction()
-        optional { group() }?.let { state.scheduledActionGroups[action] = it }
-        optional { string() }?.let { state.scheduledActionBatchTokens[action] = it }
-        optional { string() }?.let { state.scheduledActionWorlds[action] = it }
-        action
-    })
+    stream.list {
+        state.orders.enqueue(readAction(), optional { group() }, optional { string() }, optional { string() })
+    }
     state.playerActionRevisions.putAll(stream.map { string() to long() })
     state.queuedTaskGroups.putAll(stream.map { string() to group() })
     state.factoryRallyGroups.putAll(stream.map { string() to group() })

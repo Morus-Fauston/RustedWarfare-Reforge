@@ -43,67 +43,58 @@ internal class AuthorizedTerrainSpace(
     internal val noFogPlanning: MutableMap<MovementType, CachedPlanningTerrain>,
     internal val playerPlanning: MutableMap<PlayerPlanningKey, CachedPlanningTerrain>,
 ) {
-    // 2-slot allocation-free inline cache for hot `playerPlanning` lookups (`ENG-P026-006`).
-    private var slot0Owner: String? = null
-    private var slot0Type: MovementType? = null
-    private var slot0Entry: CachedPlanningTerrain? = null
-    private var slot1Owner: String? = null
-    private var slot1Type: MovementType? = null
-    private var slot1Entry: CachedPlanningTerrain? = null
+    // Keep the persisted map canonical. Cache keys as well as values for all movements of each seat.
+    private val owners = arrayOfNulls<String>(16)
+    private val keys = arrayOfNulls<PlayerPlanningKey>(owners.size * MovementType.entries.size)
+    private val terrain = arrayOfNulls<CachedPlanningTerrain>(keys.size)
 
     constructor() : this(HashMap(), HashMap())
 
     fun fork(recycle: AuthorizedTerrainSpace? = null): AuthorizedTerrainSpace = (recycle ?: AuthorizedTerrainSpace()).also {
         it.noFogPlanning.syncLookup(noFogPlanning)
         it.playerPlanning.syncLookup(playerPlanning)
-        it.slot0Owner = slot0Owner
-        it.slot0Type = slot0Type
-        it.slot0Entry = slot0Entry
-        it.slot1Owner = slot1Owner
-        it.slot1Type = slot1Type
-        it.slot1Entry = slot1Entry
+        owners.copyInto(it.owners)
+        keys.copyInto(it.keys)
+        terrain.copyInto(it.terrain)
     }
 
     fun reset() {
         noFogPlanning.clear()
         playerPlanning.clear()
-        slot0Owner = null
-        slot0Type = null
-        slot0Entry = null
-        slot1Owner = null
-        slot1Type = null
-        slot1Entry = null
+        owners.fill(null)
+        keys.fill(null)
+        terrain.fill(null)
+    }
+
+    private fun slot(owner: String, type: MovementType): Int {
+        val start = owner.hashCode() and owners.lastIndex
+        for (offset in owners.indices) {
+            val seat = (start + offset) and owners.lastIndex
+            if (owners[seat] == null || owners[seat] == owner) {
+                owners[seat] = owner
+                return seat * MovementType.entries.size + type.ordinal
+            }
+        }
+        return -1
     }
 
     private fun lookupPlayerCached(owner: String, type: MovementType): CachedPlanningTerrain? {
-        if (slot0Type == type && slot0Owner == owner) return slot0Entry
-        if (slot1Type == type && slot1Owner == owner) return slot1Entry
-        val found = playerPlanning[PlayerPlanningKey(owner, type)]
-        if (found != null) {
-            slot1Owner = slot0Owner
-            slot1Type = slot0Type
-            slot1Entry = slot0Entry
-            slot0Owner = owner
-            slot0Type = type
-            slot0Entry = found
-        }
-        return found
+        val index = slot(owner, type)
+        if (index < 0) return playerPlanning[PlayerPlanningKey(owner, type)]
+        terrain[index]?.let { return it }
+        val key = keys[index] ?: PlayerPlanningKey(owner, type).also { keys[index] = it }
+        return playerPlanning[key]?.also { terrain[index] = it }
     }
 
     private fun storePlayerCached(owner: String, type: MovementType, entry: CachedPlanningTerrain) {
-        playerPlanning[PlayerPlanningKey(owner, type)] = entry
-        if (slot0Type == type && slot0Owner == owner) {
-            slot0Entry = entry
-        } else if (slot1Type == type && slot1Owner == owner) {
-            slot1Entry = entry
-        } else {
-            slot1Owner = slot0Owner
-            slot1Type = slot0Type
-            slot1Entry = slot0Entry
-            slot0Owner = owner
-            slot0Type = type
-            slot0Entry = entry
+        val index = slot(owner, type)
+        if (index < 0) {
+            playerPlanning[PlayerPlanningKey(owner, type)] = entry
+            return
         }
+        val key = keys[index] ?: PlayerPlanningKey(owner, type).also { keys[index] = it }
+        terrain[index] = entry
+        playerPlanning[key] = entry
     }
 
     internal fun isNoFogEmptyForTest(): Boolean = noFogPlanning.isEmpty()

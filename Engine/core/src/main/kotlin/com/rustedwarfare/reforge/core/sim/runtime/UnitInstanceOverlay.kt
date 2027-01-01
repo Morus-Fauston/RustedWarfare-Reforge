@@ -204,6 +204,7 @@ internal class UnitInstanceOverlay(val originalType: String) {
 internal fun StepState.initCustomResources(input: Scenario) {
     customResources = globalResources(input.unitDefinitions.values)
     customBalances.clear()
+    balanceRevision++
     for (resource in customResources.values) if (resource.initial != 0.0) {
         for (player in input.players) setGlobal(player.playerId, resource.name, resource.initial)
     }
@@ -211,7 +212,8 @@ internal fun StepState.initCustomResources(input: Scenario) {
 
 internal fun StepState.setGlobal(player: String, name: String, amount: Double) {
     val value = customResources.getValue(name).clamp(amount)
-    customBalances.getOrPut(player) { sortedMapOf() }[name] = value
+    val previous = customBalances.getOrPut(player) { sortedMapOf() }.put(name, value)
+    if (previous == null || previous.toRawBits() != value.toRawBits()) balanceRevision++
 }
 
 internal fun StepState.global(player: String, name: String) = customBalances[player]?.get(name) ?: 0.0

@@ -97,6 +97,9 @@ class EngP026003MassNavBenchmarkHeavyStressTest {
             ctx.close()
         }
 
+        assertEquals(SimHotspotStage.COUNT, stageTotals.size)
+        assertTrue(stageTotals[SimHotspotStage.SIM_RULES.ordinal] > 0)
+        assertTrue(stageTotals.sum() in 1L..stepNanos.sum())
         val sortedMs = stepNanos.map { it / 1_000_000.0 }.sorted()
         fun pct(p: Double): Double = sortedMs[((sortedMs.size - 1) * p).toInt().coerceIn(0, sortedMs.lastIndex)]
         val meanMs = sortedMs.average()

@@ -383,11 +383,11 @@ data class UserSettings internal constructor(
             uiScaleMultiplier = uiScaleMultiplier.takeIf(Float::isFinite)?.coerceIn(MIN_UI_SCALE_MULTIPLIER, MAX_UI_SCALE_MULTIPLIER) ?: 1.0f,
             cameraPanSensitivity = cameraPanSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
             cameraZoomSensitivity = cameraZoomSensitivity.takeIf(Float::isFinite)?.coerceIn(MIN_SENSITIVITY, MAX_SENSITIVITY) ?: 1.0f,
-            enabledResourcePacks = cleanRes,
-            knownResourcePackPaths = knownResourcePackPaths.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() },
+            enabledResourcePacks = java.util.Collections.unmodifiableList(cleanRes),
+            knownResourcePackPaths = java.util.Collections.unmodifiableMap(knownResourcePackPaths.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }),
             resourcePackOptions = java.util.Collections.unmodifiableMap(cleanPackOpts),
-            enabledContentPacks = cleanMod,
-            knownContentPackPaths = knownContentPackPaths.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() },
+            enabledContentPacks = java.util.Collections.unmodifiableList(cleanMod),
+            knownContentPackPaths = java.util.Collections.unmodifiableMap(knownContentPackPaths.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }),
         )
     }
 
@@ -464,9 +464,14 @@ class UserSettingsStore(
             enabledContentPacks = enabledContentPacks ?: base.enabledContentPacks,
         ).normalized()
     }
-    @Volatile
-    var saved: UserSettings = UserSettings().normalized()
-        private set
+    private class Snapshot(val saved: UserSettings, val effective: UserSettings)
+
+    private fun snapshot(value: UserSettings) = Snapshot(value, cliOverrides.applyTo(value))
+
+    @Volatile private var current = snapshot(UserSettings().normalized())
+    var saved: UserSettings
+        get() = current.saved
+        private set(value) { current = snapshot(value) }
 
     @Volatile
     var lastLoadWarning: String? = null
@@ -474,7 +479,7 @@ class UserSettingsStore(
 
     /** Read-only merged view where [cliOverrides] win over persisted [saved] settings. */
     val effective: UserSettings
-        get() = cliOverrides.applyTo(saved)
+        get() = current.effective
 
     internal var languagePacks: Map<String, ExternalLanguagePack> = emptyMap()
         private set

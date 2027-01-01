@@ -72,6 +72,36 @@ class WorldCheckpointTest {
         }
     }
 
+    @Test fun cancellationAndPollingKeepEachWorldAndBatchAttachedToItsOwnOrder() {
+        val army = List(2) { UnitSpawn("tank$it", "p1", "c_tank", Position(300.0 + it * 70, 320.0), 0.0) }
+        val input = TacticalBattle.scenario(64, 64, listOf(8 to 8, 54 to 54), army)
+        val live = TacticalBattle.open(input)
+        try {
+            val goal = Position(660.0, 650.0)
+            val group = assertNotNull(live.requestGroupMove("p1", army.map { it.unitId }, goal, true))
+            val queue = live.currentStepState.orders
+            fun submit(id: String, owner: String, world: String, due: Long) {
+                queue.enqueue(MoveAction(id, owner, "tank0", goal, live.world, due), group, "batch-$id", world)
+            }
+            submit("a", "p1", "west", 3)
+            submit("b", "p2", "east", 3)
+            submit("c", "p2", "west", 5)
+            val copy = com.rustedwarfare.reforge.core.sim.runtime.ScheduledOrderQueue()
+            queue.forkInto(copy)
+            copy.cancelActor("p1")
+            copy.cancelWorld("west") { error("explicit world lost") }
+            val due = copy.pollDue(3).single()
+            assertSame(group, due.group)
+            assertEquals("batch-b", due.batchToken)
+            assertEquals("east", due.worldId)
+            assertTrue(copy.entries.isEmpty())
+            assertEquals(3, queue.entries.size)
+            assertEquals(listOf("a", "b"), queue.pollDue(3).map { it.action.actionId })
+            queue.clear()
+            assertTrue(queue.entries.isEmpty())
+        } finally { live.close() }
+    }
+
     @Test fun scheduledGroupOrdersBindToOneNewWorldAndKeepIdentity() {
         val army = List(2) { UnitSpawn("tank$it", "p1", "c_tank", Position(300.0 + it * 70, 320.0), 0.0) }
         val input = TacticalBattle.scenario(64, 64, listOf(8 to 8, 54 to 54), army)
@@ -91,13 +121,18 @@ class WorldCheckpointTest {
             assertNotNull(result.value)
             val state = restored.currentStepState
             assertEquals(2, state.scheduledActions.size)
-            val a = assertNotNull(state.scheduledActionGroups[state.scheduledActions.first()])
+            val a = assertNotNull(state.orders.entries.first().group)
             assertNotSame(group, a)
-            assertSame(a, state.scheduledActionGroups[state.scheduledActions.last()])
+            assertSame(a, state.orders.entries.last().group)
             assertSame(restored.world, a.world)
             assertTrue(state.scheduledActions.all { it.world === restored.world })
             repeat(6) {
                 val tick = Step(it.toLong(), 1.0, "sim-tick")
+                if (it == 3) {
+                    assertFailsWith<IllegalStateException> { live.advanceInternal(tick, injectFailureAfterUpdate = true) {} }
+                    assertEquals(2, live.currentStepState.orders.entries.size)
+                    assertSame(group, live.currentStepState.orders.entries.first().group)
+                }
                 assertEquals(live.advance(tick).units.map { it.position }, restored.advance(tick).units.map { it.position })
             }
         } finally { live.close(); restored.close() }

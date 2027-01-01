@@ -482,6 +482,7 @@ internal object SearchForkStateScrubber {
 
     fun copyModState(parent: StepState, fork: StepState, input: Scenario, owners: Set<String>, retained: Set<String>) {
         fork.initCustomResources(input)
+        fork.balanceRevision = parent.balanceRevision
         for (owner in owners) parent.customBalances[owner]?.let { fork.customBalances[owner] = it.toSortedMap() }
         val bus = parent.modBus?.let { ModEventActionBus() }
         fork.modBus = bus

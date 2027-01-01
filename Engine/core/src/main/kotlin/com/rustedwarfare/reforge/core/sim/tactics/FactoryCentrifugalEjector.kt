@@ -232,7 +232,12 @@ internal object FactoryCentrifugalEjector {
         val spatialIndex = checkNotNull(scratch.spatialIndex)
         val building = fac.definition.building ?: return
         val production = fac.definition.production ?: return
-        val facCells = buildingTerrain.footprintCells(map, fac.position, building.footprint, building.anchor)
+        // A conversion or relocation can precede the terrain rebuild in this same step.
+        val entry = buildingTerrain.liveEntries.firstOrNull {
+            it.objectId == (fac.objectId ?: -1L) && it.xBits == fac.position.x.toRawBits() &&
+                it.yBits == fac.position.y.toRawBits() && it.footprintRef == building.footprint && it.anchorRef == building.anchor
+        }
+        val facCells = entry?.footprint ?: buildingTerrain.footprintCells(map, fac.position, building.footprint, building.anchor)
         if (facCells.isEmpty()) return
 
         var minC = Int.MAX_VALUE; var maxC = Int.MIN_VALUE; var minR = Int.MAX_VALUE; var maxR = Int.MIN_VALUE

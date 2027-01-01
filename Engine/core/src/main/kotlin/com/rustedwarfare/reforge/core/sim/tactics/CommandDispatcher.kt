@@ -116,7 +116,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
     internal fun preValidateScheduledCohortBatch(batchActions: List<Action>, scenario: Scenario): SimulationError? =
         ScheduledCommandCapacityValidator.preValidateScheduledCohortBatch(context, this, batchActions, scenario)
 
-    fun submit(action: Action, group: GroupMoveRequest?, cohortBatchToken: String? = null): ActionResult {
+    fun submit(action: Action, group: GroupMoveRequest?, cohortBatchToken: String? = null, scheduledWorld: String? = null): ActionResult {
         if (context.isClosed) return ActionResult.Rejected(action.actionId, SimulationError("closed", "Simulation is closed"))
         if (action.world !== context.activeWorldOrNull) return reject(action, "stale-world", "Action belongs to a different world")
         if (!SimulationContext.isValidActionId(action.actionId)) return reject(action, "invalid-id", "Invalid action ID")
@@ -137,7 +137,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
                     return reject(action, "past-step", "Scheduled action must belong to a future step")
                 }
-                context.scheduledActions += action
+                context.currentStepState.orders.enqueue(action, worldId = scheduledWorld)
                 return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
             }
             return applyAction(action, group = null)
@@ -148,7 +148,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 return reject(action, "past-step", "Button activation must be scheduled")
             }
             ButtonDisplayState.error(context, action, action.atStep)?.let { return reject(action, it, it) }
-            context.scheduledActions += action
+            context.currentStepState.orders.enqueue(action, worldId = scheduledWorld)
             return ActionResult.Accepted(action.actionId, queuedForStep = action.atStep)
         }
         if (action is ReleaseRallyAction) {
@@ -160,7 +160,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
                     return reject(action, "past-step", "Scheduled action must belong to a future step")
                 }
-                context.scheduledActions += action
+                context.currentStepState.orders.enqueue(action, worldId = scheduledWorld)
                 return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
             }
             return applyAction(action, group = null)
@@ -175,7 +175,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
                 if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
                     return reject(action, "past-step", "Scheduled action must belong to a future step")
                 }
-                context.scheduledActions += action
+                context.currentStepState.orders.enqueue(action, worldId = scheduledWorld)
                 return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
             }
             return applyAction(action, group = null)
@@ -311,13 +311,7 @@ internal class CommandDispatcher(private val context: SimulationContext) {
             if (scheduledStep < 0 || (context.hasAdvanced && scheduledStep <= context.stepIndex)) {
                 return reject(action, "past-step", "Scheduled action must belong to a future step")
             }
-            context.scheduledActions += action
-            if (group != null) {
-                context.currentStepState.scheduledActionGroups[action] = group
-            }
-            if (cohortBatchToken != null) {
-                context.currentStepState.scheduledActionBatchTokens[action] = cohortBatchToken
-            }
+            context.currentStepState.orders.enqueue(action, group, cohortBatchToken, scheduledWorld)
             return ActionResult.Accepted(action.actionId, queuedForStep = scheduledStep)
         }
         return applyAction(action, group = group, cohortBatchToken = cohortBatchToken)

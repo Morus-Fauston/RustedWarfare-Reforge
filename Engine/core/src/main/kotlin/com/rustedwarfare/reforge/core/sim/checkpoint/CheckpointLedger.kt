@@ -201,6 +201,7 @@ internal fun StateReader.readCustomState(state: StepState, input: Scenario) {
     state.scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY
     val families = conversionSchemas(input.unitDefinitions.values)
     state.customBalances.clear()
+    state.balanceRevision++
     state.customBalances.putAll(stream.map {
         val player = string()
         require(input.players.any { it.playerId == player } ||

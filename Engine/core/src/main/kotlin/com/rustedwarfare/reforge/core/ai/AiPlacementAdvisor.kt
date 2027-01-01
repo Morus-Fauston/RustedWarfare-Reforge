@@ -79,10 +79,60 @@ data class AiResourcePoolCandidate(
 internal class AiPlacementPassCache(
     val landTerrain: AuthorizedNavigationTerrain,
     val waterTerrain: AuthorizedNavigationTerrain,
-    val forbiddenExitCells: HashSet<Long>,
-    val spacedBuildingHaloCells: HashSet<Long>,
+    val forbiddenExitCells: AiCellTable,
+    val spacedBuildingHaloCells: AiCellTable,
 ) {
+    val centers = AiCellTable()
+    val exclusions = AiCellTable()
     var waterPocketCache: KnownWaterPocketCache? = null
+}
+
+/** Packed coordinates can be negative or zero. Zero in the value array denotes a free slot. */
+internal class AiCellTable {
+    private var keys = LongArray(32)
+    private var values = IntArray(32)
+    var size = 0
+        private set
+
+    fun load(cells: Set<Long>): AiCellTable {
+        clear()
+        for (cell in cells) add(cell)
+        return this
+    }
+
+    fun clear() {
+        values.fill(0)
+        size = 0
+    }
+
+    private fun slot(key: Long): Int {
+        val mixed = (key xor (key ushr 33)) * -49064778989728563L
+        val mask = keys.lastIndex
+        var i = (mixed xor (mixed ushr 32)).toInt() and mask
+        while (values[i] != 0 && keys[i] != key) i = (i + 1) and mask
+        return i
+    }
+
+    operator fun get(key: Long) = values[slot(key)]
+    operator fun contains(key: Long) = get(key) != 0
+
+    fun add(key: Long, value: Int = 1): Boolean {
+        require(value != 0)
+        if (size * 2 == keys.size) {
+            val oldKeys = keys
+            val oldValues = values
+            keys = LongArray(oldKeys.size * 2)
+            values = IntArray(keys.size)
+            size = 0
+            for (i in oldValues.indices) if (oldValues[i] != 0) add(oldKeys[i], oldValues[i])
+        }
+        val i = slot(key)
+        val fresh = values[i] == 0
+        if (fresh) size++
+        keys[i] = key
+        values[i] = value
+        return fresh
+    }
 }
 
 class AiPlacementAdvisor(
@@ -254,7 +304,8 @@ class AiPlacementAdvisor(
             max(abs(bld.placementFootprint.top), abs(bld.placementFootprint.bottom)),
         )
         val shorePrefilterRadius = 4 + maxFootprintExtent
-        val evaluatedSnappedCenters = HashSet<Long>(256)
+        val exclusions = (passCache?.exclusions ?: AiCellTable()).load(excludedCells)
+        val evaluatedSnappedCenters = passCache?.centers?.also { it.clear() } ?: AiCellTable()
 
         outer@ for (ring in minRing..maxRing) {
             for (dy in -ring..ring) {
@@ -280,7 +331,7 @@ class AiPlacementAdvisor(
 
                     if (!isFootprintCellsClear(
                             observation, bld, foundationType, isWaterBuilding, waterTerrain,
-                            snapped, w, h, tw, th, forbiddenExitCells, excludedCells,
+                            snapped, w, h, tw, th, forbiddenExitCells, exclusions,
                             pureLandBuilderShoreOrigin, shorePrefilterRadius,
                         )
                     ) continue
@@ -298,7 +349,7 @@ class AiPlacementAdvisor(
 
                     if (preview.cells.any { cell ->
                             val key = packCell(cell.first, cell.second)
-                            key in forbiddenExitCells || key in excludedCells
+                            key in forbiddenExitCells || key in exclusions
                         }
                     ) continue
 
@@ -359,8 +410,8 @@ class AiPlacementAdvisor(
         h: Int,
         tw: Int,
         th: Int,
-        forbiddenExitCells: Set<Long>,
-        excludedCells: Set<Long>,
+        forbiddenExitCells: AiCellTable,
+        excludedCells: AiCellTable,
         pureLandBuilderShoreOrigin: Pair<Int, Int>?,
         shorePrefilterRadius: Int,
     ): Boolean {
@@ -403,7 +454,7 @@ class AiPlacementAdvisor(
         landTerrain: AuthorizedNavigationTerrain,
         waterTerrain: AuthorizedNavigationTerrain,
         cells: List<Pair<Int, Int>>,
-        forbiddenExitCells: Set<Long>,
+        forbiddenExitCells: AiCellTable,
         waterPocketCache: KnownWaterPocketCache?,
         pureLandBuilderShoreOrigin: Pair<Int, Int>?,
     ): Double? {
@@ -484,10 +535,11 @@ class AiPlacementAdvisor(
         }
         val courtesyRadiusWorld = config.allyCourtesyRadiusTiles.toDouble() * max(tw, th)
 
+        val exclusions = AiCellTable().load(excludedCells)
         val candidates = ArrayList<AiResourcePoolCandidate>()
         for ((col, row) in observation.knownResourcePoolCells()) {
             if (!observation.isCellKnown(col, row)) continue
-            if (packCell(col, row) in excludedCells) continue
+            if (packCell(col, row) in exclusions) continue
             val orderPos = Position(
                 col * tw.toDouble() + (bld?.anchor?.offsetX ?: (tw * 0.5f)).toDouble(),
                 row * th.toDouble() + (bld?.anchor?.offsetY ?: (th * 0.5f)).toDouble(),
@@ -635,7 +687,7 @@ class AiPlacementAdvisor(
         context: AiMatchContext,
         observation: PlayerObservation,
         clearanceTiles: Int = config.factoryExitClearanceTiles,
-    ): HashSet<Long> = AiPlacementTerrainPredicates.collectProtectedFactoryExitCells(
+    ): AiCellTable = AiPlacementTerrainPredicates.collectProtectedFactoryExitCells(
         context = context,
         observation = observation,
         config = config,

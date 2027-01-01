@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.core.sim.Player
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.core.sim.PlayerControl
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
@@ -68,7 +69,7 @@ class CrossSeaProfileTest {
             tmxPath = tmx, catalogSceneId = if (tmx == null) entry.id else null, maxSpawns = 6,
             winMode = SkirmishWinMode.STANDARD, fogMode = SkirmishFogMode.MEMORY,
             startingCredits = SkirmishStartingCredits.CREDITS_4000, moreRules = MoreMatchRules.DEFAULT,
-            seats = seats, spectatorMode = true,
+            seats = seats, spectatorMode = true, randomSeed = 73L,
         )
         val scene = if (tmx == null) entry.buildScenario(defs) else TmxSkirmishScenarioBuilder.build(
             mapPath = tmx, definitions = defs, originalDirectory = original, displayNameOverride = config.mapDisplayName,
@@ -86,6 +87,11 @@ class CrossSeaProfileTest {
             val elapsed = System.nanoTime() - started
             val bytes = bean.currentThreadAllocatedBytes - start
             session.flushPendingRenderFrame()
+            val step = session.observation.stepIndex
+            check(step == steps - 1L) { "Unexpected final step $step" }
+            val header = SaveSlotHeader("slot-1", SaveMatchMode.FREE_SANDBOX, "pack", "Match",
+                step, step / 60.0, "6P", 1, "test", "a".repeat(64), emptyList())
+            MatchSaveRepository(output).save(header) { writeWorld(session.commandContextInternal) }
             val count = steps - warm
             check(bytes > 0 && session.observation.stepIndex >= steps - 1)
             Files.writeString(output.resolve("headless.txt"),
@@ -141,7 +147,9 @@ class CrossSeaProfileTest {
         val json = com.badlogic.gdx.utils.JsonReader().parse(Files.readString(output.resolve("hotspot-summary.json")))
         assertTrue(json["renderCalls"].getDouble("mean") > 0)
         assertTrue(json["pacing"].getInt("requestedRateMultiplier") == 8)
-        assertTrue(json["stagesMs"].size == 12)
+        assertTrue(json["stagesMs"].size == 14)
+        if (playback == null) assertTrue(json["stagesMs"]["sim.ai"].getDouble("max") > 0)
+        assertTrue(json["stagesMs"]["sim.rules"].getDouble("max") > 0)
         if (original != null) assertTrue(json["visualAssets"].getString("source") == VisualAssetSource.ORIGINAL.value)
     }
 
@@ -468,7 +476,7 @@ class CrossSeaProfileTest {
                                     captured = true
                                 }
                             }
-                            if (step >= steps) {
+                            if (step - startStep >= steps - minOf(steps / 4, 600)) {
                                 val elapsed = System.nanoTime() - startTime
                                 recording.stop()
                                 recording.dump(output.resolve("window.jfr"))

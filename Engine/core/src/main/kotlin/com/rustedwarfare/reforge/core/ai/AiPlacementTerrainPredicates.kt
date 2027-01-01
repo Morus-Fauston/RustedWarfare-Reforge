@@ -33,8 +33,8 @@ internal object AiPlacementTerrainPredicates {
         observation: PlayerObservation,
         config: AiPlacementConfig,
         clearanceTiles: Int = config.factoryExitClearanceTiles,
-    ): HashSet<Long> {
-        val protected = HashSet<Long>()
+    ): AiCellTable {
+        val protected = AiCellTable()
         val defs = context.unitDefinitions
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
@@ -132,8 +132,8 @@ internal object AiPlacementTerrainPredicates {
     fun collectExistingBuildingBufferCells(
         context: AiMatchContext,
         observation: PlayerObservation,
-    ): HashSet<Long> {
-        val halo = HashSet<Long>()
+    ): AiCellTable {
+        val halo = AiCellTable()
         val defs = context.unitDefinitions
         val w = observation.mapWidthTiles
         val h = observation.mapHeightTiles
@@ -193,7 +193,7 @@ internal object AiPlacementTerrainPredicates {
         observation: PlayerObservation,
         footprintCells: List<Pair<Int, Int>>,
         exitMovement: MovementType,
-        forbiddenExitCells: Set<Long>,
+        forbiddenExitCells: AiCellTable,
         depthTiles: Int = 5,
         allowFogBeyondDepth: Int = 0,
         poolHaloDepth: Int = depthTiles,
@@ -338,7 +338,7 @@ internal object AiPlacementTerrainPredicates {
         dirX: Double,
         dirY: Double,
         tileSize: Double,
-        spacedBuildingHaloCells: Set<Long>,
+        spacedBuildingHaloCells: AiCellTable,
         waterBonus: Double,
     ): Double {
         val vx = (candidatePos.x - baseAnchor.x) / max(1.0, tileSize)

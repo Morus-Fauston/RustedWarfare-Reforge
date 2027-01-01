@@ -231,6 +231,8 @@ class EngP029002FactoryRowSaturationAndEscapeTest {
             assertEquals(profiledSteps, collector.stepsRecorded)
             if (warmup) return
             val stageSnap = collector.snapshotNanos()
+            assertEquals(collector.completedNanos, stageSnap.sum())
+            assertTrue(stageSnap[SimHotspotStage.SIM_RULES.ordinal] >= factoryExitNanos)
             val stageBreakdown = SimHotspotStage.ALL.joinToString(", ") { st ->
                 "${st.key}=${"%.3f".format(stageSnap[st.ordinal] / 1_000_000.0 / profiledSteps)}ms"
             }

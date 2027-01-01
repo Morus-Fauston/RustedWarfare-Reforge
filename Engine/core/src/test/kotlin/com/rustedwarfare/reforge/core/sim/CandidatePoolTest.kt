@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.sim
 
+import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.knowledge.*
 import com.rustedwarfare.reforge.core.navigation.PathSearchRollback
 import com.rustedwarfare.reforge.core.ai.TacticalBattle
@@ -14,6 +15,80 @@ import java.lang.reflect.Modifier
 import kotlin.test.*
 
 class CandidatePoolTest {
+    @Test fun allAiSpectatorNeverReceivesHostOrders() {
+        val base = CombatTestContent.scenario()
+        val stock = base.unitDefinitions.getValue("c_tank")
+        val ship = UnitDefinition("ship", stock.className, stock.radius, stock.displayRadius, stock.totalFrames,
+            stock.imagePath, stock.imageScale, stock.movement.copy(type = MovementType.HOVER), emptySet(),
+            durability = DurabilityProfile(210.0, null), mass = stock.mass, transport = TransportProfile.AUTHORED,
+            transportSettings = TransportSettings(2, MovementType.LAND, TransportUnloadTerrain.EITHER, 2))
+        val ai = base.copy(
+            players = base.players.map { it.copy(control = PlayerControl.AI) },
+            unitDefinitions = base.unitDefinitions + (ship.id to ship),
+            units = listOf(base.units[0], base.units[1].copy(typeId = ship.id),
+                UnitSpawn("p", "p2", stock.id, Position(526.0, 210.0), 0.0)),
+            combatContract = CombatContract(12345, -1, mapOf("a" to 8L, "b" to 9L, "p" to 10L), 11L),
+        )
+        OfflineSandboxHost(ai).use { host ->
+            val ctx = host.context
+            val goal = Position(280.0, 210.0)
+            assertIs<ActionResult.Accepted>(ctx.submit(MoveAction("go", "p1", "a", goal, ctx.world)))
+            repeat(2) { step ->
+                if (step == 1) {
+                    assertIs<ActionResult.Accepted>(ctx.submit(LoadAction("load", "p2", "p", "b", LoadDirection.INTO, ctx.world)))
+                }
+                ctx.advance(tick(step))
+                val raw = ctx.observe().units.first { it.unitId == "a" }
+                assertNotNull(raw.moveTarget)
+                val visible = ctx.observeSpectatorFullMap(ctx.world).units
+                assertEquals(3 - step, visible.size)
+                val shown = visible.first { it.unitId == "a" }
+                assertNull(shown.moveTarget)
+                assertNull(shown.cooldown)
+                assertNull(shown.attackTargetId)
+                assertTrue(shown.tasks.isEmpty() && shown.pathPoints.isEmpty())
+                assertEquals(raw.position, shown.position)
+            }
+        }
+    }
+
+    @Test fun specialSystemsReusePrivateLanesAndIsolatePointDefenseOnAbort() {
+        OfflineSandboxHost(scene()).use { host ->
+            val ctx = host.context
+            val clock = SimHotspotCollector()
+            ctx.hotspotCollector = clock
+            fun unit() = ctx.currentStepState.units.getValue("a")
+            unit().pointDefense = MutablePointDefense(0.1f, true)
+            val slots = arrayOfNulls<SpecialSystemsRuntime>(2)
+            repeat(8) { step ->
+                ctx.advanceInternal(tick(step)) {
+                    unit().shield = step.toFloat()
+                    unit().energy = 200f - step
+                    assertNotNull(unit().ensureMutablePointDefense()).energy = step / 10f
+                }.ensureMaterialized()
+                val current = assertNotNull(unit().specialRuntime)
+                if (step >= 4) assertSame(slots[step % 2], current)
+                slots[step % 2] = current
+            }
+            assertNotSame(slots[0]?.pointDefense, slots[1]?.pointDefense)
+            val before = assertNotNull(unit().specialRuntime).forkCopy()
+            val costs = clock.snapshotNanos()
+            assertFailsWith<IllegalStateException> {
+                ctx.advanceInternal(tick(8), injectFailureAfterUpdate = true) {
+                    unit().shield = 900f
+                    unit().energy = 0f
+                    assertNotNull(unit().ensureMutablePointDefense()).exhausted = false
+                }
+            }
+            assertEquals(before, unit().specialRuntime)
+            assertContentEquals(costs, clock.snapshotNanos())
+            ctx.advance(tick(8)).ensureMaterialized()
+            assertEquals(9, clock.stepsRecorded)
+            assertEquals(clock.completedNanos, clock.snapshotNanos().sum())
+            assertEquals(before, unit().specialRuntime)
+        }
+    }
+
     @Test fun idleTailIsRetiredWhileLiveCellsKeepTheirShells() {
         OfflineSandboxHost(scene()).use { host ->
             val source = host.context.currentStepState.units.getValue("a").copy()

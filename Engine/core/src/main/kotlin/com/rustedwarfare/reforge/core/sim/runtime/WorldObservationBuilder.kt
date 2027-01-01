@@ -21,12 +21,14 @@ import com.rustedwarfare.reforge.core.sim.units.*
 internal class WorldObservationBuilder(private val context: SimulationContext) {
     private val playerObservationProjectors = mutableMapOf<String, PlayerObservationProjector>()
     private val spectatorFullMapProjectors = mutableMapOf<String, PlayerObservationProjector>()
+    private val spectatorBuildings = mutableMapOf<String, SpectatorBuildingSnapshot>()
     var materializedObservationCount: Long = 0L
         private set
 
     internal fun reset() {
         playerObservationProjectors.clear()
         spectatorFullMapProjectors.clear()
+        spectatorBuildings.clear()
     }
 
     internal val isPureAiSpectatorScenario: Boolean
@@ -210,7 +212,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val existingProjector = playerObservationProjectors[projectorKey]?.takeIf {
             it.bakedTileDeltaRevision == input.map.tileDeltaRevision
         }
-        if (existingProjector != null && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
+        if (existingProjector != null && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty()) {
             existingProjector.cachedIfUnchanged(
                 observation = observation,
                 committed = committed,
@@ -226,6 +228,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 cohortMissionRevision = cohortMissionRevision,
                 playableZoneRevision = playableZoneRevision,
                 extrasSignature = extrasSig,
+                balanceRevision = context.currentStepState.balanceRevision,
             )?.let { return it }
         }
         val projector = existingProjector ?: PlayerObservationProjector(
@@ -279,7 +282,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
             extras = extras,
             customResources = context.currentStepState.resourceObservations(playerId),
         )
-        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig) }
+        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig, context.currentStepState.balanceRevision) }
     }
 
     /**
@@ -499,8 +502,9 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         val published = observe()
         val observation = published.forStage(subWorldId)
         val committed = if (context.committedObservation === published) observation else context.committedObservation
-        val allBuildingCells = context.buildingTerrain?.cells ?: emptySet()
-        val fullMapBuildingRev = allBuildingCells.hashCode().toLong()
+        val buildings = spectatorBuildings.getOrPut(subWorldId) { SpectatorBuildingSnapshot() }
+        val fullMapBuildings = buildings.resolve(context.buildingTerrain)
+        val fullMapBuildingRev = buildings.revision
         val isNeutralSpectator = viewerPlayerId == SimulationContext.SPECTATOR_VIEWER_ID
         val actionRevision = if (isNeutralSpectator) 0L else (context.playerActionRevisions[viewerPlayerId] ?: 0L)
         val blueprintPool = context.currentStepState.blueprintPool
@@ -520,7 +524,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
         )
         val cacheKey = if (filterBySubWorld) "$subWorldId::$viewerPlayerId" else viewerPlayerId
 
-        if (reuseSpectatorCache && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty() && context.currentStepState.customResources.isEmpty()) {
+        if (reuseSpectatorCache && !filterBySubWorld && context.currentStepState.displays.isEmpty() && context.currentStepState.buttons.isEmpty()) {
             val existing = spectatorFullMapProjectors[cacheKey]?.takeIf {
                 it.bakedTileDeltaRevision == input.map.tileDeltaRevision
             }
@@ -539,13 +543,13 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                     cohortMissionRevision = cohortMissionRevision,
                     playableZoneRevision = playableZoneRevision,
                     extrasSignature = extrasSig,
+                    balanceRevision = context.currentStepState.balanceRevision,
                 )?.let { return it }
             }
         }
 
         val owners = buildActionResultOwners(observation, committed)
         val meta = buildUnitVisibilityMetadata()
-        val fullMapBuildings = if (allBuildingCells.isEmpty()) null else BuildingKnowledge.projected(null, allBuildingCells)
         val extras = PlayerObservationProjectorExtras.project(
             input = input,
             viewerPlayerId = viewerIdOrNull,
@@ -619,7 +623,7 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
                 filterBySubWorld = filterBySubWorld,
             )
         }
-        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig) }
+        return projector.observe(frame).also { projector.recordExtrasSignature(extrasSig, context.currentStepState.balanceRevision) }
     }
 
     internal fun projectorCacheHitsForTest(playerId: String): Long =
@@ -627,7 +631,6 @@ internal class WorldObservationBuilder(private val context: SimulationContext) {
 
     internal fun projectorFullProjectionsForTest(playerId: String): Long =
         playerObservationProjectors[playerId]?.fullProjections ?: 0L
-
 
     internal fun materializeRetainedSnapshotsBeforeInPlaceMutation() {
         if (context.aiSession.inAiBatchSubmission) return

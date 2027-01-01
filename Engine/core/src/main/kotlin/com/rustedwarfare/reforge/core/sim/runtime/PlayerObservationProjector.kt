@@ -25,6 +25,9 @@ internal class PlayerObservationProjector(
     private val filterBySubWorld: Boolean = false,
 ) {
     internal val bakedTileDeltaRevision: Long = scenario.map.tileDeltaRevision
+    // Neutral spectators may reuse a prior redacted unit. Host orders stay private in every view.
+    private val omniscient = spectatorIncludeAllQueues && playerId == SimulationContext.SPECTATOR_VIEWER_ID &&
+        scenario.players.isNotEmpty() && scenario.players.all { it.control == PlayerControl.AI }
     private val scenarioHasFog: Boolean = scenario.automaticVision != null
     private val worldId = world.id
     private val scenarioId = scenario.scenarioId
@@ -45,6 +48,7 @@ internal class PlayerObservationProjector(
     )
     private val projectileProjection = ProjectileProjection()
     private var cachedObservation: CachedPlayerObservation? = null
+    private var cachedBalanceRevision = -1L
     private var cachedExtrasSignature: Long = Long.MIN_VALUE
     private var cachedTerrainMask: CachedTerrainMask? = null
     internal var cacheHits: Long = 0L
@@ -120,8 +124,10 @@ internal class PlayerObservationProjector(
         cohortMissionRevision: Long = 0L,
         playableZoneRevision: Long = -1L,
         extrasSignature: Long = 0L,
+        balanceRevision: Long = 0L,
     ): PlayerObservation? {
         val cached = cachedObservation ?: return null
+        if (cachedBalanceRevision != balanceRevision) return null
         if (cachedExtrasSignature != extrasSignature || cached.key.extras.displays.isNotEmpty()) return null
         val keyEpoch = cached.key.epoch
         val keyKnowledgeRev = cached.key.knowledgeRevision
@@ -632,7 +638,8 @@ internal class PlayerObservationProjector(
         return result
     }
 
-    internal fun recordExtrasSignature(sig: Long) {
+    internal fun recordExtrasSignature(sig: Long, balanceRevision: Long) {
+        cachedBalanceRevision = balanceRevision
         cachedExtrasSignature = sig
     }
 
@@ -670,6 +677,7 @@ internal class PlayerObservationProjector(
             }
             out
         }
+        val prior = if (omniscient && vision == null && frame.knowledge == null) cachedObservation?.observation?.units else null
         val visibleIds = HashSet<String>((visibleUnits.size * 4) / 3 + 2).also { set ->
             for (i in 0 until visibleUnits.size) set.add(visibleUnits[i].unitId)
         }
@@ -677,17 +685,7 @@ internal class PlayerObservationProjector(
         for (i in 0 until visibleUnits.size) {
             val it = visibleUnits[i]
             if (it.ownerPlayerId != playerId) {
-                visible.add(
-                    it.copy(
-                        moveTarget = null, moveArrival = null, cohortEscortYielding = false, holdPosition = false, factoryExitPhasing = false, pathPoints = emptyList(),
-                        attackTargetId = null, cooldown = null, pointDefense = null, tasks = emptyList(),
-                        constructionTargetId = null, transportExit = null, transport = null, unitActions = null,
-                        attachmentOverview = null, factoryRally = null, buildGates = emptyMap(), sitePaidCredits = null,
-                        attachment = it.attachment?.takeIf { relation -> relation.parentUnitId in visibleIds },
-                        submarine = it.submarine?.copy(surfaceIntent = null, verticalSpeed = null),
-                        amphibiousJet = it.amphibiousJet?.copy(flyingIntent = null, verticalSpeed = null, canDive = null),
-                    ),
-                )
+                visible.add(it.publicView(visibleIds, prior?.getOrNull(i)))
             } else {
                 val rawTasks = it.tasks
                 var tasksChanged = false

@@ -12,8 +12,8 @@ import kotlin.math.min
 import com.rustedwarfare.reforge.client.*
 
 /**
- * Unified 12-stage hotspot taxonomy (ENG-P017-003 / Seven-SP Spec §2.5.3):
- * 7 authoritative simulation stages + 5 client observation/rendering stages.
+ * Unified 14-stage hotspot taxonomy (ENG-P017-003 / Seven-SP Spec §2.5.3):
+ * 9 authoritative simulation stages + 5 client observation/rendering stages.
  */
 internal enum class HotspotStage(val key: String, val isSimulation: Boolean) {
     NAV_FLOW("nav.flow", true),
@@ -23,6 +23,8 @@ internal enum class HotspotStage(val key: String, val isSimulation: Boolean) {
     SIM_VISION("sim.vision", true),
     SIM_COMBAT("sim.combat", true),
     SIM_FORK_COMMIT("sim.forkCommit", true),
+    SIM_AI("sim.ai", true),
+    SIM_RULES("sim.rules", true),
     CLIENT_OBSERVE("client.observe", false),
     RENDER_TERRAIN("render.terrain", false),
     RENDER_ENTITIES("render.entities", false),
@@ -31,7 +33,7 @@ internal enum class HotspotStage(val key: String, val isSimulation: Boolean) {
 
     companion object {
         val ALL: List<HotspotStage> = entries
-        const val COUNT: Int = 12
+        const val COUNT: Int = 14
     }
 }
 
@@ -645,8 +647,8 @@ internal class LiveHotspotProfiler(
             ),
             String.format(
                 Locale.ROOT,
-                "sim nav  flow %s · plan %s · avoid %s",
-                fmt(flow), fmt(plan), fmt(avoid),
+                "sim nav  flow %s · plan %s · avoid %s · AI %s · rules %s",
+                fmt(flow), fmt(plan), fmt(avoid), fmt(st(HotspotStage.SIM_AI)), fmt(st(HotspotStage.SIM_RULES)),
             ),
             String.format(
                 Locale.ROOT,

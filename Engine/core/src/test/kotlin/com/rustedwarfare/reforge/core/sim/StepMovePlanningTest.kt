@@ -52,7 +52,7 @@ class StepMovePlanningTest {
                 for (step in 0L..1200L) {
                     fun advance(fail: Boolean): PlannedMove? {
                         var planned: PlannedMove? = null
-                        steps.advance(scenario, Step(step, 1.0, "sim-tick"), emptyList(), { index, time, _ ->
+                        steps.advance(scenario, Step(step, 1.0, "sim-tick"), { index, time, _ ->
                             if (fail) error("observer failed after planning")
                             Observation("plan-$index", origin.world.id, scenario.scenarioId, index, time,
                                 emptyList(), emptyList(), emptyList())

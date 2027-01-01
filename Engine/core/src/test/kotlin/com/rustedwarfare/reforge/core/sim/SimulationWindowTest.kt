@@ -2,7 +2,7 @@ package com.rustedwarfare.reforge.core.sim
 
 import com.rustedwarfare.reforge.core.ai.*
 import com.rustedwarfare.reforge.core.content.*
-import com.rustedwarfare.reforge.core.sim.checkpoint.CheckpointContinuityTest
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
 import com.rustedwarfare.reforge.core.sim.replay.*
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -42,7 +42,46 @@ class SimulationWindowTest {
         }
     }
 
+    private fun compareRecordedWindow(source: Path, output: Path) {
+        val mapPath = Path.of(requireNotNull(System.getenv("RWRE_SIM_MAP")))
+        val roots = listOf(Path.of(requireNotNull(System.getenv("RWRE_SIM_TILESETS"))))
+        val map = assertIs<ContentResult.Success<MapDefinition>>(ContentLoader.loadMap(mapPath, roots)).value
+        val bytes = Files.readAllBytes(source)
+        val tape = ReplayTape.decode(bytes)
+        assertContentEquals(bytes, tape.encode())
+        val oracle = CheckpointContinuityTest()
+        Files.createDirectories(output)
+        ReplayDriver(tape, map, units, -1L).use { driver ->
+            val ctx = driver.host.context
+            ctx.enableStepDiagnostics(ctx.world)
+            Files.newBufferedWriter(output.resolve("trajectory.tsv")).use { writer ->
+                while (!driver.ended) {
+                    val frame = driver.advance()
+                    val domains = oracle.domains(ctx, frame)
+                    writer.write(frame.stepIndex.toString() + "\t" + domains.values.joinToString("\t"))
+                    writer.newLine()
+                }
+            }
+        }
+        val slot = source.parent.parent.resolve("slot-1.sav")
+        val repo = MatchSaveRepository(output)
+        Files.copy(slot, output.resolve("slot-1.sav"))
+        val rules = SaveRequirements("test", "a".repeat(64)) { it == "pack" }
+        val restored = assertNotNull(repo.load("slot-1", rules) { readWorld(map, units) }.value)
+        val ctx = restored.context
+        try {
+            val step = restored.nextStep - 1
+            val header = SaveSlotHeader("slot-1", SaveMatchMode.FREE_SANDBOX, "pack", "Match",
+                step, step / 60.0, "6P", 1, "test", "a".repeat(64), emptyList())
+            repo.save(header) { writeWorld(ctx) }
+            assertEquals(-1L, Files.mismatch(slot, output.resolve("slot-1.sav")))
+        } finally { ctx.close() }
+    }
+
     @Test fun compareCommittedWindows() {
+        System.getenv("RWRE_SIM_TAPE")?.let {
+            compareRecordedWindow(Path.of(it), Path.of(requireNotNull(System.getenv("RWRE_SIM_TRACE"))))
+        }
         val dir = System.getenv("RWRE_SIM_WINDOW")?.let { Files.createDirectories(Path.of(it)) }
         val cut = if (dir == null) 15 else 4199
         val count = if (dir == null) 8 else 600
@@ -111,7 +150,9 @@ class SimulationWindowTest {
             val times = collector.snapshotNanos()
             val combat = times[SimHotspotStage.SIM_COMBAT.ordinal]
             val fork = times[SimHotspotStage.SIM_FORK_COMMIT.ordinal]
-            check(combat > 0 && fork > 0 && allocated > 0)
+            val rules = times[SimHotspotStage.SIM_RULES.ordinal]
+            check(combat > 0 && fork > 0 && rules > 0 && allocated > 0)
+            assertEquals(collector.completedNanos, times.sum())
             lines.add("$label,$run,$steps,$elapsed,$allocated,$combat,$fork,$peak,${ctx.liveUnitCountForProfiler},$cpuNs,$compileMs,$gcMs")
         }
         fun runBoth(run: Int) {
@@ -162,4 +203,11 @@ internal fun writeTrace(name: String, rows: List<Map<String, String>>) {
     val path = System.getenv("RWRE_SIM_TRACE")?.let { Path.of(it) } ?: return
     Files.createDirectories(path)
     Files.write(path.resolve("$name.txt"), rows.map { it.toString() })
+}
+
+internal fun checkpointDigest(ctx: SimulationContext): String {
+    val hash = java.security.MessageDigest.getInstance("SHA-256")
+    val sink = java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), hash)
+    java.io.DataOutputStream(sink.buffered()).use { CheckpointWriter(it).writeWorld(ctx) }
+    return java.util.Base64.getEncoder().encodeToString(hash.digest())
 }

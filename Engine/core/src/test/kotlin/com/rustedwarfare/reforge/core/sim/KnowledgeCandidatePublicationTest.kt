@@ -51,7 +51,7 @@ class KnowledgeCandidatePublicationTest {
         }
         try {
             val failure = assertFailsWith<IllegalStateException> {
-                steps.advance(input, Step(0, 1.0, "sim-tick"), emptyList(),
+                steps.advance(input, Step(0, 1.0, "sim-tick"),
                     { _, _, _ -> error("observer-failed-after-knowledge") }, ::update)
             }
             assertEquals("observer-failed-after-knowledge", failure.message)
@@ -61,7 +61,7 @@ class KnowledgeCandidatePublicationTest {
             for ((player, snapshot) in snapshots) assertSame(snapshot, initial.stores.getValue(player).snapshot(world))
             for (store in checkNotNull(candidate).stores.values)
                 assertEquals("closed", assertFailsWith<KnowledgeException> { store.snapshot(world) }.code)
-            steps.advance(input, Step(0, 1.0, "sim-tick"), emptyList(), { index, time, _ ->
+            steps.advance(input, Step(0, 1.0, "sim-tick"), { index, time, _ ->
                 Observation("candidate-$index", world.id, input.scenarioId, index, time,
                     origin.observe().units.map { it.copy(position = steps.current.units.getValue(it.unitId).position) }, emptyList(), emptyList())
             }, ::update)

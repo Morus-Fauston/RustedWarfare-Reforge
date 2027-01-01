@@ -57,19 +57,17 @@ internal class SimulationStepRunner(
             "stepIndex must strictly increase from ${context.stepIndex}: ${step.stepIndex}"
         }
         FixedSimTick.validate(step, currentScenario.timeModel)
-        context.aiSession.runRegisteredAiControllers(step.stepIndex)
-        require(context.scheduledActions.none { checkNotNull(it.atStep) < step.stepIndex }) {
-            "advance cannot skip a scheduled action step"
-        }
-        val actions = context.scheduledActions.filter { it.atStep == step.stepIndex }
         val prof = context.hotspotCollector
         var stagedBuildingsForCache: BuildingCommit? = null
         val retiredBefore = context.currentStepState.subWorlds?.values?.count { it.destroyed }
+        val previousNanos = prof?.beginStep() ?: 0L
+        val start = if (prof != null) System.nanoTime() else 0L
         val obs = try {
+            context.aiSession.runRegisteredAiControllers(step.stepIndex)
+            if (prof != null) prof.addNanos(SimHotspotStage.SIM_AI, System.nanoTime() - start)
             context.stepsHandle.advance(
                 currentScenario,
                 step,
-                actions,
                 { index, time, nextRevision -> context.observations.makeObservation(index, time, true, nextRevision) },
                 materializeObservation = materializeObservation,
                 worldId = "${currentScenario.scenarioId}:${context.currentWorldGeneration}",
@@ -78,6 +76,7 @@ internal class SimulationStepRunner(
                 context.activeAdvancingStepIndex = step.stepIndex
                 context.activeCandidateRollback = candidate.planningRollback
                 try {
+                    val actions = candidate.state.orders.pollDue(step.stepIndex)
                     stagedBuildingsForCache = if (candidate.state.subWorlds != null) {
                         executeMultiWorldCandidateStep(
                             candidate = candidate,
@@ -106,6 +105,7 @@ internal class SimulationStepRunner(
                 }
             }
         } catch (t: Throwable) {
+            prof?.abortStep()
             context.subWorldCoordinator.syncViewsWithCurrentState()
             throw t
         }
@@ -115,6 +115,10 @@ internal class SimulationStepRunner(
         }
         context.stepDiagnostics?.committed()
         context.matchRules.updateBuildingCachesAfterCommit(stagedBuildingsForCache)
+        if (prof != null) {
+            // Rules span dispatch, production, ejection and settlement. Exclude every timed substage once.
+            prof.finishRules(start, previousNanos)
+        }
         return obs
     }
 
@@ -122,7 +126,7 @@ internal class SimulationStepRunner(
         candidate: CandidateStep,
         rootScenario: Scenario,
         step: Step,
-        actions: List<Action>,
+        actions: List<ScheduledOrderQueue.Entry>,
         prof: SimHotspotCollector?,
         injectFailureAfterUpdate: Boolean,
         deploy: () -> Unit,
@@ -133,10 +137,9 @@ internal class SimulationStepRunner(
         if (step.stepIndex == 0L) context.scriptBus.onBeforeStepZero(context, rootScenario, step.stepIndex)
         context.buildingWork = context.buildingWork.advanceClock(step.delta)
         val swMap = checkNotNull(candidate.state.subWorlds)
-        val actionsByWorld = LinkedHashMap<String, MutableList<Action>>(rootScenario.subWorlds.size * 2)
+        val actionsByWorld = LinkedHashMap<String, MutableList<ScheduledOrderQueue.Entry>>(rootScenario.subWorlds.size * 2)
         for (act in actions) {
-            val wid = candidate.state.scheduledActionWorlds.remove(act)
-                ?: context.subWorldCoordinator.resolveActionWorldId(act)
+            val wid = act.worldId ?: context.subWorldCoordinator.resolveActionWorldId(act.action)
             actionsByWorld.getOrPut(wid) { mutableListOf() }.add(act)
         }
         try {
@@ -175,30 +178,34 @@ internal class SimulationStepRunner(
                     evaluateGlobalMatchRules = false,
                 )
                 candidate.translations.finish(candidate.state.units.values, candidate.motionSamples, candidate.state.landingOccupancy)
+                val visionStart = if (prof != null) System.nanoTime() else 0L
                 val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
                 candidate.stageSubWorldKnowledge(wid, stagedKnowledge)
                 val stagedBld = context.matchRules.prepareBuildings(candidate.stagedVisionForSubWorld(wid))
                 candidate.stageSubWorldBuildings(wid, stagedBld)
                 fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, swScenario)
+                if (prof != null) prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionStart)
                 candidate.state.cohortMissions.reconcileStep(candidate.state)
                 SubWorldStateMount.syncFrom(candidate.state, slot)
             }
-            val endSettlement = SimulationStepEndSettlement.settleMultiWorldPostPhysics(
+            val endSettlement = SimulationStepEndSettlement.settlePostPhysics(
                 context = context,
                 candidate = candidate,
                 rootScenario = rootScenario,
                 swMap = swMap,
                 step = step,
             )
-            for (affectedWid in endSettlement.reStageWorldIds) {
+            for (affectedWid in endSettlement) {
                 if (swMap[affectedWid]?.frozen == true) continue
                 val swScenario = context.subWorldCoordinator.scenarioViewFor(affectedWid)
                 context.subWorldCoordinator.mount(affectedWid)
+                val visionStart = if (prof != null) System.nanoTime() else 0L
                 val stagedKnowledge = context.matchRules.prepareAutomaticKnowledge()
                 candidate.stageSubWorldKnowledge(affectedWid, stagedKnowledge)
                 val stagedBld = context.matchRules.prepareBuildings(candidate.stagedVisionForSubWorld(affectedWid))
                 candidate.stageSubWorldBuildings(affectedWid, stagedBld)
                 fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, swScenario)
+                if (prof != null) prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionStart)
                 SubWorldStateMount.syncMounted(candidate.state)
             }
             // Return emptied wake_on_enter sub-worlds to dormant state so future ticks incur zero overhead.
@@ -222,7 +229,7 @@ internal class SimulationStepRunner(
         candidate: CandidateStep,
         currentScenario: Scenario,
         step: Step,
-        actions: List<Action>,
+        actions: List<ScheduledOrderQueue.Entry>,
         prof: SimHotspotCollector?,
         injectFailureAfterUpdate: Boolean,
         deploy: () -> Unit,
@@ -242,40 +249,9 @@ internal class SimulationStepRunner(
             prof = prof,
             evaluateGlobalMatchRules = !hasScript,
         )
+        SimulationStepEndSettlement.settlePostPhysics(context, candidate, currentScenario, step, transferScenario = effectiveScenario)
+        effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
         if (hasScript) {
-            EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
-            context.scriptBus.onPostPhysicsPreMailbox(context, currentScenario, step.stepIndex)
-        }
-        var arrivals = emptyList<TransferArrivalRecord>()
-        if (candidate.state.transferHysteresisLocks.isNotEmpty() ||
-            candidate.state.regionTransferLinks.isNotEmpty() ||
-            candidate.state.pendingTransfers.isNotEmpty()
-        ) {
-            if (!hasScript) EndOfTickTransferMailbox.refreshHysteresisLocks(candidate.state, step.stepIndex)
-            candidate.state.totalHysteresisSkips += EndOfTickTransferMailbox.evaluateRegionTransferLinks(context, candidate.state, effectiveScenario)
-            val settlement = EndOfTickTransferMailbox.settleAll(
-                context = context,
-                state = candidate.state,
-                rootScenario = effectiveScenario,
-                currentStep = step.stepIndex,
-                planningRollback = candidate.planningRollback,
-            )
-            candidate.state.totalHysteresisSkips += settlement.skippedByHysteresisCount
-            arrivals = settlement.arrivals
-        }
-        if (candidate.state.pendingZoneMutations.isNotEmpty()) {
-            PlayableZoneRuntime.settlePendingMutations(context, candidate.state, currentScenario)
-            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
-        }
-        if (candidate.state.pendingTileMutations.isNotEmpty()) {
-            com.rustedwarfare.reforge.core.sim.primitives.TileDeltaRuntime.settlePendingMutations(
-                context, candidate.state, currentScenario,
-            )
-            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
-        }
-        if (hasScript) {
-            context.scriptBus.onPostMailboxSettlement(context, currentScenario, arrivals, step.stepIndex)
-            effectiveScenario = context.subWorldCoordinator.scenarioViewFor(currentScenario.defaultWorldId)
             context.matchRules.evaluateStepRules(step.stepIndex, candidate.state.simulationTime + step.delta)
             context.scriptBus.onStepEndOutcomeCheck(context, currentScenario, step.stepIndex)
         }
@@ -285,11 +261,11 @@ internal class SimulationStepRunner(
         val stagedBld = context.matchRules.prepareBuildings(candidate.vision)
         candidate.stageBuildings(stagedBld)
         fogBridge.invalidateBlueprintsAndWrecksOnFogReveal(candidate, stagedKnowledge, stagedBld, effectiveScenario)
-        candidate.state.cohortMissions.reconcileStep(candidate.state)
-        PostMatchTimelineTracker.sampleStepEnd(candidate.state, currentScenario, step.stepIndex, candidate.state.simulationTime + step.delta)
         if (prof != null) {
             prof.addNanos(SimHotspotStage.SIM_VISION, System.nanoTime() - visionMark)
         }
+        candidate.state.cohortMissions.reconcileStep(candidate.state)
+        PostMatchTimelineTracker.sampleStepEnd(candidate.state, currentScenario, step.stepIndex, candidate.state.simulationTime + step.delta)
         if (injectFailureAfterUpdate) throw IllegalStateException("Injected candidate step failure")
         return stagedBld
     }
@@ -298,21 +274,20 @@ internal class SimulationStepRunner(
         candidate: CandidateStep,
         currentScenario: Scenario,
         step: Step,
-        actions: List<Action>,
+        actions: List<ScheduledOrderQueue.Entry>,
         prof: SimHotspotCollector?,
         evaluateGlobalMatchRules: Boolean,
     ) {
         var phaseMark = if (prof != null) System.nanoTime() else 0L
         context.currentStepState.slots.passive.advance(context, step)
-        val executed = BooleanArray(actions.size)
+        val executed = if (actions.isEmpty()) null else BooleanArray(actions.size)
         for (idx in 0 until actions.size) {
-            if (executed[idx]) continue
-            val act = actions[idx]
-            val batchToken = context.currentStepState.scheduledActionBatchTokens[act]
+            if (checkNotNull(executed)[idx]) continue
+            val order = actions[idx]
+            val batchToken = order.batchToken
             if (batchToken == null) {
                 executed[idx] = true
-                val grp = context.currentStepState.scheduledActionGroups.remove(act)
-                context.commands.applyAction(act, step.stepIndex, grp, null)
+                context.commands.applyAction(order.action, step.stepIndex, order.group, null)
                 continue
             }
             val groupActs = ArrayList<Action>()
@@ -320,11 +295,10 @@ internal class SimulationStepRunner(
             for (j in idx until actions.size) {
                 if (executed[j]) continue
                 val candidateAct = actions[j]
-                if (context.currentStepState.scheduledActionBatchTokens[candidateAct] == batchToken) {
+                if (candidateAct.batchToken == batchToken) {
                     executed[j] = true
-                    context.currentStepState.scheduledActionBatchTokens.remove(candidateAct)
-                    groupActs.add(candidateAct)
-                    groupGrps.add(context.currentStepState.scheduledActionGroups.remove(candidateAct))
+                    groupActs.add(candidateAct.action)
+                    groupGrps.add(candidateAct.group)
                 }
             }
             val batchErr = context.commands.preValidateScheduledCohortBatch(groupActs, currentScenario)
@@ -345,7 +319,7 @@ internal class SimulationStepRunner(
         }
         if (prof != null) {
             val now = System.nanoTime()
-            prof.addNanos(SimHotspotStage.SIM_COMBAT, now - phaseMark)
+            prof.addNanos(SimHotspotStage.SIM_RULES, now - phaseMark)
             phaseMark = now
         }
         val wallDue = sharedWallRepairDue(candidate.state.units.values, step.stepIndex)
@@ -387,7 +361,6 @@ internal class SimulationStepRunner(
             if (prof != null) {
                 val now = System.nanoTime()
                 prof.addNanos(SimHotspotStage.NAV_FLOW, now - phaseMark)
-                phaseMark = now
             }
             val loopTimers = if (prof != null) LongArray(2) else null
             context.blueprintScheduler.scheduleStep(currentScenario, step.stepIndex)
@@ -411,7 +384,6 @@ internal class SimulationStepRunner(
                 planningSlices = planningSlices,
                 prof = prof,
                 loopTimers = loopTimers,
-                phaseMark = phaseMark,
                 evaluateGlobalMatchRules = evaluateGlobalMatchRules,
             )
         } finally {
@@ -762,7 +734,6 @@ internal class SimulationStepRunner(
         planningSlices: MutableList<PlanningWorkSlice>?,
         prof: SimHotspotCollector?,
         loopTimers: LongArray?,
-        phaseMark: Long,
         evaluateGlobalMatchRules: Boolean = true,
     ) {
         val ejT0 = if (prof != null) System.nanoTime() else 0L
@@ -841,7 +812,9 @@ internal class SimulationStepRunner(
         val unitPlanNanos = loopTimers?.get(0) ?: 0L
         val unitAvoidNanos = loopTimers?.get(1) ?: 0L
         UnitAttachments.commissionSites(context.currentStepState, currentScenario)
+        val projectileStart = if (prof != null) System.nanoTime() else 0L
         context.combat.updateProjectiles(step.delta, candidate.stepStartNextObjectId)
+        if (prof != null) prof.addNanos(SimHotspotStage.SIM_COMBAT, System.nanoTime() - projectileStart)
         for (parent in context.orderedUnits()) {
             val pending = parent.spiderBlink ?: continue
             if (parent.alive && !parent.reclaimed && parent.carriedBy == null && pending.queuedAt < step.stepIndex) {
@@ -880,11 +853,8 @@ internal class SimulationStepRunner(
             )
         }
         if (prof != null) {
-            val now = System.nanoTime()
-            val loopTotal = (now - phaseMark).coerceAtLeast(0L)
             prof.addNanos(SimHotspotStage.NAV_PLAN, unitPlanNanos)
             prof.addNanos(SimHotspotStage.NAV_AVOID, unitAvoidNanos)
-            prof.addNanos(SimHotspotStage.SIM_COMBAT, (loopTotal - unitPlanNanos - unitAvoidNanos).coerceAtLeast(0L))
         }
     }
 

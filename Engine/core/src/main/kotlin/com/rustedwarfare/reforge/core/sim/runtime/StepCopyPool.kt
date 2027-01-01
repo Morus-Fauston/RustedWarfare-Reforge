@@ -56,7 +56,7 @@ internal class StepCopyPool {
     // Conversions may replace a weapon array or change which slot aliases the main gun.
     // Keep independent backing guns even when the current loadout does not expose them.
     private class UnitBuffer(seed: MutableUnit) {
-        private val shell = seed.copy(combat = null, namedWeaponSlots = null, flightRuntime = null, builderRuntime = null)
+        private val shell = seed.copy(combat = null, namedWeaponSlots = null, flightRuntime = null, builderRuntime = null, specialRuntime = null)
         private val main = MutableCombat(0.0)
         private val secondary = ArrayList<MutableCombat>()
         private var named: Array<MutableCombat>? = null

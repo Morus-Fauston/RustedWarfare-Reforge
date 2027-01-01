@@ -357,7 +357,7 @@ class SimulationContext internal constructor(
         get() = steps.current.pendingActionResults
     internal val committedObservation: Observation? get() = steps.current.committedObservation
     internal fun clearLatestObservation() = steps.current.publication.invalidate()
-    internal val scheduledActions: MutableList<Action>
+    internal val scheduledActions: List<Action>
         get() = steps.current.scheduledActions
     internal val actionIds = mutableSetOf<String>()
     internal val actionResultOwners: IdentityHashMap<ActionResult, String>

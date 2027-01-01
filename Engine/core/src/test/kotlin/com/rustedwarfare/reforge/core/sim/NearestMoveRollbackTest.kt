@@ -55,7 +55,7 @@ class NearestMoveRollbackTest {
                     fun advance(fail: Boolean): Pair<Map<String, Pair<Boolean, PlannedRoute?>>, Int> {
                         val published = linkedMapOf<String, Pair<Boolean, PlannedRoute?>>()
                         var used = 0
-                        steps.advance(scene, Step(tick, 1.0, "sim-tick"), emptyList(), { index, time, _ ->
+                        steps.advance(scene, Step(tick, 1.0, "sim-tick"), { index, time, _ ->
                             if (fail) error("observer failure")
                             Observation("nearest-$index", origin.world.id, scene.scenarioId, index, time,
                                 emptyList(), emptyList(), emptyList())
@@ -114,7 +114,7 @@ class NearestMoveRollbackTest {
                     fun advance(fail: Boolean): Pair<PlannedMove?, Int> {
                         var published: PlannedMove? = null
                         var used = 0
-                        steps.advance(scene, Step(tick, 1.0, "sim-tick"), emptyList(), { index, time, _ ->
+                        steps.advance(scene, Step(tick, 1.0, "sim-tick"), { index, time, _ ->
                             if (fail) error("boundary observer failure")
                             Observation("boundary-$index", context.world.id, scene.scenarioId, index, time,
                                 emptyList(), emptyList(), emptyList())

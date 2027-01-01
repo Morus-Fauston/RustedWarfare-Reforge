@@ -78,7 +78,6 @@ internal data class StepState(
     var latestObservation: Observation? = null,
     var committedObservation: Observation? = null,
     var unmaterializedObservations: MutableList<Observation> = mutableListOf(),
-    var scheduledActions: MutableList<Action> = mutableListOf(),
     var movePlanning: MovePlanning = MovePlanning(),
     var flowFields: ChunkedFlowFieldAdapter = ChunkedFlowFieldAdapter(),
     var pendingFlowStart: OrderedIds = OrderedIds(),
@@ -107,8 +106,6 @@ internal data class StepState(
     var pendingKnowledgeDiscoveries: MutableMap<String, MutableMap<Pair<Int, Int>, Long>> = mutableMapOf(),
     var matchRuntime: MatchRuntimeState? = null,
     var matchTimeline: PostMatchTimelineTracker? = null,
-    var scheduledActionGroups: IdentityHashMap<Action, GroupMoveRequest> = IdentityHashMap(),
-    var scheduledActionBatchTokens: IdentityHashMap<Action, String> = IdentityHashMap(),
     var queuedTaskGroups: OrderedIdTable<GroupMoveRequest> = OrderedIdTable(),
     var activeBeamsBySource: OrderedIdTable<OrderedIdTable<MutableProjectile>> = OrderedIdTable(),
     var interceptableDirty: Boolean = true,
@@ -133,7 +130,6 @@ internal data class StepState(
     var pendingTransfers: MutableList<PendingUnitTransfer> = mutableListOf(),
     var transferHysteresisLocks: MutableMap<String, MutableMap<String, HysteresisLock>> = linkedMapOf(),
     var regionTransferLinks: MutableList<RegionTransferLink> = mutableListOf(),
-    var scheduledActionWorlds: IdentityHashMap<Action, String> = IdentityHashMap(),
     var totalCompletedTransfers: Long = 0L,
     var totalHysteresisSkips: Long = 0L,
     var scriptSidecar: com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar =
@@ -151,6 +147,10 @@ internal data class StepState(
     var nextOrderActionSeq: Long = 1L,
     var scriptSpawnSequence: Long = 0L,
 ) {
+    // Projection-only counter. Never included in checkpoints or replay state.
+    var balanceRevision = 0L
+    val orders = ScheduledOrderQueue()
+    val scheduledActions: List<Action> get() = orders.actions
     val publication = PublicationWindow(this)
 
     fun ensureMutableDynamicRules(): com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState {
@@ -254,6 +254,7 @@ internal data class StepState(
         require(dst !== this && dst.canSafelyRecycle())
         dst.modBus = modBus?.fork()
         dst.customResources = customResources
+        dst.balanceRevision = balanceRevision
         dst.customBalances.clear()
         if (customBalances.isNotEmpty()) for ((player, balances) in customBalances) dst.customBalances[player] = balances.toSortedMap()
         dst.stageAccess = stageAccess
@@ -271,9 +272,6 @@ internal data class StepState(
             }
             dst.subWorlds = dstSubWorlds
             dst.activeSubWorldId = activeSubWorldId
-            dst.scheduledActionGroups.syncLookup(scheduledActionGroups)
-            dst.scheduledActionBatchTokens.syncLookup(scheduledActionBatchTokens)
-            dst.scheduledActionWorlds.syncLookup(scheduledActionWorlds)
             dst.actionResultOwners.syncLookup(actionResultOwners)
             dst.unmaterializedObservations.clear()
             dst.combatFrame = combatFrame
@@ -300,7 +298,7 @@ internal data class StepState(
             dst.deferredWindowSoundTriggers.overwriteFrom(deferredWindowSoundTriggers)
             dst.latestObservation = latestObservation
             dst.committedObservation = committedObservation
-            dst.scheduledActions.overwriteFrom(scheduledActions)
+            orders.forkInto(dst.orders)
             dst.separationInterventions = separationInterventions
             dst.lp2dCount = lp2dCount
             dst.lp3dFallbackCount = lp3dFallbackCount
@@ -392,8 +390,6 @@ internal data class StepState(
                 inner[weaponKey] = cloned
             }
         }
-        dst.scheduledActionGroups.syncLookup(scheduledActionGroups)
-        dst.scheduledActionBatchTokens.syncLookup(scheduledActionBatchTokens)
         dst.queuedTaskGroups.copyFrom(queuedTaskGroups)
         dst.pendingFlowStart.copyFrom(pendingFlowStart)
         if (!dst.landingSites.keys.sameOrder(landingSites.keys)) dst.landingSites.clear()
@@ -438,7 +434,7 @@ internal data class StepState(
         dst.deferredWindowSoundTriggers.overwriteFrom(deferredWindowSoundTriggers)
         dst.latestObservation = latestObservation
         dst.committedObservation = committedObservation
-        dst.scheduledActions.overwriteFrom(scheduledActions)
+        orders.forkInto(dst.orders)
         dst.movePlanning = movePlanning.fork(planningRollback)
         dst.flowFields = flowFields.fork(planningRollback)
         dst.gateWorkDeferred = gateWorkDeferred
@@ -480,7 +476,6 @@ internal data class StepState(
         dst.pendingTransfers.overwriteFrom(pendingTransfers)
         SubWorldStateMount.forkHysteresisLocks(transferHysteresisLocks, dst.transferHysteresisLocks)
         SubWorldStateMount.forkRegionLinks(regionTransferLinks, dst.regionTransferLinks)
-        dst.scheduledActionWorlds.syncLookup(scheduledActionWorlds)
         dst.totalCompletedTransfers = totalCompletedTransfers
         dst.totalHysteresisSkips = totalHysteresisSkips
         dst.scriptSidecar = scriptSidecar.fork()
@@ -533,9 +528,7 @@ internal data class StepState(
         pendingSoundTriggers.clear()
         pendingActionResults.clear()
         publication.release()
-        scheduledActions.clear()
-        scheduledActionGroups.clear()
-        scheduledActionBatchTokens.clear()
+        orders.clear()
         pendingZoneMutations.clear()
         actionResultOwners.clear()
         knowledgeStores = null
@@ -556,7 +549,6 @@ internal data class StepState(
         pendingTransfers.clear()
         transferHysteresisLocks.clear()
         regionTransferLinks.clear()
-        scheduledActionWorlds.clear()
         scriptSidecar = com.rustedwarfare.reforge.core.sim.primitives.UnitScriptSidecar.EMPTY
         removeProtectionRules = com.rustedwarfare.reforge.core.sim.primitives.RemoveProtectionRules.EMPTY
         dynamicRules = com.rustedwarfare.reforge.core.sim.primitives.DynamicMatchRulesState.EMPTY
@@ -655,12 +647,12 @@ internal class CandidateSteps {
         reusableTranslations = null
     }
 
-    fun advance(input: Scenario, step: Step, actions: List<Action>,
+    fun advance(input: Scenario, step: Step,
                 observe: (Long, Double, Long) -> Observation,
                 update: (CandidateStep) -> Unit): Observation =
-        advance(input, step, actions, observe, materializeObservation = true, update = update)
+        advance(input, step, observe, materializeObservation = true, update = update)
 
-    fun advance(input: Scenario, step: Step, actions: List<Action>,
+    fun advance(input: Scenario, step: Step,
                 observe: (Long, Double, Long) -> Observation,
                 materializeObservation: Boolean,
                 worldId: String = current.committedObservation?.worldId ?: input.scenarioId,
@@ -682,7 +674,7 @@ internal class CandidateSteps {
         current = candidate.state
         try {
             update(candidate)
-            val observation = candidate.publish(input, actions, observe, materializeObservation, worldId, profiler)
+            val observation = candidate.publish(input, observe, materializeObservation, worldId, profiler)
             val commitStart = if (profiler != null) System.nanoTime() else 0L
             candidate.state.clearTemporaryVisionRollback()
             candidate.releasePreviousKnowledge(previous.state)
@@ -766,7 +758,7 @@ internal class CandidateStep(
     fun stagedVisionForSubWorld(worldId: String): Map<String, VisionSnapshot>? =
         multiWorldKnowledge?.get(worldId)?.views ?: state.subWorlds?.get(worldId)?.state?.automaticVisionSnapshots
 
-    fun publish(input: Scenario, actions: List<Action>, observe: (Long, Double, Long) -> Observation,
+    fun publish(input: Scenario, observe: (Long, Double, Long) -> Observation,
                 materializeObservation: Boolean = true,
                 worldId: String = state.committedObservation?.worldId ?: input.scenarioId,
                 profiler: SimHotspotCollector? = null): Observation {
@@ -837,14 +829,6 @@ internal class CandidateStep(
             }
             val defaultSlot = swMap[input.defaultWorldId] ?: swMap.values.first()
             SubWorldStateMount.mountInto(state, defaultSlot)
-        }
-        if (actions.isNotEmpty()) {
-            state.scheduledActions.removeAll(actions.toSet())
-            for (act in actions) {
-                state.scheduledActionGroups.remove(act)
-                state.scheduledActionBatchTokens.remove(act)
-                state.scheduledActionWorlds.remove(act)
-            }
         }
         if (!state.hasAdvanced || state.firstCommittedStep < 0L) {
             state.firstCommittedStep = step.stepIndex
