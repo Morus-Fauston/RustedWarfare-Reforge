@@ -108,6 +108,7 @@
       "com.rustedwarfare.reforge.client.PublicUnitSpriteIntegrityTest",
       "com.rustedwarfare.reforge.client.SkirmishMapCatalogUiTest",
       "com.rustedwarfare.reforge.client.TestScenarioLaunchTest",
+      "com.rustedwarfare.reforge.client.StandalonePackTest",
       "com.rustedwarfare.reforge.client.TmxDynamicAtlasAndSkirmishTest",
       "com.rustedwarfare.reforge.client.UiFoundationScaleTokensAndStringsTest",
       "com.rustedwarfare.reforge.client.UiHudActionListAndIconsTest",

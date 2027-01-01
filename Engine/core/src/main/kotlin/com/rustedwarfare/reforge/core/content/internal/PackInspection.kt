@@ -31,7 +31,7 @@ internal class PackInspection(val input: Path) {
 
     fun record(error: ContentError, peer: String? = null) {
         errors += error
-        val status = if (manifest.fileName?.toString() != "mod-info.txt" && error.code.name.startsWith("UNSUPPORTED_")) PackSeverity.UNSUPPORTED else PackSeverity.ERROR
+        val status = if (manifest.fileName?.toString() != LegacyRwModCompatibilityDelegate.MANIFEST && error.code.name.startsWith("UNSUPPORTED_")) PackSeverity.UNSUPPORTED else PackSeverity.ERROR
         val hint = when {
             error.field == "dependencies" -> "Enable the required packages and remove any dependency cycle."
             error.field?.startsWith("replacements") == true || (error.field == "name" && peer != null) -> "Depend on the current owner and explicitly replace the same unit ID."

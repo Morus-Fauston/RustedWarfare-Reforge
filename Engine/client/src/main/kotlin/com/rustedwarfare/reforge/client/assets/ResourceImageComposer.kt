@@ -41,7 +41,7 @@ object ResourceImageComposer {
 
     fun compose(base: ResourceImageLayer, highToLow: List<ResourceImageLayer>): Resolved {
         val baseId = VisualAssetSource.PLACEHOLDER.resourcePackId
-        val originalId = VisualAssetSource.ORIGINAL.resourcePackId
+        val originalId = OriginalGameAssetBridge.id
         require(base.metadata.id.value == baseId) { "RESOURCE_PACK_COMBINATION_INVALID: Expected public base last" }
         val layers = highToLow.toList() + base
         val order = layers.map { it.metadata.id.value }

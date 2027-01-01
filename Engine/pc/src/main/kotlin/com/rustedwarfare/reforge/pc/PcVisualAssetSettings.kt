@@ -24,6 +24,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
     private val imageExtractionMove: (Path, Path, Boolean) -> Unit = ::moveVisualAtomically,
     private val resourceExtractionProfile: PcOriginalResourceProfile? = null,
     private val trustedOutputs: PcTrustedOutputIndex = PcTrustedOutputIndex.bundled(),
+    override val originalGameAssetsEnabled: Boolean = true,
 ) : VisualAssetSettings {
     companion object {
         /** No launcher, preference file or publication step is involved in headless preparation. */
@@ -58,8 +59,8 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
     @Volatile var lastDiskReuseReason: String? = null
         private set
     override val availableResourcePacks = BuiltInResourcePacks.all
-    override val supportsOriginalImageExtraction = true
-    override val supportsOriginalResourceExtraction = true
+    override val supportsOriginalImageExtraction = originalGameAssetsEnabled
+    override val supportsOriginalResourceExtraction = originalGameAssetsEnabled
     override val initialSelection: VisualAssetSelection
     override val initialError: String?
     @Volatile override var preparationStatus: String? = null
@@ -73,9 +74,9 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
         val loaded = runCatching { store?.load() ?: VisualAssetSelection() }
         val saved = loaded.getOrDefault(VisualAssetSelection())
         initialError = loaded.exceptionOrNull()?.message
-        initialSelection = saved.copy(source = options?.visualSource ?: saved.source,
+        initialSelection = supportedSelection(saved.copy(source = options?.visualSource ?: saved.source,
             originalDirectory = options?.originalAssets ?: saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
-            temporary = temporarySelection)
+            temporary = temporarySelection))
     }
 
     override fun prepare(selection: VisualAssetSelection): PreparedVisualAssets = prepareForContent(selection, null)
@@ -87,16 +88,16 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
         pendingPublication = null
         preparationStatus = "Checking selected content..."
         preparationDiagnostics = emptyMap()
-        try { return prepareAudited(selection, content) }
+        try { return prepareAudited(supportedSelection(selection), content) }
         finally { preparationStatus = null }
     }
 
     private fun prepareAudited(selection: VisualAssetSelection, content: ContentPackChoice?): PreparedVisualAssets {
         val checked = content?.revalidate()
         val resolved = selection.copy(originalDirectory = selection.originalDirectory?.toAbsolutePath()?.normalize()
-            ?: if (selection.source == VisualAssetSource.ORIGINAL) applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize() else null,
+            ?: if (selection.usesOriginalAssets) applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize() else null,
             temporary = temporarySelection)
-        val roots = resolved.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }
+        val roots = resolved.packs.enabledUserPacks
             .map { id -> resolved.packs.catalog.single { it.id == id }.manifest }
             .filterNot(acceptedResources::owns).map { requireNotNull(it.parent) }
         // Original-directory extraction retains its existing audit path. User packs (including v5)
@@ -116,7 +117,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             val base = composedBase.base
             val builtinImages = composedBase.builtinImages
             val baseImages = composedBase.baseImages
-            val original = if (resolved.source == VisualAssetSource.ORIGINAL) prepareOriginalVisuals(resolved) else null
+            val original = if (resolved.usesOriginalAssets) prepareOriginalVisuals(resolved) else null
             preparationStatus = "Preparing built-in sounds..."
             val baseSounds = baseSoundResources.prepare()
             preparationStatus = "Reading selected pictures and sounds..."
@@ -125,7 +126,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
             lastDiskReuseReason = trustedOutputs.unavailableReason ?: if (saved.isEmpty()) "No compatible published audit" else null
             val restoredContracts = mutableMapOf<String, Map<com.rustedwarfare.reforge.client.assets.ResourceId,
                 com.rustedwarfare.reforge.client.assets.ResourceImageDeclaration>>()
-            val users = resolved.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }.map { id ->
+            val users = resolved.packs.enabledUserPacks.map { id ->
                 val expected = resolved.packs.catalog.single { it.id == id }
                 if (acceptedResources.owns(expected.manifest)) {
                     val held = acceptedResources.restore(expected.manifest)
@@ -419,13 +420,18 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
         if (acceptedResources.owns(path)) acceptedResources.restore(path).also { pack ->
             pack.verifyUsed(setOf(pack.images.getValue(pack.metadata.icon).path))
         } else importer.load(path)
-    override fun extractOriginalImagePack(path: Path): PreparedImagePack = pcImageExtractor.extract(path)
+    override fun extractOriginalImagePack(path: Path): PreparedImagePack {
+        check(supportsOriginalImageExtraction)
+        return pcImageExtractor.extract(path)
+    }
     override fun extractOriginalResourcePack(path: Path): PreparedImagePack {
+        check(supportsOriginalResourceExtraction)
         return pcResourceExtractor.extract(path)
     }
     override fun extractOriginalPreparedResourcePack(path: Path): PreparedImagePack =
-        finishedOriginal.export(pcResourceExtractor.extract(path))
+        finishedOriginal.export(extractOriginalResourcePack(path))
     @Synchronized override fun extractAndCheckOriginalResources(path: Path): PreparedImagePack {
+        check(supportsOriginalResourceExtraction)
         val original = pcResourceExtractor.extract(path)
         lastCompleteExtraction?.takeIf { it.first == original.catalogEntry }?.second?.let { previous ->
             try {
@@ -442,7 +448,7 @@ internal class PcVisualAssetSettings @JvmOverloads constructor(private val store
 
     override fun loadSavedSelection(): VisualAssetSelection {
         val saved = checkNotNull(store).load()
-        return saved.copy(originalDirectory = saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
-            temporary = temporarySelection)
+        return supportedSelection(saved.copy(originalDirectory = saved.originalDirectory ?: applicationRoot.resolve("Rusted Warfare").toAbsolutePath().normalize(),
+            temporary = temporarySelection))
     }
 }

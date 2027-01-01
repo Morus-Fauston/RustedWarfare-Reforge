@@ -143,7 +143,7 @@ internal object EmbeddedTerrain {
         return encodeStrippedPackageZip(
             packageId = "replay:${scenario.scenarioId.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_.-]+"), "_")}",
             title = scenario.scenarioId,
-            dependencies = listOf("reforge:core"),
+            dependencies = listOf(CoreModCatalog.CORE_PACK_ID),
             defaultWorldId = scenario.defaultWorldId,
             rulesOverride = emptyMap(),
             worlds = worlds,
@@ -228,7 +228,7 @@ internal object EmbeddedTerrain {
                 JsonObject()
                     .add("firstGid", ts.firstGid)
                     .add("name", ts.name.ifBlank { safeFile.removeSuffix(".png") })
-                    .add("image", "reforge:base/$safeFile")
+                    .add("image", "${CoreModCatalog.BASE_RESOURCE_PACK_ID}/$safeFile")
                     .add("tileWidth", ts.tileWidth)
                     .add("tileHeight", ts.tileHeight)
                     .add("margin", ts.margin)

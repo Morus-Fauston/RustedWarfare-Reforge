@@ -28,7 +28,9 @@ class ResourcePackMetadata private constructor(
 
     companion object {
         const val CURRENT_RESOURCE_FORMAT = 4
-        fun read(bytes: ByteArray, source: String): ResourcePackMetadata {
+        fun read(bytes: ByteArray, source: String): ResourcePackMetadata = parse(bytes, source, false)
+        internal fun bundled(bytes: ByteArray, source: String): ResourcePackMetadata = parse(bytes, source, true)
+        private fun parse(bytes: ByteArray, source: String, bundled: Boolean): ResourcePackMetadata {
             fun bad(field: String, reason: String): Nothing =
                 throw IllegalArgumentException("RESOURCE_PACK_METADATA_INVALID: $source / $field: $reason")
             val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }
@@ -83,7 +85,7 @@ class ResourcePackMetadata private constructor(
                 id = resource("id"),
                 name = string("name"),
                 description = string("description"),
-                icon = resource("icon"),
+                icon = if (bundled && "icon" !in seen) ResourceId.parse("reforge:ui/pack-icon") else resource("icon"),
                 formatVersion = format,
                 requiresResourceFormat = requires,
                 displayTextZh = optionalString("displayText_zh"),

@@ -13,6 +13,30 @@ import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.render.*
 
 class TmxDynamicAtlasAndSkirmishTest {
+    @Test fun baseRolesAndMaintenanceUseDeclaredCapabilities() {
+        val defs = assertIs<ContentResult.Success<LoadedContentSet>>(ContentLoader.loadBuiltInCoreContentSet()).value.units
+        val prices = assertNotNull(TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract(defs)).basePrices
+        val forms = setOf("landFactoryT2", "airFactoryT2", "seaFactoryT2")
+        assertEquals(112, defs.keys.count { it !in forms })
+        assertEquals(listOf("commandCenter"), defs.values.filter { it.isCommandBase }.map { it.id })
+        assertEquals(mapOf(
+            "commandCenter" to 3000L, "landFactory" to 700L, "landFactoryT2" to 2700L,
+            "mechFactory" to 1000L, "mechFactoryT2" to 5000L, "airFactory" to 1000L,
+            "airFactoryT2" to 2500L, "seaFactory" to 1000L, "seaFactoryT2" to 3000L,
+            "extractorT1" to 700L, "extractorT2" to 2100L, "extractorT3" to 6100L,
+            "extractorT3_overclocked" to 14100L, "extractorT3_reinforced" to 10100L, "fabricatorT1" to 2200L,
+            "fabricatorT2" to 6600L, "fabricatorT3" to 14100L, "outpostT1" to 1500L,
+            "outpostT2" to 3500L, "repairbay" to 1500L, "laserDefence" to 1200L,
+            "nukeLauncherC" to 45000L, "antiNukeLauncherC" to 15000L, "c_turret_t1" to 500L,
+            "c_turret_t2_gun" to 1500L, "c_turret_t3_gun" to 12500L, "c_turret_t1_artillery" to 2100L,
+            "c_turret_t2_artillery" to 11100L, "c_turret_t1_lightning" to 2700L, "c_turret_t2_lightning" to 10700L,
+            "c_turret_t2_flame" to 1200L, "c_antiAirTurret" to 600L, "c_antiAirTurretT2" to 1800L,
+            "c_antiAirTurretT3" to 12800L, "antiAirTurretFlak" to 4600L, "experimentalLandFactory" to 11000L,
+        ), prices)
+        val renamed = defs.toMutableMap().apply { remove("builder") }
+        assertEquals(prices, TmxSkirmishScenarioBuilder.buildDefaultMaintenanceContract(renamed)?.basePrices)
+    }
+
     @Test
     fun activeOwnersIgnoreIterationOrderAndFlipFlagsAndStopAtTheLastDeclaredTile() {
         val sand = VisualTileAtlas(1, "sand", 20, 20, Path.of("sand.png"), emptySet(), 600, 30, 0, 0, null, emptySet())

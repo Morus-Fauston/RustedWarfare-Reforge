@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 import com.rustedwarfare.reforge.client.save.*
 
 import com.badlogic.gdx.ApplicationAdapter
@@ -405,7 +406,7 @@ class BootstrapScreen(
         val sig = mergedEnabled to pathMap.mapValues { it.value.toString() }
         val content = packState.composition
         if (!force && sig == lastBgmCatalogSignature && content === lastMusicContent) return
-        offline.event("resources=$mergedEnabled content=${content?.packages?.map { it.id } ?: listOf("reforge:core")}")
+        offline.event("resources=$mergedEnabled content=${content?.packages?.map { it.id } ?: listOf(CoreModCatalog.CORE_PACK_ID)}")
         lastMusicContent = content
         lastBgmCatalogSignature = sig
         val base = ResourceBgmComposer.loadFromEnabledPacks(mergedEnabled, pathMap)

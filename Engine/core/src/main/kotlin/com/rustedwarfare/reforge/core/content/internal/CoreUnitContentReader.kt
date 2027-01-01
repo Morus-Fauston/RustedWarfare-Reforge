@@ -373,7 +373,11 @@ internal object CoreUnitContentReader {
     ): UnitDefinition {
         val reader = CoreUnitSectionReader(path, loaded, validatePath)
         val sections = reader.sections
-        val schema = CustomResourceReader.read(path, loaded)
+        val declared = CustomResourceReader.read(path, loaded)
+        val globals = ContentPackReadSession.current()?.structuredGlobals?.value.orEmpty()
+        // Prices, requirements, actions and weapons all resolve the same package symbols.
+        val schema = if (globals.isEmpty()) declared else
+            CustomUnitSchema(declared.local, globals + declared.global, declared.memory, declared.tags)
         reader.symbols = schema
         val visuals = AnimationDecalEffectReader(reader, schema).read()
         val cargo = TransportContent.cargo(reader)
@@ -543,7 +547,7 @@ internal object CoreUnitContentReader {
                 moveSpeed = if (reader.native && isBuilding) 0.0 else parsedMovement.movement.moveSpeed,
                 joinsGroup = reader.optionalBoolean("movement", "joinsGroupFormations", true),
                 ignoreMoves = reader.optionalBoolean("movement", "ignoreMoveOrders", false) || reader.native && isBuilding,
-                unselectable = isUnselectable && ContentPackReadSession.current()?.nativeMod == true,
+                unselectable = isUnselectable,
                 untargetable = reader.optionalBoolean("core", "isUnselectableAsTarget", false)),
             retainedUnconsumed = emptySet(),
             fogOfWarSightRange = sight,

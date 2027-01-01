@@ -21,6 +21,7 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
     val enabledCore: Map<String, UnitDefinition> = emptyMap(),
 ) : (Path) -> Unit {
     var nativeMod = false
+    var structuredGlobals: Lazy<Map<String, CustomResourceDefinition>>? = null
     val buildingTypes = mutableSetOf<String>()
     var currentDeclaration: Path? = null
 
@@ -51,7 +52,7 @@ internal class ContentPackReadSession(val root: Path, val inspection: PackInspec
 
     val sounds by lazy { NativeSounds(this) }
     val nativeParents = mutableSetOf<Path>()
-    val nativeIni by lazy { NativeIniPreprocessor(this) }
+    val nativeIni by lazy { LegacyRwModCompatibilityDelegate.preprocessor(this) }
     val productionCosts = mutableMapOf<String, Map<String, Double>>()
     val externalBuilds = mutableListOf<ReverseBuild>()
     val effective = mutableMapOf<Path, UnitSourceReader.EffectiveSections>()

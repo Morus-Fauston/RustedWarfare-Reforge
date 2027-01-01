@@ -167,6 +167,8 @@ internal class UnitSourceReader(
     }
 
     private fun isTopLevelDynamicObjectSection(section: String): Boolean =
+        (schema.dynamicActions && (section.startsWith("resource_") || section.startsWith("global_resource_")) &&
+            validName(section.substringAfter("resource_"))) ||
         (schema.dynamicActions && section.startsWith("hiddenAction_") && "hiddenAction_1" in fields && validName(section.substringAfter('_'))) ||
             (schema.dynamicLegs && section.startsWith("leg_") && "leg_1" in fields && validName(section.substringAfter('_'))) ||
             (schema.dynamicLegs && section.startsWith("arm_") && "arm_1" in fields && validName(section.substringAfter('_'))) ||

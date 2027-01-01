@@ -17,61 +17,13 @@ import org.hjson.ParseException
 
 /** Explicit entry discovery around the shared unit coordinator; no second unit parser. */
 internal object ContentPackReader {
-    private val manifestNames = listOf("pack.json", "pack.hjson", "mod-info.txt")
+    private val manifestNames = listOf("pack.json", "pack.hjson", LegacyRwModCompatibilityDelegate.MANIFEST)
     private val supportedPackFormats = setOf("rw-reforge.content-pack.v1", "rw-reforge.content-pack.v2")
     private val supportedUnitExtensions = setOf("ini", "json", "hjson")
-
-    private fun factoryProfileReader(expectedProfile: FactoryExitProfile): (Path, (Path) -> Unit) -> LoadedUnitContent =
-        { input, validate ->
-            FactoryContentReader.readWithSources(input, validate).also {
-                if (it.definition.production?.exitProfile != expectedProfile) {
-                    reject(ContentErrorCode.UNSUPPORTED_FEATURE, input, field = "format",
-                        reason = "Expected the finite factory profile $expectedProfile")
-                }
-            }
-        }
 
     private val capabilityReaders: Map<String, (Path, (Path) -> Unit) -> LoadedUnitContent> = mapOf(
         "unit" to CoreUnitContentReader::readWithSources,
         "v2" to CoreUnitContentReader::readWithSources,
-        "modular-spider" to ModularSpiderContentReader::readWithSources,
-        "nuclear-silo" to NuclearSiloContentReader::readWithSources,
-        "nautilus" to NautilusContentReader::readWithSources,
-        "scout-bot" to ScoutBotContentReader::readWithSources,
-        "mech-engineer" to MechEngineerContentReader::readWithSources,
-        "repair-bay" to RepairBayContentReader::readWithSources,
-        "mech-bunker" to BunkerContentReader::readWithSources,
-        "bomber" to BomberContentReader::readWithSources,
-        "aa-beam-gunship" to AaBeamContentReader::readWithSources,
-        "hovercraft" to HovercraftContentReader::readWithSources,
-        "dropship" to DropshipContentReader::readWithSources,
-        "amphibious-jet" to AmphibiousJetContentReader::readWithSources,
-        "submarine" to SubmarineContentReader::readWithSources,
-        "hover-tank" to CombatContentReader::readHoverTankWithSources,
-        "command-center" to CommandCenterContentReader::readWithSources,
-        "land-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_LAND),
-        "underwater-target" to UnderwaterTargetContentReader::readWithSources,
-        "battleship" to CombatContentReader::readBattleshipWithSources,
-        "water-combat" to CombatContentReader::readAuthorWaterWithSources,
-        "sea-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_SEA),
-        "air-combat" to CombatContentReader::readAirWithSources,
-        "static-combat" to CombatContentReader::readStaticWithSources,
-        "helicopter" to CombatContentReader::readHelicopterWithSources,
-        "air-factory" to factoryProfileReader(FactoryExitProfile.NATIVE_AIR),
-        "mech" to CombatContentReader::readMechWithSources,
-        "mech-flame" to MechFlameContentReader::readWithSources,
-        "mech-heavy" to CombatContentReader::readHeavyMechWithSources,
-        "mech-factory" to factoryProfileReader(FactoryExitProfile.CUSTOM_MECH),
-        "experimental-factory" to ExperimentalFactoryContentReader::readWithSources,
-        "builder" to BuilderContentReader::readWithSources,
-        "economic-building" to { input, validate -> EconomyContentReader.readWithSources(input, enableUpgrades = true, validatePath = validate) },
-        "author-economic-building" to AuthorEconomicContentReader::readWithSources,
-        "authored-role" to AuthoredRoleContentReader::readWithSources,
-        "ground-turret" to { input, validate -> TurretContentReader.readWithSources(input, enableUpgrades = true, enableConstruction = true, validatePath = validate) },
-        "point-defense" to { input, validate -> PointDefenseContentReader.readWithSources(input, enableConstruction = true, validatePath = validate) },
-        "constructor" to AuthorConstructionContentReader::readConstructorWithSources,
-        "factory" to AuthorConstructionContentReader::readBuildingWithSources,
-        "tank" to CombatContentReader::readDeclaredWithSources,
     )
 
     // Read explicit author manifests before native references, keeping the caller's merge order.
@@ -85,7 +37,7 @@ internal object ContentPackReader {
             val found = manifestNames.map(path::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
             if (found.size > 1) reject(ContentErrorCode.IDENTITY_CONFLICT,
                 path, field = "pack", reason = "Expected exactly one package manifest; found ${found.size}")
-            found.singleOrNull() ?: path.resolve("mod-info.txt")
+            found.singleOrNull() ?: path.resolve(LegacyRwModCompatibilityDelegate.MANIFEST)
         } else path
         if (manifest.fileName?.toString() !in manifestNames)
             reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "pack", reason = "Expected pack.json, pack.hjson or mod-info.txt")
@@ -115,7 +67,7 @@ internal object ContentPackReader {
             recordIdentity(contentSourceIdentity(file, bytes))
         }
         val text = if (implicit) "" else session.readUtf8(manifest).also { recordIdentity(it.identity) }.text
-        val native = if (manifest.fileName.toString() == "mod-info.txt") ModInfoReader(session) else null
+        val native = LegacyRwModCompatibilityDelegate.manifestReader(manifest, session)
         val parsed = native?.read(text.takeUnless { implicit }, ::recordIdentity) ?: try {
             if (manifest.fileName.toString().endsWith(".hjson")) JsonValue.readHjson(text) else JsonValue.readJSON(text)
         } catch (failure: ParseException) {
@@ -239,6 +191,10 @@ internal object ContentPackReader {
         val unitFieldOrigins = linkedMapOf<String, Map<Pair<String, String>, UnitSourceReader.Origin>>()
         // The default entry capability depends on the format version.
         if (format == null) throw ContentReadException(checkNotNull(inspection).errors.first())
+        // Resolve forward references once per structured package, without enabling native INI semantics.
+        if (isV2Pack && native == null) session.structuredGlobals = lazy {
+            structuredGlobals(entries, session, ::packagePath)
+        }
         for ((index, entry) in entries.asArray().withIndex()) {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
             var candidate: Path? = null
@@ -247,7 +203,7 @@ internal object ContentPackReader {
                 val spec = objectFields(entry, setOf("type", "file"), manifest, field, inspection)
                 val reader = inspect {
                     val capability = if (isV2Pack && spec.get("type") == null) "unit" else string(spec.get("type"), "$field.type")
-                    capabilityReaders[capability]
+                    capabilityReaders[capability] ?: LegacyRwModCompatibilityDelegate.readers[capability]
                         ?: reject(ContentErrorCode.UNSUPPORTED_FEATURE, manifest, field = "$field.type",
                             reason = "Expected an implemented unit capability")
                 }
@@ -327,6 +283,29 @@ internal object ContentPackReader {
             }
         }
         return loaded
+    }
+
+    private fun structuredGlobals(
+        entries: JsonValue,
+        session: ContentPackReadSession,
+        packagePath: (String, String) -> Path,
+    ): Map<String, CustomResourceDefinition> {
+        val declarations = linkedMapOf<String, CustomResourceDefinition>()
+        for ((index, value) in entries.asArray().withIndex()) {
+            if (Thread.currentThread().isInterrupted) throw CancellationException("Package validation cancelled")
+            val spec = value.takeIf { it.isObject }?.asObject() ?: continue
+            val type = spec.get("type")
+            if (type != null && (!type.isString || type.asString() !in capabilityReaders)) continue
+            val name = spec.get("file")?.takeIf { it.isString }?.asString() ?: continue
+            if (!name.endsWith(".json", true) && !name.endsWith(".hjson", true)) continue
+            val path = packagePath(name, "units[$index].file")
+            val preview = CoreUnitContentReader.preview(path, session)
+            for ((key, def) in CustomResourceReader.read(path, preview).global) {
+                if (declarations.putIfAbsent(key, def)?.let { it != def } == true)
+                    reject(ContentErrorCode.IDENTITY_CONFLICT, path, "global_resource_$key", reason = "Conflicting global_resource_$key")
+            }
+        }
+        return declarations
     }
 
     private fun unitEntries(metadata: JsonObject, manifest: Path, known: Boolean, isV2Pack: Boolean): JsonValue {

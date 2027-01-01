@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 
 import com.rustedwarfare.reforge.client.*
 /**
@@ -8,7 +9,7 @@ import com.rustedwarfare.reforge.client.*
  * Points to built-in `"reforge:core"` (`reforge-core`, 112 standard skirmish identities / 115 declarations).
  */
 object DefaultBaseContentPack {
-    const val ID: String = "reforge:core"
+    const val ID: String = CoreModCatalog.CORE_PACK_ID
     const val DISPLAY_FALLBACK_NAME: String = "Rusted Warfare Reforge Core"
     const val SANDBOX_PACKAGE_RELATIVE_PATH: String = "reforge-core"
     const val LEGACY_ANDROID_ASSET_SUBPATH: String = "sandbox-inputs/P002-知识沙盒输入"

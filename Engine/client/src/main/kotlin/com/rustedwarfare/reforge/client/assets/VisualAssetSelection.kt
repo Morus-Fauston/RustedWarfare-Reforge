@@ -1,11 +1,12 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 import java.nio.file.Path
 import java.util.Collections
 import com.rustedwarfare.reforge.client.*
 
 /** Legacy source/CLI names map to one explicit built-in resource-pack identity. */
 enum class VisualAssetSource(val value: String, val resourcePackId: String) {
-    PLACEHOLDER("placeholder", "reforge:base"),
+    PLACEHOLDER("placeholder", CoreModCatalog.BASE_RESOURCE_PACK_ID),
     ORIGINAL("original", "reforge:original-android-1.15-176"),
 }
 
@@ -40,6 +41,7 @@ class VisualAssetSelection(
 
     val source: VisualAssetSource get() = packs.source
     val resourcePackId: String get() = source.resourcePackId
+    val usesOriginalAssets: Boolean get() = source == OriginalGameAssetBridge.source
 
     fun optionsFor(packId: String): Map<String, String> = packOptions[packId].orEmpty()
 

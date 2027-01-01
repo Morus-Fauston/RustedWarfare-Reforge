@@ -869,6 +869,6 @@ internal class MatchRuleEngine(private val stepRuntime: StepRuntimeAccess) {
         }
 
         internal fun isStandardSurvivalDefinition(def: UnitDefinition): Boolean =
-            def.production != null || def.builder != null || def.id.equals("commandCenter", ignoreCase = true)
+            def.production != null || def.builder != null || def.isCommandBase
     }
 }

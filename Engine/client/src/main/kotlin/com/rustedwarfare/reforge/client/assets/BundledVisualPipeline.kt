@@ -1,4 +1,7 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.core.content.ContentLoader
+import com.rustedwarfare.reforge.core.content.ContentResult
+import com.rustedwarfare.reforge.core.content.LoadedContentSet
 import com.badlogic.gdx.utils.JsonReader
 import com.badlogic.gdx.utils.JsonValue
 import java.nio.file.Path
@@ -131,7 +134,7 @@ object BundledVisualPipeline {
         validate: () -> Unit = {},
     ): PreparedVisualAssets {
         val units = buildUnitImagesFromBindings(
-            unitBindingsNode = manifest.rawJson.get("unitBindings"),
+            unitBindingsNode = manifest.rawJson.get("unitBindings") ?: JsonValue(JsonValue.ValueType.`object`),
             outputsById = outputsById,
             framesByBodyId = { bodyId -> manifest.filesById.getValue(bodyId).frames },
         )
@@ -212,14 +215,34 @@ object BundledVisualPipeline {
         return units
     }
 
-    /** Shared PC/Android base + content-pack visual layer composition (eliminates duplicated composition code). */
+    private fun defaultSet(): LoadedContentSet = when (val loaded = ContentLoader.loadBuiltInCoreContentSet()) {
+        is ContentResult.Success -> loaded.value
+        is ContentResult.Failure -> error(loaded.error.describe())
+    }
+
+    /** Bundled sprites fill missing placeholder entries. Explicitly selected content still wins. */
+    private fun fillBindings(placeholder: PreparedVisualAssets, content: LoadedContentSet): PreparedVisualAssets {
+        val missing = content.units.filterKeys { it !in placeholder.units }
+        if (missing.isEmpty()) return placeholder
+        val images = missing.mapValues { (_, def) -> def.imageBindings().visualImages() }
+        val digest = sha256Hex(content.sources.joinToString { it.sha256 }.toByteArray())
+        return PreparedVisualAssets(placeholder.selection, placeholder.profileId, "${placeholder.identity}/base:$digest",
+            images + placeholder.units, placeholder.terrain, {
+                placeholder.verify()
+                val stable = content.verifyStable()
+                if (stable is ContentResult.Failure) error(stable.error.describe())
+            }, placeholder.sharedEffects)
+    }
+
     fun composeBaseLayer(
         placeholderBase: PreparedVisualAssets,
         checkedContent: ContentPackChoice?,
         metadata: ResourcePackMetadata = BuiltInResourcePacks.forSource(VisualAssetSource.PLACEHOLDER),
+        defaultContent: LoadedContentSet = defaultSet(),
     ): ComposedBaseVisuals {
-        val base = checkedContent?.let { contentPackVisuals(placeholderBase, it) } ?: placeholderBase
-        val builtinImages = ResourceImagePreparation.baseLayer(placeholderBase, metadata)
+        val bundled = fillBindings(placeholderBase, defaultContent)
+        val base = checkedContent?.let { contentPackVisuals(bundled, it) } ?: bundled
+        val builtinImages = ResourceImagePreparation.baseLayer(bundled, metadata)
         val baseImages = if (checkedContent == null) {
             builtinImages
         } else {

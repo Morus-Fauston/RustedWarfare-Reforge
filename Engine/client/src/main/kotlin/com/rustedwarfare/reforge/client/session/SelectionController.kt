@@ -444,7 +444,7 @@ internal class SelectionController(
         }
         if (ownAlive.isEmpty()) return null
         ownAlive.firstOrNull {
-            it.typeId == "commandCenter" || it.typeId.contains("commandCenter", ignoreCase = true)
+            host.scenario.unitDefinitions[it.typeId]?.isCommandBase == true
         }?.let { return it.position }
         ownAlive.firstOrNull {
             host.scenario.unitDefinitions[it.typeId]?.production != null && host.isBuilding(it.typeId)

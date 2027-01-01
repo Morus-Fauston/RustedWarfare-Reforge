@@ -235,6 +235,7 @@
       "com.rustedwarfare.reforge.client.ShieldResourceBindingTest": 0.216,
       "com.rustedwarfare.reforge.client.SkirmishMapCatalogUiTest": 1.466,
       "com.rustedwarfare.reforge.client.SoundPlaybackTest": 0.157,
+      "com.rustedwarfare.reforge.client.StandalonePackTest": 1.769,
       "com.rustedwarfare.reforge.client.SubmarineDepthInputTest": 0.124,
       "com.rustedwarfare.reforge.client.SubmarineEvidenceTest": 0.122,
       "com.rustedwarfare.reforge.client.SubmarinePairedSceneTest": 0.63,

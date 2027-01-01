@@ -24,7 +24,7 @@ internal object MapPackageReader {
     private const val MAX_PREVIEW_BYTES: Long = 4L * 1024 * 1024
     private const val MAX_PREVIEW_EDGE: Int = 1024
     private const val MAX_PRIVATE_PNG_BYTES: Long = 16L * 1024 * 1024
-    private const val BUILTIN_TILESET_PREFIX: String = "reforge:base/"
+    private const val BUILTIN_TILESET_PREFIX: String = "${CoreModCatalog.BASE_RESOURCE_PACK_ID}/"
 
     private val allowedManifestKeys = setOf(
         "formatVersion", "id", "title", "dependencies", "defaultWorld",

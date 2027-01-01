@@ -469,9 +469,9 @@ internal class ActionCatalogue(
             }
         val canMaintainFlag = ownPrimary != null && ownPrimary.buildGates["reclaim"]?.visible != false &&
             ownPrimary.buildGates["reclaim"]?.locked == null && definitions.getValue(ownPrimary.typeId).let { definition ->
-            definition.maintenance != null && definition.authoredMaintenance?.canReclaim != false ||
-                maintenance && ownPrimary.typeId == "builder" && definition.builder != null
-        }
+                if (definition.maintenance == null) maintenance && definition.builder != null
+                else definition.authoredMaintenance?.canReclaim != false
+            }
         val repairRangeVal = if (nativeMaintenance && primaryWorkers.isNotEmpty()) {
             primaryWorkers.minOf { definitions.getValue(it.typeId).builder?.range?.toDouble() ?: 230.0 }
         } else null

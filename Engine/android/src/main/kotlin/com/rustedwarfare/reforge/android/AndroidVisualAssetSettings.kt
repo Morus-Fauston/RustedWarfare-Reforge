@@ -34,10 +34,23 @@ class AndroidVisualAssetSettings(
     private val userSettingsStore: UserSettingsStore,
     private val cacheRoot: Path,
     private val bundledOriginalVisualsRoot: Path? = null,
+    private val defaultPackRoot: Path? = null,
+    override val originalGameAssetsEnabled: Boolean = true,
 ) : VisualAssetSettings {
 
+    // Android stages its default pack as ordinary files. APK resources do not expose a JVM ZIP filesystem.
+    private val installedDefault by lazy {
+        defaultPackRoot?.takeIf { Files.isRegularFile(it.resolve("pack.json")) }?.let { root ->
+            when (val result = com.rustedwarfare.reforge.core.content.ContentLoader.loadContentPacks(listOf(root))) {
+                is com.rustedwarfare.reforge.core.content.ContentResult.Success -> result.value
+                is com.rustedwarfare.reforge.core.content.ContentResult.Failure -> error(result.error.describe())
+            }
+        }
+    }
+
+
     private val hasBundledOriginal: Boolean
-        get() = bundledOriginalVisualsRoot != null &&
+        get() = originalGameAssetsEnabled && bundledOriginalVisualsRoot != null &&
             Files.isRegularFile(bundledOriginalVisualsRoot.resolve("manifest.json"))
 
     override val availableResourcePacks: List<ResourcePackMetadata> =
@@ -95,13 +108,15 @@ class AndroidVisualAssetSettings(
         preparationStatus = "Preparing built-in visuals and audio..."
         try {
             val checked = content?.revalidate()
-            val useOriginal = hasBundledOriginal && selection.source == VisualAssetSource.ORIGINAL
+            val useOriginal = hasBundledOriginal && selection.usesOriginalAssets
             val normalizedSelection = selection.copy(
                 source = if (useOriginal) VisualAssetSource.ORIGINAL else VisualAssetSource.PLACEHOLDER,
                 originalDirectory = bundledOriginalVisualsRoot?.takeIf { hasBundledOriginal },
             )
             val placeholderBase = buildPlaceholderVisuals(normalizedSelection.copy(source = VisualAssetSource.PLACEHOLDER))
-            val composedBase = BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
+            val composedBase = installedDefault?.let {
+                BundledVisualPipeline.composeBaseLayer(placeholderBase, checked, defaultContent = it)
+            } ?: BundledVisualPipeline.composeBaseLayer(placeholderBase, checked)
             val bundledOriginal = if (useOriginal) {
                 buildBundledOriginalVisuals(normalizedSelection, requireNotNull(bundledOriginalVisualsRoot))
             } else {
@@ -118,7 +133,7 @@ class AndroidVisualAssetSettings(
                 emptyList()
             }
             val baseSounds = cachedBaseSounds
-            val users = normalizedSelection.packs.enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId }.map { id ->
+            val users = normalizedSelection.packs.enabledUserPacks.map { id ->
                 val expected = normalizedSelection.packs.catalog.single { it.id == id }
                 val pack = checkImagePack(expected.manifest)
                 require(pack.catalogEntry == expected)

@@ -449,7 +449,7 @@ class SandboxSession internal constructor(
     }
     fun friendlyGuardTargetAt(position: Position): String? = selectionController.friendlyGuardTargetAt(position)
     override fun isEmptyAttachmentModule(typeId: String): Boolean = scenario.unitDefinitions[typeId]?.attachmentModule?.empty == true
-    val hasEconomicConstruction: Boolean get() = scenario.unitDefinitions.containsKey("extractorT1")
+    val hasEconomicConstruction: Boolean = this.scenario.unitDefinitions.values.any { it.isEconomicBuilding }
     val selectedUnitInfo: String? get() = actionMenu.selectedUnitInfo
     override fun nominalIncome(typeId: String): Float? = actionCatalogue.nominalIncome(typeId)
     val totalNominalIncome: Float get() = actionMenu.totalNominalIncome

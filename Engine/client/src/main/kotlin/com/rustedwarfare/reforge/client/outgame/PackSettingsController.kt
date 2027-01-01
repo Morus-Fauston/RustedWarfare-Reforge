@@ -118,15 +118,12 @@ internal class PackSettingsController(
         if (packState.poll() || !packState.busy) onContentPackPanelChanged(evidence)
     }
 
+    private val originalBridge = visualState?.originalBridge ?: OriginalGameAssetBridge.forBackend(visualSettings)
+
     fun currentOriginalDirectory(): Path? {
+        if (!originalBridge.enabled) return null
         val explicit = visualState?.selection?.originalDirectory ?: visualSettings?.initialSelection?.originalDirectory
-        if (explicit != null && Files.isDirectory(explicit)) {
-            return explicit
-        }
-        if (Gdx.app != null && userSettingsStore != null) {
-            discoveredSteamOriginalDir?.let { return it }
-        }
-        return explicit
+        return originalBridge.directory(explicit, Gdx.app != null && userSettingsStore != null)
     }
 
     fun currentUserMapsDirectory(): Path? =
@@ -161,7 +158,7 @@ internal class PackSettingsController(
         val sessionEnabled = visualState?.selection?.packs?.enabled.orEmpty().filter {
             it != UserSettings.BASE_RESOURCE_PACK_ID && !it.startsWith("ui-theme:")
         }
-        val mergedUserEnabled = (nonBaseSavedEnabled + sessionEnabled).distinct()
+        val mergedUserEnabled = (nonBaseSavedEnabled + sessionEnabled).distinct().filter(originalBridge::allows)
 
         fun formatOptionsSummary(packId: String, options: List<ResourcePackOption>): String? {
             if (options.isEmpty()) return null
@@ -178,7 +175,7 @@ internal class PackSettingsController(
             val packOpts = meta?.options.orEmpty()
             val title = if (meta != null) {
                 LocalizedMetadata.resourcePackName(meta, lang)
-            } else if (id == VisualAssetSource.ORIGINAL.resourcePackId) {
+            } else if (id == OriginalGameAssetBridge.id) {
                 if (lang == UiLanguage.ZH) "本地原版表现资源包" else "Local Original Visual & Sound Pack"
             } else {
                 id
@@ -189,7 +186,7 @@ internal class PackSettingsController(
             result += DualColumnPackEntry(
                 id = id, title = title, subtitle = sub, enabled = true, lockedBottom = false,
                 canReorder = true, canDisable = true, canEnable = row?.canEnable ?: true,
-                badgeStyle = if (id == VisualAssetSource.ORIGINAL.resourcePackId) PackIconBadgeStyle.ORIGINAL_RESOURCE else PackIconBadgeStyle.CUSTOM_RESOURCE,
+                badgeStyle = if (id == OriginalGameAssetBridge.id) PackIconBadgeStyle.ORIGINAL_RESOURCE else PackIconBadgeStyle.CUSTOM_RESOURCE,
                 customIconPath = row?.icon?.path, errorText = row?.error, options = packOpts,
             )
         }
@@ -210,7 +207,7 @@ internal class PackSettingsController(
         for (row in sessionRowsById.values) {
             if (row.id != UserSettings.BASE_RESOURCE_PACK_ID && row.id !in mergedUserEnabled) {
                 val meta = row.metadata
-                val isOrigRow = row.id == VisualAssetSource.ORIGINAL.resourcePackId
+                val isOrigRow = row.id == OriginalGameAssetBridge.id
                 val title = if (meta != null) {
                     LocalizedMetadata.resourcePackName(meta, lang)
                 } else if (isOrigRow) {
@@ -337,9 +334,9 @@ internal class PackSettingsController(
         }
         val origDir = currentOriginalDirectory()
         vs.ensureOriginalDirectoryIfMissing(origDir)
-        val origPackId = VisualAssetSource.ORIGINAL.resourcePackId
+        val origPackId = OriginalGameAssetBridge.id
         val store = effectiveSettingsStoreProvider()
-        val savedWantsOriginal = origPackId in store.effective.enabledResourcePacks
+        val savedWantsOriginal = originalBridge.enabled && origPackId in store.effective.enabledResourcePacks
         val sessionHasOriginal = origPackId in vs.selection.packs.enabled
         if (!savedWantsOriginal || sessionHasOriginal) {
             pendingStartupPackReconcile = false
@@ -687,47 +684,6 @@ internal class PackSettingsController(
     ).firstOrNull { Files.isRegularFile(it.resolve("pack.json")) }?.toAbsolutePath()?.normalize()
 
     companion object {
-        private val discoveredSteamOriginalDir: Path? by lazy {
-            discoverLocalSteamRustedWarfareDir()
-        }
-
-        internal fun discoverLocalSteamRustedWarfareDir(): Path? {
-            System.getProperty("reforge.original.dir")?.trim()?.takeIf { it.isNotEmpty() }?.let { prop ->
-                val p = runCatching { Paths.get(prop).toAbsolutePath().normalize() }.getOrNull()
-                if (p != null && Files.isDirectory(p.resolve("assets/maps/skirmish"))) return p
-            }
-            val candidateRoots = LinkedHashSet<Path>()
-            for (envName in listOf("ProgramFiles(x86)", "ProgramFiles")) {
-                System.getenv(envName)?.let { base ->
-                    runCatching { Paths.get(base, "Steam") }.getOrNull()?.let { candidateRoots.add(it) }
-                }
-            }
-            for (drive in java.io.File.listRoots().orEmpty()) {
-                val dPath = runCatching { drive.toPath() }.getOrNull() ?: continue
-                for (sub in listOf("SteamLibrary", "Steam", "Program Files/Steam", "Program Files (x86)/Steam", "Games/Steam")) {
-                    runCatching { dPath.resolve(sub) }.getOrNull()?.let { candidateRoots.add(it) }
-                }
-            }
-            val libraryDirs = LinkedHashSet<Path>()
-            val vdfPathRegex = Regex(""""path"\s+"([^"]+)"""")
-            for (steamRoot in candidateRoots) {
-                libraryDirs.add(steamRoot)
-                val vdf = steamRoot.resolve("steamapps/libraryfolders.vdf")
-                if (Files.isRegularFile(vdf)) {
-                    val text = runCatching { readUtf8Text(vdf) }.getOrNull().orEmpty()
-                    for (m in vdfPathRegex.findAll(text)) {
-                        val rawLib = m.groupValues[1].replace("\\\\", "\\")
-                        runCatching { Paths.get(rawLib).toAbsolutePath().normalize() }.getOrNull()?.let { libraryDirs.add(it) }
-                    }
-                }
-            }
-            for (lib in libraryDirs) {
-                val rw = lib.resolve("steamapps/common/Rusted Warfare")
-                if (Files.isDirectory(rw.resolve("assets/maps/skirmish"))) {
-                    return rw
-                }
-            }
-            return null
-        }
+        internal fun discoverLocalSteamRustedWarfareDir() = OriginalGameAssetBridge.discoverLocalSteamRustedWarfareDir()
     }
 }

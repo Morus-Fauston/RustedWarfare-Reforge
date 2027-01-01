@@ -623,8 +623,8 @@ internal class InGameMatchRenderPipeline(private val screen: InGameMatchScreen) 
             val scX = worldToScreenMap.getValue("scaleX")
             val scY = worldToScreenMap.getValue("scaleY")
             val aliveP1 = current.observation.units.filter { it.alive && it.ownerPlayerId == current.localPlayerId }
-            val buildingsAndBuilders = aliveP1.filter { current.isBuilding(it.typeId) || it.typeId == "builder" }
-            val mobiles = aliveP1.filter { !current.isBuilding(it.typeId) && it.typeId != "builder" }
+            val buildingsAndBuilders = aliveP1.filter { current.isBuilding(it.typeId) || current.scenario.unitDefinitions[it.typeId]?.builder != null }
+            val mobiles = aliveP1.filter { !current.isBuilding(it.typeId) && current.scenario.unitDefinitions[it.typeId]?.builder == null }
             (buildingsAndBuilders.take(12) + mobiles.take(16)).distinctBy { it.unitId }.map { u ->
                 val sx = kotlin.math.round(ox + u.position.x * scX).toInt().coerceIn(0, (w - 1).coerceAtLeast(0))
                 val sy = kotlin.math.round(oy + u.position.y * scY).toInt().coerceIn(0, (h - 1).coerceAtLeast(0))

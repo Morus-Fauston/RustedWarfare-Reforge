@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 import com.rustedwarfare.reforge.core.content.ContentSourceIdentity
 import org.hjson.JsonValue
 import java.nio.ByteBuffer
@@ -53,7 +54,7 @@ internal object LocalizedMetadata {
     )
 
     private val builtInContentPackTexts: Map<String, PackTextOverride> = mapOf(
-        "reforge:core" to PackTextOverride(
+        CoreModCatalog.CORE_PACK_ID to PackTextOverride(
             zhName = "核心基础内容包",
             enName = "Reforge Core Content Pack",
             zhDescription = "112 单位内置基础玩法包 · 底层必选",

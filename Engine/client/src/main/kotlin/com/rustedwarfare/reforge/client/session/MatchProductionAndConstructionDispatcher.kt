@@ -266,7 +266,7 @@ internal class MatchProductionAndConstructionDispatcher(
 
     fun hasSelectedMaintainer(): Boolean = hasSelectedNativeMaintainer() ||
         host.isOpen && host.scenario.maintenanceContract != null && host.observation.units.any { unit ->
-            unit.unitId in host.selectedIds && host.isControllable(unit) && unit.typeId == "builder" &&
+            unit.unitId in host.selectedIds && host.isControllable(unit) &&
                 host.scenario.unitDefinitions.getValue(unit.typeId).builder != null
         }
 
@@ -618,7 +618,7 @@ internal class MatchProductionAndConstructionDispatcher(
         val targetType = host.scenario.unitDefinitions.getValue(target.typeId)
         val stockBuilding = host.scenario.maintenanceContract?.basePrices?.containsKey(target.typeId) == true
         if (workerType.maintenance == null) {
-            return worker.typeId == "builder" && workerType.builder != null && target.ownerPlayerId == host.localPlayerId &&
+            return workerType.builder != null && target.ownerPlayerId == host.localPlayerId &&
                 targetType.building != null && stockBuilding
         }
         val authored = workerType.authoredMaintenance

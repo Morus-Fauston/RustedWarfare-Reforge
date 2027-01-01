@@ -19,20 +19,21 @@ class ResourcePackSelection(catalog: List<CatalogEntry> = emptyList(), enabled: 
 
     val catalog: List<CatalogEntry> = Collections.unmodifiableList(ArrayList(catalog))
     val enabled: List<String> = Collections.unmodifiableList(ArrayList(enabled))
-    val source: VisualAssetSource get() = if (VisualAssetSource.ORIGINAL.resourcePackId in enabled)
-        VisualAssetSource.ORIGINAL else VisualAssetSource.PLACEHOLDER
+    val enabledUserPacks: List<String> get() = enabled.filterNot { it == OriginalGameAssetBridge.id }
+    val source: VisualAssetSource get() = if (OriginalGameAssetBridge.id in enabled)
+        OriginalGameAssetBridge.source else VisualAssetSource.PLACEHOLDER
 
     init {
         require(this.catalog.map { it.id }.distinct().size == this.catalog.size) { "Duplicate catalog pack ID" }
         require(this.catalog.map { it.manifest }.distinct().size == this.catalog.size) { "Duplicate catalog metadata path" }
         require(this.enabled.distinct().size == this.enabled.size) { "Duplicate enabled resource pack ID" }
-        val known = this.catalog.map { it.id }.toSet() + VisualAssetSource.ORIGINAL.resourcePackId
+        val known = this.catalog.map { it.id }.toSet() + OriginalGameAssetBridge.id
         require(this.enabled.all { it in known }) { "Unknown enabled resource pack ID (base is implicit)" }
     }
 
     fun withSource(value: VisualAssetSource): ResourcePackSelection = if (source == value) this else
-        ResourcePackSelection(catalog, if (value == VisualAssetSource.ORIGINAL) enabled + value.resourcePackId
-            else enabled.filterNot { it == VisualAssetSource.ORIGINAL.resourcePackId })
+        ResourcePackSelection(catalog, if (value == OriginalGameAssetBridge.source) enabled + value.resourcePackId
+            else enabled.filterNot { it == OriginalGameAssetBridge.id })
 
     override fun equals(other: Any?) = other is ResourcePackSelection && catalog == other.catalog && enabled == other.enabled
     override fun hashCode() = 31 * catalog.hashCode() + enabled.hashCode()

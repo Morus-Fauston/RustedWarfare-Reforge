@@ -102,16 +102,16 @@ internal object TmxSkirmishScenarioBuilder {
     )
 
     fun buildDefaultMaintenanceContract(definitions: Map<String, UnitDefinition>): MaintenanceContract? {
-        if (definitions["builder"]?.builder == null) return null
+        if (definitions.values.none { it.builder != null }) return null
         val required = MaintenanceContract.requiredBuildingTypeIds(definitions)
         if (required.isEmpty()) return null
         val prices = required.associateWith { id ->
             val def = definitions.getValue(id)
-            def.nuclearSilo?.kind?.constructionPrice
-                ?: standardBuildingMaintenancePrices[id]
-                ?: def.siteConstruction?.price
-                ?: def.construction?.price
+            // Upgrade forms declare the full cumulative construction cost, not the last upgrade delta.
+            def.siteConstruction?.price
                 ?: def.build?.price
+                ?: def.nuclearSilo?.kind?.constructionPrice
+                ?: standardBuildingMaintenancePrices[id]
                 ?: 500L
         }
         return MaintenanceContract(prices)
@@ -449,8 +449,7 @@ internal object TmxSkirmishScenarioBuilder {
                     spawns.add(UnitSpawn("map-u${nextIndex++}", ownerId, resolvedType, position, orientations[declared] ?: 0.0))
                 } else if (ownerId in activeSeatsByPlayerId) {
                     val resolvedType = resolveUnitTypeId(declared.unitType, definitions)
-                    val isCommandCenter = resolvedType?.equals("commandCenter", ignoreCase = true) == true ||
-                        declared.unitType.trim().equals("commandCenter", ignoreCase = true)
+                    val isCommandCenter = resolvedType?.let { definitions[it]?.isCommandBase } == true
                     if (isCommandCenter || ownerId !in declaredAnchorsByPlayer) {
                         declaredAnchorsByPlayer[ownerId] = Position(declared.worldX, declared.worldY)
                     }
@@ -623,7 +622,7 @@ internal object TmxSkirmishScenarioBuilder {
         selectedType: String? = null,
         nextId: () -> String,
     ) {
-        val primaryType = selectedType ?: definitions["commandCenter"]?.id ?: definitions.values.firstOrNull { it.building != null }?.id ?: definitions.keys.firstOrNull() ?: return
+        val primaryType = selectedType ?: definitions.values.firstOrNull { it.isCommandBase }?.id ?: definitions.values.firstOrNull { it.building != null }?.id ?: definitions.keys.firstOrNull() ?: return
         val primaryDef = definitions.getValue(primaryType)
         val basePos = findValidSpawnPosition(map, primaryDef, anchor, occupied, maxRadiusTiles = maxOf(map.widthTiles, map.heightTiles))
             ?: if (selectedType == null) return else error("Cannot place starting unit $selectedType for $ownerId")
@@ -634,7 +633,9 @@ internal object TmxSkirmishScenarioBuilder {
         out.add(UnitSpawn(nextId(), ownerId, primaryType, basePos, 0.0))
 
         if (includeBuilder) {
-            val builderDef = definitions["builder"] ?: definitions.values.firstOrNull { it.builder != null && it.building == null }
+            fun mobileWorker(def: UnitDefinition) = def.builder != null && def.building == null
+            val builderDef = primaryDef.production?.unitTypeIds?.firstNotNullOfOrNull { definitions[it]?.takeIf(::mobileWorker) }
+                ?: definitions.values.firstOrNull(::mobileWorker)
             if (builderDef != null) {
                 val builderPos = findValidSpawnPosition(
                     map, builderDef, Position(basePos.x + map.tileWidth * 3.0, basePos.y), occupied, maxRadiusTiles = 10,

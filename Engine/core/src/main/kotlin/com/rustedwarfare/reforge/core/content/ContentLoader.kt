@@ -43,7 +43,7 @@ object ContentLoader {
                 ContentError(
                     ContentErrorCode.BAD_REFERENCE,
                     CoreModCatalog.CORE_PACK_RESOURCE_PATH,
-                    reason = "Missing built-in reforge:core pack resource",
+                    reason = "Missing built-in ${CoreModCatalog.CORE_PACK_ID} pack resource",
                 ),
             )
         return loadBuiltInCorePackFromUri(url.toURI())
@@ -149,7 +149,7 @@ object ContentLoader {
                 ContentError(
                     ContentErrorCode.BAD_REFERENCE,
                     CoreModCatalog.CORE_PACK_RESOURCE_PATH,
-                    reason = failure.message ?: "Cannot stage built-in reforge:core pack",
+                    reason = failure.message ?: "Cannot stage built-in ${CoreModCatalog.CORE_PACK_ID} pack",
                 ),
             )
         } finally {
@@ -267,45 +267,8 @@ object ContentLoader {
      */
     fun loadLegacyUnitWithSources(capability: String, path: Path): ContentResult<LoadedUnitContent> =
         load(path) { absolute ->
-            when (capability) {
-                "unit", "v2" -> CoreUnitContentReader.readWithSources(absolute)
-                "combat" -> CombatContentReader.readWithSources(absolute)
-                "declared-tank", "tank" -> CombatContentReader.readDeclaredWithSources(absolute)
-                "mech" -> CombatContentReader.readMechWithSources(absolute)
-                "mech-heavy" -> CombatContentReader.readHeavyMechWithSources(absolute)
-                "helicopter" -> CombatContentReader.readHelicopterWithSources(absolute)
-                "hover-tank" -> CombatContentReader.readHoverTankWithSources(absolute)
-                "battleship" -> CombatContentReader.readBattleshipWithSources(absolute)
-                "water-combat" -> CombatContentReader.readAuthorWaterWithSources(absolute)
-                "submarine" -> SubmarineContentReader.readWithSources(absolute) {}
-                "amphibious-jet" -> AmphibiousJetContentReader.readWithSources(absolute) {}
-                "hovercraft" -> HovercraftContentReader.readWithSources(absolute) {}
-                "dropship" -> DropshipContentReader.readWithSources(absolute) {}
-                "bomber" -> BomberContentReader.readWithSources(absolute) {}
-                "aa-beam-gunship" -> AaBeamContentReader.readWithSources(absolute) {}
-                "mech-bunker" -> BunkerContentReader.readWithSources(absolute) {}
-                "mech-engineer" -> MechEngineerContentReader.readWithSources(absolute) {}
-                "nautilus" -> NautilusContentReader.readWithSources(absolute) {}
-                "scout-bot" -> ScoutBotContentReader.readWithSources(absolute) {}
-                "nuclear-silo" -> NuclearSiloContentReader.readWithSources(absolute)
-                "constructor" -> AuthorConstructionContentReader.readConstructorWithSources(absolute)
-                "author-factory", "author-producer", "author-upgrading-producer", "author-building" ->
-                    AuthorConstructionContentReader.readBuildingWithSources(absolute)
-                "underwater-target" -> UnderwaterTargetContentReader.readWithSources(absolute) {}
-                "factory" -> FactoryContentReader.readWithSources(absolute)
-                "builder" -> BuilderContentReader.readWithSources(absolute)
-                "repair-bay" -> RepairBayContentReader.readWithSources(absolute)
-                "command-center" -> CommandCenterContentReader.readWithSources(absolute)
-                "turret" -> TurretContentReader.readWithSources(absolute, enableUpgrades = false, enableConstruction = false)
-                "turret-upgrades" -> TurretContentReader.readWithSources(absolute, enableUpgrades = true, enableConstruction = false)
-                "turret-construction-only" -> TurretContentReader.readWithSources(absolute, enableUpgrades = false, enableConstruction = true)
-                "turret-construction" -> TurretContentReader.readWithSources(absolute, enableUpgrades = true, enableConstruction = true)
-                "point-defense" -> PointDefenseContentReader.readWithSources(absolute, enableConstruction = false)
-                "point-defense-construction" -> PointDefenseContentReader.readWithSources(absolute, enableConstruction = true)
-                "economy" -> EconomyContentReader.readWithSources(absolute, enableUpgrades = false)
-                "economy-upgrades" -> EconomyContentReader.readWithSources(absolute, enableUpgrades = true)
-                else -> IniReader.readWithSources(absolute)
-            }
+            if (capability == "unit" || capability == "v2") CoreUnitContentReader.readWithSources(absolute)
+            else LegacyRwModCompatibilityDelegate.readSingle(capability, absolute)
         }
 
     private fun <T> load(path: Path, read: (Path) -> T): ContentResult<T> {

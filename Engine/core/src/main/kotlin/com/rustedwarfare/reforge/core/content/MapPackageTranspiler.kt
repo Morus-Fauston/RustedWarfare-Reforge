@@ -25,7 +25,7 @@ enum class MapPackageOutputFormat {
 data class MapTranspileOptions(
     val packageId: String? = null,
     val title: String? = null,
-    val dependencies: List<String> = listOf("reforge:core"),
+    val dependencies: List<String> = listOf(CoreModCatalog.CORE_PACK_ID),
     val worldId: String = "main",
     val tilesetFallbackRoots: List<Path> = emptyList(),
     val previewPngPath: Path? = null,
@@ -136,7 +136,7 @@ object MapPackageTranspiler {
                 files[rel] = checkNotNull(ts.embeddedImageBytes())
                 rel
             } else if (isBuiltIn) {
-                "reforge:base/${imgFileName.lowercase(Locale.ROOT)}"
+                "${CoreModCatalog.BASE_RESOURCE_PACK_ID}/${imgFileName.lowercase(Locale.ROOT)}"
             } else {
                 val absImg = ts.imagePath.toAbsolutePath().normalize()
                 usedAssetNames.getOrPut(absImg) {

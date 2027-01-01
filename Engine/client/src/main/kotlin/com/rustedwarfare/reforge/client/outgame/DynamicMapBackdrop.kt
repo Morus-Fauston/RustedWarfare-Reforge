@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.outgame
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
@@ -244,6 +245,8 @@ internal object OutGameMapCatalog {
     @Volatile
     var defaultUserMapsDirectory: Path? = null
 
+    private val defaultCommands = setOf(CoreModCatalog.LEGACY_COMMAND_BASE_ID.lowercase())
+    @Volatile private var commandTypes = defaultCommands
     @Volatile private var modMaps = emptyList<Pair<String, Path>>()
 
     fun mountContent(content: com.rustedwarfare.reforge.core.content.LoadedContentSet?) {
@@ -252,7 +255,13 @@ internal object OutGameMapCatalog {
                 "modmap:${pack.id}:${pack.root.relativize(path).joinToString("/")}" to path
             }
         }
-        if (modMaps != next) {
+        val commands = if (content == null) defaultCommands else buildSet {
+            for (id in content.units.keys + content.unitAliases.keys) {
+                if (content.resolveUnit(id)?.isCommandBase == true) add(id.lowercase())
+            }
+        }
+        if (modMaps != next || commands != commandTypes) {
+            commandTypes = commands
             modMaps = next
             invalidateCache()
         }
@@ -528,9 +537,9 @@ internal object OutGameMapCatalog {
             if (teamIdx < 0) continue
             val nx = (u.worldX.toFloat() / worldW).coerceIn(0.06f, 0.94f)
             val ny = (u.worldY.toFloat() / worldH).coerceIn(0.06f, 0.94f)
-            // Prioritize commandCenter / builder if multiple units belong to the same team
+            // Prefer headquarters when a team has more than one declared unit.
             val list = byTeam.getOrPut(teamIdx) { ArrayList() }
-            if (u.unitType.equals("commandCenter", ignoreCase = true)) {
+            if (u.unitType.trim().lowercase() in commandTypes) {
                 list.add(0, nx to ny)
             } else {
                 list.add(nx to ny)

@@ -9,6 +9,8 @@ import java.util.Collections
  */
 object CoreModCatalog {
     const val CORE_PACK_ID: String = "reforge:core"
+    const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
+    const val LEGACY_COMMAND_BASE_ID = "commandCenter"
     const val CORE_PACK_NAME: String = "Rusted Warfare Reforge Core"
     const val CORE_PACK_RESOURCE_PATH: String = "content/reforge-core/pack.json"
 

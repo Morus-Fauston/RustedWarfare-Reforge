@@ -179,7 +179,7 @@ internal class ClientThemeAndFontController(
         if (vs != null) {
             val (livePatches, _) = vs.resolveLiveUiThemePatches(liveOptions)
             val allEnabledChecked = vs.selection.packs.enabled
-                .filter { it != VisualAssetSource.ORIGINAL.resourcePackId }
+                .filter { it != OriginalGameAssetBridge.id }
                 .all { id -> vs.rows.any { r -> r.id == id && r.metadata != null } }
             if (livePatches.isNotEmpty() || visuals == null || allEnabledChecked) {
                 return if (livePatches.isNotEmpty()) {

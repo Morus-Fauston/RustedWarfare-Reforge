@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.assets
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
@@ -626,7 +627,7 @@ object UiThemeComposer {
         var mergedTeams = basePatch.teamPalette ?: MatchPlayerColors.TEAM_PALETTE_RGB.map { MatchPlayerColors.rgbToColor(it) }
         val mergedFeatures = LinkedHashMap<String, Boolean>(basePatch.features)
         val mergedAssets = LinkedHashMap<String, String?>(basePatch.assets)
-        val layers = mutableListOf(basePatch.id ?: "reforge:base")
+        val layers = mutableListOf(basePatch.id ?: CoreModCatalog.BASE_RESOURCE_PACK_ID)
 
         // Apply low-to-high so higher priority overrides win cleanly.
         for (patch in overridesHighToLow.asReversed()) {
@@ -647,7 +648,7 @@ object UiThemeComposer {
         fun t(k: String): Float = requireNotNull(mergedTuning[k]) { "UI_THEME_INVALID: missing tuning '$k'" }
         fun a(k: String): String = requireNotNull(mergedAssets[k]) { "UI_THEME_INVALID: missing asset '$k'" }
 
-        val effectiveId = overridesHighToLow.firstNotNullOfOrNull { it.id } ?: (basePatch.id ?: "reforge:base")
+        val effectiveId = overridesHighToLow.firstNotNullOfOrNull { it.id } ?: (basePatch.id ?: CoreModCatalog.BASE_RESOURCE_PACK_ID)
         return UiTheme(
             id = effectiveId,
             colors = UiThemeColors(

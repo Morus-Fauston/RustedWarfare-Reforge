@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.outgame
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 
 import com.rustedwarfare.reforge.client.assets.UiLanguage
 import com.rustedwarfare.reforge.client.assets.UiStrings
@@ -21,7 +22,7 @@ internal object PackReloadStrings {
         "reload" to "完整重载",
         "cancel" to "取消重载",
         "cancelled" to "重载已取消，保留原内容",
-        "reserved" to "外部包不能使用内置包标识 reforge:core",
+        "reserved" to "外部包不能使用内置包标识 ${CoreModCatalog.CORE_PACK_ID}",
         "saveFailed" to "无法保存包设置，请检查写入权限和启动参数",
         "sandbox" to "重载并重建沙盒",
         "next" to "下一页",
@@ -62,7 +63,7 @@ internal object PackReloadStrings {
         "reload" to "Reload all",
         "cancel" to "Cancel",
         "cancelled" to "Cancelled. Kept active content",
-        "reserved" to "External packs cannot use the built-in ID reforge:core",
+        "reserved" to "External packs cannot use the built-in ID ${CoreModCatalog.CORE_PACK_ID}",
         "saveFailed" to "Cannot save pack settings. Check write access and launch options",
         "sandbox" to "Reload sandbox",
         "next" to "Next",

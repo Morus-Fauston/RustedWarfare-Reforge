@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client.diagnostics
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 
 import com.badlogic.gdx.Gdx
 import com.rustedwarfare.reforge.client.BootstrapScreen
@@ -86,7 +87,7 @@ internal class OfflineDiagnostics(private val screen: BootstrapScreen) : AutoClo
         val base = UserSettings.BASE_RESOURCE_PACK_ID
         val selected = screen.visualState?.selection?.packs?.enabled ?: prefs.enabledResourcePacks
         val resources = selected.filterNot { it == base } + base
-        val content = state.composition?.packages?.map { it.id } ?: listOf("reforge:core")
+        val content = state.composition?.packages?.map { it.id } ?: listOf(CoreModCatalog.CORE_PACK_ID)
         val latest = if (state.reloadError != null) "BLOCKED_ERROR" else state.lastReport?.compatibility?.name
         val message = OfflineDiagnosticSummaryBuilder.build(screen.environment, resources, content,
             activeGrade, recovery, "latestAttempt=${latest ?: "none"}\n" + writer?.tail().orEmpty())

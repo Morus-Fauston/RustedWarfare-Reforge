@@ -1,5 +1,6 @@
 package com.rustedwarfare.reforge.core.content
 
+import com.rustedwarfare.reforge.core.content.internal.LegacyRwModCompatibilityDelegate
 import java.io.RandomAccessFile
 import java.util.zip.Inflater
 import java.nio.ByteBuffer
@@ -17,7 +18,7 @@ object ManagedArchive {
     const val DEFAULT_PACK_MAX_BYTES: Long = 128L * 1024 * 1024
     const val MOD_MAX_ENTRIES = 16384
     const val MOD_MAX_BYTES = 512L * 1024 * 1024
-    private fun isMod(path: Path) = path.fileName.toString().endsWith(".rwmod", ignoreCase = true)
+    private fun isMod(path: Path) = LegacyRwModCompatibilityDelegate.isArchive(path)
     const val MAP_PACKAGE_MAX_ENTRIES: Int = 2048
     const val MAP_PACKAGE_MAX_BYTES: Long = 64L * 1024 * 1024
 
@@ -133,7 +134,7 @@ object ManagedArchive {
         }
         val wrapper = records.map { it.name.substringBefore('/') }.distinct().singleOrNull()
         val root = if (wrapper != null && records.all { '/' in it.name }) stage.resolve(wrapper) else stage
-        val manifests = (PACK_MANIFEST_NAMES + "mod-info.txt").map(root::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
+        val manifests = (PACK_MANIFEST_NAMES + LegacyRwModCompatibilityDelegate.MANIFEST).map(root::resolve).filter { Files.exists(it, NOFOLLOW_LINKS) }
         if (manifests.isEmpty() && records.any { it.name.endsWith(".ini", true) }) return root
         return manifests.single().also { require(Files.isRegularFile(it, NOFOLLOW_LINKS)) }
     }

@@ -13,6 +13,20 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PcOriginalDirectLaunchTest {
+    @Test
+    fun disabledAdapterRejectsExtractionBeforeReadingPaths() {
+        ResourceImagePackApplicationFixture().use { fixture ->
+            val path = fixture.root.resolve("absent")
+            val options = WindowsLaunchOptions.parse(arrayOf("--mode", "sandbox", "--original-assets", path.toString()), fixture.root)
+            val backend = PcVisualAssetSettings(null, fixture.root, fixture.root, options, originalGameAssetsEnabled = false)
+            assertEquals(VisualAssetSource.PLACEHOLDER, backend.initialSelection.source)
+            assertEquals(null, backend.initialSelection.originalDirectory)
+            kotlin.test.assertFailsWith<IllegalStateException> { backend.extractOriginalImagePack(path) }
+            kotlin.test.assertFailsWith<IllegalStateException> { backend.extractOriginalPreparedResourcePack(path) }
+            kotlin.test.assertFailsWith<IllegalStateException> { backend.extractAndCheckOriginalResources(path) }
+            assertFalse(Files.exists(path))
+        }
+    }
 
     @Test
     fun `bundled PC original image profile maps all 115 units including repairbay experimentalLandFactory silos and hoverTank`() {

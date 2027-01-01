@@ -10,7 +10,7 @@ object BuiltInResourcePacks {
             val bytes = requireNotNull(javaClass.getResourceAsStream(path)) {
                 "RESOURCE_PACK_METADATA_INVALID: $path: Missing bundled metadata"
             }.use { it.readBytes() }
-            ResourcePackMetadata.read(bytes, path).also {
+            ResourcePackMetadata.bundled(bytes, path).also {
                 require(it.id.value == source.resourcePackId) { "RESOURCE_PACK_METADATA_INVALID: $path / id: Wrong built-in identity" }
             }
         })

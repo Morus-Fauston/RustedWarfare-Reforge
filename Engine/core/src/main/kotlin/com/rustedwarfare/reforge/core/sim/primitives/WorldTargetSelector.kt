@@ -218,8 +218,7 @@ internal object WorldTargetSelector {
             "complete" -> unit.constructionProgress >= 1f
             "building" -> def.building != null
             "main" -> def.building != null && def.maximumHealth != null
-            "base" -> matches("main", unit, state) && !def.building!!.requiresResourcePool && !def.id.contains("turret", true)
-            "command" -> def.id.equals("commandCenter", true)
+            "base", "command" -> def.isCommandBase
             "air" -> def.movement.type == com.rustedwarfare.reforge.core.content.MovementType.AIR
             "idle" -> unit.headTask == null && unit.attackCommand == null && unit.speed == 0.0
             "builder" -> def.builder != null

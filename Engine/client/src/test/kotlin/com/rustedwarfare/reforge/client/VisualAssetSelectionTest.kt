@@ -14,6 +14,35 @@ import com.rustedwarfare.reforge.client.render.*
 import com.rustedwarfare.reforge.client.session.*
 
 class VisualAssetSelectionTest {
+    @Test fun aDisabledBridgeHidesEvenAPreviouslyEnabledPackAndNeverProbesDirectories() {
+        val backend = object : VisualAssetSettings {
+            override val initialSelection = VisualAssetSelection(VisualAssetSource.ORIGINAL, Path.of("saved"))
+            override val initialError: String? = null
+            override val supportsOriginalImageExtraction = true
+            override fun prepare(selection: VisualAssetSelection) = error("must not prepare")
+            override fun applyPrepared(prepared: PreparedVisualAssets) = Unit
+        }
+        var probes = 0
+        fun probe(): Path { probes++; return Path.of("found") }
+        VisualAssetSettingsSession(backend, originalBridge = OriginalGameAssetBridge.DISABLED).use { state ->
+            state.edit(backend.initialSelection)
+            assertNull(state.originalBridge.directory(null, true, ::probe))
+            assertNull(state.originalBridge.directory(Path.of("."), true, ::probe))
+            assertNull(state.selection.originalDirectory)
+            assertEquals(VisualAssetSource.PLACEHOLDER, state.selection.source)
+            assertTrue(state.rows.none { it.id == VisualAssetSource.ORIGINAL.resourcePackId })
+            assertTrue(state.availableResourcePacks.none { it.id.value == VisualAssetSource.ORIGINAL.resourcePackId })
+            assertTrue(!state.supportsOriginalImageExtraction)
+            assertEquals(0, probes)
+        }
+        VisualAssetSettingsSession(backend).use { state ->
+            assertEquals(Path.of("found"), state.originalBridge.directory(null, true, ::probe))
+            assertEquals(1, probes)
+            assertTrue(state.rows.single { it.id == VisualAssetSource.ORIGINAL.resourcePackId }.enabled)
+            assertTrue(state.supportsOriginalImageExtraction)
+        }
+    }
+
     private fun publicFixtures(): Path {
         val root = System.getProperty("public.fixtures.dir")?.let(Path::of)
             ?: System.getProperty("repo.root")?.let { Path.of(it).resolve("SimulationTest/public/inputs") }

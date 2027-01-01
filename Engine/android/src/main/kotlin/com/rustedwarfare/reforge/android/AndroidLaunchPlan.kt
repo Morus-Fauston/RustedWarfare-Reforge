@@ -519,6 +519,7 @@ internal object AndroidLaunchPlan {
         val visualSettings = AndroidVisualAssetSettings(
             userSettingsStore = userSettingsStore,
             cacheRoot = normCache.resolve("visual-assets"),
+            defaultPackRoot = packagedBasePackRoot.toAbsolutePath().normalize(),
             bundledOriginalVisualsRoot = bundledOriginalVisualsRoot,
         )
         val normBasePack = packagedBasePackRoot.toAbsolutePath().normalize()

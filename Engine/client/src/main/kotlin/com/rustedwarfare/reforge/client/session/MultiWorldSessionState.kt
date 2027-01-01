@@ -173,7 +173,7 @@ internal class MultiWorldSessionState(private val scenario: Scenario) {
         }
         if (candidates.isNotEmpty()) {
             candidates.firstOrNull {
-                it.typeId == "commandCenter" || it.typeId.contains("commandCenter", ignoreCase = true)
+                scenario.unitDefinitions[it.typeId]?.isCommandBase == true
             }?.let { return it.position }
             candidates.firstOrNull {
                 scenario.unitDefinitions[it.typeId]?.production != null && isBuilding(it.typeId)

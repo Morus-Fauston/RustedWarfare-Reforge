@@ -118,7 +118,7 @@ class EngP018004SkirmishSeatsAndReplayTest {
     @Test
     fun `TmxSkirmishScenarioBuilder wires 10 seats, random spawns, Standard Base mode, credits, No Nukes, and Phase IX AI notice`() {
         val (_, defs) = loadBaseAndPhaseSevenDefs()
-        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH).first { it.slug == "ring_atoll" }
+        val ringAtoll = OutGameMapCatalog.entries(MapPickerFilter.SKIRMISH, originalDirectory = null, userMapsDirectory = null).first { it.slug == "ring_atoll" }
         val mapPath = ringAtoll.tmxPath ?: Paths.get("ring_atoll.tmx")
         val lobby = SkirmishLobbyState(initialMap = ringAtoll, freeSandboxMode = false)
         while (lobby.canAddSeat) {

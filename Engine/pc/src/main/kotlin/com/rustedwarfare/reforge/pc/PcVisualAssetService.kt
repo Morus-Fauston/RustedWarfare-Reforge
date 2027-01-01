@@ -29,7 +29,7 @@ internal class PcVisualAssetService(private val cacheRoot: Path,
     fun prepareVisuals(selection: VisualAssetSelection): PreparedVisualAssets = prepareVisuals(selection, null)
 
     fun prepareVisuals(selection: VisualAssetSelection, inputs: PcFrozenResourceInputs?): PreparedVisualAssets {
-        require(selection.source == VisualAssetSource.ORIGINAL)
+        require(selection.usesOriginalAssets)
         val root = requireNotNull(selection.originalDirectory) { "SOURCE_ROOT_INVALID: original directory required" }
             .toAbsolutePath().normalize()
         val prepared = prepare(root, inputs)

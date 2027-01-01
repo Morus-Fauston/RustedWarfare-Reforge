@@ -117,6 +117,25 @@ class UnitDefinition(
     val customSchema = if (initialActionTags.isEmpty()) customSchema else
         CustomUnitSchema(customSchema.local, customSchema.global, customSchema.memory)
 
+    /** Mobile command ships opt in by tag. Income on a mobile carrier alone is not a headquarters. */
+    val isCommandBase: Boolean = id.equals(CoreModCatalog.LEGACY_COMMAND_BASE_ID, true) ||
+        (initialActionTags.ifEmpty { this.customSchema.tags }).any {
+            it.equals("commandBase", true) || it.equals(CoreModCatalog.LEGACY_COMMAND_BASE_ID, true) || it.equals("command", true)
+        } || (building != null && !building.requiresResourcePool && production != null && producesIncome(creditsOnly = true))
+
+    val isEconomicBuilding: Boolean = building != null && (building.requiresResourcePool || producesIncome(creditsOnly = false))
+
+    private fun producesIncome(creditsOnly: Boolean): Boolean {
+        if (passiveIncomePerSecond > 0.0) return true
+        val rules = modActions?.rules ?: return false
+        if (rules.balances.rate <= 0.0) return false
+        return rules.generation.any { grant ->
+            val resource = grant.key == "credits" ||
+                !creditsOnly && (grant.key in customSchema.local || grant.key in customSchema.global)
+            resource && ((grant.value as? LogicNode.Constant)?.value as? Double ?: 0.0) > 0.0
+        }
+    }
+
     val transportSlotsNeeded: Int get() = transportSlots
     val passiveIncomePerSecond: Double
         get() = income?.let { if (it.period > 0f) it.credits * 60.0 / it.period else 0.0 } ?: 0.0

@@ -14,6 +14,7 @@ internal data class ResourcePackMenuRow(val id: String, val metadata: ResourcePa
 internal class VisualAssetSettingsSession(
     private val backend: VisualAssetSettings,
     initialPackOptions: Map<String, Map<String, String>> = emptyMap(),
+    val originalBridge: OriginalGameAssetBridge = OriginalGameAssetBridge.forBackend(backend),
 ) : AutoCloseable {
     private enum class Operation { APPLY, IMPORT, EXTRACT, EXTRACT_RESOURCES, CATALOG, RESTORE, PREVIEW }
     private data class Checked(val entry: ResourcePackCatalogEntry, val pack: PreparedImagePack?, val error: String?)
@@ -33,11 +34,12 @@ internal class VisualAssetSettingsSession(
     val latestPreparedAssets: PreparedVisualAssets? get() = lastPrepared
     private var previewsRequested = false
     private var dirty = false
+    private val initial = originalBridge.normalize(backend.initialSelection)
     private var latestPackOptions: Map<String, Map<String, String>> =
-        if (initialPackOptions.isNotEmpty()) initialPackOptions else backend.initialSelection.packOptions
-    private var latestOriginalDirectory: Path? = backend.initialSelection.originalDirectory
+        if (initialPackOptions.isNotEmpty()) initialPackOptions else initial.packOptions
+    private var latestOriginalDirectory: Path? = initial.originalDirectory
     var selection: VisualAssetSelection =
-        if (initialPackOptions.isNotEmpty()) backend.initialSelection.copy(packOptions = initialPackOptions) else backend.initialSelection
+        if (initialPackOptions.isNotEmpty()) initial.copy(packOptions = initialPackOptions) else initial
         private set
     var error: String? = backend.initialError
         private set
@@ -52,8 +54,8 @@ internal class VisualAssetSettingsSession(
     val busy: Boolean get() = pending != null
     val isPreviewBusy: Boolean get() = busy && operation == Operation.PREVIEW
     val preparationStatus: String? get() = backend.preparationStatus
-    val supportsOriginalImageExtraction: Boolean get() = backend.supportsOriginalImageExtraction
-    val supportsOriginalResourceExtraction: Boolean get() = backend.supportsOriginalResourceExtraction
+    val supportsOriginalImageExtraction: Boolean get() = originalBridge.enabled && backend.supportsOriginalImageExtraction
+    val supportsOriginalResourceExtraction: Boolean get() = originalBridge.enabled && backend.supportsOriginalResourceExtraction
     val canStart: Boolean get() = !dirty && error == null &&
         (!busy || operation == Operation.PREVIEW || operation == Operation.CATALOG)
     val hasUnappliedChanges: Boolean get() = dirty
@@ -67,13 +69,13 @@ internal class VisualAssetSettingsSession(
         Operation.PREVIEW -> "Preparing resource previews..."
         null -> null
     }
-    val availableResourcePacks: List<ResourcePackMetadata> get() = backend.availableResourcePacks + rows.filter { it.manifest != null }.mapNotNull { it.metadata }
+    val availableResourcePacks: List<ResourcePackMetadata> get() = backend.availableResourcePacks.filter { originalBridge.allows(it.id.value) } + rows.filter { it.manifest != null }.mapNotNull { it.metadata }
     val selectedResourcePackMetadata: ResourcePackMetadata get() = backend.availableResourcePacks.single { it.id.value == selection.resourcePackId }
     val rows: List<ResourcePackMenuRow> get() {
         val base = VisualAssetSource.PLACEHOLDER.resourcePackId
-        val original = VisualAssetSource.ORIGINAL.resourcePackId
+        val original = OriginalGameAssetBridge.id
         val builtins = backend.availableResourcePacks.associateBy { it.id.value }
-        val order = (selection.packs.enabled + selection.packs.catalog.map { it.id } + original).distinct().filterNot { it == base } + base
+        val order = (selection.packs.enabled + selection.packs.catalog.map { it.id } + original).distinct().filter { it != base && originalBridge.allows(it) } + base
         return Collections.unmodifiableList(order.map { id ->
             val entry = selection.packs.catalog.singleOrNull { it.id == id }
             val checked = known[id]?.takeIf { it.entry == entry }
@@ -94,7 +96,8 @@ internal class VisualAssetSettingsSession(
         if (initial.packs.catalog.isNotEmpty()) begin(Operation.CATALOG) { Completed.Catalog(checkCatalog(initial.packs.catalog)) }
     }
 
-    fun edit(value: VisualAssetSelection) {
+    fun edit(request: VisualAssetSelection) {
+        val value = originalBridge.normalize(request)
         check(!busy) { "Cancel preparation before editing" }
         hasUnsavedCatalog = hasUnsavedCatalog || value.packs.catalog != selection.packs.catalog
         latestPackOptions = value.packOptions
@@ -116,7 +119,7 @@ internal class VisualAssetSettingsSession(
         if (value) check(row.canEnable) { row.error ?: "Check this pack before enabling it" }
         val order = when {
             !value -> selection.packs.enabled.filterNot { it == id }
-            id == VisualAssetSource.ORIGINAL.resourcePackId -> selection.packs.enabled + id
+            id == OriginalGameAssetBridge.id -> selection.packs.enabled + id
             else -> listOf(id) + selection.packs.enabled
         }
         edit(selection.copy(packs = ResourcePackSelection(selection.packs.catalog, order)))
@@ -153,7 +156,7 @@ internal class VisualAssetSettingsSession(
      * held `selection.originalDirectory` is absent or points to a non-existent default folder.
      */
     fun ensureOriginalDirectoryIfMissing(fallbackDir: Path?) {
-        if (fallbackDir == null || !java.nio.file.Files.isDirectory(fallbackDir)) return
+        if (!originalBridge.enabled || fallbackDir == null || !java.nio.file.Files.isDirectory(fallbackDir)) return
         val cur = selection.originalDirectory
         if (cur != null && java.nio.file.Files.isDirectory(cur)) return
         val normalized = fallbackDir.toAbsolutePath().normalize()
@@ -180,7 +183,7 @@ internal class VisualAssetSettingsSession(
         val patchesHighToLow = ArrayList<UiThemePatch>()
         val rootsHighToLow = ArrayList<Path>()
         for (id in selection.packs.enabled) {
-            if (id == VisualAssetSource.ORIGINAL.resourcePackId) continue
+            if (id == OriginalGameAssetBridge.id) continue
             val entry = selection.packs.catalog.singleOrNull { it.id == id } ?: continue
             val checkedPack = known[id]?.takeIf { it.entry == entry }?.pack ?: continue
             checkedPack.manifest.parent?.let(rootsHighToLow::add)
@@ -248,7 +251,7 @@ internal class VisualAssetSettingsSession(
         check(!busy) { "Cancel the current resource operation first" }
         if (!supportsOriginalImageExtraction) throw UnsupportedOperationException("PC image extraction is unavailable on this platform")
         val source = path.toAbsolutePath().normalize()
-        begin(Operation.EXTRACT) { Completed.Imported(backend.extractOriginalImagePack(source)) }
+        begin(Operation.EXTRACT) { Completed.Imported(originalBridge.extract(backend, source, false)) }
     }
 
     fun extractOriginalResources(path: Path) {
@@ -256,14 +259,14 @@ internal class VisualAssetSettingsSession(
         if (!supportsOriginalResourceExtraction) throw UnsupportedOperationException("Complete PC resource extraction is unavailable on this platform")
         val source = path.toAbsolutePath().normalize()
         begin(Operation.EXTRACT_RESOURCES) {
-            Completed.Imported(backend.extractAndCheckOriginalResources(source))
+            Completed.Imported(originalBridge.extract(backend, source, true))
         }
     }
 
     fun restoreSaved(content: ContentPackChoice? = null) {
         val opts = latestPackOptions
         begin(Operation.RESTORE) {
-            val rawSaved = backend.loadSavedSelection()
+            val rawSaved = originalBridge.normalize(backend.loadSavedSelection())
             val saved = if (opts.isNotEmpty()) rawSaved.copy(packOptions = opts) else rawSaved
             val checks = checkCatalog(saved.packs.catalog)
             Completed.Prepared(backend.prepareForContent(saved, content), save = false, checks = checks, content = content)
@@ -389,7 +392,7 @@ internal class VisualAssetSettingsSession(
                 }
                 Operation.CATALOG -> {
                     diagnostic = message
-                    if (selection.packs.enabled.any { it != VisualAssetSource.ORIGINAL.resourcePackId }) fail(message)
+                    if (selection.packs.enabled.any { it != OriginalGameAssetBridge.id }) fail(message)
                 }
                 else -> fail(message)
             }

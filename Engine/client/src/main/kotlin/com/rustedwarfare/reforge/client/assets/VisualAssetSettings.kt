@@ -4,6 +4,9 @@ import com.rustedwarfare.reforge.client.*
 
 /** Preparation is worker-only; the UI accepts and saves only its current successful request. */
 interface VisualAssetSettings {
+    val originalGameAssetsEnabled: Boolean get() = true
+    fun supportedSelection(selection: VisualAssetSelection): VisualAssetSelection =
+        OriginalGameAssetBridge.forBackend(this).normalize(selection)
     val initialSelection: VisualAssetSelection
     val initialError: String?
     /** Worker-published description of current preparation; null when idle. */

@@ -1,4 +1,5 @@
 package com.rustedwarfare.reforge.client
+import com.rustedwarfare.reforge.core.content.CoreModCatalog
 
 import org.hjson.JsonObject
 import org.hjson.JsonValue
@@ -394,7 +395,7 @@ data class UserSettings internal constructor(
     companion object {
         const val CURRENT_SCHEMA_VERSION: Int = 1
         const val DEFAULT_BGM_VOLUME: Float = 0.70f
-        const val BASE_RESOURCE_PACK_ID: String = "reforge:base"
+        const val BASE_RESOURCE_PACK_ID: String = CoreModCatalog.BASE_RESOURCE_PACK_ID
         const val BASE_THEME_OPTION_ID: String = "theme"
         const val DEFAULT_BASE_CONTENT_PACK_ID: String = DefaultBaseContentPack.ID
         const val MIN_UI_SCALE_MULTIPLIER: Float = 0.65f
