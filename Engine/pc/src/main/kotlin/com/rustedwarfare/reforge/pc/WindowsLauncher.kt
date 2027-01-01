@@ -262,6 +262,7 @@ fun main(args: Array<String>) {
                     screen.receiveExternalFile { desktopDocument(path) }
                 }
                 screen.openLogDirectory = { dir -> java.awt.Desktop.getDesktop().open(dir.toFile()) }
+                if (!options.backgroundInput) screen.desktopWindow = PcWindowAndImeBridge()
                 screen.applyDesktopLimit = { limit ->
                     com.badlogic.gdx.Gdx.graphics.setForegroundFPS(limit)
                     com.badlogic.gdx.Gdx.graphics.setVSync(limit == 0)

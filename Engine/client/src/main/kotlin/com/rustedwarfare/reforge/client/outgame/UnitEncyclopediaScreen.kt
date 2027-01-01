@@ -41,9 +41,11 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
     private var height = 0f
     private var down: String? = null
     private var dragged = false
-    private var search = false
+    var search = false
+        private set
     private var menu = false
-    private var query = ""
+    var query = ""
+        private set
     private var pack: String? = null
     private var domain = UnitDomain.ALL
     private var hidden = false
@@ -121,10 +123,10 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         }
     }
 
-    private fun focus(enable: Boolean) {
+    fun focus(enable: Boolean) {
         if (enable != search) {
             search = enable
-            Gdx.input.setOnscreenKeyboardVisible(enable)
+            host.textFocus.sync()
         }
     }
 
@@ -177,6 +179,7 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         locate(screenX,screenY)
         start.set(point)
         down = hit()
+        if (down != "search") focus(false)
         dragged = false
         dragging = scrolling()
         dragging?.let {
@@ -209,7 +212,6 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         down = null
         dragging = null
         if (!dragged && key == hit()) {
-            if (key != "search") focus(false)
             if (menu && key?.startsWith("pack:") != true) menu = false
             else actions[key]?.invoke()
         }
@@ -354,7 +356,7 @@ internal class UnitEncyclopediaScreen(private val host: BootstrapScreen) : Input
         fill(x,top-163,w-72,40f,surface)
         area("search",x,top-163,w-72,40f) { focus(true) }
         if (search) fill(x,top-163,w-72,2f,accent)
-        val value = if (search) "$query|" else query.ifBlank { book("search") }
+        val value = if (search) host.textFocus.editLine(query, x + 10, top - 143, w - 88, body, zoom) else query.ifBlank { book("search") }
         text(value,x+10,top-143,w-88,if (search || query.isNotEmpty()) Color.WHITE else dim)
         button("clear",book("clear"),x+w-68,top-163,68f,40f,false,small) { query = ""; refresh() }
         area("hidden",x,top-204,w-75,38f) { hidden = !hidden; refresh() }

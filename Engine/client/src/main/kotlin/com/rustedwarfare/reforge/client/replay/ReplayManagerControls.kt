@@ -37,6 +37,8 @@ internal data class ReplayRenameDialogState(
     val originalPath: Path,
     var text: String,
     var errorKey: String? = null,
+    var editing: Boolean = true,
+    val field: Rectangle = Rectangle(),
 )
 
 internal class ReplayManagerMenu(
@@ -109,8 +111,8 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
 
     fun close() {
         if (menu == null) return
-        setAndroidKeyboard(false)
         menu = null
+        screen.textFocus.sync()
         down = null
         screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
     }
@@ -148,12 +150,6 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
         noticeExpiresNanos = System.nanoTime() + 4_000_000_000L
     }
 
-    private fun setAndroidKeyboard(visible: Boolean) {
-        if (screen.isAndroidPlatform) {
-            runCatching { Gdx.input?.setOnscreenKeyboardVisible(visible) }
-        }
-    }
-
     internal fun activate(target: ReplayMenuTarget) {
         val cur = menu ?: return
         when (target.action) {
@@ -166,7 +162,7 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
                 cur.confirmDeleteIndex = null
                 if (cur.renameDialog != null) {
                     cur.renameDialog = null
-                    setAndroidKeyboard(false)
+                    screen.textFocus.sync()
                 }
                 screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_CLOSE)
             }
@@ -202,7 +198,7 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
                 val entry = cur.entries.getOrNull(target.index) ?: return
                 val initialStem = ReplayArchive.stripReplaySuffix(entry.file.fileName.toString())
                 cur.renameDialog = ReplayRenameDialogState(target.index, entry.file, initialStem)
-                setAndroidKeyboard(true)
+                screen.textFocus.sync()
                 screen.uiAudio.play(ClientUiSoundCue.UI_MODAL_OPEN)
             }
             ReplayMenuAction.CONFIRM_RENAME -> {
@@ -210,7 +206,7 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
                 val result = runCatching { archive().rename(dlg.originalPath, dlg.text) }
                 if (result.isSuccess) {
                     cur.renameDialog = null
-                    setAndroidKeyboard(false)
+                    screen.textFocus.sync()
                     screen.uiAudio.play(ClientUiSoundCue.UI_CLICK)
                     refreshIfOpen()
                 } else {
@@ -301,11 +297,9 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
             when (keycode) {
                 Input.Keys.ESCAPE, Input.Keys.BACK -> activate(ReplayMenuTarget(ReplayMenuAction.CANCEL_MODAL))
                 Input.Keys.ENTER, Input.Keys.NUMPAD_ENTER -> activate(ReplayMenuTarget(ReplayMenuAction.CONFIRM_RENAME))
-                Input.Keys.BACKSPACE -> {
-                    if (dlg.text.isNotEmpty()) {
-                        dlg.text = dlg.text.dropLast(1)
-                        dlg.errorKey = null
-                    }
+                Input.Keys.V -> if (dlg.editing && (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) ||
+                    Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT))) {
+                    Gdx.app.clipboard.contents.orEmpty().filterNot { it.isISOControl() }.take(80).forEach { keyTyped(it) }
                 }
             }
             return true
@@ -320,7 +314,11 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
     override fun keyTyped(character: Char): Boolean {
         val cur = menu ?: return false
         val dlg = cur.renameDialog ?: return true
-        if (!character.isISOControl() && character !in "/\\:*?\"<>|" && dlg.text.length < 80) {
+        if (!dlg.editing) return true
+        if (character == '\b') {
+            dlg.text = dlg.text.dropLast(1)
+            dlg.errorKey = null
+        } else if (!character.isISOControl() && character !in "/\\:*?\"<>|" && dlg.text.length < 80) {
             dlg.text += character
             dlg.errorKey = null
         }
@@ -331,7 +329,13 @@ internal class ReplayManagerControls(private val screen: BootstrapScreen) : Inpu
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (!open) return false
-        if (down == null && button == Input.Buttons.LEFT) down = pointer to hit(screenX, screenY)
+        if (down == null && button == Input.Buttons.LEFT) {
+            menu?.renameDialog?.let {
+                it.editing = it.field.contains(screen.stage.screenToStageCoordinates(Vector2(screenX.toFloat(), screenY.toFloat())))
+                screen.textFocus.sync()
+            }
+            down = pointer to hit(screenX, screenY)
+        }
         return true
     }
 
@@ -662,7 +666,11 @@ internal class ReplayManagerPanel(private val screen: BootstrapScreen) {
         val fieldH = 34f
         fill(fieldX, fieldY, fieldW, fieldH, colors.well)
         stroke(fieldX, fieldY, fieldW, fieldH, colors.bone)
-        text(dlg.text + "_", fieldX + 8f, fieldY + fieldH * 0.5f, fieldW - 16f, body, colors.text)
+        dlg.field.set(fieldX, fieldY, fieldW, fieldH)
+        val value = if (dlg.editing) screen.textFocus.editLine(
+            dlg.text, fieldX + 8f, fieldY + fieldH * 0.5f, fieldW - 16f, body,
+        ) else dlg.text
+        text(value, fieldX + 8f, fieldY + fieldH * 0.5f, fieldW - 16f, body, colors.text)
 
         dlg.errorKey?.let { errKey ->
             text(UiStrings.get(errKey), lx + 18f, by + 52f, cw - 36f, small, colors.rust)

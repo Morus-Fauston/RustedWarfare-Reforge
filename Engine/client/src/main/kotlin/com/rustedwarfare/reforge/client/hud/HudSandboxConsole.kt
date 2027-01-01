@@ -23,7 +23,7 @@ import com.rustedwarfare.reforge.client.assets.*
  * - Width: 460 ref units, centered over the battlefield (`(stageW - SIDEBAR_WIDTH) / 2 - 230`), bottom = 8.
  * - Top row: pick mode buttons (`生成` / `摧毁` / `调整生命` + repeat spawn).
  * - Middle row: dark well 30-tall monospace command TextField (keeps `sandbox-command-input` action ID).
- * - Bottom row: compact feedback/hint caption (`Esc 关闭 · 回车提交`).
+ * - Bottom row: compact feedback/hint caption (`Esc 取消焦点，再按关闭 · 回车提交`).
  */
 internal class HudSandboxConsole(
     private val skin: Skin,
@@ -138,6 +138,11 @@ internal class HudSandboxConsole(
             return
         }
 
+        relayout(stageWidth, stageHeight)
+    }
+
+    fun relayout(stageWidth: Float, stageHeight: Float) {
+        if (!isVisible) return
         val curTouch = touchControls
         val pickH = if (curTouch) TOUCH_PICK_H else PICK_H
         val inputH = if (curTouch) TOUCH_INPUT_H else INPUT_H
@@ -162,7 +167,7 @@ internal class HudSandboxConsole(
         val closeW = if (curTouch) 36f else 0f
         val chipsMaxRight = if (curTouch) (innerX + innerW - closeW - 6f) else (innerX + innerW)
         for (btn in pickButtons) {
-            val label = labelFor(btn.labelKey, lang)
+            val label = labelFor(btn.labelKey, language)
             glyphLayout.setText(chipFont, label)
             val bw = ceil(glyphLayout.width + 20f).coerceAtLeast(52f)
             val clampedW = bw.coerceAtMost((chipsMaxRight - px).coerceAtLeast(36f))
@@ -309,9 +314,9 @@ internal class HudSandboxConsole(
 
     private fun drawTextLeft(batch: Batch, font: BitmapFont, text: String, x: Float, centerY: Float, c: Color, alpha: Float) {
         if (text.isEmpty()) return
-        glyphLayout.setText(font, text)
         font.setColor(c.r, c.g, c.b, c.a * alpha)
-        font.draw(batch, text, x, centerY + glyphLayout.height * 0.5f)
+        glyphLayout.setText(font, text, 0, text.length, font.color, panelRect.width - PAD * 2, com.badlogic.gdx.utils.Align.left, false, "...")
+        font.draw(batch, glyphLayout, x, centerY + glyphLayout.height * 0.5f)
         font.setColor(1f, 1f, 1f, 1f)
     }
 

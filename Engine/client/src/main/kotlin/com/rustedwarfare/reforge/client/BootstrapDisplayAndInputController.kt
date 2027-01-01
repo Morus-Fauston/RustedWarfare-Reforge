@@ -118,6 +118,43 @@ internal class BootstrapDisplayAndInputController(private val screen: BootstrapS
         }
     }
 
+    fun resize(width: Int, height: Int) = with(screen) {
+        textFocus.install()
+        textFocus.resetKeys()
+        val field = if (isStageInitialized()) stage.keyboardFocus as? com.badlogic.gdx.scenes.scene2d.ui.TextField else null
+        cancelInput()
+        if (width > 0 && height > 0) {
+            val ppc = Gdx.graphics?.ppcY?.takeIf { it > 0f } ?: 0f
+            val ppi = Gdx.graphics?.ppiY?.takeIf { it > 0f } ?: 0f
+            uiMetrics = UiScale.metricsFromDensity(
+                width,
+                height,
+                effectiveTouchControls,
+                ppc,
+                ppi,
+                themeController.userScaleMultiplier,
+                formFactor = effectiveDeviceFormFactor,
+            )
+            recomputeDisplaySafeInsets()
+            viewport.unitsPerPixel = 1f / uiMetrics.scale
+            viewport.update(width, height, true)
+            battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
+            themeController.onScaleChanged(uiMetrics.scale)
+        } else {
+            viewport.update(width, height, true)
+        }
+        inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
+        if (presentationReady) {
+            outGameShell.invalidate()
+            updateHud()
+            if (inGameScreen.actorsInitialized) {
+                inGameScreen.hudConsole.relayout(viewport.worldWidth, viewport.worldHeight)
+            }
+        }
+        if (field != null && field.stage === stage && field.isVisible) stage.keyboardFocus = field
+        textFocus.sync()
+    }
+
     fun collectFontPreloadStrings(): List<String> = buildList {
         addAll(PackReloadStrings.preload)
         addAll(screen.saveControls.preload())

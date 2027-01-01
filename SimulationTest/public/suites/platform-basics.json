@@ -76,6 +76,7 @@
       "com.rustedwarfare.reforge.client.input.EngP041005MonotonicPacingAndKeyBindingsTest",
       "com.rustedwarfare.reforge.client.input.EngP041009KeybindingDispatchAndCinemaGatingTest",
       "com.rustedwarfare.reforge.client.UiP004ShellSettingsThemeTest",
+      "com.rustedwarfare.reforge.client.DesktopModeTest",
       "com.rustedwarfare.reforge.client.UiP004MainMenuAndMapPickerTest",
       "com.rustedwarfare.reforge.client.PickerStreamTest",
       "com.rustedwarfare.reforge.client.UiP004SkirmishLobbyTest",
@@ -144,6 +145,7 @@
     "pc": [
       "com.rustedwarfare.reforge.pc.CampaignInspectionTest",
       "com.rustedwarfare.reforge.pc.RuntimeLicenseTest",
+      "com.rustedwarfare.reforge.pc.DesktopFocusVisualTest",
       "com.rustedwarfare.reforge.pc.AboutPanelVisualTest",
       "com.rustedwarfare.reforge.pc.LanguageSwitchVisualTest",
       "com.rustedwarfare.reforge.pc.ActiveTerrainAtlasTest",

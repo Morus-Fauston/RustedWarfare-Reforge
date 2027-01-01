@@ -26,6 +26,7 @@ internal class SettingsCategorySectionControls(
     private val formFactorProvider: () -> DeviceFormFactor,
     soundSink: UiSoundSink,
     clockMillis: () -> Long,
+    private val mobile: Boolean,
     onLanguageChanged: (UiLanguage) -> Unit,
     onRefreshPackLists: () -> Unit,
     onAudioOrControlsChanged: (UserSettings) -> Unit,
@@ -165,6 +166,18 @@ internal class SettingsCategorySectionControls(
 
     private fun fpsLabel(limit: FrameRateLimit): String =
         if (limit.fps > 0) limit.fps.toString() else UiStrings.get("settings.nativeFps")
+
+    internal val displayMode = SegmentedControl(
+        skin = skin,
+        themeProvider = themeProvider,
+        fontsProvider = fontsProvider,
+        fallbackFontProvider = fallbackFontProvider,
+        options = UserSettings.DisplayMode.entries,
+        initialSelected = settingsStore.effective.displayMode,
+        labelOf = { UiStrings.get("settings.displayMode.${it.name}") },
+        soundSink = soundSink,
+        onSelected = { value -> settingsStore.update { it.withDisplayMode(value) } },
+    )
 
     private val frameLimit = SegmentedControl(
         skin = skin,
@@ -393,6 +406,7 @@ internal class SettingsCategorySectionControls(
         parent.addActor(uiScaleSegmented)
         parent.addActor(hudLayoutDensitySegmented)
         parent.addActor(minimapDockSegmented)
+        if (!mobile) parent.addActor(displayMode)
         parent.addActor(frameLimit)
         parent.addActor(displaySafeAreaAvoidanceSegmented)
         parent.addActor(healthBarModeSegmented)
@@ -418,6 +432,7 @@ internal class SettingsCategorySectionControls(
         muteSegmented.isVisible = false
         hudLayoutDensitySegmented.isVisible = false
         minimapDockSegmented.isVisible = false
+        displayMode.isVisible = false
         frameLimit.isVisible = false
         displaySafeAreaAvoidanceSegmented.isVisible = false
         healthBarModeSegmented.isVisible = false
@@ -443,6 +458,7 @@ internal class SettingsCategorySectionControls(
         muteSegmented.setOptionsAndSelection(listOf(false, true), eff.muted)
         hudLayoutDensitySegmented.setOptionsAndSelection(HudLayoutDensity.entries, eff.effectiveHudLayoutDensity(activeFormFactor))
         minimapDockSegmented.setOptionsAndSelection(MinimapDockPosition.entries, eff.effectiveMinimapDockPosition(activeFormFactor))
+        displayMode.setOptionsAndSelection(UserSettings.DisplayMode.entries, eff.displayMode)
         frameLimit.setOptionsAndSelection(FrameRateLimit.entries, eff.frameRateLimit)
         displaySafeAreaAvoidanceSegmented.setOptionsAndSelection(listOf(false, true), eff.displaySafeAreaAvoidance)
         healthBarModeSegmented.setOptionsAndSelection(HealthBarDisplayMode.entries, eff.healthBarDisplayMode)
@@ -483,12 +499,14 @@ internal class SettingsCategorySectionControls(
                 uiScaleSegmented.isVisible = true
                 hudLayoutDensitySegmented.isVisible = true
                 minimapDockSegmented.isVisible = true
+                displayMode.isVisible = !mobile
                 frameLimit.isVisible = true
                 displaySafeAreaAvoidanceSegmented.isVisible = true
                 healthBarModeSegmented.isVisible = true
                 fogEffectModeSegmented.isVisible = true
                 showIdleBuilderBadgeSegmented.isVisible = true
                 colorblindPaletteSegmented.isVisible = true
+                if (!mobile) outRows += "settings.displayMode" to displayMode
                 outRows += "settings.uiScale" to uiScaleSegmented
                 outRows += "settings.hudDensity" to hudLayoutDensitySegmented
                 outRows += "settings.minimapDock" to minimapDockSegmented
@@ -540,6 +558,7 @@ internal class SettingsCategorySectionControls(
                 out += DrawnAction("settings-ui-scale", uiScaleSegmented, UiScaleConfirmModal.formatPercent(uiScaleSegmented.selected), enabled = true)
                 out += DrawnAction("settings-hud-density", hudLayoutDensitySegmented, hudLayoutDensitySegmented.selected.localizedLabel(), enabled = true)
                 out += DrawnAction("settings-minimap-dock", minimapDockSegmented, minimapDockSegmented.selected.localizedLabel(), enabled = true)
+                if (!mobile) out += DrawnAction("settings-display-mode", displayMode, UiStrings.get("settings.displayMode.${displayMode.selected.name}"), enabled = true)
                 out += DrawnAction("settings-frame-limit", frameLimit, fpsLabel(frameLimit.selected), enabled = true)
                 out += DrawnAction("settings-display-safe-area-avoidance", displaySafeAreaAvoidanceSegmented, UiStrings.get(if (displaySafeAreaAvoidanceSegmented.selected) "common.on" else "common.off"), enabled = true)
                 out += DrawnAction("settings-health-bar-mode", healthBarModeSegmented, healthBarModeSegmented.selected.localizedLabel(), enabled = true)

@@ -372,6 +372,7 @@ class BootstrapScreen(
     override fun create() {
         offline.start()
         evidenceAndAutomation.createPresentation()
+        textFocus.applyDisplay()
         refreshBgmCatalog(force = true)
         updateHud()
     }
@@ -637,6 +638,12 @@ class BootstrapScreen(
 
     var thermalStatus: Int? = null
     val frameRateLimit: UserSettings.FrameRateLimit get() = benchmark.userSettings().frameRateLimit
+    interface DesktopWindow : AutoCloseable {
+        fun switchTo(mode: UserSettings.DisplayMode): UserSettings.DisplayMode
+        fun focus(editing: Boolean, x: Int, y: Int, height: Int)
+    }
+    var desktopWindow: DesktopWindow? = null
+    internal val textFocus = com.rustedwarfare.reforge.client.input.TextInputFocusPort(this)
     var applyDesktopLimit: ((Int) -> Unit)? = null
     private var lastLimit: UserSettings.FrameRateLimit? = null
     private val avoidance = AvoidancePolicy(isAndroidPlatform, Runtime.getRuntime().availableProcessors())
@@ -644,6 +651,8 @@ class BootstrapScreen(
 
     override fun render() {
         if (!presentationReady || disposed) return
+        textFocus.applyDisplay()
+        textFocus.tick(Gdx.graphics.deltaTime)
         imports.poll()
         packSettings.pollContent(clientEvidence)
         offline.observe()
@@ -842,32 +851,7 @@ class BootstrapScreen(
     fun automationStatus(): Map<String, Any?> = evidenceAndAutomation.automationStatus()
 
     override fun resize(width: Int, height: Int) {
-        cancelInput()
-        if (width > 0 && height > 0) {
-            val ppc = Gdx.graphics?.ppcY?.takeIf { it > 0f } ?: 0f
-            val ppi = Gdx.graphics?.ppiY?.takeIf { it > 0f } ?: 0f
-            uiMetrics = UiScale.metricsFromDensity(
-                width,
-                height,
-                effectiveTouchControls,
-                ppc,
-                ppi,
-                themeController.userScaleMultiplier,
-                formFactor = effectiveDeviceFormFactor,
-            )
-            recomputeDisplaySafeInsets()
-            viewport.unitsPerPixel = 1f / uiMetrics.scale
-            viewport.update(width, height, true)
-            battlefieldCamera.setToOrtho(false, viewport.worldWidth, viewport.worldHeight)
-            themeController.onScaleChanged(uiMetrics.scale)
-        } else {
-            viewport.update(width, height, true)
-        }
-        inGameScreen.onResize(viewport, battlefieldWidth, battlefieldHeight)
-        if (presentationReady) {
-            outGameShell.invalidate()
-            updateHud()
-        }
+        displayInput.resize(width, height)
         evidence.record("resize") {
             mapOf(
                 "width" to width, "height" to height,
@@ -883,6 +867,7 @@ class BootstrapScreen(
         offline.event("pause")
         benchmark.cancel()
         paused = true
+        textFocus.suspendEditing()
         bgmController.onHostPause()
         inGameScreen.onPause(launchCoordinator.generation)
         cancelStageFocusAndDropdowns()
@@ -923,6 +908,7 @@ class BootstrapScreen(
         disposed = true
         Gdx.input?.inputProcessor = null
         listOf<() -> Unit>(
+            { desktopWindow?.close(); desktopWindow = null },
             { imports.close() },
             { launchCoordinator.leaveMatch() },
             { launchCoordinator.close() },

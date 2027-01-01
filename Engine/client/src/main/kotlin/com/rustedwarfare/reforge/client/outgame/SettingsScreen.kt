@@ -140,6 +140,7 @@ internal class SettingsScreen(
     private val navActors = SettingsCategory.entries.map { cat -> NavRowActor(cat) }
 
     internal val sectionControls = SettingsCategorySectionControls(
+        mobile = mobile,
         skin = skin,
         settingsStore = settingsStore,
         themeProvider = themeProvider,

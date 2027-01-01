@@ -242,6 +242,8 @@ data class UserSettings internal constructor(
     /** Explicit minimap dock override; `null` resolves to `SIDEBAR_TOP` on all platforms (`PHONE`/`TABLET`/`DESKTOP`) (`ADR-023` §6). */
     internal val minimapDockPosition: MinimapDockPosition? = null,
     val displaySafeAreaAvoidance: Boolean = true,
+    val displayMode: DisplayMode = DisplayMode.WINDOWED,
+    val lastFullscreenMode: DisplayMode = DisplayMode.BORDERLESS,
     val frameRateLimit: FrameRateLimit = FrameRateLimit.FPS_60,
     val cameraPanSensitivity: Float = 1.0f,
     val cameraZoomSensitivity: Float = 1.0f,
@@ -263,6 +265,17 @@ data class UserSettings internal constructor(
     /** Persisted dual-scope (`IN_MATCH` & `REPLAY`) keyboard bindings. */
     internal val keyBindings: KeyBindings = KeyBindings.DEFAULT,
 ) {
+    enum class DisplayMode { WINDOWED, BORDERLESS, EXCLUSIVE }
+
+    internal fun withDisplayMode(mode: DisplayMode) = copy(
+        displayMode = mode,
+        lastFullscreenMode = if (mode == DisplayMode.WINDOWED) lastFullscreenMode else mode,
+    )
+
+    internal fun toggleDisplay() = withDisplayMode(
+        if (displayMode == DisplayMode.WINDOWED) lastFullscreenMode else DisplayMode.WINDOWED,
+    )
+
     enum class FrameRateLimit(val fps: Int) {
         FPS_30(30), FPS_60(60), FPS_120(120), NATIVE(0)
     }
@@ -608,6 +621,8 @@ class UserSettingsStore(
                     s.minimapDockPosition?.let { add("minimapDockPosition", it.code) }
                 }
                 .add("displaySafeAreaAvoidance", s.displaySafeAreaAvoidance)
+                .add("displayMode", s.displayMode.name)
+                .add("lastFullscreenMode", s.lastFullscreenMode.name)
                 .add("frameRateLimit", s.frameRateLimit.name)
                 .add("cameraPanSensitivity", roundFloat(s.cameraPanSensitivity))
                 .add("cameraZoomSensitivity", roundFloat(s.cameraZoomSensitivity))
@@ -757,6 +772,11 @@ class UserSettingsStore(
                     MinimapDockPosition.fromCodeOrNull(v.asString())
                 },
                 displaySafeAreaAvoidance = optBoolean("displaySafeAreaAvoidance", true),
+                displayMode = UserSettings.DisplayMode.entries.firstOrNull { it.name == root.getString("displayMode", "") }
+                    ?: UserSettings.DisplayMode.WINDOWED,
+                lastFullscreenMode = UserSettings.DisplayMode.entries.firstOrNull {
+                    it != UserSettings.DisplayMode.WINDOWED && it.name == root.getString("lastFullscreenMode", "")
+                } ?: UserSettings.DisplayMode.BORDERLESS,
                 frameRateLimit = UserSettings.FrameRateLimit.entries.firstOrNull { it.name == root.getString("frameRateLimit", "") }
                     ?: UserSettings.FrameRateLimit.FPS_60,
                 cameraPanSensitivity = optFloat("cameraPanSensitivity", 1.0f),
