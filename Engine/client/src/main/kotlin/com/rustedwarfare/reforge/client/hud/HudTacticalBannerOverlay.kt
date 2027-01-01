@@ -71,6 +71,12 @@ internal class HudTacticalBannerOverlay {
         activeObstaclesStage.add(rect)
     }
 
+    fun rebindAfterSeek(sessionIdentity: Int, messages: List<AuthoritativeMessageObservation>) {
+        reset()
+        lastSessionIdentity = sessionIdentity
+        lastIngestedMessageId = messages.maxOfOrNull { it.messageId } ?: 0L
+    }
+
     fun reset() {
         lastSessionIdentity = 0
         lastIngestedMessageId = 0L

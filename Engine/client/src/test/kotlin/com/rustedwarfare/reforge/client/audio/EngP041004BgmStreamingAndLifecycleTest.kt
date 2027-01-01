@@ -42,10 +42,11 @@ class EngP041004BgmStreamingAndLifecycleTest {
             private set
         private var completionListener: (() -> Unit)? = null
 
-        override fun play() {
+        override fun play(): Boolean {
             check(!closed) { "play() on closed stream" }
             playCalls++
             isPlaying = true
+            return true
         }
 
         override fun pause() {

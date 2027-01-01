@@ -285,7 +285,7 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
     fun reconcile(
         observation: PlayerObservation,
         unitsById: Map<String, UnitObservation>,
-        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+        livingOwnIds: Set<String>? = null,
     ) {
         if (selected.isEmpty() && totalGroupMembersCount == 0) return
 
@@ -331,13 +331,11 @@ internal class SelectionState(private val clockMillis: () -> Long = { System.nan
                     val removedByEvent = hasRemovalEvents && events.any { ev ->
                         ev.unitId == id && (ev.kind == "building-reclaimed" || ev.kind == "construction-cancelled")
                     }
-                    val deadAcrossWorlds = ownUnitsAcrossWorlds != null && id !in ownUnitsAcrossWorlds
+                    val deadAcrossWorlds = livingOwnIds != null && id !in livingOwnIds
                     if ((unit != null && !unit.alive) || removedByEvent || deadAcrossWorlds) {
                         iter.remove()
                         totalGroupMembersCount--
-                    } else if (ownUnitsAcrossWorlds != null) {
-                        if (id in ownUnitsAcrossWorlds) aliveCount++
-                    } else if (unit != null && unit.alive) {
+                    } else if (livingOwnIds != null || unit?.alive == true) {
                         aliveCount++
                     }
                 }

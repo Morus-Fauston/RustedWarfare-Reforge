@@ -12,6 +12,9 @@ import com.rustedwarfare.reforge.core.content.ContentResult
 import com.rustedwarfare.reforge.core.content.LoadedContentPack
 import org.junit.jupiter.api.Tag
 import java.nio.file.Path
+import java.nio.file.Files
+import com.rustedwarfare.reforge.client.session.SandboxSession
+import com.rustedwarfare.reforge.core.sim.Position
 import kotlin.test.*
 import org.junit.jupiter.api.io.TempDir
 
@@ -41,6 +44,71 @@ class ModTextureBudgetVisualTest {
         }
     }
 
+    @Test fun concurrentDefaultShotsKeepTheirOwnAtlasUnderPressure(@TempDir root: Path) = MenuGlHarness.run {
+        val base = ModMechScene.prepare(root)
+        fun install(unit: String, sprite: String) {
+            val sheet = Files.createDirectory(root.resolve(unit))
+            Files.copy(root.resolve(sprite), sheet.resolve("1.png"))
+            Files.copy(root.resolve("pod.png"), sheet.resolve("pod.png"))
+            val ini = root.resolve("$unit.ini")
+            Files.writeString(ini, Files.readString(ini)
+                .replace("image: pod.png", "image: $unit/pod.png")
+                .replace("[projectile_1]", "[projectile_1]\nimage: $unit/1.png")
+                .replace("speed: 10", "speed: 3"))
+        }
+        install("one", "arm.png")
+        install("two", "gun.png")
+        val pack = assertIs<ContentResult.Success<LoadedContentPack>>(ContentLoader.loadContentPack(root)).value
+        val scene = base.copy(unitDefinitions = pack.units, units = base.units.map {
+            if (it.unitId == "beta") it.copy(position = Position(270.0, 160.0)) else it
+        })
+        SandboxSession(scene).use { live ->
+            for (tick in 0..120) {
+                live.tick()
+                if (live.observation.projectiles.size >= 2) break
+            }
+            val shots = live.observation.projectiles
+            assertEquals(2, shots.size)
+            val keys = shots.map { assertNotNull(it.appearance.imageKey) }
+            assertEquals(2, keys.distinct().size)
+            val raw = SandboxRenderResources.from(scene)
+            val ids = listOf("sentinel", "shield")
+            val expected = ids.map { raw.units.getValue(it).projectileImages.keys.single() }
+            assertEquals(expected.toSet(), keys.toSet())
+            assertTrue(keys.all { it.startsWith("shot:") && it.length == 69 })
+            val alias = raw.units.getValue("sentinel").copy(spawned = false)
+            val resources = raw.withUnits(raw.units + ("alias" to alias))
+            SandboxGraphics.load(resources, MenuGlHarness.repo, fullBattlefield = true).use { graphics ->
+                val store = graphics.atlases
+                val dynamic = assertNotNull(store.dynamic)
+                val hosts = ids.map { store.units.getValue(it).texture }
+                assertNotSame(hosts.first(), hosts.last())
+                store.ensure("ship1")
+                val cold = store.units.getValue("ship1").texture
+                dynamic.budget.limit = 1
+                dynamic.endFrame()
+                val batch = SpriteBatch()
+                try {
+                    batch.begin()
+                    dynamic.ensureProjectiles(live.frame, batch)
+                    batch.end()
+                    val aliasTexture = store.units.getValue("alias").texture
+                    dynamic.endFrame()
+                    assertEquals(0, cold.textureObjectHandle)
+                    assertTrue(aliasTexture.textureObjectHandle != 0)
+                    for (i in ids.indices) {
+                        val region = assertNotNull(graphics.specialVisuals.resolveProjectileRegion(expected[i]))
+                        assertSame(hosts[i], region.texture)
+                    }
+                    assertTrue(hosts.all { it.textureObjectHandle != 0 })
+                    dynamic.endFrame()
+                    assertTrue(hosts.all { it.textureObjectHandle == 0 })
+                    assertEquals(0, aliasTexture.textureObjectHandle)
+                } finally { batch.dispose() }
+            }
+        }
+    }
+
     @Test fun liveParticleProtectsItsOwnStripButNotOtherEffectGroups(@TempDir root: Path) = MenuGlHarness.run {
         val source = SandboxRenderResources.from(ModMechScene.prepare(root))
         val image = source.units.getValue("sentinel")
@@ -50,6 +118,11 @@ class ModTextureBudgetVisualTest {
             val dynamic = assertNotNull(store.dynamic)
             val particle = BoundedModEffectPool(store)
             val flash = image.visuals!!.effects.getValue("flash")
+            val persistent = assertNotNull(graphics.modRenderer).pool
+            persistent.spawn(flash, 0f, 80f, 70f, 0f, null)
+            assertTrue(persistent.count > 0)
+            graphics.resetAfterSeek()
+            assertEquals(0, persistent.count)
             val retained = store.strips.getValue(checkNotNull(flash.image))[0].texture
             particle.spawn(flash, 0f, 100f, 100f, 0f, null)
             store.ensure("other")

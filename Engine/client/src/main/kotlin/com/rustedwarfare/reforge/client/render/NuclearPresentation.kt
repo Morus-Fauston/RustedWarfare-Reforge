@@ -34,6 +34,14 @@ internal class NuclearPresentation {
     private fun isNuclearOrInterceptor(appearance: ProjectileAppearance): Boolean =
         appearance == ProjectileAppearance.NUCLEAR || appearance == ProjectileAppearance.INTERCEPTOR
 
+    fun reset() {
+        previousTime = Double.NaN
+        emitters.clear()
+        particles.clear()
+        sample = null
+        liveTokensScratch.clear()
+    }
+
     fun project(view: PlayerObservation): List<NuclearEffectDrawing> {
         val now = view.simulationTime
         if (identityWorldId != view.worldId || identityPlayerId != view.playerId ||
@@ -41,9 +49,7 @@ internal class NuclearPresentation {
         ) {
             identityWorldId = view.worldId
             identityPlayerId = view.playerId
-            sample = null
-            emitters.clear()
-            particles.clear()
+            reset()
         }
         previousTime = now
 

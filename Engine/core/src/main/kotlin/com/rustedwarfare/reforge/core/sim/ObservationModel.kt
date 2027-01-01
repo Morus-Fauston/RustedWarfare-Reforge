@@ -357,7 +357,7 @@ data class ProjectileAppearance(
                 blue = rgb.third,
                 drawSize = descriptor.drawSize ?: fallback.drawSize,
                 colorHex = descriptor.color,
-                imageKey = descriptor.imagePath?.fileName?.toString(),
+                imageKey = descriptor.imageKey ?: descriptor.imagePath?.fileName?.toString(),
                 drawType = descriptor.drawType,
                 frame = descriptor.frame,
                 largeHitEffect = descriptor.largeHitEffect,

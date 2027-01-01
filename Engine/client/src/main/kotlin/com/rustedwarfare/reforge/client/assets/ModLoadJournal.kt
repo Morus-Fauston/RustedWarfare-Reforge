@@ -5,6 +5,7 @@ import org.hjson.JsonArray
 import org.hjson.JsonObject
 import org.hjson.JsonValue
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -30,7 +31,11 @@ internal class ModLoadJournal(private val directory: Path) {
                 stream.write(json.toString().toByteArray(Charsets.UTF_8))
                 stream.fd.sync()
             }
-            Files.move(tmp, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                Files.move(tmp, marker, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp, marker, StandardCopyOption.REPLACE_EXISTING)
+            }
             writing = true
         } finally {
             Files.deleteIfExists(tmp)
@@ -57,7 +62,7 @@ internal class ModLoadJournal(private val directory: Path) {
             emptyList()
         }
         // A damaged marker still suppresses automatic mounting. A read-only directory stays safe.
-        try { Files.deleteIfExists(marker) } catch (_: java.io.IOException) { }
+        writing = true
         return Interrupted(items)
     }
 }

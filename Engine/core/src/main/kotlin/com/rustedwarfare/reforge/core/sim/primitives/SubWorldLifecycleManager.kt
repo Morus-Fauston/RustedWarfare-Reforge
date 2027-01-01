@@ -103,7 +103,10 @@ internal object SubWorldLifecycleManager {
         slot.sleeping = !destroy
         slot.hideTab = destroy || hide
         if (destroy) {
-            state.productionLedger = state.productionLedger?.retireStage(slot.state.units.keys)
+            val retired = slot.state.units.keys
+            state.productionLedger = state.productionLedger?.retireStage(retired)
+            val work = state.buildingWork
+            if (work.payments.isNotEmpty()) state.buildingWork = work.withPayments(work.payments - retired)
             val bus = state.dynamicRules.currentScriptBusStateOrNull()
             bus?.destroyWorld(id)
             for ((unitId, unit) in slot.state.units) {

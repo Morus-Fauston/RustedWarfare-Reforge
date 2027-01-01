@@ -74,13 +74,19 @@ class AfterburnTrailTest {
         try {
             repeat(200) { context.advance(Step(it.toLong(), 1.0, "sim-tick")) }
             val presentation = AfterburnTrailPresentation()
+            val seeked = AfterburnTrailPresentation()
             fun project() = presentation.project(context.observePlayer(context.world, "p1"), loaded.renderResources)
             assertTrue(project().isEmpty())
+            fun seekParticles() = seeked.project(context.observePlayer(context.world, "p1"), loaded.renderResources)
+            assertTrue(seekParticles().isEmpty())
             assertIs<ActionResult.Accepted>(context.submit(MoveAction("move", "p1", "aa", Position(700.0, 300.0), context.world)))
             assertIs<ActionResult.Accepted>(context.submit(UnitAction("burn", "p1", "aa", "afterBurn", context.world)))
             repeat(3) { context.advance(Step(200L + it, 1.0, "sim-tick")); assertTrue(project().isEmpty()) }
             context.advance(Step(203, 1.0, "sim-tick"))
             val first = project()
+            assertEquals(2, seekParticles().size)
+            seeked.reset()
+            assertTrue(seekParticles().isEmpty())
             assertEquals(2, first.size)
             assertEquals(first, project(), "Drawing the same simulation observation must not emit twice")
             val unit = context.observe().units.single()

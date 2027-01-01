@@ -69,6 +69,8 @@ internal class PackSettingsController(
     }
 
     fun stopLoading() {
+        // Recovery also gets this callback on cancellation, load errors and disposal.
+        if (recoverySelection != null) return
         try { journal.finish() } catch (_: java.io.IOException) { packState.rejectReload("saveFailed") }
     }
 
@@ -487,6 +489,7 @@ internal class PackSettingsController(
         if (reload.pending) {
             reload.finish { packs ->
                 recoverySelection = null
+                stopLoading()
                 packs.firstOrNull()?.let { selectRoot(it.root) }
             }
         } else if (!packState.busy && packState.error == null) {
@@ -630,7 +633,15 @@ internal class PackSettingsController(
         val ids = selectedIds().filter { it != packId }
         val selected = if (enabled) listOf(packId) + ids else ids
         if (recoverySelection != null) {
-            if (canEditPacks() && !packState.busy) recoverySelection = selected
+            if (!canEditPacks() || packState.busy || reload.pending || selected == recoverySelection) return
+            val store = effectiveSettingsStoreProvider()
+            try {
+                check(store.cliOverrides.enabledContentPacks == null)
+                store.update { it.copy(enabledContentPacks = selected) }
+                recoverySelection = selected
+            } catch (_: Exception) {
+                packState.rejectReload("saveFailed")
+            }
         } else changeStack(selected)
     }
 
@@ -653,6 +664,7 @@ internal class PackSettingsController(
         }
         if (reload.clear()) {
             recoverySelection = null
+            stopLoading()
             selectRoot(initialRoot, initialContent)
             publishModOptions()
             onInvalidateAndRefreshHud()

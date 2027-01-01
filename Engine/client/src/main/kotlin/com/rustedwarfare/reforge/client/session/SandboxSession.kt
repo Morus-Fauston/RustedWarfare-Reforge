@@ -902,7 +902,7 @@ class SandboxSession internal constructor(
         }
         if (next.observation.stages.destroyed.isNotEmpty()) onStagesDestroyed?.invoke(next.observation.stages.destroyed)
         publishedFrameCount++
-        val ownAcross = if (this.scenario.isMultiWorld && !isAllAiSpectator) multiWorldState.allOwnUnitsAcrossWorlds() else null
+        val ownAcross = if (this.scenario.isMultiWorld && !isAllAiSpectator) context.livingOwnUnitIds(context.world, localPlayerId) else null
         if (selectionController.reconcile(next.observation, next.unitsById, ownAcross)) {
             feedback = "No selection"
         }

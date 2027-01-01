@@ -160,6 +160,9 @@ class UiP008005FogBeamAndGhostClientTest {
         assertEquals(EngineeringSparkPool.MAX_SPARKS, pool.activeCount, "Paused step must freeze active sparks")
         for (i in 0 until 10) pool.step(0.08f, paused = false)
         assertEquals(0, pool.activeCount, "Expired sparks must recycle cleanly back to 0")
+        assertTrue(pool.tryEmit(10.0, 20.0, EngineeringWorkKind.BUILD))
+        pool.clear()
+        assertEquals(0, pool.activeCount)
     }
 
     @Test

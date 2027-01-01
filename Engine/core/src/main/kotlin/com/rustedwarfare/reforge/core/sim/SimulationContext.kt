@@ -509,6 +509,9 @@ class SimulationContext internal constructor(
     fun visionSnapshot(world: WorldHandle, playerId: String): VisionSnapshot =
         fogBridge.visionSnapshot(world, playerId)
 
+    fun livingOwnUnitIds(world: WorldHandle, playerId: String): Set<String> =
+        collectLivingOwnIds(world, playerId)
+
     internal fun checkKnowledgeWorld(world: WorldHandle) {
         if (closed) throw KnowledgeException("closed", "Simulation is closed")
         if (world !== activeWorld) throw KnowledgeException("stale-world", "Knowledge access belongs to a different world")

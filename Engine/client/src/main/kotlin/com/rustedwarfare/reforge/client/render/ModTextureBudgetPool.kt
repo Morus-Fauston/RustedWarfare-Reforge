@@ -68,7 +68,7 @@ internal class ModAtlasBindings(
     private val owners = mutableMapOf<String, String>()
     private val parts = linkedMapOf<String, BattlefieldAtlasStore>()
     private val byAppearance = java.util.IdentityHashMap<UnitAppearance, String>()
-    private val projectileOwners = mutableMapOf<String, String>()
+    private val projectileOwners = mutableMapOf<String, MutableList<String>>()
     private val particleOwners = mutableSetOf<String>()
     private val originalSpark = if (resources.units.values.any { it.visuals != null }) target.spark else null
     private val originalBursts = target.bursts
@@ -83,9 +83,9 @@ internal class ModAtlasBindings(
     init {
         for ((id, image) in resources.units) if (!image.preload) {
             byAppearance[image] = id
-            for ((key, path) in image.projectileImages) {
-                projectileOwners[key] = id
-                projectileOwners[path.fileName.toString()] = id
+            for (key in image.projectileImages.keys) {
+                // One entry per type and key, even for aliases backed by different atlas groups.
+                projectileOwners.getOrPut(key) { ArrayList() }.add(id)
             }
         }
     }
@@ -99,7 +99,8 @@ internal class ModAtlasBindings(
         val shots = frame.observation.projectiles
         for (i in shots.indices) {
             val key = shots[i].appearance.imageKey ?: continue
-            projectileOwners[key]?.let { target.ensure(it, batch) }
+            val hosts = projectileOwners[key] ?: continue
+            for (j in hosts.indices) target.ensure(hosts[j], batch)
         }
     }
 

@@ -1,6 +1,7 @@
 package com.rustedwarfare.reforge.client.render
 import com.rustedwarfare.reforge.core.sim.Scenario
 import com.badlogic.gdx.graphics.Color
+import com.rustedwarfare.reforge.core.content.ProjectileProfile
 import com.rustedwarfare.reforge.core.content.TurretMount
 import com.rustedwarfare.reforge.core.content.WeaponRecoil
 import com.rustedwarfare.reforge.core.content.MapVisualLayer
@@ -408,14 +409,15 @@ class SandboxRenderResources private constructor(
                     shieldImagePath = images.shield, shieldRadius = unit.radius,
                     directionalShield = unit.shield?.directional == true,
                     projectileImages = Collections.unmodifiableMap(buildMap {
-                        unit.combat?.projectile?.appearance?.let { desc ->
-                            desc.imagePath?.let { p -> put(desc.key ?: "1", p) }
+                        fun bind(profile: ProjectileProfile?) {
+                            val desc = profile?.appearance ?: return
+                            val path = desc.imagePath ?: return
+                            put(desc.imageKey ?: path.fileName.toString(), path)
                         }
-                        for (m in mounts) {
-                            m.projectile.appearance?.let { mDesc ->
-                                mDesc.imagePath?.let { p -> put(mDesc.key ?: m.projectileName, p) }
-                            }
-                        }
+                        // Spawned payloads may have their own key without a turret of their own.
+                        for (profile in unit.projectileTable.values) bind(profile)
+                        bind(unit.combat?.projectile)
+                        for (mount in mounts) bind(mount.projectile)
                     }),
                     leftWingImagePath = images.leftWing, rightWingImagePath = images.rightWing,
                     beamImagePath = images.beam, beamStartImagePath = images.beamStart, beamEndImagePath = images.beamEnd,

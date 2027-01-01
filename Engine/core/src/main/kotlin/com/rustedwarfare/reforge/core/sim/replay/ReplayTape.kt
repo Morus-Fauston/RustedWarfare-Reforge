@@ -81,8 +81,10 @@ internal inline fun <T> checkedReplay(read: () -> T): T = try {
     throw IllegalArgumentException("Invalid or truncated replay", failure)
 }
 
-internal fun <T> ByteArray.unpack(read: CheckpointReader.() -> T): T = checkedReplay {
-    DataInputStream(inputStream()).use { data ->
+internal fun <T> ByteArray.unpack(read: CheckpointReader.() -> T): T = inputStream().unpack(read)
+
+internal fun <T> java.io.InputStream.unpack(read: CheckpointReader.() -> T): T = checkedReplay {
+    DataInputStream(this).use { data ->
         CheckpointReader(data).read().also { require(data.read() == -1) { "Unexpected trailing replay bytes" } }
     }
 }
@@ -443,7 +445,7 @@ class ReplayTape internal constructor(
             require(CRC32().apply { update(bytes, 0, end) }.value.toInt() == trailer.readInt()) { "Replay CRC mismatch" }
             val digest = MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, end) }
             require(digest.digest().contentEquals(bytes.copyOfRange(end + 4, bytes.size))) { "Replay checksum mismatch" }
-            bytes.copyOf(end).unpack {
+            ByteArrayInputStream(bytes, 0, end).unpack {
                 require(long() == MAGIC && int() == FORMAT) { "Unsupported replay format" }
                 val id = ReplayIdentity(string(), string(), string())
                 require(expected == null || expected == id) { "Replay engine, content or map mismatch" }

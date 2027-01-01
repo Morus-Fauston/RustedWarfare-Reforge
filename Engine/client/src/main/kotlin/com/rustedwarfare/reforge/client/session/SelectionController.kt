@@ -107,10 +107,10 @@ internal class SelectionController(
     fun reconcile(
         observation: PlayerObservation,
         unitsById: Map<String, UnitObservation>,
-        ownUnitsAcrossWorlds: Map<String, OwnedUnitWorldLocator>? = null,
+        livingOwnIds: Set<String>? = null,
     ): Boolean {
         val hadSelection = selectedIds.isNotEmpty()
-        selection.reconcile(observation, unitsById, ownUnitsAcrossWorlds)
+        selection.reconcile(observation, unitsById, livingOwnIds)
         val curBp = selectedBlueprint
         if (curBp != null && observation.constructionBlueprints.none { it.blueprintId == curBp && it.ownerPlayerId == host.localPlayerId }) {
             selectedBlueprint = null

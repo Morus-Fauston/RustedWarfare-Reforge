@@ -11,6 +11,9 @@ import com.rustedwarfare.reforge.client.session.*
 import com.rustedwarfare.reforge.core.content.*
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.replay.*
+import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import com.rustedwarfare.reforge.client.hud.HudTacticalBannerOverlay
+import com.rustedwarfare.reforge.client.hud.MatchMessageStreamState
 import org.junit.jupiter.api.io.TempDir
 import java.nio.ByteBuffer
 import java.nio.file.Path
@@ -134,6 +137,77 @@ class EngP041008PlaybackHotAnchorSoundRebindAndFailureIsolationTest {
         val sha = MessageDigest.getInstance("SHA-256").apply { update(copy, 0, bodyEnd) }.digest()
         System.arraycopy(sha, 0, copy, bodyEnd + 4, 32)
         return copy
+    }
+
+    @Test
+    fun roundTripReplaysNewBannersAndSilentlyBaselinesPastKills() {
+        val scene = minimalFastScene()
+        val id = ReplayIdentity(ReforgeVersion.DISPLAY_VERSION, "a".repeat(64), "pack")
+        val tape = OfflineSandboxHost(scene, true).use { host ->
+            val recorder = ReplayRecorder(host, id, interval = 14_400)
+            val commands = mapOf(
+                50L to "/msg all Earlier channel=banner duration=3s",
+                110L to "/msg all Again channel=banner duration=3s",
+                210L to "/damage unit_bravo 99999 source=p1",
+                2900L to "/msg all Late channel=banner duration=3s",
+            )
+            for (step in 0L..3000L) {
+                commands[step]?.let { line ->
+                    val command = SandboxCommandRequest(step, host.context.world, host.generation, line)
+                    assertEquals(SandboxCommandStatus.QUEUED, host.submit(command).status, line)
+                }
+                host.advance(Step(step, 1.0, "sim-tick"), false)
+                recorder.committed()
+                if (step in commands) assertEquals(SandboxCommandStatus.APPLIED, host.receipt(step)?.status, commands[step])
+            }
+            recorder.snapshot()
+        }
+        fun digest(driver: ReplayDriver): ByteArray {
+            val header = SaveSlotHeader("slot-1", SaveMatchMode.FREE_SANDBOX, "pack", "Match",
+                3000, 50.0, "2P", 1, "test", "a".repeat(64), emptyList())
+            MatchSaveRepository(tempDir).save(header) { writeWorld(driver.host.context) }
+            return MessageDigest.getInstance("SHA-256").digest(java.nio.file.Files.readAllBytes(tempDir.resolve("slot-1.sav")))
+        }
+        // Checkpoints also include the publication window and per-seat sound consumption.
+        // Give continuous playback exactly the same final publication and silent listener.
+        val continuous = ReplayDriver(tape, scene.map, scene.unitDefinitions)
+        val baseline = SandboxSession(scene, playback = continuous).use { session ->
+            repeat(3001) { session.tick(publishRenderFrame = it == 3000) }
+            session.consumeSilentSoundBaseline()
+            assertEquals(3000L, session.observation.stepIndex)
+            digest(continuous)
+        }
+        val driver = ReplayDriver(ReplayTape.decode(tape.encode()), scene.map, scene.unitDefinitions)
+        SandboxSession(scene, playback = driver).use { session ->
+            val banners = HudTacticalBannerOverlay()
+            val feed = MatchMessageStreamState()
+            val ctrl = assertNotNull(session.replayController)
+            val rebound = mutableListOf<Long>()
+            session.onSoundBaselineRebind = { sounds ->
+                assertTrue(sounds.sounds.isEmpty())
+                rebound.add(sounds.stepIndex)
+            }
+            session.onReplaySeeked = { rebindReplayMessages(session, feed, banners) }
+            fun refresh() {
+                val obs = session.observation
+                feed.ingestSessionObservation(session, null, null)
+                banners.sync(0f, obs.authoritativeMessages, obs.objectives, feed, System.identityHashCode(session))
+            }
+            fun seek(step: Long) {
+                assertNotNull(session.seekReplayTo(step))
+                refresh()
+                assertNull(banners.currentBannerForTest)
+                assertTrue(feed.allEntries.isEmpty())
+            }
+            seek(3000)
+            assertContentEquals(baseline, digest(ctrl.driver))
+            seek(100)
+            repeat(10) { session.tick(); refresh() }
+            assertEquals("Again", assertNotNull(banners.currentBannerForTest).text)
+            seek(3000)
+            assertEquals(listOf(3000L, 100L, 3000L), rebound)
+            assertContentEquals(baseline, digest(ctrl.driver))
+        }
     }
 
     @Test

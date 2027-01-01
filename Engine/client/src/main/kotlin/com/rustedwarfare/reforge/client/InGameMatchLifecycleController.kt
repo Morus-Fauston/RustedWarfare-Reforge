@@ -179,6 +179,11 @@ internal class InGameMatchLifecycleController(private val screen: InGameMatchScr
                     handleSessionActiveWorldChanged(pendingSession, prevWorldId, targetWorldId, focusPos)
                 }
                 pendingSession.onReplaySeeked = {
+                    screen.hudEvents.clear()
+                    val hud = if (screen.actorsInitialized) screen.hudOverlay else null
+                    hud?.screenTextOverlay?.reset()
+                    rebindReplayMessages(pendingSession, screen.messageStreamState, hud?.tacticalBannerOverlay)
+                    screen.graphics?.resetAfterSeek()
                     screen.onHudDirty()
                 }
                 pendingSession.onSoundBaselineRebind = { baseline ->
@@ -741,3 +746,10 @@ internal fun themedActivation(
 // Advance the same publication cursor even when all presentation assets are absent.
 internal fun soundBank(resources: ResolvedResourceSounds?): ResolvedResourceSounds =
     resources ?: ResolvedResourceSounds(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+
+/** The target observation is a baseline, never a batch of newly delivered kill notifications. */
+internal fun rebindReplayMessages(session: SandboxSession, feed: MatchMessageStreamState, banners: HudTacticalBannerOverlay?) {
+    feed.clear()
+    feed.ingestSessionObservation(session, null, null)
+    banners?.rebindAfterSeek(System.identityHashCode(session), session.observation.authoritativeMessages)
+}

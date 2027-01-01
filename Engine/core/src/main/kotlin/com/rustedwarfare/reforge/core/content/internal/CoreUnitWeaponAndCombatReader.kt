@@ -8,6 +8,12 @@ import java.nio.file.Path
  * [CoreUnitContentReader].
  */
 internal object CoreUnitWeaponAndCombatReader {
+    private fun spriteKey(type: String, slot: String): String {
+        val source = "${type.length}:$type$slot".toByteArray(Charsets.UTF_8)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(source)
+        return "shot:" + digest.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
     fun readProjectiles(reader: CoreUnitSectionReader): Map<String, ProjectileProfile> {
         val sections = reader.sections
         val interceptorProjectileNames = sections.entries
@@ -115,6 +121,7 @@ internal object CoreUnitWeaponAndCombatReader {
             ProjectileVisualDescriptor(
                 key = projKey,
                 imagePath = projImagePath,
+                imageKey = projImagePath?.let { spriteKey(reader.required("core", "name"), projKey) },
                 drawType = projDrawType,
                 drawSize = projDrawSize,
                 color = projColor,

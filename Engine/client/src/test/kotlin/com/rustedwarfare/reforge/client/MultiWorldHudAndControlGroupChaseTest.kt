@@ -357,6 +357,34 @@ class MultiWorldHudAndControlGroupChaseTest {
     }
 
     @Test
+    fun hiddenSleepingWorldKeepsGroupWithoutExposingItsPosition() {
+        SandboxSession(scenario = multiWorldScenario(), options = SandboxOptions(deploymentEnabled = true)).use { session ->
+            fun apply(command: String) {
+                val receipt = session.submitSandboxCommand("/world $command")
+                session.tick()
+                assertEquals(SandboxCommandStatus.APPLIED, assertNotNull(session.sandboxReceipt(receipt.sequence)).status)
+            }
+            assertTrue(session.switchActiveWorld("beta"))
+            session.select(Position(520.0, 320.0))
+            val members = setOf("p1_builder_b")
+            assertEquals(members, session.selectedIds)
+            session.selectionController.saveGroup(1)
+            apply("sleep beta hide_tab=true fallback=alpha")
+            repeat(8) { session.tick() }
+            assertEquals("alpha", session.activeWorldId)
+            assertFalse(session.switchActiveWorld("beta"))
+            assertNull(session.multiWorldState.resolveRemoteGroupChase(members.toList(), "alpha"))
+            assertEquals(1, session.groupCount(1))
+            apply("wake beta")
+            assertEquals(1, session.groupCount(1))
+            session.selectionController.recallGroup(1)
+            assertEquals(members, session.selectedIds)
+            apply("destroy beta fallback=alpha")
+            assertEquals(0, session.groupCount(1))
+        }
+    }
+
+    @Test
     fun playerTabsAndGroupFocusFollowAuthoritativeStageAccess() {
         val scene = multiWorldScenario()
         val hidden = scene.copy(subWorlds = scene.subWorlds.map { it.copy(initiallySelectable = it.worldId == "alpha") })

@@ -65,7 +65,10 @@ class EngP019005SpecialVisualsTest {
                   "movement": { "movementType": "HOVER", "moveSpeed": 1.0, "moveAccelerationSpeed": 0.05, "moveDecelerationSpeed": 0.05, "maxTurnSpeed": 2.0, "turnAcceleration": 0.1 },
                   "attack": { "canAttack": true, "canAttackLandUnits": true, "maxAttackRange": 200, "shootDelay": 20, "turretSize": 8, "turretTurnSpeed": 5 },
                   "weapons": [{ "name": "main", "x": 0, "y": 5, "projectile": "bolt", "chargeEffectImage": "charge.png", "warmup": 6 }],
-                  "projectiles": [{ "name": "bolt", "directDamage": 20, "life": 40, "speed": 5.0, "image": "plasma.png" }]
+                  "projectiles": [
+                    { "name": "bolt", "directDamage": 20, "life": 40, "speed": 5.0, "image": "plasma.png", "spawnProjectilesOnEndOfLife": "child" },
+                    { "name": "child", "directDamage": 5, "life": 10, "speed": 3.0, "image": "plasma.png" }
+                  ]
                 }
                 """.trimIndent(),
             )
@@ -123,8 +126,13 @@ class EngP019005SpecialVisualsTest {
             assertEquals(dir.resolve("arm2.png"), app.arm2ImagePath)
             assertEquals(dir.resolve("charge.png"), app.weaponImages.getValue("main").chargeEffectImagePath)
             assertEquals(6.0, app.weaponImages.getValue("main").maxWarmup)
-            assertEquals(dir.resolve("plasma.png"), app.projectileImages.getValue("bolt"))
-            assertTrue(dir.resolve("plasma.png") in app.projectileImages.values)
+            val descriptor = assertNotNull(pack.units.getValue("heroUnit").combat?.projectile?.appearance)
+            assertEquals("bolt", descriptor.key)
+            assertEquals(dir.resolve("plasma.png"), app.projectileImages.getValue(assertNotNull(descriptor.imageKey)))
+            val child = assertNotNull(pack.units.getValue("heroUnit").combat?.projectile?.endOfLife?.appearance)
+            val childKey = assertNotNull(child.imageKey)
+            assertTrue(childKey != descriptor.imageKey)
+            assertEquals(dir.resolve("plasma.png"), app.projectileImages[childKey])
 
             assertEquals(
                 SpecialVisualEffects.LIGHT_25,

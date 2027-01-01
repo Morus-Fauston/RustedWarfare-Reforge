@@ -109,6 +109,27 @@ internal class ClientBgmController(
         var last: Int = -1
     }
 
+    private val failedTracks = mutableSetOf<BgmAudioSource>()
+    private data class Timing(val size: Long, val modified: java.nio.file.attribute.FileTime?, val seconds: Float?)
+    private val timings = mutableMapOf<BgmAudioSource, Timing>()
+
+    private fun sourceKey(source: BgmAudioSource) =
+        if (source is BgmAudioSource.LocalFile) BgmAudioSource.LocalFile(source.path.toAbsolutePath().normalize()) else source
+
+    private fun scanOnce(source: BgmAudioSource): Float? {
+        val key = sourceKey(source)
+        val attrs = if (key is BgmAudioSource.LocalFile) runCatching {
+            Files.readAttributes(key.path, java.nio.file.attribute.BasicFileAttributes::class.java)
+        }.getOrNull() else null
+        val size = attrs?.size() ?: -1L
+        val modified = attrs?.lastModifiedTime()
+        val previous = timings[key]
+        if (previous != null && previous.size == size && previous.modified == modified) return previous.seconds
+        val seconds = duration(key)
+        timings[key] = Timing(size, modified, seconds)
+        return seconds
+    }
+
     private val bags = mutableMapOf<BgmSlot, Bag>()
     private val lock = Any()
     private var ownerThread: Thread = Thread.currentThread()
@@ -180,6 +201,8 @@ internal class ClientBgmController(
                     }
                 }
             }
+            failedTracks.clear()
+            timings.keys.retainAll(nextCatalog.slots.values.flatten().mapTo(mutableSetOf()) { sourceKey(it.source) })
             catalog = nextCatalog
             outgoing?.let { out ->
                 if (nextCatalog.tracksFor(out.slot).none { it == out.track }) {
@@ -379,8 +402,29 @@ internal class ClientBgmController(
         )
     }
 
+    // Probe muted before publishing the stream or demoting the old primary.
+    private fun openPlaying(track: ResolvedBgmTrack, single: Boolean): PlaybackMusic? {
+        if (sourceKey(track.source) in failedTracks) return null
+        val music = musicFactory.open(track.source) ?: return null
+        music.isLooping = single && track.loopStartSec <= 0.0
+        music.volume = 0f
+        if (runCatching { music.play() }.getOrDefault(false)) return music
+        failedTracks.add(sourceKey(track.source))
+        runCatching { music.close() }
+        return null
+    }
+
+    private fun restart(stream: ActiveStream): Boolean {
+        if (runCatching { stream.music.play() }.getOrDefault(false)) return true
+        failedTracks.add(sourceKey(stream.track.source))
+        if (primary === stream) primary = null
+        if (outgoing === stream) outgoing = null
+        closeStream(stream)
+        return false
+    }
+
     private fun openNext(slot: BgmSlot, pool: List<ResolvedBgmTrack>): Pair<ResolvedBgmTrack, PlaybackMusic>? {
-        if (pool.size == 1) return musicFactory.open(pool.first().source)?.let { pool.first() to it }
+        if (pool.size == 1) return openPlaying(pool.first(), true)?.let { pool.first() to it }
         val bag = bags.getOrPut(slot) { Bag() }
         val failed = mutableSetOf<Int>()
         while (failed.size < pool.size) {
@@ -392,7 +436,7 @@ internal class ClientBgmController(
             val pick = bag.remaining.indexOfFirst { it != bag.last }.coerceAtLeast(0)
             val index = bag.remaining.removeAt(pick)
             val track = pool[index]
-            val music = musicFactory.open(track.source)
+            val music = openPlaying(track, false)
             if (music != null) {
                 bag.last = index
                 return track to music
@@ -425,9 +469,8 @@ internal class ClientBgmController(
 
         val singleTrackPool = pool.size == 1
         val useNativeLoop = singleTrackPool && track.loopStartSec <= 0.0
-        music.isLooping = useNativeLoop
 
-        val length = if (singleTrackPool || crossfadeSeconds <= 0f) null else duration(track.source)
+        val length = if (singleTrackPool || crossfadeSeconds <= 0f) null else scanOnce(track.source)
         // Both envelopes must finish before EOS and before the next short track needs its own tail.
         val remaining = primary?.let { old -> old.lengthSeconds?.minus(old.music.positionSeconds) }
         val overlap = if (!crossfade) 0f else minOf(
@@ -472,7 +515,6 @@ internal class ClientBgmController(
         primary = newStream
         pendingTrackStart = false
         music.volume = computeStreamVolumeLocked(newStream)
-        music.play()
         refreshStreamVolumesLocked()
     }
 
@@ -520,7 +562,7 @@ internal class ClientBgmController(
             stream.activeCycle = ++nextCycleToken
             armCompletionListenerLocked(stream)
             val targetSec = stream.track.loopStartSec.toFloat().coerceAtLeast(0f)
-            stream.music.play()
+            if (!restart(stream)) return
             if (targetSec > 0f) {
                 stream.music.positionSeconds = targetSec
             }
@@ -589,9 +631,9 @@ internal class ClientBgmController(
                 refreshStreamVolumesLocked()
                 return
             }
-            outgoing?.music?.play()
+            outgoing?.let { restart(it) }
             active.music.volume = computeStreamVolumeLocked(active)
-            active.music.play()
+            if (!restart(active)) reconcileSceneTargetLocked(immediateIfEmpty = true)
             refreshStreamVolumesLocked()
         } else {
             reconcileSceneTargetLocked(immediateIfEmpty = true)

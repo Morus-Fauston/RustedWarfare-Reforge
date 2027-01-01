@@ -32,6 +32,13 @@ internal class AfterburnTrailPresentation {
     private val activeEmitterIdsScratch = HashSet<String>()
     private val particles = ArrayList<Particle>()
 
+    fun reset() {
+        previousTime = Double.NaN
+        emitters.clear()
+        particles.clear()
+        activeEmitterIdsScratch.clear()
+    }
+
     fun project(
         view: PlayerObservation,
         resources: SandboxRenderResources,
@@ -43,9 +50,7 @@ internal class AfterburnTrailPresentation {
         ) {
             identityWorldId = view.worldId
             identityPlayerId = view.playerId
-            previousTime = Double.NaN
-            emitters.clear()
-            particles.clear()
+            reset()
         }
         val delta = if (previousTime.isNaN()) 0.0 else now - previousTime
         previousTime = now

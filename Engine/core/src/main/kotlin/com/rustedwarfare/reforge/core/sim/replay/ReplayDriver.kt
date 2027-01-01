@@ -6,6 +6,11 @@ import com.rustedwarfare.reforge.core.content.UnitDefinition
 import com.rustedwarfare.reforge.core.navigation.GroupMoveRequest
 import com.rustedwarfare.reforge.core.sim.*
 import com.rustedwarfare.reforge.core.sim.checkpoint.*
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 
 /**
  * In-memory hot checkpoint snapshot captured at committed replay step boundaries (`@900` steps)
@@ -14,8 +19,27 @@ import com.rustedwarfare.reforge.core.sim.checkpoint.*
 class ReplayHotAnchor internal constructor(
     val step: Long,
     internal val offset: Int,
-    internal val rawCheckpointBytes: ByteArray,
-)
+    private val compressed: ByteArray,
+    internal val rawSize: Int,
+) {
+    internal val compressedSize get() = compressed.size
+
+    internal fun open(): InflaterInputStream {
+        require(rawSize in 1..MAX_HOT_BYTES)
+        return object : InflaterInputStream(compressed.inputStream()) {
+            private var remaining = rawSize
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val count = super.read(b, off, minOf(len, remaining + 1))
+                require(count <= remaining && (count >= 0 || remaining == 0)) { "Invalid hot checkpoint size" }
+                if (count > 0) remaining -= count
+                return count
+            }
+        }
+    }
+}
+
+// Same expansion ceiling as a saved match. Oversized checkpoints simply skip the RAM cache.
+private const val MAX_HOT_BYTES = 256 shl 20
 
 /** targetStep is inclusive. By default run a fresh opening, or resume the original save boundary. */
 class ReplayDriver private constructor(
@@ -187,8 +211,18 @@ class ReplayDriver private constructor(
         if (failed || !host.context.hasAdvanced) return null
         val step = host.context.stepIndex
         if (!isSafeAnchorOffset(step, cursor)) return null
-        val bytes = packet { writeWorld(host.context, host = host.replaySnapshot()) }
-        return ReplayHotAnchor(step, cursor, bytes)
+        val bytes = ByteArrayOutputStream()
+        val codec = Deflater(Deflater.BEST_SPEED)
+        try {
+            val count = DataOutputStream(DeflaterOutputStream(bytes, codec, 65536).buffered(65536)).use {
+                CheckpointWriter(it).writeWorld(host.context, host = host.replaySnapshot())
+                it.size()
+            }
+            if (count !in 1..MAX_HOT_BYTES) return null
+            return ReplayHotAnchor(step, cursor, bytes.toByteArray(), count)
+        } finally {
+            codec.end()
+        }
     }
 
     /**
@@ -269,7 +303,7 @@ class ReplayDriver private constructor(
     private fun restoreHot(anchor: ReplayHotAnchor): OfflineSandboxHost {
         var pending: RestoredMatch? = null
         try {
-            val restored = anchor.rawCheckpointBytes.unpack {
+            val restored = anchor.open().unpack {
                 val r = readWorldInternal(
                     primaryMap = map,
                     subWorldMaps = subWorldMaps,

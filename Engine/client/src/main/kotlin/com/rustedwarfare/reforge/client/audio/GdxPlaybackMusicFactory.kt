@@ -50,9 +50,10 @@ internal object GdxPlaybackMusicFactory : PlaybackMusicFactory {
                     if (!closed) runCatching { music.position = value.coerceAtLeast(0f) }
                 }
 
-            override fun play() {
-                if (!closed) runCatching { music.play() }
-            }
+            override fun play(): Boolean = !closed && runCatching {
+                music.play()
+                music.isPlaying
+            }.getOrDefault(false)
 
             override fun pause() {
                 if (!closed) runCatching { music.pause() }

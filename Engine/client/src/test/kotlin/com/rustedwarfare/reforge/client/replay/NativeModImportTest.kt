@@ -83,7 +83,7 @@ class NativeModImportTest {
                 override var positionSeconds = 0f
                 override var isLooping = false
                 override var isPlaying = false
-                override fun play() { isPlaying = true }
+                override fun play(): Boolean { isPlaying = true; return true }
                 override fun pause() { isPlaying = false }
                 override fun stop() { isPlaying = false }
                 override fun close() { isPlaying = false }

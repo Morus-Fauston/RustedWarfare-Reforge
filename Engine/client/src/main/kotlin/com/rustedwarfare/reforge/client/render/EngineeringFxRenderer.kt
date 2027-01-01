@@ -56,6 +56,7 @@ internal class EngineeringSparkPool(val capacity: Int = MAX_SPARKS) {
         active.fill(false)
         activeCount = 0
         cursor = 0
+        prngState = 0x5EED_CAFE
     }
 
     fun step(deltaSec: Float, paused: Boolean) {

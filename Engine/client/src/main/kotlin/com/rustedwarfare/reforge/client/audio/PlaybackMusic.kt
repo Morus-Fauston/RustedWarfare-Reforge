@@ -15,7 +15,7 @@ internal interface PlaybackMusic : AutoCloseable {
     val isPlaying: Boolean
     var positionSeconds: Float
 
-    fun play()
+    fun play(): Boolean
     fun pause()
     fun stop()
     fun setOnCompletionListener(listener: (() -> Unit)?)

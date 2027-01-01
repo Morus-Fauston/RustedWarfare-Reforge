@@ -242,6 +242,8 @@ data class ProjectileVisualDescriptor(
     val color: String? = null,
     val frame: Int? = null,
     val largeHitEffect: Boolean = false,
+    /** Stable sprite identity independent of install path, firing instance and observation visibility. */
+    val imageKey: String? = null,
 )
 
 data class TurretMount(val localX: Double = 0.0, val localY: Double = 0.0)

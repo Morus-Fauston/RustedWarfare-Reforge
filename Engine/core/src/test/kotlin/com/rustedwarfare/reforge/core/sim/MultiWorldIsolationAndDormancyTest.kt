@@ -568,6 +568,9 @@ class MultiWorldIsolationAndDormancyTest {
             assertTrue(slot("a").sharedDormant && paused === slot("a").state)
             assertEquals(step,slot("a").steppedSteps)
             assertTrue("tank_a" in paused.units)
+            assertEquals(setOf("tank_a", "tank_b", "tank_c"), ctx.livingOwnUnitIds(ctx.world, "p1"))
+            assertTrue(ctx.livingOwnUnitIds(ctx.world, "p2").isEmpty())
+            assertFailsWith<KnowledgeException> { ctx.livingOwnUnitIds(ctx.world, "unknown") }
             for (operation in listOf("world wake a", "world destroy a")) {
                 val aborted = assertFailsWith<IllegalStateException> {
                     ctx.advanceInternal(Step(time, 1.0, "sim-tick"), injectFailureAfterUpdate = true) { run(operation) }
@@ -583,7 +586,12 @@ class MultiWorldIsolationAndDormancyTest {
             run("world sleep b")
             tick()
             val prior = slot("b").state
+            val state = ctx.currentStepState
+            val cost = com.rustedwarfare.reforge.core.sim.economy.SitePayment("p1", "worker", "builder", 35)
+            state.buildingWork = state.buildingWork.withPayments(mapOf("tank_b" to cost, "tank_a" to cost))
             run("world destroy b")
+            assertEquals(mapOf("tank_a" to cost), state.buildingWork.payments)
+            assertFalse("tank_b" in ctx.livingOwnUnitIds(ctx.world, "p1"))
             assertTrue("tank_b" in prior.units)
             assertTrue(slot("b").state.units.isEmpty())
             assertTrue(ctx.currentStepState.pendingEvents.none { it.kind=="unit-died" })

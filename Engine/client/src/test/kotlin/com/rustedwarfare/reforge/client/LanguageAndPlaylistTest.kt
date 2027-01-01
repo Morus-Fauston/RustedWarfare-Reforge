@@ -69,17 +69,76 @@ class LanguageAndPlaylistTest {
         }))
     }
 
-    private class Music : PlaybackMusic {
+    private class Music(var fail: Boolean = false) : PlaybackMusic {
         override var volume = 0f
         override var isLooping = false
         override var isPlaying = false
         override var positionSeconds = 0f
         var closed = false
-        override fun play() { isPlaying = true }
+        var starts = 0
+        override fun play(): Boolean { starts++; isPlaying = !fail; return isPlaying }
         override fun pause() { isPlaying = false }
         override fun stop() { isPlaying = false }
         override fun setOnCompletionListener(listener: (() -> Unit)?) = Unit
         override fun close() { closed = true }
+    }
+
+    @Test fun failedDecodersAreClosedOncePerCatalogAndPageScansAreCached() {
+        val opened = mutableListOf<Music>()
+        var scans = 0
+        ClientBgmController(
+            PlaybackMusicFactory { Music(true).also(opened::add) }, duration = { scans++; null },
+        ).use { ctrl ->
+            ctrl.setScene(BgmScene.MATCH)
+            val tracks = catalog(2)
+            ctrl.applyCatalog(tracks)
+            repeat(120) { ctrl.update(1f / 60) }
+            assertEquals(2, opened.size)
+            assertTrue(opened.all { it.closed && it.starts == 1 })
+            assertNull(ctrl.activeTrack)
+            assertTrue(scans <= 2)
+            ctrl.applyCatalog(tracks)
+            assertEquals(2, opened.size)
+            ctrl.applyCatalog(catalog(1))
+            assertEquals(3, opened.size)
+            assertTrue(opened.last().closed)
+        }
+    }
+
+    @Test fun timingCacheIncludesSizeAndModificationTimeAndCachesUnreadableHeaders() {
+        val file = Files.write(dir.resolve("same.ogg"), byteArrayOf(1))
+        val manifest = ResourceBgmManifest.read(
+            """{"formatVersion":1,"slots":{"match":[{"id":"a:bgm/a","file":"a.ogg"},{"id":"a:bgm/b","file":"b.ogg"}]}}""".toByteArray(),
+            "bgm.json",
+        )
+        val tracks = ResourceBgmComposer.compose(listOf(ResourceBgmComposer.Layer("test:base", manifest) {
+            BgmAudioSource.LocalFile(if (it == "a.ogg") file else dir.resolve("./same.ogg"))
+        }))
+        val opened = mutableListOf<Music>()
+        var scans = 0
+        ClientBgmController(PlaybackMusicFactory { Music().also(opened::add) }, duration = { scans++; null }).use { ctrl ->
+            ctrl.setScene(BgmScene.MATCH)
+            ctrl.applyCatalog(tracks)
+            fun rotate() {
+                opened.last().isPlaying = false
+                ctrl.update(0.02f)
+            }
+            repeat(4) { rotate() }
+            assertEquals(1, scans)
+            val time = Files.getLastModifiedTime(file)
+            Files.write(file, byteArrayOf(1, 2))
+            Files.setLastModifiedTime(file, time)
+            rotate()
+            assertEquals(2, scans)
+            Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(time.toMillis() + 5000))
+            rotate()
+            assertEquals(3, scans)
+            ctrl.onHostPause()
+            opened.last().fail = true
+            ctrl.onHostResume()
+            assertNull(ctrl.activeTrack)
+            assertTrue(opened.all { it.closed })
+        }
     }
 
     @Test fun fontHandleCannotMapAnUnrelatedFile() {

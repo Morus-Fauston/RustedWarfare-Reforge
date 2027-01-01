@@ -9,7 +9,6 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.rustedwarfare.reforge.core.content.GroundRules
 import com.rustedwarfare.reforge.core.sim.Position
 import com.rustedwarfare.reforge.core.sim.Scenario
-import com.rustedwarfare.reforge.core.sim.UnitObservation
 import java.nio.file.Path
 import com.rustedwarfare.reforge.client.*
 import com.rustedwarfare.reforge.client.assets.*
@@ -17,21 +16,6 @@ import com.rustedwarfare.reforge.client.diagnostics.*
 import com.rustedwarfare.reforge.client.input.*
 import com.rustedwarfare.reforge.client.overlay.*
 import com.rustedwarfare.reforge.client.session.*
-
-internal fun unitDrawOrder(units: List<UnitObservation>): List<UnitObservation> {
-    fun layer(unit: UnitObservation): Int = when {
-        unit.flightPose != null && unit.height > 0.0 -> 3
-        !unit.alive -> 0
-        unit.amphibiousJet?.surfacePresentation == false -> 1
-        unit.amphibiousJet?.surfacePresentation == true || unit.flightPose != null -> 3
-        else -> 2
-    }
-    val byId = units.associateBy { it.unitId }
-    return units.sortedWith(compareBy({ unit ->
-        val host = unit.attachment?.let { byId[it.parentUnitId] }
-        layer(host ?: unit)
-    }, { it.attachment != null }))
-}
 
 /**
  * Battlefield renderer facade coordinating [BattlefieldAtlasLoader], [TerrainCacheRenderer],
@@ -192,7 +176,7 @@ internal class SandboxGraphics private constructor(
         UnitDecalBatchRenderer(atlases,projection,resources) else null
     private val afterburnTrails = AfterburnTrailPresentation()
     private val nuclearPresentation = NuclearPresentation()
-    private val specialVisuals = UnitSpecialVisualRenderer(projection)
+    internal val specialVisuals = UnitSpecialVisualRenderer(projection)
     private val overlayRenderer = BattlefieldOverlayRenderer(resources, projection, specialVisuals, nuclearPresentation)
     internal var playerColorShader: ShaderProgram? = null
         private set
@@ -922,6 +906,14 @@ internal class SandboxGraphics private constructor(
         isAlliedProvider = isAlliedProvider,
         strategicProjections = strategicProjections,
     )
+
+    internal fun resetAfterSeek() {
+        cachedFrameContext = null
+        modRenderer?.reset()
+        afterburnTrails.reset()
+        nuclearPresentation.reset()
+        overlayRenderer.clear()
+    }
 
     override fun close() {
         var failure: Exception? = null

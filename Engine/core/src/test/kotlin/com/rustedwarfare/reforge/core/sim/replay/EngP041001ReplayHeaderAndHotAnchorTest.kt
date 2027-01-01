@@ -69,6 +69,18 @@ class EngP041001ReplayHeaderAndHotAnchorTest {
     }
 
     @Test
+    fun hotCheckpointExpansionIsBoundedByDeclaredSize() {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out).use { it.write(ByteArray(4096)) }
+        for (raw in listOf(1, 4095, 4097, Int.MAX_VALUE)) {
+            assertFailsWith<IllegalArgumentException> {
+                ReplayHotAnchor(1L, 0, out.toByteArray(), raw).open().use { it.readBytes() }
+            }
+        }
+        assertEquals(4096, ReplayHotAnchor(1L, 0, out.toByteArray(), 4096).open().use { it.readBytes().size })
+    }
+
+    @Test
     fun hotAnchorRestoreAndForwardFastForwardAreBitIdenticalWithZeroRedundantObservations() {
         val pack = (ContentLoader.loadBuiltInCorePack() as ContentResult.Success).value
         val scene = ScenarioCatalog.crossSea.buildScenario(ScenarioCatalog.deriveBenchmarkDefinitions(pack.units))
@@ -104,7 +116,9 @@ class EngP041001ReplayHeaderAndHotAnchorTest {
             for (step in 0L..60L) {
                 driver.advance(materializeObservation = false)
                 if (step == 20L || step == 40L || step == 60L) {
-                    anchors.add(assertNotNull(driver.captureHotAnchor()))
+                    val anchor = assertNotNull(driver.captureHotAnchor())
+                    assertTrue(anchor.compressedSize < anchor.rawSize)
+                    anchors.add(anchor)
                 }
             }
             // Seek backward to 45 using hot anchor @40 -> catch-up steps 41..44 perform zero Observation materializations!

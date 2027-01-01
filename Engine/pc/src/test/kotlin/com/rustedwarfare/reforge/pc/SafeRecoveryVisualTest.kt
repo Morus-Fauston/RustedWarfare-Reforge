@@ -23,7 +23,7 @@ class SafeRecoveryVisualTest {
                 assertTrue(safeRecovery.active)
                 pause()
                 resume()
-                assertFalse(packState.busy || Files.exists(marker))
+                assertTrue(!packState.busy && Files.exists(marker))
                 assertTrue(safeRecovery.active && packState.enabledPackages.isEmpty())
                 repeat(2) { render() }
                 click(this, safeRecovery.review)
@@ -40,7 +40,7 @@ class SafeRecoveryVisualTest {
         }
     }
 
-    @Test fun interruptedLoadKeepsSettingsUntilExplicitReload() = MenuGlHarness.run {
+    @Test fun interruptedLoadKeepsGuardAcrossRestartsAndPersistsEditsImmediately() = MenuGlHarness.run {
         for (lang in UiLanguage.entries) ResourceImagePackApplicationFixture().use { fixture ->
             val file = fixture.root.resolve("settings.json")
             val store = UserSettingsStore(file)
@@ -57,7 +57,11 @@ class SafeRecoveryVisualTest {
             MenuGlHarness.menu(fixture, store) {
                 assertTrue(safeRecovery.active)
                 assertTrue(packState.enabledPackages.isEmpty() && packState.composition == null && !packState.busy)
-                assertFalse(Files.exists(marker))
+                assertTrue(Files.exists(marker))
+            }
+            MenuGlHarness.menu(fixture, UserSettingsStore(file)) {
+                assertTrue(safeRecovery.active)
+                assertTrue(packState.enabledPackages.isEmpty())
                 snap("recovery-${lang.code}")
                 click(this, safeRecovery.review)
                 repeat(4) { render() }
@@ -67,8 +71,14 @@ class SafeRecoveryVisualTest {
                 click(this, "content-pack-disable:$bad")
                 repeat(3) { render() }
                 assertFalse(packState.busy)
-                assertEquals(original.enabledContentPacks, UserSettingsStore(file).effective.enabledContentPacks)
+                assertEquals(listOf(good, DefaultBaseContentPack.ID), UserSettingsStore(file).effective.enabledContentPacks)
                 assertEquals(known, UserSettingsStore(file).effective.knownContentPackPaths)
+            }
+            MenuGlHarness.menu(fixture, UserSettingsStore(file)) {
+                assertTrue(safeRecovery.active && !packState.busy)
+                click(this, safeRecovery.review)
+                repeat(4) { render() }
+                assertFalse(packSettings.buildSettingsContentPackEntries().single { it.id == bad }.enabled)
                 click(this, "content-reload")
                 assertTrue(Files.exists(marker))
                 settle(this)
@@ -113,6 +123,7 @@ class SafeRecoveryVisualTest {
                     assertNotNull(packState.reloadError)
                     assertTrue(offline.copy())
                     assertContains(summary, "recovery=true")
+                    assertTrue(Files.exists(marker))
                     assertContains(summary, "latestAttempt=BLOCKED_ERROR")
                     packSettings.setSettingsContentPackEnabled(bad, false)
                     settingsScreen.refreshPackLists()

@@ -96,8 +96,6 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
                 val norm = normalize(path)
                 val region = projectileRegionsByPath.getOrPut(norm) { resolveRegion(norm) }
                 projectileRegionsByKey[key] = region
-                rawPath.fileName?.toString()?.let { projectileRegionsByKey[it] = region }
-                path.fileName?.toString()?.let { projectileRegionsByKey[it] = region }
             }
         }
         if (only != null) return
@@ -110,7 +108,7 @@ internal class UnitSpecialVisualRenderer(private val projection: MapProjection) 
         }
     }
 
-    private fun resolveProjectileRegion(imageKey: String?): TextureRegion? {
+    internal fun resolveProjectileRegion(imageKey: String?): TextureRegion? {
         if (imageKey == null) return null
         return projectileRegionsByKey[imageKey]
             ?: SpecialVisualEffects.canonicalEffectId(imageKey)?.let(projectileRegionsByKey::get)

@@ -32,7 +32,7 @@ class ModRecoveryTest {
         journal.begin(entries)
         val cold = ModLoadJournal(dir)
         assertEquals(entries, cold.consume()!!.items)
-        assertNull(cold.consume())
+        assertEquals(entries, ModLoadJournal(dir).consume()!!.items)
         assertContentEquals(bytes, Files.readAllBytes(store.file))
         assertEquals(original.enabledContentPacks, UserSettingsStore(store.file).effective.enabledContentPacks)
         journal.begin(entries)
@@ -40,7 +40,7 @@ class ModRecoveryTest {
         assertNull(cold.consume())
         Files.write(dir.resolve("mod-load.journal"), byteArrayOf(0))
         assertTrue(cold.consume()!!.items.isEmpty())
-        assertNull(cold.consume())
+        assertTrue(ModLoadJournal(dir).consume()!!.items.isEmpty())
     }
 
     @Test fun releaseFailuresDoNotSkipRemainingTextures() {
