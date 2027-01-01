@@ -110,7 +110,11 @@ class ManagedFileImportTest {
         val choice = ContentPackChoice(assertNotNull(report.content), "fox")
         val empty = PreparedVisualAssets(VisualAssetSelection(), "test", "test", emptyMap(), emptyMap())
         val prepared = BundledVisualPipeline.composeBaseLayer(empty, choice)
-        assertEquals(entry.file.parent.resolve("fox.png"), prepared.baseImages.images.values.single().path)
+        val foxBody = prepared.base.resourcePack.unitBindings.getValue("fox").body
+        val images = prepared.baseImages.images
+        assertTrue(prepared.builtinImages.images.isNotEmpty())
+        assertEquals(prepared.builtinImages.images, images - foxBody)
+        assertEquals(entry.file.parent.resolve("fox.png"), images.getValue(foxBody).path)
         prepared.base.verifyForPublication()
         val resolved = empty.withResourceImages(ResourceImageComposer.compose(prepared.builtinImages, emptyList()))
         val rebound = ContentPackChoice.visuals(resolved, choice)
